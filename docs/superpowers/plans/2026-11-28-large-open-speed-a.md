@@ -101,3 +101,34 @@
 - [ ] **Step 2: Repeat in the Linux container.** Use OrbStack ubuntu 24.04 arm64, Bun 1.4.5, `--privileged --init`, non-root, as in 4c.
 - [ ] **Step 3: Write it up.** Record a table of medians per phase, base vs head, per platform, plus the CI-speed estimate (×2.3) against the 30 s deadline. State plainly that Part A alone isn't expected to reach the ≤ 12 s target (spec), and that B follows.
 - [ ] **Step 4: Commit.** Commit the validation doc by path, with the message "docs(stream): measure the tiles open without the engine parse".
+
+### Task 4: The first units use is prepared under the open deadline (owner decision, 2026-11-28)
+
+Why: Task 3's M3 found that the lazy engine parse runs inside the first units job (`render-worker.ts` `unitsPath`), under `renderDeadlineMs`, which is 2000 ms. On macOS at the head it takes about 1.0 s at 50k rows, 4.2 s at 200k and 6–7 s at 1M rows, against 0.05 s, 0.23 s and 0.5–1.1 s at the base. The paths that reach it are a units render or text job on a tiles-created XLSX entry:
+- any job after a worker recycle, since `ensureOpen` re-opens as `'tiles'`;
+- an older units client;
+- print.
+
+Owner decision: before such a job, the pool runs a separate **units prepare** step under `openDeadlineMs`, the same way 4c's sheet prep has its own deadline. No deadline changes.
+
+**Files:**
+- Modify: `server/src/pool.ts` (`renderOn` ~997, `text` ~937, and the wire type for the new request) and `server/src/worker/render-worker.ts` (the new message calls `host.ensurePaintables(docKey)`).
+- Test: `server/test/pool-units-prepare.test.ts` (new).
+
+**Interfaces:**
+- Consumes: `DocumentHost.ensurePaintables(docKey)` and `engineParses` (Task 2).
+- Produces: a worker request `{ type: 'units-prepare', id, docKey }`. Its reply is ok, or an error with today's refusal codes. The pool posts it with `openDeadlineMs` on the owning slot, inside the same exclusive section as the job, before a units `render`/`text` job. It is skipped when the pool knows the entry's paintables are built.
+  - The builder picks how the pool knows. One way is a per-slot set of prepared docKeys, cleared on recycle together with `slot.docs`.
+  - A prepare timeout retires the worker exactly like an open timeout, and the job then fails as an open timeout fails today.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `a units job on a tiles-created entry is prepared under the open deadline`: use a pool with `testHooks`, a small `renderDeadlineMs` and a large `openDeadlineMs`. Use a fixture whose lazy build exceeds the render deadline but fits the open deadline. The builder may use a test-only hang on the prepare, honoured with `testHooks`, as with `prepHangMsForTests`. Open as tiles, then run a units render. It succeeds, with no worker retired.
+  - `prepare runs once per entry`: two units jobs mean one prepare. Prove it with a test-visible counter.
+  - `after a recycle the next units job is prepared again`.
+  - `a prepare timeout retires the worker and refuses the job like an open timeout`.
+  - `units-created entries are not prepared` (a no-op skip is fine), and `tiles jobs never prepare`.
+- [ ] **Step 2: Run them.** `cd server && bun test test/pool-units-prepare.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** as in Interfaces.
+- [ ] **Step 4: Run.** The new file, then `test/pool.test.ts test/sheet-open-lazy-parse.test.ts test/sheet-view-prep.test.ts`, then the full server suite, alone. Expected: 0 fail. Then tsc, typecheck:server and lint.
+- [ ] **Step 5: Re-measure M3 through the pool** (a scratchpad script, macOS): tiles open, recycle, then a units render at 200k rows. It succeeds. Record the prepare time in `docs/validation/large-open-speed-a.md`.
+- [ ] **Step 6: Commit by path.** Message: "fix(stream): a units job on a tiles entry is prepared under the open deadline".
