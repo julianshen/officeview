@@ -101,11 +101,27 @@ Decided:
   - **A differential test** runs today's two-serialization comparison as an oracle beside the marks, over every fixture and corpus file (DOCX, PPTX, XLSX) under `visible-only`. It fails if any part the oracle calls changed is unmarked. Marked-but-equal is allowed. The oracle lives in test code only.
 - **B4. `scanVisibility`** (about 2.5 s) is in scope only for waste found by profiling, such as repeated `all()` walks. It must not change what it flags.
 
+- **B5. Find the pool overhead** (added 2026-11-29, owner). After A, a whole `Pool.open` takes about 4.7 s longer than the same open in-process in the container: 25.6 s (M1 median) against 20.9 s (`DocumentHost.open`). Measure where it goes before changing anything. Candidates include the copy of the bytes to the worker, worker start, the reply, and GC or memory pressure in the worker. Then:
+  - fix it only if the cause is plain waste that changes no behaviour, limit or deadline;
+  - otherwise record it and bring it back to the owner.
+
+  B5 is measurement-first, and its result is reported whether or not anything is fixed.
+
 Tests for B:
 - The guard and the differential test above.
 - The XML-rejection battery for B1.
 - The projected package byte-identical to the pre-change output for every fixture and corpus file. Capture the old output as an oracle at the start of B.
 - The full server suite and the hidden-content suites, unchanged.
+
+## Revised estimate after A (2026-11-29)
+Part A's record (`docs/validation/large-open-speed-a.md`, M1–M4) changed the picture. The container figures after A, `visible-only`, are:
+- the strip, 13.0 s;
+- the cold cached parse, 7.6 s, against 5.9 s on the original package, because the projected sheet is rewritten even though nothing in it changed;
+- the pool overhead, about 4.7 s.
+
+The engine parse's own work was only about 0.3 s on this fixture. Most of each parse's cost is reading and decoding the sheet.
+
+B3 leaves an unmarked part's original bytes in place, which would cut both the strip and the cached parse. The estimate is about 10–11 s in-process and, unless B5 finds the overhead, about 15 s through the pool. Approach C, and a conservative fast path that skips parts with nothing to strip, stay out of B. They come back to the owner only if B leaves the target missed.
 
 ## Measurement (both PRs)
 - Repeat the 4c phase table: macOS and the Linux container (OrbStack, ubuntu 24.04, Bun 1.4.5, `--privileged --init`, non-root), at the base and at the head of each PR.
