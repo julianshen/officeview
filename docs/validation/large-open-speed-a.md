@@ -55,3 +55,131 @@ changes where that read happens, the test fails and the new refusal must be chos
 because admission or projection refuses them before either parse runs (the host refuses them `unsupported-format`
 in both modes): `corpus/poi-59021.xlsx` and `corpus/poi-59746_NoRowNums.xlsx` (not admitted), and
 `corpus/lo-calc-PivotTableFormatsSubTotals.xlsx` under `visible-only` (projection: unowned hidden definedName).
+
+## A measurement: the tiles open without the engine parse
+
+Question: how much does Part A (head `1e19c886`) take off a tiles open of the million-row fixture, against the base
+`0487d0d6`? Spec, "Measurement".
+
+### Setup
+
+- Fixture: `oneMillionSort()`, 7,970,544 bytes, generated once and used for every run (the same file as Stage 4c).
+- macOS: darwin-arm64, Bun 1.4.5, 14 cores.
+- Container: OrbStack, ubuntu 24.04, aarch64, 14 vCPU, Bun 1.4.5, node-canvas libraries, run with `--privileged --init` as
+  a non-root user, `bun install --frozen-lockfile` in a copy of the head and of the base (4c's recipe). It is arm64; CI is
+  x86_64 `ubuntu-latest`.
+- Base: a detached worktree at `0487d0d6`. Head: this branch. Each of 3 runs is a fresh process; runs were interleaved
+  base, head, base, head, one at a time. Medians are reported (the three values are in the raw lines below).
+- Three modes, all `sheetMode: 'tiles'`:
+  - `phases`: the steps of `DocumentHost.open` by hand (`admit`, `OfficePackage.load`, `projectPackage`, the parses). At
+    the base this is the engine parse (`detectAndParse`) then the cached parse. At the head the open runs one parse, so
+    `phases` runs the cached parse alone.
+  - `host`: a whole `new DocumentHost().open(name, bytes, policy, { sheetMode: 'tiles' })` in-process. At the head the
+    script asserts `host.engineParses === 0` afterwards (it passed in all 12 runs); at the base the field does not exist.
+    After the timing it runs `Bun.gc(true)` twice and reads `process.memoryUsage().heapUsed`.
+  - `pool`: a whole `Pool.open` (one worker), timed only; no `engineParses` assertion there (the worker's host is out of
+    process).
+- The load on the Mac was not zero: another session's `tsc --noEmit` and a busy Preview.app were running. Timings
+  there are noisier than the container's.
+
+### macOS, median of 3, ms
+
+| | admit | load | project | engine parse | cached parse | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| base, visible-only | 2 | 4 | 11077 | 8179 | 2313 | 21307 |
+| head, visible-only | 2 | 5 | 11025 | gone | 7938 | 18976 |
+| base, full | 2 | 5 | 0 | 5071 | 1241 | 6319 |
+| head, full | 3 | 5 | 0 | gone | 5026 | 5033 |
+
+| whole open | base | head | change |
+| --- | --- | --- | --- |
+| `DocumentHost.open`, visible-only | 21988 | 19118 | -2870 |
+| `DocumentHost.open`, full | 7037 | 5483 | -1554 |
+| `Pool.open`, visible-only | 19293 | 17170 | -2123 |
+| `Pool.open`, full | 7209 | 5981 | -1228 |
+
+### Container (ubuntu 24.04 arm64, Bun 1.4.5), median of 3, ms
+
+| | admit | load | project | engine parse | cached parse | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| base, visible-only | 3 | 5 | 13662 | 9259 | 2277 | 25925 |
+| head, visible-only | 3 | 5 | 13007 | gone | 7615 | 20287 |
+| base, full | 3 | 5 | 0 | 6083 | 1485 | 7575 |
+| head, full | 3 | 4 | 0 | gone | 5886 | 5894 |
+
+| whole open | base | head | change |
+| --- | --- | --- | --- |
+| `DocumentHost.open`, visible-only | 23661 | 20866 | -2795 |
+| `DocumentHost.open`, full | 8143 | 6446 | -1697 |
+| `Pool.open`, visible-only | 23220 | 24297 | +1077 |
+| `Pool.open`, full | 8622 | 6875 | -1747 |
+
+Raw per-run values (base / head, ms):
+
+- Container `DocumentHost.open`, visible-only: 21351, 23661, 25822 / 20108, 20866, 22645.
+- Container `Pool.open`, visible-only: 23844, 23220, 22859 / 23701, 24297, 24310.
+- Container `Pool.open`, full: 8622, 8203, 8704 / 6875, 7030, 6759.
+- macOS `DocumentHost.open`, visible-only: 21988, 19283, 22042 / 22189, 16917, 19118.
+- macOS `Pool.open`, visible-only: 19293, 20324, 19196 / 16698, 17989, 17170.
+
+### Retained heap after a tiles open (`heapUsed` after two forced GCs, `host` mode)
+
+| | base | head |
+| --- | --- | --- |
+| macOS, visible-only | 1428 MB | 602 MB |
+| macOS, full | 1086 MB | 594 MB |
+| container, visible-only | 1423 MB | 600 MB |
+| container, full | 1081 MB | 592 MB |
+
+Every run of a case gave the same figure to the MB. Fix round 1 of Task 2 (the retained projected package drops its read
+cache) accounts for most of the visible-only head figure: before it, the head retained 928 MB (a macOS run of the same
+open). That is the 1420 MB at base against 602 MB at head recorded in `task-2-report.md`; these runs reproduce it.
+
+### Reading
+
+1. The engine-parse phase is gone from the tiles open and `host.engineParses` is 0 after every head open (12 of 12).
+   That proof is the in-process host's; `Pool.open` was only timed.
+2. **The gain is 1.2 to 2.9 s per open, not the roughly 7 s the brief expected.** The engine parse used to cost 5.1 s
+   (full) and 8.2 s (visible-only) on the Mac, but the cached parse that now runs alone is not the cheap 1.2 s / 2.3 s
+   it was after it. Alone, it takes 5.0 s (full) and 7.9 s (visible-only), about as long as the engine parse it replaced.
+   The same holds in the container (5.9 s and 7.6 s). Measured sequence: with the engine parse first, the cached parse
+   took 1.2 s; without it, 5.0 s. That is consistent with the engine parse having done the shared work (reading and
+   decoding the big sheet's XML through the package's read cache) that the cached parse then reused, and the saving being
+   only the engine parse's non-shared part (formula evaluation and the engine-only fill). I did not profile the head's
+   cached parse to confirm which step carries the 5 s; that is for B.
+3. The projection (`projectPackage`, 11.0 s on the Mac and 13.0 s in the container under visible-only) is now the largest
+   single phase, and the cold cached parse is next. Both are B's targets.
+4. The container `Pool.open`, visible-only shows no gain: 24.3 s at head against 23.2 s at base (three runs each, head
+   23.7 to 24.3, base 22.9 to 23.8). The in-process host in the same container shows -2.8 s, and the Mac's pool shows
+   -2.1 s. I do not have an explanation for the container pool figure and did not look for one; it is reported as
+   measured. Treat the visible-only container pool result as "no improvement observed", not as a regression, since the
+   spread of the in-process runs (21.4 to 25.8 s at base) is as large as the difference.
+5. Retained heap after the open falls by 2.4 times under visible-only (1423 to 600 MB in the container) and 1.8 times
+   under full, because the engine parse is no longer retained and the projected package keeps its archive, not its cache.
+
+### CI estimate (container to the CI runner, x 2.3)
+
+4c measured CI as 2.0 to 2.9 times slower than this container (median about 2.3). Applying 2.3 to the container figures,
+as an estimate and not a measurement:
+
+| visible-only | container | CI estimate | against the 30 s pool `openDeadlineMs` |
+| --- | --- | --- | --- |
+| `DocumentHost.open`, base | 23.7 s | 54 s | over |
+| `DocumentHost.open`, head | 20.9 s | 48 s | over |
+| `Pool.open`, base | 23.2 s | 53 s | over |
+| `Pool.open`, head | 24.3 s | 56 s | over |
+
+| full | container | CI estimate |
+| --- | --- | --- |
+| `Pool.open`, base | 8.6 s | 20 s |
+| `Pool.open`, head | 6.9 s | 16 s |
+
+At a ratio of 2.0 to 2.9 the head's visible-only host open is 42 to 61 s. Part A does not bring the million-row
+visible-only open under the 30 s deadline, in the container or on the estimated CI runner.
+
+### Where this leaves the target
+
+The spec's target is at most 12 s for the visible-only open in the container. After A the container takes 20.9 s
+(`DocumentHost.open`) or 24.3 s (`Pool.open`). **Part A alone is not expected to reach the target and does not**: the gap
+is about 9 s on the host figure. B follows (the projection, 13.0 s, and the cold cached parse, 7.6 s are the two largest
+phases left). No deadline was changed.
