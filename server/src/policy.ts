@@ -1,6 +1,6 @@
 /// <reference path="../../src/types/pako-zlib.d.ts" />
 import JSZip from 'jszip'
-import {inflateRawSync} from 'node:zlib'
+import {crc32,inflateRawSync} from 'node:zlib'
 import {posix} from 'node:path'
 import {OfficePackage} from '../../src/core/zip'
 import {all,attr,filterChildren,readTree,removeDeep,writeTree,type Context,type Node,type PolicyDiagnostic} from './policy/tree'
@@ -43,19 +43,46 @@ export function admit(bytes:Uint8Array):{ok:true;format:Format}|{ok:false;code:'
  }catch{return{ok:false,code:'unsupported-format'}}
 }
 
+const STORE='\x00\x00',DEFLATE='\x08\x00'
+/** JSZip 3.10's loaded-entry record (`CompressedObject`): the declared sizes and CRC are the upload's, untrusted. */
+type CompressedEntry={compressedSize:number;uncompressedSize:number;crc32:number;compression:{magic:string};compressedContent:Uint8Array}
+
+/**
+ * The entry's original compressed stream, only when it provably holds exactly `bytes` (the bytes the strip read and
+ * inspected): its method is STORE or DEFLATE, its declared size and CRC-32 are those of `bytes`, and its stored data is
+ * `bytes` or a complete raw DEFLATE stream that zlib inflates, consuming every byte, to `bytes`. A reader therefore
+ * gets the inspected bytes from it, and a CRC-checking reader verifies them. Otherwise undefined: the part is
+ * compressed afresh. Reads JSZip 3.10 internals: if they change, the shape check sends every part down that path, and
+ * the caller refuses a stream JSZip did not keep as one.
+ */
+function originalStream(pkg:OfficePackage,path:string,bytes:Uint8Array):CompressedEntry|undefined{
+ const data=(pkg.entry(path) as unknown as {_data?:Partial<CompressedEntry>}|null)?._data
+ if(!data||bytes.byteLength===0)return
+ const {compressedSize,uncompressedSize,crc32:declared,compression,compressedContent:content}=data
+ if(!(content instanceof Uint8Array)||compressedSize!==content.byteLength||uncompressedSize!==bytes.byteLength)return
+ if(typeof declared!=='number'||declared>>>0!==crc32(bytes))return
+ if(compression?.magic===STORE)return Buffer.from(content.buffer,content.byteOffset,content.byteLength).equals(bytes)?data as CompressedEntry:undefined
+ if(compression?.magic!==DEFLATE)return
+ let inflated:{buffer:Buffer;engine:{bytesWritten:number}}
+ try{inflated=inflateRawSync(content,{info:true,maxOutputLength:bytes.byteLength+1}) as unknown as typeof inflated}catch{return}
+ return inflated.engine.bytesWritten===content.byteLength&&inflated.buffer.equals(bytes)?data as CompressedEntry:undefined
+}
+
 export async function projectPackage(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full'):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
  return project(pkg,format,contentPolicy)
 }
 
+type ProjectionHooks={onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void;onZip?(archive:Uint8Array,recompressed:readonly string[]):void}
 /** TEST-ONLY seam (no production caller): `projectPackage` under `visible-only`, with `onTrees` called
  * once at the end, before serialization, with every surviving XML tree and the set of parts an edit
  * marked (it may include parts dropped later). The B3 differential test compares each tree's
- * serialization with its read-time one to prove no part changed unmarked. */
-export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:{onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void}){
+ * serialization with its read-time one to prove no part changed unmarked. `onZip`, when given, receives the generated archive
+ * and the parts compressed afresh (every other part kept its original compressed stream, B6). */
+export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:ProjectionHooks){
  return project(pkg,format,'visible-only',hooks)
 }
 
-async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks?:{onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void}):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
+async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks?:ProjectionHooks):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
  if(contentPolicy==='full')return{pkg,contentPolicyId:'full@1',diagnostics:[]}
  if(contentPolicy!=='visible-only'||!['docx','xlsx','pptx'].includes(format))throw new PolicyError()
  try{
@@ -87,14 +114,23 @@ async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-on
   // Fail closed: a mark on a part that is neither kept nor dropped names no part (a mistyped path).
   for(const path of changed)if(!parts.has(path)&&!removed.has(path))throw Error(`edit marked an unknown part ${path}`)
   hooks?.onTrees(parts,changed)
-  const zip=new JSZip()
+  const zip=new JSZip(),recompressed:string[]=[]
   for(const [path,bytes]of original){if(removed.has(path))continue;const tree=parts.get(path)
    if(tree===undefined&&read.has(path))throw Error(`part ${path} left the projection without dropPart`)
    // Only an effectively edited part is serialized, once; untouched XML ships its original bytes
    // (declarations and comments included). A tree replaced wholesale counts as edited.
-   zip.file(path,tree!==undefined&&(changed.has(path)||tree!==read.get(path))?writeTree(tree):bytes)
+   if(tree!==undefined&&(changed.has(path)||tree!==read.get(path))){zip.file(path,writeTree(tree));recompressed.push(path);continue}
+   // An untouched part keeps its original compressed stream when that stream provably holds the bytes read above.
+   const stream=originalStream(pkg,path,bytes)
+   if(!stream){zip.file(path,bytes);recompressed.push(path);continue}
+   // JSZip's typings omit the loaded-entry record its fileAdd accepts (lib/object.js).
+   ;(zip as unknown as {file(path:string,data:CompressedEntry,o:JSZip.JSZipFileOptions):JSZip}).file(path,stream,{binary:true,compression:stream.compression.magic===STORE?'STORE':'DEFLATE'})
+   // JSZip keeps a CompressedObject as is; anything else would be taken as content, so fail closed.
+   if((zip.file(path) as unknown as {_data?:unknown}|null)?._data!==stream)throw Error(`part ${path} lost its compressed stream`)
   }
-  const out=await OfficePackage.load(await zip.generateAsync({type:'uint8array',compression:'DEFLATE'}))
+  const archive=await zip.generateAsync({type:'uint8array',compression:'DEFLATE'})
+  hooks?.onZip?.(archive,recompressed)
+  const out=await OfficePackage.load(archive)
   return{pkg:out,contentPolicyId:'visible-only@1',diagnostics}
  }catch(error){if(error instanceof PolicyError)throw error;throw new PolicyError(error)}
 }
