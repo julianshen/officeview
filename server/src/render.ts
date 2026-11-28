@@ -291,6 +291,8 @@ export class DocumentHost {
       const notes = handle && handle.slideParts.length === raw.length ? { pkg: original, slideParts: [...handle.slideParts] } : undefined
       // Projection read every original entry through the cache: the retained package keeps the archive, not those reads.
       original.dropCache()
+      // A tiles entry keeps the projected package for its lazy engine parse (A2): its archive, not the cached parse's reads (the big sheet's text, bytes and XML).
+      if (lazy) projected.pkg.dropCache()
       const units = raw.map((r) => ({ w: sizeCeil(Math.max(1, r.widthPx)), h: sizeCeil(Math.max(1, r.heightPx)) }))
       let show: ShowDoc | undefined
       const anim: number[] = [], morph: number[] = [], mediaUnits: number[] = []

@@ -34,6 +34,17 @@ describe('a tiles open parses once; the engine parse is lazy (A2)', () => {
     }
   }, 60_000)
 
+  test('the retained projected package holds no read cache; the lazy build leaves no package', async () => {
+    const h = fresh()
+    const o = await h.open('doc', await sentinels(), 'visible-only', { sheetMode: 'tiles' })
+    const e = entryOf(h, o.docKey)
+    // The cached parse read parts through the package's cache (text, bytes, parsed XML): the entry keeps the archive, not those reads.
+    expect((e.projectedPkg as unknown as { cache: Map<string, unknown> }).cache.size).toBe(0)
+    await h.ensurePaintables(o.docKey)
+    expect(e.projectedPkg).toBeUndefined()
+    expect(e.parsedBuild).toBeUndefined()
+  }, 60_000)
+
   test('first units use builds it once', async () => {
     const h = fresh()
     const o = await h.open('doc', await sentinels(), 'visible-only', { sheetMode: 'tiles' })
