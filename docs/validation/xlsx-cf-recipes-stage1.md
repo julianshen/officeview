@@ -242,5 +242,6 @@ To register, add the reading to `CF_ACROSS_MIDNIGHT_PRODUCTION_READINGS`, publis
 ```sh
 bun scripts/cf-refs/build.ts --stage 1 --case stage1-clock-across-midnight --refresh-clock-date   # on the capture day; commit
 bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --dry-run           # prints tonight's schedule
+bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --preflight-only    # the night's read-only scripts against the real Excel, at launch; exit 0 or fix first
 bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight                     # before 23:45, in the background
 ```

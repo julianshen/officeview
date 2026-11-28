@@ -5,6 +5,10 @@
  *
  *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight
  *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --dry-run   (prints the schedule, touches nothing)
+ *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --preflight-only   (the launch preflight, then exits)
+ *
+ * Every real run starts with the launch preflight (`runMidnightPreflight`, fix round 4): the night's read-only scripts
+ * against the real Excel, so a script fault fails at launch (exit 3), never at 23:45.
  *
  * It waits until each time itself. It never changes the system clock or a setting; it holds a display-awake assertion
  * (`caffeinate -d -i`) for its own lifetime only. Before every Excel interaction it checks that the user is idle
@@ -45,6 +49,7 @@ export const MIDNIGHT_MIN_IDLE_SECONDS = 120
 export const MIDNIGHT_TIMES = { setup: '23:45', instant1: '23:55', instant2: '00:05' } as const
 const MARKER_TOLERANCE = 6, FILL_TOLERANCE = 12
 
+export interface MidnightWorkbookEntry { readonly name: string | undefined; readonly path: string | undefined }
 export interface MidnightCaptureDeps {
   now(): number
   sleepUntil(epochMs: number): Promise<void>
@@ -55,8 +60,9 @@ export interface MidnightCaptureDeps {
   /** Runs one script inside `tell application "Microsoft Excel"`. */
   excel(lines: string[]): string
   /** Opens the workbook, calling `beforeEach` before the `open` and before every poll of Excel while it opens (it throws to abort). */
-  /** The full paths (POSIX) of every workbook open in Excel. */
-  openWorkbookPaths(): string[]
+  /** Every workbook open in Excel: its name and its POSIX full path, each undefined when Excel cannot report it (a
+   * workbook with no file, such as an embedded chart's; fix round 4). */
+  listWorkbooks(): MidnightWorkbookEntry[]
   /** Opens the workbook at `path` and returns its name once a workbook with exactly that full path is open; `beforeEach`
    * runs before the `open` and before every poll (it throws to abort). */
   openWorkbook(path: string, beforeEach: (what: string) => void): string
@@ -103,23 +109,75 @@ const q = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
  * POSIX full path is `path`, and raise an error (the run aborts) when there is none.
  */
 function workbookByPath(path: string): string[] {
+  // Fix round 4: a workbook whose full name cannot be read (no file on disk: Excel answers -50) is not the target.
   return [
     'set wb to missing value',
     'repeat with w in workbooks',
-    '  set p to (full name of w as string)',
-    '  if p does not start with "/" then set p to POSIX path of p',
-    `  if p is "${q(path)}" then set wb to contents of w`,
+    '  try',
+    '    set p to (full name of w as string)',
+    '    if p does not start with "/" then set p to POSIX path of p',
+    `    if p is "${q(path)}" then set wb to contents of w`,
+    '  end try',
     'end repeat',
-    'if wb is missing value then error "the target workbook is not open"',
+    `if wb is missing value then error "${MIDNIGHT_NOT_OPEN}"`,
   ]
 }
-/** The lines that raise an error unless the active (front) workbook is the one at `path`. */
+/** The lines that raise an error unless the active (front) workbook is the one at `path`; an unreadable path raises too. */
 function frontIsPath(path: string): string[] {
   return [
-    'set ap to (full name of active workbook as string)',
-    'if ap does not start with "/" then set ap to POSIX path of ap',
-    `if ap is not "${q(path)}" then error "the front workbook is not the target"`,
+    'set ap to ""',
+    'try',
+    '  set ap to (full name of active workbook as string)',
+    '  if ap does not start with "/" then set ap to POSIX path of ap',
+    'on error',
+    `  error "${MIDNIGHT_FRONT_UNREADABLE}"`,
+    'end try',
+    `if ap is not "${q(path)}" then error "${MIDNIGHT_NOT_FRONT}"`,
   ]
+}
+/** The errors the scripts raise by design (any other osascript failure is a script fault). */
+export const MIDNIGHT_NOT_OPEN = 'the target workbook is not open'
+export const MIDNIGHT_FRONT_UNREADABLE = 'the front workbook path is unreadable'
+export const MIDNIGHT_NOT_FRONT = 'the front workbook is not the target'
+/** The marker a listing reports for a workbook whose name cannot be read. */
+const UNREADABLE_NAME = '?unreadable-name?'
+/**
+ * The read-only listing: one `name:::path` per workbook, the path empty when it cannot be read and the name the marker
+ * when it cannot be read (fix round 4: per workbook in `try`, so one pathless workbook fails nothing).
+ */
+export function midnightListingScript(): string[] {
+  return [
+    'set out to {}',
+    'repeat with w in workbooks',
+    `  set n to "${UNREADABLE_NAME}"`,
+    '  try',
+    '    set n to (name of w as string)',
+    '  end try',
+    '  set p to ""',
+    '  try',
+    '    set p to (full name of w as string)',
+    '    if p does not start with "/" then set p to POSIX path of p',
+    '  on error',
+    '    set p to ""',
+    '  end try',
+    '  set end of out to (n & ":::" & p)',
+    'end repeat',
+    `set AppleScript's text item delimiters to "|||"`,
+    'return out as string',
+  ]
+}
+export function parseWorkbookListing(out: string): MidnightWorkbookEntry[] {
+  const t = out.trim()
+  if (t === '') return []
+  return t.split('|||').map(item => {
+    const at = item.lastIndexOf(':::')
+    const name = at < 0 ? item : item.slice(0, at), path = at < 0 ? '' : item.slice(at + 3)
+    return { name: name === UNREADABLE_NAME ? undefined : name, path: path === '' ? undefined : path }
+  })
+}
+/** A read-only locate: returns "found", or raises MIDNIGHT_NOT_OPEN (the launch preflight runs it before the open). */
+export function midnightLocateScript(path: string): string[] {
+  return [...workbookByPath(path), 'return "found"']
 }
 /** A read-only check: the active workbook is the target (returns "front", or raises). */
 export function midnightFrontCheckScript(path: string): string[] {
@@ -215,11 +273,52 @@ export function screenTokens(png: DecodedPng): Record<string, MidnightToken | 'u
 
 export class MidnightAbort extends Error {}
 
-/** Aborts unless exactly one open workbook has the target's name and its full path is the target's. */
+/** The workbooks that could be the fixture by name: its name, or a name Excel cannot report (fail closed). */
+function sameNamed(entries: readonly MidnightWorkbookEntry[], name: string): MidnightWorkbookEntry[] {
+  return entries.filter(e => e.name === undefined || e.name === name || e.path?.split('/').pop() === name)
+}
+const describeEntries = (es: readonly MidnightWorkbookEntry[]): string => es.map(e => `${e.name ?? '<unreadable name>'} @ ${e.path ?? '<no path>'}`).join(', ')
+/** Aborts unless exactly one open workbook can carry the target's name and it is readable at the target's full path. */
 function assertOnlyTarget(deps: MidnightCaptureDeps, target: string, label: string): void {
-  const name = target.split('/').pop()!
-  const same = deps.openWorkbookPaths().filter(p => p.split('/').pop() === name)
-  if (same.length !== 1 || same[0] !== target) throw new MidnightAbort(`${label}: expected exactly the target ${target} open under its name, found [${same.join(', ')}]`)
+  const same = sameNamed(listOrAbort(deps, label), target.split('/').pop()!)
+  if (same.length !== 1 || same[0]!.path !== target) throw new MidnightAbort(`${label}: expected exactly the target ${target} open under its name, found [${describeEntries(same)}]`)
+}
+function listOrAbort(deps: MidnightCaptureDeps, label: string): MidnightWorkbookEntry[] {
+  try { return deps.listWorkbooks() } catch (e) { throw new MidnightAbort(`${label}: the workbook listing failed (${(e as Error).message})`) }
+}
+
+/**
+ * Fix round 4: the launch-time preflight, run as soon as the script starts and with `--preflight-only`. It runs, against
+ * the real Excel, exactly the read-only scripts the night runs (the listing, the front check, the locate), so a script
+ * fault surfaces at launch, not at 23:45. It opens, activates, selects and scrolls nothing. Idle and lock are checked
+ * first, as before every Excel interaction: a user active at launch is refused (relaunch when idle). Throws
+ * `MidnightAbort` on any failure; the scripts' designed refusals (not open, not front, front unreadable) are expected.
+ */
+export function runMidnightPreflight(c: CfOracleCase, deps: MidnightCaptureDeps): { workbooks: number } {
+  const target = resolve(REPO_ROOT, c.saved)
+  const guard = (what: string): void => {
+    if (deps.displayLocked()) throw new MidnightAbort(`preflight: the display is locked (before ${what}); relaunch when unlocked`)
+    const idle = deps.idleSeconds()
+    if (!(idle >= MIDNIGHT_MIN_IDLE_SECONDS)) throw new MidnightAbort(`preflight: the user is active at launch (idle ${idle}s < ${MIDNIGHT_MIN_IDLE_SECONDS}s) before ${what}; relaunch when idle`)
+  }
+  guard('the workbook listing')
+  const entries = listOrAbort(deps, 'preflight')
+  const same = sameNamed(entries, target.split('/').pop()!)
+  if (same.length > 0) throw new MidnightAbort(`preflight: a workbook that may be the fixture is already open [${describeEntries(same)}]; close it first`)
+  const expectRefusal = (script: string[], ok: readonly string[], what: string): void => {
+    guard(what)
+    try {
+      const out = deps.excel(script).trim()
+      if (!ok.includes(out)) throw new MidnightAbort(`preflight: ${what} answered ${JSON.stringify(out)}`)
+    } catch (e) {
+      if (e instanceof MidnightAbort) throw e
+      const message = (e as Error).message
+      if (![MIDNIGHT_NOT_OPEN, MIDNIGHT_FRONT_UNREADABLE, MIDNIGHT_NOT_FRONT].some(m => message.includes(m))) throw new MidnightAbort(`preflight: ${what} failed (${message})`)
+    }
+  }
+  expectRefusal(midnightFrontCheckScript(target), ['front'], 'the front check')
+  expectRefusal(midnightLocateScript(target), ['found'], 'the locate')
+  return { workbooks: entries.length }
 }
 
 /** One instant: checks, screenshot, readout, screenshot, checks. */
@@ -297,8 +396,8 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
     // the fixture); only the workbook this run opened (by full path, once the open was sent) is ever closed.
     guard('the open-workbook check')
     const name = target.split('/').pop()!
-    const clash = deps.openWorkbookPaths().find(p => p.split('/').pop() === name)
-    if (clash !== undefined) throw new MidnightAbort(`setup: a workbook named ${name} is already open (${clash}); close it first`)
+    const clash = sameNamed(listOrAbort(deps, 'setup'), name)
+    if (clash.length > 0) throw new MidnightAbort(`setup: a workbook named ${name} is already open [${describeEntries(clash)}]; close it first`)
     deps.openWorkbook(target, what => { guard(what); if (what === 'the open') openSent = true })
     guard('the workbook check before the setup script')
     assertOnlyTarget(deps, target, 'setup')
@@ -334,13 +433,9 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
   }
 }
 
-/** AppleScript lines setting `p` to the POSIX full path of workbook `w` (Excel reports HFS or POSIX). */
-const POSIX_OF_W = ['set p to (full name of w as string)', 'if p does not start with "/" then set p to POSIX path of p']
-function readWorkbookPaths(): string[] {
-  const out = execFileSync('osascript', ['-e', 'tell application "Microsoft Excel"', '-e', 'set out to {}', '-e', 'repeat with w in workbooks',
-    ...POSIX_OF_W.flatMap(l => ['-e', l]), '-e', 'set end of out to p', '-e', 'end repeat', '-e', `set AppleScript's text item delimiters to "|||"`, '-e', 'return out as string', '-e', 'end tell'], { encoding: 'utf8', timeout: 30_000 }).trim()
-  return out === '' ? [] : out.split('|||')
-}
+const osaExcel = (lines: readonly string[], timeout = 120_000): string =>
+  execFileSync('osascript', ['-e', 'tell application "Microsoft Excel"', ...lines.flatMap(l => ['-e', l]), '-e', 'end tell'], { encoding: 'utf8', timeout }).trim()
+const readWorkbooks = (): MidnightWorkbookEntry[] => parseWorkbookListing(osaExcel(midnightListingScript(), 30_000))
 
 /** The production dependencies (real clock, osascript, ioreg, screencapture, caffeinate). */
 export function realMidnightDeps(): MidnightCaptureDeps {
@@ -356,8 +451,8 @@ export function realMidnightDeps(): MidnightCaptureDeps {
       } catch { return 0 }
     },
     displayLocked: () => isDisplayLocked(),
-    excel: lines => execFileSync('osascript', ['-e', 'tell application "Microsoft Excel"', ...lines.flatMap(l => ['-e', l]), '-e', 'end tell'], { encoding: 'utf8', timeout: 120_000 }).trim(),
-    openWorkbookPaths: () => readWorkbookPaths(),
+    excel: lines => osaExcel(lines),
+    listWorkbooks: () => readWorkbooks(),
     openWorkbook: (path, beforeEach) => {
       const name = path.split('/').pop()!
       beforeEach('the open')
@@ -365,14 +460,13 @@ export function realMidnightDeps(): MidnightCaptureDeps {
       const deadline = Date.now() + 60_000
       for (;;) {
         beforeEach('a poll of Excel while it opens the workbook')
-        if (readWorkbookPaths().includes(path)) return name
+        if (readWorkbooks().some(e => e.path === path)) return name
         if (Date.now() > deadline) throw new MidnightAbort(`open ${name} timed out`)
         execFileSync('sleep', ['0.5'])
       }
     },
     closeWorkbook: path => {
-      execFileSync('osascript', ['-e', 'tell application "Microsoft Excel"', '-e', 'repeat with w in workbooks', ...POSIX_OF_W.flatMap(l => ['-e', l]),
-        '-e', `if p is "${q(path)}" then`, '-e', 'close w saving no', '-e', 'exit repeat', '-e', 'end if', '-e', 'end repeat', '-e', 'end tell'], { timeout: 30_000 })
+      osaExcel([...workbookByPath(path), 'close wb saving no', 'return "closed"'], 30_000)
     },
     screenshot: path => { mkdirSync(dirname(path), { recursive: true }); execFileSync('screencapture', ['-x', '-m', '-t', 'png', path], { timeout: 30_000 }) },
     readFile: path => new Uint8Array(readFileSync(path)),
@@ -395,6 +489,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   console.log(`[cf-refs/capture-midnight] ${id} built for ${c.clockRequirement.anchorLocalDate} (${c.clockRequirement.requiredTimeZone}): setup ${new Date(at.setup).toISOString()}, instant 1 ${new Date(at.instant1).toISOString()}, instant 2 ${new Date(at.instant2).toISOString()}, instant 3 right after`)
   if (args.includes('--dry-run')) process.exit(0)
   const deps = realMidnightDeps()
+  // Fix round 4: the launch-time preflight (the night's read-only scripts against the real Excel), before any wait.
+  try {
+    const { workbooks } = runMidnightPreflight(c, deps)
+    console.log(`[cf-refs/capture-midnight] preflight ok: ${workbooks} workbook(s) listed; the front check and the locate answered as designed`)
+  } catch (e) {
+    console.error(`[cf-refs/capture-midnight] PREFLIGHT FAILED: ${(e as Error).message} (nothing opened; fix and relaunch)`)
+    process.exit(3)
+  }
+  if (args.includes('--preflight-only')) process.exit(0)
   try {
     const { sidecar } = await runMidnightCapture(c, deps)
     deps.writeFile(resolve(REPO_ROOT, c.acrossMidnight.sidecarPath), `${JSON.stringify(sidecar, null, 2)}\n`)

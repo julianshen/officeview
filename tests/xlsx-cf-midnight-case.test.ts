@@ -28,7 +28,7 @@ import {
   decideAcrossMidnight, midnightDecisive, midnightMarkers, midnightPredictions, midnightSeparating, midnightSerial,
   type MidnightCapture, type MidnightReading, type MidnightToken, type MidnightWorld,
 } from '../scripts/cf-refs/midnight-case'
-import { MidnightAbort, midnightFrontCheckScript, midnightReadoutScript, midnightSchedule, midnightSetupScript, runMidnightCapture, screenTokens, type MidnightCaptureDeps } from '../scripts/cf-refs/capture-midnight'
+import { MidnightAbort, MIDNIGHT_NOT_FRONT, MIDNIGHT_NOT_OPEN, midnightListingScript, midnightLocateScript, parseWorkbookListing, realMidnightDeps, runMidnightPreflight, type MidnightWorkbookEntry, midnightFrontCheckScript, midnightReadoutScript, midnightSchedule, midnightSetupScript, runMidnightCapture, screenTokens, type MidnightCaptureDeps } from '../scripts/cf-refs/capture-midnight'
 import { decodePngSync } from '../scripts/cf-refs/verify'
 
 const ZONE = 'Asia/Taipei'
@@ -206,7 +206,7 @@ function screenPng(tokens: Readonly<Record<string, MidnightToken>>, markers = tr
 }
 const ARGB_RGB16 = (argb: string) => `{${[0, 1, 2].map(i => parseInt(argb.slice(2 + 2 * i, 4 + 2 * i), 16) * 257).join(', ')}}`
 /** An Excel stand-in: answers the readout from the world of the current instant (`world()`), recording every script. */
-function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }> }) {
+function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }>; extra?: readonly MidnightWorkbookEntry[] }) {
   const D = midnightSerial(NIGHT)
   let clock = options.startAt ?? at(NIGHT, '22:00')
   const scripts: Array<{ at: number; lines: string[] }> = [], shots: Array<{ at: number; path: string }> = [], files = new Map<string, Uint8Array>(), log: string[] = []
@@ -228,7 +228,7 @@ function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: 
       const p = midnightPredictions(w)
       return [`nowBefore:::${now}:::`, ...MIDNIGHT_CELLS.map(c => `${c.ref}:::v:::${p[c.ref] === 'none' ? 'missing value' : ARGB_RGB16(MIDNIGHT_TOKEN_FILL[p[c.ref] as 'red'])}`), `${MIDNIGHT_SENTINELS.today}:::${D}:::`, `nowAfter:::${now}:::`].join('|||')
     },
-    openWorkbookPaths: () => [...openPaths, ...(options.appear && clock >= options.appear.at ? [options.appear.path] : [])],
+    listWorkbooks: () => [...(options.extra ?? []), ...[...openPaths, ...(options.appear && clock >= options.appear.at ? [options.appear.path] : [])].map(path => ({ name: path.split('/').pop()!, path }))],
     openWorkbook: (path, beforeEach) => { beforeEach('the open'); opened++; openPaths.push(path); clock += 5_000; beforeEach('a poll of Excel while it opens the workbook'); clock += 5_000; return `${MIDNIGHT_CASE_ID}.xlsx` },
     closeWorkbook: path => { closed++; closedPaths.push(path) },
     screenshot: path => { shots.push({ at: clock, path }); clock += 1_000; files.set(path, screenPng(midnightPredictions(recalculated ? MIDNIGHT_INSTANT3 : options.world(clock)), options.markers ?? true)) },
@@ -422,3 +422,105 @@ describe('production on Excel\'s saved workbook: shared ca="1" followers are tai
   })
 })
 function refOfRcLocal(row: number, col: number): string { return `${String.fromCharCode(65 + col)}${row + 1}` }
+
+/* ------------------------------------------------------------------ */
+/* Fix round 4: a workbook with no path (Excel answers -50), and the   */
+/* launch-time preflight.                                               */
+/* ------------------------------------------------------------------ */
+
+/** Every line reading a workbook's full name or converting it sits inside a try block (Excel raises -50 on a pathless one). */
+function unguardedPathReads(lines: readonly string[]): string[] {
+  let depth = 0
+  const out: string[] = []
+  for (const l of lines.map(x => x.trim())) {
+    if (l === 'try') { depth++; continue }
+    if (l === 'end try') { depth--; continue }
+    if (/full name of|POSIX path of/.test(l) && depth === 0) out.push(l)
+  }
+  return out
+}
+/** A stand-in `osascript` on PATH: Excel holds one pathless workbook (an embedded PowerPoint chart) and is otherwise empty.
+ * An unguarded full-name read fails with Excel's -50; the listing answers the pathless entry; the front check and the
+ * locate raise their designed errors. */
+const FAKE_OSASCRIPT = `#!/usr/bin/env node
+const args = process.argv.slice(2), lines = []
+for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
+let depth = 0
+for (const l of lines) {
+  if (l === 'try') { depth++; continue }
+  if (l === 'end try') { depth--; continue }
+  if (/full name of|POSIX path of/.test(l) && depth === 0) { process.stderr.write('49:201: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
+}
+const body = lines.join('\\n')
+if (body.includes('set end of out to (n')) { process.stdout.write('Microsoft PowerPoint 的圖表:::\\n'); process.exit(0) }
+const err = body.match(/error "([^"]+)"/g) || []
+if (body.includes('active workbook')) { process.stderr.write('execution error: the front workbook path is unreadable (-2700)\\n'); process.exit(1) }
+if (body.includes('if wb is missing value')) { process.stderr.write('execution error: the target workbook is not open (-2700)\\n'); process.exit(1) }
+process.stderr.write('fake osascript: unexpected script\\n'); process.exit(1)
+`
+describe('a workbook with no path, and the launch preflight (fix round 4)', () => {
+  const c = caseFor(NIGHT)
+  it('every script that reads a workbook path reads it inside try', () => {
+    const target = resolve(__dirname, '..', c.saved)
+    for (const [name, lines] of Object.entries({ listing: midnightListingScript(), front: midnightFrontCheckScript(target), locate: midnightLocateScript(target), setup: midnightSetupScript(target, 'Sheet1'), readout: midnightReadoutScript(target, 'Sheet1', ['B2'], false) })) {
+      expect(unguardedPathReads(lines), name).toEqual([])
+    }
+    // The round-3 listing (no try) is what failed on 2026-11-28 at 23:45.
+    expect(unguardedPathReads(['repeat with w in workbooks', 'set p to (full name of w as string)', 'if p does not start with "/" then set p to POSIX path of p', 'end repeat'])).toHaveLength(2)
+  })
+  it('the listing parses a pathless workbook as an entry with no path, and an unreadable name as no name', () => {
+    expect(parseWorkbookListing('Microsoft PowerPoint 的圖表:::|||x.xlsx:::/a/x.xlsx|||?unreadable-name?:::')).toEqual([
+      { name: 'Microsoft PowerPoint 的圖表', path: undefined }, { name: 'x.xlsx', path: '/a/x.xlsx' }, { name: undefined, path: undefined },
+    ])
+  })
+  describe('against a stand-in osascript that answers -50 for a pathless workbook', () => {
+    let dir = '', previousPath: string | undefined
+    beforeAll(async () => {
+      const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs')
+      const { tmpdir } = await import('node:os')
+      dir = mkdtempSync(resolve(tmpdir(), 'fake-osascript-'))
+      writeFileSync(resolve(dir, 'osascript'), FAKE_OSASCRIPT); chmodSync(resolve(dir, 'osascript'), 0o755)
+      previousPath = process.env.PATH; process.env.PATH = `${dir}:${previousPath}`
+    })
+    afterAll(() => { process.env.PATH = previousPath })
+    const deps = (): MidnightCaptureDeps => ({ ...realMidnightDeps(), idleSeconds: () => 3600, displayLocked: () => false })
+    it('the stand-in reproduces the night\'s failure for an unguarded read', async () => {
+      const { execFileSync } = await import('node:child_process')
+      expect(() => execFileSync('osascript', ['-e', 'tell application "Microsoft Excel"', '-e', 'set p to (full name of w as string)', '-e', 'end tell'], { encoding: 'utf8', stdio: 'pipe' })).toThrow(/-50/)
+    })
+    it('the listing survives the pathless workbook and the preflight passes (the night\'s read-only scripts, nothing opened)', () => {
+      const d = deps()
+      expect(d.listWorkbooks()).toEqual([{ name: 'Microsoft PowerPoint 的圖表', path: undefined }])
+      expect(runMidnightPreflight(c, d)).toEqual({ workbooks: 1 })
+    })
+    it('an active user at launch is refused before any Excel interaction', () => {
+      const calls: string[] = []
+      const d = { ...deps(), idleSeconds: () => 5, listWorkbooks: () => { calls.push('list'); return [] }, excel: (l: string[]) => { calls.push(l[0]!); return '' } }
+      expect(() => runMidnightPreflight(c, d)).toThrow(/user is active at launch/)
+      expect(calls).toEqual([])
+    })
+  })
+  it('the preflight refuses a pathless workbook carrying the fixture\'s name, or one whose name cannot be read (fail closed)', () => {
+    const name = c.saved.split('/').pop()!
+    for (const entry of [{ name, path: undefined }, { name: undefined, path: undefined }]) {
+      const d = { ...fakeRun({ world: () => MIDNIGHT_INSTANT1, extra: [entry] }).deps }
+      expect(() => runMidnightPreflight(c, d)).toThrow(/may be the fixture/)
+    }
+  })
+  it('the preflight accepts the designed refusals and fails on any other script fault', () => {
+    const base = fakeRun({ world: () => MIDNIGHT_INSTANT1 }).deps
+    const refusing = (m: string) => ({ ...base, excel: () => { throw new Error(`execution error: ${m} (-2700)`) } })
+    expect(runMidnightPreflight(c, refusing(MIDNIGHT_NOT_FRONT))).toEqual({ workbooks: 0 })
+    expect(runMidnightPreflight(c, refusing(MIDNIGHT_NOT_OPEN))).toEqual({ workbooks: 0 })
+    expect(() => runMidnightPreflight(c, refusing('Microsoft Excel發生錯誤：參數錯誤。 (-50)'))).toThrow(/preflight: the front check failed/)
+    expect(() => runMidnightPreflight(c, { ...base, listWorkbooks: () => { throw new Error('(-50)') } })).toThrow(/listing failed/)
+  })
+  it('a full run with an unrelated pathless workbook open completes; a pathless same-name one aborts before the open', async () => {
+    const midnight = at(next(NIGHT), '00:00')
+    const ok = fakeRun({ world: now => now < midnight ? MIDNIGHT_INSTANT1 : MIDNIGHT_WORLDS.frozen, extra: [{ name: 'Microsoft PowerPoint 的圖表', path: undefined }] })
+    expect((await runMidnightCapture(c, ok.deps)).sidecar.decision).toMatchObject({ kind: 'register', reading: 'frozen' })
+    const clash = fakeRun({ world: () => MIDNIGHT_INSTANT1, extra: [{ name: c.saved.split('/').pop()!, path: undefined }] })
+    await expect(runMidnightCapture(c, clash.deps)).rejects.toThrow(/already open/)
+    expect(clash.counts()).toEqual({ opened: 0, closed: 0 })
+  })
+})
