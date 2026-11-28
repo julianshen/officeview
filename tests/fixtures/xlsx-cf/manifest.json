@@ -4402,9 +4402,9 @@
       "clockRequirement": {
         "dateSystem": "1900",
         "requiredTimeZone": "Asia/Taipei",
-        "anchorLocalDate": "2026-11-28",
-        "anchorSerial": 46354,
-        "staleSavedTodaySerial": 46349,
+        "anchorLocalDate": "2026-11-29",
+        "anchorSerial": 46355,
+        "staleSavedTodaySerial": 46350,
         "staleCacheCellRef": "F2",
         "localTodayCellRef": "B3",
         "utcTodayCellRef": "B2"
@@ -4484,7 +4484,7 @@
           "operator": "equal",
           "priority": 5,
           "formulas": [
-            "46354"
+            "46355"
           ],
           "dxf": {
             "fillRgb": "FFC6EFCE",
@@ -4500,7 +4500,7 @@
           "operator": "equal",
           "priority": 6,
           "formulas": [
-            "46355"
+            "46356"
           ],
           "dxf": {
             "fillRgb": "FFC6EFCE",
@@ -4516,7 +4516,7 @@
           "operator": "equal",
           "priority": 7,
           "formulas": [
-            "46355"
+            "46356"
           ],
           "dxf": {
             "fillRgb": "FFFFEB9C",
@@ -4532,7 +4532,7 @@
           "operator": "equal",
           "priority": 8,
           "formulas": [
-            "46354"
+            "46355"
           ],
           "dxf": {
             "fillRgb": "FFFFEB9C",
@@ -4548,7 +4548,7 @@
           "operator": "greaterThan",
           "priority": 9,
           "formulas": [
-            "46354"
+            "46355"
           ],
           "dxf": {
             "fillRgb": "FFFFC7CE",
@@ -4565,7 +4565,7 @@
           "operator": "lessThan",
           "priority": 10,
           "formulas": [
-            "46355"
+            "46356"
           ],
           "dxf": {
             "fillRgb": "FFFFC7CE",
@@ -4672,8 +4672,8 @@
         }
       ],
       "expected": {
-        "inputSha256": "bf45d982a9cdb563065a0139e38034cac8d63b8d92543384ee2f19183141e809",
-        "savedSha256": "e03c0b3c65d71d73aadcf645d371793caa7e9f56a15e5761e4837d387dbe4b89",
+        "inputSha256": "026c61e0ce5f30409e2c64da76e9ca40edd437ab5cc88ddb6d11aa0c59e62465",
+        "savedSha256": "1b49d93a473499fa65b1dad3ee605f25474dec1d7fb0e7e7fb78f341e6caf22d",
         "provenance": "seed-hypothesis",
         "positiveRefs": [
           "B3",
@@ -4967,10 +4967,10 @@
       },
       "resavedByExcel": true,
       "resaveReceipt": {
-        "resavedAt": "2026-11-27T18:36:32.248Z",
+        "resavedAt": "2026-11-28T16:38:19.863Z",
         "excelVersion": "16.115",
-        "inputSha256": "bf45d982a9cdb563065a0139e38034cac8d63b8d92543384ee2f19183141e809",
-        "savedSha256": "e03c0b3c65d71d73aadcf645d371793caa7e9f56a15e5761e4837d387dbe4b89",
+        "inputSha256": "026c61e0ce5f30409e2c64da76e9ca40edd437ab5cc88ddb6d11aa0c59e62465",
+        "savedSha256": "1b49d93a473499fa65b1dad3ee605f25474dec1d7fb0e7e7fb78f341e6caf22d",
         "openedRepairFree": true
       }
     },
