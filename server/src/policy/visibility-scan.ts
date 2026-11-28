@@ -1,4 +1,4 @@
-import {attr,local,type Context,type Node} from './tree'
+import {attr,filterChildren,local,type Context,type Node} from './tree'
 const drawable=new Set(['r','wsp','wgp','sp','pic','grpSp','graphicFrame','cxnSp','drawing','c','row','oneCellAnchor','twoCellAnchor','absoluteAnchor'])
 function unsafe(key:string,value:string):boolean{
  const v=value.trim().toLowerCase()
@@ -22,6 +22,6 @@ export function scanVisibility(ctx:Context):void{
    }
    for(const child of n.children)visit(child,[...ancestors,n])
   };visit(root,[])
-  const prune=(n:Node)=>{n.children=n.children.filter(c=>!removals.has(c));n.children.forEach(prune)};prune(root)
+  const prune=(n:Node)=>{filterChildren(ctx,part,n,c=>!removals.has(c));n.children.forEach(prune)};if(removals.size)prune(root)
  }
 }

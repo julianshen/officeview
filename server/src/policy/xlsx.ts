@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import { all, attr, local, remove, type Context, type Node } from './tree'
+import { all, attr, filterChildren, local, removeAttr, removeDeep, setAttr, setChildren, setText, type Context, type Node } from './tree'
 
 const hidden = (node: Node) => /^(1|true)$/i.test(attr(node, 'hidden') ?? '')
 const colNumber = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0)
@@ -26,7 +26,7 @@ export function projectXlsx(ctx: Context): void {
     sheets.set(attr(sheet, 'name') ?? '', { path, hidden: isHidden, rows: [], cols: [] })
     if (isHidden) {
       deleted.add(index)
-      remove(wb!, sheet)
+      removeDeep(ctx, 'xl/workbook.xml', wb!, sheet)
       if (path) ctx.dropPart(path)
       if (state === 'hidden' || state === 'veryHidden') diagnostic(ctx, 'xl/workbook.xml', sheet, 'state')
       else ctx.diagnostics.push({ code: 'hidden-unrecognised', part: 'xl/workbook.xml', element: sheet.name, attr: 'state', value: state })
@@ -36,8 +36,8 @@ export function projectXlsx(ctx: Context): void {
     const id = attr(name, 'localSheetId')
     if (id === undefined) continue
     const index = Number(id)
-    if (deleted.has(index)) remove(wb, name)
-    else name.attrs.localSheetId = String(index - [...deleted].filter(n => n < index).length)
+    if (deleted.has(index)) removeDeep(ctx, 'xl/workbook.xml', wb, name)
+    else setAttr(ctx, 'xl/workbook.xml', name, 'localSheetId', String(index - [...deleted].filter(n => n < index).length))
   }
 
   for (const [part, root] of [...ctx.parts]) {
@@ -65,7 +65,7 @@ export function projectXlsx(ctx: Context): void {
         if (attr(row, 'hidden') !== undefined && !/^(0|false)$/i.test(attr(row, 'hidden')!)) sheet?.rows.push(rowIndex)
         if (rowHidden) { ctx.handled.add(row); diagnostic(ctx, part, row, 'hidden') }
         let column = 0
-        row.children = row.children.filter(cell => {
+        filterChildren(ctx, part, row, cell => {
           if (local(cell.name) !== 'c') return true
           const ref = attr(cell, 'r')?.match(/^([A-Z]+)/i)
           column = ref ? colNumber(ref[1]!) : column + 1
@@ -75,7 +75,7 @@ export function projectXlsx(ctx: Context): void {
     }
     if (/^xl\/drawings\/[^/]+\.xml$/.test(part)) {
       for (const anchor of [...all(root, 'twoCellAnchor'), ...all(root, 'oneCellAnchor'), ...all(root, 'absoluteAnchor')]) if (all(anchor, 'cNvPr').some(hidden)) {
-        diagnostic(ctx, part, anchor); remove(root, anchor)
+        diagnostic(ctx, part, anchor); removeDeep(ctx, part, root, anchor)
       }
     }
   }
@@ -117,9 +117,9 @@ function emptyItems(ctx: Context, part: string, root: Node) {
   const lists = new Set(['sharedItems', 'groupItems', 'items', 'levels', 'members', 'selections', 'bounds', 'state', 'timelineState'])
   const visit = (node: Node) => {
     if (lists.has(local(node.name))) {
-      node.children = []; delete node.text
-      for (const key of Object.keys(node.attrs)) if (local(key) !== 'count' && !key.startsWith('xmlns')) delete node.attrs[key]
-      node.attrs.count = '0'
+      setChildren(ctx, part, node, []); setText(ctx, part, node, undefined)
+      for (const key of Object.keys(node.attrs)) if (local(key) !== 'count' && !key.startsWith('xmlns')) removeAttr(ctx, part, node, key)
+      setAttr(ctx, part, node, 'count', '0')
     } else node.children.forEach(visit)
   }
   visit(root); diagnostic(ctx, part, root)
@@ -137,6 +137,6 @@ export function purgeUnusedSharedStrings(ctx: Context): void {
     }
   }
   all(sst, 'si').forEach((si, index) => {
-    if (!used.has(index) && (si.children.length || si.text)) { si.children = []; delete si.text; diagnostic(ctx, 'xl/sharedStrings.xml', si) }
+    if (!used.has(index) && (si.children.length || si.text)) { setChildren(ctx, 'xl/sharedStrings.xml', si, []); setText(ctx, 'xl/sharedStrings.xml', si, undefined); diagnostic(ctx, 'xl/sharedStrings.xml', si) }
   })
 }

@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import {inflateRawSync} from 'node:zlib'
 import {posix} from 'node:path'
 import {OfficePackage} from '../../src/core/zip'
-import {all,attr,readTree,writeTree,type Context,type Node,type PolicyDiagnostic} from './policy/tree'
+import {all,attr,filterChildren,readTree,removeDeep,writeTree,type Context,type Node,type PolicyDiagnostic} from './policy/tree'
 import {projectDocx} from './policy/docx'
 import {projectPptx} from './policy/pptx'
 import {projectXlsx,purgeUnusedSharedStrings} from './policy/xlsx'
@@ -44,18 +44,30 @@ export function admit(bytes:Uint8Array):{ok:true;format:Format}|{ok:false;code:'
 }
 
 export async function projectPackage(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full'):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
+ return project(pkg,format,contentPolicy)
+}
+
+/** TEST-ONLY seam (no production caller): `projectPackage` under `visible-only`, with `onTrees` called
+ * once at the end, before serialization, with every surviving XML tree and the set of parts an edit
+ * marked (it may include parts dropped later). The B3 differential test compares each tree's
+ * serialization with its read-time one to prove no part changed unmarked. */
+export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:{onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void}){
+ return project(pkg,format,'visible-only',hooks)
+}
+
+async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks?:{onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void}):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
  if(contentPolicy==='full')return{pkg,contentPolicyId:'full@1',diagnostics:[]}
  if(contentPolicy!=='visible-only'||!['docx','xlsx','pptx'].includes(format))throw new PolicyError()
  try{
-  const parts=new Map<string,Node>(),original=new Map<string,Uint8Array>(),initial=new Map<string,string>(),removed=new Set<string>(),diagnostics:PolicyDiagnostic[]=[]
+  const parts=new Map<string,Node>(),read=new Map<string,Node>(),original=new Map<string,Uint8Array>(),removed=new Set<string>(),changed=new Set<string>(),diagnostics:PolicyDiagnostic[]=[]
   let remaining=96*1024*1024
   for(const path of pkg.paths()){
    const bytes=await pkg.bytes(path,remaining);if(!bytes)throw Error('missing part');remaining-=bytes.byteLength;original.set(path,bytes)
    if(/\.(?:xml|rels)$/i.test(path)){
-    const tree=readTree(new TextDecoder('utf-8',{fatal:true}).decode(bytes));parts.set(path,tree);initial.set(path,writeTree(tree))
+    const tree=readTree(new TextDecoder('utf-8',{fatal:true}).decode(bytes));parts.set(path,tree);read.set(path,tree)
    }
   }
-  const ctx:Context={parts,diagnostics,handled:new WeakSet(),dropPart(path){removed.add(path);parts.delete(path);const rel=posix.join(posix.dirname(path),'_rels',posix.basename(path)+'.rels');removed.add(rel);parts.delete(rel)}}
+  const ctx:Context={parts,diagnostics,handled:new WeakSet(),changed,dropPart(path){removed.add(path);parts.delete(path);const rel=posix.join(posix.dirname(path),'_rels',posix.basename(path)+'.rels');removed.add(rel);parts.delete(rel)}}
   // customXml/ holds data-store items (e.g. SharePoint schema metadata with
   // `ma:hidden`); no painter reads them, so they never travel (§6.4).
   for(const path of [...original.keys()])if(/^customXml\//i.test(path))ctx.dropPart(path)
@@ -65,17 +77,22 @@ export async function projectPackage(pkg:OfficePackage,format:Format,contentPoli
    if(path.endsWith('.rels')){
     const base=path==='_rels/.rels'?'':posix.dirname(path).replace(/(?:^|\/)\_rels$/,'')
     for(const n of all(tree,'Relationship')){if(attr(n,'TargetMode')==='External')continue;const target=attr(n,'Target')??'',resolved=target.startsWith('/')?target.slice(1):posix.normalize(posix.join(base,target))
-     if(removed.has(resolved)){const prune=(root:Node)=>{root.children=root.children.filter(c=>c!==n);root.children.forEach(prune)};prune(tree)}
+     if(removed.has(resolved))removeDeep(ctx,path,tree,n)
     }
    }
-   if(path==='[Content_Types].xml')tree.children.forEach(root=>{root.children=root.children.filter(n=>!removed.has((attr(n,'PartName')??'').replace(/^\//,'')))})
+   if(path==='[Content_Types].xml')tree.children.forEach(root=>filterChildren(ctx,path,root,n=>!removed.has((attr(n,'PartName')??'').replace(/^\//,''))))
   }
   scanVisibility(ctx)
   if(format==='xlsx')purgeUnusedSharedStrings(ctx)
+  // Fail closed: a mark on a part that is neither kept nor dropped names no part (a mistyped path).
+  for(const path of changed)if(!parts.has(path)&&!removed.has(path))throw Error(`edit marked an unknown part ${path}`)
+  hooks?.onTrees(parts,changed)
   const zip=new JSZip()
-  for(const [path,bytes]of original){if(removed.has(path))continue;const tree=parts.get(path),serialized=tree&&writeTree(tree)
-   // Untouched XML remains byte-identical, including declarations and comments.
-   zip.file(path,serialized!==undefined&&serialized!==initial.get(path)?serialized:bytes)
+  for(const [path,bytes]of original){if(removed.has(path))continue;const tree=parts.get(path)
+   if(tree===undefined&&read.has(path))throw Error(`part ${path} left the projection without dropPart`)
+   // Only an effectively edited part is serialized, once; untouched XML ships its original bytes
+   // (declarations and comments included). A tree replaced wholesale counts as edited.
+   zip.file(path,tree!==undefined&&(changed.has(path)||tree!==read.get(path))?writeTree(tree):bytes)
   }
   const out=await OfficePackage.load(await zip.generateAsync({type:'uint8array',compression:'DEFLATE'}))
   return{pkg:out,contentPolicyId:'visible-only@1',diagnostics}

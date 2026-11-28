@@ -1,4 +1,4 @@
-import { all, attr, local, type Context, type Node } from './tree'
+import { all, attr, filterChildren, local, type Context, type Node } from './tree'
 
 const visibility = new Set(['vanish', 'specVanish', 'webHidden'])
 const child = (node: Node | undefined, name: string) => node?.children.find(n => local(n.name) === name)
@@ -38,7 +38,7 @@ export function projectDocx(ctx: Context): void {
     if (!part.startsWith('word/')) continue
     if (/\/(?:comments[^/]*|people)\.xml$/.test(part)) { ctx.dropPart(part); continue }
     function visit(node: Node, ancestors: Node[]) {
-      node.children = node.children.filter(current => {
+      filterChildren(ctx, part, node, current => {
         const name = local(current.name)
         if (['commentRangeStart', 'commentRangeEnd', 'commentReference'].includes(name)) {
           ctx.diagnostics.push({ code: 'hidden-stripped', part, element: current.name }); return false

@@ -1,11 +1,44 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
 export interface Node { name:string; attrs:Record<string,string>; children:Node[]; text?:string }
 export interface PolicyDiagnostic {code:'hidden-stripped'|'hidden-unrecognised';part:string;element:string;attr?:string;value?:string}
-export interface Context {parts:Map<string,Node>;diagnostics:PolicyDiagnostic[];handled:WeakSet<Node>;dropPart(path:string):void}
+/** `changed`: the parts an edit effectively changed (B3). Only these are serialized; every other
+ * part ships its original bytes. `projectPackage` always supplies it; it is optional only so a
+ * hand-built Context (a projector unit test) need not. Edit Nodes only through the helpers below. */
+export interface Context {parts:Map<string,Node>;diagnostics:PolicyDiagnostic[];handled:WeakSet<Node>;dropPart(path:string):void;changed?:Set<string>}
 export const local=(name:string)=>name.slice(name.lastIndexOf(':')+1)
 export function all(root:Node,name:string):Node[]{const result:Node[]=[];const visit=(n:Node)=>{if(local(n.name)===name)result.push(n);n.children.forEach(visit)};visit(root);return result}
 export function attr(n:Node,name:string):string|undefined{for(const k in n.attrs)if(local(k)===name)return n.attrs[k];return undefined}
-export function remove(root:Node,target:Node):void{root.children=root.children.filter(n=>n!==target);for(const n of root.children)remove(n,target)}
+const mark=(ctx:Context,part:string)=>{ctx.changed?.add(part)}
+/** Marks `part` only when the value differs (or the key was absent). */
+export function setAttr(ctx:Context,part:string,n:Node,key:string,value:string):void{
+ if(Object.prototype.hasOwnProperty.call(n.attrs,key)&&n.attrs[key]===value)return
+ n.attrs[key]=value;mark(ctx,part)
+}
+/** Marks `part` only when the key was present. */
+export function removeAttr(ctx:Context,part:string,n:Node,key:string):void{
+ if(!Object.prototype.hasOwnProperty.call(n.attrs,key))return
+ delete n.attrs[key];mark(ctx,part)
+}
+/** Marks `part` only when the list changes: by length, or by identity at any index. */
+export function setChildren(ctx:Context,part:string,n:Node,children:Node[]):void{
+ const old=n.children;n.children=children
+ if(old.length!==children.length){mark(ctx,part);return}
+ for(let i=0;i<old.length;i++)if(old[i]!==children[i]){mark(ctx,part);return}
+}
+/** `keep` runs exactly once per child, in order (callers carry state and recurse in it). */
+export function filterChildren(ctx:Context,part:string,n:Node,keep:(child:Node)=>boolean):void{setChildren(ctx,part,n,n.children.filter(keep))}
+/** Removes `target` wherever it occurs under `root` (not `root` itself), walking the whole tree;
+ * marks `part` only if some node actually lost a child. */
+export function removeDeep(ctx:Context,part:string,root:Node,target:Node):void{
+ const visit=(n:Node)=>{if(n.children.includes(target))filterChildren(ctx,part,n,c=>c!==target);for(const c of n.children)visit(c)}
+ visit(root)
+}
+/** Marks `part` only when the text differs; `undefined` removes it. */
+export function setText(ctx:Context,part:string,n:Node,text:string|undefined):void{
+ const differs=n.text!==text
+ if(text===undefined)delete n.text;else n.text=text
+ if(differs)mark(ctx,part)
+}
 const parser=new XMLParser({preserveOrder:true,ignoreAttributes:false,attributeNamePrefix:'',parseTagValue:false,parseAttributeValue:false,trimValues:false,processEntities:true,htmlEntities:false,cdataPropName:'#cdata',commentPropName:'#comment'})
 // parseXml's (src/core/xml.ts) parser options; used only to word a refusal as parseXml did.
 const messageParser=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',attributesGroupName:'@attrs',parseAttributeValue:false,parseTagValue:false,trimValues:false,processEntities:true,htmlEntities:{} as unknown as boolean})
