@@ -254,6 +254,9 @@ export class DocumentHost {
   paintablesBuilt = 0
   /** TEST-visible: engine-values parses run (an eager open's, or a lazy build's). */
   engineParses = 0
+  /** TEST-ONLY (a render worker sets it from its init only under the pool's `testHooks`): each lazy engine-values parse
+   * waits this long first (awaited, so a terminate lands during it). */
+  engineParseHangMsForTests?: number
   /** Reads a 'full' deck's hidden units after its paintables exist (TEST-ONLY override: fault injection). */
   hiddenReader: (doc: PptxDocument, paintables: PaintableArray) => Promise<number[]> = (doc, paintables) => hiddenUnits(doc, paintables.length)
   constructor(backend = serverBackend(), servedCacheBytes?: number) { this.backend = backend; installCanvasBackend(gateBackend(backend)); this.served = new ServedCache(servedCacheBytes) }
@@ -363,7 +366,9 @@ export class DocumentHost {
   private buildParsed(doc: OpenDoc): Promise<XlsxDocument> {
     if (doc.parsed) return Promise.resolve(doc.parsed)
     if (!doc.projectedPkg) return Promise.reject(new RenderRefusal('unknown-doc'))
-    doc.parsedBuild ??= detectAndParse(doc.projectedPkg).then((built) => {
+    const hang = this.engineParseHangMsForTests
+    const pkg = doc.projectedPkg
+    doc.parsedBuild ??= (hang ? new Promise<void>((r) => setTimeout(r, hang)).then(() => detectAndParse(pkg)) : detectAndParse(pkg)).then((built) => {
       this.engineParses++
       doc.parsedBuild = undefined
       if (this.docs.get(doc.key) !== doc) throw new RenderRefusal('unknown-doc')

@@ -294,6 +294,28 @@ at 200,000 rows, 11766 against 7350 at one million), and for the 50,000 and 200,
 (base open 19.4 to 27.6 s). The tiles open alone is faster in every row. A tiles session that never runs a units job
 (the stream server's normal path) gets the faster open and the smaller retained heap, and one that does pays more.
 
+## M4: Task 4, the units prepare through the pool
+
+Owner decision 2026-11-28 (Task 4): before a units `render` or `text` job on an entry whose paintables the worker has not
+built, the pool posts `units-prepare` (the lazy engine parse and `getPaintables`) under `openDeadlineMs` (30 s default),
+inside the job's exclusive turn; the job then runs under `renderDeadlineMs` (2000 ms) alone. No deadline changed.
+
+Measured through `Pool` on macOS (a scratchpad script, one worker, `recyclePages: 1`): tiles open, one tile (its page
+recycles the worker), then a units render of unit 0 at scale 1, which re-opens the entry as `'tiles'` and prepares it.
+The prepare is timed around the pool's private step; "render call" is the whole `pool.render` (re-open, prepare, render).
+ms, single runs; the machine's load average was 6 to 33 during the session.
+
+| fixture, policy | tiles open | prepare | render call | outcome |
+| --- | --- | --- | --- | --- |
+| 200k rows, full | 3273, 3201 | 3984, 3966 | 7475, 7397 | ok, retired 0 |
+| 200k rows, visible-only | 9910, 9834 | 4067, 4076 | 13813, 13741 | ok, retired 0 |
+| 50k rows, full | 927 | 949 | 1884 | ok, retired 0 |
+| control: 200k rows, full, prepare disabled | 3689 | none | 5512 | `RenderTimeout`, retired 1 |
+
+The prepare at 200,000 rows takes about 4.0 s, under the 30 s open deadline, and the render that follows fits the 2 s
+render deadline. With the prepare step disabled (the worker's `unitsPath` fallback carries the build, as before Task 4),
+the same render times out and retires the worker.
+
 ## Corrections to the sections above
 
 - The first set's container `Pool.open` visible-only result ("no gain", +1.1 s) is superseded by M1.

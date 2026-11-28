@@ -129,7 +129,7 @@ export const sheetViewJobBytes = (job: SheetViewJob) => orderBytes(sheetViewNext
  * 0 for no view or the identity view. */
 const viewOrderBytes = (view: CanonicalView | undefined) => view ? orderBytes(view) : 0
 /** `servedCacheBytes`: the worker's served-index bound per document (R6 default 32 MiB). */
-export interface PoolOptions { /** Piece 4 (tests shorten it): the show-plan job deadline, default `SHOW_PLAN_DEADLINE_MS`. */ showDeadlineMs?: number; workers?: number; caps?: Caps; recyclePages?: number; now?: () => number; testHooks?: boolean; openDeadlineMs?: number; servedCacheBytes?: number; /** Piece 5 (D21): ffmpeg and the media temp dir, forwarded in each worker's init. */ media?: { info: FfmpegInfo; dir: string }; /** TEST-ONLY (honoured with `testHooks`): every media probe is held this long (`MediaTableSeams.hangMs`). */ mediaHoldMs?: number; /** TEST-ONLY (honoured with `testHooks`): the media warm-up and media job deadline, default `MEDIA_JOB_DEADLINE_MS`. */ mediaDeadlineMs?: number; /** TEST-ONLY (honoured with `testHooks`): `after-part`, `mediaPart` never answers once it wrote its file. */ mediaWedge?: 'after-part'; /** TEST-ONLY (honoured with `testHooks`): builds each worker in place of `new Worker` (`worker-start.ts` seam). */ workerFactoryForTests?: (url: string, options: WorkerOptions) => Worker; /** TEST-ONLY (honoured with `testHooks`): the start bound, default `WORKER_LOAD_BOUND_MS`. */ workerLoadBoundMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): the prep deadline's cap, default `PREP_DEADLINE_CAP_MS`. */ prepDeadlineCapMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each cold port build waits this long first. */ prepHangMsForTests?: number }
+export interface PoolOptions { /** Piece 4 (tests shorten it): the show-plan job deadline, default `SHOW_PLAN_DEADLINE_MS`. */ showDeadlineMs?: number; workers?: number; caps?: Caps; recyclePages?: number; now?: () => number; testHooks?: boolean; openDeadlineMs?: number; servedCacheBytes?: number; /** Piece 5 (D21): ffmpeg and the media temp dir, forwarded in each worker's init. */ media?: { info: FfmpegInfo; dir: string }; /** TEST-ONLY (honoured with `testHooks`): every media probe is held this long (`MediaTableSeams.hangMs`). */ mediaHoldMs?: number; /** TEST-ONLY (honoured with `testHooks`): the media warm-up and media job deadline, default `MEDIA_JOB_DEADLINE_MS`. */ mediaDeadlineMs?: number; /** TEST-ONLY (honoured with `testHooks`): `after-part`, `mediaPart` never answers once it wrote its file. */ mediaWedge?: 'after-part'; /** TEST-ONLY (honoured with `testHooks`): builds each worker in place of `new Worker` (`worker-start.ts` seam). */ workerFactoryForTests?: (url: string, options: WorkerOptions) => Worker; /** TEST-ONLY (honoured with `testHooks`): the start bound, default `WORKER_LOAD_BOUND_MS`. */ workerLoadBoundMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): the prep deadline's cap, default `PREP_DEADLINE_CAP_MS`. */ prepDeadlineCapMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each cold port build waits this long first. */ prepHangMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each lazy engine-values parse (a units prepare's, or a units job's fallback) waits this long first. */ engineParseHangMsForTests?: number }
 
 const WORKER_URL = resolve(import.meta.dir, 'worker/render-worker.ts')
 const PRELOAD = resolve(import.meta.dir, '../../scripts/stream-s0/napi-preload.ts')
@@ -148,6 +148,9 @@ interface Slot {
   /** Resolves when the current worker's `close` event fires. */
   whenClosed: Promise<void>
   docs: Map<string, string>       // docRef|policy → docKey on this worker
+  /** Large-open speed Part A, Task 4: the `docs` keys whose entry has its paintables on this worker (a units open, a
+   * non-XLSX entry, or a units prepare that succeeded). Loses a key whenever `docs` does. */
+  prepared: Set<string>
   pages: number
   parses: number
   /** Piece 5: media probes run by the current worker. */
@@ -184,6 +187,9 @@ export class Pool {
   private readonly startOptions: StartOptions
   private readonly prepCapMs: number
   private prepHangMs?: number
+  private readonly engineParseHangMs?: number
+  /** Task 4: units prepares posted. */
+  private unitsPrepares = 0
   /** Fix round 1: prep jobs posted (a warm port's included). */
   private sheetPreps = 0
   /**
@@ -249,9 +255,10 @@ export class Pool {
     this.mediaDeadlineMs = (this.testHooks ? opts.mediaDeadlineMs : undefined) ?? MEDIA_JOB_DEADLINE_MS
     this.prepCapMs = (this.testHooks ? opts.prepDeadlineCapMsForTests : undefined) ?? PREP_DEADLINE_CAP_MS
     this.prepHangMs = this.testHooks ? opts.prepHangMsForTests : undefined
+    this.engineParseHangMs = this.testHooks ? opts.engineParseHangMsForTests : undefined
     this.startOptions = this.testHooks ? { ...(opts.workerFactoryForTests ? { create: opts.workerFactoryForTests } : {}), ...(opts.workerLoadBoundMsForTests ? { boundMs: opts.workerLoadBoundMsForTests } : {}) } : {}
     for (let i = 0; i < (opts.workers ?? defaultWorkers()); i++) {
-      const slot = { index: i, busy: false, queue: [], pending: new Map(), docs: new Map(), pages: 0, parses: 0, probes: 0, generation: 0, closed: false, prep: 0 } as unknown as Slot
+      const slot = { index: i, busy: false, queue: [], pending: new Map(), docs: new Map(), prepared: new Set(), pages: 0, parses: 0, probes: 0, generation: 0, closed: false, prep: 0 } as unknown as Slot
       this.attach(slot)
       this.slots.push(slot)
     }
@@ -300,7 +307,7 @@ export class Pool {
     // The init goes first (messages are ordered), so every later job sees the media config. Its reply is unawaited here
     // (the start gate takes it as the load signal); a worker whose init fails has media off (every entry
     // `media-unavailable`).
-    worker.post({ type: 'init', id: this.nextId++, ...(this.media && prefix ? { media: { ...this.media, prefix } } : {}), ...(this.mediaHoldMs ? { mediaHoldMs: this.mediaHoldMs } : {}), ...(this.mediaWedge ? { testWedge: this.mediaWedge } : {}), ...(this.testHooks ? { countReplays: true as const } : {}) } satisfies WorkerRequest)
+    worker.post({ type: 'init', id: this.nextId++, ...(this.media && prefix ? { media: { ...this.media, prefix } } : {}), ...(this.mediaHoldMs ? { mediaHoldMs: this.mediaHoldMs } : {}), ...(this.mediaWedge ? { testWedge: this.mediaWedge } : {}), ...(this.testHooks ? { countReplays: true as const } : {}), ...(this.engineParseHangMs ? { engineParseHangMs: this.engineParseHangMs } : {}) } satisfies WorkerRequest)
     on.close = () => {
       // First, before anything awaiting the close (`replace`, a dying job's refund) resumes: its probes are killed
       // (their exits are reaped on this thread) and its staged files deleted.
@@ -309,7 +316,7 @@ export class Pool {
       markClosed()
       if (slot.worker !== worker) return
       slot.closed = true
-      slot.docs.clear()
+      slot.docs.clear(); slot.prepared.clear()
       this.settle(slot, 'worker died')
     }
   }
@@ -399,10 +406,29 @@ export class Pool {
     if (!reply.ok) throw new RenderFailed(reply.error, reply.refusal)
     const open = reply.result as OpenResult
     slot.docs.set(k, open.docKey)
+    // Task 4: a units open builds the paintables eagerly, and only an XLSX entry a tiles open created leaves them out.
+    if (sheetMode === 'units' || open.format !== 'xlsx') slot.prepared.add(k)
     // Ruling B1: a tiles-mode open advertises an over-limit unit as the refusal unit; the prepare grants (units-mode
     // text ops) keep the true sizes, so a tiles (re)open never replaces sizes a units open recorded.
     if (sheetMode === 'units' || !this.unitSizes.has(k)) this.unitSizes.set(k, open.units)
     return { docKey: open.docKey, open }
+  }
+
+  /**
+   * Large-open speed Part A, Task 4 (owner decision 2026-11-28): before a units job (`render`, `text`) on an entry whose
+   * paintables this worker has not built (an XLSX entry a tiles open created, a recycle's re-open included), the
+   * `units-prepare` step builds them (the lazy engine parse) under `openDeadlineMs`, inside the job's exclusive turn,
+   * so the job runs under the render deadline alone. A timeout retires the worker and throws `RenderTimeout`, as an
+   * open timeout does; a worker refusal is `RenderFailed` with its code. Skipped once the slot knows the entry
+   * `prepared`.
+   */
+  private async unitsPrepare(slot: Slot, k: string, docKey: string): Promise<void> {
+    if (slot.prepared.has(k)) return
+    this.unitsPrepares++
+    const reply = await this.post(slot, { type: 'units-prepare', id: this.nextId++, docKey }, this.openDeadlineMs)
+    if (reply === 'timeout') { await this.replace(slot); this.retired++; throw new RenderTimeout() }
+    if (!reply.ok) throw new RenderFailed(reply.error, reply.refusal)
+    slot.prepared.add(k)
   }
 
   /** Registers the bytes and parses on the docRef's worker. */
@@ -946,6 +972,8 @@ export class Pool {
         const generation = slot.generation
         try {
           const { docKey } = await this.ensureOpen(slot, job.docRef, job.contentPolicy)
+          if (signal?.aborted) throw new ShowCancelled()
+          await this.unitsPrepare(slot, k, docKey)
           // Checked before every post (after the reopen, and between a prepare and its retry): a closed socket's
           // text op stops at the next await.
           const post = (j: TextJob, owner: Job, grant?: number) => {
@@ -998,6 +1026,8 @@ export class Pool {
     const { docKey } = await this.ensureOpen(slot, job.docRef, job.contentPolicy)
     // Again after the (re)open: a socket that closed while the document was parsed gets no render.
     if (signal?.aborted) throw new ShowCancelled()
+    await this.unitsPrepare(slot, `${job.docRef}|${job.contentPolicy}`, docKey)
+    if (signal?.aborted) throw new ShowCancelled()
     const msg: WorkerRequest = { type: 'render', id: this.nextId++, docKey, unitIndex: job.unitIndex, scale: job.scale, projection: job.projection, mark: job.mark, ...(job.missingFaces ? { missingFaces: job.missingFaces } : {}), ...(this.testHooks && job.hangMs ? { hangMs: job.hangMs } : {}), ...(this.testHooks && job.crash ? { crash: true } : {}) }
     const r = await this.runJob(slot, admitted, msg)
     if (slot.pages >= this.recyclePages) { await this.replace(slot); this.recycled++ }
@@ -1043,7 +1073,7 @@ export class Pool {
       old.terminate()
       await closed
     }
-    slot.docs.clear(); slot.pages = 0; slot.parses = 0; slot.probes = 0; slot.generation++
+    slot.docs.clear(); slot.prepared.clear(); slot.pages = 0; slot.parses = 0; slot.probes = 0; slot.generation++
     if (!this.disposed) this.attach(slot)
   }
 
@@ -1054,7 +1084,7 @@ export class Pool {
     if (i === undefined) return
     const slot = this.slots[i]!, k = `${docRef}|${policy}`, docKey = slot.docs.get(k)
     if (!docKey) return
-    slot.docs.delete(k)
+    slot.docs.delete(k); slot.prepared.delete(k)
     void this.exclusive(slot, () => this.post(slot, { type: 'drop', id: this.nextId++, docKey })).catch(() => {})
   }
 
@@ -1080,7 +1110,7 @@ export class Pool {
       workers: this.slots.map((s) => ({ index: s.index, generation: s.generation, pages: s.pages, parses: s.parses, probes: s.probes, docs: s.docs.size, busy: s.busy, closed: s.closed })),
       reserved: this.admission.reserved, running: this.admission.runningCount, queued: this.admission.queued,
       prep: { ...this.prep, bound: this.slots.length * SHOW_BUILD_BYTES },
-      retired: this.retired, recycled: this.recycled, encodes: this.encodes, sheetPreps: this.sheetPreps, viewReleases: this.viewReleases, affinity: Object.fromEntries(this.affinity), unitSizes: this.unitSizes.size,
+      retired: this.retired, recycled: this.recycled, encodes: this.encodes, sheetPreps: this.sheetPreps, unitsPrepares: this.unitsPrepares, viewReleases: this.viewReleases, affinity: Object.fromEntries(this.affinity), unitSizes: this.unitSizes.size,
       /** Fix round 2: probe runs spawned for workers and not yet exited (reaped), retired workers' included. */
       probesRunning: this.probesRunning(),
     }
