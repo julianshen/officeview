@@ -1,30 +1,60 @@
-import { XMLParser } from 'fast-xml-parser'
-import { parseXml } from '../../../src/core/xml'
+import { XMLParser, XMLValidator } from 'fast-xml-parser'
 export interface Node { name:string; attrs:Record<string,string>; children:Node[]; text?:string }
 export interface PolicyDiagnostic {code:'hidden-stripped'|'hidden-unrecognised';part:string;element:string;attr?:string;value?:string}
 export interface Context {parts:Map<string,Node>;diagnostics:PolicyDiagnostic[];handled:WeakSet<Node>;dropPart(path:string):void}
 export const local=(name:string)=>name.slice(name.lastIndexOf(':')+1)
 export function all(root:Node,name:string):Node[]{const result:Node[]=[];const visit=(n:Node)=>{if(local(n.name)===name)result.push(n);n.children.forEach(visit)};visit(root);return result}
-export function attr(n:Node,name:string):string|undefined{return Object.entries(n.attrs).find(([k])=>local(k)===name)?.[1]}
+export function attr(n:Node,name:string):string|undefined{for(const k in n.attrs)if(local(k)===name)return n.attrs[k];return undefined}
 export function remove(root:Node,target:Node):void{root.children=root.children.filter(n=>n!==target);for(const n of root.children)remove(n,target)}
 const parser=new XMLParser({preserveOrder:true,ignoreAttributes:false,attributeNamePrefix:'',parseTagValue:false,parseAttributeValue:false,trimValues:false,processEntities:true,htmlEntities:false,cdataPropName:'#cdata',commentPropName:'#comment'})
-export function readTree(xml:string):Node{
- // The library validator supplies the same well-formedness/scalar checks as
- // parsing; retain qualified names and ordered text separately for serialization.
- if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw new Error('unsupported-format: XML declarations')
- try { parseXml(xml) } catch (error) {
-  // Empty self-closing roots are well-formed but the library's normalized
-  // object-only helper rejects their scalar representation. Ordered tree below
-  // still requires exactly one real element. All validation errors propagate.
-  if (!(error instanceof Error) || error.message !== 'Unexpected XML root shape') throw error
+// parseXml's (src/core/xml.ts) parser options; used only to word a refusal as parseXml did.
+const messageParser=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',attributesGroupName:'@attrs',parseAttributeValue:false,parseTagValue:false,trimValues:false,processEntities:true,htmlEntities:{} as unknown as boolean})
+// The XML 1.0 Char production. Numeric references to anything else are refused before parsing.
+const isXmlChar=(cp:number)=>cp===0x9||cp===0xA||cp===0xD||(cp>=0x20&&cp<=0xD7FF)||(cp>=0xE000&&cp<=0xFFFD)||(cp>=0x10000&&cp<=0x10FFFF)
+function checkNumericReferences(xml:string):void{
+ // The library validator accepts `&#x0;` and `&#xD800;`, so this class keeps its own scan
+ // (the same scan, and message, as the client's parseXml). Comment, CDATA and PI text is skipped.
+ const sanitized=xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g,'')
+ const regex=/&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));/g
+ let match:RegExpExecArray|null
+ while((match=regex.exec(sanitized))!==null){
+  const cp=match[1]!==undefined?parseInt(match[1],10):parseInt(match[2],16)
+  if(Number.isNaN(cp)||!isXmlChar(cp))throw new Error(`Invalid XML numeric character reference: ${match[0]} (U+${cp.toString(16).toUpperCase()})`)
  }
- const convert=(items:any[]):Node[]=>items.flatMap(item=>Object.entries(item).filter(([name])=>name!==':@').map(([name,value]):Node=>{
-  if(name==='#text')return{name,attrs:{},children:[],text:String(value)}
-  if(name==='#cdata'||name==='#comment')return{name,attrs:{},children:[],text:(value as any[]).map(v=>v['#text']??'').join('')}
-  return{name,attrs:{...(item[':@']??{})},children:Array.isArray(value)?convert(value):[]}
- }))
- const root={name:'#document',attrs:{},children:convert(parser.parse(xml))}
- if(root.children.filter(n=>!n.name.startsWith('#')&&!n.name.startsWith('?')).length!==1)throw new Error('unsupported-format: XML root')
+}
+export function readTree(xml:string):Node{
+ // One parse per part. The checks below are the ones the client's parseXml ran before its own
+ // (second) parse, in the same order and with the same messages; that parse's own throws are a
+ // subset of the ordered parse's below (same tokenizer, and the names that differ by option are
+ // refused by the validator). policy-tree-rejection.test.ts pins every class.
+ if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw new Error('unsupported-format: XML declarations')
+ const checked=xml.charCodeAt(0)===0xfeff?xml.slice(1):xml
+ checkNumericReferences(checked)
+ const check=XMLValidator.validate(checked)
+ if(check!==true)throw new Error(`XML validation failed: ${JSON.stringify(check)}`)
+ const convert=(items:any[]):Node[]=>{
+  const out:Node[]=[]
+  for(const item of items)for(const name in item){
+   if(name===':@')continue
+   const value=item[name]
+   if(name==='#text')out.push({name,attrs:{},children:[],text:String(value)})
+   else if(name==='#cdata'||name==='#comment'){let text='';for(const v of value as any[])text+=v['#text']??'';out.push({name,attrs:{},children:[],text})}
+   else out.push({name,attrs:{...(item[':@']??{})},children:Array.isArray(value)?convert(value):[]})
+  }
+  return out
+ }
+ let items:any[]
+ try{items=parser.parse(xml)}catch(error){
+  // parseXml's own parse used to run first (BOM-stripped text, its options), so its error won
+  // when both failed. On this path only, re-run it so the refusal keeps that message (a BOM
+  // shifts the positions by one); if it parses, this parse's error stands.
+  messageParser.parse(checked)
+  throw error
+ }
+ const root={name:'#document',attrs:{},children:convert(items)}
+ let elements=0
+ for(const n of root.children)if(!n.name.startsWith('#')&&!n.name.startsWith('?'))elements++
+ if(elements!==1)throw new Error('unsupported-format: XML root')
  return root
 }
 const escape=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/\r/g,'&#13;')
