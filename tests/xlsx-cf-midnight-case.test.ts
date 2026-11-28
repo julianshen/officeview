@@ -524,3 +524,113 @@ describe('a workbook with no path, and the launch preflight (fix round 4)', () =
     expect(clash.counts()).toEqual({ opened: 0, closed: 0 })
   })
 })
+
+/* ------------------------------------------------------------------ */
+/* Rehearsal mode (--rehearse-now): the night's sequence, now.          */
+/* ------------------------------------------------------------------ */
+
+/** A stateful stand-in Excel behind `osascript` and `open` on PATH: one pathless workbook, then the fixture once opened. */
+const FAKE_EXCEL = (state: string) => `#!/usr/bin/env node
+const fs = require('node:fs'), STATE = ${JSON.stringify(state)}
+const read = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } catch { return { open: null, calculated: false, log: [] } } }
+const write = s => fs.writeFileSync(STATE, JSON.stringify(s))
+const s = read(), args = process.argv.slice(2), lines = []
+for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
+let depth = 0
+for (const l of lines) {
+  if (l === 'try') { depth++; continue }
+  if (l === 'end try') { depth--; continue }
+  if (/full name of|POSIX path of/.test(l) && depth === 0) { process.stderr.write('execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
+}
+const body = lines.join('\\n')
+const fail = m => { process.stderr.write('execution error: ' + m + ' (-2700)\\n'); process.exit(1) }
+const target = (body.match(/if p is "([^"]+)" then set wb/) || [])[1]
+const has = target !== undefined && s.open === target
+let kind = 'unknown'
+if (body.includes('set end of out to (n')) kind = 'listing'
+else if (body.includes('close wb saving no')) kind = 'close'
+else if (body.includes('activate object wb')) kind = 'setup'
+else if (body.includes('display format')) kind = body.includes('\\ncalculate\\n') ? 'calculate' : 'readout'
+else if (body.includes('return "front"')) kind = 'front'
+else if (body.includes('return "found"')) kind = 'locate'
+s.log.push(kind); write(s)
+if (kind === 'listing') { process.stdout.write(['Microsoft PowerPoint 的圖表:::', ...(s.open ? [s.open.split('/').pop() + ':::' + s.open] : [])].join('|||') + '\\n'); process.exit(0) }
+if (kind === 'front') { if (!s.open) fail('the front workbook path is unreadable'); const f = (body.match(/if ap is not "([^"]+)"/) || [])[1]; if (f !== s.open) fail('the front workbook is not the target'); process.stdout.write('front\\n'); process.exit(0) }
+if (kind === 'locate') { if (!has) fail('the target workbook is not open'); process.stdout.write('found\\n'); process.exit(0) }
+if (!has) fail('the target workbook is not open')
+if (kind === 'close') { s.open = null; write(s); process.stdout.write('closed\\n'); process.exit(0) }
+if (kind === 'setup') { process.stdout.write('ok\\n'); process.exit(0) }
+if (kind === 'readout' || kind === 'calculate') {
+  if (kind === 'calculate') { s.calculated = true; write(s) }
+  const now = s.calculated ? '46355.0001' : '46354.99'
+  const refs = [...body.matchAll(/set end of outList to \\("([A-Z]+[0-9]+)"/g)].map(m => m[1])
+  process.stdout.write(['nowBefore:::' + now + ':::', ...refs.map(r => r + ':::46354:::missing value'), 'nowAfter:::' + now + ':::'].join('|||') + '\\n'); process.exit(0)
+}
+fail('unexpected script')
+`
+const FAKE_OPEN = (state: string) => `#!/usr/bin/env node
+const fs = require('node:fs'); const s = (() => { try { return JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8')) } catch { return { open: null, calculated: false, log: [] } } })()
+s.open = process.argv[process.argv.length - 1]; s.log.push('open'); fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s))
+`
+/** A 1x1 white PNG: a screenshot without the markers (unmeasurable), which a rehearsal records as such. */
+const FAKE_SCREENCAPTURE = `#!/usr/bin/env node
+require('node:fs').writeFileSync(process.argv[process.argv.length - 1], Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC', 'base64'))
+`
+describe('rehearsal mode (--rehearse-now)', () => {
+  const c = caseFor(NIGHT)
+  it('the output directory is required and never inside the fixtures or the refs', async () => {
+    const { rehearsalOutDir } = await import('../scripts/cf-refs/capture-midnight')
+    expect(() => rehearsalOutDir(undefined)).toThrow(/needs --out/)
+    expect(() => rehearsalOutDir(resolve(__dirname, 'fixtures/xlsx-cf/refs'))).toThrow(/inside/)
+    expect(() => rehearsalOutDir(resolve(__dirname, 'fixtures/xlsx-cf/x'))).toThrow(/inside/)
+    expect(() => rehearsalOutDir(resolve(__dirname, 'fixtures'))).toThrow(/inside/)
+    expect(rehearsalOutDir('/tmp/rehearsal-x')).toBe('/tmp/rehearsal-x')
+  })
+  it('runs the night\'s sequence now with no date refusals: same scripts in the same order, instants a minute apart, screenshots only under --out', async () => {
+    // Started on another day than the case's night, at 14:00: a real run refuses; a rehearsal runs.
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, startAt: at('2026-12-09', '14:00') })
+    const { sidecar } = await runMidnightCapture(c, run.deps, { outDir: '/tmp/rehearsal-out' })
+    expect(sidecar.rehearsal).toBe('REHEARSAL — not evidence')
+    const kinds = run.scripts.map(s => s.lines.includes('calculate') ? 'calculate' : s.lines.some(l => l.includes('display format')) ? 'readout' : s.lines.includes('return "front"') ? 'front' : 'setup')
+    expect(kinds).toEqual(['setup', 'front', 'front', 'readout', 'front', 'front', 'readout', 'front', 'calculate'])
+    const target = resolve(__dirname, '..', c.saved)
+    expect(run.scripts[0]!.lines).toEqual(midnightSetupScript(target, 'Sheet1'))
+    expect(run.scripts[3]!.lines).toEqual(midnightReadoutScript(target, 'Sheet1', [...MIDNIGHT_CELLS.map(x => x.ref), MIDNIGHT_SENTINELS.today], false))
+    expect(run.scripts[6]!.at - run.scripts[3]!.at).toBeGreaterThanOrEqual(60_000)
+    expect(run.shots.every(x => x.path.startsWith('/tmp/rehearsal-out/'))).toBe(true)
+    expect(run.shots.length).toBe(5)
+    expect(run.closedPaths).toEqual([target])
+    const { rehearsalSummary } = await import('../scripts/cf-refs/capture-midnight')
+    const lines = rehearsalSummary(sidecar)
+    expect(lines[0]).toMatch(/REHEARSAL — not evidence/)
+    expect(lines.filter(l => /cells read/.test(l))).toHaveLength(3)
+  })
+  describe('against a stand-in Excel (osascript, open, screencapture, caffeinate on PATH)', () => {
+    let dir = '', state = '', out = '', previousPath: string | undefined
+    beforeAll(async () => {
+      const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs')
+      const { tmpdir } = await import('node:os')
+      dir = mkdtempSync(resolve(tmpdir(), 'fake-excel-')); state = resolve(dir, 'state.json'); out = resolve(dir, 'out')
+      for (const [name, body] of [['osascript', FAKE_EXCEL(state)], ['open', FAKE_OPEN(state)], ['screencapture', FAKE_SCREENCAPTURE], ['caffeinate', '#!/bin/sh\nexit 0\n']] as const) {
+        writeFileSync(resolve(dir, name), body); chmodSync(resolve(dir, name), 0o755)
+      }
+      previousPath = process.env.PATH; process.env.PATH = `${dir}:${previousPath}`
+    })
+    afterAll(() => { process.env.PATH = previousPath })
+    it('the preflight, then the whole real sequence through the production dependencies, closing the fixture by path', async () => {
+      const { readFileSync, existsSync } = await import('node:fs')
+      let clock = at('2026-12-09', '14:00')
+      const deps: MidnightCaptureDeps = { ...realMidnightDeps(), idleSeconds: () => 3600, displayLocked: () => false, now: () => clock, sleepUntil: async t => { if (t > clock) clock = t }, log: () => {} }
+      expect(runMidnightPreflight(c, deps)).toEqual({ workbooks: 1 })
+      const { sidecar } = await runMidnightCapture(c, deps, { outDir: out })
+      const log = (JSON.parse(readFileSync(state, 'utf8')) as { log: string[]; open: string | null }).log
+      expect(log).toEqual(['listing', 'front', 'locate', 'listing', 'open', 'listing', 'listing', 'setup', 'listing', 'front', 'listing', 'front', 'readout', 'listing', 'front', 'listing', 'front', 'readout', 'listing', 'front', 'calculate', 'close'])
+      expect((JSON.parse(readFileSync(state, 'utf8')) as { open: string | null }).open).toBeNull()
+      const instants = sidecar.instants as Array<{ cellValues: Record<string, string>; nowBefore: string; nowAfter: string }>
+      expect(instants.map(i => [Object.keys(i.cellValues).length, i.nowBefore, i.nowAfter])).toEqual([[35, '46354.99', '46354.99'], [35, '46354.99', '46354.99'], [35, '46355.0001', '46355.0001']])
+      for (const p of c.acrossMidnight!.screenshotPaths) expect(existsSync(resolve(out, p.split('/').pop()!)), p).toBe(true)
+      // Nothing under the refs.
+      for (const p of c.acrossMidnight!.screenshotPaths) expect(existsSync(resolve(__dirname, '..', p)), p).toBe(false)
+    })
+  })
+})

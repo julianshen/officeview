@@ -6,6 +6,8 @@
  *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight
  *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --dry-run   (prints the schedule, touches nothing)
  *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --preflight-only   (the launch preflight, then exits)
+ *   bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --rehearse-now --out <scratch dir>
+ *     (the whole real sequence now, two instants a minute apart, written only to <scratch dir>; REHEARSAL, never evidence)
  *
  * Every real run starts with the launch preflight (`runMidnightPreflight`, fix round 4): the night's read-only scripts
  * against the real Excel, so a script fault fails at launch (exit 3), never at 23:45.
@@ -322,7 +324,7 @@ export function runMidnightPreflight(c: CfOracleCase, deps: MidnightCaptureDeps)
 }
 
 /** One instant: checks, screenshot, readout, screenshot, checks. */
-async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: string, label: string, expectedDate: string, shots: readonly string[], calculate: boolean): Promise<MidnightInstantObservation & { startedAt: string; endedAt: string; raw: unknown }> {
+async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: string, label: string, expectedDate: string | undefined, shots: readonly string[], calculate: boolean): Promise<MidnightInstantObservation & { startedAt: string; endedAt: string; raw: unknown }> {
   const zone = c.clockRequirement!.requiredTimeZone
   const guard = (what: string) => {
     if (deps.displayLocked()) throw new MidnightAbort(`${label}: the display is locked (${what})`)
@@ -331,7 +333,8 @@ async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: strin
   }
   const startedAt = deps.now()
   const localDateBefore = localDateOf(startedAt, zone)
-  if (localDateBefore !== expectedDate) throw new MidnightAbort(`${label}: the local date is ${localDateBefore}, not ${expectedDate}`)
+  // A rehearsal (`expectedDate` undefined) skips only the date checks; every other step is the night's.
+  if (expectedDate !== undefined && localDateBefore !== expectedDate) throw new MidnightAbort(`${label}: the local date is ${localDateBefore}, not ${expectedDate}`)
   const refs = MIDNIGHT_CELLS.map(x => x.ref)
   let screen: Record<string, MidnightToken | 'unknown'> | undefined, screenAfter: Record<string, MidnightToken | 'unknown'> | undefined
   // Fix round 3: before the screenshot and before the readout, the target must be the only workbook of its name, at its
@@ -370,15 +373,23 @@ async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: strin
 }
 
 /** The whole run. Throws `MidnightAbort` (after closing the workbook it opened) on any refused check. */
-export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureDeps): Promise<{ capture: MidnightCapture; sidecar: Record<string, unknown> }> {
+/** Seconds between the rehearsal's two instants. */
+export const MIDNIGHT_REHEARSAL_GAP_MS = 60_000
+/**
+ * The run. `rehearsal` (`--rehearse-now`): the same sequence and the same script builders, now: setup immediately, instant
+ * 1 right after it, instant 2 a minute later, instant 3 after it; the zone, start-date, setup-time and instant date checks
+ * are skipped (nothing else); the screenshots go to `rehearsal.outDir`. Its sidecar is marked `rehearsal` and is never
+ * evidence.
+ */
+export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureDeps, rehearsal?: Readonly<{ outDir: string }>): Promise<{ capture: MidnightCapture; sidecar: Record<string, unknown> }> {
   if (!c.acrossMidnight || !c.clockRequirement) throw new MidnightAbort(`${c.id}: not an across-midnight case`)
   const zone = c.clockRequirement.requiredTimeZone, D = c.clockRequirement.anchorLocalDate, D1 = nextIso(D)
-  if (deps.ambientZone() !== zone) throw new MidnightAbort(`the host zone is ${deps.ambientZone()}, not the case zone ${zone}`)
+  if (!rehearsal && deps.ambientZone() !== zone) throw new MidnightAbort(`the host zone is ${deps.ambientZone()}, not the case zone ${zone}`)
   const start = deps.now()
-  if (localDateOf(start, zone) !== D) throw new MidnightAbort(`the host's local date is ${localDateOf(start, zone)}, but the case was built for ${D}: rebuild it for tonight first`)
-  const at = midnightSchedule(D, zone)
-  if (start > at.setup) throw new MidnightAbort(`started at ${new Date(start).toISOString()}, after the setup time ${MIDNIGHT_TIMES.setup}`)
-  const shots = c.acrossMidnight.screenshotPaths
+  if (!rehearsal && localDateOf(start, zone) !== D) throw new MidnightAbort(`the host's local date is ${localDateOf(start, zone)}, but the case was built for ${D}: rebuild it for tonight first`)
+  const at = rehearsal ? { setup: start, instant1: start, instant2: Number.NaN } : midnightSchedule(D, zone)
+  if (!rehearsal && start > at.setup) throw new MidnightAbort(`started at ${new Date(start).toISOString()}, after the setup time ${MIDNIGHT_TIMES.setup}`)
+  const shots = rehearsal ? c.acrossMidnight.screenshotPaths.map(p => resolve(rehearsal.outDir, p.split('/').pop()!)) : c.acrossMidnight.screenshotPaths
   const release = deps.keepAwake()
   let openSent = false
   const target = resolve(REPO_ROOT, c.saved)
@@ -390,7 +401,7 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
       if (deps.displayLocked()) throw new MidnightAbort(`setup: the display is locked (before ${what})`)
       const idle = deps.idleSeconds()
       if (!(idle >= MIDNIGHT_MIN_IDLE_SECONDS)) throw new MidnightAbort(`setup: the user is active (idle ${idle}s < ${MIDNIGHT_MIN_IDLE_SECONDS}s) before ${what}`)
-      if (localDateOf(deps.now(), zone) !== D) throw new MidnightAbort(`setup: the local date changed (before ${what})`)
+      if (!rehearsal && localDateOf(deps.now(), zone) !== D) throw new MidnightAbort(`setup: the local date changed (before ${what})`)
     }
     // Fix round 2: refuse when a workbook of the same name is already open (it could be addressed or closed instead of
     // the fixture); only the workbook this run opened (by full path, once the open was sent) is ever closed.
@@ -405,14 +416,14 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
     try { deps.excel(midnightSetupScript(target, c.sheet)) } catch (e) { throw new MidnightAbort(`setup: the setup script refused (${(e as Error).message})`) }
     deps.log(`setup done at ${new Date(deps.now()).toISOString()}`)
     await deps.sleepUntil(at.instant1)
-    const i1 = await instant(deps, c, target, 'instant 1', D, [shots[0]!, shots[1]!], false)
+    const i1 = await instant(deps, c, target, 'instant 1', rehearsal ? undefined : D, [shots[0]!, shots[1]!], false)
     deps.log(`instant 1 done at ${i1.endedAt}`)
-    await deps.sleepUntil(at.instant2)
-    const i2 = await instant(deps, c, target, 'instant 2', D1, [shots[2]!, shots[3]!], false)
+    await deps.sleepUntil(rehearsal ? deps.now() + MIDNIGHT_REHEARSAL_GAP_MS : at.instant2)
+    const i2 = await instant(deps, c, target, 'instant 2', rehearsal ? undefined : D1, [shots[2]!, shots[3]!], false)
     deps.log(`instant 2 done at ${i2.endedAt}`)
     let i3: Awaited<ReturnType<typeof instant>> | undefined
     try {
-      i3 = await instant(deps, c, target, 'instant 3', D1, [shots[4]!], true)
+      i3 = await instant(deps, c, target, 'instant 3', rehearsal ? undefined : D1, [shots[4]!], true)
     } catch (e) {
       if (!(e instanceof MidnightAbort)) throw e
       deps.log(`instant 3 not taken: ${e.message}`)
@@ -421,6 +432,7 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
     const capture: MidnightCapture = { anchorLocalDate: D, timeZone: zone, instants: [strip(i1), strip(i2), i3 ? strip(i3) : undefined] }
     const sha = (p: string) => createHash('sha256').update(deps.readFile(resolve(REPO_ROOT, p))).digest('hex')
     const sidecar = {
+      ...(rehearsal ? { rehearsal: 'REHEARSAL — not evidence' } : {}),
       caseId: c.id, anchorLocalDate: D, timeZone: zone, savedSha256: createHash('sha256').update(deps.readFile(resolve(REPO_ROOT, c.saved))).digest('hex'),
       instants: [i1, i2, ...(i3 ? [i3] : [])],
       screenshots: Object.fromEntries(shots.filter((_p, i) => i < 4 || i3).map(p => [p, sha(p)])),
@@ -431,6 +443,28 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
     if (openSent) { try { deps.closeWorkbook(target) } catch (e) { deps.log(`close failed: ${String(e)}`) } }
     release()
   }
+}
+
+/** The rehearsal's output directory: required, and never inside the fixtures tree or the refs directory. */
+export function rehearsalOutDir(dir: string | undefined): string {
+  if (!dir) throw new MidnightAbort('--rehearse-now needs --out <dir> (a scratch directory)')
+  const abs = resolve(dir)
+  for (const forbidden of [resolve(REPO_ROOT, 'tests/fixtures'), resolve(REPO_ROOT, 'tests/fixtures/xlsx-cf/refs')]) {
+    if (abs === forbidden || abs.startsWith(`${forbidden}/`)) throw new MidnightAbort(`--out ${abs} is inside ${forbidden}: a rehearsal never writes evidence paths`)
+  }
+  return abs
+}
+/** What each readout of a rehearsal returned, for the console. */
+export function rehearsalSummary(sidecar: Record<string, unknown>): string[] {
+  const out = ['REHEARSAL — not evidence (nothing is written to the refs or the manifest)']
+  const instants = (sidecar.instants ?? []) as Array<{ cellValues: Record<string, string>; displayFormat: Record<string, string>; nowBefore: string; nowAfter: string; screen?: unknown; startedAt: string }>
+  instants.forEach((i, k) => {
+    const filled = Object.values(i.displayFormat).filter(t => t !== 'none').length
+    out.push(`instant ${k + 1} at ${i.startedAt}: ${Object.keys(i.cellValues).length} cells read, ${filled} with a DXF fill, NOW() ${i.nowBefore} -> ${i.nowAfter}, screen ${i.screen ? 'measured' : 'unmeasurable'}`)
+  })
+  if (instants.length < 3) out.push('instant 3 not taken (see the log above)')
+  out.push(`decision (rehearsal, not evidence): ${JSON.stringify(sidecar.decision)}`)
+  return out
 }
 
 const osaExcel = (lines: readonly string[], timeout = 120_000): string =>
@@ -488,6 +522,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const at = midnightSchedule(c.clockRequirement.anchorLocalDate, c.clockRequirement.requiredTimeZone)
   console.log(`[cf-refs/capture-midnight] ${id} built for ${c.clockRequirement.anchorLocalDate} (${c.clockRequirement.requiredTimeZone}): setup ${new Date(at.setup).toISOString()}, instant 1 ${new Date(at.instant1).toISOString()}, instant 2 ${new Date(at.instant2).toISOString()}, instant 3 right after`)
   if (args.includes('--dry-run')) process.exit(0)
+  const rehearse = args.includes('--rehearse-now')
+  let outDir: string | undefined
+  if (rehearse) {
+    try { outDir = rehearsalOutDir(args.includes('--out') ? args[args.indexOf('--out') + 1] : undefined) } catch (e) { console.error(`[cf-refs/capture-midnight] ${(e as Error).message}`); process.exit(4) }
+    console.log('[cf-refs/capture-midnight] ======== REHEARSAL — not evidence ========')
+  }
   const deps = realMidnightDeps()
   // Fix round 4: the launch-time preflight (the night's read-only scripts against the real Excel), before any wait.
   try {
@@ -498,6 +538,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exit(3)
   }
   if (args.includes('--preflight-only')) process.exit(0)
+  if (rehearse) {
+    try {
+      const { sidecar } = await runMidnightCapture(c, deps, { outDir: outDir! })
+      deps.writeFile(resolve(outDir!, 'rehearsal.json'), `${JSON.stringify(sidecar, null, 2)}\n`)
+      for (const line of rehearsalSummary(sidecar)) console.log(`[cf-refs/capture-midnight] ${line}`)
+      console.log(`[cf-refs/capture-midnight] rehearsal written to ${outDir}`)
+    } catch (e) {
+      console.error(`[cf-refs/capture-midnight] REHEARSAL ABORTED: ${(e as Error).message}`)
+      process.exit(2)
+    }
+    process.exit(0)
+  }
   try {
     const { sidecar } = await runMidnightCapture(c, deps)
     deps.writeFile(resolve(REPO_ROOT, c.acrossMidnight.sidecarPath), `${JSON.stringify(sidecar, null, 2)}\n`)
