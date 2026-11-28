@@ -107,6 +107,8 @@ Decided:
 
   B5 is measurement-first, and its result is reported whether or not anything is fixed.
 
+- **B6. Untouched parts keep their compressed bytes** (added 2026-11-29). Today `projectPackage` builds a new JSZip from every part's uncompressed bytes and DEFLATEs all of them again (`generateAsync({compression:'DEFLATE'})`), including an unmarked 100 MB-plus sheet that the cached parse then inflates again. Measure that cost first. If it is significant, carry an unmarked part's original compressed entry into the output without recompressing it. The part's uncompressed bytes must stay identical, which the B oracle proves. If JSZip can't do this safely, record that and leave it.
+
 Tests for B:
 - The guard and the differential test above.
 - The XML-rejection battery for B1.
