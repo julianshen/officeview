@@ -113,12 +113,13 @@ const q = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 function workbookByPath(path: string): string[] {
   // Fix round 4: a workbook whose full name cannot be read (no file on disk: Excel answers -50) is not the target.
   return [
+    // Fix round 5: Excel 16.115 raises -50 on `repeat with w in workbooks` whenever a workbook is open; iterate by index.
     'set wb to missing value',
-    'repeat with w in workbooks',
+    'repeat with i from 1 to (count of workbooks)',
     '  try',
-    '    set p to (full name of w as string)',
+    '    set p to (full name of workbook i as string)',
     '    if p does not start with "/" then set p to POSIX path of p',
-    `    if p is "${q(path)}" then set wb to contents of w`,
+    `    if p is "${q(path)}" then set wb to workbook i`,
     '  end try',
     'end repeat',
     `if wb is missing value then error "${MIDNIGHT_NOT_OPEN}"`,
@@ -149,15 +150,18 @@ const UNREADABLE_NAME = '?unreadable-name?'
  */
 export function midnightListingScript(): string[] {
   return [
+    // Fix round 5: by index (see workbookByPath); the count leads, so a listing that misses a workbook is detected.
     'set out to {}',
-    'repeat with w in workbooks',
+    'set c to (count of workbooks)',
+    'set end of out to ("count:::" & (c as string))',
+    'repeat with i from 1 to c',
     `  set n to "${UNREADABLE_NAME}"`,
     '  try',
-    '    set n to (name of w as string)',
+    '    set n to (name of workbook i as string)',
     '  end try',
     '  set p to ""',
     '  try',
-    '    set p to (full name of w as string)',
+    '    set p to (full name of workbook i as string)',
     '    if p does not start with "/" then set p to POSIX path of p',
     '  on error',
     '    set p to ""',
@@ -168,14 +172,35 @@ export function midnightListingScript(): string[] {
     'return out as string',
   ]
 }
+/** Parses a listing; throws unless its leading `count:::N` equals the number of entries (fail closed). */
 export function parseWorkbookListing(out: string): MidnightWorkbookEntry[] {
-  const t = out.trim()
-  if (t === '') return []
-  return t.split('|||').map(item => {
+  const items = out.trim().split('|||')
+  const head = /^count:::(\d+)$/.exec(items[0] ?? '')
+  if (!head) throw new Error(`the workbook listing has no count header: ${JSON.stringify(out.slice(0, 80))}`)
+  const listed = items.slice(1).filter(x => x !== '')
+  if (Number(head[1]) !== listed.length) throw new Error(`the workbook listing reports ${head[1]} workbooks but lists ${listed.length}`)
+  return listed.map(item => {
     const at = item.lastIndexOf(':::')
     const name = at < 0 ? item : item.slice(0, at), path = at < 0 ? '' : item.slice(at + 3)
     return { name: name === UNREADABLE_NAME ? undefined : name, path: path === '' ? undefined : path }
   })
+}
+/** Closes, without saving, only the workbook at `path` (by index, last first); raises MIDNIGHT_NOT_OPEN when none is. */
+export function midnightCloseScript(path: string): string[] {
+  return [
+    'repeat with i from (count of workbooks) to 1 by -1',
+    '  set p to ""',
+    '  try',
+    '    set p to (full name of workbook i as string)',
+    '    if p does not start with "/" then set p to POSIX path of p',
+    '  end try',
+    `  if p is "${q(path)}" then`,
+    '    close workbook i saving no',
+    '    return "closed"',
+    '  end if',
+    'end repeat',
+    `error "${MIDNIGHT_NOT_OPEN}"`,
+  ]
 }
 /** A read-only locate: returns "found", or raises MIDNIGHT_NOT_OPEN (the launch preflight runs it before the open). */
 export function midnightLocateScript(path: string): string[] {
@@ -500,7 +525,7 @@ export function realMidnightDeps(): MidnightCaptureDeps {
       }
     },
     closeWorkbook: path => {
-      osaExcel([...workbookByPath(path), 'close wb saving no', 'return "closed"'], 30_000)
+      osaExcel(midnightCloseScript(path), 30_000)
     },
     screenshot: path => { mkdirSync(dirname(path), { recursive: true }); execFileSync('screencapture', ['-x', '-m', '-t', 'png', path], { timeout: 30_000 }) },
     readFile: path => new Uint8Array(readFileSync(path)),

@@ -445,6 +445,8 @@ function unguardedPathReads(lines: readonly string[]): string[] {
 const FAKE_OSASCRIPT = `#!/usr/bin/env node
 const args = process.argv.slice(2), lines = []
 for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
+// Excel 16.115: iterating the workbooks element by element raises -50 whenever a workbook is open (one is, here).
+if (lines.some(l => l === 'repeat with w in workbooks')) { process.stderr.write('49:106: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
 let depth = 0
 for (const l of lines) {
   if (l === 'try') { depth++; continue }
@@ -452,7 +454,7 @@ for (const l of lines) {
   if (/full name of|POSIX path of/.test(l) && depth === 0) { process.stderr.write('49:201: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
 }
 const body = lines.join('\\n')
-if (body.includes('set end of out to (n')) { process.stdout.write('Microsoft PowerPoint 的圖表:::\\n'); process.exit(0) }
+if (body.includes('set end of out to (n')) { process.stdout.write('count:::1|||Microsoft PowerPoint 的圖表:::\\n'); process.exit(0) }
 const err = body.match(/error "([^"]+)"/g) || []
 if (body.includes('active workbook')) { process.stderr.write('execution error: the front workbook path is unreadable (-2700)\\n'); process.exit(1) }
 if (body.includes('if wb is missing value')) { process.stderr.write('execution error: the target workbook is not open (-2700)\\n'); process.exit(1) }
@@ -469,9 +471,35 @@ describe('a workbook with no path, and the launch preflight (fix round 4)', () =
     expect(unguardedPathReads(['repeat with w in workbooks', 'set p to (full name of w as string)', 'if p does not start with "/" then set p to POSIX path of p', 'end repeat'])).toHaveLength(2)
   })
   it('the listing parses a pathless workbook as an entry with no path, and an unreadable name as no name', () => {
-    expect(parseWorkbookListing('Microsoft PowerPoint 的圖表:::|||x.xlsx:::/a/x.xlsx|||?unreadable-name?:::')).toEqual([
+    expect(parseWorkbookListing('count:::3|||Microsoft PowerPoint 的圖表:::|||x.xlsx:::/a/x.xlsx|||?unreadable-name?:::')).toEqual([
       { name: 'Microsoft PowerPoint 的圖表', path: undefined }, { name: 'x.xlsx', path: '/a/x.xlsx' }, { name: undefined, path: undefined },
     ])
+  })
+  it('a listing whose count disagrees with its entries, or has no count, is refused; the preflight fails on it (fix round 5)', () => {
+    expect(parseWorkbookListing('count:::0')).toEqual([])
+    expect(() => parseWorkbookListing('count:::2|||a.xlsx:::/a/a.xlsx')).toThrow(/reports 2 workbooks but lists 1/)
+    expect(() => parseWorkbookListing('a.xlsx:::/a/a.xlsx')).toThrow(/no count header/)
+    const base = fakeRun({ world: () => MIDNIGHT_INSTANT1 }).deps
+    expect(() => runMidnightPreflight(c, { ...base, listWorkbooks: () => parseWorkbookListing('count:::2|||Microsoft PowerPoint 的圖表:::') })).toThrow(/listing failed.*reports 2/)
+  })
+  it('no script iterates the workbooks element by element (Excel 16.115 raises -50 on it; fix round 5)', async () => {
+    const { midnightCloseScript } = await import('../scripts/cf-refs/capture-midnight')
+    const target = resolve(__dirname, '..', c.saved)
+    for (const [name, lines] of Object.entries({ listing: midnightListingScript(), front: midnightFrontCheckScript(target), locate: midnightLocateScript(target), setup: midnightSetupScript(target, 'Sheet1'), readout: midnightReadoutScript(target, 'Sheet1', ['B2'], false), close: midnightCloseScript(target) })) {
+      expect(lines.some(l => /repeat with \w+ in workbooks/.test(l)), name).toBe(false)
+      expect(lines.some(l => /contents of w/.test(l)), name).toBe(false)
+      expect(unguardedPathReads(lines), name).toEqual([])
+    }
+  })
+  it('the stand-ins reject element iteration with the exact -50 (so the regression cannot return)', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const d = mkdtempSync(resolve(tmpdir(), 'fake-reject-'))
+    for (const [name, body] of [['a', FAKE_OSASCRIPT], ['b', FAKE_EXCEL(resolve(d, 'state.json'))]] as const) {
+      writeFileSync(resolve(d, name), body); chmodSync(resolve(d, name), 0o755)
+      expect(() => execFileSync(resolve(d, name), ['-e', 'tell application "Microsoft Excel"', '-e', 'repeat with w in workbooks', '-e', 'set end of out to 1', '-e', 'end repeat', '-e', 'end tell'], { encoding: 'utf8', stdio: 'pipe' }), name).toThrow(/參數錯誤。 \(-50\)/)
+    }
   })
   describe('against a stand-in osascript that answers -50 for a pathless workbook', () => {
     let dir = '', previousPath: string | undefined
@@ -536,6 +564,9 @@ const read = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } c
 const write = s => fs.writeFileSync(STATE, JSON.stringify(s))
 const s = read(), args = process.argv.slice(2), lines = []
 for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
+// Excel 16.115: element iteration of the workbooks raises -50 when any workbook is open (the pathless one always is);
+// with none open it would loop zero times.
+if (lines.some(l => l === 'repeat with w in workbooks')) { process.stderr.write('49:106: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
 let depth = 0
 for (const l of lines) {
   if (l === 'try') { depth++; continue }
@@ -544,17 +575,17 @@ for (const l of lines) {
 }
 const body = lines.join('\\n')
 const fail = m => { process.stderr.write('execution error: ' + m + ' (-2700)\\n'); process.exit(1) }
-const target = (body.match(/if p is "([^"]+)" then set wb/) || [])[1]
+const target = (body.match(/if p is "([^"]+)" then/) || [])[1]
 const has = target !== undefined && s.open === target
 let kind = 'unknown'
 if (body.includes('set end of out to (n')) kind = 'listing'
-else if (body.includes('close wb saving no')) kind = 'close'
+else if (body.includes('close workbook i saving no')) kind = 'close'
 else if (body.includes('activate object wb')) kind = 'setup'
 else if (body.includes('display format')) kind = body.includes('\\ncalculate\\n') ? 'calculate' : 'readout'
 else if (body.includes('return "front"')) kind = 'front'
 else if (body.includes('return "found"')) kind = 'locate'
 s.log.push(kind); write(s)
-if (kind === 'listing') { process.stdout.write(['Microsoft PowerPoint 的圖表:::', ...(s.open ? [s.open.split('/').pop() + ':::' + s.open] : [])].join('|||') + '\\n'); process.exit(0) }
+if (kind === 'listing') { const items = ['Microsoft PowerPoint 的圖表:::', ...(s.open ? [s.open.split('/').pop() + ':::' + s.open] : [])]; process.stdout.write(['count:::' + items.length, ...items].join('|||') + '\\n'); process.exit(0) }
 if (kind === 'front') { if (!s.open) fail('the front workbook path is unreadable'); const f = (body.match(/if ap is not "([^"]+)"/) || [])[1]; if (f !== s.open) fail('the front workbook is not the target'); process.stdout.write('front\\n'); process.exit(0) }
 if (kind === 'locate') { if (!has) fail('the target workbook is not open'); process.stdout.write('found\\n'); process.exit(0) }
 if (!has) fail('the target workbook is not open')
