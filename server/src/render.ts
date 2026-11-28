@@ -139,7 +139,7 @@ export function layoutFingerprint(contentPolicyId: string): string {
  * original, which holds withheld content), its metadata store and the show-plan caches. `anim` (D5): the shown
  * units with timing, a transition or both.
  */
-export interface OpenDoc { key: string; docRef: string; show?: ShowDoc; /** Piece 5 (D21): the probe table, over the projected package. */ media: DocMediaTable; anim: number[]; morph: number[]; /** Piece 5 (D19): the shown units whose plan ships an audio record or a transition sound. */ mediaUnits: number[]; /** Absent until built: an XLSX entry opened first in tiles mode builds them on its first units use (R5). */ paintables?: PaintableArray; /** The single in-flight lazy build of `paintables`. */ paintablesBuild?: Promise<PaintableArray>; /** Stage 4a (R5): an XLSX entry's projected parse (engine values), retained for the lazy units paintables. */ parsed?: XlsxDocument; /** Stage 4a (F1): the projected package's saved-values parse (`valuePolicy 'cached'`), built by a tiles-mode open; every sheet snapshot reads it, never `parsed`. */ savedParse?: XlsxDocument; /** The single in-flight build of `savedParse` for a tiles open joining a units-created entry. */ savedParseBuild?: Promise<XlsxDocument>; /** Sheet snapshots by `sheetIndex|day|timeZone`, one promise each, released on `drop`. */ snapshots?: Map<string, Promise<SheetSnapshot>>; /** Each saved-parse sheet's coverage and blanked copy, computed once (clock-free) and shared by every snapshot's view. */ servable?: Map<number, ServableSheet>; /** One bounded text-layout cache per snapshot key, shared by its tiles (a layout is a pure function of its key). */ tileLayouts?: Map<string, LayoutCache>; /** Stage 4b: the snapshot geometries at session sizes, by `snapshot key|sha256(sizes)`, at most `SIZED_GEOMETRIES` (LRU), released on `drop`. */ sizedGeometries?: Map<string, SheetGeometryResult>; /** Stage 4b: text views by `snapshot key|sha256(sizes)`, at most `TEXT_VIEWS` (LRU). */ textViews?: Map<string, TextViewEntry>; /** Stage 4b: the formatting budget every text view of the entry reserves from. */ textBudget?: FormatBudget; /** Stage 4c: `sheet-view` ports by `sheetIndex|day|timeZone`, at most `SHEET_VIEW_PORTS` (LRU). */ viewPorts?: Map<string, SheetViewEntry>; /** Stage 4c: derived views by `port key|canonical hash`, at most `DERIVED_VIEWS` (LRU). */ derivedViews?: Map<string, DerivedView>; /** Stage 4a: an XLSX entry's projected (visible) sheet names in tab order. */ sheets?: readonly string[]; units: UnitSize[]; hidden: number[]; raw: Array<{ widthPx: number; heightPx: number }>; fingerprint: string; contentPolicyId: string; diagnostics: PolicyDiagnostic[]; format: 'docx' | 'xlsx' | 'pptx'; notes?: { pkg: OfficePackage; slideParts: readonly string[] } }
+export interface OpenDoc { key: string; docRef: string; show?: ShowDoc; /** Piece 5 (D21): the probe table, over the projected package. */ media: DocMediaTable; anim: number[]; morph: number[]; /** Piece 5 (D19): the shown units whose plan ships an audio record or a transition sound. */ mediaUnits: number[]; /** Absent until built: an XLSX entry opened first in tiles mode builds them on its first units use (R5). */ paintables?: PaintableArray; /** The single in-flight lazy build of `paintables`. */ paintablesBuild?: Promise<PaintableArray>; /** Stage 4a (R5): an XLSX entry's projected parse (engine values), retained for the paintables. Absent on an entry a tiles open created until its first units use builds it from `projectedPkg` (Part A, A2). */ parsed?: XlsxDocument; /** Part A (A2): the projected package, held only while `parsed` is unbuilt on an XLSX entry a tiles open created; the lazy engine parse reads it, and `buildParsed` (or `drop`) clears it. */ projectedPkg?: OfficePackage; /** The single in-flight build of `parsed` from `projectedPkg`. */ parsedBuild?: Promise<XlsxDocument>; /** Stage 4a (F1): the projected package's saved-values parse (`valuePolicy 'cached'`), built by a tiles-mode open; every sheet snapshot reads it, never `parsed`. */ savedParse?: XlsxDocument; /** The single in-flight build of `savedParse` for a tiles open joining a units-created entry. */ savedParseBuild?: Promise<XlsxDocument>; /** Sheet snapshots by `sheetIndex|day|timeZone`, one promise each, released on `drop`. */ snapshots?: Map<string, Promise<SheetSnapshot>>; /** Each saved-parse sheet's coverage and blanked copy, computed once (clock-free) and shared by every snapshot's view. */ servable?: Map<number, ServableSheet>; /** One bounded text-layout cache per snapshot key, shared by its tiles (a layout is a pure function of its key). */ tileLayouts?: Map<string, LayoutCache>; /** Stage 4b: the snapshot geometries at session sizes, by `snapshot key|sha256(sizes)`, at most `SIZED_GEOMETRIES` (LRU), released on `drop`. */ sizedGeometries?: Map<string, SheetGeometryResult>; /** Stage 4b: text views by `snapshot key|sha256(sizes)`, at most `TEXT_VIEWS` (LRU). */ textViews?: Map<string, TextViewEntry>; /** Stage 4b: the formatting budget every text view of the entry reserves from. */ textBudget?: FormatBudget; /** Stage 4c: `sheet-view` ports by `sheetIndex|day|timeZone`, at most `SHEET_VIEW_PORTS` (LRU). */ viewPorts?: Map<string, SheetViewEntry>; /** Stage 4c: derived views by `port key|canonical hash`, at most `DERIVED_VIEWS` (LRU). */ derivedViews?: Map<string, DerivedView>; /** Stage 4a: an XLSX entry's projected (visible) sheet names in tab order. */ sheets?: readonly string[]; units: UnitSize[]; hidden: number[]; raw: Array<{ widthPx: number; heightPx: number }>; fingerprint: string; contentPolicyId: string; diagnostics: PolicyDiagnostic[]; format: 'docx' | 'xlsx' | 'pptx'; notes?: { pkg: OfficePackage; slideParts: readonly string[] } }
 /** Piece 5 (D22): a unit's AUDIO uses (an audio node, a `p:sndTgt` sound, a transition sound) and their probed entries.
  * Video nodes are never listed. `spid`: the shape an audio node plays on (none for a sound). */
 /** Fix round 1: derived from `slideAudioUses`, the same definition as the plan's records. `identity`: what the plan's
@@ -252,6 +252,8 @@ export class DocumentHost {
   pages = 0
   /** TEST-visible: static paintable sets built (an eager open's, or a lazy build's). */
   paintablesBuilt = 0
+  /** TEST-visible: engine-values parses run (an eager open's, or a lazy build's). */
+  engineParses = 0
   /** Reads a 'full' deck's hidden units after its paintables exist (TEST-ONLY override: fault injection). */
   hiddenReader: (doc: PptxDocument, paintables: PaintableArray) => Promise<number[]> = (doc, paintables) => hiddenUnits(doc, paintables.length)
   constructor(backend = serverBackend(), servedCacheBytes?: number) { this.backend = backend; installCanvasBackend(gateBackend(backend)); this.served = new ServedCache(servedCacheBytes) }
@@ -267,11 +269,13 @@ export class DocumentHost {
       if (!admitted.ok) throw new RenderRefusal('unsupported-format')
       const original = await OfficePackage.load(bytes)
       const projected = await projectPackage(original, admitted.format, contentPolicy)
-      const parsed = await detectAndParse(projected.pkg)
       // R5: a tiles-mode XLSX open builds no paintables; its units are sized from the sheet metrics alone.
       const lazy = admitted.format === 'xlsx' && sheetMode === 'tiles'
-      // F1: tiles paint saved values (S4 §6.2 step 7), so a tiles open also parses the projected package under 'cached'.
-      const savedParse = lazy ? await parseXlsx(projected.pkg, { valuePolicy: 'cached' }) : undefined
+      // A2: a tiles open parses once, under 'cached' (F1: tiles paint saved values, S4 §6.2 step 7); the engine-values
+      // parse waits for the first units use. The routing is the same, so a content-type dispatch to another parser still refuses here.
+      const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached' }) : undefined)
+      if (!lazy) this.engineParses++
+      const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
       const paintables = lazy ? undefined : await getPaintables(parsed, { registerFont })
       this.parses++
@@ -318,7 +322,7 @@ export class DocumentHost {
           mediaUnits.length = 0
         }
       }
-      const opened = { key, docRef, ...(paintables ? { paintables } : {}), ...(xlsx ? { parsed: xlsx, sheets: Object.freeze(xlsx.sheets.map((s) => s.name)) } : {}), ...(savedParse ? { savedParse } : {}), raw, hidden, anim, morph, mediaUnits, ...(notes ? { notes } : {}), ...(show ? { show } : {}), units, fingerprint, contentPolicyId: projected.contentPolicyId, diagnostics: projected.diagnostics, format: admitted.format } as Omit<OpenDoc, 'media'> as OpenDoc
+      const opened = { key, docRef, ...(paintables ? { paintables } : {}), ...(xlsx ? { ...(lazy ? { projectedPkg: projected.pkg } : { parsed: xlsx }), sheets: Object.freeze(xlsx.sheets.map((s) => s.name)) } : {}), ...(savedParse ? { savedParse } : {}), raw, hidden, anim, morph, mediaUnits, ...(notes ? { notes } : {}), ...(show ? { show } : {}), units, fingerprint, contentPolicyId: projected.contentPolicyId, diagnostics: projected.diagnostics, format: admitted.format } as Omit<OpenDoc, 'media'> as OpenDoc
       opened.media = this.mediaTableFor(opened)
       if (show) show.media = opened.media
       doc = opened
@@ -342,7 +346,7 @@ export class DocumentHost {
    * A build that settles after its entry was dropped disposes what it built. */
   private buildPaintables(doc: OpenDoc): Promise<PaintableArray> {
     if (doc.paintables) return Promise.resolve(doc.paintables)
-    doc.paintablesBuild ??= getPaintables(doc.parsed!, { registerFont }).then((p) => {
+    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => getPaintables(parsed, { registerFont })).then((p) => {
       this.paintablesBuilt++
       doc.paintablesBuild = undefined
       if (this.docs.get(doc.key) !== doc) { p.dispose(); throw new RenderRefusal('unknown-doc') }
@@ -350,6 +354,22 @@ export class DocumentHost {
       return p
     }, (e: unknown) => { doc.paintablesBuild = undefined; throw e })
     return doc.paintablesBuild
+  }
+
+  /** The entry's single engine-values parse build (A2), from the projected package a tiles open kept. A failed build is
+   * retried by the next use (`projectedPkg` stays); one that settles after its entry was dropped is discarded. */
+  private buildParsed(doc: OpenDoc): Promise<XlsxDocument> {
+    if (doc.parsed) return Promise.resolve(doc.parsed)
+    if (!doc.projectedPkg) return Promise.reject(new RenderRefusal('unknown-doc'))
+    doc.parsedBuild ??= detectAndParse(doc.projectedPkg).then((built) => {
+      this.engineParses++
+      doc.parsedBuild = undefined
+      if (this.docs.get(doc.key) !== doc) throw new RenderRefusal('unknown-doc')
+      doc.parsed = built as XlsxDocument
+      doc.projectedPkg = undefined
+      return doc.parsed
+    }, (e: unknown) => { doc.parsedBuild = undefined; throw e })
+    return doc.parsedBuild
   }
 
   /** The entry's single saved-values parse build (F1), from the bytes a joining tiles open brought: the same projection
@@ -752,7 +772,7 @@ export class DocumentHost {
   drop(docKey: string) {
     const d = this.docs.get(docKey)
     if (d) {
-      this.droppedProbes += d.media.probes; d.paintables?.dispose(); d.show?.store.close(); this.docs.delete(docKey)
+      this.droppedProbes += d.media.probes; d.paintables?.dispose(); d.projectedPkg = undefined; d.show?.store.close(); this.docs.delete(docKey)
       for (const built of d.snapshots?.values() ?? []) built.then((snap) => snap.release(), () => undefined)
       d.snapshots?.clear()
       d.tileLayouts?.clear()
