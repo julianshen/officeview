@@ -185,12 +185,17 @@ describe('the decision (decideAcrossMidnight)', () => {
 /* ------------------------------------------------------------------ */
 
 /** A PNG of a 1100x600 'screen' with the A1:K12 grid at (100, 60), cells 80x40, the markers and each cell's token fill. */
-function screenPng(tokens: Readonly<Record<string, MidnightToken>>, markers = true): Uint8Array {
+function screenPng(tokens: Readonly<Record<string, MidnightToken>>, markers = true, chrome = true): Uint8Array {
   const W = 1100, H = 600, x0 = 100, y0 = 60, cw = 80, ch = 40
   const rgb = Buffer.alloc(W * H * 3, 0xff)
   const paint = (col: number, row: number, hex: string) => {
     const [r, g, b] = [0, 1, 2].map(i => parseInt(hex.slice(2 + 2 * i, 4 + 2 * i), 16))
     for (let y = y0 + row * ch + 1; y < y0 + (row + 1) * ch; y++) for (let x = x0 + col * cw + 1; x < x0 + (col + 1) * cw; x++) { const i = (y * W + x) * 3; rgb[i] = r!; rgb[i + 1] = g!; rgb[i + 2] = b! }
+  }
+  // Excel's chrome (fix round 7): the column-header row above row 1 and the row-header column left of A, in one colour.
+  if (chrome) {
+    for (let y = y0 - 30; y < y0; y++) for (let x = x0 - 40; x < x0 + 11 * cw; x++) { const i = (y * W + x) * 3; rgb[i] = 22; rgb[i + 1] = 22; rgb[i + 2] = 22 }
+    for (let y = y0; y < y0 + 12 * ch; y++) for (let x = x0 - 40; x < x0; x++) { const i = (y * W + x) * 3; rgb[i] = 22; rgb[i + 1] = 22; rgb[i + 2] = 22 }
   }
   if (markers) { paint(0, 0, MIDNIGHT_MARKER.fillRgb); paint(10, 11, MIDNIGHT_MARKER.fillRgb) }
   for (const [ref, t] of Object.entries(tokens)) if (t !== 'none') { const m = /^([A-Z])(\d+)$/.exec(ref)!; paint(m[1]!.charCodeAt(0) - 65, Number(m[2]) - 1, MIDNIGHT_TOKEN_FILL[t]) }
@@ -207,12 +212,12 @@ function screenPng(tokens: Readonly<Record<string, MidnightToken>>, markers = tr
 /** A colour as Excel's DisplayFormat returns it once the delimiters are "," (the 2026-11-29 rehearsal: `255,199,206`). */
 const RGB8 = (argb: string) => [0, 1, 2].map(i => parseInt(argb.slice(2 + 2 * i, 4 + 2 * i), 16)).join(',')
 /** An Excel stand-in: answers the readout from the world of the current instant (`world()`), recording every script. */
-function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }>; extra?: readonly MidnightWorkbookEntry[] }) {
+function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }>; extra?: readonly MidnightWorkbookEntry[]; frontApp?: (now: number) => string; window?: (now: number) => string }) {
   const D = midnightSerial(NIGHT)
   let clock = options.startAt ?? at(NIGHT, '22:00')
   const scripts: Array<{ at: number; lines: string[] }> = [], shots: Array<{ at: number; path: string }> = [], files = new Map<string, Uint8Array>(), log: string[] = []
   let opened = 0, closed = 0, recalculated = false
-  const closedPaths: string[] = [], openPaths: string[] = [...(options.preexisting ?? [])]
+  const closedPaths: string[] = [], openPaths: string[] = [...(options.preexisting ?? [])], systemEventCalls: Array<{ at: number; what: string }> = []
   const deps: MidnightCaptureDeps = {
     now: () => clock,
     sleepUntil: async t => { if (t > clock) clock = t + (t === midnightSchedule(NIGHT, ZONE).instant2 ? options.overshootInstant2 ?? 0 : 0) },
@@ -223,11 +228,17 @@ function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: 
       scripts.push({ at: clock, lines }); clock += 2_000
       if (lines.includes('calculate')) recalculated = true
       if (lines.includes('return "front"')) return 'front'
+      if (lines.includes('return "found"')) { if (openPaths.length === 0) throw new Error('execution error: the target workbook is not open (-2700)'); return 'found' }
       if (!lines.some(l => l.includes('display format'))) return 'ok'
       const w = recalculated ? MIDNIGHT_INSTANT3 : options.world(clock)
       const now = recalculated || w.cellDay === 1 ? String(D + 1.0001) : String(D + 0.99)
       const p = midnightPredictions(w)
       return [`nowBefore:::${now}:::`, ...MIDNIGHT_CELLS.map(c => `${c.ref}:::v:::${p[c.ref] === 'none' ? '255,255,255' : RGB8(MIDNIGHT_TOKEN_FILL[p[c.ref] as 'red'])}`), `${MIDNIGHT_SENTINELS.today}:::${D}:::`, `nowAfter:::${now}:::`].join('|||')
+    },
+    systemEvents: lines => {
+      const what = lines.join('\n').includes('bundle identifier') ? 'app' : 'window'
+      systemEventCalls.push({ at: clock, what })
+      return what === 'app' ? options.frontApp?.(clock) ?? 'com.microsoft.Excel' : options.window?.(clock) ?? 'AXStandardWindow:::0'
     },
     listWorkbooks: () => [...(options.extra ?? []), ...[...openPaths, ...(options.appear && clock >= options.appear.at ? [options.appear.path] : [])].map(path => ({ name: path.split('/').pop()!, path }))],
     openWorkbook: (path, beforeEach) => { beforeEach('the open'); opened++; openPaths.push(path); clock += 5_000; beforeEach('a poll of Excel while it opens the workbook'); clock += 5_000; return `${MIDNIGHT_CASE_ID}.xlsx` },
@@ -238,7 +249,7 @@ function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: 
     keepAwake: () => () => { log.push('released') },
     log: m => { log.push(m) },
   }
-  return { deps, scripts, shots, log, closedPaths, counts: () => ({ opened, closed }) }
+  return { deps, scripts, shots, log, closedPaths, systemEventCalls, counts: () => ({ opened, closed }) }
 }
 
 describe('the capture run (dry)', () => {
@@ -253,6 +264,8 @@ describe('the capture run (dry)', () => {
     const p = midnightPredictions(MIDNIGHT_WORLDS['rules-tick'])
     expect(screenTokens(decodePngSync(screenPng(p))!)).toEqual(p)
     expect(screenTokens(decodePngSync(screenPng(p, false))!)).toBeUndefined()
+    // The same cells and markers without Excel's header chrome (a copy shown in another app): unmeasurable.
+    expect(screenTokens(decodePngSync(screenPng(p, true, false))!)).toBeUndefined()
   })
   for (const r of MIDNIGHT_READINGS) it(`a planted ${r} Excel: the run orders its steps and its decision registers ${r}`, async () => {
     const midnight = at(next(NIGHT), '00:00')
@@ -263,15 +276,15 @@ describe('the capture run (dry)', () => {
     // Setup, then per instant a front check before the screenshot and before the readout (instant 3: before the readout
     // only), then the readout; every script resolves the workbook by its full path, never by name.
     const kinds = run.scripts.map(s => s.lines.includes('calculate') ? 'calculate' : s.lines.some(l => l.includes('display format')) ? 'readout' : s.lines.includes('return "front"') ? 'front' : 'setup')
-    expect(kinds).toEqual(['setup', 'front', 'front', 'readout', 'front', 'front', 'readout', 'front', 'calculate'])
+    expect(kinds).toEqual(['setup', 'front', 'front', 'front', 'front', 'readout', 'front', 'front', 'front', 'front', 'readout', 'front', 'calculate', 'front', 'front'])
     expect(run.scripts[0]!.lines).toEqual(midnightSetupScript(target, 'Sheet1'))
     expect(run.scripts[1]!.lines).toEqual(midnightFrontCheckScript(target))
-    expect(run.scripts[3]!.lines).toEqual(midnightReadoutScript(target, 'Sheet1', [...MIDNIGHT_CELLS.map(x => x.ref), MIDNIGHT_SENTINELS.today], false))
+    expect(run.scripts[5]!.lines).toEqual(midnightReadoutScript(target, 'Sheet1', [...MIDNIGHT_CELLS.map(x => x.ref), MIDNIGHT_SENTINELS.today], false))
     for (const sc of run.scripts) expect(sc.lines.some(l => /workbook "/.test(l)), 'no workbook addressed by name').toBe(false)
     // Each instant's first screenshot precedes its readout; instant 2 starts on D+1.
-    expect(run.shots[0]!.at).toBeLessThan(run.scripts[3]!.at)
-    expect(run.shots[2]!.at).toBeLessThan(run.scripts[6]!.at)
-    expect(run.scripts[6]!.at).toBeGreaterThanOrEqual(midnight)
+    expect(run.shots[0]!.at).toBeLessThan(run.scripts[5]!.at)
+    expect(run.shots[2]!.at).toBeLessThan(run.scripts[10]!.at)
+    expect(run.scripts[10]!.at).toBeGreaterThanOrEqual(midnight)
     expect(run.counts()).toEqual({ opened: 1, closed: 1 })
     // Only the workbook this run opened, by its full path.
     expect(run.closedPaths).toEqual([resolve(__dirname, '..', c.saved)])
@@ -446,6 +459,7 @@ function unguardedPathReads(lines: readonly string[]): string[] {
 const FAKE_OSASCRIPT = `#!/usr/bin/env node
 const args = process.argv.slice(2), lines = []
 for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
+if (lines[0] === 'tell application "System Events"') { const b = lines.join('\\n'); process.stdout.write((b.includes('bundle identifier') ? 'com.microsoft.Excel' : 'no-window') + '\\n'); process.exit(0) }
 // Excel 16.115: iterating the workbooks element by element raises -50 whenever a workbook is open (one is, here).
 if (lines.some(l => l === 'repeat with w in workbooks')) { process.stderr.write('49:106: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
 let depth = 0
@@ -565,6 +579,7 @@ const read = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } c
 const write = s => fs.writeFileSync(STATE, JSON.stringify(s))
 const s = read(), args = process.argv.slice(2), lines = []
 for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
+if (lines[0] === 'tell application "System Events"') { const b = lines.join('\\n'); s.log.push(b.includes('bundle identifier') ? 'se-app' : 'se-window'); write(s); process.stdout.write((b.includes('bundle identifier') ? 'com.microsoft.Excel' : s.open ? 'AXStandardWindow:::0' : 'no-window') + '\\n'); process.exit(0) }
 // Excel 16.115: element iteration of the workbooks raises -50 when any workbook is open (the pathless one always is);
 // with none open it would loop zero times.
 if (lines.some(l => l === 'repeat with w in workbooks')) { process.stderr.write('49:106: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
@@ -624,11 +639,11 @@ describe('rehearsal mode (--rehearse-now)', () => {
     const { sidecar } = await runMidnightCapture(c, run.deps, { outDir: '/tmp/rehearsal-out' })
     expect(sidecar.rehearsal).toBe('REHEARSAL — not evidence')
     const kinds = run.scripts.map(s => s.lines.includes('calculate') ? 'calculate' : s.lines.some(l => l.includes('display format')) ? 'readout' : s.lines.includes('return "front"') ? 'front' : 'setup')
-    expect(kinds).toEqual(['setup', 'front', 'front', 'readout', 'front', 'front', 'readout', 'front', 'calculate'])
+    expect(kinds).toEqual(['setup', 'front', 'front', 'front', 'front', 'readout', 'front', 'front', 'front', 'front', 'readout', 'front', 'calculate', 'front', 'front'])
     const target = resolve(__dirname, '..', c.saved)
     expect(run.scripts[0]!.lines).toEqual(midnightSetupScript(target, 'Sheet1'))
-    expect(run.scripts[3]!.lines).toEqual(midnightReadoutScript(target, 'Sheet1', [...MIDNIGHT_CELLS.map(x => x.ref), MIDNIGHT_SENTINELS.today], false))
-    expect(run.scripts[6]!.at - run.scripts[3]!.at).toBeGreaterThanOrEqual(60_000)
+    expect(run.scripts[5]!.lines).toEqual(midnightReadoutScript(target, 'Sheet1', [...MIDNIGHT_CELLS.map(x => x.ref), MIDNIGHT_SENTINELS.today], false))
+    expect(run.scripts[10]!.at - run.scripts[5]!.at).toBeGreaterThanOrEqual(60_000)
     expect(run.shots.every(x => x.path.startsWith('/tmp/rehearsal-out/'))).toBe(true)
     expect(run.shots.length).toBe(5)
     expect(run.closedPaths).toEqual([target])
@@ -656,7 +671,12 @@ describe('rehearsal mode (--rehearse-now)', () => {
       expect(runMidnightPreflight(c, deps)).toEqual({ workbooks: 1 })
       const { sidecar } = await runMidnightCapture(c, deps, { outDir: out })
       const log = (JSON.parse(readFileSync(state, 'utf8')) as { log: string[]; open: string | null }).log
-      expect(log).toEqual(['listing', 'front', 'locate', 'listing', 'open', 'listing', 'listing', 'setup', 'listing', 'front', 'listing', 'front', 'readout', 'listing', 'front', 'listing', 'front', 'readout', 'listing', 'front', 'calculate', 'close'])
+      // Preflight (incl. the two System Events queries), setup, then around each decision-bearing screenshot the screen
+      // check (frontmost app, Excel's window, the target sheet) before and after.
+      const screen = ['se-app', 'se-window', 'front']
+      expect(log).toEqual(['listing', 'front', 'locate', 'se-app', 'se-window', 'listing', 'open', 'listing', 'listing', 'setup',
+        ...[1, 2].flatMap(() => ['listing', 'front', ...screen, ...screen, 'listing', 'front', 'readout']),
+        'listing', 'front', 'calculate', ...screen, ...screen, 'close'])
       expect((JSON.parse(readFileSync(state, 'utf8')) as { open: string | null }).open).toBeNull()
       const instants = sidecar.instants as Array<{ cellValues: Record<string, string>; nowBefore: string; nowAfter: string }>
       expect(instants.map(i => [Object.keys(i.cellValues).length, i.nowBefore, i.nowAfter])).toEqual([[35, '46354.99', '46354.99'], [35, '46354.99', '46354.99'], [35, '46355.0001', '46355.0001']])
@@ -708,5 +728,61 @@ describe('the 2026-11-29 real-Excel rehearsal (fix round 6)', () => {
     expect(Object.keys(displayFormat)).toHaveLength(MIDNIGHT_CELLS.length)
     expect(screen).toEqual(displayFormat)
     expect(displayFormat).toEqual(midnightPredictions(MIDNIGHT_INSTANT1))
+  })
+})
+
+/* ------------------------------------------------------------------ */
+/* Fix round 7: the screenshot comes from the target Excel window.      */
+/* ------------------------------------------------------------------ */
+
+describe('the screen check around each decision-bearing screenshot (fix round 7)', () => {
+  const c = caseFor(NIGHT)
+  const s = midnightSchedule(NIGHT, ZONE)
+  it('the scripts are read-only queries: the frontmost application\'s bundle id, Excel\'s front window role and sheets, the target sheet', async () => {
+    const { midnightFrontAppScript, midnightExcelWindowScript, MIDNIGHT_NOT_FRONT_SHEET } = await import('../scripts/cf-refs/capture-midnight')
+    expect(midnightFrontAppScript().join('\n')).toMatch(/bundle identifier of first application process whose frontmost is true/)
+    expect(midnightExcelWindowScript().join('\n')).toMatch(/subrole of w[\s\S]*count of sheets of w/)
+    const front = midnightFrontCheckScript(resolve(__dirname, '..', c.saved), 'Sheet1')
+    expect(front.join('\n')).toContain('name of active sheet')
+    expect(front.join('\n')).toContain(MIDNIGHT_NOT_FRONT_SHEET)
+    for (const l of [...midnightFrontAppScript(), ...midnightExcelWindowScript(), ...front]) expect(l, l).not.toMatch(/\b(activate|select|set (frontmost|value|zoom|scroll))\b/)
+  })
+  for (const [name, opt, pattern] of [
+    ['another application frontmost before instant 1\'s screenshot', { frontApp: (now: number) => (now >= s.instant1 ? 'com.apple.Preview' : 'com.microsoft.Excel') }, /frontmost application is com.apple.Preview/],
+    ['a dialog in front of Excel', { window: (now: number) => (now >= s.instant1 ? 'AXDialog:::0' : 'AXStandardWindow:::0') }, /front window is AXDialog/],
+    ['a sheet attached to Excel\'s window', { window: (now: number) => (now >= s.instant1 ? 'AXStandardWindow:::1' : 'AXStandardWindow:::0') }, /front window is AXStandardWindow:::1/],
+  ] as const) it(`${name}: the run aborts with no screenshot of that instant taken`, async () => {
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, ...opt })
+    await expect(runMidnightCapture(c, run.deps)).rejects.toThrow(pattern)
+    expect(run.shots.length).toBe(0)
+    expect(run.scripts.filter(x => x.lines.some(l => l.includes('display format'))).length).toBe(0)
+    expect(run.closedPaths).toEqual([resolve(__dirname, '..', c.saved)])
+  })
+  it('Excel losing the front right after instant 2\'s screenshot aborts the run (the screenshot is not trusted)', async () => {
+    let shotsTaken = 0
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, frontApp: () => (shotsTaken >= 3 ? 'com.apple.finder' : 'com.microsoft.Excel') })
+    const shot = run.deps.screenshot
+    run.deps.screenshot = path => { shotsTaken++; shot(path) }
+    await expect(runMidnightCapture(c, run.deps)).rejects.toThrow(/instant 2: the frontmost application is com.apple.finder.*after the screenshot/)
+    expect(run.scripts.filter(x => x.lines.some(l => l.includes('display format'))).length, 'only instant 1 read out').toBe(1)
+  })
+  it('a failed screen check at instant 3 omits instant 3; instants 1 and 2 still decide', async () => {
+    const midnight = at(next(NIGHT), '00:00')
+    let calculated = false
+    const run = fakeRun({ world: now => now < midnight ? MIDNIGHT_INSTANT1 : MIDNIGHT_WORLDS.frozen, frontApp: () => (calculated ? 'com.apple.Preview' : 'com.microsoft.Excel') })
+    const excel = run.deps.excel
+    run.deps.excel = lines => { if (lines.includes('calculate')) calculated = true; return excel(lines) }
+    const { sidecar } = await runMidnightCapture(c, run.deps)
+    expect((sidecar.instants as unknown[]).length).toBe(2)
+    expect(sidecar.decision).toMatchObject({ kind: 'register', reading: 'frozen' })
+  })
+  it('the preflight runs both System Events queries without needing Excel in front, and fails when either errors (a permission prompt surfaces at launch)', () => {
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, frontApp: () => 'com.apple.Terminal', window: () => 'no-window' })
+    expect(runMidnightPreflight(c, run.deps)).toEqual({ workbooks: 0 })
+    expect(run.systemEventCalls.map(x => x.what)).toEqual(['app', 'window'])
+    const denied = { ...run.deps, systemEvents: () => { throw new Error('execution error: Not authorized to send Apple events to System Events. (-1743)') } }
+    expect(() => runMidnightPreflight(c, denied)).toThrow(/frontmost-application query failed.*-1743/)
+    const noAx = { ...run.deps, systemEvents: (l: string[]) => { if (l.join('\n').includes('subrole')) throw new Error('System Events got an error: osascript is not allowed assistive access. (-1719)'); return 'com.apple.Terminal' } }
+    expect(() => runMidnightPreflight(c, noAx)).toThrow(/Excel window query failed.*-1719/)
   })
 })

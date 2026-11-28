@@ -60,6 +60,8 @@ export interface MidnightCaptureDeps {
   displayLocked(): boolean
   /** Runs one script inside `tell application "Microsoft Excel"`. */
   excel(lines: string[]): string
+  /** Runs one script inside `tell application "System Events"` (read-only queries only; fix round 7). */
+  systemEvents(lines: string[]): string
   /** Opens the workbook, calling `beforeEach` before the `open` and before every poll of Excel while it opens (it throws to abort). */
   /** Every workbook open in Excel: its name and its POSIX full path, each undefined when Excel cannot report it (a
    * workbook with no file, such as an embedded chart's; fix round 4). */
@@ -205,10 +207,44 @@ export function midnightCloseScript(path: string): string[] {
 export function midnightLocateScript(path: string): string[] {
   return [...workbookByPath(path), 'return "found"']
 }
-/** A read-only check: the active workbook is the target (returns "front", or raises). */
-export function midnightFrontCheckScript(path: string): string[] {
-  return [...frontIsPath(path), 'return "front"']
+/** A read-only check: the active workbook is the target and, given `sheet`, its active sheet is it (returns "front", or raises). */
+export function midnightFrontCheckScript(path: string, sheet?: string): string[] {
+  return [
+    ...frontIsPath(path),
+    ...(sheet === undefined ? [] : [
+      'set an to ""',
+      'try',
+      '  set an to (name of active sheet as string)',
+      'end try',
+      `if an is not "${q(sheet)}" then error "${MIDNIGHT_NOT_FRONT_SHEET}"`,
+    ]),
+    'return "front"',
+  ]
 }
+export const MIDNIGHT_NOT_FRONT_SHEET = 'the active sheet is not the target sheet'
+/** Excel's bundle identifier: the frontmost application must be it at every decision-bearing screenshot (fix round 7). */
+export const MIDNIGHT_EXCEL_BUNDLE = 'com.microsoft.Excel'
+/** System Events, read-only: the frontmost application's bundle identifier. */
+export function midnightFrontAppScript(): string[] {
+  return ['return (bundle identifier of first application process whose frontmost is true) as string']
+}
+/**
+ * System Events, read-only: Excel's front window, as `subrole:::attached sheets` (`AXStandardWindow:::0` is a plain
+ * document window with no sheet or dialog attached), or `no-window`. A dialog in front is its own window, whose subrole
+ * is not AXStandardWindow; a sheet (save prompt, alert) is attached to the window and counted.
+ */
+export function midnightExcelWindowScript(): string[] {
+  return [
+    'tell process "Microsoft Excel"',
+    '  if (count of windows) is 0 then return "no-window"',
+    '  set w to front window',
+    '  set r to (subrole of w as string)',
+    '  set n to (count of sheets of w)',
+    '  return r & ":::" & (n as string)',
+    'end tell',
+  ]
+}
+export const MIDNIGHT_EXCEL_WINDOW_OK = 'AXStandardWindow:::0'
 /** The setup script: the last interaction before instant 1. */
 export function midnightSetupScript(path: string, sheet: string): string[] {
   return [
@@ -298,6 +334,27 @@ export const MIDNIGHT_SCREEN_RENDERINGS: Readonly<Record<'marker' | 'none' | Exc
  *   to the nearest rendering within FILL_TOLERANCE; anything else is `unknown`.
  * Undefined when the markers are not found exactly (the screenshot is then unmeasurable).
  */
+/**
+ * Fix round 7, the screen side: Excel's sheet chrome around the grid. A1 is the sheet's first cell, so the column-header
+ * row sits directly above it and the row-header column directly left of it; both are drawn in one uniform header colour
+ * (dark mode: (22,22,22) on the 2026-11-29 rehearsals), distinct from the cells' white. Sampled at every column's 30% and
+ * 70% just above row 1 and at every row's centre just left of column A: every sample within 8 per channel of their mean,
+ * and the mean at least 12 away from white in some channel. A copy of the sheet without Excel's headers fails.
+ */
+function excelChrome(png: DecodedPng, x0: number, y0: number, cw: number, ch: number): boolean {
+  const samples: number[][] = []
+  const at = (x: number, y: number): void => {
+    const xi = Math.round(x), yi = Math.round(y)
+    if (xi < 0 || yi < 0 || xi >= png.width || yi >= png.height) { samples.push([-1000, -1000, -1000]); return }
+    const i = (yi * png.width + xi) * 4
+    samples.push([png.data[i]!, png.data[i + 1]!, png.data[i + 2]!])
+  }
+  for (let col = 0; col < 11; col++) for (const f of [0.3, 0.7]) for (const dy of [0.12, 0.25]) at(x0 + (col + f) * cw, y0 - dy * ch)
+  for (let row = 0; row < 12; row++) for (const dx of [0.04, 0.08]) at(x0 - dx * cw, y0 + (row + 0.5) * ch)
+  const mean = [0, 1, 2].map(j => samples.reduce((t, s) => t + s[j]!, 0) / samples.length)
+  if (samples.some(s => s.some((v, j) => Math.abs(v - mean[j]!) > 8))) return false
+  return mean.some(v => Math.abs(v - 255) >= 12)
+}
 export function screenTokens(png: DecodedPng): Record<string, MidnightToken | 'unknown'> | undefined {
   const near = (r: number, g: number, b: number, c: readonly [number, number, number], tol: number) => Math.abs(r - c[0]) <= tol && Math.abs(g - c[1]) <= tol && Math.abs(b - c[2]) <= tol
   const isMarker = (i: number) => MIDNIGHT_SCREEN_RENDERINGS.marker.some(c => near(png.data[i]!, png.data[i + 1]!, png.data[i + 2]!, c, MARKER_TOLERANCE))
@@ -319,6 +376,7 @@ export function screenTokens(png: DecodedPng): Record<string, MidnightToken | 'u
   for (const m of [a, k]) {
     if (m.w < 0.9 * cw || m.w > 1.15 * cw || m.h < 0.9 * ch || m.h > 1.15 * ch || m.n < 0.8 * cw * ch || m.n > 1.2 * cw * ch) return undefined
   }
+  if (!excelChrome(png, a.x0, a.y0, cw, ch)) return undefined
   const out: Record<string, MidnightToken | 'unknown'> = {}
   for (const c of MIDNIGHT_CELLS) {
     const m = /^([A-Z])(\d+)$/.exec(c.ref)!
@@ -378,11 +436,21 @@ export function runMidnightPreflight(c: CfOracleCase, deps: MidnightCaptureDeps)
     } catch (e) {
       if (e instanceof MidnightAbort) throw e
       const message = (e as Error).message
-      if (![MIDNIGHT_NOT_OPEN, MIDNIGHT_FRONT_UNREADABLE, MIDNIGHT_NOT_FRONT].some(m => message.includes(m))) throw new MidnightAbort(`preflight: ${what} failed (${message})`)
+      if (![MIDNIGHT_NOT_OPEN, MIDNIGHT_FRONT_UNREADABLE, MIDNIGHT_NOT_FRONT, MIDNIGHT_NOT_FRONT_SHEET].some(m => message.includes(m))) throw new MidnightAbort(`preflight: ${what} failed (${message})`)
     }
   }
-  expectRefusal(midnightFrontCheckScript(target), ['front'], 'the front check')
+  expectRefusal(midnightFrontCheckScript(target, c.sheet), ['front'], 'the front check')
   expectRefusal(midnightLocateScript(target), ['found'], 'the locate')
+  // Fix round 7: the System Events queries of the screen check, here without requiring Excel in front: they must answer,
+  // so an Automation or Accessibility permission prompt surfaces at launch, not at 23:55.
+  guard('the frontmost-application query')
+  let app: string
+  try { app = deps.systemEvents(midnightFrontAppScript()).trim() } catch (e) { throw new MidnightAbort(`preflight: the frontmost-application query failed (${(e as Error).message}); allow the terminal to control System Events`) }
+  if (app === '') throw new MidnightAbort('preflight: the frontmost-application query answered nothing')
+  guard('the Excel window query')
+  let win: string
+  try { win = deps.systemEvents(midnightExcelWindowScript()).trim() } catch (e) { throw new MidnightAbort(`preflight: the Excel window query failed (${(e as Error).message}); allow the terminal Accessibility access`) }
+  if (win !== 'no-window' && !/^[A-Za-z]*:::\d+$/.test(win)) throw new MidnightAbort(`preflight: the Excel window query answered ${JSON.stringify(win)}`)
   return { workbooks: entries.length }
 }
 
@@ -410,9 +478,27 @@ async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: strin
     try { front = deps.excel(midnightFrontCheckScript(target)) } catch (e) { throw new MidnightAbort(`${label}: the target is not the front workbook before ${what} (${(e as Error).message})`) }
     if (front.trim() !== 'front') throw new MidnightAbort(`${label}: the target is not the front workbook before ${what}`)
   }
+  /**
+   * Fix round 7: immediately before and after a decision-bearing screenshot, read-only: Excel is the frontmost
+   * application, its front window is a plain document window with no sheet or dialog in front, and Excel's active
+   * workbook and sheet are the target's. Any failure aborts the instant.
+   */
+  const screenFront = (what: string): void => {
+    guard(`the screen check ${what}`)
+    let app: string, win: string, front: string
+    try { app = deps.systemEvents(midnightFrontAppScript()).trim() } catch (e) { throw new MidnightAbort(`${label}: the frontmost-application query failed ${what} (${(e as Error).message})`) }
+    if (app !== MIDNIGHT_EXCEL_BUNDLE) throw new MidnightAbort(`${label}: the frontmost application is ${app}, not Excel, ${what}`)
+    try { win = deps.systemEvents(midnightExcelWindowScript()).trim() } catch (e) { throw new MidnightAbort(`${label}: the Excel window query failed ${what} (${(e as Error).message})`) }
+    if (win !== MIDNIGHT_EXCEL_WINDOW_OK) throw new MidnightAbort(`${label}: Excel's front window is ${win}, not a plain document window, ${what}`)
+    try { front = deps.excel(midnightFrontCheckScript(target, c.sheet)) } catch (e) { throw new MidnightAbort(`${label}: the target sheet is not in front ${what} (${(e as Error).message})`) }
+    if (front.trim() !== 'front') throw new MidnightAbort(`${label}: the target sheet is not in front ${what}`)
+  }
   if (!calculate) {
     identity('the screenshot')
-    deps.screenshot(resolve(REPO_ROOT, shots[0]!)); screen = screenTokens(decodePngSync(deps.readFile(resolve(REPO_ROOT, shots[0]!)))!)
+    screenFront('before the screenshot')
+    deps.screenshot(resolve(REPO_ROOT, shots[0]!))
+    screenFront('after the screenshot')
+    screen = screenTokens(decodePngSync(deps.readFile(resolve(REPO_ROOT, shots[0]!)))!)
   }
   identity('the readout')
   guard('the readout')
@@ -420,7 +506,10 @@ async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: strin
   try { raw = deps.excel(midnightReadoutScript(target, c.sheet, [...refs, MIDNIGHT_SENTINELS.today], calculate)) } catch (e) { throw new MidnightAbort(`${label}: the readout refused (${(e as Error).message})`) }
   const readout = parseMidnightReadout(raw)
   const shotAfter = calculate ? shots[0]! : shots[1]!
+  // Instant 3's screenshot is its only one (decision-bearing); the after-readout screenshot of instants 1-2 is recorded only.
+  if (calculate) screenFront('before the screenshot')
   deps.screenshot(resolve(REPO_ROOT, shotAfter))
+  if (calculate) screenFront('after the screenshot')
   screenAfter = screenTokens(decodePngSync(deps.readFile(resolve(REPO_ROOT, shotAfter)))!)
   if (calculate) { screen = screenAfter; screenAfter = undefined }
   const endedAt = deps.now()
@@ -549,6 +638,7 @@ export function realMidnightDeps(): MidnightCaptureDeps {
     },
     displayLocked: () => isDisplayLocked(),
     excel: lines => osaExcel(lines),
+    systemEvents: lines => execFileSync('osascript', ['-e', 'tell application "System Events"', ...lines.flatMap(l => ['-e', l]), '-e', 'end tell'], { encoding: 'utf8', timeout: 30_000 }).trim(),
     listWorkbooks: () => readWorkbooks(),
     openWorkbook: (path, beforeEach) => {
       const name = path.split('/').pop()!
