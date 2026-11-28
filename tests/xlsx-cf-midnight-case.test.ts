@@ -212,7 +212,7 @@ function screenPng(tokens: Readonly<Record<string, MidnightToken>>, markers = tr
 /** A colour as Excel's DisplayFormat returns it once the delimiters are "," (the 2026-11-29 rehearsal: `255,199,206`). */
 const RGB8 = (argb: string) => [0, 1, 2].map(i => parseInt(argb.slice(2 + 2 * i, 4 + 2 * i), 16)).join(',')
 /** An Excel stand-in: answers the readout from the world of the current instant (`world()`), recording every script. */
-function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }>; extra?: readonly MidnightWorkbookEntry[]; frontApp?: (now: number) => string; window?: (now: number) => string }) {
+function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }>; extra?: readonly MidnightWorkbookEntry[]; frontApp?: (now: number) => string; window?: (now: number) => string; dark?: (now: number) => string }) {
   const D = midnightSerial(NIGHT)
   let clock = options.startAt ?? at(NIGHT, '22:00')
   const scripts: Array<{ at: number; lines: string[] }> = [], shots: Array<{ at: number; path: string }> = [], files = new Map<string, Uint8Array>(), log: string[] = []
@@ -236,9 +236,10 @@ function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: 
       return [`nowBefore:::${now}:::`, ...MIDNIGHT_CELLS.map(c => `${c.ref}:::v:::${p[c.ref] === 'none' ? '255,255,255' : RGB8(MIDNIGHT_TOKEN_FILL[p[c.ref] as 'red'])}`), `${MIDNIGHT_SENTINELS.today}:::${D}:::`, `nowAfter:::${now}:::`].join('|||')
     },
     systemEvents: lines => {
-      const what = lines.join('\n').includes('bundle identifier') ? 'app' : 'window'
+      const body = lines.join('\n')
+      const what = body.includes('bundle identifier') ? 'app' : body.includes('dark mode') ? 'dark' : 'window'
       systemEventCalls.push({ at: clock, what })
-      return what === 'app' ? options.frontApp?.(clock) ?? 'com.microsoft.Excel' : options.window?.(clock) ?? 'AXStandardWindow:::0'
+      return what === 'app' ? options.frontApp?.(clock) ?? 'com.microsoft.Excel' : what === 'dark' ? options.dark?.(clock) ?? 'true' : options.window?.(clock) ?? 'AXStandardWindow:::0'
     },
     listWorkbooks: () => [...(options.extra ?? []), ...[...openPaths, ...(options.appear && clock >= options.appear.at ? [options.appear.path] : [])].map(path => ({ name: path.split('/').pop()!, path }))],
     openWorkbook: (path, beforeEach) => { beforeEach('the open'); opened++; openPaths.push(path); clock += 5_000; beforeEach('a poll of Excel while it opens the workbook'); clock += 5_000; return `${MIDNIGHT_CASE_ID}.xlsx` },
@@ -459,7 +460,7 @@ function unguardedPathReads(lines: readonly string[]): string[] {
 const FAKE_OSASCRIPT = `#!/usr/bin/env node
 const args = process.argv.slice(2), lines = []
 for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
-if (lines[0] === 'tell application "System Events"') { const b = lines.join('\\n'); process.stdout.write((b.includes('bundle identifier') ? 'com.microsoft.Excel' : 'no-window') + '\\n'); process.exit(0) }
+if (lines[0] === 'tell application "System Events"') { const b = lines.join('\\n'); process.stdout.write((b.includes('bundle identifier') ? 'com.microsoft.Excel' : b.includes('dark mode') ? 'true' : 'no-window') + '\\n'); process.exit(0) }
 // Excel 16.115: iterating the workbooks element by element raises -50 whenever a workbook is open (one is, here).
 if (lines.some(l => l === 'repeat with w in workbooks')) { process.stderr.write('49:106: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
 let depth = 0
@@ -579,7 +580,7 @@ const read = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } c
 const write = s => fs.writeFileSync(STATE, JSON.stringify(s))
 const s = read(), args = process.argv.slice(2), lines = []
 for (let i = 0; i < args.length; i++) if (args[i] === '-e') lines.push(args[++i].trim())
-if (lines[0] === 'tell application "System Events"') { const b = lines.join('\\n'); s.log.push(b.includes('bundle identifier') ? 'se-app' : 'se-window'); write(s); process.stdout.write((b.includes('bundle identifier') ? 'com.microsoft.Excel' : s.open ? 'AXStandardWindow:::0' : 'no-window') + '\\n'); process.exit(0) }
+if (lines[0] === 'tell application "System Events"') { const b = lines.join('\\n'); s.log.push(b.includes('bundle identifier') ? 'se-app' : b.includes('dark mode') ? 'se-dark' : 'se-window'); write(s); process.stdout.write((b.includes('bundle identifier') ? 'com.microsoft.Excel' : b.includes('dark mode') ? 'true' : s.open ? 'AXStandardWindow:::0' : 'no-window') + '\\n'); process.exit(0) }
 // Excel 16.115: element iteration of the workbooks raises -50 when any workbook is open (the pathless one always is);
 // with none open it would loop zero times.
 if (lines.some(l => l === 'repeat with w in workbooks')) { process.stderr.write('49:106: execution error: Microsoft Excel發生錯誤：參數錯誤。 (-50)\\n'); process.exit(1) }
@@ -673,8 +674,8 @@ describe('rehearsal mode (--rehearse-now)', () => {
       const log = (JSON.parse(readFileSync(state, 'utf8')) as { log: string[]; open: string | null }).log
       // Preflight (incl. the two System Events queries), setup, then around each decision-bearing screenshot the screen
       // check (frontmost app, Excel's window, the target sheet) before and after.
-      const screen = ['se-app', 'se-window', 'front']
-      expect(log).toEqual(['listing', 'front', 'locate', 'se-app', 'se-window', 'listing', 'open', 'listing', 'listing', 'setup',
+      const screen = ['se-app', 'se-window', 'se-dark', 'front']
+      expect(log).toEqual(['listing', 'front', 'locate', 'se-app', 'se-window', 'se-dark', 'listing', 'open', 'listing', 'listing', 'se-dark', 'setup',
         ...[1, 2].flatMap(() => ['listing', 'front', ...screen, ...screen, 'listing', 'front', 'readout']),
         'listing', 'front', 'calculate', ...screen, ...screen, 'close'])
       expect((JSON.parse(readFileSync(state, 'utf8')) as { open: string | null }).open).toBeNull()
@@ -779,10 +780,38 @@ describe('the screen check around each decision-bearing screenshot (fix round 7)
   it('the preflight runs both System Events queries without needing Excel in front, and fails when either errors (a permission prompt surfaces at launch)', () => {
     const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, frontApp: () => 'com.apple.Terminal', window: () => 'no-window' })
     expect(runMidnightPreflight(c, run.deps)).toEqual({ workbooks: 0 })
-    expect(run.systemEventCalls.map(x => x.what)).toEqual(['app', 'window'])
+    expect(run.systemEventCalls.map(x => x.what)).toEqual(['app', 'window', 'dark'])
     const denied = { ...run.deps, systemEvents: () => { throw new Error('execution error: Not authorized to send Apple events to System Events. (-1743)') } }
     expect(() => runMidnightPreflight(c, denied)).toThrow(/frontmost-application query failed.*-1743/)
     const noAx = { ...run.deps, systemEvents: (l: string[]) => { if (l.join('\n').includes('subrole')) throw new Error('System Events got an error: osascript is not allowed assistive access. (-1719)'); return 'com.apple.Terminal' } }
     expect(() => runMidnightPreflight(c, noAx)).toThrow(/Excel window query failed.*-1719/)
+  })
+})
+
+describe('the validated appearance is pinned: dark mode (fix round 8)', () => {
+  const c = caseFor(NIGHT)
+  const s = midnightSchedule(NIGHT, ZONE)
+  it('the preflight refuses at launch when the system is not in dark mode, before opening anything', () => {
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, dark: () => 'false' })
+    expect(() => runMidnightPreflight(c, run.deps)).toThrow(/preflight: the system appearance is not dark mode/)
+    expect(run.counts()).toEqual({ opened: 0, closed: 0 })
+  })
+  it('a light appearance before the setup script aborts before the setup; the workbook it opened is closed', async () => {
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, dark: now => (now >= s.setup ? 'false' : 'true') })
+    await expect(runMidnightCapture(c, run.deps)).rejects.toThrow(/setup: the system appearance is not dark mode/)
+    expect(run.scripts.length).toBe(0)
+    expect(run.closedPaths).toEqual([resolve(__dirname, '..', c.saved)])
+  })
+  it('the appearance changing before instant 1\'s screenshot aborts with no screenshot taken', async () => {
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, dark: now => (now >= s.instant1 ? 'false' : 'true') })
+    await expect(runMidnightCapture(c, run.deps)).rejects.toThrow(/instant 1: the system appearance is not dark mode.*before the screenshot/)
+    expect(run.shots.length).toBe(0)
+  })
+  it('a run in dark mode records the appearance in its sidecar', async () => {
+    const midnight = at(next(NIGHT), '00:00')
+    const run = fakeRun({ world: now => now < midnight ? MIDNIGHT_INSTANT1 : MIDNIGHT_WORLDS.frozen })
+    const { sidecar } = await runMidnightCapture(c, run.deps)
+    expect(sidecar.appearance).toBe('dark')
+    expect(sidecar.decision).toMatchObject({ kind: 'register', reading: 'frozen' })
   })
 })

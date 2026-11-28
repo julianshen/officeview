@@ -245,6 +245,20 @@ export function midnightExcelWindowScript(): string[] {
   ]
 }
 export const MIDNIGHT_EXCEL_WINDOW_OK = 'AXStandardWindow:::0'
+/**
+ * Fix round 8: the appearance the screen checks were validated in (the header chrome and the pinned renderings, dark
+ * mode, on the 2026-11-29 rehearsals). System Events, read-only: "true" in dark mode. No light profile is defined
+ * (unvalidated), so any other answer refuses (preflight) or aborts (before setup and around every screenshot).
+ */
+export function midnightDarkModeScript(): string[] {
+  return ['tell appearance preferences', '  return (dark mode as string)', 'end tell']
+}
+export const MIDNIGHT_APPEARANCE = 'dark'
+function assertDarkMode(deps: MidnightCaptureDeps, label: string, what: string): void {
+  let dark: string
+  try { dark = deps.systemEvents(midnightDarkModeScript()).trim() } catch (e) { throw new MidnightAbort(`${label}: the appearance query failed ${what} (${(e as Error).message})`) }
+  if (dark !== 'true') throw new MidnightAbort(`${label}: the system appearance is not dark mode (dark mode = ${JSON.stringify(dark)}) ${what}; the screen checks are validated only in dark mode`)
+}
 /** The setup script: the last interaction before instant 1. */
 export function midnightSetupScript(path: string, sheet: string): string[] {
   return [
@@ -451,6 +465,8 @@ export function runMidnightPreflight(c: CfOracleCase, deps: MidnightCaptureDeps)
   let win: string
   try { win = deps.systemEvents(midnightExcelWindowScript()).trim() } catch (e) { throw new MidnightAbort(`preflight: the Excel window query failed (${(e as Error).message}); allow the terminal Accessibility access`) }
   if (win !== 'no-window' && !/^[A-Za-z]*:::\d+$/.test(win)) throw new MidnightAbort(`preflight: the Excel window query answered ${JSON.stringify(win)}`)
+  guard('the appearance query')
+  assertDarkMode(deps, 'preflight', 'at launch')
   return { workbooks: entries.length }
 }
 
@@ -490,6 +506,7 @@ async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: strin
     if (app !== MIDNIGHT_EXCEL_BUNDLE) throw new MidnightAbort(`${label}: the frontmost application is ${app}, not Excel, ${what}`)
     try { win = deps.systemEvents(midnightExcelWindowScript()).trim() } catch (e) { throw new MidnightAbort(`${label}: the Excel window query failed ${what} (${(e as Error).message})`) }
     if (win !== MIDNIGHT_EXCEL_WINDOW_OK) throw new MidnightAbort(`${label}: Excel's front window is ${win}, not a plain document window, ${what}`)
+    assertDarkMode(deps, label, what)
     try { front = deps.excel(midnightFrontCheckScript(target, c.sheet)) } catch (e) { throw new MidnightAbort(`${label}: the target sheet is not in front ${what} (${(e as Error).message})`) }
     if (front.trim() !== 'front') throw new MidnightAbort(`${label}: the target sheet is not in front ${what}`)
   }
@@ -564,6 +581,8 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
     deps.openWorkbook(target, what => { guard(what); if (what === 'the open') openSent = true })
     guard('the workbook check before the setup script')
     assertOnlyTarget(deps, target, 'setup')
+    guard('the appearance check before the setup script')
+    assertDarkMode(deps, 'setup', 'before the setup script')
     guard('the setup script')
     try { deps.excel(midnightSetupScript(target, c.sheet)) } catch (e) { throw new MidnightAbort(`setup: the setup script refused (${(e as Error).message})`) }
     deps.log(`setup done at ${new Date(deps.now()).toISOString()}`)
@@ -585,7 +604,7 @@ export async function runMidnightCapture(c: CfOracleCase, deps: MidnightCaptureD
     const sha = (p: string) => createHash('sha256').update(deps.readFile(resolve(REPO_ROOT, p))).digest('hex')
     const sidecar = {
       ...(rehearsal ? { rehearsal: 'REHEARSAL — not evidence' } : {}),
-      caseId: c.id, anchorLocalDate: D, timeZone: zone, savedSha256: createHash('sha256').update(deps.readFile(resolve(REPO_ROOT, c.saved))).digest('hex'),
+      caseId: c.id, anchorLocalDate: D, timeZone: zone, appearance: MIDNIGHT_APPEARANCE, savedSha256: createHash('sha256').update(deps.readFile(resolve(REPO_ROOT, c.saved))).digest('hex'),
       instants: [i1, i2, ...(i3 ? [i3] : [])],
       screenshots: Object.fromEntries(shots.filter((_p, i) => i < 4 || i3).map(p => [p, sha(p)])),
       decision: decideAcrossMidnight(capture),
