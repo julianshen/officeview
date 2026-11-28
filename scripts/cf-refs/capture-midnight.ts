@@ -40,7 +40,6 @@ import {
   MIDNIGHT_CELLS, MIDNIGHT_SENTINELS, MIDNIGHT_TOKEN_FILL, decideAcrossMidnight,
   type MidnightCapture, type MidnightInstantObservation, type MidnightToken,
 } from './midnight-case'
-import { parseExcelColorToArgb } from './capture'
 import { isDisplayLocked } from './build'
 import { decodePngSync, type DecodedPng } from './verify'
 
@@ -229,6 +228,9 @@ export function midnightSetupScript(path: string, sheet: string): string[] {
 export function midnightReadoutScript(path: string, sheet: string, refs: readonly string[], calculateFirst: boolean): string[] {
   const cell = (r: string): string[] => [
     `set v to ""`, `try`, `  set v to ((value of range "${q(r)}" of ws) as string)`, `end try`,
+    // Fix round 6: the colour is a list; coerced to text it joins with the current delimiters, so "," is set first (as
+    // capture.ts s5CellReadLines does), "|||" only for the final join.
+    `set AppleScript's text item delimiters to ","`,
     `set df to "missing value"`, `try`, `  set df to (color of interior object of display format of range "${q(r)}" of ws as string)`, `end try`,
     `set end of outList to ("${q(r)}" & ":::" & v & ":::" & df)`,
   ]
@@ -246,54 +248,90 @@ export function midnightReadoutScript(path: string, sheet: string, refs: readonl
     'return (outList as string)',
   ]
 }
-export function parseMidnightReadout(out: string): { nowBefore: string; nowAfter: string; cells: Record<string, { value: string; fill: string | null }> } {
-  const cells: Record<string, { value: string; fill: string | null }> = {}
+export function parseMidnightReadout(out: string): { nowBefore: string; nowAfter: string; cells: Record<string, { value: string; fill: string }> } {
+  const cells: Record<string, { value: string; fill: string }> = {}
   let nowBefore = '', nowAfter = ''
   for (const item of out.trim().split('|||')) {
     const [ref = '', value = '', fill = ''] = item.split(':::')
     if (ref === 'nowBefore') nowBefore = value
     else if (ref === 'nowAfter') nowAfter = value
-    else if (ref) cells[ref] = { value, fill: parseExcelColorToArgb(fill) }
+    else if (ref) cells[ref] = { value, fill }
   }
   return { nowBefore, nowAfter, cells }
 }
-/** A DisplayFormat fill as a token: a DXF fill, white or no fill (none), anything else unknown (never a match). */
-export function tokenOfFill(argb: string | null): MidnightToken | 'unknown' {
-  if (argb === null || argb === 'FFFFFFFF') return 'none'
+/**
+ * A DisplayFormat interior colour, as the readout returns it, as a token (fix round 6, fail closed): exactly three
+ * comma-separated integers 0..255 (`255,199,206`, braces and spaces allowed). White is `none`, a DXF fill its token, any
+ * other colour and anything else (a concatenated `255199206`, `missing value`, 16-bit channels) `unknown`, never `none`.
+ */
+export function tokenOfFill(raw: string | null | undefined): MidnightToken | 'unknown' {
+  const m = /^\s*\{?\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\}?\s*$/.exec(raw ?? '')
+  if (!m) return 'unknown'
+  const ch = [m[1], m[2], m[3]].map(Number)
+  if (ch.some(v => v > 255)) return 'unknown'
+  const argb = `FF${ch.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`
+  if (argb === 'FFFFFFFF') return 'none'
   for (const [t, fill] of Object.entries(MIDNIGHT_TOKEN_FILL)) if (fill === argb) return t as MidnightToken
   return 'unknown'
 }
 
 /**
- * The designated cells' tokens in a screenshot: the marker fill's bounding box is the range's A1 top-left to K12
- * bottom-right (uniform columns and rows), each cell sampled left of its text; undefined when the markers are not found
- * exactly (the screenshot is then unmeasurable).
+ * Fix round 6: how this host's display renders the fills, measured on the 2026-11-29 real-Excel rehearsal (Excel 16.115,
+ * the built-in Retina display, colour-managed to Display P3): Excel paints the sRGB fill, macOS converts it, the
+ * screenshot records the converted value. Marker FF13F7A9 rendered (42,244,169); red FFC7CE (253,191,199); green
+ * C6EFCE (191,236,203); yellow FFEB9C (253,229,157); white unchanged. A colour matches its sRGB value or its rendering.
+ */
+export const MIDNIGHT_SCREEN_RENDERINGS: Readonly<Record<'marker' | 'none' | Exclude<MidnightToken, 'none'>, readonly (readonly [number, number, number])[]>> = Object.freeze({
+  marker: [[0x13, 0xf7, 0xa9], [42, 244, 169]],
+  none: [[255, 255, 255]],
+  red: [[0xff, 0xc7, 0xce], [253, 191, 199]],
+  green: [[0xc6, 0xef, 0xce], [191, 236, 203]],
+  yellow: [[0xff, 0xeb, 0x9c], [253, 229, 157]],
+})
+/**
+ * The designated cells' tokens in a screenshot (fix round 6, from the real rehearsal screenshot):
+ * - marker pixels are those within MARKER_TOLERANCE of the marker's sRGB value or its rendering;
+ * - they must form two cell-sized blobs, A1 (top-left) and K12 (bottom-right). The grid's origin is A1's top-left, the
+ *   pitch (K12 − A1) / (10 columns, 11 rows); each blob must be 0.9..1.15 of a cell in width and height (K12's blob takes
+ *   its own right and bottom gridline) and 0.8..1.2 of its area;
+ * - each cell is sampled in a band near its top (12-22% of the height, 10-90% of the width), above its text, and matched
+ *   to the nearest rendering within FILL_TOLERANCE; anything else is `unknown`.
+ * Undefined when the markers are not found exactly (the screenshot is then unmeasurable).
  */
 export function screenTokens(png: DecodedPng): Record<string, MidnightToken | 'unknown'> | undefined {
-  const target = [0x13, 0xf7, 0xa9]
-  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1, n = 0
-  for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
-    const i = (y * png.width + x) * 4
-    if (Math.abs(png.data[i]! - target[0]!) <= MARKER_TOLERANCE && Math.abs(png.data[i + 1]! - target[1]!) <= MARKER_TOLERANCE && Math.abs(png.data[i + 2]! - target[2]!) <= MARKER_TOLERANCE) {
-      n++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y)
-    }
+  const near = (r: number, g: number, b: number, c: readonly [number, number, number], tol: number) => Math.abs(r - c[0]) <= tol && Math.abs(g - c[1]) <= tol && Math.abs(b - c[2]) <= tol
+  const isMarker = (i: number) => MIDNIGHT_SCREEN_RENDERINGS.marker.some(c => near(png.data[i]!, png.data[i + 1]!, png.data[i + 2]!, c, MARKER_TOLERANCE))
+  const pts: Array<[number, number]> = []
+  for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) if (isMarker((y * png.width + x) * 4)) pts.push([x, y])
+  if (pts.length === 0) return undefined
+  const minX = Math.min(...pts.map(p => p[0])), maxX = Math.max(...pts.map(p => p[0])), minY = Math.min(...pts.map(p => p[1])), maxY = Math.max(...pts.map(p => p[1]))
+  const midX = (minX + maxX) / 2, midY = (minY + maxY) / 2
+  const blob = (keep: (p: [number, number]) => boolean) => {
+    const q = pts.filter(keep)
+    if (q.length === 0) return undefined
+    const xs = q.map(p => p[0]), ys = q.map(p => p[1])
+    return { n: q.length, x0: Math.min(...xs), y0: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 }
   }
-  if (n === 0) return undefined
-  const cw = (x1 - x0 + 1) / 11, ch = (y1 - y0 + 1) / 12
-  // Two marker cells: between 1.5 and 2 cells of marker pixels (gridlines and antialiasing take a little).
-  if (cw < 8 || ch < 8 || n < 1.5 * cw * ch || n > 2.05 * cw * ch) return undefined
+  const a = blob(p => p[0] <= midX && p[1] <= midY), k = blob(p => p[0] > midX && p[1] > midY)
+  if (!a || !k || a.n + k.n !== pts.length) return undefined
+  const cw = (k.x0 - a.x0) / 10, ch = (k.y0 - a.y0) / 11
+  if (cw < 8 || ch < 8) return undefined
+  for (const m of [a, k]) {
+    if (m.w < 0.9 * cw || m.w > 1.15 * cw || m.h < 0.9 * ch || m.h > 1.15 * ch || m.n < 0.8 * cw * ch || m.n > 1.2 * cw * ch) return undefined
+  }
   const out: Record<string, MidnightToken | 'unknown'> = {}
   for (const c of MIDNIGHT_CELLS) {
     const m = /^([A-Z])(\d+)$/.exec(c.ref)!
     const col = m[1]!.charCodeAt(0) - 65, row = Number(m[2]) - 1
-    let r = 0, g = 0, b = 0, k = 0
-    for (let y = Math.round(y0 + (row + 0.35) * ch); y <= Math.round(y0 + (row + 0.65) * ch); y++) for (let x = Math.round(x0 + (col + 0.1) * cw); x <= Math.round(x0 + (col + 0.3) * cw); x++) {
+    let r = 0, g = 0, b = 0, n = 0
+    for (let y = Math.round(a.y0 + (row + 0.12) * ch); y <= Math.round(a.y0 + (row + 0.22) * ch); y++) for (let x = Math.round(a.x0 + (col + 0.1) * cw); x <= Math.round(a.x0 + (col + 0.9) * cw); x++) {
       const i = (y * png.width + x) * 4
-      r += png.data[i]!; g += png.data[i + 1]!; b += png.data[i + 2]!; k++
+      r += png.data[i]!; g += png.data[i + 1]!; b += png.data[i + 2]!; n++
     }
-    const avg = [r / k, g / k, b / k]
-    const near = (hex: string) => [0, 1, 2].every(j => Math.abs(avg[j]! - parseInt(hex.slice(2 + 2 * j, 4 + 2 * j), 16)) <= FILL_TOLERANCE)
-    out[c.ref] = near('FFFFFFFF') ? 'none' : (Object.entries(MIDNIGHT_TOKEN_FILL).find(([, f]) => near(f))?.[0] as MidnightToken | undefined) ?? 'unknown'
+    const avg = [r / n, g / n, b / n] as const
+    const hit = (Object.entries(MIDNIGHT_SCREEN_RENDERINGS) as Array<[string, readonly (readonly [number, number, number])[]]>)
+      .filter(([t]) => t !== 'marker').find(([, cs]) => cs.some(cc => near(avg[0], avg[1], avg[2], cc, FILL_TOLERANCE)))
+    out[c.ref] = (hit?.[0] as MidnightToken | undefined) ?? 'unknown'
   }
   return out
 }
@@ -387,7 +425,7 @@ async function instant(deps: MidnightCaptureDeps, c: CfOracleCase, target: strin
   if (calculate) { screen = screenAfter; screenAfter = undefined }
   const endedAt = deps.now()
   const localDateAfter = localDateOf(endedAt, zone)
-  const displayFormat = Object.fromEntries(refs.map(r => [r, tokenOfFill(readout.cells[r]?.fill ?? null)])) as Record<string, MidnightToken>
+  const displayFormat = Object.fromEntries(refs.map(r => [r, tokenOfFill(readout.cells[r]?.fill)])) as Record<string, MidnightToken>
   const cellValues = Object.fromEntries(Object.entries(readout.cells).map(([r, v]) => [r, v.value]))
   return {
     localDateBefore, localDateAfter, displayFormat,

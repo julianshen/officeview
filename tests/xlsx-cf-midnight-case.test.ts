@@ -204,7 +204,8 @@ function screenPng(tokens: Readonly<Record<string, MidnightToken>>, markers = tr
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2
   return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]))
 }
-const ARGB_RGB16 = (argb: string) => `{${[0, 1, 2].map(i => parseInt(argb.slice(2 + 2 * i, 4 + 2 * i), 16) * 257).join(', ')}}`
+/** A colour as Excel's DisplayFormat returns it once the delimiters are "," (the 2026-11-29 rehearsal: `255,199,206`). */
+const RGB8 = (argb: string) => [0, 1, 2].map(i => parseInt(argb.slice(2 + 2 * i, 4 + 2 * i), 16)).join(',')
 /** An Excel stand-in: answers the readout from the world of the current instant (`world()`), recording every script. */
 function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: number) => number; startAt?: number; overshootInstant2?: number; markers?: boolean; preexisting?: readonly string[]; appear?: Readonly<{ at: number; path: string }>; extra?: readonly MidnightWorkbookEntry[] }) {
   const D = midnightSerial(NIGHT)
@@ -226,7 +227,7 @@ function fakeRun(options: { world: (now: number) => MidnightWorld; idle?: (now: 
       const w = recalculated ? MIDNIGHT_INSTANT3 : options.world(clock)
       const now = recalculated || w.cellDay === 1 ? String(D + 1.0001) : String(D + 0.99)
       const p = midnightPredictions(w)
-      return [`nowBefore:::${now}:::`, ...MIDNIGHT_CELLS.map(c => `${c.ref}:::v:::${p[c.ref] === 'none' ? 'missing value' : ARGB_RGB16(MIDNIGHT_TOKEN_FILL[p[c.ref] as 'red'])}`), `${MIDNIGHT_SENTINELS.today}:::${D}:::`, `nowAfter:::${now}:::`].join('|||')
+      return [`nowBefore:::${now}:::`, ...MIDNIGHT_CELLS.map(c => `${c.ref}:::v:::${p[c.ref] === 'none' ? '255,255,255' : RGB8(MIDNIGHT_TOKEN_FILL[p[c.ref] as 'red'])}`), `${MIDNIGHT_SENTINELS.today}:::${D}:::`, `nowAfter:::${now}:::`].join('|||')
     },
     listWorkbooks: () => [...(options.extra ?? []), ...[...openPaths, ...(options.appear && clock >= options.appear.at ? [options.appear.path] : [])].map(path => ({ name: path.split('/').pop()!, path }))],
     openWorkbook: (path, beforeEach) => { beforeEach('the open'); opened++; openPaths.push(path); clock += 5_000; beforeEach('a poll of Excel while it opens the workbook'); clock += 5_000; return `${MIDNIGHT_CASE_ID}.xlsx` },
@@ -595,7 +596,7 @@ if (kind === 'readout' || kind === 'calculate') {
   if (kind === 'calculate') { s.calculated = true; write(s) }
   const now = s.calculated ? '46355.0001' : '46354.99'
   const refs = [...body.matchAll(/set end of outList to \\("([A-Z]+[0-9]+)"/g)].map(m => m[1])
-  process.stdout.write(['nowBefore:::' + now + ':::', ...refs.map(r => r + ':::46354:::missing value'), 'nowAfter:::' + now + ':::'].join('|||') + '\\n'); process.exit(0)
+  process.stdout.write(['nowBefore:::' + now + ':::', ...refs.map(r => r + ':::46354:::255,255,255'), 'nowAfter:::' + now + ':::'].join('|||') + '\\n'); process.exit(0)
 }
 fail('unexpected script')
 `
@@ -663,5 +664,49 @@ describe('rehearsal mode (--rehearse-now)', () => {
       // Nothing under the refs.
       for (const p of c.acrossMidnight!.screenshotPaths) expect(existsSync(resolve(__dirname, '..', p)), p).toBe(false)
     })
+  })
+})
+
+/* ------------------------------------------------------------------ */
+/* Fix round 6: the real-Excel rehearsal of 2026-11-29 (Excel 16.115).  */
+/* ------------------------------------------------------------------ */
+
+describe('the 2026-11-29 real-Excel rehearsal (fix round 6)', () => {
+  const FIX = resolve(__dirname, 'fixtures/xlsx-cf-midnight')
+  it('a DisplayFormat colour is a token only as three comma-separated 0..255 ints; the concatenated form is unknown, never none', async () => {
+    const { tokenOfFill } = await import('../scripts/cf-refs/capture-midnight')
+    // As the round-5 readout returned them (no "," delimiter): unknown.
+    for (const raw of ['255199206', '198239206', '255235156', '255255255']) expect(tokenOfFill(raw), raw).toBe('unknown')
+    expect([tokenOfFill('255,199,206'), tokenOfFill('198,239,206'), tokenOfFill('255,235,156'), tokenOfFill('255,255,255'), tokenOfFill('{255, 199, 206}')]).toEqual(['red', 'green', 'yellow', 'none', 'red'])
+    for (const raw of ['missing value', '', undefined, '65535,51118,52942', '255,199', '1,2,3', '256,0,0']) expect(tokenOfFill(raw), String(raw)).toBe('unknown')
+  })
+  it('the readout sets the "," delimiters before every colour coercion, and "|||" only for the final join', () => {
+    const lines = midnightReadoutScript('/x/y.xlsx', 'Sheet1', ['B2', 'B3'], false)
+    const coerce = lines.map((l, i) => [l, i] as const).filter(([l]) => l.includes('color of interior object of display format'))
+    expect(coerce).toHaveLength(2)
+    for (const [, i] of coerce) expect(lines.slice(0, i).reverse().find(l => l.includes("text item delimiters"))).toBe(`set AppleScript's text item delimiters to ","`)
+    expect(lines.filter(l => l.includes('text item delimiters to "|||"'))).toHaveLength(1)
+    expect(lines.findIndex(l => l.includes('text item delimiters to "|||"'))).toBeGreaterThan(coerce.at(-1)![1])
+  })
+  it('the NOW() sentinel compares as a number (Excel returned 4.635503140787E+4)', async () => {
+    const { sameSentinel } = await import('../scripts/cf-refs/midnight-case')
+    expect(sameSentinel('4.635503140787E+4', '4.635503140787E+4')).toBe(true)
+    expect(sameSentinel('4.635503140787E+4', '46355.03140787')).toBe(true)
+    expect(sameSentinel('4.635503140787E+4', '4.635503140788E+4')).toBe(false)
+    expect(sameSentinel('', '')).toBe(false)
+  })
+  it('the real rehearsal screenshot: markers found, every designated cell read, equal to that instant\'s DisplayFormat and to the instant 1 predictions', async () => {
+    const { readFileSync } = await import('node:fs')
+    const png = decodePngSync(new Uint8Array(readFileSync(resolve(FIX, 'rehearsal-2026-11-29-i1-grid.png'))))!
+    const screen = screenTokens(png)
+    expect(screen, 'measurable').toBeDefined()
+    // The round-5 readout's colours were concatenated; decoded here against the exact palette strings only (a test aid,
+    // never production: production refuses that form).
+    const PALETTE: Record<string, MidnightToken> = { '255199206': 'red', '198239206': 'green', '255235156': 'yellow', '255255255': 'none' }
+    const raw = readFileSync(resolve(FIX, 'rehearsal-2026-11-29-i1-readout.txt'), 'utf8').trim()
+    const displayFormat = Object.fromEntries(raw.split('|||').map(x => x.split(':::')).filter(([r]) => MIDNIGHT_CELLS.some(c => c.ref === r)).map(([r, , f]) => [r, PALETTE[f!] ?? 'unknown']))
+    expect(Object.keys(displayFormat)).toHaveLength(MIDNIGHT_CELLS.length)
+    expect(screen).toEqual(displayFormat)
+    expect(displayFormat).toEqual(midnightPredictions(MIDNIGHT_INSTANT1))
   })
 })

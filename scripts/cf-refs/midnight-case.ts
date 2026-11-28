@@ -253,6 +253,16 @@ const mismatches = (observed: Readonly<Record<string, MidnightToken>> | undefine
  *    move: a positive control); an instant 3 that does not is an unsound case (nothing registers). A missing instant 3
  *    does not block a registration.
  */
+/**
+ * Fix round 6: two readings of the NOW() sentinel name the same instant. Excel returns it as text such as
+ * `4.635503140787E+4`; both are compared as numbers when both parse, else as text. An unreadable (empty) value never
+ * equals anything (fail closed: it cannot show that no recalculation happened).
+ */
+export function sameSentinel(a: string, b: string): boolean {
+  if (a.trim() === '' || b.trim() === '') return false
+  const x = Number(a.trim()), y = Number(b.trim())
+  return Number.isFinite(x) && Number.isFinite(y) ? x === y : a.trim() === b.trim()
+}
 export function decideAcrossMidnight(capture: MidnightCapture): MidnightDecision {
   const [i1, i2, i3] = capture.instants
   const D = capture.anchorLocalDate, D1 = nextIso(D)
@@ -262,8 +272,8 @@ export function decideAcrossMidnight(capture: MidnightCapture): MidnightDecision
   const load = midnightPredictions(MIDNIGHT_INSTANT1)
   const bad1 = [...mismatches(i1.displayFormat, load, refs), ...mismatches(i1.screen, load, refs)]
   if (bad1.length) return { kind: 'nothing', reason: `instant 1 differs from the load-day predictions at ${[...new Set(bad1)].join(', ')}` }
-  if (i2.nowBefore !== i2.nowAfter) return { kind: 'nothing', reason: 'the NOW() sentinel moved during instant 2\'s readout: the readout recalculated' }
-  const spontaneous = i2.nowBefore !== i1.nowAfter
+  if (!sameSentinel(i2.nowBefore, i2.nowAfter)) return { kind: 'nothing', reason: 'the NOW() sentinel moved during instant 2\'s readout: the readout recalculated' }
+  const spontaneous = !sameSentinel(i2.nowBefore, i1.nowAfter)
   const controls = MIDNIGHT_CELLS.filter(c => !midnightDecisive(c)).map(c => c.ref)
   const decisive = MIDNIGHT_CELLS.filter(midnightDecisive).map(c => c.ref)
   const badControls = mismatches(i2.displayFormat, midnightPredictions(MIDNIGHT_WORLDS.frozen), controls)
