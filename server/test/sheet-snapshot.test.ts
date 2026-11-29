@@ -263,6 +263,7 @@ describe('the servable snapshot (S4 §6.2)', () => {
     expect(cellAt(snap.sheet, 0, 0)!.value).toBe(7)
     expect(savedParseOf(host, o.docKey).valuePolicy).toBe('cached')
     // The fixture discriminates (fullCalcOnLoad): the engine parse units mode keeps recomputes A1 to 2.
+    await host.ensurePaintables(o.docKey)
     const engine = (host as unknown as { docs: Map<string, { parsed: XlsxDocument }> }).docs.get(o.docKey)!.parsed
     expect(engine.valuePolicy).toBeUndefined()
     expect(cellAt(engine.sheets[0]!, 0, 0)!.value).toBe(2)
