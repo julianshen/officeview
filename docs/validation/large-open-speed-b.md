@@ -1,7 +1,7 @@
 # Large-open speed, Part B: validation
 
-Spec: `docs/superpowers/specs/2026-11-28-large-open-speed-design.md`. Task 7 adds the other measurements; Task 6 wrote
-the section below.
+Spec: `docs/superpowers/specs/2026-11-28-large-open-speed-design.md`. Task 6 wrote the B5 section below; Task 7's
+measurement of Part B (base against head, phases, whole opens, heap, the target and the CI estimate) is the last section.
 
 ## B5: pool overhead
 
@@ -71,7 +71,9 @@ Spread over the 17 runs (min / median / max, ms):
 | reply (worker `postMessage` to the pool's handler) | 0 | 1 | 1 |
 
 The median `Pool.open` minus the median `DocumentHost.open` is +308 ms over all 17 (paired per run: median -63 ms, 7 of 17
-positive; -24 ms over the 13 runs that were plain host and pool pairs): inside the run-to-run spread, not a pool cost. Adjacent runs differ by more than the
+positive). Over runs 1 to 13 (the plain host and pool pairs) the difference of the two medians is -24 ms (13227 against
+13251), which is not a paired figure; the paired per-run median over those 13 is -107 ms. All of these sit inside the
+run-to-run spread, and none is a pool cost. Adjacent runs differ by more than the
 whole claimed overhead in both directions: run 4 has the host open 2.3 s slower than the pool's, run 10 has the pool's
 3.0 s slower than the host's.
 
@@ -119,7 +121,12 @@ Worker `host.open` against the in-process one: medians 13106 and 12905, ranges o
 
 The brief's 4.7 s was measured at Part A's head. To see whether it was ever there, the same two opens were run on a
 `git archive` of `1e19c886` (Part A's measured head), `bun install --frozen-lockfile`, interleaved with the Part B head,
-order flipped on alternate pairs (6 pairs, totals only, no instrumentation; ms):
+order flipped on alternate pairs (6 pairs, totals only, no instrumentation; ms). `1e19c886` is not Part A's final head:
+`8af8530f`, Part B's base, adds Task 4 on top (`git diff --stat 1e19c886 8af8530f -- server/src`: `pool.ts`, `render.ts`,
+`render-worker.ts`). That is the units-prepare step for units jobs, a test-only hang seam in the lazy parse, and one
+bookkeeping `Set` update after a pool open (`slot.prepared.add`); it does not touch `projectPackage`, the parse or the
+open's reply, so the Part A head figures here stand for B's base in the pool's open path, but they were not re-measured at
+`8af8530f` (Task 7 below does that):
 
 | # | order | Mac load (1 min) | Part A head: host | Part A head: pool | Part B head: host | Part B head: pool |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -178,3 +185,250 @@ worker and in-process; the next lever is there, not in the pool.
 Not verified: x86_64 (the container is arm64); the cause of the worker-side slowdown at Part A's head (no GC counters);
 the `full` policy and other sizes (the pool's fixed costs do not depend on either); a pool with more than one worker or
 with media on (a worker's init then also carries the media config).
+
+## B measurement: the strip without the waste
+
+Question: how much do Part B's Tasks 1 to 5 take off a visible-only open of the million-row fixture, and is the spec's
+target met: at most 12 s in the Linux container, i.e. about 25 to 28 s at CI speed (x 2.3) against the unchanged 30 s
+open deadline? Base `8af8530f` (Part A's final head, B's base), head `81efd0c0` (the code is that of `5d11d9e9`; the
+commits after it are docs). No deadline, limit or budget was changed.
+
+### Result
+
+**The target is met on this session's figures, with a thin margin that depends on the machine's state.** Container,
+`visible-only`, 16 interleaved base/head pairs (min / median / max, ms):
+
+| | base `8af8530f` | head `81efd0c0` | change (median) |
+| --- | --- | --- | --- |
+| `DocumentHost.open` | 19105 / 20466 / 23851 | 10420 / 11199 / 13217 | -9267 (-45%) |
+| `Pool.open` | 19848 / 22004 / 29977 | 10678 / 11436 / 11909 | -10568 (-48%) |
+
+Head runs at or under 12000 ms: 15 of 16 for the host open (the one over, 13217, ran while the Mac's 1-minute load climbed to 9.2) and
+16 of 16 for the pool open. The margin at the median is 0.8 s (host) and 0.6 s (pool), 5 to 7%. The base pool open's
+slowest run, 29977 ms, was 23 ms from the pool's 30 s open deadline.
+
+The target was fixed before the second set of rounds was looked at: this session's median, host and pool separately, and
+the count of runs at or under 12 s. The first 6 rounds gave host 11244 and pool 11602 (6 of 6 and 6 of 6 under 12 s), the
+10 extra rounds gave host 10880 and pool 11276 (9 of 10 and 10 of 10); the 16 are pooled above because they are one
+recipe in one container on one afternoon. This is not a robust result: Task 6's measurement of the same code in a busier session (Mac load 5.6 to 12.8; code
+identical, `5d11d9e9`) gave a host median of 12905 ms (11867 to 15661, 17 runs) and a pool median of 13213 ms, which
+is outside the target. Those are cited as context, not pooled with these; why the two sessions differ by about 1.7 s at
+the same code was not isolated (the container's own load was about 1 to 2.8 in both).
+
+**CI estimate (x 2.3, as Part A; 4c measured 2.0 to 2.9), against the 30 s deadline.** An estimate, not a measurement:
+
+| visible-only, container median | container | x 2.3 | x 2.0 to x 2.9 |
+| --- | --- | --- | --- |
+| `DocumentHost.open`, base | 20.5 s | 47 s | 41 to 59 s |
+| `DocumentHost.open`, head | 11.2 s | 25.8 s | 22.4 to 32.5 s |
+| `Pool.open`, base | 22.0 s | 50.6 s | 44 to 64 s |
+| `Pool.open`, head | 11.4 s | 26.3 s | 22.9 to 33.2 s |
+
+At x 2.3 the head's pool open is 3.7 s (12%) under the 30 s deadline; its slowest run here, 11909 ms, is 27.4 s. At the
+top of the observed ratio range (x 2.9) the head is over 30 s, and Task 6's median (13213 ms) at x 2.3 is 30.4 s. So the
+open is expected to fit the deadline at CI speed on a quiet runner, and is not guaranteed to on a slow or busy one.
+No deadline was changed.
+
+### Setup
+
+- Fixture: `oneMillionSort()`, 7,970,544 bytes (the Part A and B5 file, one copy used for every run), `sheetMode: 'tiles'`,
+  policy `visible-only` and `full`.
+- Base: a detached worktree at `8af8530f`; head: `81efd0c0` by `git archive`. Both were copied to a scratch directory
+  and instrumented there (see below); the repository is untouched. `git diff --stat 8af8530f 81efd0c0 -- server/src`
+  touches only `policy.ts` and `policy/{docx,pptx,tree,visibility-scan,xlsx}.ts`, so `render.ts` and the pool are the same
+  at both.
+- macOS: darwin-arm64, Bun 1.4.5, 14 cores, dependencies from the main checkout's `node_modules` (same lockfile).
+- Container: OrbStack, ubuntu 24.04, aarch64, 14 vCPU, Bun 1.4.5, node-canvas libraries, `--privileged --init`, non-root,
+  `bun install --frozen-lockfile` in each copy (Part A's recipe). Freshly created for this task and removed afterwards.
+  It is arm64; CI is x86_64.
+- Each run is a fresh process. Runs were interleaved one at a time, order flipped each round (base first in odd rounds,
+  head first in even): per round, for each policy, host base/head then pool base/head. 6 rounds on each of macOS and the
+  container for both policies, then 10 more container rounds for `visible-only` only (after the first looked close to the
+  target). The host is shared and was not idle: the Mac's 1-minute `uptime` load was 3.1 to 11.2 across the runs (other
+  agents' work); the container VM's own load
+  was 0.2 to 2.8. The load of each run is in the tables. The interleaving is what keeps the pairs comparable; the
+  session-to-session spread is larger than some of the changes (see Result).
+- `host`: `new DocumentHost().open(name, bytes, policy, { sheetMode: 'tiles' })` in-process, timed (module import outside
+  the timing); `engineParses === 0` after it (true in all 68 host runs); then `Bun.gc(true)` twice and
+  `process.memoryUsage().heapUsed`. `pool`: `new Pool({ workers: 1 })`, then one `Pool.open` timed from just after the
+  constructor (as Part A's `phases.ts` and B5's `openFromNew`: it includes the worker's start, about 0.1 s), one process
+  per open.
+- Phases come from the same `host` runs, by stamps in the scratch copies: `performance.now()` around `OfficePackage.load`,
+  `projectPackage` and the cached parse in `DocumentHost.open`, and around each step inside `project()` in `policy.ts`
+  (reading part bytes, `readTree`, at base the initial `writeTree` of every tree, the format projection plus relationship
+  cleanup, `scanVisibility`, `purgeUnusedSharedStrings`, the zip build loop, `zip.generateAsync`, loading the generated
+  archive). Whole-open figures are therefore from the instrumented copies. They add a few dozen stamps per open; checked
+  on the Mac only: 3 uninstrumented runs of the repository head gave 9361, 9447 and 9357 ms against 8977, 9247 and 9432 ms
+  for the instrumented copy, alternating, so no cost is visible there (not checked in the container).
+- "rest" is the open minus the package load, `projectPackage` and the parse: `admit`, the sheet metrics for the unit
+  sizes, `dropCache`, the media table and the like. It was not broken down further.
+- The format-projection step (`projectXlsx` and the relationship and content-type cleanup, labelled "projection rules"
+  below) is not `projectPackage`; `projectPackage` is the whole of reading, projection rules, scan, serialize and zip.
+
+### Phases, container, `visible-only`, `DocumentHost.open`, ms: median (min to max) of 16 runs each
+
+| phase | base | head |
+| --- | --- | --- |
+| package load (`OfficePackage.load`) | 4 (4-6) | 4 (4-7) |
+| `projectPackage`, whole | 12542 (11837-13270) | 3776 (3660-4547) |
+| - read part bytes | 82 (72-103) | 80 (72-137) |
+| - `readTree` (XML to tree) | 7187 (6652-7563) | 3063 (2970-3581) |
+| - initial `writeTree` of every tree | 1235 (1049-1587) | not done |
+| - projection rules | 1046 (946-1287) | 468 (443-581) |
+| - `scanVisibility` | 1096 (860-1278) | 116 (110-138) |
+| - serialize and `zip.file` loop | 1280 (1094-1694) | 43 (34-84) |
+| - `zip.generateAsync` | 654 (607-686) | 14 (3-21) |
+| - load of the generated archive | 2 (2-3) | 2 (2-4) |
+| cached parse (`parseXlsx`, `'cached'`) | 7080 (6610-10441) | 6723 (6159-8087) |
+| rest | 642 (571-913) | 580 (524-778) |
+| whole `DocumentHost.open` | 20466 (19105-23851) | 11199 (10420-13217) |
+
+The sub-steps of `projectPackage` sum to the whole within 3 ms in every run (the unlabelled remainder has median 1 ms);
+medians of separate columns do not add exactly.
+
+macOS, same table, 6 runs each, ms: `projectPackage` 10870 (10389-11353) to 3272 (3259-3310); `readTree` 6016 to 2565;
+initial `writeTree` 1110 to none; projection rules 956 to 470; `scanVisibility` 868 to 118; serialize and `zip.file`
+1156 to 40; `zip.generateAsync` 608 to 14; cached parse 5941 (5155-9163) to 5359 (5214-5496); rest 626 to 480; whole
+open 17420 (16449-21300) to 9160 (8954-9296).
+
+Reading:
+
+1. The 9.3 s the head takes off the container host open is `projectPackage`: 12.5 s to 3.8 s (-8.8 s). Inside it,
+   `readTree` falls 4.1 s, the initial serialization of every tree (1.2 s) is gone, `scanVisibility` falls 1.0 s,
+   the serialize and zip-file loop 1.2 s (untouched parts keep their compressed streams), `zip.generateAsync` 0.6 s,
+   and the projection rules 0.6 s.
+2. The cached parse did not change in code. Its medians (7.1 s base, 6.7 s head in the container; 5.9 s and 5.4 s on the
+   Mac) differ by less than the spread of either side, so no gain is claimed for it. The cause of its run-to-run spread
+   (6.6 to 10.4 s at base, 6.2 to 8.1 s at head) was not isolated. A single early smoke run on the Mac showed 8.9 s
+   against 5.4 s; the six-run medians above (5.9 against 5.4 s) say that was spread.
+3. At the head the open is 60% parse (6.7 s), 34% `projectPackage` (3.8 s, of which `readTree` 3.1 s), 5% rest (0.6 s).
+   `readTree` plus the parse's own XML reading make the package's XML parsed twice for the big sheet; that is a reading
+   of the code and of Part A's M2 (about 3.7 to 4.4 s of the parse is shared reading and XML parsing), not something
+   measured here.
+
+### Whole opens, ms: min / median / max
+
+Container (all `visible-only` rows: 16 interleaved pairs; `full`: 6 pairs):
+
+| | base | head |
+| --- | --- | --- |
+| `DocumentHost.open`, visible-only | 19105 / 20466 / 23851 | 10420 / 11199 / 13217 |
+| `Pool.open`, visible-only | 19848 / 22004 / 29977 | 10678 / 11436 / 11909 |
+| `DocumentHost.open`, full | 6326 / 6578 / 6903 | 6382 / 6536 / 7302 |
+| `Pool.open`, full | 6491 / 6748 / 7028 | 6320 / 6768 / 7110 |
+
+macOS (6 interleaved pairs each):
+
+| | base | head |
+| --- | --- | --- |
+| `DocumentHost.open`, visible-only | 16449 / 17420 / 21300 | 8954 / 9160 / 9296 |
+| `Pool.open`, visible-only | 16872 / 18468 / 19831 | 9382 / 9486 / 9585 |
+| `DocumentHost.open`, full | 5391 / 5506 / 5579 | 5424 / 5443 / 5526 |
+| `Pool.open`, full | 5525 / 5938 / 6104 | 5451 / 5759 / 5949 |
+
+`full` does not run the projection, so B has nothing to change there and the numbers show no change (the cached parse
+is 6.0 s in the container and 4.9 s on the Mac at both; the rest is the package load and the same 0.5 s of other work).
+
+Per-run values (`DocumentHost.open` and `Pool.open`, ms; the load is the Mac's 1-minute `uptime` and, for the container,
+the VM's `/proc/loadavg`, at the first and last run of the round):
+
+Container, rounds 1 to 6, `visible-only`, whole-open ms
+
+| round | order | load, first to last run of the round | host base | host head | pool base | pool head |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | base first | 2.87/0.38 to 2.76/1.35 | 21673 | 11669 | 21404 | 11580 |
+| 2 | head first | 4.14/2.14 to 4.20/1.88 | 20459 | 11257 | 27441 | 11719 |
+| 3 | base first | 6.04/2.35 to 6.86/1.88 | 21464 | 11232 | 29977 | 11402 |
+| 4 | head first | 5.46/2.22 to 5.28/2.35 | 19369 | 11196 | 20683 | 11625 |
+| 5 | base first | 4.92/2.12 to 5.22/2.34 | 20472 | 11869 | 24275 | 11134 |
+| 6 | head first | 3.81/2.26 to 3.96/1.83 | 23175 | 11176 | 22934 | 11686 |
+
+Container, rounds 1 to 6, `full`, whole-open ms
+
+| round | order | load, first to last run of the round | host base | host head | pool base | pool head |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | base first | 3.20/1.74 to 3.85/1.88 | 6672 | 6433 | 6997 | 6320 |
+| 2 | head first | 6.15/2.32 to 5.98/2.21 | 6589 | 7302 | 6491 | 6925 |
+| 3 | base first | 7.51/1.74 to 6.36/2.60 | 6326 | 6867 | 6729 | 6883 |
+| 4 | head first | 4.95/1.79 to 4.80/2.23 | 6418 | 6558 | 6596 | 7110 |
+| 5 | base first | 4.79/2.21 to 3.96/1.86 | 6903 | 6382 | 7028 | 6627 |
+| 6 | head first | 5.49/1.55 to 5.37/1.50 | 6567 | 6515 | 6766 | 6654 |
+
+Container, extra rounds X1 to X10, `visible-only`, whole-open ms
+
+| round | order | load, first to last run of the round | host base | host head | pool base | pool head |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | base first | 4.14/0.19 to 3.69/1.03 | 20131 | 10645 | 22394 | 11093 |
+| 2 | head first | 3.49/1.14 to 3.41/1.54 | 19872 | 10499 | 21528 | 11204 |
+| 3 | base first | 3.20/2.23 to 3.27/1.76 | 19105 | 10756 | 20378 | 11017 |
+| 4 | head first | 3.06/1.62 to 3.40/1.66 | 20864 | 10440 | 21716 | 11471 |
+| 5 | base first | 4.55/1.61 to 4.35/1.24 | 20191 | 11305 | 19848 | 10678 |
+| 6 | head first | 4.21/1.31 to 4.24/1.26 | 20127 | 11202 | 21812 | 11690 |
+| 7 | base first | 4.77/1.16 to 4.68/1.21 | 19664 | 11005 | 21604 | 11909 |
+| 8 | head first | 6.16/1.20 to 5.87/1.14 | 21173 | 11322 | 23482 | 11348 |
+| 9 | base first | 5.14/1.07 to 9.21/1.88 | 23851 | 13217 | 22197 | 11189 |
+| 10 | head first | 7.60/2.19 to 6.92/2.82 | 21011 | 10420 | 22787 | 11864 |
+
+macOS, `visible-only`, whole-open ms
+
+| round | order | load, first to last run of the round | host base | host head | pool base | pool head |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | base first | 4.92 to 7.18 | 21300 | 9248 | 18253 | 9585 |
+| 2 | head first | 6.36 to 6.18 | 17406 | 9296 | 19540 | 9499 |
+| 3 | base first | 6.07 to 7.09 | 17434 | 8992 | 19831 | 9427 |
+| 4 | head first | 5.07 to 4.67 | 16449 | 9125 | 18683 | 9473 |
+| 5 | base first | 4.26 to 4.67 | 20067 | 8954 | 16872 | 9382 |
+| 6 | head first | 4.07 to 4.49 | 16497 | 9194 | 17891 | 9532 |
+
+macOS, `full`, whole-open ms
+
+| round | order | load, first to last run of the round | host base | host head | pool base | pool head |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | base first | 7.15 to 7.04 | 5499 | 5444 | 5525 | 5775 |
+| 2 | head first | 6.36 to 6.02 | 5514 | 5524 | 5968 | 5451 |
+| 3 | base first | 6.62 to 5.74 | 5516 | 5424 | 5907 | 5743 |
+| 4 | head first | 4.69 to 4.58 | 5391 | 5442 | 6104 | 5727 |
+| 5 | base first | 4.33 to 4.48 | 5488 | 5429 | 6001 | 5925 |
+| 6 | head first | 4.24 to 4.22 | 5579 | 5526 | 5807 | 5949 |
+
+### Retained heap (`heapUsed` after two forced GCs, `host` mode)
+
+| | base | head |
+| --- | --- | --- |
+| container, visible-only | 600 MB | 600 MB |
+| container, full | 592 MB | 592 MB |
+| macOS, visible-only | 602 MB | 602 MB |
+| macOS, full | 594 MB | 594 MB |
+
+Every run of a case gave the same figure to the MB. These match Part A's head figures (600, 592, 602, 594). B does not
+change what the open retains, as expected: it changes how the projection is built, not what it keeps. (`pool` mode does
+not measure heap.)
+
+### Pool against host
+
+Paired per round, `Pool.open` minus `DocumentHost.open`, `visible-only`, ms. Head, container: median +439 over 16
+pairs (12 positive, mean +212, range -2028 to +1444); macOS head: +343 (6 of 6 positive, 203 to 435). Base: container
++2559 over the first 6 rounds and +1671 over the 10 extra (range -1654 to +8513), macOS +1764 (-3195 to +2397). So the
+pool costs the head open about 0.3 to 0.4 s here (about 0.1 s of it the worker's start, B5), a little more than B5's
++87 ms median over 23 in-process-versus-pool pairs but inside the same spread, and the gap at base is larger and noisier,
+as Part A and B5 found at Part A's head. The cause was not isolated here.
+
+### Where this leaves the target
+
+Met in this session: container `visible-only` open of `oneMillionSort`, 11.2 s (host) and 11.4 s (pool) against 12 s,
+about 25.8 and 26.3 s at x 2.3 against the 30 s deadline. There is no gap to close on these figures, but the margin is
+0.6 to 0.8 s in the container and 3.7 s at the CI estimate, and Task 6's slower session put the same code at 12.9 to
+13.2 s. If a larger margin is wanted, the next biggest phase is the cached parse, 6.7 s (60% of the open) and unchanged
+by B, then `readTree` inside `projectPackage`, 3.1 s (27%). Everything else at the head is under 0.6 s per phase.
+
+### Not measured
+
+- x86_64, and CI itself: the CI figures are the container's times x 2.3, an estimate from Part A's ratio (2.0 to 2.9),
+  not a run on the runner.
+- Other fixtures and sizes, and the corpus; only the `oneMillionSort` open.
+- The first units job after a tiles open (Part A's M3), `engineParses` across the worker boundary, and heap inside the
+  pool's worker.
+- The cause of the cached parse's spread, and whether the head's retained compressed streams change the parse's time.
+- The breakdown of "rest" (0.6 s), and the instrumentation's cost in the container (checked on the Mac only).
+- A pool with more than one worker, media on, or the full server suite (no production file changed).
+- The session dependence: the two container sets are separate stretches of one session (the Mac set ran between them); Task 6's session is another.
