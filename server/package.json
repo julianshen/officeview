@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.1.0",
-    "jszip": "^3.10.2",
+    "jszip": "3.10.2",
     "fast-xml-parser": "^5.11.1"
   },
   "devDependencies": {

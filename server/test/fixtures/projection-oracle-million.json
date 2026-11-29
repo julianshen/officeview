@@ -1,0 +1,12 @@
+{
+ "input": "e13df106dab00e4ee1a0bb9efafb696b2710eb87ae397f508efc161ae4844561",
+ "parts": {
+  "[Content_Types].xml": "757d0f4240fa00a991ca9234094b6ec451e8828ca10d04902ef2df75eb3d6d8a",
+  "_rels/.rels": "0f1a595970d369fa6b683d76ca7fb977bd6cb64e7d8fd890722532683b765125",
+  "xl/_rels/workbook.xml.rels": "bbdc9abb3e9c6024cefd462fd740db7734603c4ef9ac6b265185afd94fbce12b",
+  "xl/styles.xml": "419d48bafe4f0e786d1c109902533e387d11922e5c1c8afcf24c67230b673c2e",
+  "xl/workbook.xml": "f7e2af556ff7f066ccab88b46809a99c8438bad601bed3af6ac1d561d615ee9c",
+  "xl/worksheets/sheet1.xml": "73e0348e4aa774604982b9d6ebd1d56f7952a6e31ca5c6eedea78a9abf6a72f5"
+ },
+ "diagnostics": []
+}
