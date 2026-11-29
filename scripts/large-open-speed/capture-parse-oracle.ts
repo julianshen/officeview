@@ -35,14 +35,6 @@ const listCorpus = await (async () => {
   try { return (await import('../stream-s0/corpus')).listCorpus } finally { process.chdir(saved) }
 })()
 
-/**
- * Properties of the parse output that are the host's, not the parse's, and so differ between two runs of the same code:
- * `semantics.epochNowMs` is `Date.now()` at parse time, and `semantics.timeZone` is the host's zone. Both are left out
- * of every hash (ruling R1); nothing else is.
- */
-const HOST_KEYS: ReadonlySet<string> = new Set(['epochNowMs', 'timeZone'])
-const hashOf = (value: unknown): string => canonicalHash(value, { omitKeys: HOST_KEYS })
-
 const FLUSH_AT = 1 << 16
 
 /**
@@ -51,17 +43,26 @@ const FLUSH_AT = 1 << 16
  * Plain-object keys are sorted; arrays keep their order. `Map` and `Set` are tagged and keep insertion order, which
  * is behaviour. An `undefined` property differs from an absent one. `NaN`, `-0` and the infinities are tagged. Typed
  * arrays hash as their bytes. A function, symbol or cycle throws; a repeated, non-cyclic reference is serialized each
- * time, so sharing an object does not change the hash. `omitKeys` drops those property names from every plain object.
+ * time, so sharing an object does not change the hash. A string hashes by UTF-16 code unit, so two strings that differ
+ * only in a lone surrogate differ; a string key does likewise. An own symbol key throws, as a symbol value does.
+ * `substitute(obj)` may return a replacement that is serialized in place of `obj` (undefined keeps `obj`).
  */
-export function canonicalHash(value: unknown, options: { omitKeys?: ReadonlySet<string> } = {}): string {
-  const omit = options.omitKeys
+export function canonicalHash(value: unknown, options: { substitute?: (obj: object) => unknown } = {}): string {
+  const substitute = options.substitute
   const hash = createHash('sha256')
   let pending = ''
   const emit = (s: string): void => {
     pending += s
     if (pending.length >= FLUSH_AT) { hash.update(pending); pending = '' }
   }
-  const emitString = (s: string): void => emit(`s${s.length}:${s}`)
+  // A well-formed string is exactly its UTF-8; a string with a lone surrogate is spelled out by code unit under its own
+  // tag, so no two distinct strings share bytes and the hash input never holds a lone surrogate.
+  const emitString = (s: string): void => {
+    if (s.isWellFormed()) { emit(`s${s.length}:${s}`); return }
+    let units = ''
+    for (let i = 0; i < s.length; i++) units += `${s.charCodeAt(i).toString(16)},`
+    emit(`S${s.length}:${units}`)
+  }
   const path = new Set<object>()
   const walk = (v: unknown): void => {
     switch (typeof v) {
@@ -81,6 +82,8 @@ export function canonicalHash(value: unknown, options: { omitKeys?: ReadonlySet<
     }
     if (v === null) { emit('N;'); return }
     const obj = v as object
+    const replacement = substitute?.(obj)
+    if (replacement !== undefined) { walk(replacement); return }
     if (path.has(obj)) throw new Error('canonicalHash: cycle')
     if (ArrayBuffer.isView(obj)) {
       const view = obj as ArrayBufferView
@@ -90,6 +93,7 @@ export function canonicalHash(value: unknown, options: { omitKeys?: ReadonlySet<
       emit(';')
       return
     }
+    if (Object.getOwnPropertySymbols(obj).length > 0) throw new Error('canonicalHash: symbol key')
     path.add(obj)
     if (Array.isArray(obj)) {
       emit(`A${obj.length}[`)
@@ -109,7 +113,7 @@ export function canonicalHash(value: unknown, options: { omitKeys?: ReadonlySet<
     } else if (obj instanceof Date) {
       emit(`D${obj.getTime()};`)
     } else {
-      const keys = Object.keys(obj).filter((k) => !omit?.has(k)).sort()
+      const keys = Object.keys(obj).sort()
       emit(`O${keys.length}{`)
       for (const k of keys) { emitString(k); walk((obj as Record<string, unknown>)[k]) }
       emit('}')
@@ -119,6 +123,28 @@ export function canonicalHash(value: unknown, options: { omitKeys?: ReadonlySet<
   walk(value)
   hash.update(pending)
   return hash.digest('hex')
+}
+
+/**
+ * Ruling R1. Two parses of the same bytes differ in exactly two host values on the workbook and sheet `semantics`:
+ * `epochNowMs` (`Date.now()` at parse) and `timeZone` (the host's zone, which a Linux CI would change). Each is replaced
+ * by a fixed tag naming its expected type; a missing field or a field of another type throws. Every other field of those
+ * objects, and every other object of the output, is hashed as it is.
+ */
+export function normalizeHostSemantics(semantics: object): object {
+  const s = semantics as Record<string, unknown>
+  if (typeof s.epochNowMs !== 'number' || !Number.isFinite(s.epochNowMs)) throw new Error('semantics.epochNowMs is not a finite number')
+  if (typeof s.timeZone !== 'string' || s.timeZone === '') throw new Error('semantics.timeZone is not a non-empty string')
+  return { ...s, epochNowMs: '<host number>', timeZone: '<host string>' }
+}
+
+/** `canonicalHash` of a parsed document with R1 applied to its workbook `semantics` and each sheet's `semantics`. */
+export function hashDocument(doc: { semantics?: object; sheets: readonly { semantics?: object }[] }): string {
+  const replaced = new Map<object, object>()
+  for (const owner of [doc, ...doc.sheets]) {
+    if (owner.semantics !== undefined && !replaced.has(owner.semantics)) replaced.set(owner.semantics, normalizeHostSemantics(owner.semantics))
+  }
+  return canonicalHash(doc, { substitute: (obj) => replaced.get(obj) })
 }
 
 const byId = <T extends { id: string }>(a: T, b: T): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -153,9 +179,9 @@ export async function captureEntry(input: ParseOracleInput): Promise<ParseOracle
   }
   try {
     const doc = await parseXlsx(first, { valuePolicy: 'cached' })
-    const cached = hashOf(doc)
-    const metrics = doc.sheets.map((s) => hashOf(computeMetrics(s)))
-    const engine = hashOf(await parseXlsx(await load()))
+    const cached = hashDocument(doc)
+    const metrics = doc.sheets.map((s) => canonicalHash(computeMetrics(s)))
+    const engine = hashDocument(await parseXlsx(await load()))
     return { cached, engine, metrics }
   } catch (error) {
     return { cached: '', engine: '', metrics: [], refused: error instanceof Error ? error.message : String(error) }
