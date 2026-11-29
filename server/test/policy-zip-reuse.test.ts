@@ -106,21 +106,30 @@ test('a STORED entry and entries with a data descriptor project to the same byte
 })
 
 // Hand-written archives: one entry's stored data and declared CRC/size are set directly.
-type RawEntry = { name: string; method: 0 | 8; data: Uint8Array; crc: number; size: number }
+/** `descriptor`: general-purpose bit 3 set, zero CRC and sizes in the local header, and a signed data-descriptor
+ * record (CRC, compressed size, size) after the data; the central directory carries the real values. */
+type RawEntry = { name: string; method: 0 | 8; data: Uint8Array; crc: number; size: number; descriptor?: boolean }
 function writeZip(entries: RawEntry[]): Uint8Array {
   const chunks: Uint8Array[] = [], central: Uint8Array[] = []
   let offset = 0
   for (const e of entries) {
     const name = new TextEncoder().encode(e.name)
     const local = new Uint8Array(30 + name.length), lv = new DataView(local.buffer)
-    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(8, e.method, true)
-    lv.setUint32(14, e.crc >>> 0, true); lv.setUint32(18, e.data.length, true); lv.setUint32(22, e.size, true); lv.setUint16(26, name.length, true)
+    const flags = e.descriptor ? 0x08 : 0
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, flags, true); lv.setUint16(8, e.method, true)
+    if (!e.descriptor) { lv.setUint32(14, e.crc >>> 0, true); lv.setUint32(18, e.data.length, true); lv.setUint32(22, e.size, true) }
+    lv.setUint16(26, name.length, true)
     local.set(name, 30)
+    const descriptor = new Uint8Array(e.descriptor ? 16 : 0)
+    if (e.descriptor) {
+      const dv = new DataView(descriptor.buffer)
+      dv.setUint32(0, 0x08074b50, true); dv.setUint32(4, e.crc >>> 0, true); dv.setUint32(8, e.data.length, true); dv.setUint32(12, e.size, true)
+    }
     const cd = new Uint8Array(46 + name.length), cv = new DataView(cd.buffer)
-    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(10, e.method, true)
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, flags, true); cv.setUint16(10, e.method, true)
     cv.setUint32(16, e.crc >>> 0, true); cv.setUint32(20, e.data.length, true); cv.setUint32(24, e.size, true); cv.setUint16(28, name.length, true)
     cv.setUint32(42, offset, true); cd.set(name, 46)
-    chunks.push(local, e.data); central.push(cd); offset += local.length + e.data.length
+    chunks.push(local, e.data, descriptor); central.push(cd); offset += local.length + e.data.length + descriptor.length
   }
   const cdSize = central.reduce((n, c) => n + c.length, 0)
   const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer)
@@ -146,6 +155,35 @@ const ok = (b: Uint8Array): Omit<RawEntry, 'name'> => ({ method: 8, data: deflat
 test('a well-formed hand-written archive keeps every stream', async () => {
   const p = await project(await craft(ok), 'xlsx')
   expect(p.recompressed).toEqual([])
+  await expectConsistent(p)
+})
+
+test('a hand-written STORED entry and a DEFLATE entry with a data descriptor keep their streams and bytes', async () => {
+  // Written without JSZip: the sheet is DEFLATE behind a data descriptor, the workbook part is STORED. Both pass every
+  // gate (the central directory's size and CRC are the bytes', STORE data is the bytes, the DEFLATE stream is complete),
+  // so both are reused, and the STORED one stays STORED.
+  const WORKBOOK = 'xl/workbook.xml'
+  const pkg = await OfficePackage.load(await plainXlsx()), source = await partsOf(pkg), entries: RawEntry[] = []
+  for (const [name, bytes] of source) {
+    entries.push(name === WORKBOOK ? { name, method: 0, data: bytes, crc: crc32(bytes), size: bytes.length }
+      : { name, method: 8, data: deflateRawSync(bytes), crc: crc32(bytes), size: bytes.length, descriptor: name === SHEET })
+  }
+  const input = writeZip(entries)
+  // The client reader sees the layout as written: the descriptor flag, zeroed local header fields, the signed record.
+  const inventory = await readZipInventory(bytesRangeSource(input), limits), sheet = inventory.find(SHEET)!, workbook = inventory.find(WORKBOOK)!
+  expect([sheet.method, sheet.flags & 0x08, workbook.method, workbook.flags & 0x08]).toEqual([8, 0x08, 0, 0])
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength), at = sheet.localHeaderOffset
+  expect([view.getUint16(at + 6, true) & 0x08, view.getUint32(at + 14, true), view.getUint32(at + 18, true), view.getUint32(at + 22, true)]).toEqual([0x08, 0, 0, 0])
+  const after = at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true) + sheet.compressedSize
+  expect([view.getUint32(after, true), view.getUint32(after + 4, true), view.getUint32(after + 8, true), view.getUint32(after + 12, true)])
+    .toEqual([0x08074b50, sheet.crc32 >>> 0, sheet.compressedSize, sheet.uncompressedSize])
+  const p = await project(input, 'xlsx'), actual = await partsOf(p.out), loaded = await OfficePackage.load(input)
+  expect([...actual.keys()].sort()).toEqual([...source.keys()].sort())
+  for (const [path, bytes] of source) expect(Buffer.from(actual.get(path)!).equals(bytes), path).toBe(true)
+  expect(p.recompressed).toEqual([])
+  for (const path of [SHEET, WORKBOOK]) expect(Buffer.from(rawOf(p.out, path)).equals(rawOf(loaded, path)), path).toBe(true)
+  const out = await readZipInventory(bytesRangeSource(p.archive), limits)
+  expect([out.find(SHEET)!.method, out.find(WORKBOOK)!.method]).toEqual([8, 0])
   await expectConsistent(p)
 })
 
