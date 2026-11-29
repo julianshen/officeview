@@ -1,5 +1,5 @@
 import type { PptxPackageHandle } from '../../../src/pptx/types'
-import { all, attr, local, readTree, remove, type Context, type Node } from './tree'
+import { all, attr, filterChildren, local, readTree, removeDeep, type Context, type Node } from './tree'
 
 const shapes = new Set(['sp', 'pic', 'grpSp', 'graphicFrame', 'cxnSp'])
 const isTrue = (value: string | undefined) => ['1', 'true', 'on'].includes(value ?? '')
@@ -55,7 +55,7 @@ export function projectPptx(ctx: Context): void {
       if (slide && isTrue(attr(slide,'show'))) ctx.handled.add(slide)
     }
     function visit(node: Node) {
-      node.children = node.children.filter(current => {
+      filterChildren(ctx, part, node, current => {
         if (shapes.has(local(current.name))) {
           const flag = hiddenFlag(current)
           if (flag) { ctx.diagnostics.push({code:'hidden-stripped',part,element:flag.name,attr:'hidden',value:attr(flag,'hidden')}); return false }
@@ -68,7 +68,7 @@ export function projectPptx(ctx: Context): void {
   if (presentation) for (const slideId of all(presentation, 'sldId')) {
     const path = slideIdPath(slideId, targets)
     if (hiddenByEntry(slideId) || (path && hidden.has(path))) {
-      remove(presentation, slideId)
+      removeDeep(ctx, 'ppt/presentation.xml', presentation, slideId)
       if (path && ctx.parts.has(path)) { ctx.dropPart(path); ctx.diagnostics.push({code:'hidden-stripped',part:'ppt/presentation.xml',element:slideId.name,attr:'show',value:attr(slideId,'show')}) }
     } else if (isTrue(attr(slideId,'show'))) ctx.handled.add(slideId)
   }
