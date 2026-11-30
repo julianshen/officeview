@@ -3,6 +3,7 @@ import JSZip from 'jszip'
 import {crc32,inflateRawSync} from 'node:zlib'
 import {posix} from 'node:path'
 import {OfficePackage} from '../../src/core/zip'
+import {xmlNodeFromOrdered,xmlTrackingHints,type XmlNode,type XmlTrackingHints} from '../../src/core/xml'
 import {all,attr,filterChildren,readTree,removeDeep,writeTree,type Context,type Node,type PolicyDiagnostic} from './policy/tree'
 import {projectDocx} from './policy/docx'
 import {projectPptx} from './policy/pptx'
@@ -68,8 +69,12 @@ function originalStream(pkg:OfficePackage,path:string,bytes:Uint8Array):Compress
  return inflated.engine.bytesWritten===content.byteLength&&inflated.buffer.equals(bytes)?data as CompressedEntry:undefined
 }
 
-export async function projectPackage(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full'):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
- return project(pkg,format,contentPolicy)
+/** Projection options. `seedXml` (off by default): under `visible-only`, hand the projected package `parseXml`-equal
+ * trees for the xlsx worksheets and shared strings the strip passed through byte-identical, so the first `xml()` of
+ * each reads no text (Part D, D2). Only a caller whose next step is the one parse that should consume them opts in. */
+export interface ProjectOptions {seedXml?:boolean}
+export async function projectPackage(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',o:ProjectOptions={}):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
+ return project(pkg,format,contentPolicy,undefined,o.seedXml===true)
 }
 
 type ProjectionHooks={onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void;onZip?(archive:Uint8Array,recompressed:readonly string[]):void}
@@ -78,20 +83,30 @@ type ProjectionHooks={onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet
  * marked (it may include parts dropped later). The B3 differential test compares each tree's
  * serialization with its read-time one to prove no part changed unmarked. `onZip`, when given, receives the generated archive
  * and the parts compressed afresh (every other part kept its original compressed stream, B6). */
-export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:ProjectionHooks){
- return project(pkg,format,'visible-only',hooks)
+export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:ProjectionHooks,o:ProjectOptions={}){
+ return project(pkg,format,'visible-only',hooks,o.seedXml===true)
 }
 
-async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks?:ProjectionHooks):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
+/** The xlsx parts `parseXlsx` reads through `xml()` and the projection may hand over already parsed (D2). */
+const SEEDABLE=/^(?:xl\/worksheets\/[^/]+\.xml|xl\/sharedStrings\.xml)$/
+/** `parseXml`'s tree for a part the strip passed through byte-identical, or undefined: the converter declined or threw,
+ * and the package parses the bytes as before. Seeding is an optimisation, so it never turns into a refusal. */
+function converted(tree:Node,hints:XmlTrackingHints):XmlNode|undefined{try{return xmlNodeFromOrdered(tree,hints)}catch{return undefined}}
+
+async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks:ProjectionHooks|undefined,seed:boolean):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
  if(contentPolicy==='full')return{pkg,contentPolicyId:'full@1',diagnostics:[]}
  if(contentPolicy!=='visible-only'||!['docx','xlsx','pptx'].includes(format))throw new PolicyError()
  try{
   const parts=new Map<string,Node>(),read=new Map<string,Node>(),original=new Map<string,Uint8Array>(),removed=new Set<string>(),changed=new Set<string>(),diagnostics:PolicyDiagnostic[]=[]
+  // Only the hints are kept from a seedable part's text (D3). A part starting with a BOM is left out: the strip decodes
+  // past one BOM and validates past a second, while parseXml strips one from the package's text.
+  const hints=new Map<string,XmlTrackingHints>(),passed:string[]=[]
   let remaining=96*1024*1024
   for(const path of pkg.paths()){
    const bytes=await pkg.bytes(path,remaining);if(!bytes)throw Error('missing part');remaining-=bytes.byteLength;original.set(path,bytes)
    if(/\.(?:xml|rels)$/i.test(path)){
-    const tree=readTree(new TextDecoder('utf-8',{fatal:true}).decode(bytes));parts.set(path,tree);read.set(path,tree)
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes),tree=readTree(text);parts.set(path,tree);read.set(path,tree)
+    if(seed&&format==='xlsx'&&SEEDABLE.test(path)&&!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf))hints.set(path,xmlTrackingHints(text))
    }
   }
   const ctx:Context={parts,diagnostics,handled:new WeakSet(),changed,dropPart(path){removed.add(path);parts.delete(path);const rel=posix.join(posix.dirname(path),'_rels',posix.basename(path)+'.rels');removed.add(rel);parts.delete(rel)}}
@@ -120,6 +135,8 @@ async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-on
    // Only an effectively edited part is serialized, once; untouched XML ships its original bytes
    // (declarations and comments included). A tree replaced wholesale counts as edited.
    if(tree!==undefined&&(changed.has(path)||tree!==read.get(path))){zip.file(path,writeTree(tree));recompressed.push(path);continue}
+   // From here the part ships the bytes read above, so its unchanged tree describes them.
+   if(tree!==undefined&&hints.has(path))passed.push(path)
    // An untouched part keeps its original compressed stream when that stream provably holds the bytes read above.
    const stream=originalStream(pkg,path,bytes)
    if(!stream){zip.file(path,bytes);recompressed.push(path);continue}
@@ -131,6 +148,7 @@ async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-on
   const archive=await zip.generateAsync({type:'uint8array',compression:'DEFLATE'})
   hooks?.onZip?.(archive,recompressed)
   const out=await OfficePackage.load(archive)
+  for(const path of passed){const node=converted(parts.get(path)!,hints.get(path)!);if(node)out.seedXml(path,node)}
   return{pkg:out,contentPolicyId:'visible-only@1',diagnostics}
  }catch(error){if(error instanceof PolicyError)throw error;throw new PolicyError(error)}
 }

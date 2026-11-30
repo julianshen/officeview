@@ -271,9 +271,11 @@ export class DocumentHost {
       const admitted = admit(bytes)
       if (!admitted.ok) throw new RenderRefusal('unsupported-format')
       const original = await OfficePackage.load(bytes)
-      const projected = await projectPackage(original, admitted.format, contentPolicy)
       // R5: a tiles-mode XLSX open builds no paintables; its units are sized from the sheet metrics alone.
       const lazy = admitted.format === 'xlsx' && sheetMode === 'tiles'
+      // Part D (D2): only this open's saved-values parse consumes seeds; the dropCache below discards the rest, so the
+      // deferred engine parse, units opens and a joining tiles open's re-projection read the bytes.
+      const projected = await projectPackage(original, admitted.format, contentPolicy, { seedXml: lazy })
       // A2: a tiles open parses once, under 'cached' (F1: tiles paint saved values, S4 §6.2 step 7); the engine-values
       // parse waits for the first units use. The routing is the same, so a content-type dispatch to another parser still refuses here.
       const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached', shareCellStyles: true }) : undefined)

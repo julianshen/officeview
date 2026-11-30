@@ -108,6 +108,14 @@ export class OfficePackage {
     return node
   }
 
+  /** Hands `xml(path)` a tree already built for the part, so its first read skips reading and parsing the bytes. The
+   * caller guarantees `node` is exactly what `parseXml` returns for the part's bytes (values, key order and namespace
+   * data). A cached tree wins; `dropCache()` drops the seed like any cached read. */
+  seedXml(path: string, node: XmlNode): void {
+    const cacheKey = `xml:${path}`
+    if (!this.cache.has(cacheKey)) this.cache.set(cacheKey, node)
+  }
+
   /** Read a part and parse it as XML, keeping document order. Cached. */
   async xmlOrdered(path: string): Promise<XmlNode | undefined> {
     const cacheKey = `xml-ordered:${path}`
