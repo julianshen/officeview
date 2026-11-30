@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-// Large-open-speed C3: `parseXlsx` gives every cell of one stylesheet xf the same `style` object
+// Large-open-speed C3: under `shareCellStyles` (the server's tiles open), `parseXlsx` gives every cell of one stylesheet xf the same `style` object
 // (borders, borderColors and fontCleared included), so a write into one cell's style would
 // repaint every cell sharing it. This scan parses every file of `src/` and `server/src/` and
 // refuses an in-place edit of a style; building a new style (`{ ...own, bold: true }`) and
@@ -149,8 +149,8 @@ const REVIEWED = [
 const REPLACED = [
   // A chart's style part, not a cell.
   'src/charts/styleParts.ts parts.style = style',
-  // The one cell site: the xf's shared style.
-  'src/xlsx/parse.ts cell.style = cellStyles[cell.styleIndex] ??= resolveXfStyle(styles, xf)',
+  // The one cell site: the xf's shared style under shareCellStyles, else the cell's own.
+  'src/xlsx/parse.ts cell.style = cellStyles ? cellStyles[cell.styleIndex] ??= resolveXfStyle(styles, xf) : resolveXfStyle(styles, xf)',
   // An overview group's style index or 'mixed', not a cell.
   'src/xlsx/storage/overviewIndex.ts into.style = styleIndex',
   "src/xlsx/storage/overviewIndex.ts into.style = 'mixed'",

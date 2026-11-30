@@ -276,7 +276,7 @@ export class DocumentHost {
       const lazy = admitted.format === 'xlsx' && sheetMode === 'tiles'
       // A2: a tiles open parses once, under 'cached' (F1: tiles paint saved values, S4 §6.2 step 7); the engine-values
       // parse waits for the first units use. The routing is the same, so a content-type dispatch to another parser still refuses here.
-      const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached' }) : undefined)
+      const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached', shareCellStyles: true }) : undefined)
       if (!lazy) this.engineParses++
       const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
@@ -386,7 +386,7 @@ export class DocumentHost {
     doc.savedParseBuild ??= (async () => {
       const original = await OfficePackage.load(bytes)
       const projected = await projectPackage(original, 'xlsx', contentPolicy)
-      return parseXlsx(projected.pkg, { valuePolicy: 'cached' })
+      return parseXlsx(projected.pkg, { valuePolicy: 'cached', shareCellStyles: true })
     })().then((saved) => {
       doc.savedParseBuild = undefined
       if (this.docs.get(doc.key) !== doc) throw new RenderRefusal('unknown-doc')
