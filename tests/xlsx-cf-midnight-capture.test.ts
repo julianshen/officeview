@@ -17,7 +17,7 @@ import { MIDNIGHT_CELLS, decideAcrossMidnight, midnightPredictions, MIDNIGHT_INS
 import { MIDNIGHT_SCREEN_RENDERINGS, screenTokens } from '../scripts/cf-refs/capture-midnight'
 import { decodePngSync } from '../scripts/cf-refs/verify'
 import {
-  NIGHT_FRAMES, NIGHT_MARKER_RENDERING, NIGHT_SIDECAR, locateNightGrid, nightChrome, nightReport, sampleNightCells, type NightSidecar,
+  NIGHT_FRAMES, NIGHT_MARKER_RENDERING, NIGHT_SIDECAR, bandsChanged, locateNightGrid, nightChrome, nightFramePath, nightReport, sampleNightCells, type NightSidecar,
 } from '../scripts/cf-refs/midnight-postcapture'
 
 const ROOT = resolve(__dirname, '..')
@@ -94,6 +94,9 @@ describe('the 2026-11-30 capture: post-capture screen measurement (FINDING, neve
     expect(nightChrome(png, g).ok).toBe(true)
     const restated = Object.fromEntries(Object.entries(sampleNightCells(png, g)).map(([r, s]) => [r, s.token]))
     expect(restated).toEqual(screenTokens(png))
+    // The rehearsal's pitch is exactly twice the night's (3840x2160 vs 1920x1080 frames): the same grid at half scale.
+    // (Its origin in the crop is (28,36); with the crop offset (40,500) that Phase 1 fix round 6 records, (68,536) = 2 x (34,268).)
+    expect([g.x0, g.y0, g.cw, g.ch]).toEqual([28, 36, 2 * (719 / 10), 2 * (197 / 11)])
   })
   it('the night\'s marker renders as exactly (16,246,159), 2683 px per frame; with only that substituted every frame measures', () => {
     expect(NIGHT_MARKER_RENDERING).toEqual([16, 246, 159])
@@ -124,10 +127,17 @@ describe('the 2026-11-30 capture: post-capture screen measurement (FINDING, neve
   })
   it('frame differences (no colour table): the grid did not change from i1 to i2-after; i2-after = i2 byte for byte; only Calculate Now repainted the cells', () => {
     // i1 -> i1-after and i1 -> i2: the menu bar (the clock) and 2 px at the tooltip's edge, below every designated cell.
-    expect(report.diffs['i1 vs i1-after']).toEqual({ frame: { pixels: 3613, bbox: [1, 0, 1919, 503] }, cells: [] })
-    expect(report.diffs['i1 vs i2']).toEqual({ frame: { pixels: 8131, bbox: [1, 0, 1919, 503] }, cells: [] })
-    expect(report.diffs['i2 vs i2-after']).toEqual({ frame: { pixels: 0, bbox: null }, cells: [] })
-    expect(report.diffs['i2-after vs i3']).toEqual({ frame: { pixels: 26515, bbox: [105, 272, 822, 462] }, cells: ALL })
+    expect(report.diffs['i1 vs i1-after']).toEqual({ frame: { pixels: 3613, bbox: [1, 0, 1919, 503] }, cells: [], bands: [], fillBands: [] })
+    expect(report.diffs['i1 vs i2']).toEqual({ frame: { pixels: 8131, bbox: [1, 0, 1919, 503] }, cells: [], bands: [], fillBands: [] })
+    expect(report.diffs['i2 vs i2-after']).toEqual({ frame: { pixels: 0, bbox: null }, cells: [], bands: [], fillBands: [] })
+    // i2 -> i3: every cell rectangle repainted (text and gridlines included); the fill band changed beyond FILL_TOLERANCE at
+    // exactly the 14 load-day / post-recalculation cells; J3 and J5 (green in both) moved by 1 (237 -> 236 green channel).
+    expect(report.diffs['i2-after vs i3']).toEqual({ frame: { pixels: 26515, bbox: [105, 272, 822, 462] }, cells: ALL, bands: [...FROZEN_VS_FULL, 'J3', 'J5'], fillBands: FROZEN_VS_FULL })
+    const frame = (f: 'i2' | 'i3') => decodePngSync(new Uint8Array(readFileSync(resolve(ROOT, nightFramePath(f)))))!
+    const i2 = frame('i2'), i3 = frame('i3')
+    const g = locateNightGrid(i2, [NIGHT_MARKER_RENDERING])
+    if ('reason' in g) throw new Error(g.reason)
+    expect(bandsChanged(i2, i3, g, 1)).toEqual(FROZEN_VS_FULL)
     expect(report.diffs['i2 vs i3']).toEqual(report.diffs['i2-after vs i3'])
     expect(sidecar.screenshots['tests/fixtures/xlsx-cf/refs/stage1-clock-across-midnight-i2.png']).toBe(sidecar.screenshots['tests/fixtures/xlsx-cf/refs/stage1-clock-across-midnight-i2-after.png'])
   })

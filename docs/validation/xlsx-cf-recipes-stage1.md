@@ -256,7 +256,7 @@ bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight     
 - In every frame the A1 and K12 marker pixels are exactly (16,246,159), 2683 px per frame.
 - `screenTokens` accepts only (19,247,169) (sRGB) or (42,244,169) (the 2026-11-29 rehearsal display), each within 6 per channel. Blue is 10 away from both, so no pixel of any frame is a marker, and every frame is unmeasurable.
 - The locator scans the whole frame, so the AutoRecover bar's position cannot make it find nothing.
-- A1's top-left is at (34,268), exactly half of the rehearsal's (68,536) at twice the resolution. Measured against the rehearsal, the grid did not move.
+- The grid pitch, 71.9 × 17.9 px, is exactly half the 2026-11-29 rehearsal crop's 143.8 × 35.8 px, measured on the committed crop. A1's top-left is at (34,268), half of the rehearsal's (68,536) as fix round 6 records it. Measured against the rehearsal, the grid did not move.
 
 Re-run on the committed sidecar, `decideAcrossMidnight` returns the recorded decision. `tests/xlsx-cf-midnight-capture.test.ts` pins it.
 
@@ -283,7 +283,8 @@ Re-run on the committed sidecar, `decideAcrossMidnight` returns the recorded dec
 - **i3** equals its DisplayFormat (post-recalculation).
 - **Frame differences, with no colour table.**
   - i1 → i1-after and i1 → i2 differ only in the menu bar and in 2 px at the tooltip's edge, below every designated cell. The i2 menu bar shows 12月1日 00:05 where i1 shows 11月30日 23:55, so the frames are live, not stale.
-  - i2 → i3 differs at all 34 designated cells.
+  - i2 → i3 repainted every designated cell's rectangle (text and gridlines included). The sampled fill band changed beyond the fill tolerance at exactly the 14 load-day / post-recalculation cells. J3 and J5, green in both frames, moved by 1 in the green channel.
+  - Cells whose content did not change differ by at most 1 per channel, apart from the edges next to a changed fill.
   - So the sheet repainted only at Calculate Now.
 - **The counterfactual.** The unmodified decision, fed these screens, still decides `nothing`. It passes criteria 1–4: rules-tick is the only match, with no recalculation, as rules-tick requires. It stops at criterion 5: "the instant 2 screen differs from its DisplayFormat at B3, B4, C2, C3, D4, D5, E3, E4, H2, H3, H4, H5 (redraw-dependent)". So if the screens had been measurable at the expected position, criterion 5 would still have failed.
 

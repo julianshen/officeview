@@ -122,14 +122,15 @@ export function sampleNightCells(png: DecodedPng, g: NightGrid): Record<string, 
 }
 
 export interface FrameDiff { readonly pixels: number; readonly bbox: readonly [number, number, number, number] | null }
-/** Pixels whose RGB differ between two frames, optionally inside a region [x0, y0, x1, y1] (inclusive). */
-export function frameDiff(a: DecodedPng, b: DecodedPng, region?: readonly [number, number, number, number]): FrameDiff {
+/** Pixels whose RGB differ (by more than `minDelta` on some channel) between two frames, optionally inside a region
+ * [x0, y0, x1, y1] (inclusive). */
+export function frameDiff(a: DecodedPng, b: DecodedPng, region?: readonly [number, number, number, number], minDelta = 0): FrameDiff {
   if (a.width !== b.width || a.height !== b.height) throw new Error('frames differ in size')
   const [x0, y0, x1, y1] = region ?? [0, 0, a.width - 1, a.height - 1]
   let n = 0, bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     const i = (y * a.width + x) * 4
-    if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2]) { n++; bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y) }
+    if (Math.abs(a.data[i]! - b.data[i]!) > minDelta || Math.abs(a.data[i + 1]! - b.data[i + 1]!) > minDelta || Math.abs(a.data[i + 2]! - b.data[i + 2]!) > minDelta) { n++; bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y) }
   }
   return { pixels: n, bbox: n ? [bx0, by0, bx1, by1] : null }
 }
@@ -168,6 +169,17 @@ export function nightOverlays(png: DecodedPng, g: NightGrid): { barRowMean: Rgb;
   // The header-chrome probes lie above row 1 (y < y0) and left of column A (x < x0).
   const chrome = overlaps(g.x0, g.y0 - 0.25 * g.ch, g.x0 + 11 * g.cw, g.y0 - 1) || overlaps(g.x0 - 0.08 * g.cw, g.y0, g.x0 - 1, g.y0 + 12 * g.ch)
   return { barRowMean, tooltip: { pixels: n, bbox: [x0, y0, x1, y1], cells, touchesSampledBand: bands || chrome } }
+}
+
+/** The designated cells whose SAMPLED BAND (the fill sample of `sampleNightCells`, above the text) differs between two
+ * frames by more than `minDelta` on some channel: a fill change, unlike `cellsChanged`, which also counts a cell whose
+ * text or gridline repainted. */
+export function bandsChanged(a: DecodedPng, b: DecodedPng, g: NightGrid, minDelta = 0): string[] {
+  return MIDNIGHT_CELLS.filter(c => {
+    const m = /^([A-Z])(\d+)$/.exec(c.ref)!
+    const col = m[1]!.charCodeAt(0) - 65, row = Number(m[2]) - 1
+    return frameDiff(a, b, [Math.round(g.x0 + (col + 0.1) * g.cw), Math.round(g.y0 + (row + 0.12) * g.ch), Math.round(g.x0 + (col + 0.9) * g.cw), Math.round(g.y0 + (row + 0.22) * g.ch)], minDelta).pixels > 0
+  }).map(c => c.ref)
 }
 
 /* ------------------------------------------------------------------ */
@@ -223,7 +235,9 @@ export interface NightReport {
     tokens: Record<string, MidnightToken | 'unknown'> | null; maxDistance: number | null
     overlays: ReturnType<typeof nightOverlays> | null
   }>>
-  readonly diffs: Readonly<Record<string, { frame: FrameDiff; cells: string[] }>>
+  /** Per pair: the whole-frame difference, the designated cells whose rectangle differs at all, whose sampled band differs
+   * at all, and whose sampled band differs by more than FILL_TOLERANCE (a fill-token change). */
+  readonly diffs: Readonly<Record<string, { frame: FrameDiff; cells: string[]; bands: string[]; fillBands: string[] }>>
   /** Post-capture tokens of each frame against the DisplayFormat of the instant it belongs to and against the load day. */
   readonly screenVs: Readonly<Record<NightFrame, { vsOwnDisplayFormat: string[]; vsLoadDay: string[]; vsPostRecalc: string[] }>>
   /** The unmodified decision fed the post-capture screen tokens (a counterfactual, never a registration). */
@@ -252,7 +266,7 @@ export function nightReport(root = REPO_ROOT): NightReport {
     }]
   })) as NightReport['postCapture']
   const g1 = grids.i1!
-  const pair = (a: NightFrame, b: NightFrame) => ({ frame: frameDiff(pngs[a], pngs[b]), cells: cellsChanged(pngs[a], pngs[b], g1) })
+  const pair = (a: NightFrame, b: NightFrame) => ({ frame: frameDiff(pngs[a], pngs[b]), cells: cellsChanged(pngs[a], pngs[b], g1), bands: bandsChanged(pngs[a], pngs[b], g1), fillBands: bandsChanged(pngs[a], pngs[b], g1, FILL_TOLERANCE) })
   const diffs = {
     'i1 vs i1-after': pair('i1', 'i1-after'),
     'i1 vs i2': pair('i1', 'i2'),

@@ -3704,7 +3704,7 @@ So Excel multiplies first for a percent threshold, in colour scales and icon set
 
 **Decision: `nothing`, as pre-registered.** The reason is "instant 1 differs from the load-day predictions at <all 34 cells>": no instant has screen tokens.
 - **The cause:** the night's frames are 1920×1080, and the A1 and K12 markers rendered as exactly (16,246,159). The pre-registered measurement accepts the marker only within 6 per channel of (19,247,169) or of the rehearsal display's (42,244,169). Blue is 10 off both, so no frame holds a marker pixel.
-- **Not the cause:** the AutoRecover message bar on every frame. The locator scans the whole frame. A1 sits at (34,268), half of the rehearsal's (68,536) at twice the resolution.
+- **Not the cause:** the AutoRecover message bar on every frame. The locator scans the whole frame, and the grid pitch is exactly half the rehearsal crop's at half the resolution.
 - `CF_ACROSS_MIDNIGHT_PRODUCTION_READINGS` stays empty. Production, `verifiedCapabilities.ts` and the audits are unchanged.
 
 **What the capture shows.** These facts are computed by `scripts/cf-refs/midnight-postcapture.ts` and pinned in `tests/xlsx-cf-midnight-capture.test.ts`.
