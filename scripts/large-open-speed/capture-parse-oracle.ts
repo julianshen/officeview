@@ -220,7 +220,7 @@ export async function captureSharedCached(input: ParseOracleInput): Promise<{ ca
   return { cached: hashDocument(doc), metrics: doc.sheets.map((s) => canonicalHash(computeMetrics(s))) }
 }
 
-export const serializeOracle =(oracle: Record<string, ParseOracleEntry>): string => {
+export const serializeOracle = (oracle: Record<string, ParseOracleEntry>): string => {
   const sorted: Record<string, ParseOracleEntry> = {}
   for (const id of Object.keys(oracle).sort()) sorted[id] = oracle[id]
   return `${JSON.stringify(sorted, null, 1)}\n`
