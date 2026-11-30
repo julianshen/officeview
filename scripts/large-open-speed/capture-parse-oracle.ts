@@ -35,6 +35,22 @@ const listCorpus = await (async () => {
   try { return (await import('../stream-s0/corpus')).listCorpus } finally { process.chdir(saved) }
 })()
 
+const ANY_SURROGATE = /[\uD800-\uDFFF]/
+
+/** True when `s` holds a high surrogate not followed by a low one, or a low surrogate not preceded by a high one. */
+function hasLoneSurrogate(s: string): boolean {
+  if (!ANY_SURROGATE.test(s)) return false
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0
+      if (next < 0xdc00 || next > 0xdfff) return true
+      i++
+    } else if (c >= 0xdc00 && c <= 0xdfff) return true
+  }
+  return false
+}
+
 const FLUSH_AT = 1 << 16
 
 /**
@@ -58,7 +74,7 @@ export function canonicalHash(value: unknown, options: { substitute?: (obj: obje
   // A well-formed string is exactly its UTF-8; a string with a lone surrogate is spelled out by code unit under its own
   // tag, so no two distinct strings share bytes and the hash input never holds a lone surrogate.
   const emitString = (s: string): void => {
-    if (s.isWellFormed()) { emit(`s${s.length}:${s}`); return }
+    if (!hasLoneSurrogate(s)) { emit(`s${s.length}:${s}`); return }
     let units = ''
     for (let i = 0; i < s.length; i++) units += `${s.charCodeAt(i).toString(16)},`
     emit(`S${s.length}:${units}`)

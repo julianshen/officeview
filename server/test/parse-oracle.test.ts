@@ -70,6 +70,11 @@ describe('canonicalHash', () => {
     expect(canonicalHash('\uD83D\uDE00')).not.toBe(canonicalHash('\uD83D'))
     expect(canonicalHash('\uD83D\uDE00')).toBe(canonicalHash('\u{1F600}'))
   })
+  test('surrogates are paired by position: reversed, doubled and trailing halves are lone', () => {
+    const hashes = ['\uD83D\uDE00', '\uDE00\uD83D', '\uD83D\uD83D\uDE00', '\uD83D\uDE00\uDE00', 'a\uD83D', '\uDE00b'].map((v) => canonicalHash(v))
+    expect(new Set(hashes).size).toBe(hashes.length)
+    expect(canonicalHash('\uD83D\uDE00\uD83D\uDE00x')).toBe(canonicalHash('\u{1F600}\u{1F600}x'))
+  })
   test('an own symbol key throws, enumerable or not', () => {
     expect(() => canonicalHash({ [Symbol('k')]: 1 })).toThrow('symbol')
     expect(() => canonicalHash(Object.defineProperty({}, Symbol('k'), { value: 1, enumerable: false }))).toThrow('symbol')
