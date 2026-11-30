@@ -145,3 +145,21 @@ describe('parse oracle', () => {
     }, input.id === 'fixture:oneMillionSort' ? 180_000 : 120_000)
   }
 })
+
+// C3: the server's tiles open parses with shareCellStyles. Shared objects hash as their structure, so that parse must
+// reproduce the frozen `cached` entry and its metrics exactly; a refused input must refuse here too.
+const { captureSharedCached } = await import('../../scripts/large-open-speed/capture-parse-oracle')
+
+describe('parse oracle, shared cell styles (C3, the tiles open)', () => {
+  for (const input of inputs) {
+    test(`shareCellStyles parse oracle ${input.id}`, async () => {
+      const expected = frozen[input.id]
+      const shared = await captureSharedCached(input)
+      if (expected.refused !== undefined) {
+        expect(shared).toBeUndefined()
+        return
+      }
+      expect(shared).toEqual({ cached: expected.cached, metrics: expected.metrics })
+    }, input.id === 'fixture:oneMillionSort' ? 180_000 : 120_000)
+  }
+})

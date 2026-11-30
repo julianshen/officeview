@@ -204,7 +204,23 @@ export async function captureEntry(input: ParseOracleInput): Promise<ParseOracle
   }
 }
 
-export const serializeOracle = (oracle: Record<string, ParseOracleEntry>): string => {
+/**
+ * The parse the server's tiles open ships (`cached` with `shareCellStyles`, C3), hashed as `captureEntry` hashes the
+ * `cached` one. Shared style objects hash as their structure, so it must equal the frozen `cached` entry.
+ * Undefined when the package does not load or the parse refuses (the oracle records those as refused).
+ */
+export async function captureSharedCached(input: ParseOracleInput): Promise<{ cached: string; metrics: string[] } | undefined> {
+  const bytes = await input.bytes()
+  let doc: Awaited<ReturnType<typeof parseXlsx>>
+  try {
+    doc = await parseXlsx(await OfficePackage.load(bytes), { valuePolicy: 'cached', shareCellStyles: true })
+  } catch {
+    return undefined
+  }
+  return { cached: hashDocument(doc), metrics: doc.sheets.map((s) => canonicalHash(computeMetrics(s))) }
+}
+
+export const serializeOracle =(oracle: Record<string, ParseOracleEntry>): string => {
   const sorted: Record<string, ParseOracleEntry> = {}
   for (const id of Object.keys(oracle).sort()) sorted[id] = oracle[id]
   return `${JSON.stringify(sorted, null, 1)}\n`

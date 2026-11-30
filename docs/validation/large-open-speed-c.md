@@ -7,6 +7,10 @@ Part B's end), head `8f70590d` (Part C's head). `git diff --stat 5f66c930 8f7059
 files: `src/xlsx/formula/saved-spills.ts` (C1), `src/xlsx/render.ts` (C2), `src/xlsx/parse.ts` (C3). No deadline, limit,
 budget or test was changed; the method is that of `large-open-speed-b.md`, "B measurement".
 
+The final review made C3 opt-in after these timings (`ecec5c17`: `ParseXlsxOptions.shareCellStyles`, set only by the
+server's tiles-open parses in `server/src/render.ts`). The served path parses as it did at `8f70590d`, so the timings
+were not re-run; only the macOS heap after the open was re-probed (411 MiB, see C3 below).
+
 ## Result
 
 **The goal is not met.** Part C takes about 1.2 s off the container `visible-only` host open (11%) and about 0.9 s off the
