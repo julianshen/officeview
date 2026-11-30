@@ -102,6 +102,18 @@ export function cfResidentMidnight(sheet: Readonly<{ name: string }>): CfMidnigh
   }
 }
 
+/**
+ * An injected fixed clock's context (`SheetAssetsOptions.cfClock`: the stream server's per-job session clock, fixed for
+ * a session at open and kept across resume, its snapshots keyed by that day). The preparation is evaluated once, at that
+ * instant, and nothing it paints was computed on another day (a saved-values parse recalculates nothing), so that instant
+ * is its load clock. Any preparation judged on another day still withholds (fail closed). The taint is the route's own
+ * (the parse's record), or every cell when none was recorded.
+ */
+export function cfPinnedMidnight(epochMs: number, timeZone: string, dateSystem: '1900' | '1904', taint: CfClockTaint): CfMidnightContext {
+  const at: CfMidnightClock = Object.freeze({ day: cfClockDay(epochMs, timeZone, dateSystem), epochMs })
+  return { load: () => at, taint }
+}
+
 const pagedLoadClocks = new WeakMap<object, CfMidnightClock>()
 /**
  * A paged workbook's context. A paged workbook shows saved values and recalculates nothing, so its load instant is its

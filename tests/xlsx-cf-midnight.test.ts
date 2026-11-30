@@ -231,6 +231,41 @@ describe('the asset and print paths read the wall clock (prepareSheetAssets, get
   })
 })
 
+describe('an injected CF clock (SheetAssetsOptions.cfClock, the stream server\'s per-job session clock) is the preparation\'s own day', () => {
+  // The server parses a document once (saved values) at its own wall clock and renders each job under the session clock,
+  // fixed at open and kept across resume; each lease is prepared under one injected clock and never on another day. So the
+  // injected clock is that preparation's load clock: the job's day paints, as on main, whatever day the parse ran on.
+  const cachedExpected = (day: number): Record<string, string | undefined> => {
+    const out: Record<string, string | undefined> = {}
+    ;[-2, -1, 0, 1, 2].forEach((d, i) => { out[`A${i + 2}`] = d === day ? GREEN : undefined; out[`C${i + 2}`] = d === day ? RED : undefined })
+    // Saved values: E2 is S-5 and E3 0 (never recalculated), E4 the literal S.
+    return Object.assign(out, { E2: undefined, E3: undefined, E4: GREEN, G2: undefined, G3: RED, G4: RED, H2: RED })
+  }
+  it('a saved-values document parsed on another day paints each injected day, reading no wall clock', async () => {
+    const l = await load(bytes(), 'cached', undefined, NOW - 30 * DAY)
+    const { prepareSheetAssets } = await import('../src/components/xlsx/sheetAssets')
+    const at = async (offset: number): Promise<Record<string, string | undefined>> => {
+      const lease = await prepareSheetAssets(l.doc, { sheetIndex: 0, cfClock: { epochNowMs: NOW + offset * DAY, timeZone: 'UTC' } })
+      try { return Object.fromEntries(REFS.map(r => { const { row, col } = rcOf(r); return [r, lease.assets.conditionalFormatting?.layer.styleAt(row, col, undefined)?.fillColor] })) } finally { lease.dispose() }
+    }
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => { throw new Error('clock') })
+    try {
+      await withPaint(async () => {
+        expect(await at(0), 'day 0').toEqual(cachedExpected(0))
+        expect(await at(1), 'day 1').toEqual(cachedExpected(1))
+        expect(await at(-1), 'day -1').toEqual(cachedExpected(-1))
+      }, CAPS)
+    } finally { spy.mockRestore() }
+  })
+  it('the pinned context withholds a preparation on any other day than its injected clock (fail closed)', async () => {
+    const { cfPinnedMidnight } = await import('../src/xlsx/cf/midnight')
+    const ctx = cfPinnedMidnight(NOW, 'UTC', '1900', { kind: 'all' })
+    const load0 = ctx.load({ day: cfClockDay(NOW + DAY, 'UTC', '1900'), epochMs: NOW + DAY }, 'UTC', '1900')
+    expect(load0).toEqual({ day: cfClockDay(NOW, 'UTC', '1900'), epochMs: NOW })
+    expect(ctx.taint).toEqual({ kind: 'all' })
+  })
+})
+
 /* ------------------------------------------------------------------ */
 /* Fix round 1 (P1): every reference form either resolves or taints.   */
 /* ------------------------------------------------------------------ */

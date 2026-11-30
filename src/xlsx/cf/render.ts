@@ -5,6 +5,8 @@ import { sameCfStamp } from './cache'
 import { cfRuntimeEvidence, type CfEvidenceGate } from './predicates'
 import { createCfService, type CfPaintStatistics } from './service'
 import { cfResidentMidnight } from './midnight'
+/** For `prepareSheetAssets` (lazy CF chunk): an injected clock's across-midnight context (`cfPinnedMidnight`). */
+export { cfPinnedMidnight, cfResidentMidnight } from './midnight'
 import { cfAlignClock, cfEvaluationContextFor, cfRoutePolicy, type CfDocumentEvaluation } from './formula'
 export { cfDocumentEvaluationOf, cfDocumentEvaluationOfPaged } from './formula'
 import { CF_LIMITS, createCfMemory, createCfWorkBudget, measureCfPayload, type CfMemory, type CfWorkBudget } from './limits'
@@ -367,6 +369,8 @@ export function frameBarHosts(source: CfFrameHostSource, styleAt: (row: number, 
  * rules to the visible/printed source coordinates, including unstored blanks. */
 export async function prepareCfPaint(sheet: XlsxSheet, options: {
   store?: SourceStore; memory?: CfMemory; request?: CfPrepareRequest; source?: CfValueSource; evidence?: CfEvidenceGate;
+  /** The across-midnight context to judge this preparation by; absent: the sheet's document load clock (`cfResidentMidnight`). */
+  midnight?: import('./midnight').CfMidnightContext;
   paintRects?: readonly SourceRect[]; valuePolicy?: ValuePolicy; dateContext?: import('./predicates').CfDateContext;
   viewport?: { metrics: import('../view/contracts').SheetMetrics; boxes: readonly import('../view/contracts').LogicalCellBox[] };
   statisticsBudget?: () => CfWorkBudget;
@@ -405,7 +409,7 @@ export async function prepareCfPaint(sheet: XlsxSheet, options: {
   const workbook = cfWorkbookFor(rules, sheet.name, options.store, options.workbook, options.documentSheets, memory, valuePolicy)
   const dependencyGen = cfDependencyGenOf(rules, sheet.name, workbook)
   // The across-midnight follow-up: the document's load clock and clock-tainted cells (`midnight.ts`).
-  const midnight = cfResidentMidnight(sheet)
+  const midnight = options.midnight ?? cfResidentMidnight(sheet)
   const stamp = options.request?.stamp ?? {
     owner: options.store?.stamp.docId ?? 'static',
     sheetId: sheet.sheetId ?? sheet.name,
