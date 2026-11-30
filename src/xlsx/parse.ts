@@ -216,6 +216,8 @@ export interface ParseXlsxOptions {
   valuePolicy?: 'engine' | 'cached'
   /** The document's chart context (F0); unset, the lazy chart chunk creates one per parse. */
   chartContext?: ChartDocumentContext
+  /** Cells with the same xf share one `style`/`borders` object; the caller must not mutate them. Default: each cell its own. */
+  shareCellStyles?: boolean
 }
 
 /** The workbook default (Normal style, font 0) maximum digit width. */
@@ -292,6 +294,9 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   }
   const styles = await parseStyles(pkg, themeParsed ? theme.palette : undefined)
 
+  // shareCellStyles: one style object per xf, shared by every cell of every sheet that names it.
+  const cellStyles: Array<XlsxCellStyle | undefined> | undefined = options.shareCellStyles ? [] : undefined
+
   const sheets: XlsxSheet[] = []
   const workbookSheets: WorkbookSheetIdentity[] = []
   const sheetPartPaths: string[] = []
@@ -306,7 +311,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
     const relType = relTypes.get(relId) ?? ''
     const kind = relType.endsWith('/worksheet') ? 'worksheet' : relType !== '' ? 'other' : 'worksheet'
     const path = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\.\//, '')}`
-    const sheet = await parseSheet(pkg, path, name, strings, styles, theme, sheetId, workbookIndex, kind, dynamicIndices, workbookDigitWidth(styles))
+    const sheet = await parseSheet(pkg, path, name, strings, styles, theme, sheetId, workbookIndex, kind, dynamicIndices, cellStyles, workbookDigitWidth(styles))
     sheets.push(sheet)
     sheetPartPaths.push(path)
     workbookSheets.push({ sheetId, workbookIndex, name, kind })
@@ -589,6 +594,7 @@ async function parseSheet(
   workbookIndex: number,
   kind: 'worksheet' | 'other',
   dynamicIndices:ReadonlySet<number>,
+  cellStyles: Array<XlsxCellStyle | undefined> | undefined,
   digitWidth = 7,
 ): Promise<XlsxSheet> {
   const root = await pkg.xml(path)
@@ -841,7 +847,7 @@ async function parseSheet(
         ca: calcAlways ? true : undefined,
       }
       const xf = styles.xfs[cell.styleIndex]
-      if (xf) cell.style = resolveXfStyle(styles, xf)
+      if (xf) cell.style = cellStyles ? cellStyles[cell.styleIndex] ??= resolveXfStyle(styles, xf) : resolveXfStyle(styles, xf)
       row.cells.push(cell)
     }
     const earlier = rowsByIndex.get(row.index)
