@@ -4,6 +4,9 @@ import { createCfStatistics } from './statistics'
 import { sameCfStamp } from './cache'
 import { cfRuntimeEvidence, type CfEvidenceGate } from './predicates'
 import { createCfService, type CfPaintStatistics } from './service'
+import { cfResidentMidnight } from './midnight'
+/** For `prepareSheetAssets` (lazy CF chunk): an injected clock's across-midnight context (`cfPinnedMidnight`). */
+export { cfPinnedMidnight, cfResidentMidnight } from './midnight'
 import { cfAlignClock, cfEvaluationContextFor, cfRoutePolicy, type CfDocumentEvaluation } from './formula'
 export { cfDocumentEvaluationOf, cfDocumentEvaluationOfPaged } from './formula'
 import { CF_LIMITS, createCfMemory, createCfWorkBudget, measureCfPayload, type CfMemory, type CfWorkBudget } from './limits'
@@ -366,6 +369,8 @@ export function frameBarHosts(source: CfFrameHostSource, styleAt: (row: number, 
  * rules to the visible/printed source coordinates, including unstored blanks. */
 export async function prepareCfPaint(sheet: XlsxSheet, options: {
   store?: SourceStore; memory?: CfMemory; request?: CfPrepareRequest; source?: CfValueSource; evidence?: CfEvidenceGate;
+  /** The across-midnight context to judge this preparation by; absent: the sheet's document load clock (`cfResidentMidnight`). */
+  midnight?: import('./midnight').CfMidnightContext;
   paintRects?: readonly SourceRect[]; valuePolicy?: ValuePolicy; dateContext?: import('./predicates').CfDateContext;
   viewport?: { metrics: import('../view/contracts').SheetMetrics; boxes: readonly import('../view/contracts').LogicalCellBox[] };
   statisticsBudget?: () => CfWorkBudget;
@@ -403,6 +408,8 @@ export async function prepareCfPaint(sheet: XlsxSheet, options: {
   const { evaluation, dateContext } = cfAlignClock(routed, options.dateContext, () => sheet.semantics ? { dateSystem: sheet.semantics.dateSystem, timeZone: sheet.semantics.timeZone, epochNowMs: Date.now() } : undefined)
   const workbook = cfWorkbookFor(rules, sheet.name, options.store, options.workbook, options.documentSheets, memory, valuePolicy)
   const dependencyGen = cfDependencyGenOf(rules, sheet.name, workbook)
+  // The across-midnight follow-up: the document's load clock and clock-tainted cells (`midnight.ts`).
+  const midnight = options.midnight ?? cfResidentMidnight(sheet)
   const stamp = options.request?.stamp ?? {
     owner: options.store?.stamp.docId ?? 'static',
     sheetId: sheet.sheetId ?? sheet.name,
@@ -561,7 +568,7 @@ export async function prepareCfPaint(sheet: XlsxSheet, options: {
         // Ruling S3-I1-UNITS: the batch is capped at CF_LIMITS.activeUnits work units, not wall time.
         const batchBudget = createCfWorkBudget({ signal })
         const statsBudgetFactory = options.statisticsBudget ?? (() => createCfWorkBudget({ signal, scan: true, maxUnits: options.statisticsMaxUnits ?? 10_000_000 }))
-        const service = createCfService(rules, memory, { evidence, budget: () => batchBudget, statisticsBudget: statsBudgetFactory, statistics, statisticsOptions, dateContext, merges: sheetMerges, ...(evaluation ? { evaluation } : {}),
+        const service = createCfService(rules, memory, { evidence, budget: () => batchBudget, statisticsBudget: statsBudgetFactory, statistics, statisticsOptions, dateContext, merges: sheetMerges, ...(evaluation ? { evaluation } : {}), ...(midnight ? { midnight } : {}),
           sheetName: sheet.name, ...(workbook ? { workbook } : {}) })
         try {
           const lease = await service.prepareCf({ stamp, sourceRects: [rect], signal, grantBytes: options.request?.grantBytes ?? CF_LIMITS.scratchBytes }, source)

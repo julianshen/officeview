@@ -276,7 +276,9 @@ export function prepareSheetAssets(doc: XlsxDocument, options: SheetAssetsOption
         const cf = await ensureConditionalFormatting([sheet])
         const evaluation = cf && cf.cfDocumentEvaluationOf(doc)
         const clocked = evaluation && options.cfClock ? cfClockOptions(evaluation, options.cfClock) : undefined
-        conditionalFormatting = await cf?.prepareCfPaint(sheet, { store: options.cfStore, ...(options.cfWorkbook ? { workbook: options.cfWorkbook } : {}), documentSheets: doc.sheets, memory: cf.paintMemoryFor(options.chartOwner ?? doc, options.chartParent), valuePolicy: doc.valuePolicy ?? 'engine', evaluation, ...(clocked ?? {}), paintRects: options.cfPaintRects, viewport: options.cfViewport })
+        // An injected clock is this preparation's own day (the across-midnight load clock), never the parse's wall clock.
+        const midnight = cf && clocked && options.cfClock ? cf.cfPinnedMidnight(options.cfClock.epochNowMs, options.cfClock.timeZone, clocked.evaluation.dateSystem, cf.cfResidentMidnight(sheet)?.taint ?? { kind: 'all' }) : undefined
+        conditionalFormatting = await cf?.prepareCfPaint(sheet, { store: options.cfStore, ...(options.cfWorkbook ? { workbook: options.cfWorkbook } : {}), documentSheets: doc.sheets, memory: cf.paintMemoryFor(options.chartOwner ?? doc, options.chartParent), valuePolicy: doc.valuePolicy ?? 'engine', evaluation, ...(clocked ?? {}), ...(midnight ? { midnight } : {}), paintRects: options.cfPaintRects, viewport: options.cfViewport })
       }
       let decodedBytes = 0, refused = 0
       // Keyed by the original picture, so overlapping leases share one decode.
