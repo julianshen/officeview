@@ -1,4 +1,10 @@
 {
+ "accepted:entity-text": {
+  "cached": "556bd2d75cdf79b6bcf485f8697d1dd42ab8592a154b3bb1e56ee0bdd6a9ac8f",
+  "metrics": [
+   "a3b9a2033376e9165090f466040ca511594818970138342f5d74cf1f463609b1"
+  ]
+ },
  "fixture:a11yFocus": {
   "cached": "dd7f01f3603f4f58557ec72bb5a0f50b87f7ce2c042b75bf7e61600443a46006",
   "metrics": [
@@ -334,5 +340,30 @@
   "metrics": [
    "861b5a205b499b87cac13a31683f8e9d7dbcfc637f896379ac5e186c2d446a57"
   ]
+ },
+ "refusal:parse-no-workbook": {
+  "cached": "",
+  "metrics": [],
+  "refused": "parse: xl/workbook.xml missing — not a valid xlsx?"
+ },
+ "refusal:projection-doctype": {
+  "cached": "",
+  "metrics": [],
+  "refused": "projection: unsupported-format: unsupported-format: XML declarations"
+ },
+ "refusal:projection-invalid-char-ref": {
+  "cached": "",
+  "metrics": [],
+  "refused": "projection: unsupported-format: Invalid XML numeric character reference: &#x0; (U+0)"
+ },
+ "refusal:projection-unclosed-tag": {
+  "cached": "",
+  "metrics": [],
+  "refused": "projection: unsupported-format: XML validation failed: {\"err\":{\"code\":\"InvalidTag\",\"msg\":\"Expected closing tag 'unclosed' (opened in line 2, col 140) instead of closing tag 'worksheet'.\",\"line\":2,\"col\":150}}"
+ },
+ "refusal:zip-unreadable": {
+  "cached": "",
+  "metrics": [],
+  "refused": "zip load: Can't find end of central directory : is this a zip file ? If it is, see https://stuk.github.io/jszip/documentation/howto/read_zip.html"
  }
 }
