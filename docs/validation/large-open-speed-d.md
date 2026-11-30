@@ -22,14 +22,15 @@ ms):
 | `Pool.open` | 9880 / 10662 / 12020 | 5740 / 6144 / 6642 | -4518 (-42%) |
 
 Paired by round (base minus head, same round): host 16 of 16 pairs positive, median 4622 ms (range 4132 to 7713); pool
-16 of 16 positive, median 4454 ms (range 4086 to 5933). No head run in the container was over 6.7 s.
+16 of 16 positive, median 4454 ms (range 4086 to 5933). No head run of the 16 timed container pairs was over 6.7 s.
 
 `full` is unchanged, as expected: `project()` returns early under `full`, so nothing is seeded. Container `full`
 medians: host 5506 to 5465 ms (-41), pool 5644 to 5687 ms (+43), 6 pairs each, with overlapping ranges.
 
 Every head `visible-only` host run seeded one part (`xl/worksheets/sheet1.xml`) and called `parseXml` zero times for
 the sheet. Every base run, and every `full` run at both commits, seeded nothing and called `parseXml` once for the sheet.
-`engineParses` was 0 after every host open. The analysis script asserts all of this for each of the 104 host runs.
+`engineParses` was 0 after every host open. The analysis script asserts `engineParses === 0` for all 104 host runs, and the seeding and `parseXml` counts for
+the 92 host runs of the instrumented copies (the 12 clean-copy runs have no counters).
 
 **Where the time went (container, `visible-only`, host, medians).** The sheet's `parseXml` fell from 5210 ms to 0, and
 the rest of the sheet's XML read (decode, cache) from 77 to 0. The conversion that replaces it costs 705 ms inside
@@ -64,9 +65,9 @@ measurement:
 
 At x 2.3 the head's pool open is about 15.9 s under the 30 s deadline; at x 2.9 it is about 12.2 s under.
 
-This session's base (10.5 s host, 10.7 s pool) is slower than Part C's head figures (9.6 s and 10.2 s). The served code
-is the same: the base adds Task 1's tests and Part C's later opt-in commit (`ecec5c17`), which does not change the
-served path. The difference is the session; it was not isolated. The saving is the comparison the goal states.
+This session's base (10.5 s host, 10.7 s pool) is slower than Part C's head figures (9.6 s and 10.2 s). `git log 8f70590d..727653a1 -- src server/src`
+lists one commit, Part C's later opt-in (`ecec5c17`, `server/src/render.ts` and `src/xlsx/parse.ts`), which Part C's
+record says leaves the served path as it was timed. The difference is the session; it was not isolated. The saving is the comparison the goal states.
 
 ### Where the time is now
 
@@ -95,7 +96,8 @@ the parse: the row and cell conversion 0.98 s. The largest remaining phase is th
   container set, 5.8 to 9.4 over the extra set, and 5.3 to 14.3 over the macOS set (median 6.4); at the start it read
   10.2. The container VM's 1-minute `/proc/loadavg` was 0.8 to 3.1 (first set) and 1.3 to 2.2 (extra set).
 - `host`: `new DocumentHost().open(name, bytes, policy, { sheetMode: 'tiles' })` in-process, timed (module import
-  outside the timing). Then `engineParses`, the seeding counters, heap figures, `Bun.gc(true)` twice, and
+  outside the timing; unlike Part C's driver, it runs `Bun.gc(true)` once just before the timed open, for the heap
+  baseline). Then `engineParses`, the seeding counters, heap figures, `Bun.gc(true)` twice, and
   `process.memoryUsage()`. `pool`: `new Pool({ workers: 1 })`, then one `Pool.open` timed from just after the
   constructor, one process per open. Pool runs measure no phases and no heap.
 - Phases come from the `host` runs, by `performance.now()` stamps in the scratch copies. Part C's stamps are kept: the
@@ -104,7 +106,8 @@ the parse: the row and cell conversion 0.98 s. The largest remaining phase is th
   `project()` (`server/src/policy.ts`): the part read loop (bytes, decode, `readTree`, and at head the hints); at head
   `xmlTrackingHints` on its own; the projection rules through the zip loop; `zip.generateAsync`; `OfficePackage.load`
   of the archive; at head the conversion and seeding loop, with a count of seeded parts.
-- Instrumentation cost: 3 runs each, alternating clean and instrumented copies, host `visible-only`. Whole open, ms,
+- Instrumentation cost: 3 runs each, alternating clean and instrumented copies (clean of source stamps only: the
+  driver and its 10 ms timer are the same), host `visible-only`. Whole open, ms,
   median (range), clean / instrumented. Mac: head 4608 (4570-4868) / 4781 (4670-4829); base 8101 (8002-8352) / 8263
   (8123-8461). Container: head 6515 (5542-7351) / 5999 (5446-6853); base 11674 (9483-13344) / 9917 (9398-12508). On
   the Mac the instrumented copies were 0.16 to 0.17 s slower in median at both commits; in the container they were
@@ -301,7 +304,9 @@ Reading:
    than base at that point. This is the brief overlap D3 accepts.
 2. Once `projectPackage` returns, the strip's tree is collectable at both commits. The head keeps the converted tree
    (seeded in the projected package's cache) until the parse reads it: 461 against 77 MiB. At base that tree does not
-   exist yet; it is built by the sheet's `parseXml`. After the sheet's XML read both commits hold the same 497 to 498
+   exist yet; it is built by the sheet's `parseXml`. The converted tree alone is about 384 MiB (461 - 77), more than
+   the 264 MiB rise at the end of `projectPackage`; what else is freed between the archive load and the end of the
+   seeding was not isolated. After the sheet's XML read both commits hold the same 497 to 498
    MiB, and from there on the live heap is the same.
 3. The forced-GC peak is higher at head (+264 MiB), but the process-level peaks are lower (`maxRSS` -635 MiB, peak
    `heapTotal` -522 MiB in the container). The base's second parse decodes the 56 MB sheet to text and runs the XML
