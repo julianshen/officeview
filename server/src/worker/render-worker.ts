@@ -10,6 +10,8 @@ import type { TextJob } from '../text/served'
 import type { SheetClock } from '../sheet/clock'
 import type { TileJob } from '../sheet/tile'
 import type { SheetTextJob } from '../sheet/text-ops'
+import type { SheetViewJob } from '../sheet/view-ops'
+import type { CanonicalView } from '../sheet/view-spec'
 
 export type WorkerRequest =
   /** Piece 5 (D21): the worker's init, posted first. `media`: ffmpeg and the pool's media temp dir; absent = media off. */
@@ -21,6 +23,10 @@ export type WorkerRequest =
     /** TEST-ONLY (the pool sends it only with `testHooks`): each probe's hold. */ mediaHoldMs?: number
     /** TEST-ONLY (the pool sends it only with `testHooks`): `mediaPart` never returns once it wrote its file. */
     testWedge?: 'after-part'
+    /** TEST-ONLY (the pool sends it only with `testHooks`): count each derived-view replay by the job type it ran in. */
+    countReplays?: true
+    /** TEST-ONLY (the pool sends it only with `testHooks`): each lazy engine-values parse waits this long first. */
+    engineParseHangMs?: number
   }
   /** Piece 5 (D21, D22): a unit's audio uses and their probed entries (a short read job). */
   | { type: 'media-refs'; id: number; docKey: string; unit: number }
@@ -30,6 +36,9 @@ export type WorkerRequest =
   | { type: 'open'; id: number; docRef: string; bytes: Uint8Array; contentPolicy: 'visible-only' | 'full'; servedCacheBytes?: number; /** Stage 4a (R5): absent = `'units'`. */ sheetMode?: SheetMode }
   | { type: 'render'; id: number; docKey: string; unitIndex: number; scale: number; projection: Projection; mark: MarkSpec; missingFaces?: string[]; hangMs?: number; crash?: boolean }
   | { type: 'drop'; id: number; docKey: string }
+  /** Large-open speed Part A, Task 4: build the entry's paintables (a tiles-created XLSX entry's lazy engine parse) ahead
+   * of a units job, under the pool's open deadline; an entry whose paintables are built answers at once. */
+  | { type: 'units-prepare'; id: number; docKey: string }
   /** Stage 3c notes job: plan or draw unit i's notes image. */
   | ({ type: 'notes'; id: number; docKey: string } & NotesJob)
   /** Stage 3a text job against the worker's served index (§4.1). */
@@ -50,6 +59,20 @@ export type WorkerRequest =
   | { type: 'tile'; id: number; docKey: string; job: TileJob; hangMs?: number; crash?: boolean }
   /** Stage 4b (P2, P9): one text op (find, copy, a11y, fit) over a sheet's text view under the session clock. */
   | { type: 'sheet-text'; id: number; docKey: string; clock: SheetClock; job: SheetTextJob }
+  /** Stage 4c (P3, P6): one sort, filter, derive, value-list or range-detect job over a sheet's key view. */
+  | { type: 'sheet-view'; id: number; docKey: string; clock: SheetClock; contentPolicy: 'visible-only' | 'full'; job: SheetViewJob }
+  /** Stage 4c Task 14a: prepare sheet `sheetIndex`'s sort data (snapshot, key view, `sheet-view` port) under the
+   * session clock; a warm port answers at once. Owner decision 2026-11-28: then derive and cache each of `views` (the
+   * non-identity views the next job reads), so that job only reads them. `hangMs` (test hook): a cold build waits
+   * this long first. */
+  | { type: 'sheet-view-prep'; id: number; docKey: string; clock: SheetClock; contentPolicy: 'visible-only' | 'full'; sheetIndex: number; views?: CanonicalView[]; hangMs?: number }
+  /** Stage 4c final review R2: drop what the document retains for derived view `viewHash` of `(sheetIndex, clock)`
+   * (its last server holder is gone). */
+  | { type: 'sheet-view-release'; id: number; docKey: string; clock: SheetClock; sheetIndex: number; viewHash: string }
+  /** TEST-ONLY (the pool sends it only with `testHooks`): what the document retains for derived views. */
+  | { type: 'sheet-view-retained'; id: number; docKey: string }
+  /** TEST-ONLY (the pool sends it only with `testHooks`): the derived-view replays by job type (`countReplays`). */
+  | { type: 'sheet-view-replays'; id: number }
   /** Fix round 2: the pool's answer to this worker's `probe-run` (not a job: no reply). */
   | ProbeRunReply
 export type WorkerReply = { id: number; ok: true; result: unknown; stats: WorkerStats } | { id: number; ok: false; error: string; refusal?: string; stats: WorkerStats }
@@ -78,7 +101,8 @@ function probeAnswered(r: ProbeRunReply): void {
   if (r.ok) p.ok(r.result); else p.fail(new Error(`probe: ${r.error}`))
 }
 /** A units path (R5): run it; if the entry's paintables are not built yet (a tiles-mode open), build them once and
- * run again. The job's own checks run first, so a refused job never builds. */
+ * run again. The job's own checks run first, so a refused job never builds. Task 4: the pool prepares such an entry
+ * first (`units-prepare`, under the open deadline), so this build is a safety net. */
 async function unitsPath<T>(docKey: string, run: () => T): Promise<T> {
   try { return run() } catch (e) {
     if (!(e instanceof PaintablesUnbuilt)) throw e
@@ -93,9 +117,12 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   if (m.type === 'probe-result') { probeAnswered(m); return }
   try {
     let result: unknown
+    if (host.replaysForTests) host.jobForTests = m.type
     if (m.type === 'init') {
       host.configureMedia(m.media, m.media ? poolProbe : undefined)
+      if (m.countReplays) host.replaysForTests = {}
       if (m.mediaHoldMs) host.mediaSeams = { hangMs: m.mediaHoldMs }
+      if (m.engineParseHangMs) host.engineParseHangMsForTests = m.engineParseHangMs
       // Bun (1.3.10, measured) terminates a worker only once its JS yields: the wedge awaits, never spins.
       if (m.testWedge === 'after-part') host.afterPartForTests = () => new Promise<void>(() => {})
       result = null
@@ -104,12 +131,19 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     else if (m.type === 'media-part') result = await host.mediaPart(m.docKey, m.partPath, m.dir, m.name)
     else if (m.type === 'open') { if (m.servedCacheBytes !== undefined) host.setServedCacheBytes(m.servedCacheBytes); result = await host.open(m.docRef, m.bytes, m.contentPolicy, m.sheetMode ? { sheetMode: m.sheetMode } : {}) }
     else if (m.type === 'drop') { host.drop(m.docKey); result = null }
+    else if (m.type === 'units-prepare') { await host.ensurePaintables(m.docKey); result = null }
     // A prepare without a grant is refused (grant 0) — the pool always sends one.
     else if (m.type === 'text') result = await unitsPath(m.docKey, () => host.text(m.docKey, m.job, m.grant ?? 0))
     else if (m.type === 'notes') result = await host.notes(m.docKey, m)
     // Before the final `else`: an unlisted type would fall through to `render`.
     else if (m.type === 'layout') result = await host.sheetLayout(m.docKey, m.sheetIndex, m.clock)
     else if (m.type === 'sheet-text') result = await host.sheetText(m.docKey, m.clock, m.job)
+    // A derived view's order is cached here: its buffers are copied, never transferred.
+    else if (m.type === 'sheet-view') result = await host.sheetView(m.docKey, m.clock, m.contentPolicy, m.job)
+    else if (m.type === 'sheet-view-prep') result = await host.sheetViewPrep(m.docKey, m.clock, m.contentPolicy, m.sheetIndex, m.hangMs, m.views)
+    else if (m.type === 'sheet-view-release') { await host.releaseView(m.docKey, m.sheetIndex, m.clock, m.viewHash); result = null }
+    else if (m.type === 'sheet-view-retained') result = await host.retainedViewsForTests(m.docKey)
+    else if (m.type === 'sheet-view-replays') result = { ...host.replaysForTests }
     else {
       // Test hook: the worker dies mid-job (Bun defers a worker exit, so never reply).
       if (m.crash) { process.exit(1); await new Promise(() => {}) }

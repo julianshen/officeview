@@ -304,23 +304,243 @@ export function parseXml(xml: string): XmlNode {
     throw new Error(`XML validation failed: ${JSON.stringify(check)}`)
   }
   const parsed = parser.parse(xml) as Record<string, unknown>
+  const normalized = normalizeParsed(parsed, xmlTrackingHints(xml))
+  if (normalized === undefined) throw new Error('Unexpected XML root shape')
+  return normalized
+}
+
+/** What parseXml reads from the raw text, besides the parse itself, to build its tree. */
+export interface XmlTrackingHints {
+  /** The x14 or excel-2006 namespace URI occurs in the text (sparkline and slicer extensions). */
+  sparklineUri: boolean
+  /** An MC `Requires=` attribute occurs in the text. */
+  requires: boolean
+  /** The text has a numeric reference whose decoding the protection step's tree cannot reproduce (see below). */
+  ambiguousNumeric: boolean
+}
+
+/** A `&#` that does not start a strict reference to an XML Char (`&#123;` / `&#x7B;` / `&#X7B;`). */
+function hasLaxNumericReference(text: string): boolean {
+  const strict = /&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));/y
+  for (let i = text.indexOf('&#'); i !== -1; i = text.indexOf('&#', i + 2)) {
+    strict.lastIndex = i
+    const match = strict.exec(text)
+    if (match === null) return true
+    const cp = match[1] !== undefined ? parseInt(match[1], 10) : parseInt(match[2], 16)
+    if (!isValidXmlScalar(cp)) return true
+  }
+  return false
+}
+
+/**
+ * The tests parseXml applies to the raw text. `ambiguousNumeric` is set when the protection step's tree (whose parser
+ * leaves numeric references raw) is not enough to rebuild parseXml's decoding: `&amp;#` (after decoding, `&#65;` and
+ * `&amp;#65;` look alike), or any `&#` that is not a strict reference to an XML Char. The decoder both parsers share
+ * removes null, surrogate and C0 references and parses lax ones (`&#65z;`) with `parseInt`, and the validator does not
+ * check `&` in attribute values, so such references can join or swallow neighbours differently in the two trees.
+ */
+export function xmlTrackingHints(text: string): XmlTrackingHints {
+  return {
+    sparklineUri: text.includes('http://schemas.microsoft.com/office/spreadsheetml/2009/9/main') || text.includes('http://schemas.microsoft.com/office/excel/2006/main'),
+    requires: /\bRequires\s*=/.test(text),
+    ambiguousNumeric: text.includes('&amp;#') || hasLaxNumericReference(text),
+  }
+}
+
+// Namespace metadata is needed only for the worksheet root and its sparkline
+// extension subtree. Ordinary documents keep the historical compact tree.
+function namespaceTrackingFor(rootKey: string, hints: XmlTrackingHints): NamespaceTracking {
+  return hints.sparklineUri
+    ? (rootKey === 'worksheet' || rootKey.endsWith(':worksheet') ? 'root' : 'subtree')
+    : hints.requires ? 'choices' : false
+}
+
+/** parseXml after its parse: root selection and normalize. Undefined where parseXml throws `Unexpected XML root shape`. */
+function normalizeParsed(parsed: Record<string, unknown>, hints: XmlTrackingHints): XmlNode | undefined {
   // The parser adds a "?xml" key for the prolog and a "#text" key for
   // trailing whitespace — neither is the root element.
   const rootKey = Object.keys(parsed).find((k) => k !== '?xml' && k !== '#text')
-  if (rootKey === undefined) {
-    throw new Error('Unexpected XML root shape')
-  }
-  // Namespace metadata is needed only for the worksheet root and its sparkline
-  // extension subtree. Ordinary documents keep the historical compact tree.
-  const hasSparklineExtension = xml.includes('http://schemas.microsoft.com/office/spreadsheetml/2009/9/main') || xml.includes('http://schemas.microsoft.com/office/excel/2006/main')
-  const namespaceTracking: NamespaceTracking = hasSparklineExtension
-    ? (rootKey === 'worksheet' || rootKey.endsWith(':worksheet') ? 'root' : 'subtree')
-    : /\bRequires\s*=/.test(xml) ? 'choices' : false
-  const normalized = normalize(parsed[rootKey], new Map(), rootKey, namespaceTracking)
-  if (normalized === undefined || Array.isArray(normalized) || typeof normalized !== 'object') {
-    throw new Error('Unexpected XML root shape')
-  }
+  if (rootKey === undefined) return undefined
+  const normalized = normalize(parsed[rootKey], new Map(), rootKey, namespaceTrackingFor(rootKey, hints))
+  if (normalized === undefined || Array.isArray(normalized) || typeof normalized !== 'object') return undefined
   return normalized as XmlNode
+}
+
+/**
+ * The protection step's ordered tree (server/src/policy/tree.ts `Node`): `#document` at the top, ordered children,
+ * separate `#text` / `#cdata` / `#comment` / `?xml` nodes, raw prefixed names. Its parser decodes named entities but
+ * leaves allowed numeric references raw (`htmlEntities: false`).
+ */
+export interface OrderedXmlNode { name: string; attrs: Record<string, string>; children: OrderedXmlNode[]; text?: string }
+
+/**
+ * The numeric-reference half of fast-xml-parser 5.11.1's decoder (`@nodable/entities` EntityDecoder.decode with
+ * `htmlEntities: {}`), applied to a value the strip's decoder (`htmlEntities: false`) already passed over. Same single
+ * left-to-right pass, same 32-character window to the `;`, same `parseInt` and range test; named tokens were decoded by
+ * the strip (or are unknown to both), so they are stepped over. Undefined (decline) where the strip's value cannot have
+ * come from the same raw text as parseXml's: a lax digit run or a reference the decoder removes rather than decodes.
+ */
+function decodeNumericReferences(str: string): string | undefined {
+  if (str.indexOf('&') === -1) return str
+  const len = str.length
+  let out = ''
+  let last = 0
+  let i = 0
+  while (i < len) {
+    if (str.charCodeAt(i) !== 38 /* & */) { i++; continue }
+    let j = i + 1
+    while (j < len && str.charCodeAt(j) !== 59 /* ; */ && (j - i) <= 32) j++
+    if (j >= len || str.charCodeAt(j) !== 59 || j === i + 1 || str.charCodeAt(i + 1) !== 35 /* # */) { i++; continue }
+    const second = str.charCodeAt(i + 2)
+    const hex = second === 120 /* x */ || second === 88 /* X */
+    const digits = str.slice(hex ? i + 3 : i + 2, j)
+    const cp = hex ? parseInt(digits, 16) : parseInt(digits, 10)
+    // Out of range: both decoders leave the reference as it is.
+    if (Number.isNaN(cp) || cp < 0 || cp > 0x10ffff) { i++; continue }
+    if (!(hex ? /^[0-9a-fA-F]+$/ : /^[0-9]+$/).test(digits) || !isValidXmlScalar(cp)) return undefined
+    out += str.slice(last, i) + String.fromCodePoint(cp)
+    last = j + 1
+    i = last
+  }
+  return last === 0 ? str : out + str.slice(last)
+}
+
+function decodedAttrs(attrs: Record<string, string>): Record<string, string> | undefined {
+  const out: Record<string, string> = {}
+  for (const key of Object.keys(attrs)) {
+    const value = decodeNumericReferences(attrs[key])
+    if (value === undefined) return undefined
+    out[key] = value
+  }
+  return out
+}
+
+/**
+ * fast-xml-parser's non-ordered builder (node2json.js `compress`, options as `parser` above) over one element's
+ * children: element keys in order of first occurrence, a repeated name turning into an array at that position, all
+ * text segments joined into `#text` after the element keys (an empty join is omitted).
+ */
+function shapeChildren(children: readonly OrderedXmlNode[]): { value: Record<string, unknown>; elements: boolean; text: string | undefined } | undefined {
+  const value: Record<string, unknown> = {}
+  let text: string | undefined
+  let elements = false
+  for (const child of children) {
+    const name = child.name
+    if (name === '#text') {
+      const segment = decodeNumericReferences(child.text ?? '')
+      if (segment === undefined) return undefined
+      text = text === undefined ? segment : text + segment
+      continue
+    }
+    // CDATA and comments change where parseXml's parser flushes text; PIs inside an element become odd child keys.
+    if (name === '#cdata' || name === '#comment' || name.startsWith('?')) return undefined
+    const element = shapeElement(child)
+    if (element === undefined) return undefined
+    elements = true
+    if (value[name] !== undefined && Object.prototype.hasOwnProperty.call(value, name)) {
+      const existing = value[name]
+      if (Array.isArray(existing)) existing.push(element)
+      else value[name] = [existing, element]
+    } else {
+      value[name] = element
+    }
+  }
+  if (text !== undefined && text.length > 0) value[TEXT] = text
+  return { value, elements, text }
+}
+
+/** One element as `compress` leaves it: with attributes, an object ending in `@attrs`; else text-only as its string, empty as `''`. */
+function shapeElement(node: OrderedXmlNode): unknown {
+  const shaped = shapeChildren(node.children)
+  if (shaped === undefined) return undefined
+  let hasAttrs = false
+  for (const _ in node.attrs) { hasAttrs = true; break }
+  if (hasAttrs) {
+    const attrs = decodedAttrs(node.attrs)
+    if (attrs === undefined) return undefined
+    shaped.value[ATTRS] = attrs
+    return shaped.value
+  }
+  if (!shaped.elements) return shaped.text !== undefined && shaped.text.length > 0 ? shaped.text : ''
+  return shaped.value
+}
+
+/**
+ * The object parseXml's `parser.parse(text)` returns, rebuilt from the strip's tree, or undefined (decline). Root-level
+ * text follows that parser's flushing, not the strip's: text before a PI is kept, text before the root element or at
+ * the end is dropped, and comments (which the strip flushes at) do not interrupt it. A leading BOM is dropped, as
+ * parseXml strips it before parsing while readTree parses it. Any PI but the prolog declines.
+ */
+function parserShapeFromOrdered(root: OrderedXmlNode): Record<string, unknown> | undefined {
+  if (root.name !== '#document') return undefined
+  const value: Record<string, unknown> = {}
+  let text: string | undefined
+  let pending = ''
+  let first = true
+  for (const child of root.children) {
+    const name = child.name
+    if (name === '#text') {
+      let segment = child.text ?? ''
+      if (first && segment.charCodeAt(0) === 0xfeff) segment = segment.slice(1)
+      if (segment.includes('&')) return undefined
+      pending += segment
+    } else if (name === '#comment') {
+      // parseXml's parser has no comment node and keeps accumulating text across it.
+    } else if (name === '?xml') {
+      if (pending.length > 0) text = text === undefined ? pending : text + pending
+      pending = ''
+      if (child.attrs.version !== undefined && child.attrs.version !== '1.0') return undefined
+      const element = shapeElement(child)
+      if (element === undefined || Object.prototype.hasOwnProperty.call(value, name)) return undefined
+      value[name] = element
+    } else if (name.startsWith('#') || name.startsWith('?')) {
+      return undefined
+    } else {
+      pending = ''
+      const element = shapeElement(child)
+      if (element === undefined || Object.prototype.hasOwnProperty.call(value, name)) return undefined
+      value[name] = element
+    }
+    first = false
+  }
+  if (text !== undefined && text.length > 0) value[TEXT] = text
+  return value
+}
+
+/**
+ * The tree parseXml returns for the text `root` was read from, with the same namespace-map entries, or undefined
+ * (decline: the caller parses the text). `hints` must be `xmlTrackingHints` of that same text.
+ */
+export function xmlNodeFromOrdered(root: OrderedXmlNode, hints: XmlTrackingHints): XmlNode | undefined {
+  if (hints.ambiguousNumeric) return undefined
+  const shape = parserShapeFromOrdered(root)
+  return shape === undefined ? undefined : normalizeParsed(shape, hints)
+}
+
+/** Test only: parserShapeFromOrdered. */
+export const __parserShapeFromOrdered = parserShapeFromOrdered
+
+/** Test only: what parseXml's parser returns for `xml` (after parseXml's BOM strip; no validation). */
+export function __parseRaw(xml: string): Record<string, unknown> {
+  if (xml.charCodeAt(0) === 0xfeff) xml = xml.slice(1)
+  return parser.parse(xml) as Record<string, unknown>
+}
+
+/** Test only: a node's entries in the four namespace maps, read-only. */
+export function __namespaceMaps(node: XmlNode): {
+  scope: ReadonlyMap<string, string> | undefined
+  hasElementUri: boolean
+  elementUri: string | undefined
+  childNamespaces: ReadonlyMap<string, readonly (string | undefined)[]> | undefined
+  namespaceChildren: ReadonlyMap<string, readonly XmlNode[]> | undefined
+} {
+  return {
+    scope: namespaceMap.get(node),
+    hasElementUri: elementNamespaceMap.has(node),
+    elementUri: elementNamespaceMap.get(node),
+    childNamespaces: childNamespaceMap.get(node),
+    namespaceChildren: namespaceChildrenMap.get(node),
+  }
 }
 
 /** Access a child (or children) by name, tolerating single-vs-array shapes. */
