@@ -28,7 +28,7 @@ run, 5.91 before the 18568 ms run, 8.49 before the 17598 ms run and 12.97 before
 not isolated; they are kept in the tables. Leaving out the pair that holds the 32985 ms run moves the head host median
 from 9610.5 to 9607 ms, and leaving out the pair that holds the 17598 ms run moves the head pool median from 10201 to
 10156 ms (leaving out both rounds X1 and 4 for both modes gives 9610.5 and 10116); the verdict is unchanged, but the
-minima and maxima in the tables are affected by these runs.
+the maxima in the tables are affected by these runs, the minima are not.
 
 Head runs at or under 12000 ms: 16 of 16 for the host open, 15 of 16 for the pool open (the one over is the 17598).
 In absolute terms the head's host median, 9.6 s, is close to the "about 9.5 s" the spec named; the pool median is 10.2 s.
@@ -130,7 +130,7 @@ any change to them, so it says nothing about whether one would close the 0.8 s g
 | open rest excluding `computeMetrics` | 4 (2-23) | 3 (1-5) |
 | whole `DocumentHost.open` | 10832 (9912-32985) | 9610 (9131-11970) |
 
-Medians of separate rows do not add exactly; the base's maxima come from the single slow round (X1). The `full` policy,
+Medians of separate rows do not add exactly; where the maxima of the larger phases come from is under Reading, item 4. The `full` policy,
 same phases, container, 6 runs each, ms (base / head): `projectPackage` 0 / 0 (`full` runs no projection); cached parse
 5902 / 5336; `parseXml` 4342 / 4399; row and cell conversion 1103 / 854; `initializeSavedSpills` 292 / 39;
 `computeMetrics` 543 / 98; open rest 548 / 102; whole open 6497 / 5439. macOS, `visible-only`, 6 runs each (base /
@@ -141,20 +141,26 @@ cached parse 4992 / 4361; row and cell conversion 996 / 693; `initializeSavedSpi
 
 Reading:
 
-1. The `parseXml` of the sheet and `projectPackage` do not change (4849 to 4756 ms and 3738 to 3666 ms are inside the
-   spread of both sides), as expected: Part C did not touch them. The one-sheet workbook's "parse rest" is 10 ms.
-2. The change is in three places and they add up as written under Result. `initializeSavedSpills` and `computeMetrics`
-   fall to the ranges Tasks 2 and 3 measured in isolation (230-300 to 29-47 ms; 412-530 to 66-123 ms), here 299 to 44 and
-   584 to 98 in the container.
+1. The medians of the sheet's `parseXml` (4849 at base, 4756 at head) and of `projectPackage` (3738 and 3666) differ by
+   93 and 72 ms, and their ranges overlap. Part C changed no code on these paths; this measurement shows those medians
+   and ranges and makes no claim about whether their cost is the same. The one-sheet workbook's "parse rest" median is
+   10 ms.
+2. `initializeSavedSpills` and `computeMetrics` have medians of 299 and 584 ms at base and 44 and 98 ms at head in the
+   container, in the ranges Tasks 2 and 3 measured in isolation (230-300 to 29-47 ms; 412-530 to 66-123 ms). Their
+   differences, with that of the conversion (item 3), are the ones listed under Result; as there, they are differences
+   of medians and do not partition the whole-open difference.
 3. The row and cell conversion falls by 287 ms in the container (23%) and 255 on the Mac for `visible-only`, and by 249
    (container) and 303 (Mac) for `full`. Task 4 expected C3
    to be a memory change, not a speed one; fewer per-cell objects to allocate and collect is a plausible reading of the
    speed-up, not something isolated here (no GC counters, no run of C3 on its own).
-4. The base's maxima in the container table come from two slow base runs: round X1 (whole open 32985 ms; `parseXml`
-   16551, `savedSpills` 1050, `computeMetrics` 1115, `projectPackage` 11027) and round 4 of the first set (whole open
-   18568 ms; the maxima of 5210 ms for the conversion, 1425 ms for `initializeSavedSpills` and 1128 ms for `computeMetrics`
-   are from it). In those runs the phases rise together, which is what a slow machine looks like, not one phase; the
-   cause was not isolated.
+4. Where the maxima of the larger phases in the container table come from. At base, the maxima of `projectPackage`
+   (11027), the cached parse (20835), `parseXml` (16551) and the whole open (32985 ms) are all from round X1; the maxima
+   of the conversion (5210), `initializeSavedSpills` (1425), `computeMetrics` (1128) and open rest (1135) are from the base
+   host run of round 4 of the first set (whole open 18568 ms). At head, the maxima of `projectPackage` (4876), the cached
+   parse (6973), `parseXml` (5809) and the whole open (11970) are also from round X1, and those of the conversion (1060),
+   `initializeSavedSpills` (60) and `computeMetrics` (172) are from X5, X7 and round 3. The small phases' maxima come from
+   other runs and are not slow-run effects: package load 6 ms (base, first-set round 2) and 7 ms (head, X3), open rest
+   excluding `computeMetrics` 23 ms (base, X10). The cause of the slow runs was not isolated.
 
 ## Whole opens, ms: min / median / max
 
@@ -258,7 +264,7 @@ macOS, `full`, whole-open ms
 
 C3's change takes about 190 MiB (32%) off the heap the open retains. Task 4 measured 587 to 396 MB after `DocumentHost.open` of the
 same file; the present figures are 10 to 15 higher on both sides (the saving is the same within a few MiB; the cause of the
-offset was not isolated). Every head run gave the same figure to the MB; base had two outlying runs (608 and 605). (`pool` mode does not measure heap.)
+offset was not isolated). Every head run gave the same figure to the MiB; base had two outlying runs (608 and 605). (`pool` mode does not measure heap.)
 
 ### Where this leaves the goal
 
