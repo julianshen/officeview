@@ -12,6 +12,7 @@ import { parseXlsx } from '../../src/xlsx/parse'
 import { projectPackage, projectPackageForTests, type Format } from '../src/policy'
 import { oneMillionSort } from './sheet-fixtures'
 import { sameOrdered } from './xml-ordered-compare'
+import { rejectionMessage } from './fixtures/rejection'
 
 const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const PROLOG = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -85,7 +86,7 @@ describe('policy xml seeding', () => {
     for (const boms of [1, 3]) {
       const p = await project(xlsx('﻿'.repeat(boms) + sheet('<row r="1"><c r="A1"><v>1</v></c></row>')))
       if (boms === 1) await expectRead(p, 'xl/worksheets/sheet2.xml')
-      else await expect(p.pkg.xml('xl/worksheets/sheet2.xml')).rejects.toThrow('XML validation failed')
+      else expect(await rejectionMessage(p.pkg.xml('xl/worksheets/sheet2.xml'))).toContain('XML validation failed')
       expect(p.reads('xl/worksheets/sheet2.xml')).toBe(1)
       await expectSeeded(p, 'xl/worksheets/sheet1.xml')
     }
@@ -143,7 +144,7 @@ describe('policy xml seeding', () => {
   })
 
   test('a refused projection seeds nothing', async () => {
-    await expect(project(xlsx('<worksheet><sheetData></worksheet>'))).rejects.toThrow('unsupported-format')
+    expect(await rejectionMessage(project(xlsx('<worksheet><sheetData></worksheet>')))).toContain('unsupported-format')
   })
 })
 
