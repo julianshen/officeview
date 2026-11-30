@@ -3703,8 +3703,9 @@ So Excel multiplies first for a percent threshold, in colour scales and icon set
 4. **The capture:** 8c890f08 (Excel 16.115, Asia/Taipei, dark). Setup 23:45:03; instant 1 at 23:55:06; instant 2 at 00:05:06; instant 3 after Calculate Now. One shot. The nights of 2026-11-28 and 11-29 aborted before measuring anything.
 
 **Decision: `nothing`, as pre-registered.** The reason is "instant 1 differs from the load-day predictions at <all 34 cells>": no instant has screen tokens.
-- **The cause:** the night's frames are 1920×1080, and the A1 and K12 markers rendered as exactly (16,246,159). The pre-registered measurement accepts the marker only within 6 per channel of (19,247,169) or of the rehearsal display's (42,244,169). Blue is 10 off both, so no frame holds a marker pixel.
-- **Not the cause:** the AutoRecover message bar on every frame. The locator scans the whole frame, and the grid pitch is exactly half the rehearsal crop's at half the resolution.
+- **The cause:** the night's frames are 1920×1080 (the rehearsals were 3840×2160), and the A1 and K12 markers rendered as exactly (16,246,159). The pre-registered measurement accepts the marker only within 6 per channel of (19,247,169) or of the rehearsal display's (42,244,169). Blue is 10 off both, so the pre-registered measurement finds **0 marker pixels** in every frame.
+- **Correction to the capture commit.** 8c890f08's message says the AutoRecover bar "shifted the grid" and made the screenshots unmeasurable. That is wrong: the locator scans the whole frame for marker pixels, so a shift cannot make it find none, and the grid pitch is exactly half the rehearsal crop's at half the resolution. The commit is pushed and not amended; this entry is the correction.
+- **Unrehearsed chrome, on every frame, not the cause:** Excel's AutoRecover message bar above the formula bar, and a floating "Razer" tooltip from another application over C12..C13, clear of every sampled cell and chrome probe.
 - `CF_ACROSS_MIDNIGHT_PRODUCTION_READINGS` stays empty. Production, `verifiedCapabilities.ts` and the audits are unchanged.
 
 **What the capture shows.** These facts are computed by `scripts/cf-refs/midnight-postcapture.ts` and pinned in `tests/xlsx-cf-midnight-capture.test.ts`.

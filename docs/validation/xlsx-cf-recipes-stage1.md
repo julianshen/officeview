@@ -253,6 +253,7 @@ bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight     
 
 **The pre-registered decision (§4.6) is `nothing`.** Its reason is "instant 1 differs from the load-day predictions at <all 34 cells>": no instant has screen tokens.
 - **The cause is the marker colour, not the message bar.** All five PNGs are 1920×1080. The rehearsals were 3840×2160.
+- **Correction to the capture commit:** 8c890f08's message says the AutoRecover bar shifted the grid. It did not cause the failure; the reasons follow. The commit is pushed and not amended, so this section is the record.
 - In every frame the A1 and K12 marker pixels are exactly (16,246,159), 2683 px per frame.
 - `screenTokens` accepts only (19,247,169) (sRGB) or (42,244,169) (the 2026-11-29 rehearsal display), each within 6 per channel. Blue is 10 away from both, so no pixel of any frame is a marker, and every frame is unmeasurable.
 - The locator scans the whole frame, so the AutoRecover bar's position cannot make it find nothing.
