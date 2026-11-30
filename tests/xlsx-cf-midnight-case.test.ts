@@ -319,14 +319,14 @@ describe('the capture run (dry)', () => {
     expect(late.counts()).toEqual({ opened: 1, closed: 1 })
   })
   it('refuses, opening and closing nothing, when a workbook of the same name is already open (fix round 2)', async () => {
-    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, preexisting: [`/Users/someone/Documents/${MIDNIGHT_CASE_ID}.xlsx`] })
+    const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, preexisting: [`/Volumes/someone/Documents/${MIDNIGHT_CASE_ID}.xlsx`] })
     await expect(runMidnightCapture(c, run.deps)).rejects.toThrow(/already open/)
     expect(run.counts()).toEqual({ opened: 0, closed: 0 })
     expect(run.scripts.length).toBe(0)
   })
   for (const when of ['instant 1', 'instant 2'] as const) it(`a same-name workbook appearing after the open, before ${when}, aborts with no readout taken from it (fix round 3)`, async () => {
     const s = midnightSchedule(NIGHT, ZONE)
-    const appear = { at: when === 'instant 1' ? s.instant1 - 60_000 : s.instant2 - 60_000, path: `/Users/someone/Desktop/${MIDNIGHT_CASE_ID}.xlsx` }
+    const appear = { at: when === 'instant 1' ? s.instant1 - 60_000 : s.instant2 - 60_000, path: `/Volumes/someone/Desktop/${MIDNIGHT_CASE_ID}.xlsx` }
     const run = fakeRun({ world: () => MIDNIGHT_INSTANT1, appear })
     await expect(runMidnightCapture(c, run.deps)).rejects.toThrow(/expected exactly the target/)
     const readouts = run.scripts.filter(x => x.lines.some(l => l.includes('display format')))
