@@ -1,5 +1,5 @@
 /**
- * Large-open-speed Part D (D2): the `visible-only` projection hands `parseXml`-equal trees to the projected package for
+ * Large-open-speed Part D (D2): asked with `seedXml`, the `visible-only` projection hands `parseXml`-equal trees to the projected package for
  * the xlsx worksheets and shared strings it passed through byte-identical, so their first `xml()` reads no text. Every
  * part the strip rewrote, or whose tree the converter cannot prove, is read and parsed as before. Each case keeps a
  * seeded control part in the same package, so a "not seeded" result cannot pass on a projection that seeds nothing.
@@ -34,9 +34,9 @@ function xlsx(sheet2: string | Uint8Array, sst = strings(2)): Record<string, str
 }
 
 /** The projection (through the test seam, so the parts an edit marked are visible) and its `text` spy. */
-async function project(parts: Record<string, string | Uint8Array>, format: Format = 'xlsx') {
+async function project(parts: Record<string, string | Uint8Array>, format: Format = 'xlsx', seedXml = true) {
   let changed: ReadonlySet<string> = new Set()
-  const projected = await projectPackageForTests(await load(parts), format, { onTrees(_, marked) { changed = new Set(marked) } })
+  const projected = await projectPackageForTests(await load(parts), format, { onTrees(_, marked) { changed = new Set(marked) } }, { seedXml })
   const text = spyOn(projected.pkg, 'text')
   const reads = (path: string) => text.mock.calls.filter(([p]) => p === path).length
   return { pkg: projected.pkg, changed, reads }
@@ -120,7 +120,7 @@ describe('policy xml seeding', () => {
 
   test('the full policy seeds nothing', async () => {
     const original = await load(xlsx(sheet('')))
-    const projected = await projectPackage(original, 'xlsx', 'full')
+    const projected = await projectPackage(original, 'xlsx', 'full', { seedXml: true })
     const text = spyOn(projected.pkg, 'text')
     await projected.pkg.xml('xl/worksheets/sheet1.xml')
     expect(text.mock.calls.filter(([p]) => p === 'xl/worksheets/sheet1.xml').length).toBe(1)
@@ -143,6 +143,19 @@ describe('policy xml seeding', () => {
     }
   })
 
+  test('without the seedXml option nothing is seeded', async () => {
+    const p = await project(xlsx(sheet('')), 'xlsx', false)
+    for (const path of ['xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml', 'xl/sharedStrings.xml']) {
+      expect(p.changed.has(path)).toBe(false)
+      await expectRead(p, path)
+    }
+    const original = await load(xlsx(sheet('')))
+    const plain = await projectPackage(original, 'xlsx', 'visible-only')
+    const text = spyOn(plain.pkg, 'text')
+    await plain.pkg.xml('xl/worksheets/sheet1.xml')
+    expect(text.mock.calls.filter(([p]) => p === 'xl/worksheets/sheet1.xml').length).toBe(1)
+  })
+
   test('a refused projection seeds nothing', async () => {
     expect(await rejectionMessage(project(xlsx('<worksheet><sheetData></worksheet>')))).toContain('unsupported-format')
   })
@@ -151,7 +164,7 @@ describe('policy xml seeding', () => {
 describe('policy xml seeding at scale', () => {
   test('the million-row sheet is seeded on a visible-only projection and parseXlsx reads no text for it', async () => {
     const original = await OfficePackage.load(await oneMillionSort())
-    const projected = await projectPackage(original, 'xlsx', 'visible-only')
+    const projected = await projectPackage(original, 'xlsx', 'visible-only', { seedXml: true })
     const text = spyOn(projected.pkg, 'text')
     const doc = await parseXlsx(projected.pkg, { valuePolicy: 'cached', shareCellStyles: true })
     const sheetReads = text.mock.calls.filter(([p]) => p === 'xl/worksheets/sheet1.xml')

@@ -86,7 +86,7 @@ export async function captureServerEntry(input: ParseOracleInput): Promise<Serve
   }
   let projected: Awaited<ReturnType<typeof projectPackage>>
   try {
-    projected = await projectPackage(original, 'xlsx', 'visible-only')
+    projected = await projectPackage(original, 'xlsx', 'visible-only', { seedXml: true })
   } catch (error) {
     return refusal('projection', error)
   }

@@ -69,8 +69,12 @@ function originalStream(pkg:OfficePackage,path:string,bytes:Uint8Array):Compress
  return inflated.engine.bytesWritten===content.byteLength&&inflated.buffer.equals(bytes)?data as CompressedEntry:undefined
 }
 
-export async function projectPackage(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full'):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
- return project(pkg,format,contentPolicy)
+/** Projection options. `seedXml` (off by default): under `visible-only`, hand the projected package `parseXml`-equal
+ * trees for the xlsx worksheets and shared strings the strip passed through byte-identical, so the first `xml()` of
+ * each reads no text (Part D, D2). Only a caller whose next step is the one parse that should consume them opts in. */
+export interface ProjectOptions {seedXml?:boolean}
+export async function projectPackage(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',o:ProjectOptions={}):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
+ return project(pkg,format,contentPolicy,undefined,o.seedXml===true)
 }
 
 type ProjectionHooks={onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet<string>):void;onZip?(archive:Uint8Array,recompressed:readonly string[]):void}
@@ -79,8 +83,8 @@ type ProjectionHooks={onTrees(parts:ReadonlyMap<string,Node>,changed:ReadonlySet
  * marked (it may include parts dropped later). The B3 differential test compares each tree's
  * serialization with its read-time one to prove no part changed unmarked. `onZip`, when given, receives the generated archive
  * and the parts compressed afresh (every other part kept its original compressed stream, B6). */
-export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:ProjectionHooks){
- return project(pkg,format,'visible-only',hooks)
+export function projectPackageForTests(pkg:OfficePackage,format:Format,hooks:ProjectionHooks,o:ProjectOptions={}){
+ return project(pkg,format,'visible-only',hooks,o.seedXml===true)
 }
 
 /** The xlsx parts `parseXlsx` reads through `xml()` and the projection may hand over already parsed (D2). */
@@ -89,7 +93,7 @@ const SEEDABLE=/^(?:xl\/worksheets\/[^/]+\.xml|xl\/sharedStrings\.xml)$/
  * and the package parses the bytes as before. Seeding is an optimisation, so it never turns into a refusal. */
 function converted(tree:Node,hints:XmlTrackingHints):XmlNode|undefined{try{return xmlNodeFromOrdered(tree,hints)}catch{return undefined}}
 
-async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks?:ProjectionHooks):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
+async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-only'|'full',hooks:ProjectionHooks|undefined,seed:boolean):Promise<{pkg:OfficePackage;contentPolicyId:string;diagnostics:PolicyDiagnostic[]}>{
  if(contentPolicy==='full')return{pkg,contentPolicyId:'full@1',diagnostics:[]}
  if(contentPolicy!=='visible-only'||!['docx','xlsx','pptx'].includes(format))throw new PolicyError()
  try{
@@ -102,7 +106,7 @@ async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-on
    const bytes=await pkg.bytes(path,remaining);if(!bytes)throw Error('missing part');remaining-=bytes.byteLength;original.set(path,bytes)
    if(/\.(?:xml|rels)$/i.test(path)){
     const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes),tree=readTree(text);parts.set(path,tree);read.set(path,tree)
-    if(format==='xlsx'&&SEEDABLE.test(path)&&!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf))hints.set(path,xmlTrackingHints(text))
+    if(seed&&format==='xlsx'&&SEEDABLE.test(path)&&!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf))hints.set(path,xmlTrackingHints(text))
    }
   }
   const ctx:Context={parts,diagnostics,handled:new WeakSet(),changed,dropPart(path){removed.add(path);parts.delete(path);const rel=posix.join(posix.dirname(path),'_rels',posix.basename(path)+'.rels');removed.add(rel);parts.delete(rel)}}
