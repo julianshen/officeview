@@ -667,6 +667,12 @@ describe('rehearsal mode (--rehearse-now)', () => {
     afterAll(() => { process.env.PATH = previousPath })
     it('the preflight, then the whole real sequence through the production dependencies, closing the fixture by path', async () => {
       const { readFileSync, existsSync } = await import('node:fs')
+      const { createHash } = await import('node:crypto')
+      // Phase 2 (8c890f08): the night's capture now sits under the refs. Its bytes (sidecar and screenshots) are hashed
+      // before the rehearsal and must be identical after it: the rehearsal writes nothing there.
+      const refsFiles = [...c.acrossMidnight!.screenshotPaths, c.acrossMidnight!.sidecarPath]
+      const refsDigest = () => refsFiles.map(p => existsSync(resolve(__dirname, '..', p)) ? createHash('sha256').update(readFileSync(resolve(__dirname, '..', p))).digest('hex') : 'absent')
+      const refsBefore = refsDigest()
       let clock = at('2026-12-09', '14:00')
       const deps: MidnightCaptureDeps = { ...realMidnightDeps(), idleSeconds: () => 3600, displayLocked: () => false, now: () => clock, sleepUntil: async t => { if (t > clock) clock = t }, log: () => {} }
       expect(runMidnightPreflight(c, deps)).toEqual({ workbooks: 1 })
@@ -682,8 +688,9 @@ describe('rehearsal mode (--rehearse-now)', () => {
       const instants = sidecar.instants as Array<{ cellValues: Record<string, string>; nowBefore: string; nowAfter: string }>
       expect(instants.map(i => [Object.keys(i.cellValues).length, i.nowBefore, i.nowAfter])).toEqual([[35, '46354.99', '46354.99'], [35, '46354.99', '46354.99'], [35, '46355.0001', '46355.0001']])
       for (const p of c.acrossMidnight!.screenshotPaths) expect(existsSync(resolve(out, p.split('/').pop()!)), p).toBe(true)
-      // Nothing under the refs.
-      for (const p of c.acrossMidnight!.screenshotPaths) expect(existsSync(resolve(__dirname, '..', p)), p).toBe(false)
+      // Nothing under the refs: every file there is byte-identical to before the rehearsal (the committed capture, 8c890f08).
+      expect(refsDigest()).toEqual(refsBefore)
+      expect(refsBefore.every(h => h !== 'absent')).toBe(true)
     })
   })
 })

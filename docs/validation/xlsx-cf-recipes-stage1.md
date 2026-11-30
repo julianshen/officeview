@@ -246,3 +246,76 @@ bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --pr
 bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight --rehearse-now --out <scratch dir>   # REHEARSAL, not evidence: the whole real sequence now (two instants a minute apart), written only to <scratch dir>
 bun scripts/cf-refs/capture-midnight.ts --case stage1-clock-across-midnight                     # before 23:45, in the background
 ```
+
+### 4.9 Outcome of the 2026-11-30 capture (8c890f08): nothing registered, the withhold stays
+
+**The run.** Built for D = 2026-11-30 (fe8ccc5a, committed at 01:14 that day). Excel 16.115, Asia/Taipei, dark. Setup 23:45:03, instant 1 23:55:06, instant 2 00:05:06 on 2026-12-01, instant 3 (Calculate Now) right after. The two earlier nights measured nothing: on 2026-11-28 the workbook listing raised -50, and on 2026-11-29 the display was locked at setup.
+
+**The pre-registered decision (§4.6) is `nothing`.** Its reason is "instant 1 differs from the load-day predictions at <all 34 cells>": no instant has screen tokens.
+- **The cause is the marker colour, not the message bar.** All five PNGs are 1920×1080. The rehearsals were 3840×2160.
+- In every frame the A1 and K12 marker pixels are exactly (16,246,159), 2683 px per frame.
+- `screenTokens` accepts only (19,247,169) (sRGB) or (42,244,169) (the 2026-11-29 rehearsal display), each within 6 per channel. Blue is 10 away from both, so no pixel of any frame is a marker, and every frame is unmeasurable.
+- The locator scans the whole frame, so the AutoRecover bar's position cannot make it find nothing.
+- A1's top-left is at (34,268), exactly half of the rehearsal's (68,536) at twice the resolution. Measured against the rehearsal, the grid did not move.
+
+Re-run on the committed sidecar, `decideAcrossMidnight` returns the recorded decision. `tests/xlsx-cf-midnight-capture.test.ts` pins it.
+
+**The DisplayFormat facts.** Computed by `scripts/cf-refs/midnight-postcapture.ts` and pinned in the same test.
+
+| Instant | Local dates | NOW() sentinel (first / last) | DisplayFormat equals | Off the other readings (decisive / controls) |
+|---|---|---|---|---|
+| 1 (23:55) | D / D | 46356.98960231 / same | load day (frozen world) at all 34 cells | rules-tick 12 / 0, full-recalc 14 / 0 |
+| 2 (00:05) | D+1 / D+1 | 46356.98960231 / same (unchanged since instant 1) | **rules-tick** at all 18 decisive cells and 16 controls | frozen 12 / 0, full-recalc 10 / 0 |
+| 3 (Calculate Now) | D+1 / D+1 | 46357.00355660 / same (moved) | post-recalculation (full-recalc world) at all 34 cells | frozen 14 / 0, rules-tick 10 / 0 |
+
+- The `TODAY()` sentinel K3 and the `TODAY()` cells named D at instants 1 and 2. They named D+1 only after Calculate Now.
+- No readout recalculated: the sentinel was equal first and last in each readout, and equal from instant 1 to instant 2.
+
+**Post-capture screen measurement: a FINDING, never evidence for this capture.** It uses `screenTokens`' geometry, chrome check, sampling band, fill renderings and tolerances, with one substitution: the marker colour (16,246,159), read off these frames.
+- **Every frame measures.**
+  - The grid: origin (34,268), pitch 71.9 × 17.9 px.
+  - The header chrome: (22,22,22).
+  - Tokens: 0 unknown. The furthest sample is yellow, at (255,232,145), 11 from sRGB FFEB9C, inside the pre-registered 12.
+- **i1 and i1-after** equal their DisplayFormat (load day).
+- **i2 and i2-after keep the load-day paint.**
+  - Their tokens equal the load-day predictions at all 34 cells. They differ from their own DisplayFormat (rules-tick) at the 12 frozen / rules-tick cells: B3, B4, C2, C3, D4, D5, E3, E4, H2, H3, H4, H5.
+  - i2-after is byte-identical to i2, so the DisplayFormat readout did not repaint.
+- **i3** equals its DisplayFormat (post-recalculation).
+- **Frame differences, with no colour table.**
+  - i1 → i1-after and i1 → i2 differ only in the menu bar and in 2 px at the tooltip's edge, below every designated cell. The i2 menu bar shows 12月1日 00:05 where i1 shows 11月30日 23:55, so the frames are live, not stale.
+  - i2 → i3 differs at all 34 designated cells.
+  - So the sheet repainted only at Calculate Now.
+- **The counterfactual.** The unmodified decision, fed these screens, still decides `nothing`. It passes criteria 1–4: rules-tick is the only match, with no recalculation, as rules-tick requires. It stops at criterion 5: "the instant 2 screen differs from its DisplayFormat at B3, B4, C2, C3, D4, D5, E3, E4, H2, H3, H4, H5 (redraw-dependent)". So if the screens had been measurable at the expected position, criterion 5 would still have failed.
+
+**Unrehearsed chrome on every frame.**
+1. **Excel's AutoRecover message bar** ("開啟已復原的活頁簿？ …", above the formula bar; its body is (75,54,7)).
+2. **A floating "Razer" tooltip from another application**, over C12..C13 at (201..245, 478..499). It touches no sampled band and no chrome probe.
+
+Neither appeared in the rehearsals.
+
+### 4.10 Protocol lessons for a future capture (hypotheses; nothing scheduled)
+
+1. **Gate on measurability before instant 1.** Right after setup:
+   - take a screenshot and require the pre-registered `screenTokens` to be defined and equal to the load-day predictions;
+   - otherwise abort before instant 1. Abort, not retry: the night is consumed, but no instant is wasted.
+
+   The renderings are a property of the display. The night's frames came from a 1920×1080 capture whose marker rendered (16,246,159). Before the night, rehearse on the same display and at the same resolution, the same evening, and pin that display's renderings in a commit that precedes the capture.
+2. **Refuse unrehearsed chrome.**
+   - Before launch: quit and relaunch Excel, answer any AutoRecover or Document Recovery prompt, and confirm no message bar shows.
+   - Quit helpers that float tooltips or panels, such as the Razer app.
+   - The setup screenshot gate (lesson 1) should also compare the chrome between the top of the window and the column headers against the rehearsal's, and refuse on a message bar. A check that only reads the window state cannot see a message bar or another app's floating panel (fix round 7's concern).
+3. **The frozen-screen hypothesis (post-capture, so never registrable from this capture).** At 00:05, Excel 16.115:
+   - reported rules-tick through DisplayFormat;
+   - kept the load-day paint on screen through the readout;
+   - repainted everything to the post-recalculation state only at Calculate Now.
+
+   A future capture would test it:
+   - **Pre-register screen and DisplayFormat as two separate questions at instant 2.** Is the screen frozen while DisplayFormat ticks?
+   - **Pre-register what forces a repaint:** each candidate on its own instant after instant 2 and before any Calculate Now, each with a screenshot before and after:
+     - a scroll away and back;
+     - a window minimise and restore;
+     - switching to another sheet and back;
+     - an edit in an unrelated cell outside the range (this recalculates volatile cells under automatic calculation, so it goes last);
+     - the next screen redraw Excel makes by itself, by waiting longer before instant 2.
+   - **Decide beforehand which one production follows:** what the user sees (the screen) or what Excel's object model reports.
+   - The AutoRecover bar could itself affect repainting. A capture that tests this hypothesis must run without it (lesson 2).

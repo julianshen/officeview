@@ -12,6 +12,11 @@ in git history.
 
 ### Changed
 
+- **Conditional formatting that reads the clock is withheld after local midnight, until the document is reloaded.** This applies when a workbook stays open past midnight. The affected cells are those of rules that read today's date (time-period rules, `TODAY()` and `NOW()` formula rules) and those whose rules read a cell computed from the clock at load. Before, the viewer re-evaluated those rules for the new day while keeping the load day's `TODAY()` values, a state Excel had never been measured in.
+  - **What you see:** these cells keep their base formatting and are announced as unavailable (`cf-unmeasured-across-midnight`). Every other cell, and every same-day view, is unchanged.
+  - **The capture:** a pre-registered one-shot Excel 16.115 capture across the night of 2026-11-30 decided that nothing registers, because its screenshots were unmeasurable (the screen rendered the grid markers in a colour outside the pre-registered tolerance). The withhold stays.
+  - **Post-capture finding, not registered:** Excel's DisplayFormat moved the clock rules to the new day, but the screen kept the load day's paint until Calculate Now.
+  - Evidence: `docs/validation/xlsx-cf.md` §14.z.25.
 - **Percent thresholds in colour scales and icon sets now follow Excel's arithmetic.** Excel computes a percent threshold as lo + ((hi − lo)·p)/100 (multiplication first); the viewer used lo + (p/100)·(hi − lo), which can differ by one unit in the last place and so draw a colour-scale step or an icon bucket one off.
   - **Evidence:** pre-registered Excel 16.115 captures (`stage2-scale-percent-order`, `stage5-icon-percent-order`) matched multiplication first at every decisive cell for percent bounds, and the viewer's existing arithmetic for percentile bounds (unchanged).
   - **Formula bounds:** with that arithmetic a formula-resolved colour-scale bound is used as its exact value, so formula-bounded cells withheld until now paint (`scale:formula-bounds-v2`).
