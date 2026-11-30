@@ -20,9 +20,15 @@ pool open (8%), against the goal of about 2 s: a gap of about 0.8 s (host) and 1
 
 Paired by round (base minus head, same round, same order flip as Part B): host 16 of 16 pairs positive, median 1196 ms
 (range 293 to 21015, the last being the round whose base run took 32985 ms); pool 15 of 16 positive, median 936 ms
-(range -6558 to 1480, the negative being the round whose head run took 17598 ms). Both outliers are single runs on a Mac
-whose 1-minute load was 5.9 to 16.7 (round X1) and 5.9 to 8.5 (round 4); medians are unaffected by them, minima and
-maxima are.
+(range -6558 to 1480, the negative being the round whose head run took 17598 ms). Three single runs are far out: the
+base host run of round X1 (32985 ms), the base host run of round 4 (18568 ms) and the head pool run of round 4 (17598 ms).
+The Mac's 1-minute load, sampled before each invocation, was 5.91 before the 32985 ms run and 20.25 before the next run
+(the load is a trailing average, so it shows what happened around, not during, a run); round 4 read 5.35 before its first
+run, 5.91 before the 18568 ms run, 8.49 before the 17598 ms run and 12.97 before the last. The cause of these three was
+not isolated; they are kept in the tables. Leaving out the pair that holds the 32985 ms run moves the head host median
+from 9610.5 to 9607 ms, and leaving out the pair that holds the 17598 ms run moves the head pool median from 10201 to
+10156 ms (leaving out both rounds X1 and 4 for both modes gives 9610.5 and 10116); the verdict is unchanged, but the
+minima and maxima in the tables are affected by these runs.
 
 Head runs at or under 12000 ms: 16 of 16 for the host open, 15 of 16 for the pool open (the one over is the 17598).
 In absolute terms the head's host median, 9.6 s, is close to the "about 9.5 s" the spec named; the pool median is 10.2 s.
@@ -32,11 +38,13 @@ the spec's goal states, and it is about 1.2 s.
 
 What the three changes took, in the container (medians of the 16 host runs, ms; phase table below): `initializeSavedSpills`
 299 to 44 (-255), `computeMetrics` 584 to 98 (-486), the row and cell conversion in `parseSheet` (excluding the sheet's
-XML) 1223 to 936 (-287; C3's share of this was not isolated, see Not measured). Together -1028 ms of phase medians against
--1222 ms of whole-open median; the difference is inside the spread of the other phases (see the table), so the three
-phases are the saving and nothing else changed. C1 and C2 together are 0.74 s, a little over the 0.6 to 0.7 s expected;
-the cell conversion adds about 0.3 s that the plan did not predict (it expected C3 to save memory, not time). `full` falls by about the same amount (host
--1058 ms, pool -1130 ms in the container), since all three are in the cached parse and the sheet sizing that follows it, which both policies run.
+XML) 1223 to 936 (-287). These are differences of medians; the phase medians do not partition the whole-open median,
+and the whole-open difference (-1222 ms) is not their sum (-1028 ms). The conversion difference sits in code C3 changed
+but was not isolated (no run of C3 alone, no GC counters), so it is not attributed to C3 here. C1's and C2's phase
+differences together are 0.74 s, a little over the 0.6 to 0.7 s expected; the conversion difference is about 0.3 s that
+the plan did not predict (it expected C3 to save memory, not time). `full` falls by about the same amount (host -1058 ms,
+pool -1130 ms in the container); the changed code runs in the cached parse and in the sheet sizing, which both policies
+run.
 
 **CI estimate (x 2.3, as Parts A and B; 4c measured 2.0 to 2.9), against the 30 s deadline.** An estimate, not a
 measurement:
@@ -58,10 +66,11 @@ part is the session (the base, the same code as Part B's head, is 0.3 to 0.4 s f
 
 The head's container host open is 9.6 s: the sheet's XML parse (`parseXml`) 4.76 s (49%), `projectPackage` 3.67 s (38%),
 the rest of `parseSheet` 0.94 s (10%), `computeMetrics` 0.10 s, `initializeSavedSpills` 0.04 s, everything else under
-0.1 s. The next biggest phase is the sheet's `parseXml`, the first of the two XML parses of the same 56 MB part
-(`projectPackage`'s `readTree` is the other; Part B measured it at 3.06 s at its head, not re-measured here). That is
-the "read the sheet's XML once" tier the spec named as its non-goal (about 3 to 4 s); nothing smaller on the open path
-is left that would close a 0.8 s gap: the remaining phases other than those two total about 1.1 s.
+0.1 s. The largest remaining phase is the sheet's `parseXml`. In a `visible-only` open it is the second XML parse of the
+same 56 MB part (`projectPackage`'s `readTree` runs first; Part B measured it at 3.06 s at its head, not re-measured
+here). Reading that XML once is the tier the spec named as its non-goal (about 3 to 4 s). The other phases at the head are
+`parseSheet`'s conversion (0.94 s), `computeMetrics` (0.10 s) and the small ones above; this measurement did not test
+any change to them, so it says nothing about whether one would close the 0.8 s gap.
 
 ## Setup
 
@@ -78,10 +87,10 @@ is left that would close a 0.8 s gap: the remaining phases other than those two 
   head first in even): per round, for each policy, host base/head then pool base/head. 6 rounds for both policies on
   each of macOS and the container, then 10 more container rounds for `visible-only` only, so 16 pairs in that case
   (as Part B). One case at a time; nothing else of this task ran meanwhile. The Mac was shared and not idle: its
-  1-minute `uptime` load was 4.3 to 13.0 over the first container set, 5.2 to 20.3 over the extra set (the 20.3 is the
-  pair with the 33-s base run), 4.3 to 5.7 over the macOS set (median 5.2); at the start of the session it read 7.1
+  1-minute `uptime` load, sampled before each invocation, was 4.6 to 13.0 over the first container set, 5.2 to 20.3 over
+  the extra set, 4.3 to 5.7 over the macOS set (median 5.2); at the start of the session it read 7.1
   (8.5 and 9.0 for 5 and 15 minutes). The container VM's `/proc/loadavg` 1-minute was 1.4 to 2.4 (first set; 1.55 before
-  the first run) and 1.2 to 3.6 (extra set). Each run's loads are in the tables.
+  the first run) and 1.2 to 3.6 (extra set). The tables give, per round, the loads sampled before its first and before its last run, in the order the runs were made.
 - `host`: `new DocumentHost().open(name, bytes, policy, { sheetMode: 'tiles' })` in-process, timed (module import
   outside the timing); `engineParses === 0` after it (true in every host run); then `Bun.gc(true)` twice and
   `process.memoryUsage().heapUsed`. `pool`: `new Pool({ workers: 1 })`, then one `Pool.open` timed from just after the
@@ -141,8 +150,11 @@ Reading:
    (container) and 303 (Mac) for `full`. Task 4 expected C3
    to be a memory change, not a speed one; fewer per-cell objects to allocate and collect is a plausible reading of the
    speed-up, not something isolated here (no GC counters, no run of C3 on its own).
-4. The base's maxima in the container table come from the single round X1, the base run that took 33 s while the Mac's
-   load was 16.7; its phases scale together (`parseXml` 16.6 s), so it is a slow machine, not a phase.
+4. The base's maxima in the container table come from two slow base runs: round X1 (whole open 32985 ms; `parseXml`
+   16551, `savedSpills` 1050, `computeMetrics` 1115, `projectPackage` 11027) and round 4 of the first set (whole open
+   18568 ms; the maxima of 5210 ms for the conversion, 1425 ms for `initializeSavedSpills` and 1128 ms for `computeMetrics`
+   are from it). In those runs the phases rise together, which is what a slow machine looks like, not one phase; the
+   cause was not isolated.
 
 ## Whole opens, ms: min / median / max
 
@@ -171,101 +183,104 @@ closer to quiet-machine times than the container's.
 Pool against host, difference of medians, `visible-only`: container head +591 ms (base +300), macOS head +186 (base
 +318). Not paired per round here; Part B's paired figure for the same pool was +439 ms (container, head).
 
-Per-run values (`DocumentHost.open` and `Pool.open`, ms; load is the Mac's 1-minute `uptime` and, for the container, the
-VM's `/proc/loadavg`, at the first and last run of the round, written Mac/VM):
+Per-run values (`DocumentHost.open` and `Pool.open`, ms). Load is the Mac's 1-minute `uptime` and, for the container,
+the VM's `/proc/loadavg`, written Mac/VM for the container; each was sampled just before an invocation, and the column
+gives the sample before the first and before the last run of the round in the order the runs were made (base first in
+odd rounds, head first in even; within a round, host runs come before pool runs):
 
-Container, `visible-only`, whole-open ms
+Container, rounds 1 to 6, `visible-only`, whole-open ms
 
-| round | order | load | host base | host head | pool base | pool head |
+| round | order | load before first to before last run of the round | host base | host head | pool base | pool head |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | base first | 7.08/1.55 to 9.00/1.48 | 11676 | 9607 | 11348 | 9868 |
-| 2 | head first | 7.91/1.47 to 8.38/1.47 | 11001 | 9377 | 11429 | 10403 |
+| 2 | head first | 8.44/1.46 to 7.78/1.47 | 11001 | 9377 | 11429 | 10403 |
 | 3 | base first | 5.66/1.48 to 4.82/1.86 | 10351 | 10058 | 11092 | 10246 |
-| 4 | head first | 5.91/1.88 to 8.49/2.05 | 18568 | 9327 | 11040 | 17598 |
+| 4 | head first | 5.35/2.04 to 12.97/1.95 | 18568 | 9327 | 11040 | 17598 |
 | 5 | base first | 9.91/1.68 to 7.96/1.60 | 10481 | 9454 | 10256 | 9699 |
-| 6 | head first | 6.59/2.34 to 6.26/2.20 | 9912 | 9193 | 10664 | 10076 |
+| 6 | head first | 6.72/1.92 to 6.36/2.02 | 9912 | 9193 | 10664 | 10076 |
 
-Container, `full`, whole-open ms
+Container, rounds 1 to 6, `full`, whole-open ms
 
-| round | order | load | host base | host head | pool base | pool head |
+| round | order | load before first to before last run of the round | host base | host head | pool base | pool head |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | base first | 8.87/1.48 to 8.91/1.50 | 7052 | 5538 | 6458 | 5371 |
-| 2 | head first | 6.51/1.77 to 6.15/1.57 | 6623 | 5839 | 6328 | 5538 |
+| 2 | head first | 6.97/1.83 to 5.90/1.52 | 6623 | 5839 | 6328 | 5538 |
 | 3 | base first | 4.84/1.80 to 4.94/2.05 | 6642 | 5421 | 6413 | 5642 |
-| 4 | head first | 12.03/1.95 to 11.71/1.88 | 6371 | 5457 | 6740 | 5280 |
+| 4 | head first | 12.64/1.95 to 10.51/1.81 | 6371 | 5457 | 6740 | 5280 |
 | 5 | base first | 7.44/1.95 to 6.96/2.00 | 6056 | 5334 | 6571 | 5339 |
-| 6 | head first | 6.06/2.43 to 6.06/2.32 | 6065 | 5405 | 6628 | 5396 |
+| 6 | head first | 6.07/1.86 to 5.90/2.21 | 6065 | 5405 | 6628 | 5396 |
 
-Container, extra visible-only rounds, whole-open ms
+Container, extra rounds X1 to X10, `visible-only`, whole-open ms
 
-| round | order | load | host base | host head | pool base | pool head |
+| round | order | load before first to before last run of the round | host base | host head | pool base | pool head |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | base first | 5.91/2.03 to 16.70/1.86 | 32985 | 11970 | 11100 | 10398 |
-| 2 | head first | 14.43/2.12 to 13.75/1.94 | 10836 | 9131 | 10875 | 10362 |
+| 2 | head first | 15.97/1.89 to 12.58/1.80 | 10836 | 9131 | 10875 | 10362 |
 | 3 | base first | 11.40/1.67 to 9.05/1.45 | 10522 | 9614 | 11003 | 9910 |
-| 4 | head first | 7.87/1.32 to 7.35/1.35 | 11161 | 9369 | 11431 | 10058 |
+| 4 | head first | 8.67/1.38 to 6.91/1.30 | 11161 | 9369 | 11431 | 10058 |
 | 5 | base first | 6.87/1.25 to 6.10/1.65 | 10828 | 10066 | 12139 | 10670 |
-| 6 | head first | 5.83/2.09 to 5.62/1.93 | 10601 | 9875 | 11497 | 10156 |
+| 6 | head first | 6.01/2.14 to 5.22/2.30 | 10601 | 9875 | 11497 | 10156 |
 | 7 | base first | 5.23/2.10 to 5.90/2.61 | 11921 | 9542 | 11108 | 9975 |
-| 8 | head first | 5.93/3.27 to 5.73/3.51 | 10613 | 9890 | 11156 | 10813 |
+| 8 | head first | 6.08/3.59 to 5.76/2.95 | 10613 | 9890 | 11156 | 10813 |
 | 9 | base first | 5.42/2.65 to 6.32/3.22 | 11809 | 10443 | 11634 | 10882 |
-| 10 | head first | 6.32/2.72 to 5.95/2.34 | 10787 | 10217 | 11345 | 9944 |
+| 10 | head first | 6.46/3.04 to 5.56/2.21 | 10787 | 10217 | 11345 | 9944 |
 
 macOS, `visible-only`, whole-open ms
 
-| round | order | load | host base | host head | pool base | pool head |
+| round | order | load before first to before last run of the round | host base | host head | pool base | pool head |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | base first | 5.56 to 5.39 | 9527 | 8458 | 9305 | 8530 |
-| 2 | head first | 5.55 to 5.40 | 9153 | 8148 | 9022 | 8581 |
+| 2 | head first | 4.90 to 5.25 | 9153 | 8148 | 9022 | 8581 |
 | 3 | base first | 5.09 to 4.98 | 8962 | 8342 | 9528 | 8319 |
-| 4 | head first | 4.95 to 5.32 | 9020 | 7933 | 9468 | 8353 |
+| 4 | head first | 4.79 to 5.13 | 9020 | 7933 | 9468 | 8353 |
 | 5 | base first | 5.44 to 5.03 | 9079 | 8302 | 9242 | 8276 |
-| 6 | head first | 4.69 to 4.65 | 9058 | 8209 | 9519 | 8580 |
+| 6 | head first | 4.75 to 4.63 | 9058 | 8209 | 9519 | 8580 |
 
 macOS, `full`, whole-open ms
 
-| round | order | load | host base | host head | pool base | pool head |
+| round | order | load before first to before last run of the round | host base | host head | pool base | pool head |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | base first | 5.51 to 5.07 | 5508 | 4630 | 6102 | 5146 |
-| 2 | head first | 5.60 to 5.47 | 5551 | 4451 | 5540 | 4870 |
+| 2 | head first | 5.65 to 5.27 | 5551 | 4451 | 5540 | 4870 |
 | 3 | base first | 4.99 to 4.85 | 5590 | 4411 | 5771 | 4776 |
-| 4 | head first | 5.51 to 5.44 | 5500 | 4465 | 5685 | 4955 |
+| 4 | head first | 5.46 to 5.56 | 5500 | 4465 | 5685 | 4955 |
 | 5 | base first | 5.36 to 4.90 | 5352 | 4484 | 5540 | 4666 |
-| 6 | head first | 4.48 to 4.44 | 5521 | 4523 | 5540 | 4953 |
+| 6 | head first | 4.61 to 4.32 | 5521 | 4523 | 5540 | 4953 |
 
-### Retained heap (`heapUsed` after two forced GCs, `host` mode)
+### Retained heap (`heapUsed` after two forced GCs, `host` mode; MiB)
 
 | | base | head |
 | --- | --- | --- |
-| container, visible-only | 600 MB (599 in 2 runs, 608 in 1, 600 in 13) | 408 MB (all 16) |
-| container, full | 592 MB | 400 MB |
-| macOS, visible-only | 602 MB | 410 MB |
-| macOS, full | 594 MB (605 in 1 of 6) | 402 MB |
+| container, visible-only | 600 MiB (599 in 2 runs, 608 in 1, 600 in 13) | 408 MiB (all 16) |
+| container, full | 592 MiB | 400 MiB |
+| macOS, visible-only | 602 MiB | 410 MiB |
+| macOS, full | 594 MiB (605 in 1 of 6) | 402 MiB |
 
-C3 takes about 190 MB (32%) off the heap the open retains. Task 4 measured 587 to 396 MB after `DocumentHost.open` of the
-same file; the present figures are 10 to 15 MB higher on both sides (the saving is the same within a few MB; the cause of the
+C3's change takes about 190 MiB (32%) off the heap the open retains. Task 4 measured 587 to 396 MB after `DocumentHost.open` of the
+same file; the present figures are 10 to 15 higher on both sides (the saving is the same within a few MiB; the cause of the
 offset was not isolated). Every head run gave the same figure to the MB; base had two outlying runs (608 and 605). (`pool` mode does not measure heap.)
 
 ### Where this leaves the goal
 
 Not met: about 1.2 s off the container host open and 0.9 s off the pool open against about 2 s. Head medians 9.6 s (host)
-and 10.2 s (pool) in the container, 22.1 and 23.5 s at x 2.3 against the 30 s deadline. The three changes are what
-their tasks said they were (C1 -255 ms, C2 -486 ms, C3 -287 ms of cell conversion plus -190 MB retained) and together
-come to about 1 s of phase time, more than the 0.6 to 0.7 s expected, less than the 2 s the spec's recipe named; the
+and 10.2 s (pool) in the container, 22.1 and 23.5 s at x 2.3 against the 30 s deadline. Phase differences of medians:
+`initializeSavedSpills` -255 ms, `computeMetrics` -486 ms, row and cell conversion -287 ms (not attributed to C3 alone),
+and -190 MiB retained; the phase differences sum to about 1 s, against 1.2 s on the whole open. C1 and C2 are a little
+over the 0.6 to 0.7 s expected; the whole is less than the 2 s the spec named; the
 recon's 0.7 to 1.0 s for `initializeSavedSpills` (Mac under load 7 to 8) was not what the container showed at base
-(0.3 s). To get the rest, the next biggest phase is the sheet's `parseXml` (4.76 s, 49% of the open), then
-`projectPackage` (3.67 s, mostly its own parse of the same part); that is the design's "read the sheet's XML once"
-tier, a decision of its own. Nothing else at the head is over 1 s.
+(0.3 s). The largest remaining phase is the sheet's `parseXml` (4.76 s, 49% of the open), then `projectPackage` (3.67 s, of
+which `readTree`, a parse of the same part, was 3.06 s in Part B's record). Reading that XML once is the design's
+non-goal tier and a decision of its own. No other phase at the head is over 1 s.
 
 ### Not measured
 
 - x86_64, and CI itself: the CI figures are the container's times x 2.3, an estimate from Part A's ratio (2.0 to 2.9).
 - Other fixtures and sizes, and the corpus; only the `oneMillionSort` open.
-- Part C's three changes one at a time: the phase stamps give C1 and C2 directly (their phases), but C3's effect on
-  the row and cell conversion (-287 ms) is read from the phase it sits in, not from a run with C3 alone.
-- `readTree` inside `projectPackage` (Part B's stamps were not repeated), and `Pool.open` phases (the pool's worker
-  was not instrumented); the pool figures are whole opens only.
+- Part C's three changes one at a time: the phase stamps show C1's and C2's phases directly, but the -287 ms in the
+  row and cell conversion was not isolated to C3 (no run with C3 alone, no GC counters).
+- `readTree` inside `projectPackage` (Part B's stamps were not repeated), and `Pool.open` phases (the worker ran the
+  stamped code, but the driver collected no phase timings from it); the pool figures are whole opens only.
 - The first units job after a tiles open, heap inside the pool's worker, a pool with more than one worker, media on.
-- The cause of the two outlier runs (33.0 s base host, 17.6 s head pool) beyond the Mac's load at the time (16.7 and
-  8.5); they are kept in the tables and the medians do not depend on them.
+- The cause of the three outlier runs (33.0 s and 18.6 s base host, 17.6 s head pool); the Mac's load around them is in
+  the tables, and is not shown to explain them. They are kept; the outlier-omitted head medians are given under Result.
 - The instrumentation's cost to better than about 0.3 s (3 runs per copy, Mac and container).
