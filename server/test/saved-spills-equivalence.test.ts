@@ -62,7 +62,7 @@ function workbookBytes(sheets: Array<[string, string]>): Uint8Array {
   ]
   return buildZip(entries).bytes
 }
-const dyn = (ref: string, range: string, value = 1) => `<c r="${ref}" cm="1"><f t="array" ref="${range}">_xlfn.SEQUENCE(4)</f><v>${value}</v></c>`
+const dyn = (ref: string, range: string, value = 1, formula = 'SEQUENCE(4)') => `<c r="${ref}" cm="1"><f t="array" ref="${range}">_xlfn.${formula}</f><v>${value}</v></c>`
 const val = (ref: string, value: number) => `<c r="${ref}"><v>${value}</v></c>`
 const row = (r: number, cells: string) => `<row r="${r}">${cells}</row>`
 
@@ -70,13 +70,13 @@ const row = (r: number, cells: string) => `<row r="${r}">${cells}</row>`
 function f5Sequence(): Uint8Array {
   const rows: string[] = []
   for (let r = 1; r <= 60; r++) {
-    const d = r === 41 ? dyn('D41', 'D41:D51', 2) : r >= 42 && r <= 51 ? val(`D${r}`, r >= 45 && r <= 47 ? 7 : r - 39) : ''
+    const d = r === 41 ? dyn('D41', 'D41:D51', 2, 'SEQUENCE(11)') : r >= 42 && r <= 51 ? val(`D${r}`, r >= 45 && r <= 47 ? 7 : r - 39) : ''
     rows.push(row(r, `${val(`A${r}`, r)}${d}`))
   }
   return workbookBytes([['F5', rows.join('')]])
 }
 
-interface Case { id: string; bytes: () => Promise<Uint8Array> | Uint8Array; expect?: { followers: string[] } }
+interface Case { id: string; bytes: () => Promise<Uint8Array> | Uint8Array; expect?: { followers: string[]; anchorFormula?: string } }
 const handBuilt: Case[] = [
   {
     // Rows and cells listed out of order; the range B2:C5 covers them all.
@@ -118,7 +118,7 @@ const handBuilt: Case[] = [
     bytes: () => workbookBytes([['A', row(2, val('A2', 2)) + row(1, dyn('A1', 'A1:A2'))], ['B', row(1, val('A1', 1))], ['C', row(1, dyn('B1', 'B1:C1') + val('C1', 1))]]),
     expect: { followers: ['A!A2', 'C!C1'] },
   },
-  { id: 'F5 SEQUENCE(11) at D41', bytes: f5Sequence, expect: { followers: ['D42', 'D43', 'D44', 'D45', 'D46', 'D47', 'D48', 'D49', 'D50', 'D51'].map(r => `F5!${r}`) } },
+  { id: 'F5 SEQUENCE(11) at D41', bytes: f5Sequence, expect: { followers: ['D42', 'D43', 'D44', 'D45', 'D46', 'D47', 'D48', 'D49', 'D50', 'D51'].map(r => `F5!${r}`), anchorFormula: '_xlfn.SEQUENCE(11)' } },
   {
     id: 'structure fixture: saved spill D20:D23 and fixed array',
     bytes: () => structureBytes({
@@ -136,8 +136,8 @@ const handBuilt: Case[] = [
   },
 ]
 
-type Shape = { sheet: string; ref: string; anchor: string; written: unknown }
-const shape = (list: readonly SavedSpillFollower[]): Shape[] => list.map(f => ({ sheet: f.sheet.name, ref: f.cell.ref, anchor: f.anchor.ref, written: f.written }))
+type Shape = { sheet: string; ref: string; anchor: string; anchorFormula: string | undefined; written: unknown }
+const shape = (list: readonly SavedSpillFollower[]): Shape[] => list.map(f => ({ sheet: f.sheet.name, ref: f.cell.ref, anchor: f.anchor.ref, anchorFormula: f.anchor.formula, written: f.written }))
 async function parse(bytes: Uint8Array, valuePolicy?: 'cached'): Promise<XlsxDocument | string> {
   let pkg: OfficePackage
   try { pkg = await OfficePackage.load(bytes) } catch (error) { return `zip load: ${String(error)}` }
@@ -174,6 +174,7 @@ test('savedSpillFollowers equals the frozen algorithm on every oracle input and 
     const want = await compare(c.id, await c.bytes())
     expect(want, `${c.id}: parses`).toBeDefined()
     if (c.expect) expect(want!.map(f => `${f.sheet}!${f.ref}`), `${c.id}: frozen followers`).toEqual(c.expect.followers)
+    if (c.expect?.anchorFormula !== undefined) for (const f of want!) expect(f.anchorFormula, `${c.id}: ${f.ref} anchor formula`).toBe(c.expect.anchorFormula)
   }
   console.log(`[saved-spills-equivalence] ${inputs.length} oracle inputs, followers in: ${withFollowers.join(', ') || 'none'}; ${handBuilt.length} hand-built`)
 }, 600_000)
