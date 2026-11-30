@@ -265,6 +265,7 @@ macOS, `full`, whole-open ms
 C3's change takes about 190 MiB (32%) off the heap the open retains. Task 4 measured 587 to 396 MB after `DocumentHost.open` of the
 same file; the present figures are 10 to 15 higher on both sides (the saving is the same within a few MiB; the cause of the
 offset was not isolated). Every head run gave the same figure to the MiB; base had two outlying runs (608 and 605). (`pool` mode does not measure heap.)
+C3's sharing is opt-in (`shareCellStyles`) and only the server's tiles open passes it; the public `parseXlsx` keeps a style per cell, and every figure here is from that server path.
 
 ### Where this leaves the goal
 
