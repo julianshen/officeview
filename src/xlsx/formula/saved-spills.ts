@@ -18,13 +18,17 @@ export function initializeSavedSpills(doc:XlsxDocument):void{
   if(followers.has(doc))return
   const result:SavedSpillFollower[]=[],seen=new Map<XlsxCell,SavedSpillFollower|null>()
   for(const sheet of doc.sheets){
-    const rows=[...sheet.rows].sort((a,b)=>a.index-b.index)
-    const sortedCells=new Map(rows.map(row=>[row,[...row.cells].sort((a,b)=>a.col-b.col)]))
+    // Sorted on the sheet's first multi-cell anchor; a sheet without one is never copied.
+    let rows:XlsxSheet['rows']|undefined,sortedCells:Map<XlsxSheet['rows'][number],XlsxCell[]>|undefined
     for(const row of sheet.rows)for(const anchor of row.cells){
       if(!anchor.dynamicArray||!anchor.arrayRef)continue
       const refs=anchor.arrayRef.split(':');if(refs.length>2)continue
       const first=address(refs[0]),last=address(refs[1]??refs[0]);if(!first||!last||first.col!==anchor.col||first.row!==anchor.row||last.col<first.col||last.row<first.row)continue
       if(first.row===last.row&&first.col===last.col)continue
+      if(!rows||!sortedCells){
+        rows=[...sheet.rows].sort((a,b)=>a.index-b.index)
+        sortedCells=new Map(rows.map(row=>[row,[...row.cells].sort((a,b)=>a.col-b.col)]))
+      }
       for(let ri=lowerBound(rows,first.row,row=>row.index);ri<rows.length&&rows[ri].index<=last.row;ri++){
         const row=rows[ri],cells=sortedCells.get(row)!
         for(let ci=lowerBound(cells,first.col,cell=>cell.col);ci<cells.length&&cells[ci].col<=last.col;ci++){
