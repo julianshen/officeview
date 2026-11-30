@@ -282,6 +282,10 @@ function gridCoverageLimits(sheet: XlsxSheet, rows: number, cols: number): Stati
       if (Number.isSafeInteger(cell.col) && cell.col >= 0) maxCol = Math.max(maxCol, cell.col)
     }
   }
+  return coverageLimits(sheet, rows, cols, maxRow, maxCol)
+}
+/** `gridCoverageLimits` from the cells' placed extent (`maxRow`/`maxCol`, -1 when none), already walked by the caller. */
+function coverageLimits(sheet: XlsxSheet, rows: number, cols: number, maxRow: number, maxCol: number): StaticExportLimit[] {
   for (const r of sheet.mergeRanges ?? []) {
     if (validMerge(r)) { maxRow = Math.max(maxRow, r.maxRow); maxCol = Math.max(maxCol, r.maxCol) }
   }
@@ -342,8 +346,26 @@ function cfRasterLimits(sheet: XlsxSheet, row: number, col: number, width: numbe
 
 export function computeMetrics(sheet: XlsxSheet): GridMetrics {
   const merges = (sheet.mergeRanges ?? []).filter(validMerge)
-  let dataMaxCol = 0
-  for (const row of sheet.rows) for (const c of row.cells) dataMaxCol = Math.max(dataMaxCol, c.col)
+  const drawing = !!sheet.drawings?.length
+  // One walk of the rows and cells feeds the column extent, the row extent, the inconsistent-cell count, the grid
+  // coverage extent and whether any row is hidden; each is a max or a count, so the order of the walk is immaterial.
+  let dataMaxCol = 0, dataMaxRow = 0, inconsistent = 0, coveredRow = -1, coveredCol = -1, anyHidden = false
+  for (const row of sheet.rows) {
+    if (!drawing || Number.isSafeInteger(row.index) && row.index >= 0) dataMaxRow = Math.max(row.index, dataMaxRow)
+    if (row.hidden === true) anyHidden = true
+    for (const cell of row.cells) {
+      dataMaxCol = Math.max(dataMaxCol, cell.col)
+      // Both readings of a cell agree when it sits in its record's row, so only a stray cell needs its reference read.
+      const source = cell.row === row.index ? row.index : cellSourceRow(row, cell)
+      if (!Number.isSafeInteger(source) || source < 0) continue
+      coveredRow = Math.max(coveredRow, source)
+      if (Number.isSafeInteger(cell.col) && cell.col >= 0) coveredCol = Math.max(coveredCol, cell.col)
+      // An explicit cell reference names its row even when the row record does not.
+      if (source === row.index) continue
+      inconsistent++
+      dataMaxRow = Math.max(dataMaxRow, source)
+    }
+  }
   // Merged ranges are part of the painted grid even where only the anchor is populated.
   for (const r of merges) dataMaxCol = Math.max(dataMaxCol, r.maxCol)
   const styleRegions = regionStylesFor(sheet)?.rects ?? []
@@ -361,7 +383,6 @@ export function computeMetrics(sheet: XlsxSheet): GridMetrics {
   // from such a declared range alone produced a 66,000px canvas and threw, so
   // trust the used range when the declared one is implausibly wider. A modestly
   // wider declaration is real formatting (a styled but empty column) and stays.
-  const drawing = !!sheet.drawings?.length
   const declaredMax = sheet.cols.reduce((m, c) => drawing && !Number.isSafeInteger(c.max) ? m : Math.max(m, c.max), maxCol)
   const gridMax = declaredMax > maxCol + MAX_DECLARED_COL_SLACK ? maxCol : declaredMax
   const nCols = Math.min(Math.max(gridMax + 1, (drawing ? (sheet.drawingMarkers?.maxCol ?? 0) + 1 : 1), 1), MAX_GRID_COLS)
@@ -376,17 +397,6 @@ export function computeMetrics(sheet: XlsxSheet): GridMetrics {
     }
   }
   const diagnostics: WorkerDiagnostic[] = []
-  let dataMaxRow = 0, inconsistent = 0
-  for (const row of sheet.rows) if (!drawing || Number.isSafeInteger(row.index) && row.index >= 0) dataMaxRow = Math.max(row.index, dataMaxRow)
-  // An explicit cell reference names its row even when the row record does not.
-  for (const row of sheet.rows) {
-    for (const cell of row.cells) {
-      const source = cellSourceRow(row, cell)
-      if (source === row.index || !Number.isSafeInteger(source) || source < 0) continue
-      inconsistent++
-      dataMaxRow = Math.max(dataMaxRow, source)
-    }
-  }
   if (inconsistent) diagnostics.push({ code: 'inconsistent-row-coordinate', message: `${inconsistent} cell(s) carry a reference outside their row record; placed by the cell reference` })
   for (const r of merges) dataMaxRow = Math.max(dataMaxRow, r.maxRow)
   for (const rect of styleRegions) dataMaxRow = Math.max(dataMaxRow, Math.min(MAX_GRID_ROWS - 1, rect.maxRow))
@@ -403,21 +413,24 @@ export function computeMetrics(sheet: XlsxSheet): GridMetrics {
   const rowHeightsPx = new Array<number>(nRows).fill(DEFAULT_ROW_PX)
   // Duplicate records for one index are invalid OOXML (rows without `r` currently
   // all parse at index 0). Collapse only when every record is hidden so a stray
-  // hidden duplicate never hides visible data; conflicts are diagnosed.
-  const rowHidden = new Map<number, boolean>()
-  for (const row of sheet.rows) rowHidden.set(row.index, (rowHidden.get(row.index) ?? true) && row.hidden === true)
-  const conflicting = new Set(sheet.rows.filter(row => row.hidden === true && rowHidden.get(row.index) === false).map(row => row.index))
-  if (conflicting.size) diagnostics.push({ code: 'conflicting-row-metadata', message: `${conflicting.size} row index(es) carry both hidden and visible records; kept visible` })
+  // hidden duplicate never hides visible data; conflicts are diagnosed. With no hidden record no index collapses
+  // and none conflicts, so the per-index map is built only when some record is hidden.
+  const rowHidden = anyHidden ? new Map<number, boolean>() : undefined
+  if (rowHidden) {
+    for (const row of sheet.rows) rowHidden.set(row.index, (rowHidden.get(row.index) ?? true) && row.hidden === true)
+    const conflicting = new Set(sheet.rows.filter(row => row.hidden === true && rowHidden.get(row.index) === false).map(row => row.index))
+    if (conflicting.size) diagnostics.push({ code: 'conflicting-row-metadata', message: `${conflicting.size} row index(es) carry both hidden and visible records; kept visible` })
+  }
   for (const row of sheet.rows) {
     if (row.index >= 0 && row.index < nRows) {
-      if (rowHidden.get(row.index)) rowHeightsPx[row.index] = 0
+      if (rowHidden?.get(row.index)) rowHeightsPx[row.index] = 0
       // Excel applies a stored ht with or without customHeight.
       else if (row.heightPt !== undefined) rowHeightsPx[row.index] = drawing && (!Number.isFinite(row.heightPt) || row.heightPt < 0) ? DEFAULT_ROW_PX : Math.round(row.heightPt * (96 / 72))
     }
   }
   const gridWidth = colWidthsPx.reduce((a, b) => a + b, 0), gridHeight = rowHeightsPx.reduce((a, b) => a + b, 0)
   const extras = (raster: StaticExportLimit[]) => {
-    const exportLimits = [...gridCoverageLimits(sheet, nRows, nCols), ...raster]
+    const exportLimits = [...coverageLimits(sheet, nRows, nCols, coveredRow, coveredCol), ...raster]
     return {
       ...(exportLimits.length ? { exportLimits } : {}),
       ...(diagnostics.length ? { diagnostics } : {}),
