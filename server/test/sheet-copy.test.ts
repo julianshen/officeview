@@ -19,9 +19,11 @@ import type { FormatBudget } from '../../src/xlsx/view/formatWorkspace'
 import type { GridSelection } from '../../src/xlsx/view/contracts'
 import type { WireSelection } from '../../src/stream/sheet-wire'
 import type { XlsxCell, XlsxDocument, XlsxSheet } from '../../src/xlsx/types'
+import { DEFAULT_CAPS } from '../src/admission'
 import { AuditTable } from '../src/audit'
 import { AuditStore } from '../src/audit-store'
 import type { AuthDecision } from '../src/hooks'
+import { Pool } from '../src/pool'
 import { DocumentHost } from '../src/render'
 import { Client, disposePool, start } from './harness'
 import {
@@ -322,30 +324,37 @@ describe('sheet-copy (P8)', () => {
     expect(Buffer.byteLength(local, 'utf8')).toBeLessThanOrEqual(COPY_LIMIT)
     expect(local.split('\n').length).toBe(1_048_576)
 
-    const { c, stop } = await session({ doc: bytes, policy: { copy: 'full' } })
+    // The subject is the copy's text and chunks, not the 2 s render deadline (`DEFAULT_CAPS`, pool.test.ts). The column
+    // job serializes 1,048,576 cells: about 1 s on a fast core and 4 s on a slow one (`taskpolicy -c background`), past
+    // the 2 s deadline (answered policy-refused). This test's pool allows 10 s, under the 30 s test budget.
+    const deadlinePool = new Pool({ workers: 1, caps: { ...DEFAULT_CAPS, renderDeadlineMs: 10_000 } })
     try {
-      const a = await copy(c, { sheetId: '0', selection: all })
-      expect(a.end).toEqual({ reqId: a.end.reqId, type: 'refused', code: 'copy-too-large', limit: COPY_LIMIT })
-      const col = await copy(c, { sheetId: '0', selection: column })
-      expect(col.text).toBe(local)
-      expect(col.end.last).toBe(true)
-      expect(c.ws.readyState).toBe(WebSocket.OPEN)
-      for (const p of col.parts) expect(p.bytes).toBeLessThanOrEqual(48 * 1024)
-    } finally { await stop() }
+      const { c, stop } = await session({ doc: bytes, policy: { copy: 'full' }, pool: deadlinePool })
+      try {
+        const a = await copy(c, { sheetId: '0', selection: all })
+        expect(a.end).toEqual({ reqId: a.end.reqId, type: 'refused', code: 'copy-too-large', limit: COPY_LIMIT })
+        const col = await copy(c, { sheetId: '0', selection: column })
+        expect(col.end.type).toBe('copy-result')
+        expect(col.text).toBe(local)
+        expect(col.end.last).toBe(true)
+        expect(c.ws.readyState).toBe(WebSocket.OPEN)
+        for (const p of col.parts) expect(p.bytes).toBeLessThanOrEqual(48 * 1024)
+      } finally { await stop() }
 
-    // Over 4 MiB of UTF-8 (and under the local clipboard cap): copy-too-large with the measured bytes.
-    const big = await bigText()
-    const bigLocal = await localText(await projectedOf(big, 'full'), 0, boxes([0, BIG_TEXT.rows - 1, 0, 0]))
-    const bigBytes = Buffer.byteLength(bigLocal, 'utf8')
-    expect(bigBytes).toBeGreaterThan(5 * 1024 * 1024)
-    const b = await session({ doc: big, policy: { copy: 'full' } })
-    try {
-      const a = await copy(b.c, { sheetId: '0', selection: boxes([0, BIG_TEXT.rows - 1, 0, 0]) })
-      expect(a.parts).toEqual([])
-      expect(a.end).toEqual({ reqId: a.end.reqId, type: 'refused', code: 'copy-too-large', limit: COPY_LIMIT, requested: bigBytes })
-      expect(b.store.copies(b.m.session.sid)).toEqual([])
-      expect(b.c.ws.readyState).toBe(WebSocket.OPEN)
-    } finally { await b.stop() }
+      // Over 4 MiB of UTF-8 (and under the local clipboard cap): copy-too-large with the measured bytes.
+      const big = await bigText()
+      const bigLocal = await localText(await projectedOf(big, 'full'), 0, boxes([0, BIG_TEXT.rows - 1, 0, 0]))
+      const bigBytes = Buffer.byteLength(bigLocal, 'utf8')
+      expect(bigBytes).toBeGreaterThan(5 * 1024 * 1024)
+      const b = await session({ doc: big, policy: { copy: 'full' }, pool: deadlinePool })
+      try {
+        const a = await copy(b.c, { sheetId: '0', selection: boxes([0, BIG_TEXT.rows - 1, 0, 0]) })
+        expect(a.parts).toEqual([])
+        expect(a.end).toEqual({ reqId: a.end.reqId, type: 'refused', code: 'copy-too-large', limit: COPY_LIMIT, requested: bigBytes })
+        expect(b.store.copies(b.m.session.sid)).toEqual([])
+        expect(b.c.ws.readyState).toBe(WebSocket.OPEN)
+      } finally { await b.stop() }
+    } finally { await deadlinePool.dispose() }
   }, 30_000)
 
   test('cfHiddenFormat copies as painted', async () => {
