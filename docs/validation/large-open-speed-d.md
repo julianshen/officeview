@@ -307,7 +307,7 @@ Reading:
    exist yet; it is built by the sheet's `parseXml`. The converted tree alone is about 384 MiB (461 - 77), more than
    the 264 MiB rise at the end of `projectPackage`; what else is freed between the archive load and the end of the
    seeding was not isolated. After the sheet's XML read both commits hold the same 497 to 498
-   MiB, and from there on the live heap is the same.
+   MiB, and from there on the live heap agrees within 1 MiB at the reported phase points.
 3. The forced-GC peak is higher at head (+264 MiB), but the process-level peaks are lower (`maxRSS` -635 MiB, peak
    `heapTotal` -522 MiB in the container). The base's second parse decodes the 56 MB sheet to text and runs the XML
    parser, which allocates far more short-lived memory than the conversion. The base's live heap inside that
