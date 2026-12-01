@@ -110,10 +110,11 @@ const source = { url: '/files/sales-pivot.xlsx' }
     file: 'store-scorecard.xlsx',
     summary: 'A store scorecard with data bars, a three-colour scale, an arrow icon set, a "greater than" highlight and a top-3 rule, drawn as Excel draws them. A rule Excel\'s own rendering has not verified keeps the cell\'s base formatting instead of a guess.',
     tryThis: ['Compare the colour scale on "vs target" with the data bars on Sales.', 'Returns over 5% are highlighted; the three best growth figures are green.', 'Zoom in: bars, colours and icons are redrawn at every zoom level.'],
+    props: { interactiveSheets: true },
     code: `// Created once, outside the component: a new object would reload the file.
 const source = { url: '/files/store-scorecard.xlsx' }
 
-<OfficeFile data={source} />`,
+<OfficeFile data={source} interactiveSheets />`,
   },
   {
     id: 'charts',
