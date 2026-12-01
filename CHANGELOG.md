@@ -10,6 +10,8 @@ in git history.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-02
+
 Excel conditional formatting, interactive pivot tables, and server streaming.
 Conditional formatting is drawn wherever Excel's own rendering verified it,
 and withheld, never guessed, everywhere else. In the interactive viewer, pivot
@@ -454,6 +456,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.11.0]: https://github.com/julianshen/officeview/releases/tag/v0.11.0
 [0.10.0]: https://github.com/julianshen/officeview/releases/tag/v0.10.0
 [0.9.0]: https://github.com/julianshen/officeview/releases/tag/v0.9.0
 [0.4.0]: https://github.com/julianshen/officeview/releases/tag/v0.4.0
