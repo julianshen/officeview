@@ -799,7 +799,9 @@ true` under `'full'`), and the browser offers sort and filter menus only when it
 sees them. Under `visible-only`, a typed number, date or date-preset condition is
 refused `filter-condition-refused`, and withheld cells sort and list as blank.
 Pivot and control commands are refused `pivot-refused`, so the pivots of a
-streamed workbook cannot be changed. Other refusals: `stale-filter-values`,
+streamed workbook cannot be changed. The viewer-worker commands a stream
+never serves are refused too: `prepareColumns` with `server-prepared` and `read`
+with `stream-no-cell-data`. Other refusals: `stale-filter-values`,
 `view-refused` (for example `reason: 'too-large'` when a sheet's sort data cannot
 be prepared) and `cancelled`.
 

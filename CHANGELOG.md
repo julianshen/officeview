@@ -21,7 +21,8 @@ never reaches the browser.
 
 - **Excel conditional formatting (view-only).** Conditional formatting is drawn
   in the page viewer, in print and PNG/PDF export, in the interactive viewer and
-  in large workbooks opened through the viewer worker:
+  in large workbooks opened through the viewer worker, in production builds and
+  in development builds under React `<StrictMode>`:
   - highlight rules with their formats: cell value comparisons, text that
     contains, begins or ends with a value, blanks and errors, dates occurring,
     top/bottom N and N%, above/below average, and duplicate or unique values;
@@ -109,14 +110,15 @@ never reaches the browser.
   `document` is now `AnyDoc | RemoteOfficeDoc`, and the error `code` can also be
   a stream error code. Code that narrows these exhaustively may need a type
   change. Nothing changes at run time for byte sources.
+- **`OfficeDocSource` is wider.** `<OfficeDoc>`'s `document` prop also takes a
+  `RemoteOfficeDoc` (a streamed document from `useOfficeFile`). Code that
+  narrows it exhaustively may need a type change.
+- **Sheet sort and filter refuse ranges that overlap a pivot table.** In the
+  interactive viewer, sorting a range that touches a pivot, or filtering a
+  range inside one, is refused with a message instead of reordering the
+  pivot's cells.
 
 ### Fixed
-
-- **Conditional formatting now draws under React StrictMode.** In development
-  builds wrapped in `<StrictMode>`, the interactive sheet viewer
-  (`interactiveSheets`) drew no data bars, colour scales, icons or highlights,
-  though their accessible labels were present, and each paint recorded a
-  `cf-resource-limit` diagnostic. Production builds were not affected.
 
 - **Watermark tiles on pages of nearby widths.** Without a text measurer, two
   pages whose widths rounded to the same point size shared one cached mark

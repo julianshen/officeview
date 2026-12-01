@@ -96,7 +96,7 @@ const source = { url: '/files/sparkline-dashboard.xlsx' }
     format: 'xlsx',
     file: 'sales-pivot.xlsx',
     summary: 'A pivot table that sums an order table by region and product, drawn in a built-in pivot style, and the order table itself in a built-in table style. In the interactive viewer the pivot can be changed: the file is never modified.',
-    tryThis: ['Click a − button to collapse a region, or use the Row Labels dropdown to filter or sort.', 'Open the field list with Pivot fields in the toolbar, and move Product to Columns.', 'Choose Reset to saved view to go back to the file\'s layout.', 'Switch to the Orders sheet to see the table style.'],
+    tryThis: ['Click a − button to collapse a region, or use the Row Labels dropdown to filter or sort.', 'Open the field list with Pivot fields in the toolbar, and choose Move Up from Product's Actions menu to group the regions under each product.', 'Choose Reset to saved view to go back to the file\'s layout.', 'Switch to the Orders sheet to see the table style.'],
     props: { interactiveSheets: true },
     code: `// Created once, outside the component: a new object would reload the file.
 const source = { url: '/files/sales-pivot.xlsx' }

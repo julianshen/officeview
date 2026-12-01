@@ -183,7 +183,7 @@ export function App() {
           ['loading', 'ReactElement | ((p: Progress) => ReactElement) | null', '', 'Shown while loading. The function form receives live download progress.'],
           ['error', '(message: string) => ReactElement', '', <>Shown when the file cannot be read. Use {c('useOfficeFile')} for structured error codes.</>],
           ['viewerWorker', '() => Worker', '', <>Factory for the module worker that opens large spreadsheets with {c('interactiveSheets')}. See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
-          ['streamClient', '(source: StreamSource) => WebSocket', '', <>Opens a stream session's socket. Default {c('new WebSocket(source.url)')}. See <a href="#streaming">Server streaming</a>.</>],
+          ['streamClient', '(source: StreamSource) => StreamClient', '', <>Opens a stream session's socket: a WebSocket, or any object with its {c('send')}, {c('close')}, {c('readyState')}, {c('binaryType')} and event listener members. Default {c('new WebSocket(source.url)')}. See <a href="#streaming">Server streaming</a>.</>],
           ['streamFonts', '{ baseUrl: string }', '', 'Where you serve the stream server\'s font pack, for sessions that send drawing commands.'],
           ['onStreamNotice', '(notice: { code: string; unit?: number }) => void', '', 'Notices of a stream session: load notices, page failures, resumes, and the code a session ended with.'],
           ['streamSheets', "'tiles' | 'units'", '', 'How a streamed workbook is shown. Unset: tiles with selection, find and copy where the server supports them.'],
@@ -601,7 +601,9 @@ const createViewerWorker = () =>
         <p>
           Cell references into the pivot, {c('GETPIVOTDATA')} formulas and linked charts follow the change. Only pivots the
           viewer can reproduce exactly from their saved data become interactive, and a change Excel was not measured on is
-          refused with a message, never guessed. Print shows a changed pivot as saved. Try it in the{' '}
+          refused with a message, never guessed. Captions such as &ldquo;Column Labels&rdquo; come from Excel's measured
+          Traditional Chinese captions or from the captions the file saved, so a change that needs a caption the file never
+          saved (the first column field of an English pivot, for example) is refused. Print shows a changed pivot as saved. Try it in the{' '}
           <a href={href('demos/#pivot')}>pivot demo</a>.
         </p>
         <p>

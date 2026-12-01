@@ -1163,14 +1163,17 @@ keyboard. Nothing is written back to the file.
 - **Slicers and timelines.** Click a slicer item to select it, or clear the slicer. Pick a timeline range or level, or
   clear it. The pivots they filter update.
 
-The result is meant to be Excel's: captions as Excel writes them (English and Traditional Chinese), linked pivot
+The result is meant to be Excel's: linked pivot
 charts redrawn, columns autofitted unless you resized them. Cell references into the pivot and `GETPIVOTDATA` formulas
 recompute, and so do the charts on those cells. A formula that cannot be recomputed keeps its value, gets a corner mark,
 and the sheet says it may be out of date. Large workbooks opened through the viewer worker change their pivots in the
 worker, but do not recompute formulas; they say so instead. Print shows a changed pivot as saved.
 
 Only pivots whose saved cells the viewer can reproduce exactly from the saved data become interactive. Others stay as
-saved and say why. A change Excel was not measured on is refused with a message rather than guessed: for example a
+saved and say why. Captions such as "Sum of Sales" or "Column Labels" are written as Excel writes them in the
+workbook's language: from Excel's measured Traditional Chinese captions, or otherwise from the captions the file
+itself saved. A change that needs a caption the file never saved is refused: for example, moving the first field to
+Columns in an English pivot that has no column field. A change Excel was not measured on is refused with a message rather than guessed: for example a
 change that would cover a merged cell or a spill range, variance or standard deviation with subtotals, grouping on the
 Filters area, a new custom number format, or a change over the memory limit. A change that would grow a pivot over
 other cells shows one `#SPILL!` cell, as Excel 16.114 does. Sheet sort refuses on a range that touches a pivot, and
