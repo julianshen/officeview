@@ -360,6 +360,27 @@ export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): Re
     {...(stream ? stream.textOps ? { allowPrint: false } : { allowCopy: false, allowPrint: false, showSearch: false } : {})} />
 }
 
+/**
+ * Source releases queued by viewers that unmounted, keyed by source. A viewer releases its source one microtask after its
+ * cleanup; a viewer that takes the same source before then (StrictMode's simulated unmount, or a remount on a switch away
+ * and back) cancels that release, wherever it was queued.
+ */
+const pendingSourceReleases = new WeakMap<object, { cancelled: boolean }>()
+/** Effect body: holds `source` while mounted; the returned cleanup queues its release. */
+function holdSource(source: { release(): Promise<void> | void }): () => void {
+  const queued = pendingSourceReleases.get(source)
+  if (queued) { queued.cancelled = true; pendingSourceReleases.delete(source) }
+  return () => {
+    const pending = { cancelled: false }
+    pendingSourceReleases.set(source, pending)
+    queueMicrotask(() => {
+      if (pending.cancelled) return
+      pendingSourceReleases.delete(source)
+      void source.release()
+    })
+  }
+}
+
 interface SheetEntry {
   sheet: XlsxSheet
   /** Generation of the worker-resolved sparkline map read by the tile painter. */
@@ -492,7 +513,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const localDrawingGens = useRef(new Map<string, number>()).current
   const timelineDrawingCache = useRef(new Map<string, { generation: number; base: readonly XlsxDrawing[]; drawings: XlsxDrawing[] }>()).current
   const source = useMemo(() => props.source ?? createObjectWorkbookSource(doc, docId), [doc, docId, props.source])
-  useEffect(() => () => { void source.release() }, [source])
+  useEffect(() => holdSource(source), [source])
   // Worker-backed source: row loads, merges and adopted worker views re-render.
   // S4 §6.1 (R16): `remote` is the paged source (kind 'paged') and every paged-only member is reached through it;
   // `stream` is a tiles-mode stream (kind 'stream', no cell data); `shared` is either, typed to the members both have.
