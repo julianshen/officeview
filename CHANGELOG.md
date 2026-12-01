@@ -304,6 +304,11 @@ in git history.
 
 ### Fixed
 
+- **Conditional formatting now draws under React StrictMode.** In development builds wrapped in `<StrictMode>`, the
+  interactive sheet viewer (`interactiveSheets`) drew no data bars, colour scales, icons or highlights, though their
+  accessible labels were present, and each paint recorded a `cf-resource-limit` diagnostic. Production builds were not
+  affected.
+
 - **Formula conditional formatting reads text the way the worksheet does.** A formula rule used to count characters
   under a different Unicode compatibility version from the workbook's own formulas, so `LEN` of an emoji was 1 in a
   rule but 2 on the sheet, and `=LEN($A$1)=1` painted where Excel's worksheet semantics say it is false. Rules now
