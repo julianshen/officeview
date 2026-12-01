@@ -67,7 +67,7 @@ At x 2.3 the head's pool open is about 15.9 s under the 30 s deadline; at x 2.9 
 
 This session's base (10.5 s host, 10.7 s pool) is slower than Part C's head figures (9.6 s and 10.2 s). `git log 8f70590d..727653a1 -- src server/src`
 lists one commit, Part C's later opt-in (`ecec5c17`, `server/src/render.ts` and `src/xlsx/parse.ts`), which Part C's
-record says leaves the served path as it was timed. The difference is the session; it was not isolated. The saving is the comparison the goal states.
+record says leaves the served path as it was timed. The cause of the slower baseline is unknown. It was not isolated. The saving is the comparison the goal states.
 
 ### Where the time is now
 
@@ -111,7 +111,7 @@ the parse: the row and cell conversion 0.98 s. The largest remaining phase is th
   median (range), clean / instrumented. Mac: head 4608 (4570-4868) / 4781 (4670-4829); base 8101 (8002-8352) / 8263
   (8123-8461). Container: head 6515 (5542-7351) / 5999 (5446-6853); base 11674 (9483-13344) / 9917 (9398-12508). On
   the Mac the instrumented copies were 0.16 to 0.17 s slower in median at both commits; in the container they were
-  faster. Three runs cannot resolve a cost below about 0.3 s, and any cost applies to both base and head.
+  faster. The 3 runs were too variable to isolate the cost of the instrumentation, and any cost applies to both base and head.
 
 ### Heap method
 
@@ -281,9 +281,9 @@ Where the peak `heapUsed` sample fell, container `visible-only`: at base, after 
 projection read loop in 5, after the sheet's XML read in 1; at head, at the end of `projectPackage` (after seeding) in
 12 and after `parseSheet` in 4.
 
-### Live heap at phase points (forced GC before each sample; 3 runs each, `visible-only`; MiB)
+### Live heap at phase points (forced GC before each sample; median of 3 runs each, `visible-only`; MiB)
 
-All three runs gave the same figure to the MiB at every point, so one figure is shown.
+Each figure is the median of 3 runs. The runs agree within 1 MiB at every point. For example, macOS base after the sheet's XML read was 497, 498 and 497 MiB.
 
 | point | container base | container head | macOS base | macOS head |
 | --- | --- | --- | --- | --- |
@@ -307,7 +307,7 @@ Reading:
    exist yet; it is built by the sheet's `parseXml`. The converted tree alone is about 384 MiB (461 - 77), more than
    the 264 MiB rise at the end of `projectPackage`; what else is freed between the archive load and the end of the
    seeding was not isolated. After the sheet's XML read both commits hold the same 497 to 498
-   MiB, and from there on the live heap is the same.
+   MiB, and from there on the live heap agrees within 1 MiB at the reported phase points.
 3. The forced-GC peak is higher at head (+264 MiB), but the process-level peaks are lower (`maxRSS` -635 MiB, peak
    `heapTotal` -522 MiB in the container). The base's second parse decodes the 56 MB sheet to text and runs the XML
    parser, which allocates far more short-lived memory than the conversion. The base's live heap inside that
@@ -322,4 +322,4 @@ Reading:
 - `Pool.open` phases and heap inside the pool's worker; the pool figures are whole opens only.
 - Live heap inside the base's sheet `parseXml` call, and inside the head's conversion loop (only its end is sampled).
 - The first units job after a tiles open, a pool with more than one worker, media on.
-- The 9 ms rise in "parse rest" at head, and the instrumentation's cost to better than about 0.3 s.
+- The 9 ms rise in "parse rest" at head, and the instrumentation's cost, which the 3-run comparison was too variable to isolate.

@@ -6,7 +6,8 @@
  * The parse is the one `server/src/render.ts` runs on a tiles open: `OfficePackage.load`, `projectPackage` under
  * `visible-only`, then `parseXlsx` with `valuePolicy: 'cached'` and `shareCellStyles`.
  *
- * Run from the repo root at a commit whose server open is the reference:
+ * The capture runs the open unseeded (`seedXml: false`), the reference that reads and parses every part's text. Run from
+ * the repo root:
  *   bun scripts/large-open-speed/capture-server-parse-oracle.ts [outFile]
  *
  * Entry shape: `{ [inputId]: { cached, metrics, refused? } }`. `cached` is `hashDocument` of the parsed document and
@@ -20,7 +21,7 @@ import { OfficePackage } from '../../src/core/zip'
 import { parseXlsx } from '../../src/xlsx/parse'
 import { computeMetrics } from '../../src/xlsx/render'
 import { projectPackage } from '../../server/src/policy'
-import { patchSheetXml, patchXlsx } from '../../server/test/sheet-fixtures'
+import { FIXTURE_ZIP_DATE, patchSheetXml, patchXlsx } from '../../server/test/sheet-fixtures'
 import { buildXlsx } from '../../src/testdata/ooxml-builders'
 import { canonicalHash, hashDocument, parseOracleInputs, type ParseOracleInput } from './capture-parse-oracle'
 
@@ -60,6 +61,14 @@ export function serverOracleInputs(): ParseOracleInput[] {
       },
     },
     { id: 'accepted:entity-text', bytes: withSheetXml(sheetWith(sheetData('<c r="A1" t="inlineStr"><is><t>a &amp;#65; b&#10;c</t></is></c>'))) },
+    // Plain, strict numeric references only (no `&amp;#`), in a cell and in the shared strings: the converter accepts both parts.
+    {
+      id: 'accepted:numeric-ref-text',
+      bytes: async () => patchXlsx(await baseXlsx(), async (zip) => {
+        await patchSheetXml(zip, 0, () => sheetWith(sheetData('<c r="A1" t="inlineStr"><is><t>a&#10;b&#x1F600;c</t></is></c><c r="B1" t="s"><v>0</v></c>')))
+        zip.file('xl/sharedStrings.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sst xmlns="${SHEET_NS}" count="1" uniqueCount="1"><si><t>&#65;&#x42;</t></si></sst>`, { date: FIXTURE_ZIP_DATE })
+      }),
+    },
   ]
   return inputs.sort(byId)
 }
@@ -75,8 +84,13 @@ const refusal = (step: string, error: unknown): ServerParseOracleEntry => ({
   refused: `${step}: ${error instanceof Error ? error.message : String(error)}`,
 })
 
-/** Opens `input` as the server does and hashes the parsed document and each sheet's metrics. */
-export async function captureServerEntry(input: ParseOracleInput): Promise<ServerParseOracleEntry> {
+/**
+ * Opens `input` as the server does and hashes the parsed document and each sheet's metrics. `seedXml` is the server's
+ * tiles-open setting: the converted trees are seeded into the projected package. `false` is the reference open that
+ * reads and parses every part's text, and is what the frozen entries are captured with. `onProjected` sees the projected
+ * package before the parse, so a test can watch which parts the parse reads.
+ */
+export async function captureServerEntry(input: ParseOracleInput, seedXml = true, onProjected?: (pkg: OfficePackage) => void): Promise<ServerParseOracleEntry> {
   const bytes = await input.bytes()
   let original: OfficePackage
   try {
@@ -86,16 +100,18 @@ export async function captureServerEntry(input: ParseOracleInput): Promise<Serve
   }
   let projected: Awaited<ReturnType<typeof projectPackage>>
   try {
-    projected = await projectPackage(original, 'xlsx', 'visible-only', { seedXml: true })
+    projected = await projectPackage(original, 'xlsx', 'visible-only', { seedXml })
   } catch (error) {
     return refusal('projection', error)
   }
+  onProjected?.(projected.pkg)
+  let doc: Awaited<ReturnType<typeof parseXlsx>>
   try {
-    const doc = await parseXlsx(projected.pkg, { valuePolicy: 'cached', shareCellStyles: true })
-    return { cached: hashDocument(doc), metrics: doc.sheets.map((s) => canonicalHash(computeMetrics(s))) }
+    doc = await parseXlsx(projected.pkg, { valuePolicy: 'cached', shareCellStyles: true })
   } catch (error) {
     return refusal('parse', error)
   }
+  return { cached: hashDocument(doc), metrics: doc.sheets.map((s) => canonicalHash(computeMetrics(s))) }
 }
 
 export const serializeServerOracle = (oracle: Record<string, ServerParseOracleEntry>): string => {
@@ -106,7 +122,7 @@ export const serializeServerOracle = (oracle: Record<string, ServerParseOracleEn
 
 if (import.meta.main) {
   const oracle: Record<string, ServerParseOracleEntry> = {}
-  for (const input of await serverParseOracleInputs()) oracle[input.id] = await captureServerEntry(input)
+  for (const input of await serverParseOracleInputs()) oracle[input.id] = await captureServerEntry(input, false)
   const outPath = process.argv[2] ?? SERVER_PARSE_ORACLE_PATH
   writeFileSync(outPath, serializeServerOracle(oracle))
   const refused = Object.values(oracle).filter((e) => e.refused !== undefined).length
