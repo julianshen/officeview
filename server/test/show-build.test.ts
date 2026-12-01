@@ -416,8 +416,13 @@ describe('buildShowPlan', () => {
   })
 
   it('growth: animScale 2 layer raster is 2× the bucket, capped at 8192', async () => {
+    // The subject is the layer raster's size, not the build deadline (its own test, on an injected clock). The capped
+    // bucket-2 build below takes about 2.7 s on a fast core and over 10 s on slow runners, so the build's clock is
+    // frozen here: the wall clock never decides this test.
+    const frozen = { now: () => 0 }
     {
       const { host, docKey } = await openDeck(await growthDeck(2))
+      host.showOptions = frozen
       const b = built(await host.showPlan(docKey, job({ scale: 1 })))
       const grow = R(b.plan).find(l => l.key === 'sp:2')!
       expect(grow.scale).toBeCloseTo(2, 6)
@@ -430,6 +435,7 @@ describe('buildShowPlan', () => {
     {
       // A full-width strip grown 10× at bucket 2 would be 19,200 px wide: capped at maxUnitPx.
       const { host, docKey } = await openDeck(await growthDeck(10, { x: 0, y: 340, w: 960, h: 24 }))
+      host.showOptions = frozen
       const b = built(await host.showPlan(docKey, job({ scale: 2 })))
       const grow = R(b.plan).find(l => l.key === 'sp:2')!
       const a = b.assets.find(x => x.assetId === grow.assetId)!
