@@ -197,7 +197,7 @@ const doc = await loadOfficeFile(bytes)
 
 <OfficeDoc document={doc} theme="dark" />`}</Code>
         <Props rows={[
-          ['document', 'DocxDocument | XlsxDocument | PptxDocument | RemoteOfficeDoc', '', <>A parsed document, from {c('loadOfficeFile')} or a {c('parse*')} function, or a streamed document from {c('useOfficeFile')}. ODT and RTF parse to {c('DocxDocument')}.</>],
+          ['document', 'OfficeDocSource', '', <>A parsed document, from {c('loadOfficeFile')} or a {c('parse*')} function, or a streamed document from {c('useOfficeFile')} ({c('OfficeDocSource')} is {c('DocxDocument | XlsxDocument | PptxDocument')} or a stream document). ODT and RTF parse to {c('DocxDocument')}.</>],
         ]} />
         <p>
           {c('<OfficeDoc>')} accepts every <a href="#props">viewer prop</a>. It has no {c('viewerWorker')}: large
