@@ -492,7 +492,18 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const localDrawingGens = useRef(new Map<string, number>()).current
   const timelineDrawingCache = useRef(new Map<string, { generation: number; base: readonly XlsxDrawing[]; drawings: XlsxDrawing[] }>()).current
   const source = useMemo(() => props.source ?? createObjectWorkbookSource(doc, docId), [doc, docId, props.source])
-  useEffect(() => () => { void source.release() }, [source])
+  // The source is released on a real unmount or a source change. StrictMode's simulated unmount sets the effect up
+  // again with the same memoised source in the same commit, which cancels the release queued a microtask earlier.
+  const pendingSourceRelease = useRef<{ source: typeof source; cancelled: boolean } | undefined>(undefined)
+  useEffect(() => {
+    if (pendingSourceRelease.current?.source === source) pendingSourceRelease.current.cancelled = true
+    pendingSourceRelease.current = undefined
+    return () => {
+      const pending = { source, cancelled: false }
+      pendingSourceRelease.current = pending
+      queueMicrotask(() => { if (!pending.cancelled) void source.release() })
+    }
+  }, [source])
   // Worker-backed source: row loads, merges and adopted worker views re-render.
   // S4 §6.1 (R16): `remote` is the paged source (kind 'paged') and every paged-only member is reached through it;
   // `stream` is a tiles-mode stream (kind 'stream', no cell data); `shared` is either, typed to the members both have.
