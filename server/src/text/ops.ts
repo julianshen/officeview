@@ -8,7 +8,7 @@
  * supersession. It takes callbacks, never a socket, so it is unit-testable.
  */
 import type { CopyPolicy } from '../hooks'
-import { AdmissionRefused, TextTooLarge } from '../pool'
+import { AdmissionRefused, RenderTimeout, TextTooLarge } from '../pool'
 import type { TextJob, TextRange, TextReply, UnitPoint } from './served'
 
 /** R6: a query is 1..256 UTF-16 units. */
@@ -152,7 +152,8 @@ export async function runSearch(c: SearchContext): Promise<void> {
 
 export type SelectJob = Extract<TextJob, { op: 'select' }>
 export type CopyJob = Extract<TextJob, { op: 'copy' }>
-export type CopyRefusal = TextRefusal | 'text-unavailable' | 'copy-too-large' | 'copy-quota-exhausted'
+/** `copy-timeout` (2026-12-01): the copy job passed the render deadline (`RenderTimeout`; its worker was retired). */
+export type CopyRefusal = TextRefusal | 'text-unavailable' | 'copy-too-large' | 'copy-quota-exhausted' | 'copy-timeout'
 export interface SelectUnit { unit: number; rects: number[] }
 export interface SelectResultMessage { reqId: number; type: 'select-result'; units: SelectUnit[]; paragraphs: number; last?: true }
 export interface CopyResultMessage { reqId: number; type: 'copy-result'; seq: number; text: string; last: boolean }
@@ -327,7 +328,7 @@ async function copyTurn(c: CopyContext): Promise<void> {
     try { reply = await c.job({ op: 'copy', range: c.range, maxParagraphs: caps.maxParagraphs, maxBytes: COPY_MAX_BYTES }) } catch (e) {
       if (!c.alive()) return
       if (e instanceof TextTooLarge) return refuse('copy-too-large', { limit: COPY_MAX_BYTES })
-      return refuse(e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused')
+      return refuse(e instanceof AdmissionRefused ? 'rate-limited' : e instanceof RenderTimeout ? 'copy-timeout' : 'policy-refused')
     }
     if (!c.alive()) return
     if (!('op' in reply) || reply.op !== 'copy') return refuse('policy-refused')

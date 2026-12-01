@@ -34,6 +34,7 @@ export function copyFailure(e: unknown, caps: Manifest['caps']['copy']): string 
   }
   if (code === 'copy-quota-exhausted' && n !== undefined) return `Copy limit for this session reached (${n} paragraphs).`
   if (code === 'rate-limited') return 'Too many requests. Try again shortly.'
+  if (code === 'copy-timeout') return 'This selection took too long to copy. Try a smaller selection.'
   return 'Copy failed.'
 }
 

@@ -185,6 +185,7 @@ describe('remote view: selection and copy', () => {
     ['Selection too large to copy.', new StreamSessionError('copy-too-large', 'x', { limit: 4194304, requested: 5000000 }), { maxParagraphs: null, maxSessionParagraphs: null }],
     ['Copy limit for this session reached (10 paragraphs).', new StreamSessionError('copy-quota-exhausted', 'x', { limit: 10, requested: 2 }), { maxParagraphs: 3, maxSessionParagraphs: 10 }],
     ['Too many requests. Try again shortly.', new StreamSessionError('rate-limited'), { maxParagraphs: null, maxSessionParagraphs: null }],
+    ['This selection took too long to copy. Try a smaller selection.', new StreamSessionError('copy-timeout'), { maxParagraphs: null, maxSessionParagraphs: null }],
     ['Copy failed.', new StreamSessionError('session-rotated'), { maxParagraphs: null, maxSessionParagraphs: null }],
     ['Copy failed.', new StreamSessionError('policy-refused'), { maxParagraphs: null, maxSessionParagraphs: null }],
   ]

@@ -152,7 +152,7 @@ export function admit(t: TextTally, m: TextMessage): string | undefined {
 }
 
 /** The refusal codes a text request rejects with; any other is `policy-refused`. */
-export const TEXT_REFUSALS = new Set(['rate-limited', 'policy-refused', 'session-rotated', 'text-unavailable', 'copy-too-large', 'copy-quota-exhausted',
+export const TEXT_REFUSALS = new Set(['rate-limited', 'policy-refused', 'session-rotated', 'text-unavailable', 'copy-too-large', 'copy-quota-exhausted', 'copy-timeout',
   // Stage 4b sheet ops (P12; `unsupported-op` from a server without `sheet-view@1`).
   'stale-view', 'hidden-target', 'coverage-unknown', 'view-state-limit', 'unsupported-op'] as const)
 export type TextRefusalCode = typeof TEXT_REFUSALS extends Set<infer C> ? C : never

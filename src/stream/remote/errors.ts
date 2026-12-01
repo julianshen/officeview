@@ -13,8 +13,9 @@ export type StreamErrorCode =
   /** An op refusal that the session survives (the unit request fails). */
   | 'session-rotated'
   | 'manifest-invalid' | 'connect-failed' | 'unit-failed' | 'closed'
-  /** Text-op refusals (Stage 3a): the service is off, or a copy cap was hit. */
-  | 'text-unavailable' | 'copy-too-large' | 'copy-quota-exhausted'
+  /** Text-op refusals (Stage 3a): the service is off, or a copy cap was hit; `copy-timeout` (2026-12-01): the copy
+   * passed the server's render deadline. */
+  | 'text-unavailable' | 'copy-too-large' | 'copy-quota-exhausted' | 'copy-timeout'
   /** Print refusals (Stage 3b): a job over the per-job cap (or too large to
    * plan, or over the client's blob ceiling: no `limit`), or over the session total. */
   | 'print-too-large' | 'print-quota-exhausted'

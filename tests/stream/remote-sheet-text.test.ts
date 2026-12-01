@@ -215,6 +215,10 @@ describe('RemoteSheets.view (S4 §6.7, P1)', () => {
     const e = await copy
     expect(e).toBeInstanceOf(StreamSessionError)
     expect([e.code, e.limit, e.requested]).toEqual(['copy-too-large', 3, 4])
+    const slow = errorOf(view(doc).copy('0', 0, sel))
+    await settle()
+    sock.text({ reqId: sock.of('sheet-copy').at(-1)!.reqId, type: 'refused', code: 'copy-timeout' })
+    expect((await slow).code).toBe('copy-timeout')
     for (const code of ['stale-view', 'hidden-target', 'coverage-unknown', 'view-state-limit', 'rate-limited', 'unsupported-op', 'copy-quota-exhausted']) {
       const p = errorOf(view(doc).resize({ sheetId: '0', viewGen: 0, axis: 'col', index: 1, size: 80 }))
       await settle()
