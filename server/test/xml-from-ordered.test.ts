@@ -205,3 +205,46 @@ describe('xmlNodeFromOrdered at scale', () => {
     expect(sameOrdered(got, parseXml(s))).toBeUndefined()
   }, 180_000)
 })
+
+// The differential above skips an archive or part it cannot read and only prints a count. This walk of the same corpus
+// fails on any such loss, so a corpus input or fixture builder that stops working cannot quietly shrink the comparison.
+describe('xmlNodeFromOrdered corpus coverage', () => {
+  /** Inputs left out of the walk, each with its reason. Every other input must load and every XML part must read. */
+  const EXCLUDED_INPUTS: Record<string, string> = {
+    'fixture:oneMillionSort': 'a million rows; the "at scale" test compares its worksheet',
+  }
+  /** `<input id> <part name>` of an XML part that may fail to decode or to read as a tree. Empty today. */
+  const UNREADABLE_PARTS: readonly string[] = []
+  /** Archives that may fail to load or builders that may throw, by input id. Empty today. */
+  const UNLOADABLE_INPUTS: readonly string[] = []
+  /** The parts the first differential compared when this walk was added; more fixtures only raise it. */
+  const PART_FLOOR = 437
+
+  test('every input loads, every XML part decodes and reads as a tree, and none is skipped', async () => {
+    const problems: string[] = []
+    let parts = 0
+    for (const input of await parseOracleInputs()) {
+      if (input.id in EXCLUDED_INPUTS) continue
+      let zip: JSZip
+      try {
+        zip = await JSZip.loadAsync(await input.bytes())
+      } catch (error) {
+        if (!UNLOADABLE_INPUTS.includes(input.id)) problems.push(`${input.id}: does not load (${error instanceof Error ? error.message : String(error)})`)
+        continue
+      }
+      for (const name of Object.keys(zip.files).sort()) {
+        const file = zip.files[name]
+        if (file.dir || !/\.(xml|rels)$/i.test(name)) continue
+        const where = `${input.id} ${name}`
+        try {
+          readTree(decoder.decode(await file.async('uint8array')))
+          parts++
+        } catch (error) {
+          if (!UNREADABLE_PARTS.includes(where)) problems.push(`${where}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+    expect(problems).toEqual([])
+    expect(parts).toBeGreaterThanOrEqual(PART_FLOOR)
+  }, 300_000)
+})
