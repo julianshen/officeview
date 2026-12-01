@@ -85,6 +85,9 @@ never reaches the browser.
   reaches a byte reader such as `loadOfficeFile`). The client is a lazy chunk;
   byte sources load as before. A reference server is in `server/` (a private
   workspace, not published to npm). See the README's "Server streaming".
+  A copy that passes the server's render deadline is refused `copy-timeout`,
+  and the viewer says "This selection took too long to copy. Try a smaller
+  selection."
 - **`officeview/core` entry.** A React-free entry with `isStreamSource`,
   `StreamSourceMisuseError`, the `StreamSource` type and `loadStreamRuntime()`.
 - **`preloadTableStyles()`.** Hosts that call `renderSheet` directly await it
