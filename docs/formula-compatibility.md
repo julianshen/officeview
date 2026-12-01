@@ -30,6 +30,13 @@ Reference support is finite and labeled per profile, not a blanket native claim:
 Sparse/bounded references never change counts or positional semantics by clamping blanks
 away.
 
+`GETPIVOTDATA` is not one of the families above. On load it keeps its saved value. After
+a pivot table is changed in the interactive viewer, it is recomputed from the changed
+pivot (the adapter is in the lazy pivots chunk, `src/xlsx/pivots/session/getpivotdata.ts`).
+An argument shape Excel was not measured on, or a pivot shown as `#SPILL!`, keeps the
+saved value and marks the cell as possibly out of date. Large workbooks opened through
+the viewer worker do not recompute formulas after a pivot change.
+
 ## 2. Errors, values, cache capability
 
 - Classic error identity (7): `#NULL! #DIV/0! #VALUE! #REF! #NAME? #NUM! #N/A`; modern
@@ -230,6 +237,12 @@ claimed to retain:
 - Non-numeric **result** convergence is an identity application policy that is
   explicitly **not** gated.
 - Uppercase TEXT formats beyond the finite control in §5 remain unverified.
+
+### 9c. Conditional formatting formulas
+
+Conditional-formatting formula rules are evaluated by a separate, bounded evaluator
+(`src/xlsx/cf/formula.ts`), not by the workbook engine this matrix describes. What it
+draws and what it withholds is recorded in `docs/validation/xlsx-cf.md`.
 
 ## 10. Not claimed
 

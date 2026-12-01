@@ -1,9 +1,13 @@
 # @officeview/stream-server (demo)
 
 The WS-only stream server of the server-streaming design
-(`docs/superpowers/specs/2026-11-07-server-streaming-design.md`, Stage 1c).
-Private workspace; it imports the library's TypeScript sources directly and
-never React.
+(`docs/superpowers/specs/2026-11-07-server-streaming-design.md`).
+Private workspace (`private: true`): it is not published to npm and is not part
+of the `officeview` package. It imports the library's TypeScript sources
+directly and never React. It is a reference implementation: a deployment
+supplies its own `authorize` and `resolveDocument` hooks (see below). The
+browser side is `<OfficeFile data={{ kind: 'stream', url, token }}>`; see "The
+browser side" at the end of this file and the main README's "Server streaming".
 
 ```bash
 bun run stream:demo                 # --demo, serves ./corpus, ephemeral key
@@ -51,7 +55,7 @@ and hourly); token counters are never reset.
   (`forensicLayers`, counts of marked/unmarked raster units); `untraceable` is
   derived from what was delivered, never from issuance alone. Command units (`projection: 'relaxed'`) carry
   no forensic mark yet (`forensic-commands-unmarked` notice); `forensicMark:
-  false` sends `forensic-off`. Audit rows live in memory until Stage 2b.
+  false` sends `forensic-off`. Audit rows are kept in the audit store above.
 - **Fonts.** `fontpack/` (20 OFL faces, `pack.json` pins their hashes);
   Calibri/Cambria/Arial/Helvetica/Times New Roman/Courier New are painted
   with their metric-compatible pack faces. Verify: `bun scripts/stream-s1/fontpack-lock.ts`.
@@ -222,6 +226,7 @@ session stays open):
 | `copy-too-large` | over `maxParagraphs` (`limit` = the cap, `requested` = the paragraphs selected); over 4 MiB (`limit` = 4194304, `requested` = bytes when known); an a11y answer over 4 MiB of text (`limit` = 4194304, `requested` = bytes), over 20,000 paragraphs (`limit` = 20000, `requested` = the paragraph count), or with one paragraph over 48 KiB (`limit` = 49152) |
 | `copy-quota-exhausted` | the session total would pass `maxSessionParagraphs` (`limit` = the cap, `requested` = this copy's paragraphs; 1 for a focused read) |
 | `rate-limited` | over the `'text'` rate, or the pool is saturated |
+| `copy-timeout` | a copy passed the server's render deadline. Nothing is copied, counted or audited. The viewer says "This selection took too long to copy. Try a smaller selection." A viewer older than this code reads it as `policy-refused`. |
 | `policy-refused` | malformed arguments, or an internal failure |
 | `session-rotated` | a request under a superseded token. The client re-issues a unit request, a search or a select once under the new token. A copy or an a11y read rejects and is not replayed (it may already have counted). |
 
@@ -768,6 +773,59 @@ uses it. A foreign or unknown id answers `invalid-media` with no row.
   an inert, sound-only plan (`fallback: 'still'`). A still from
   `show-budget`, `show-limits` or `show-plan-timeout` stays silent.
 
+## Spreadsheets (Stage 4)
+
+An XLSX opens in one of two sheet modes, fixed at open by the HELLO's
+`features`:
+
+- **Units** (no feature): the Stage 3 path. Each page is a unit, with the text
+  services above.
+- **Tiles** (`sheet-tiles@1` or `sheet-view@1`): the server sends each sheet's
+  layout (`sheet-layout`) and paints tiles on request (`tiles`). Unit and Stage 3
+  text ops (`unit`, `search`, `select`, `copy`, `a11y`) are refused
+  `unsupported-op` in this mode.
+
+**Stage 4b, `sheet-view@1` only.** Selection, find, copy, screen-reader text and
+sizing: `sheet-find`, `sheet-copy`, `sheet-a11y` (rate class `'text'`) and
+`sheet-fit`, `sheet-resize` (rate class `'sheet'`). Sizes and the view state are
+per session and never written to the file. Tile and 4b refusals add `stale-view`,
+`hidden-target`, `coverage-unknown`, `view-state-limit` and `layout-too-large`.
+
+**Stage 4c, `sheet-view@1` only.** Sort and filter on the server:
+`sheet-sort`, `sheet-filter`, `filter-values` (the value list of a filter
+menu), `range-detect` and `sheet-order`, and `sheet-cancel` to stop a sort or
+filter in flight. The manifest then carries `sheetSort: 1` (and `typedFilters:
+true` under `'full'`), and the browser offers sort and filter menus only when it
+sees them. Under `visible-only`, a typed number, date or date-preset condition is
+refused `filter-condition-refused`, and withheld cells sort and list as blank.
+Pivot and control commands are refused `pivot-refused`, so the pivots of a
+streamed workbook cannot be changed. The viewer-worker commands a stream
+never serves are refused too: `prepareColumns` with `server-prepared` and `read`
+with `stream-no-cell-data`. Other refusals: `stale-filter-values`,
+`view-refused` (for example `reason: 'too-large'` when a sheet's sort data cannot
+be prepared) and `cancelled`.
+
+**Large workbooks.** A tiles open parses the workbook once, with saved values
+(formulas are not recalculated at open), shares one style object per cell format
+(`parseXlsx`'s `shareCellStyles`) and reads the large sheet XML once. On the
+measured one-million-row fixture under `visible-only`, in a Linux container, an
+open went from more than 20 s to about 6 s. The open must finish inside the
+pool's open deadline (`openDeadlineMs`, default 30 s), or it is refused.
+Records: `docs/validation/large-open-speed-a.md` to `-d.md`.
+
+Spec: `docs/superpowers/specs/2026-11-22-streaming-s4-design.md` ("As built"
+sections). Validation: `docs/validation/streaming-s4a.md`, `streaming-s4b.md`,
+`streaming-s4c.md`.
+
+## Validation records
+
+Per stage, in `docs/validation/`: `streaming.md` (overview),
+`streaming-s1.md`, `streaming-s2.md`, `streaming-s2b.md`,
+`streaming-s2c-measure.md`, `streaming-s3a.md` (text), `streaming-s3b.md`
+(print), `streaming-s3c.md` (present), `streaming-s3-p4.md` (animation),
+`streaming-s3-p5.md` (audio), `streaming-s4a.md`, `streaming-s4b.md`,
+`streaming-s4c.md` (sheets) and `large-open-speed-a.md` to `-d.md`.
+
 ## The browser side (Stage 1d)
 
 ```tsx
@@ -780,7 +838,7 @@ uses it. A foreign or unknown id answers `invalid-media` with no row.
 ```
 
 - **The mode is the branch.** A `StreamSource` (or a promise of one) never reaches `fetch` or a byte reader; the client code is a lazy chunk, so pages that only load files never download it, and local loads paint byte-for-byte as before (`docs/validation/streaming-s1.md`).
-- **What a reader gets.** Rasters (protected) or replayed commands (audited relaxed sessions), painted at the scale bucket for the device pixel ratio. Since Stage 3a: a search bar (Ctrl/Cmd+F), drag-selection, select-all and copy (Ctrl/Cmd+A, Ctrl/Cmd+C) when the server grants `can.copy`, and a screen-reader text layer when it grants `can.textA11y` (see "Text services" above). All of it is answered by the server; the client builds no text index of its own. When both copy and a11y are off, the view says "text unavailable in this viewing mode" once. No zoom or presentation yet. The host `watermark` prop is ignored (the server bakes the mark); print follows the server's `can.print`.
+- **What a reader gets.** Rasters (protected) or replayed commands (audited relaxed sessions), painted at the scale bucket for the device pixel ratio. Since Stage 3a: a search bar (Ctrl/Cmd+F), drag-selection, select-all and copy (Ctrl/Cmd+A, Ctrl/Cmd+C) when the server grants `can.copy`, and a screen-reader text layer when it grants `can.textA11y` (see "Text services" above). All of it is answered by the server; the client builds no text index of its own. When both copy and a11y are off, the view says "text unavailable in this viewing mode" once. Since Stage 3b and 3c: print, and presenting a deck (see "Printing" and "Presenting" above). There is no zoom. The host `watermark` prop is ignored (the server bakes the mark); print follows the server's `can.print`.
 - **Spreadsheets (`streamSheets`).** Unset (the default), the client asks for `sheet-view@1`: a Stage 4b server streams an XLSX as server-painted tiles with selection, keyboard navigation, resize and auto-fit, find, copy and screen-reader text, all answered by the server; a Stage 4a server ignores the feature and streams Stage 3 units, with their search and copy. `streamSheets: 'tiles'` sends `sheet-tiles@1` only, Stage 4a's opt-in: tiles with **no** selection, find, copy or a11y text, even on a 4b server, so drop the option to get 4b. `streamSheets: 'units'` asks for no feature and always gets Stage 3 units. Spec: `docs/superpowers/specs/2026-11-22-streaming-s4-design.md` ("As built (4b)").
 - **Sort and filter (Stage 4c).** A 4c server adds `sheetSort: 1` to the `sheet-view@1` manifest (and `typedFilters: true` under `'full'`). The client then sorts, filters by values and detects the range on the server through four ops: `sheet-sort`, `sheet-filter`, `filter-values` and `range-detect`. `sheet-order` refetches the current order, and `sheet-cancel` stops a sort or filter in flight. Tiles, find, copy and text follow the session's view. Under `visible-only`, a typed number, date or date-preset condition is refused (`filter-condition-refused`), and withheld cells sort and list as blank. A 4b server sends no `sheetSort`, so the client offers no sort or filter menus. Validation: `docs/validation/streaming-s4c.md`. The browser cases run in the `stream-4c` project of `bun run test:browser:stream`. Spec: `docs/superpowers/specs/2026-11-22-streaming-s4-design.md` ("As built (4c)").
 - **Fonts.** The font pack is **not** in the npm package. Protected sessions need no fonts (every unit is a raster). For relaxed sessions, serve `fontpack/` (`pack.json` + TTFs) and pass `streamFonts.baseUrl`; each face is hash-checked against the manifest before it is registered, and any face that is missing, unverifiable or not hashed within 1.5 s is reported missing, so its units arrive as rasters.

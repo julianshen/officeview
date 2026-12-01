@@ -34,9 +34,9 @@ const FEATURES: Array<{ icon: keyof typeof Icon; title: string; body: string }> 
   { icon: 'layers', title: 'Five formats, one component', body: 'Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Writer (.odt) and Rich Text (.rtf). The format is detected from the bytes.' },
   { icon: 'present', title: 'Full-screen slideshows', body: 'Present PowerPoint decks with their transitions, animations, media, Morph and 3-D effects, plus Presenter View with notes and a timer.' },
   { icon: 'chart', title: 'Native charts', body: 'Eighteen chart families, classic and Office 2016+, drawn by a lazy-loaded engine with axes, labels, trendlines and error bars.' },
-  { icon: 'grid', title: 'Interactive spreadsheets', body: 'An opt-in grid viewer with tiled rendering, frozen panes, sort, filter and find, and a worker path for workbooks with millions of cells.' },
+  { icon: 'grid', title: 'Interactive spreadsheets', body: 'An opt-in grid viewer with tiled rendering, frozen panes, sort, filter and find, and a worker path for workbooks with millions of cells. Pivot tables, slicers and timelines can be changed; conditional formatting is drawn as Excel draws it.' },
   { icon: 'search', title: 'Search, select and copy', body: 'Find with highlighted matches, text selection across pages, and copy to the clipboard, all working on the canvas.' },
-  { icon: 'stream', title: 'Streaming and authenticated loading', body: 'Pass bytes, a Blob, a fetch() Response, a ReadableStream or a URL with headers, and show real download progress.' },
+  { icon: 'stream', title: 'Streaming and authenticated loading', body: 'Pass bytes, a Blob, a fetch() Response, a ReadableStream or a URL with headers, and show real download progress. Or let your server render the file and stream the pages, so the file never reaches the browser.' },
   { icon: 'shield', title: 'Watermarks and copy deterrents', body: 'Stamp text into every page and turn off copying and printing, from props or from server response headers.' },
   { icon: 'palette', title: 'Themeable chrome', body: 'Light and dark themes that follow the OS, with every colour exposed as a CSS custom property. The stylesheet never touches your page.' },
 ]

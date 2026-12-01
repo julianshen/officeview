@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { SlideShowError, type OfficeViewerHandle, type WatermarkOptions } from 'officeview'
 import { Code } from './code'
-import { Icon, mount, useSiteTheme } from './layout'
+import { Icon, href, mount, useSiteTheme } from './layout'
 import { SAMPLES, sampleUrl } from './samples'
 import { Viewer } from './viewer'
 import './playground.css'
@@ -226,7 +226,9 @@ function Playground() {
         <section className={isSheet ? '' : 'dim'}>
           <h2>Spreadsheets</h2>
           <Toggle label="interactiveSheets" hint="experimental" checked={o.interactiveSheets} onChange={(v) => set('interactiveSheets', v)} />
+          <p className="hint">With it on, the pivot table sample can be changed.</p>
         </section>
+        <p className="hint">Server streaming needs your own stream server, so it is not in the playground. See the <a href={href('examples/#stream')}>streaming example</a>.</p>
 
         <section className={isDeck ? '' : 'dim'}>
           <h2>Slideshow</h2>

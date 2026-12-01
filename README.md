@@ -1,6 +1,6 @@
 # officeview
 
-React components that render Office documents (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, Writer `.odt`) on an HTML `<canvas>` — pixel-faithful rendering, **not** translation into DOM/HTML. Works on desktop and mobile browsers.
+React components that render Office documents (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, Writer `.odt`, Rich Text `.rtf`) on an HTML `<canvas>` — pixel-faithful rendering, **not** translation into DOM/HTML. Works on desktop and mobile browsers.
 
 **[Website](https://julianshen.github.io/officeview/)** · [Documentation](https://julianshen.github.io/officeview/docs/) · [Guides](https://julianshen.github.io/officeview/guides/) · [Examples](https://julianshen.github.io/officeview/examples/) · [Live demos](https://julianshen.github.io/officeview/demos/) · [Playground](https://julianshen.github.io/officeview/playground/)
 
@@ -53,6 +53,15 @@ the viewer logs `[officeview] style.css not loaded` once per page.
 `motion` (pinned to `14.4.0`) for animation, both loaded only in lazy chunks.
 Because the pin is exact, a host that also depends on a different `motion`
 version will ship two copies of it.
+
+**Entry points.** The package has four:
+
+| Import | What it is |
+| --- | --- |
+| `officeview` | The components, the loaders and the low-level parse and paint API. |
+| `officeview/style.css` | The viewer stylesheet (required, see above). |
+| `officeview/worker` | The viewer worker, for large spreadsheets (see [Interactive spreadsheet viewer](#interactive-spreadsheet-viewer)). |
+| `officeview/core` | A React-free entry for [server streaming](#server-streaming): `isStreamSource`, `StreamSourceMisuseError`, the `StreamSource` type and `loadStreamRuntime()`, which loads the stream client code on demand. It imports no parser or painter. |
 
 Or with a pre-parsed model:
 
@@ -412,15 +421,21 @@ touch and VoiceOver are not run**; release readiness remains open.
 `parseXlsx(pkg, options)` adds `valuePolicy: 'engine' | 'cached'` (default
 `'engine'`) and optional `evaluation` caps: `maxArrayCells`, `maxArraySide` and
 `maxMaterializedCells`. This is the object parser; use `OfficeFile` with a worker
-for the admitted paged route.
+for the admitted paged route. `shareCellStyles: true` (default off) gives cells
+that use the same cell format one shared `style` object instead of a copy each,
+which saves memory on large sheets. With it on, do not mutate a cell's `style` or
+`borders`: the change would reach every cell that shares them.
 
-`useOfficeFile(source, options)` accepts `interactiveSheets` and `viewerWorker`.
+`useOfficeFile(source, options)` accepts `interactiveSheets` and `viewerWorker`,
+and the stream options of [Server streaming](#server-streaming).
 Its `OfficeFileState` has `status: 'loading' | 'ready' | 'error'`: ready supplies
 `document` and optional `notices` (render `notices` yourself — `OfficeFile`
 shows them only outside sheet mode, so a hook integrator who drops them hides
 messages such as the saved-values line); error supplies `message` and optional typed
 `code`/`reason` for admission refusals. `OfficeFile`'s `error` renderer receives
 the message string; use the hook when handling structured refusal metadata.
+For a stream source, `document` is a remote document (pass it to `<OfficeDoc>`
+as usual) and `code` can be a stream error code.
 
 ### Streaming files
 
@@ -459,6 +474,63 @@ const doc = await loadOfficeFile(fetch('/report.docx'), {
   onProgress: (p) => console.log(p.loaded, p.total),
 })
 ```
+
+With a byte source, rendering starts only after the last byte arrives (see
+[What streaming does and does not buy](#server-driven-copyprint-protection) below).
+To show pages while a file is still being processed, use server streaming.
+
+### Server streaming
+
+With a stream source, the file never reaches the browser. Your server opens it,
+renders it and sends the rendered pages, slides or sheet tiles over a WebSocket.
+The viewer paints each one as it arrives.
+
+```tsx
+<OfficeFile
+  data={{ kind: 'stream', url: 'wss://viewer.example.com/stream?doc=report', token }}
+  onStreamNotice={(n) => console.log(n.code, n.unit)}
+/>
+```
+
+`data` takes a `StreamSource`: `{ kind: 'stream', url, token? }`. `url` is your
+server's WebSocket endpoint. `token` is optional proof for your server's open
+decision; it is sent once at the start of the session and never put in a URL.
+You need a server that speaks officeview's stream protocol. The reference server
+is in [`server/`](server/README.md). It is a private workspace: it is not on npm
+and not part of the `officeview` package, and a deployment supplies its own
+`authorize` and `resolveDocument` hooks.
+
+Stream options, on `<OfficeFile>` and `useOfficeFile` (ignored for byte sources):
+
+| Option | Type | What it does |
+| --- | --- | --- |
+| `streamClient` | `(source: StreamSource) => WebSocket`-like | Opens the socket. Default: `new WebSocket(source.url)`. |
+| `streamFonts` | `{ baseUrl: string }` | Where you serve the server's font pack (`pack.json` and its font files). Only sessions that send drawing commands instead of images need it. The pack is not in the npm package. |
+| `onStreamNotice` | `(notice: { code: string; unit?: number }) => void` | Load notices, per-page failures, resumes and the code a session ended with. |
+| `streamSheets` | `'tiles' \| 'units'` | How a streamed workbook is shown. Unset (the default), it asks for server-painted tiles with selection, find, copy and screen-reader text, and falls back to page images on an older server. `'tiles'` asks for tiles only; `'units'` asks for page images. |
+
+What a reader gets, when the server allows it:
+
+- search, text selection and copy, and a screen-reader text layer (the server
+  answers all of these; the browser builds no text index);
+- print;
+- presenting a deck, with speaker notes, animations and audio;
+- workbooks as tiles, with selection, keyboard navigation, column and row
+  resizing, find and copy, and, on a server that supports it, sort and filter.
+
+There is no zoom in a streamed document. The `watermark` prop is ignored: the
+server paints the mark. A copy that takes the server too long says "This
+selection took too long to copy. Try a smaller selection." A dropped connection
+resumes the same session within the server's grace period (30 seconds in the
+reference server, `detachGraceMs`). A session that ends shows
+"Viewing session ended (<code>)" and calls `onStreamNotice` with that code; to
+recover, pass a new source.
+
+The stream client is a lazy chunk, so pages that only load files never download
+it, and byte sources load exactly as before. A `StreamSource` never reaches
+`fetch`: `loadOfficeFile` and the byte readers throw `StreamSourceMisuseError` if
+given one. `isStreamSource(value)` tests for one. Hosts without React can import
+both from `officeview/core`.
 
 ### Protected downloads (headers and auth)
 
@@ -519,7 +591,8 @@ the document owner rather than page markup. It is not DRM — pixels on a screen
 can be screenshotted and client JavaScript can be patched by a determined
 attacker. It raises the bar from "toggle a boolean" to "intercept the traffic".
 
-**What streaming does and does not buy.** Ingestion is genuinely streamed: chunks are
+**What streaming does and does not buy.** This paragraph is about byte sources;
+[server streaming](#server-streaming) works differently. Ingestion is genuinely streamed: chunks are
 read incrementally, progress is reported as they arrive, and a large download shows a real
 bar rather than an indefinite spinner. But **rendering still starts only after the final
 byte arrives** — an OOXML file is a zip, and its central directory (the index of what is
@@ -881,7 +954,7 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 **Word (.docx)** — paragraphs and runs (bold/italic/underline/strike/size/color/highlight), alignment incl. justify, indents, spacing, line spacing, page size and margins, section breaks, pagination, hyperlinks, embedded images (inline **and** floating/anchored, incl. `behindDoc`), tables (spans, vertical merges across rows *and* page breaks, shading, borders, per-row heights, `w:vAlign`, repeating header rows), headers/footers on every page with live `PAGE`/`NUMPAGES` fields, `w:titlePg` first-page variants, and list numbering (decimal, bullet, alphabetic, roman, nested levels) with hanging indents.
 
-**Excel (.xlsx)** — sheets, shared and inline strings, numbers/booleans, styles (fonts, fills, borders, number formats incl. percent, thousands, date serials), custom column widths and row heights, and merged cells painted across their full range with interior gridlines masked out. Charts (see [Charts](#charts)), line, column and win/loss sparklines (see [Sparklines](#sparklines)), and table and pivot table styles, slicers and timelines (see [Tables](#tables)) are drawn in place.
+**Excel (.xlsx)** — sheets, shared and inline strings, numbers/booleans, styles (fonts, fills, borders, number formats incl. percent, thousands, date serials), custom column widths and row heights, and merged cells painted across their full range with interior gridlines masked out. Charts (see [Charts](#charts)), line, column and win/loss sparklines (see [Sparklines](#sparklines)), table and pivot table styles, slicers and timelines (see [Tables](#tables)) and conditional formatting (see [Conditional formatting](#conditional-formatting)) are drawn in place. In the interactive viewer, pivot tables, slicers and timelines can be changed (see [Changing pivot tables](#changing-pivot-tables)).
 
 **PowerPoint (.pptx)** — slides, shapes (rect/roundRect/ellipse) with fills, outlines and rotation, text bodies (runs with color/bold/italic/typeface, alignment, insets, vertical anchor, wrapping), embedded pictures with `a:srcRect` cropping, and tables (`a:tbl` grid, `gridSpan`/`rowSpan`/merges, cell fills, banding and first-row styling resolved from `tableStyles.xml`). Slide backgrounds (solid, gradient, pattern, picture and theme `bgRef`, inherited slide → layout → master) and the master's and layout's non-placeholder artwork (logos, bands, honouring `showMasterSp`) are attached by a lazily loaded enrichment step that `getPaintables` (and so `<OfficeDoc>`, print and the worker) runs before painting. A host that calls the low-level `renderSlide` directly sees the slides without them unless it first awaits `enrichSlideAppearance(doc)`, which is exported for that purpose and loads its code on demand.
 
@@ -1049,7 +1122,8 @@ has a styled table, a pivot, a slicer or a timeline.
 
   A cell's own fill, font and borders draw over the style, as Excel layers them. A filled table cell hides its
   gridlines, as in Excel.
-- **Pivot tables** are shown as saved. Their cells are the ones in the file, not recomputed. Drawn:
+- **Pivot tables** open as saved: their cells are the ones in the file. In the interactive viewer you can change them
+  (see [Changing pivot tables](#changing-pivot-tables)); the pivot is then recomputed from the data saved with it. Drawn:
   - the 84 built-in pivot styles and custom styles, with the style flags and the pivot's `formats` overrides;
   - compact, outline and tabular forms, with the compact indent;
   - no gridlines inside the pivot.
@@ -1065,12 +1139,46 @@ has a styled table, a pivot, a slicer or a timeline.
 - **Pivot charts** are drawn from the chart's saved data. Like Excel for Mac, the viewer draws no PivotChart field
   buttons.
 
-Pivots, slicers and timelines are view-only in this release. Expanding and collapsing, filtering, sorting, the field
-list, and clicking slicers and timelines are planned for later releases.
-
 Hosts that call the low-level `renderSheet` directly must first `await preloadTableStyles()`. Without it, table and
 pivot cells paint with their stored formatting only, and a `table-style-engine-unavailable` diagnostic is added to
 `sheet.diagnostics`. `getPaintables`, and so `<OfficeDoc>`, loads the styles itself.
+
+### Changing pivot tables
+
+In the interactive viewer (`interactiveSheets`), pivot tables, slicers and timelines respond to the mouse and the
+keyboard. Nothing is written back to the file.
+
+- **Buttons and menus.** The ± buttons expand and collapse an item, a whole field or everything. The field dropdowns
+  choose items; set a label, value, date or top-10 filter; clear filters; and sort by label or by value. The
+  report-filter (page) dropdown picks an item. **Reset to saved view** goes back to the file's layout.
+- **Keyboard.** The grid stays one Tab stop. On a cell with a pivot control, Alt+↓ opens its menu, and Alt+→ / Alt+←
+  expand or collapse its item. The cell's description names the control and its key.
+- **Field list** (**Pivot fields** in the toolbar opens the PivotTable Fields panel). Add, remove and move fields between Filters, Columns, Rows and Values, by
+  checkbox or drag and drop, with search and A–Z sort. It docks beside the grid on desktop and opens as a bottom sheet
+  on touch and narrow screens.
+- **Value field settings.** Pick the summary function (Sum, Count, Average, Max, Min, Product, Count Numbers, StdDev,
+  StdDevp, Var, Varp), a "Show Values As" calculation, a number format preset and a custom name.
+- **Grouping.** Group a date field by seconds up to years (including N-day groups and multi-level groups such as
+  Years › Quarters › Months), group a number field by start, end and interval, regroup, and ungroup.
+- **Slicers and timelines.** Click a slicer item to select it, or clear the slicer. Pick a timeline range or level, or
+  clear it. The pivots they filter update.
+
+The result is meant to be Excel's: linked pivot
+charts redrawn, columns autofitted unless you resized them. Cell references into the pivot and `GETPIVOTDATA` formulas
+recompute, and so do the charts on those cells. A formula that cannot be recomputed keeps its value, gets a corner mark,
+and the sheet says it may be out of date. Large workbooks opened through the viewer worker change their pivots in the
+worker, but do not recompute formulas; they say so instead. Print shows a changed pivot as saved.
+
+Only pivots whose saved cells the viewer can reproduce exactly from the saved data become interactive. Others stay as
+saved and say why. Captions such as "Sum of Sales" or "Column Labels" are written as Excel writes them in the
+workbook's language: from Excel's measured Traditional Chinese captions, or otherwise from the captions the file
+itself saved. A change that needs a caption the file never saved is refused: for example, moving the first field to
+Columns in an English pivot that has no column field. A change Excel was not measured on is refused with a message rather than guessed: for example a
+change that would cover a merged cell or a spill range, variance or standard deviation with subtotals, grouping on the
+Filters area, a new custom number format, or a change over the memory limit. A change that would grow a pivot over
+other cells shows one `#SPILL!` cell, as Excel 16.114 does. Sheet sort refuses on a range that touches a pivot, and
+sheet filter on a range inside one. Not available yet: multi-select and modifier gestures on slicers, table slicers,
+slicers that drive several pivots, and dragging or scrolling a timeline.
 
 ### Validation and limits
 
@@ -1079,6 +1187,11 @@ built-in table and pivot style, the table flags, the pivot layouts and options, 
 two window screenshots with the dropdowns. Each reference is captured from Excel's own rendering and compared with
 the interactive viewer at 75 %. Cell text is masked, because Excel draws Calibri and the viewer its own font stack.
 237 of the 239 comparisons pass within an anti-aliasing tolerance.
+
+Pivot changes are checked against workbooks saved by Excel for Mac 16.114 after the same change: 57 expand, collapse,
+filter, sort, page-field, chart, autofit, `GETPIVOTDATA` and refresh cases, and 46 field list, value settings and
+grouping cases. All match Excel's saved layout. The recompute engine was checked on 126 Excel-saved cases; 120 match
+cell for cell and the other 6 are refused with a named reason.
 
 Still unverified, or known to differ:
 
@@ -1091,6 +1204,49 @@ Still unverified, or known to differ:
 - Gridlines under a plain cell fill outside tables and pivots still show; Excel hides them.
 
 Measurements and the per-case results are in [`docs/validation/xlsx-pivots.md`](docs/validation/xlsx-pivots.md).
+
+## Conditional formatting
+
+Excel conditional formatting is drawn in the page viewer, in print and PNG/PDF export, in the interactive viewer and
+in large workbooks opened through the viewer worker. It is view-only: nothing is written to the file. The code is a
+lazy chunk, loaded only for workbooks that have rules.
+
+### Drawn
+
+- **Highlight rules** with their formats (fill, font, borders, number format): cell value comparisons, text that
+  contains, begins or ends with a value, blanks and errors, dates occurring (today, last 7 days, this month, …),
+  top/bottom N and N%, above/below average (with standard deviations), and duplicate or unique values.
+- **"Use a formula" rules**, evaluated per cell by a bounded formula evaluator: relative and absolute references,
+  references to other sheets, and the logical, information, text, math, aggregate, conditional-aggregate, date and
+  `TODAY()` functions.
+- **Colour scales** with two or three colours and min, max, number, percent, percentile or formula thresholds.
+- **Data bars**: solid and gradient fills, borders, negative bars with the axis, left-to-right and right-to-left.
+- **Icon sets**: the built-in families, custom icon lists, reversed order and every threshold type. The icons are
+  original vector drawings, not Microsoft artwork.
+- Rule priority and "Stop if true", and rules layered over table and pivot styles.
+
+Screen readers hear the result: "Data bar, 40% of range", "Icon 2 of 3", or the cell's position in a colour scale.
+
+### Withheld, and why
+
+A rule is drawn only where it was checked against Excel's own rendering (Excel for Mac 16.114 and 16.115). Where
+Excel's behaviour was not measured, or was measured and not yet explained, the cell keeps its base formatting and
+is announced as "Conditional formatting unavailable". Nothing is guessed. Examples:
+
+- colour scales over hidden rows, merged cells, whole columns or overlapping scales, and some formula-bounded colour
+  scale cells at a rounding boundary;
+- data bars with percent bounds, values beyond their bounds, or a single value;
+- icon sets in the star, rating and flag families, and icons on rows whose font or height was not measured, including
+  rows where another rule changes the font (Excel's "light red fill with dark red text" preset does);
+- formula rules whose result is text or a range, and formula thresholds that are text, empty or an error;
+- rules that read today's date, once the workbook has stayed open past local midnight: those cells are withheld
+  until the document is reloaded.
+
+Hosts that call the low-level `renderSheet` directly get no conditional formatting; `getPaintables`, and so
+`<OfficeDoc>`, prepares it.
+
+The cases, the measurements and the full list of what is drawn and withheld are in
+[`docs/validation/xlsx-cf.md`](docs/validation/xlsx-cf.md).
 
 ## Selecting and copying
 
@@ -1123,7 +1279,7 @@ imitate Word's output shape, not on `.rtf` files pulled from a real corpus.
 
 ```bash
 bun run dev     # browser demo at http://localhost:5173 (file picker + generated samples)
-bun run test    # 198 tests: jsdom + `canvas` for real 2D rendering, pixel-sampled assertions
+bun run test    # Vitest: jsdom + `canvas` for real 2D rendering, pixel-sampled assertions
 bun run build   # type-check + lib build
 ```
 
@@ -1144,8 +1300,10 @@ deploys it to GitHub Pages on every push to `main`.
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs the typecheck, the test suite, the build and the
-corpus report on every push and pull request. It fetches the corpus *before*
+`.github/workflows/ci.yml` runs on every push and pull request, on Bun 1.4.5: the
+typecheck (library and stream server), the build, the corpus report, the test
+suite in shards, the stream server's tests (they need `ffmpeg`) and a slideshow
+browser smoke test in Chromium. It fetches the corpus *before*
 testing so the real-file regressions are enforced, and excludes the pixel-golden
 suites from the CI run: those goldens are recorded on one machine and font
 rasterization differs on a Linux runner. Run `bun scripts/golden-corpus.ts compare`
@@ -1189,9 +1347,16 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 
 | Script | Purpose |
 | --- | --- |
-| `bun run build` | Type-check + lib build to `dist/` (ESM, ~93 KB gzip) |
+| `bun run build` | Type-check + lib build to `dist/` (ESM) |
 | `bun run dev` | Vite dev server with the browser demo |
-| `bun run test` | 117 Vitest tests (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
+| `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
+| `bun run test:browser` | Playwright browser tests of the viewer |
+| `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
+| `bun run test:server` | The stream server's tests (`server/`) |
+| `bun run typecheck:server` | Type-check the stream server |
+| `bun run stream:demo` | Run the reference stream server in demo mode on the corpus |
+| `bun run gates:core` | Check that `officeview/core` stays small and loads no parser or painter |
+| `bun run site:dev` / `site:build` | The project website |
 | `bun run lint` | `tsc --noEmit` |
 | `bun scripts/golden.ts` | Record/compare golden renders of any office file |
 
