@@ -8,6 +8,8 @@
 import { StrictMode, type JSX } from 'react'
 import { expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import * as paint from '../src/xlsx/cf/render'
 import { createObjectWorkbookSource } from '../src/xlsx/view/source'
@@ -73,4 +75,27 @@ it('without StrictMode the source is released once on unmount', async () => {
   expect(out.fill).toBe(RED)
   expect(out.releasesWhileMounted).toBe(0)
   expect(out.releasesAfterUnmount).toBe(1)
+})
+
+it('a source switched away and back before the release runs stays alive, and the other is released once', async () => {
+  await withExactCfEvidence(['cellIs:greaterThan'], async () => {
+    const doc = await parseXlsx(await OfficePackage.load(bytes()))
+    const a = createObjectWorkbookSource(doc, `a-${Math.random()}`)
+    const b = createObjectWorkbookSource(doc, `b-${Math.random()}`)
+    const releaseA = vi.spyOn(a, 'release'), releaseB = vi.spyOn(b, 'release')
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    act(() => root.render(<InteractiveSheetDoc doc={doc} source={a} />))
+    try {
+      // Two commits, A→B→A, in one synchronous turn: no queued microtask runs between them.
+      act(() => {
+        flushSync(() => root.render(<InteractiveSheetDoc doc={doc} source={b} />))
+        flushSync(() => root.render(<InteractiveSheetDoc doc={doc} source={a} />))
+      })
+      await act(async () => { await Promise.resolve() })
+      expect(releaseA).not.toHaveBeenCalled()
+      expect(releaseB).toHaveBeenCalledTimes(1)
+    } finally { act(() => root.unmount()) }
+    await act(async () => { await Promise.resolve() })
+    expect(releaseA).toHaveBeenCalledTimes(1)
+  })
 })
