@@ -5,6 +5,12 @@
    "a3b9a2033376e9165090f466040ca511594818970138342f5d74cf1f463609b1"
   ]
  },
+ "accepted:numeric-ref-text": {
+  "cached": "15e6b7814dfbafbf7469fff28407c6d7fd2b24b79878ca5e86ec4667035374b1",
+  "metrics": [
+   "150a9ae67620d643341a097f821c12b771538bbbde5bca798cffc6178cda427c"
+  ]
+ },
  "fixture:a11yFocus": {
   "cached": "dd7f01f3603f4f58557ec72bb5a0f50b87f7ce2c042b75bf7e61600443a46006",
   "metrics": [

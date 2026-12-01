@@ -37,3 +37,46 @@ describe('server parse oracle', () => {
     }, input.id === 'fixture:oneMillionSort' ? 180_000 : 120_000)
   }
 })
+
+// The numeric-reference input is frozen from an unseeded capture. The per-input test above compares the seeded capture
+// (the server's setting) with that entry; these tests prove the input really takes the seeded path.
+import { spyOn } from 'bun:test'
+import JSZip from 'jszip'
+
+const NUMERIC_REF_ID = 'accepted:numeric-ref-text'
+const SEEDED_PARTS = ['xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml']
+
+/** How many times each part's text was read between the projection and the end of the parse. */
+async function textReads(seedXml: boolean): Promise<{ reads: Record<string, number>; entry: ServerParseOracleEntry }> {
+  const input = inputs.find((i) => i.id === NUMERIC_REF_ID)!
+  let spy: { mock: { calls: unknown[][] } } | undefined
+  const entry = await captureServerEntry(input, seedXml, (pkg) => { spy = spyOn(pkg, 'text') })
+  const reads: Record<string, number> = Object.fromEntries(SEEDED_PARTS.map((p) => [p, 0]))
+  for (const [p] of spy!.mock.calls) if (typeof p === 'string' && p in reads) reads[p]++
+  return { reads, entry }
+}
+
+describe('server parse oracle numeric-reference input', () => {
+  test('holds plain numeric references in a cell and in the shared strings, and no `&amp;#`', async () => {
+    const input = inputs.find((i) => i.id === NUMERIC_REF_ID)!
+    const zip = await JSZip.loadAsync(await input.bytes())
+    const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
+    const strings = await zip.file('xl/sharedStrings.xml')!.async('string')
+    expect(sheet).toContain('a&#10;b&#x1F600;c')
+    expect(strings).toContain('&#65;&#x42;')
+    expect(sheet + strings).not.toContain('&amp;#')
+    expect(frozen[NUMERIC_REF_ID]?.refused).toBeUndefined()
+  })
+
+  test('the seeded parse reads no text of its worksheet or shared strings, and equals the frozen entry', async () => {
+    const { reads, entry } = await textReads(true)
+    expect(reads).toEqual({ 'xl/worksheets/sheet1.xml': 0, 'xl/sharedStrings.xml': 0 })
+    expect(entry).toEqual(frozen[NUMERIC_REF_ID])
+  })
+
+  test('the unseeded parse reads both parts, so the zero above is the seed and not a broken spy', async () => {
+    const { reads, entry } = await textReads(false)
+    expect(reads).toEqual({ 'xl/worksheets/sheet1.xml': 1, 'xl/sharedStrings.xml': 1 })
+    expect(entry).toEqual(frozen[NUMERIC_REF_ID])
+  })
+})
