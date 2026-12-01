@@ -363,7 +363,7 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
         </ul>
         <p>
           There is no zoom in a streamed document, and the {c('watermark')} prop is ignored: the server paints the mark. A
-          dropped connection resumes for up to 30 seconds; a session that ends shows its code and calls{' '}
+          dropped connection resumes within the server's grace period (30 seconds in the reference server); a session that ends shows its code and calls{' '}
           {c('onStreamNotice')}. The stream client is a lazy chunk, so pages that only open files never download it.
         </p>
         <p>

@@ -521,7 +521,8 @@ What a reader gets, when the server allows it:
 There is no zoom in a streamed document. The `watermark` prop is ignored: the
 server paints the mark. A copy that takes the server too long says "This
 selection took too long to copy. Try a smaller selection." A dropped connection
-resumes the same session for up to 30 seconds. A session that ends shows
+resumes the same session within the server's grace period (30 seconds in the
+reference server, `detachGraceMs`). A session that ends shows
 "Viewing session ended (<code>)" and calls `onStreamNotice` with that code; to
 recover, pass a new source.
 
@@ -1232,7 +1233,8 @@ is announced as "Conditional formatting unavailable". Nothing is guessed. Exampl
 - colour scales over hidden rows, merged cells, whole columns or overlapping scales, and some formula-bounded colour
   scale cells at a rounding boundary;
 - data bars with percent bounds, values beyond their bounds, or a single value;
-- icon sets in the star, rating and flag families, and icons on rows whose font or height was not measured;
+- icon sets in the star, rating and flag families, and icons on rows whose font or height was not measured, including
+  rows where another rule changes the font (Excel's "light red fill with dark red text" preset does);
 - formula rules whose result is text or a range, and formula thresholds that are text, empty or an error;
 - rules that read today's date, once the workbook has stayed open past local midnight: those cells are withheld
   until the document is reloaded.

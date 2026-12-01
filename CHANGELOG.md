@@ -95,8 +95,9 @@ never reaches the browser.
   mutate a shared style.
 - **Faster large-workbook opens in the stream server.** A tiles open parses
   the workbook once, with saved values, shares cell styles and reads the large
-  sheet XML once. On the measured one-million-row fixture, an open went from
-  more than 20 s to about 6 s. Evidence: `docs/validation/large-open-speed-a.md`
+  sheet XML once. On the measured one-million-row fixture (Linux
+  container, `visible-only` policy), an open went from more than 20 s to about
+  6 s. Evidence: `docs/validation/large-open-speed-a.md`
   to `-d.md`.
 
 ### Changed
