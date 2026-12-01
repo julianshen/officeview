@@ -8,7 +8,7 @@
  */
 import type { WireSelection } from '../../../src/stream/sheet-wire'
 import type { CopyPolicy } from '../hooks'
-import { AdmissionRefused, SheetPrepRefused } from '../pool'
+import { AdmissionRefused, RenderTimeout, SheetPrepRefused } from '../pool'
 import { chunkText, COPY_MAX_BYTES, type CopyRefusal, type TextSlot } from '../text/ops'
 import type { SheetTextReply } from './text-ops'
 import type { WireSizes } from './view-state'
@@ -63,7 +63,7 @@ export function runSheetCopy(c: SheetCopyContext): Promise<void> {
 /**
  * One sheet copy, in `copyTurn`'s order (P8): caps (off ⇒ text-unavailable) → `stale-view` when the sheet's viewGen is
  * no longer the request's (its sizes are read in the same tick) → resolve and serialize in the worker (the 4 MiB UTF-8
- * cap: copy-too-large {limit: 4194304, requested?}) → count (n = the non-empty fields) → per-copy cap
+ * cap: copy-too-large {limit: 4194304, requested?}; past the render deadline: copy-timeout) → count (n = the non-empty fields) → per-copy cap
  * (`n > maxParagraphs` ⇒ copy-too-large) → session cap (`used + n > maxSessionParagraphs` ⇒ copy-quota-exhausted) →
  * audit (n > 0 only, as Stage 3; failure ⇒ policy-refused) → counter → `copy-result` chunks. Never truncated. Nothing
  * awaits after the job returns, so the checks, record, count and send are one step. A copy of only blank or withheld
@@ -82,7 +82,7 @@ async function sheetCopyTurn(c: SheetCopyContext): Promise<void> {
     try { reply = await c.job(view.sizes, COPY_MAX_BYTES) } catch (e) {
       if (!c.alive()) return
       if (e instanceof SheetPrepRefused) { answered = true; return c.tooLarge() }
-      return refuse(e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused')
+      return refuse(e instanceof AdmissionRefused ? 'rate-limited' : e instanceof RenderTimeout ? 'copy-timeout' : 'policy-refused')
     }
     if (!c.alive()) return
     if (!reply || reply.op !== 'copy') return refuse('policy-refused')

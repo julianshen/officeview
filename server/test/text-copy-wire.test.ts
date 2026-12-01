@@ -6,7 +6,7 @@ import { buildDocx } from '../../src/testdata/ooxml-builders'
 import { AuditTable } from '../src/audit'
 import { AuditStore } from '../src/audit-store'
 import type { AuthDecision } from '../src/hooks'
-import { AdmissionRefused, TextTooLarge } from '../src/pool'
+import { AdmissionRefused, RenderTimeout, TextTooLarge } from '../src/pool'
 import { DocumentHost } from '../src/render'
 import { chunkSelect, chunkText, COPY_MAX_BYTES, rangeArg, runCopy, runSelect, TEXT_MESSAGE_BYTES, type CopyContext, type TextSlot } from '../src/text/ops'
 import type { TextJob, TextRange, TextReply, UnitPoint } from '../src/text/served'
@@ -320,6 +320,13 @@ describe('ops.ts with a fake pool', () => {
     const odd = copyCtx({ job: async () => ({ missing: [1] }) })
     await runCopy(odd.c)
     expect([busy.refused, broken.refused, odd.refused]).toEqual([[['rate-limited', undefined]], [['policy-refused', undefined]], [['policy-refused', undefined]]])
+  })
+
+  test('a copy past the render deadline (RenderTimeout) is refused copy-timeout, nothing sent, counted or audited', async () => {
+    const slow = copyCtx({ job: async () => { throw new RenderTimeout() } })
+    await runCopy(slow.c)
+    expect(slow.refused).toEqual([['copy-timeout', undefined]])
+    expect([slow.sent, slow.records, slow.c.slot.copiedParagraphs]).toEqual([[], [], 0])
   })
 
   test('copy turned off by the time the copy runs is text-unavailable', async () => {
