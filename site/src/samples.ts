@@ -91,6 +91,31 @@ const source = { url: '/files/sparkline-dashboard.xlsx' }
 <OfficeFile data={source} interactiveSheets />`,
   },
   {
+    id: 'pivot',
+    title: 'Pivot table and table styles',
+    format: 'xlsx',
+    file: 'sales-pivot.xlsx',
+    summary: 'A pivot table that sums an order table by region and product, drawn in a built-in pivot style, and the order table itself in a built-in table style. In the interactive viewer the pivot can be changed: the file is never modified.',
+    tryThis: ['Click a − button to collapse a region, or use the Row Labels dropdown to filter or sort.', 'Open the field list with Pivot fields in the toolbar, and move Product to Columns.', 'Choose Reset to saved view to go back to the file\'s layout.', 'Switch to the Orders sheet to see the table style.'],
+    props: { interactiveSheets: true },
+    code: `// Created once, outside the component: a new object would reload the file.
+const source = { url: '/files/sales-pivot.xlsx' }
+
+<OfficeFile data={source} interactiveSheets />`,
+  },
+  {
+    id: 'scorecard',
+    title: 'Conditional formatting',
+    format: 'xlsx',
+    file: 'store-scorecard.xlsx',
+    summary: 'A store scorecard with data bars, a three-colour scale, an arrow icon set, a "greater than" highlight and a top-3 rule, drawn as Excel draws them. A rule Excel\'s own rendering has not verified keeps the cell\'s base formatting instead of a guess.',
+    tryThis: ['Compare the colour scale on "vs target" with the data bars on Sales.', 'Returns over 5% are highlighted; the three best growth figures are green.', 'Zoom in: bars, colours and icons are redrawn at every zoom level.'],
+    code: `// Created once, outside the component: a new object would reload the file.
+const source = { url: '/files/store-scorecard.xlsx' }
+
+<OfficeFile data={source} />`,
+  },
+  {
     id: 'charts',
     title: 'Chart gallery',
     format: 'docx',

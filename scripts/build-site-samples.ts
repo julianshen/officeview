@@ -331,7 +331,25 @@ interface SampleSparklineGroup {
   sparklines: Array<{ f: string; sqref: string }>
   dateRange?: string
 }
-interface SheetSpec { name: string; rows: XRow[]; widths: number[]; merges?: string[]; freezeRows?: number; autoFilter?: string; rowHeights?: Record<number, number>; sparklineGroups?: SampleSparklineGroup[] }
+interface SheetRel { id: string; type: string; target: string }
+interface SheetSpec {
+  name: string; rows: XRow[]; widths: number[]; merges?: string[]; freezeRows?: number; autoFilter?: string; rowHeights?: Record<number, number>; sparklineGroups?: SampleSparklineGroup[]
+  /** Raw `<conditionalFormatting>` elements, written after the merges. */
+  conditionalFormatting?: string
+  /** Relationships of this sheet's part (tables, pivot tables), and the table parts it lists. */
+  rels?: SheetRel[]
+  tableParts?: string[]
+  showGridLines?: boolean
+}
+/** Package parts beyond the sheets: a theme, pivot caches, tables. */
+interface XlsxExtras {
+  styles?: string
+  theme?: string
+  parts?: Array<{ path: string; xml: string; contentType: string }>
+  workbookRels?: SheetRel[]
+  /** Written after `<definedNames>` (for example `<pivotCaches>`). */
+  workbookTail?: string
+}
 
 const SPARKLINE_EXTENSION_URI = '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}'
 const SPARKLINE_X14_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
@@ -359,7 +377,7 @@ function sparklineExtLst(groups: SampleSparklineGroup[] | undefined): string {
   return `<extLst><ext uri="${SPARKLINE_EXTENSION_URI}" xmlns:x14="${SPARKLINE_X14_NS}"><x14:sparklineGroups xmlns:xm="${SPARKLINE_XM_NS}">${groupXml}</x14:sparklineGroups></ext></extLst>`
 }
 
-async function writeXlsx(sheets: SheetSpec[]): Promise<Uint8Array> {
+async function writeXlsx(sheets: SheetSpec[], extras: XlsxExtras = {}): Promise<Uint8Array> {
   const strings: string[] = []
   const stringIndex = new Map<string, number>()
   const sst = (s: string) => {
@@ -385,11 +403,13 @@ async function writeXlsx(sheets: SheetSpec[]): Promise<Uint8Array> {
       ? ` xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x14ac" xmlns:x14ac="${SPARKLINE_X14AC_NS}"`
       : ''
     return `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"${namespaces}>` +
-      `<sheetViews><sheetView workbookViewId="0" showGridLines="1">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>` +
+      `<sheetViews><sheetView workbookViewId="0" showGridLines="${sheet.showGridLines === false ? 0 : 1}">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>` +
       `<cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` +
       `<sheetData>${rows}</sheetData>${sheet.autoFilter ? `<autoFilter ref="${sheet.autoFilter}"/>` : ''}` +
       `${sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}` +
-      `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>${sparklineExtLst(sheet.sparklineGroups)}</worksheet>`
+      `${sheet.conditionalFormatting ?? ''}` +
+      `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>` +
+      `${sheet.tableParts?.length ? `<tableParts count="${sheet.tableParts.length}">${sheet.tableParts.map((id) => `<tablePart r:id="${id}"/>`).join('')}</tableParts>` : ''}${sparklineExtLst(sheet.sparklineGroups)}</worksheet>`
   }
   const sheetParts = sheets.map(sheetXml)
   const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -397,16 +417,25 @@ async function writeXlsx(sheets: SheetSpec[]): Promise<Uint8Array> {
   zip.file('[Content_Types].xml', `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>` +
     `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
     sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
+    (extras.parts ?? []).filter((part) => part.contentType).map((part) => `<Override PartName="/${part.path}" ContentType="${part.contentType}"/>`).join('') +
+    (extras.theme ? '<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : '') +
     `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`)
   zip.file('_rels/.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)
   zip.file('xl/workbook.xml', `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>` +
-    `${sheets.some((s) => s.autoFilter) ? `<definedNames>${sheets.map((s, i) => (s.autoFilter ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${esc(s.name)}'!$${s.autoFilter.replace(':', ':$').replace(/([A-Z]+)(\d+)/g, '$1$$$2')}</definedName>` : '')).join('')}</definedNames>` : ''}</workbook>`)
+    `${sheets.some((s) => s.autoFilter) ? `<definedNames>${sheets.map((s, i) => (s.autoFilter ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${esc(s.name)}'!$${s.autoFilter.replace(':', ':$').replace(/([A-Z]+)(\d+)/g, '$1$$$2')}</definedName>` : '')).join('')}</definedNames>` : ''}${extras.workbookTail ?? ''}</workbook>`)
   zip.file('xl/_rels/workbook.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
     sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
+    (extras.workbookRels ?? []).map((rel) => `<Relationship Id="${rel.id}" Type="${rel.type}" Target="${rel.target}"/>`).join('') +
+    (extras.theme ? `<Relationship Id="rIdTheme" Type="${REL}/theme" Target="theme/theme1.xml"/>` : '') +
     `<Relationship Id="rIdSst" Type="${REL}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rIdStyles" Type="${REL}/styles" Target="styles.xml"/></Relationships>`)
   sheetParts.forEach((xml, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, xml))
+  sheets.forEach((sheet, i) => {
+    if (sheet.rels?.length) zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheet.rels.map((rel) => `<Relationship Id="${rel.id}" Type="${rel.type}" Target="${rel.target}"/>`).join('')}</Relationships>`)
+  })
+  for (const part of extras.parts ?? []) zip.file(part.path, part.xml)
+  if (extras.theme) zip.file('xl/theme/theme1.xml', extras.theme)
   zip.file('xl/sharedStrings.xml', `${XML}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${strings.length}" uniqueCount="${strings.length}">${strings.map((s) => `<si><t xml:space="preserve">${esc(s)}</t></si>`).join('')}</sst>`)
-  zip.file('xl/styles.xml', XLSX_STYLES)
+  zip.file('xl/styles.xml', extras.styles ?? XLSX_STYLES)
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
 
@@ -752,6 +781,187 @@ function letterRtf(): Uint8Array {
 }
 
 // ---------------------------------------------------------------------------
+// Excel conditional formatting, tables and pivot tables (Calibri 11, Office theme)
+// ---------------------------------------------------------------------------
+
+const SML = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const SML_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+
+/** Cell style indices into CALIBRI_STYLES' cellXfs. */
+const C = { title: 1, header: 2, money: 3, pct: 4, int: 5, dec: 6, note: 7 }
+
+/** Calibri 11, the font Excel's own conditional-formatting captures were measured in. dxf 0 is Excel's light red fill,
+ * dxf 1 its green fill. They set no font: a rule that changes fonts moves the row's text, and the viewer then withholds
+ * the row's icons, whose placement was measured only on rows of plain Calibri 11. */
+const CALIBRI_STYLES = `${XML}<styleSheet xmlns="${SML}">
+<numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0"/><numFmt numFmtId="165" formatCode="0.0"/></numFmts>
+<fonts count="4"><font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>
+<font><b/><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>
+<font><b/><sz val="14"/><color rgb="FF0F2B46"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>
+<font><i/><sz val="11"/><color rgb="FF605E5C"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="8">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+<dxfs count="2"><dxf><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf>
+<dxf><fill><patternFill><bgColor rgb="FFC6EFCE"/></patternFill></fill></dxf></dxfs>
+<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>
+</styleSheet>`
+
+/** The Office 2013–2022 colour and font scheme, which the built-in table and pivot styles are drawn from. */
+const OFFICE_THEME = `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office Theme"><a:themeElements>
+<a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
+<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="4472C4"/></a:accent1>
+<a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+<a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink>
+<a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme>
+<a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>
+<a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme>
+<a:fmtScheme name="Office"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+<a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>
+<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>
+<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>
+</a:themeElements></a:theme>`
+
+/**
+ * A store scorecard with the five conditional-formatting kinds the viewer draws: a data bar, a three-colour scale,
+ * an icon set, a "greater than" highlight and a top-3 rule. Rows are Calibri 11 at the default 15 pt height, the
+ * geometry Excel's icon captures were measured on.
+ */
+async function scorecardXlsx(): Promise<Uint8Array> {
+  const stores: Array<[string, string, number, number, number, number, number]> = [
+    // store, region, sales, vs target, satisfaction (1–5), returns, growth
+    ['Harbour Point', 'East', 412000, 1.12, 4.6, 0.021, 0.14],
+    ['Mill Street', 'East', 286000, 0.93, 3.9, 0.048, 0.03],
+    ['Riverside', 'East', 198000, 0.81, 3.1, 0.071, -0.06],
+    ['Northgate', 'North', 355000, 1.04, 4.2, 0.033, 0.09],
+    ['Pine Ridge', 'North', 241000, 0.88, 3.6, 0.055, 0.01],
+    ['Lakeshore', 'North', 307000, 0.99, 4.0, 0.029, 0.05],
+    ['Old Town', 'South', 468000, 1.21, 4.8, 0.018, 0.18],
+    ['Cedar Park', 'South', 173000, 0.76, 2.8, 0.083, -0.09],
+    ['Bayview', 'South', 329000, 1.01, 4.1, 0.037, 0.07],
+    ['Westfield', 'West', 389000, 1.08, 4.4, 0.026, 0.11],
+    ['Canyon Road', 'West', 222000, 0.85, 3.4, 0.062, -0.02],
+    ['Summit', 'West', 264000, 0.91, 3.8, 0.044, 0.02],
+  ]
+  const first = 4, last = first + stores.length - 1
+  const rows: XRow[] = [
+    [{ v: 'Store scorecard, Q3 2026', s: C.title }],
+    [{ v: 'Halcyon Retail. Conditional formatting: data bars, a colour scale, icon sets and highlight rules.', s: C.note }],
+    ['Store', 'Region', 'Sales', 'vs target', 'Satisfaction', 'Returns', 'Growth'].map((v) => ({ v, s: C.header })),
+    ...stores.map(([store, region, sales, target, sat, returns, growth]) => [
+      { v: store }, { v: region }, { v: sales, s: C.money }, { v: target, s: C.pct }, { v: sat, s: C.dec }, { v: returns, s: C.pct }, { v: growth, s: C.pct },
+    ]),
+  ]
+  const range = (col: string) => `${col}${first}:${col}${last}`
+  const cf = [
+    `<conditionalFormatting sqref="${range('C')}"><cfRule type="dataBar" priority="5"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule></conditionalFormatting>`,
+    `<conditionalFormatting sqref="${range('D')}"><cfRule type="colorScale" priority="4"><colorScale><cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/><color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/></colorScale></cfRule></conditionalFormatting>`,
+    `<conditionalFormatting sqref="${range('E')}"><cfRule type="iconSet" priority="3"><iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet></cfRule></conditionalFormatting>`,
+    `<conditionalFormatting sqref="${range('F')}"><cfRule type="cellIs" dxfId="0" priority="2" operator="greaterThan"><formula>0.05</formula></cfRule></conditionalFormatting>`,
+    `<conditionalFormatting sqref="${range('G')}"><cfRule type="top10" dxfId="1" priority="1" rank="3"/></conditionalFormatting>`,
+  ].join('')
+  return writeXlsx([{ name: 'Scorecard', rows, widths: [16, 10, 13, 11, 13, 10, 10], conditionalFormatting: cf }], { styles: CALIBRI_STYLES, theme: OFFICE_THEME })
+}
+
+/**
+ * An Excel table in a built-in table style, and a pivot table over it. The pivot's saved cells are the sums of the
+ * table's rows in Excel's compact layout, so the interactive viewer can recompute it: expand and collapse regions,
+ * filter, sort, or rearrange it in the field list.
+ */
+async function pivotXlsx(): Promise<Uint8Array> {
+  const regions = ['East', 'North', 'South', 'West']
+  const products = ['Gadgets', 'Tools', 'Widgets']
+  const price = [24, 15, 9]
+  const orders = Array.from({ length: 24 }, (_, i) => {
+    const region = i % 4, product = Math.floor(i / 4) % 3, units = 5 + ((i * 7) % 23)
+    return { id: 1001 + i, region, product, units, sales: units * price[product] }
+  })
+  const last = orders.length + 1
+
+  // Orders: the source table.
+  const orderRows: XRow[] = [
+    ['Order', 'Region', 'Product', 'Units', 'Sales'].map((v) => ({ v })),
+    ...orders.map((o) => [{ v: o.id }, { v: regions[o.region] }, { v: products[o.product] }, { v: o.units, s: C.int }, { v: o.sales, s: C.money }]),
+  ]
+  const tableXml = `${XML}<table xmlns="${SML}" id="1" name="Orders" displayName="Orders" ref="A1:E${last}" totalsRowShown="0">` +
+    `<autoFilter ref="A1:E${last}"/><tableColumns count="5">${['Order', 'Region', 'Product', 'Units', 'Sales'].map((n, i) => `<tableColumn id="${i + 1}" name="${n}"/>`).join('')}</tableColumns>` +
+    '<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>'
+
+  // Summary: Sum of Sales by Region, then Product, in compact form (subtotals at the top of each region).
+  const sum = (pred: (o: typeof orders[number]) => boolean) => orders.filter(pred).reduce((t, o) => t + o.sales, 0)
+  const summaryRows: XRow[] = [
+    [{ v: 'Sales by region and product', s: C.title }],
+    [{ v: 'A pivot table over the Orders table. Open it with interactive sheets to change it.', s: C.note }],
+    [{ v: 'Row Labels' }, { v: 'Sum of Sales' }],
+  ]
+  const rowItems: string[] = []
+  regions.forEach((region, r) => {
+    summaryRows.push([{ v: region }, { v: sum((o) => o.region === r), s: C.money }])
+    rowItems.push(`<i>${r ? `<x v="${r}"/>` : '<x/>'}</i>`)
+    products.forEach((product, p) => {
+      summaryRows.push([{ v: product }, { v: sum((o) => o.region === r && o.product === p), s: C.money }])
+      rowItems.push(`<i r="1">${p ? `<x v="${p}"/>` : '<x/>'}</i>`)
+    })
+  })
+  summaryRows.push([{ v: 'Grand Total' }, { v: sum(() => true), s: C.money }])
+  rowItems.push('<i t="grand"><x/></i>')
+  const pivotEnd = summaryRows.length
+
+  const items = (n: number) => `<items count="${n + 1}">${Array.from({ length: n }, (_, i) => `<item x="${i}"/>`).join('')}<item t="default"/></items>`
+  const numberField = (name: string, values: number[], integer: boolean) =>
+    `<cacheField name="${name}" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1"${integer ? ' containsInteger="1"' : ''} minValue="${Math.min(...values)}" maxValue="${Math.max(...values)}"/></cacheField>`
+  const cacheXml = `${XML}<pivotCacheDefinition xmlns="${SML}" xmlns:r="${OFFICE_REL}" r:id="rId1" refreshOnLoad="0" createdVersion="8" refreshedVersion="8" minRefreshableVersion="3" recordCount="${orders.length}">` +
+    `<cacheSource type="worksheet"><worksheetSource ref="A1:E${last}" sheet="Orders"/></cacheSource><cacheFields count="5">` +
+    numberField('Order', orders.map((o) => o.id), true) +
+    `<cacheField name="Region" numFmtId="0"><sharedItems count="${regions.length}">${regions.map((v) => `<s v="${v}"/>`).join('')}</sharedItems></cacheField>` +
+    `<cacheField name="Product" numFmtId="0"><sharedItems count="${products.length}">${products.map((v) => `<s v="${v}"/>`).join('')}</sharedItems></cacheField>` +
+    numberField('Units', orders.map((o) => o.units), true) +
+    numberField('Sales', orders.map((o) => o.sales), true) +
+    '</cacheFields></pivotCacheDefinition>'
+  const recordsXml = `${XML}<pivotCacheRecords xmlns="${SML}" count="${orders.length}">` +
+    orders.map((o) => `<r><n v="${o.id}"/><x v="${o.region}"/><x v="${o.product}"/><n v="${o.units}"/><n v="${o.sales}"/></r>`).join('') + '</pivotCacheRecords>'
+  const pivotXml = `${XML}<pivotTableDefinition xmlns="${SML}" name="SalesPivot" cacheId="1" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values" grandTotalCaption="Grand Total" updatedVersion="8" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="8" outline="1" outlineData="1" multipleFieldFilters="0" rowHeaderCaption="Row Labels">` +
+    `<location ref="A3:B${pivotEnd}" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="5">` +
+    '<pivotField showAll="0"/>' +
+    `<pivotField axis="axisRow" showAll="0">${items(regions.length)}</pivotField>` +
+    `<pivotField axis="axisRow" showAll="0">${items(products.length)}</pivotField>` +
+    '<pivotField showAll="0"/><pivotField dataField="1" showAll="0"/></pivotFields>' +
+    `<rowFields count="2"><field x="1"/><field x="2"/></rowFields><rowItems count="${rowItems.length}">${rowItems.join('')}</rowItems>` +
+    '<colItems count="1"><i/></colItems><dataFields count="1"><dataField name="Sum of Sales" fld="4" baseField="0" baseItem="0" numFmtId="164"/></dataFields>' +
+    '<pivotTableStyleInfo name="PivotStyleMedium9" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/></pivotTableDefinition>'
+
+  return writeXlsx([
+    { name: 'Summary', rows: summaryRows, widths: [24, 16], rels: [{ id: 'rId1', type: `${OFFICE_REL}/pivotTable`, target: '../pivotTables/pivotTable1.xml' }] },
+    { name: 'Orders', rows: orderRows, widths: [10, 10, 11, 9, 11], rels: [{ id: 'rId1', type: `${OFFICE_REL}/table`, target: '../tables/table1.xml' }], tableParts: ['rId1'] },
+  ], {
+    styles: CALIBRI_STYLES,
+    theme: OFFICE_THEME,
+    workbookTail: '<pivotCaches><pivotCache cacheId="1" r:id="rIdCache"/></pivotCaches>',
+    workbookRels: [{ id: 'rIdCache', type: `${OFFICE_REL}/pivotCacheDefinition`, target: 'pivotCache/pivotCacheDefinition1.xml' }],
+    parts: [
+      { path: 'xl/tables/table1.xml', xml: tableXml, contentType: `${SML_CT}.table+xml` },
+      { path: 'xl/pivotTables/pivotTable1.xml', xml: pivotXml, contentType: `${SML_CT}.pivotTable+xml` },
+      { path: 'xl/pivotTables/_rels/pivotTable1.xml.rels', xml: `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${OFFICE_REL}/pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition1.xml"/></Relationships>`, contentType: '' },
+      { path: 'xl/pivotCache/pivotCacheDefinition1.xml', xml: cacheXml, contentType: `${SML_CT}.pivotCacheDefinition+xml` },
+      { path: 'xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels', xml: `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${OFFICE_REL}/pivotCacheRecords" Target="pivotCacheRecords1.xml"/></Relationships>`, contentType: '' },
+      { path: 'xl/pivotCache/pivotCacheRecords1.xml', xml: recordsXml, contentType: `${SML_CT}.pivotCacheRecords+xml` },
+    ],
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Charts: the repo's synthetic chart gallery, one chart per family
 // ---------------------------------------------------------------------------
 
@@ -765,6 +975,8 @@ const samples: Array<[string, () => Promise<Uint8Array> | Uint8Array]> = [
   ['operating-budget.xlsx', budgetXlsx],
   ['sales-ledger.xlsx', ledgerXlsx],
   ['sparkline-dashboard.xlsx', sparklineDashboardXlsx],
+  ['store-scorecard.xlsx', scorecardXlsx],
+  ['sales-pivot.xlsx', pivotXlsx],
   ['product-launch.pptx', launchPptx],
   ['chart-gallery.docx', chartsDocx],
   ['design-review.odt', notesOdt],

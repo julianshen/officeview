@@ -17,6 +17,8 @@ import BrandTheme from './examples/BrandTheme'
 import BrandThemeSrc from './examples/BrandTheme.tsx?raw'
 import UserWatermark from './examples/UserWatermark'
 import UserWatermarkSrc from './examples/UserWatermark.tsx?raw'
+import StreamViewer from './examples/StreamViewer'
+import StreamViewerSrc from './examples/StreamViewer.tsx?raw'
 import './demos.css'
 import './examples.css'
 
@@ -42,6 +44,7 @@ const EXAMPLES: Example[] = [
   { id: 'custom-states', title: 'Custom loading and errors', summary: 'Own the loading, error and notice UI with the useOfficeFile hook, then render with <OfficeDoc>.', uses: ['useOfficeFile()', '<OfficeDoc>'], Component: CustomStates, source: CustomStatesSrc, name: 'CustomStates.tsx', file: 'operating-budget.xlsx' },
   { id: 'brand-theme', title: 'Brand colours', summary: 'Re-brand the viewer chrome in light and dark themes by overriding its CSS tokens.', uses: ['theme', '--ov-color-*'], Component: BrandTheme, source: BrandThemeSrc, name: 'BrandTheme.tsx', file: 'product-launch.pptx' },
   { id: 'user-watermark', title: 'Per-user watermark', summary: 'Stamp each page with the viewer\'s identity and the date, and turn off copy and print.', uses: ['watermark', 'allowCopy', 'allowPrint'], Component: UserWatermark, source: UserWatermarkSrc, name: 'UserWatermark.tsx', file: 'quarterly-review.docx' },
+  { id: 'stream', title: 'Server streaming', summary: 'Open a document your server renders and streams over a WebSocket, so the file never reaches the browser. Needs a stream server: run the reference one locally with bun run stream:demo --origin set to this page\'s origin.', uses: ['StreamSource', 'onStreamNotice'], Component: StreamViewer, source: StreamViewerSrc, name: 'StreamViewer.tsx' },
 ]
 
 const fromHash = () => EXAMPLES.find((e) => `#${e.id}` === location.hash) ?? EXAMPLES[0]

@@ -10,22 +10,28 @@ const NAV: DocNav = [
 ]
 
 const tree = `src/
-  components/   React components: OfficeFile, OfficeDoc, toolbar, interactive sheet viewer
+  components/   React components: OfficeFile, OfficeDoc, toolbar, interactive sheet viewer,
+                pivot controls (xlsx/pivot), stream-session views (remote/)
   core/         zip reader, byte streams, fonts, search, selection, zoom, watermark
   docx/         Word parser and layout engine (pagination, line breaking, tables)
   odt/ odf/     OpenDocument Text parser, mapped onto the Word model
   rtf/          Rich Text parser, mapped onto the Word model
-  xlsx/         spreadsheet parser, formula engine, grid renderer, interactive view
+  xlsx/         spreadsheet parser, formula engine, grid renderer, interactive view,
+                conditional formatting (cf/), pivots, table styles, sparklines
   pptx/         presentation parser, slide renderer, slide appearance
   drawing/      DrawingML shapes, pictures and preset geometry shared by all formats
   charts/       the chart engine (lazy)
   slideshow/    the show engine: timing, transitions, WebGL2 and Canvas 2D (lazy)
   render/       getPaintables: one paint closure per page, sheet or slide
+  stream/       the stream-session client and wire format (lazy)
+  core-entry.ts the React-free officeview/core entry
   worker/       the viewer worker and the render-to-bitmap worker
   styles/       officeview.css (Tailwind, scoped to the theme root)
   demo/         the dev demo (bun run dev)
   debug/        harness pages for browser and performance tests
   testdata/     builders that write OOXML/ODF test documents
+server/         the reference stream server (a private workspace, not published)
+fontpack/       the stream server's pinned open-licence fonts
 tests/          Vitest suites (jsdom + node-canvas) and Playwright specs
 scripts/        corpus fetch/report, goldens, harnesses, site samples
 site/           this website
@@ -202,6 +208,7 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
             [c("img-src 'self' blob:"), 'Embedded pictures are decoded from blob URLs, and Print renders pages to blob images.'],
             [c("media-src 'self' blob:"), 'Audio and video on slides, played from blob URLs during a slideshow.'],
             [c("worker-src 'self'"), 'The viewer worker for large spreadsheets (served from your origin).'],
+            [c('connect-src wss://your-stream-server'), <>A <a href={href('docs/#streaming')}>stream session</a>'s WebSocket, and the origin of {c('streamFonts.baseUrl')} if the font pack is served elsewhere.</>],
             [c("style-src 'self'"), <>Link {c('officeview/style.css')} as a stylesheet file. The Presenter View window inherits the page's CSP and loads the same stylesheet URL.</>],
           ]}
         />
@@ -221,6 +228,8 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
           <li><strong>Reuse the parsed model.</strong> If you show the same file twice, parse it once with {c('loadOfficeFile')} and pass it to several {c('<OfficeDoc>')}s.</li>
           <li><strong>Dispose headless paint results.</strong> {c('getPaintables()')} holds fonts and decoded images until you call {c('dispose()')}.</li>
           <li><strong>Large spreadsheets</strong> belong in the worker: pass {c('viewerWorker')} with {c('interactiveSheets')}.</li>
+          <li>Table and pivot styles, pivots, slicers, timelines, sparklines and conditional formatting are lazy chunks too, loaded only for workbooks that use them. A host that calls {c('renderSheet')} directly awaits {c('preloadTableStyles()')} and {c('preloadSparklines()')} first.</li>
+          <li><strong>Server-side parsing of large workbooks</strong> can pass {c('shareCellStyles: true')} to {c('parseXlsx')}: cells with the same format share one style object, which saves memory. Do not mutate those styles.</li>
           <li>Canvas backing stores follow {c('devicePixelRatio')} (capped at 3), and only visible pages re-render when zoomed.</li>
         </ul>
       </Section>
@@ -229,7 +238,9 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
         <ul>
           <li>The page region is a focusable {c('role="region"')} labelled “Document viewer”. Find, zoom, Present and the toolbar are keyboard operable, and touch targets are 44 px on coarse pointers.</li>
           <li>Charts are exposed to assistive technology as images labelled with a description of their data.</li>
-          <li>The interactive spreadsheet grid is a single Tab stop with arrow-key navigation, announced selection and keyboard sorting, filtering and resizing.</li>
+          <li>The interactive spreadsheet grid is a single Tab stop with arrow-key navigation, announced selection and keyboard sorting, filtering and resizing. Pivot controls are reached from the cell: Alt+↓ opens a menu, Alt+→ / Alt+← expand and collapse.</li>
+          <li>Conditional formatting is announced per cell (“Data bar, 40% of range”, “Icon 2 of 3”, or “Conditional formatting unavailable”).</li>
+          <li>A stream session gives screen readers a text layer when the server allows it.</li>
           <li>The slideshow follows {c('prefers-reduced-motion')} unless you set {c('slideShowMotion')}.</li>
           <li>
             Text is painted on canvas, so screen readers cannot read the page body the way they read HTML. If your readers
@@ -297,7 +308,7 @@ vi.mock('officeview', () => ({
         </p>
         <Code lang="bash">{`sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev   # macOS: brew install pkg-config cairo pango libpng jpeg giflib librsvg
 git clone https://github.com/julianshen/officeview && cd officeview
-bun install
+bun install          # also installs the server/ workspace (the reference stream server)
 bun run dev          # demo app at http://localhost:5173: open files or generated samples
 bun run site:dev     # this website at http://localhost:5174/officeview/`}</Code>
         <Table
@@ -310,6 +321,11 @@ bun run site:dev     # this website at http://localhost:5174/officeview/`}</Code
             [c('bun scripts/fetch-corpus.ts'), 'Download the real-file corpus, pinned to upstream commits and verified by SHA-256.'],
             [c('bun scripts/corpus-report.ts'), 'Run every corpus file through the pipeline and fail on degraded output.'],
             [c('bun run site:build'), 'Build this website into site-dist/.'],
+            [c('bun run test:server'), 'The stream server\'s tests (needs ffmpeg for the media tests).'],
+            [c('bun run typecheck:server'), 'Type-check the stream server.'],
+            [c('bun run test:browser:stream'), 'Playwright specs of the stream viewer against the reference server.'],
+            [c('bun run stream:demo'), 'Run the reference stream server in demo mode on the corpus.'],
+            [c('bun run gates:core'), <>Check that {c('officeview/core')} stays small and loads no parser or painter.</>],
           ]}
         />
       </Section>
@@ -318,8 +334,8 @@ bun run site:dev     # this website at http://localhost:5174/officeview/`}</Code
         <H3>What CI runs</H3>
         <p>
           On every push and pull request, <a href={`${REPO}/blob/main/.github/workflows/ci.yml`}>ci.yml</a> type-checks, fetches
-          the corpus, runs the suite without the pixel-golden files, builds, and runs the corpus report. A second job runs the
-          slideshow Playwright project on SwiftShader WebGL2. <a href={`${REPO}/blob/main/.github/workflows/pages.yml`}>pages.yml</a>{' '}
+          the corpus, runs the suite without the pixel-golden files, builds, and runs the corpus report. Other jobs run the stream
+          server's tests and the slideshow Playwright project on SwiftShader WebGL2. <a href={`${REPO}/blob/main/.github/workflows/pages.yml`}>pages.yml</a>{' '}
           builds this site.
         </p>
         <Code lang="bash">{`bun scripts/fetch-corpus.ts
@@ -349,6 +365,7 @@ bun scripts/golden.ts compare <file.docx> --name my-doc`}</Code>
             <a href={`${REPO}/blob/main/.github/workflows/publish.yml`}>publish workflow</a> checks that the tag matches{' '}
             {c('package.json')}, builds, and publishes to npm with provenance.
           </li>
+          <li>Once the version is on npm, bump {c('officeview')} in {c('examples/*/package.json')} and their lockfiles.</li>
         </ol>
         <Note>
           <p>

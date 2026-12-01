@@ -5,8 +5,8 @@ import { REPO, href, mount } from './layout'
 const NAV: DocNav = [
   ['Getting started', [['introduction', 'Introduction'], ['installation', 'Installation'], ['getting-started', 'Quick start'], ['sizing', 'Sizing the viewer'], ['formats', 'Supported formats']]],
   ['Components', [['officefile', '<OfficeFile>'], ['officedoc', '<OfficeDoc>'], ['props', 'Props reference'], ['viewer-handle', 'OfficeViewerHandle']]],
-  ['Loading documents', [['sources', 'Byte sources'], ['progress', 'Progress'], ['authentication', 'Authenticated downloads'], ['load-office-file', 'loadOfficeFile()'], ['use-office-file', 'useOfficeFile()']]],
-  ['Features', [['theming', 'Theming'], ['search', 'Search and selection'], ['protection', 'Copy and print'], ['watermarks', 'Watermarks'], ['server-headers', 'Server headers'], ['slideshow', 'Slideshow'], ['spreadsheets', 'Interactive spreadsheets'], ['charts', 'Charts'], ['fonts', 'Fonts']]],
+  ['Loading documents', [['sources', 'Byte sources'], ['progress', 'Progress'], ['authentication', 'Authenticated downloads'], ['load-office-file', 'loadOfficeFile()'], ['use-office-file', 'useOfficeFile()'], ['streaming', 'Server streaming']]],
+  ['Features', [['theming', 'Theming'], ['search', 'Search and selection'], ['protection', 'Copy and print'], ['watermarks', 'Watermarks'], ['server-headers', 'Server headers'], ['slideshow', 'Slideshow'], ['spreadsheets', 'Interactive spreadsheets'], ['pivots', 'Tables and pivots'], ['conditional-formatting', 'Conditional formatting'], ['charts', 'Charts'], ['fonts', 'Fonts']]],
   ['Reference', [['low-level', 'Low-level API'], ['types', 'Types'], ['limitations', 'Known limitations']]],
 ]
 
@@ -69,7 +69,8 @@ function Content() {
         <p className="doc-lead">
           officeview is a set of React components that render Office documents on an HTML {c('<canvas>')}. It parses
           the file in the browser, lays it out the way Office does, and paints each page. Nothing is uploaded and no
-          HTML conversion takes place, so pages keep their geometry, pagination and fonts.
+          HTML conversion takes place, so pages keep their geometry, pagination and fonts. If the file must not reach the
+          browser at all, your server can render it and stream the result instead (see <a href="#streaming">Server streaming</a>).
         </p>
         <p>
           Most applications need one component, {c('<OfficeFile>')}, which loads a file from almost any source and shows
@@ -93,6 +94,15 @@ bun add officeview`}</Code>
           React 18 or later is a peer dependency. The package is ESM-only and ships TypeScript declarations. The
           toolbar uses {c('lucide-react')} and {c('motion')} (pinned to {c('14.4.0')}), both loaded in lazy chunks.
         </p>
+        <Table
+          head={['Import', 'What it is']}
+          rows={[
+            [c("'officeview'"), 'The components, the loaders and the low-level parse and paint API.'],
+            [c("'officeview/style.css'"), 'The viewer stylesheet. Required.'],
+            [c("'officeview/worker'"), <>The viewer worker for large spreadsheets. See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
+            [c("'officeview/core'"), <>A React-free entry for <a href="#streaming">server streaming</a>: {c('isStreamSource')}, {c('StreamSourceMisuseError')}, the {c('StreamSource')} type and {c('loadStreamRuntime()')}, which loads the stream client on demand.</>],
+          ]}
+        />
       </Section>
 
       <Section id="getting-started" title="Quick start">
@@ -147,7 +157,7 @@ export function App() {
           head={['Format', 'Rendered']}
           rows={[
             [<span className="fmt fmt-docx">DOCX</span>, 'Paragraph and character styles, lists, tables (spans, merges, repeating headers, shading, borders), inline and floating images, headers and footers with PAGE/NUMPAGES fields, sections, charts.'],
-            [<span className="fmt fmt-xlsx">XLSX</span>, 'Sheets, shared strings, number formats, fonts, fills, borders, merged cells, column widths and row heights, formulas (built-in engine), images, charts. Optional interactive grid viewer.'],
+            [<span className="fmt fmt-xlsx">XLSX</span>, 'Sheets, shared strings, number formats, fonts, fills, borders, merged cells, column widths and row heights, formulas (built-in engine), images, charts, sparklines, table and pivot table styles, slicers, timelines, conditional formatting. Optional interactive grid viewer, in which pivot tables can be changed.'],
             [<span className="fmt fmt-pptx">PPTX</span>, 'Shapes, text bodies, pictures with cropping, tables with table styles, master and layout backgrounds and artwork, charts. Full-screen slideshow with transitions, animations and media.'],
             [<span className="fmt fmt-odt">ODT</span>, 'Paragraph and text styles, headings and outline numbering, lists, tables, images, page layouts, headers and footers, page fields. Laid out by the Word engine.'],
             [<span className="fmt fmt-rtf">RTF</span>, 'Runs, font and colour tables, alignment, spacing, sections, Unicode and code-page escapes, tables, PNG and JPEG pictures, list paragraphs.'],
@@ -159,7 +169,7 @@ export function App() {
         <Code>{`import { OfficeFile } from 'officeview'
 
 <OfficeFile
-  data={source}                       // see Byte sources
+  data={source}                       // see Byte sources and Server streaming
   loading={({ loaded, total }) => <Progress loaded={loaded} total={total} />}
   error={(message) => <p role="alert">{message}</p>}
   theme="system"
@@ -169,10 +179,14 @@ export function App() {
           <a href="#viewer-handle">ref</a> to the viewer.
         </p>
         <Props rows={[
-          ['data', 'ByteSource | null | undefined', '', <>The file. See <a href="#sources">Byte sources</a>. Changing it loads the new file. While it is {c('null')}, the loading state is shown.</>],
+          ['data', 'ByteSource | StreamSource | Promise<…> | null | undefined', '', <>The file, or a stream session. See <a href="#sources">Byte sources</a> and <a href="#streaming">Server streaming</a>. Changing it loads the new file. While it is {c('null')}, the loading state is shown.</>],
           ['loading', 'ReactElement | ((p: Progress) => ReactElement) | null', '', 'Shown while loading. The function form receives live download progress.'],
           ['error', '(message: string) => ReactElement', '', <>Shown when the file cannot be read. Use {c('useOfficeFile')} for structured error codes.</>],
           ['viewerWorker', '() => Worker', '', <>Factory for the module worker that opens large spreadsheets with {c('interactiveSheets')}. See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
+          ['streamClient', '(source: StreamSource) => WebSocket', '', <>Opens a stream session's socket. Default {c('new WebSocket(source.url)')}. See <a href="#streaming">Server streaming</a>.</>],
+          ['streamFonts', '{ baseUrl: string }', '', 'Where you serve the stream server\'s font pack, for sessions that send drawing commands.'],
+          ['onStreamNotice', '(notice: { code: string; unit?: number }) => void', '', 'Notices of a stream session: load notices, page failures, resumes, and the code a session ended with.'],
+          ['streamSheets', "'tiles' | 'units'", '', 'How a streamed workbook is shown. Unset: tiles with selection, find and copy where the server supports them.'],
         ]} />
       </Section>
 
@@ -242,8 +256,9 @@ const viewer = useRef<OfficeViewerHandle>(null)
         </Note>
         <Note>
           <p>
-            Rendering starts once the last byte has arrived: DOCX, XLSX and PPTX are zip files whose index sits at the end.
-            Streaming makes the download visible, not the first page faster.
+            With a byte source, rendering starts once the last byte has arrived: DOCX, XLSX and PPTX are zip files whose
+            index sits at the end. Streaming the download makes it visible, not the first page faster. With{' '}
+            <a href="#streaming">server streaming</a>, pages are painted as the server sends them.
           </p>
         </Note>
         <p>
@@ -321,7 +336,40 @@ function Viewer({ url }: { url: string }) {
         />
         <p>
           Options: {c('onProgress')}, {c('onProtection')}, {c('onWatermark')}, {c('onHeaders')} (the response headers of
-          the download), {c('interactiveSheets')} and {c('viewerWorker')}.
+          the download), {c('interactiveSheets')}, {c('viewerWorker')}, and the stream options of{' '}
+          <a href="#streaming">Server streaming</a>. For a stream source, {c('document')} is a remote document that{' '}
+          {c('<OfficeDoc>')} renders, and an error {c('code')} can be a stream error code.
+        </p>
+      </Section>
+
+      <Section id="streaming" title="Server streaming" lead="Your server renders the file and streams the result. The file never reaches the browser.">
+        <Code>{`import { OfficeFile, type StreamSource } from 'officeview'
+
+const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/stream?doc=report', token }
+
+<OfficeFile data={source} onStreamNotice={(n) => console.log(n.code)} />`}</Code>
+        <p>
+          A {c('StreamSource')} is {c("{ kind: 'stream', url, token? }")}. {c('url')} is your server's WebSocket endpoint;{' '}
+          {c('token')} is optional proof for your server's open decision, sent once at the start of the session. You need a
+          server that speaks officeview's stream protocol. The reference server is in{' '}
+          <a href={`${REPO}/tree/main/server`}>server/</a>; it is not published to npm, and a deployment supplies its own
+          authorization and document lookup.
+        </p>
+        <p>The viewer paints pages, slides or sheet tiles as they arrive. When the server allows it, a reader also gets:</p>
+        <ul>
+          <li>search, text selection and copy, and a screen-reader text layer, all answered by the server;</li>
+          <li>print, and presenting a deck with speaker notes, animations and audio;</li>
+          <li>workbooks as tiles with selection, keyboard navigation, resizing, find and copy, and sort and filter on a server that supports them.</li>
+        </ul>
+        <p>
+          There is no zoom in a streamed document, and the {c('watermark')} prop is ignored: the server paints the mark. A
+          dropped connection resumes for up to 30 seconds; a session that ends shows its code and calls{' '}
+          {c('onStreamNotice')}. The stream client is a lazy chunk, so pages that only open files never download it.
+        </p>
+        <p>
+          A {c('StreamSource')} never reaches {c('fetch')}: {c('loadOfficeFile')} throws {c('StreamSourceMisuseError')} if
+          given one. {c('isStreamSource(value)')} tests for one. Both are exported from {c("'officeview'")} and, without
+          React, from {c("'officeview/core'")}.
         </p>
       </Section>
 
@@ -516,7 +564,7 @@ const createViewerWorker = () =>
           With Vite, set {c("worker: { format: 'es' }")}.
         </p>
         <ul>
-          <li><strong>View-only.</strong> Sorting, filtering and resizing never change the file.</li>
+          <li><strong>View-only.</strong> Sorting, filtering, resizing and pivot changes never change the file.</li>
           <li><strong>Formulas.</strong> Small files are recalculated by the built-in engine; large files show their saved values, with a notice.</li>
           <li><strong>Capacity.</strong> The full 1,048,576 × 16,384 grid is addressable; memory budgets differ for desktop and mobile.</li>
         </ul>
@@ -535,6 +583,48 @@ const createViewerWorker = () =>
           <a href={`${REPO}/blob/main/docs/validation/xlsx-sparklines.md`}>sparkline validation record</a> for the verified scope.
         </p>
         <p>The README covers admission limits, filter semantics and accessibility in detail.</p>
+      </Section>
+
+      <Section id="pivots" title="Tables and pivots">
+        <p>
+          Excel tables and pivot tables are drawn in their table styles (the built-in styles and custom ones), and slicers
+          and timelines in their styles, in every view, print and export included. A pivot opens as saved. In the
+          interactive viewer you can change it, and it is recomputed from the data saved with it:
+        </p>
+        <ul>
+          <li>expand and collapse items with the ± buttons, or Alt+→ / Alt+← on the cell;</li>
+          <li>filter (label, value, date, top 10), sort and pick a report-filter item from the field dropdowns, or Alt+↓;</li>
+          <li>move fields in the field list (<strong>Pivot fields</strong> in the toolbar), change a value's summary function, "Show Values As" and number format, and group dates and numbers;</li>
+          <li>select or clear a slicer item, and pick or clear a timeline range or level;</li>
+          <li>go back with <strong>Reset to saved view</strong>.</li>
+        </ul>
+        <p>
+          Cell references into the pivot, {c('GETPIVOTDATA')} formulas and linked charts follow the change. Only pivots the
+          viewer can reproduce exactly from their saved data become interactive, and a change Excel was not measured on is
+          refused with a message, never guessed. Print shows a changed pivot as saved. Try it in the{' '}
+          <a href={href('demos/#pivot')}>pivot demo</a>.
+        </p>
+        <p>
+          Hosts that call {c('renderSheet')} directly must first {c('await preloadTableStyles()')}; {c('getPaintables')} and
+          the components load the styles themselves. See the{' '}
+          <a href={`${REPO}/blob/main/docs/validation/xlsx-pivots.md`}>pivot validation record</a>.
+        </p>
+      </Section>
+
+      <Section id="conditional-formatting" title="Conditional formatting">
+        <p>
+          Excel conditional formatting is drawn in every view, print and export included: highlight rules (cell values,
+          text, dates, blanks and errors, top and bottom, above and below average, duplicates), formula rules, colour scales,
+          data bars and icon sets. Screen readers hear the result, for example “Data bar, 40% of range”.
+        </p>
+        <p>
+          A rule is drawn only where it was checked against Excel's own rendering. Anything else keeps the cell's base
+          formatting and is announced as “Conditional formatting unavailable”: for example some colour scales over hidden
+          rows or merged cells, data bars with percent bounds, the star, rating and flag icon sets, and date rules once the
+          workbook has stayed open past midnight. Try it in the <a href={href('demos/#scorecard')}>conditional formatting
+          demo</a>; the full list is in the{' '}
+          <a href={`${REPO}/blob/main/docs/validation/xlsx-cf.md`}>validation record</a>.
+        </p>
       </Section>
 
       <Section id="charts" title="Charts">
@@ -578,6 +668,7 @@ const createViewerWorker = () =>
 const pkg = await OfficePackage.load(bytes)   // the zip, with a cached part reader
 const docx = await parseDocx(pkg)
 const xlsx = await parseXlsx(pkg, { valuePolicy: 'engine' })   // or 'cached': saved values only
+// parseXlsx(pkg, { shareCellStyles: true }): cells with one format share one style object (do not mutate it)
 const pptx = await parsePptx(pkg)
 const odt  = await parseOdt(pkg)              // a DocxDocument
 const rtf  = parseRtf(bytes)                  // RTF is not a zip; isRtf(bytes) tests for it`}</Code>
@@ -611,6 +702,7 @@ pages.dispose()`}</Code>
             [c('renderPageBitmap(worker, request)'), <>Render a page to an {c('ImageBitmap')} in a worker ({c('officeview/worker')}). {c('isWorkerRenderSupported()')} checks for OffscreenCanvas.</>],
             [c('protectionFromHeaders(headers) / watermarkFromHeaders(headers)'), 'Read the server headers yourself.'],
             [c('clampZoom, stepZoom, zoomAt, …'), 'The zoom maths behind the viewer, for custom controls.'],
+            [c('preloadCharts() / preloadSparklines() / preloadTableStyles()'), <>Load the lazy chart, sparkline and table-style code before calling {c('renderSheet')} or {c('renderSlide')} directly. {c('getPaintables')} loads them itself.</>],
           ]}
         />
       </Section>
@@ -622,6 +714,7 @@ pages.dispose()`}</Code>
   OfficeViewerHandle, SlideShowSession,      // slideshow control
   SlideShowErrorCode, SlideShowDiagnostic,
   ByteSource, HttpSource, Progress,          // loading
+  StreamSource,                              // server streaming
   WatermarkOptions, ProtectionPolicy,        // protection
   DocxDocument, XlsxDocument, PptxDocument,  // parsed models
   Paintable, PaintableArray, PaintOptions,   // painting
@@ -642,6 +735,8 @@ pages.dispose()`}</Code>
           <li>ODT does not render text boxes, vector shapes, multi-column text or nested tables.</li>
           <li>3-D transitions and Morph are close look-alikes of PowerPoint, not frame-exact copies. There is no pen or laser pointer.</li>
           <li>The interactive spreadsheet viewer is experimental; Safari, physical touch devices and VoiceOver have not been verified.</li>
+          <li>Conditional formatting that Excel's rendering has not verified keeps its base formatting. Pivot changes Excel was not measured on are refused.</li>
+          <li>A streamed document has no zoom, and needs a server that speaks officeview's stream protocol.</li>
           <li>Copy and print prevention and watermarks are deterrents, not DRM.</li>
         </ul>
         <p>
