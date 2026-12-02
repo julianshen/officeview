@@ -297,6 +297,71 @@ it('controls no longer carry inline 44 px targets (coarse classes do)', async ()
 - [ ] **Step 4: Runtime-verify.** On the site dev server, screenshot the Region filter on `demos/#ledger` in light and dark, at desktop and 390 px. Include the before shots from 2026-12-01 (`.playwright-mcp/filter-before*.png`).
 - [ ] **Step 5: Open the PR** with the evidence-pr skill. Title: `feat(ui): neutral compact look — tokens, kit and filter menu (restyle 1/5)`. Note in the body that other surfaces still use the old layouts with the new colours until stages 2–5.
 
+### Task 5: Every visual value is themeable (owner, 2026-12-02: "make it themeable", option 1)
+
+The owner asked for the new look to be themeable. Option 1 was chosen: every visual value the kit and the filter menu use becomes a `--ov-*` custom property that a host can override on the theme root, with no new JavaScript API. Ready-made palettes (option 2) are a possible later stage, not this task.
+
+**Files:**
+- Modify: `src/styles/officeview.css`:
+  - the token blocks
+  - the `@theme` map
+  - the `[data-ov-theme-root]` base rule (font)
+- Modify: `src/styles/tokens.ts`
+- Modify: `src/components/ui/kit.ts`
+- Modify: `README.md`, the theming section and token table
+- Modify: `CHANGELOG.md`, the `[Unreleased]` entry from Task 1
+- Test: `tests/ui-theme-foundation.test.tsx`, `tests/ui-kit.test.ts`, `tests/readme-tokens.test.ts`, `tests/browser/ui-restyle-filter.spec.ts`
+
+**Interfaces:**
+- Produces the new tokens below. Each has a default and can be overridden by a host on `[data-ov-theme-root]`.
+- Colour tokens go in all three blocks: light, dark and system-dark. The others go in the light block only, because they don't vary with the theme.
+
+  | Token | Default | Utility it backs |
+  | --- | --- | --- |
+  | `--ov-color-destructive` | `#dc2626`, both themes | `ov:bg-destructive` |
+  | `--ov-color-on-destructive` | `#ffffff`, both themes | `ov:text-on-destructive` |
+  | `--ov-control-height` | `30px` | kit control height and icon-button size |
+  | `--ov-radius-item` | `4px` | `ov:rounded-item`, menu rows |
+  | `--ov-radius-sheet` | `12px` | `ov:rounded-t-sheet`, bottom sheet top corners |
+  | `--ov-font-family` | `system-ui, -apple-system, "Segoe UI", sans-serif` | the theme root's `font-family` |
+  | `--ov-text-xs` | `11px` | `@theme` `--text-xs` |
+  | `--ov-text-sm` | `12px` | `@theme` `--text-sm` |
+  | `--ov-text-base` | `13px` | `@theme` `--text-base`, and the theme root's `font-size` |
+  | `--ov-font-weight-medium` | `500` | `@theme` `--font-weight-medium` → `ov:font-medium` |
+  | `--ov-font-weight-semibold` | `600` | `@theme` `--font-weight-semibold` → `ov:font-semibold` |
+
+  - White on `#dc2626` is 4.83:1, so it meets AA for text.
+  - Mapping the two font weights also fixes `ov:font-medium` and `ov:font-semibold`, which are not emitted today because of `--*: initial`.
+- `destructive` and `on-destructive` join `CHROME_TOKENS` after `ring`.
+- **Not themeable, on purpose:** the 44 px minimum target on coarse pointers. It is an accessibility floor, not a style. Write that down in the README.
+- **Kit changes:**
+  - `ov:h-[30px]` and `ov:size-[30px]` become the control-height token.
+  - `ov:rounded-[4px]` becomes `ov:rounded-item`.
+  - `ov:rounded-t-[12px]` becomes `ov:rounded-t-sheet`.
+  - `ov:bg-[#dc2626] ov:text-[#ffffff]` becomes `ov:bg-destructive ov:text-on-destructive`.
+  - `ov:font-[500]` becomes `ov:font-medium`; `ov:font-[600]` in FilterDropdown becomes `ov:font-semibold`.
+  - After the change, `kit.ts` contains no hex colour and no px value except `0`/`px` widths. The test enforces this.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ui-theme-foundation`: every new token is present with its default, the colour tokens in all three blocks.
+  - `ui-kit`:
+    - `kit.ts` source has no `#[0-9a-f]{3,8}` and no `\[\d+px\]`.
+    - `buttonCls('destructive')` contains `ov:bg-destructive`.
+    - Control builders reference the control-height token.
+  - `readme-tokens`: the README table lists every new token.
+  - `ui-restyle-filter.spec.ts`, new case:
+    - A host style `[data-ov-theme-root]{--ov-control-height:36px;--ov-radius-control:2px;--ov-font-family:Georgia,serif}` makes OK 36 ± 1 px high with a 2 px radius, and the menu's computed font-family starts with `Georgia`.
+    - A host `--ov-text-base:15px` makes the menu title's font-size 15 px.
+- [ ] **Step 2: Confirm they fail.** Run the three jsdom files and the browser spec. Expected: FAIL on the new tokens.
+- [ ] **Step 3: Implement** as above. Run `bun run build` and grep `dist/style.css` for every new utility, including `font-medium`, `font-semibold`, `rounded-item`, `rounded-t-sheet`, `bg-destructive` and the control-height utility.
+- [ ] **Step 4: Run the checks.**
+  - The Task 3 and Task 4 jsdom and browser sets (`ui-*`, `xlsx-viewer-filter-ui`, `xlsx-viewer-visual-review`, pivot tests, `ui-restyle-filter`, `ui-control-polish`, `ui-chrome-geometry`, `ui-motion`, `viewer-layout-shift`) must PASS.
+  - `bun run build && bun scripts/eager-budget.ts` must print ≤ 38720.
+- [ ] **Step 5: README and CHANGELOG.**
+  - README: list the new tokens, and say the coarse 44 px floor is fixed.
+  - CHANGELOG: extend the Task 1 entry to name the new tokens: density (`--ov-control-height`), type (`--ov-font-family`, `--ov-text-*`, `--ov-font-weight-*`), radii (`--ov-radius-item`, `--ov-radius-sheet`) and destructive colours.
+- [ ] **Step 6: Commit** `feat(ui): make density, type, radii and destructive colour themeable (restyle stage 1)`.
+
 ---
 
 ## Stage 2: Spreadsheet chrome (PR 2, detailed plan when Stage 1 merges)
