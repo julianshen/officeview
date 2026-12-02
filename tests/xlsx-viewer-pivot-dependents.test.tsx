@@ -303,6 +303,8 @@ it('a formula a pivot change leaves stale carries a corner mark with a tooltip a
   expect(marks()).toHaveLength(1)
   expect(marks()[0]!.title).toBe(gridcell(0, 3)!.getAttribute('aria-description'))
   expect(marks()[0]!.getAttribute('aria-hidden')).toBe('true')
+  // Over the paper, so a canvas token: the chrome accent is near-white in dark mode (restyle stage 2).
+  expect(marks()[0]!.style.background).toBe('var(--ov-color-find-active)')
   // Back to the saved view, the mark goes with the notice.
   pickSheet(ui, 'Pivot')
   fireEvent.click(await ui.findByRole('button', { name: 'Filter and sort Region' }, { timeout: 10_000 }))

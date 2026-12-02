@@ -440,7 +440,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
               const cellBox = viewportHeaderBox(projection, scroll, viewport, 'column', col)
               if (cellBox.width > 0 && box.height > 0) staleMarks.push(<span key={`${row}:${col}`} data-officeview-ui="stale-mark" aria-hidden="true" title={value.stale}
                 style={{ position: 'absolute', left: cellBox.x + cellBox.width - Math.min(STALE_MARK_PX, cellBox.width), top: box.y, width: Math.min(STALE_MARK_PX, cellBox.width), height: Math.min(STALE_MARK_PX, box.height),
-                  background: 'var(--ov-color-accent, #0f6cbd)', clipPath: 'polygon(0 0, 100% 0, 100% 100%)', pointerEvents: 'auto' }} />)
+                  background: 'var(--ov-color-find-active)', clipPath: 'polygon(0 0, 100% 0, 100% 100%)', pointerEvents: 'auto' }} />)
             }
             // Positions only (a stream): the cell's place, never its text (a 4b stream also says whether it is selected).
             if (props.positionsOnly) {

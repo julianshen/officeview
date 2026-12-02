@@ -8,6 +8,7 @@ import {
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
 const KIT = 'src/components/ui/kit.ts'
+const MENU = 'src/components/ui/menu.tsx'
 
 describe('ui kit', () => {
   it('every interactive builder carries the compact height, the coarse 44 px floor, disabled and focus styles', () => {
@@ -155,6 +156,22 @@ describe('ui kit', () => {
     if (existsSync(moduleMapFile)) {
       const map = JSON.parse(readFileSync(moduleMapFile, 'utf8')) as ModuleMap
       expect([...eagerModules(map)].some(id => id.replace(/\\/g, '/').endsWith(KIT))).toBe(false)
+    }
+  })
+
+  it('the menu primitive is not in the eager graph', () => {
+    const synthetic: ModuleMap = {
+      'index.js': { modules: ['/repo/src/index.ts'], imports: [], dynamicImports: ['lazy.js'] },
+      'lazy.js': { modules: [`/repo/${MENU}`], imports: [], dynamicImports: [] },
+    }
+    expect([...eagerModules(synthetic)].some(id => id.endsWith(MENU))).toBe(false)
+    const eagerMenu: ModuleMap = { 'index.js': { modules: [`/repo/${MENU}`], imports: [], dynamicImports: [] } }
+    expect([...eagerModules(eagerMenu)].some(id => id.endsWith(MENU))).toBe(true)
+
+    const moduleMapFile = join(__dirname, '..', 'dist', '.module-map.json')
+    if (existsSync(moduleMapFile)) {
+      const map = JSON.parse(readFileSync(moduleMapFile, 'utf8')) as ModuleMap
+      expect([...eagerModules(map)].some(id => id.replace(/\\/g, '/').endsWith(MENU))).toBe(false)
     }
   })
 })

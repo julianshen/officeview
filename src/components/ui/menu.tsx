@@ -1,0 +1,219 @@
+/**
+ * The viewer's menu primitive (restyle stage 2): a trigger button that opens a
+ * `role="menu"` popover, with the arrow-key contract of spec §6.5. Lazy-only,
+ * like the kit and every Lucide icon: never import this from eager code.
+ */
+import {
+  createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  type KeyboardEvent, type ReactElement, type ReactNode, type Ref, type RefObject,
+} from 'react'
+import { Check } from 'lucide-react'
+import { Icon } from '../Icon'
+import { menuItemCls, panelCls, sectionLabelCls, separatorCls } from './kit'
+
+const ITEMS = '[role^=menuitem]:not(:disabled)'
+
+export interface RovingOptions {
+  selector: string
+  orientation: 'vertical' | 'horizontal'
+  loop?: boolean
+}
+
+/** A keydown handler that moves focus among the container's `selector` matches: the arrows of the orientation, Home and End. Disabled matches are skipped. */
+export function useRovingFocus(container: RefObject<HTMLElement | null>, opts: RovingOptions): (e: KeyboardEvent) => void {
+  const { selector, orientation } = opts
+  const loop = opts.loop ?? true
+  return useCallback((e: KeyboardEvent) => {
+    const root = container.current
+    if (!root) return
+    const next = orientation === 'vertical' ? 'ArrowDown' : 'ArrowRight', previous = orientation === 'vertical' ? 'ArrowUp' : 'ArrowLeft'
+    if (e.key !== next && e.key !== previous && e.key !== 'Home' && e.key !== 'End') return
+    const items = [...root.querySelectorAll<HTMLElement>(selector)].filter(el => !(el as HTMLButtonElement).disabled)
+    if (items.length === 0) return
+    const at = items.indexOf(root.ownerDocument.activeElement as HTMLElement)
+    let to: number
+    if (e.key === 'Home') to = 0
+    else if (e.key === 'End') to = items.length - 1
+    else if (at < 0) to = e.key === next ? 0 : items.length - 1
+    else {
+      to = at + (e.key === next ? 1 : -1)
+      if (loop) to = (to + items.length) % items.length
+      else to = Math.max(0, Math.min(items.length - 1, to))
+    }
+    e.preventDefault()
+    items[to]?.focus()
+  }, [container, selector, orientation, loop])
+}
+
+interface MenuContext { close: (refocus: boolean) => void }
+const MenuCtx = createContext<MenuContext>({ close: () => undefined })
+
+export interface MenuTriggerProps {
+  ref: Ref<HTMLButtonElement>
+  'aria-haspopup': 'menu'
+  'aria-expanded': boolean
+  'aria-controls': string
+  onClick: () => void
+  onKeyDown: (e: KeyboardEvent) => void
+}
+
+export interface MenuProps {
+  /** The accessible name of the role="menu" element. */
+  label: string
+  trigger: (props: MenuTriggerProps) => ReactElement
+  children: ReactNode
+  align?: 'start' | 'end'
+}
+
+interface Placement { shift: number; above: boolean }
+const HOME: Placement = { shift: 0, above: false }
+
+export function Menu({ label, trigger, children, align = 'end' }: MenuProps): ReactElement {
+  const [open, setOpen] = useState(false)
+  const [placement, setPlacement] = useState<Placement>(HOME)
+  const button = useRef<HTMLButtonElement | null>(null), panel = useRef<HTMLDivElement | null>(null)
+  const id = useId()
+  const roving = useRovingFocus(panel, { selector: ITEMS, orientation: 'vertical', loop: true })
+
+  const close = useCallback((refocus: boolean) => {
+    setOpen(false)
+    if (refocus) button.current?.focus()
+  }, [])
+
+  // Keep the panel inside the viewport: slide it sideways, or open above the trigger when there is no room below.
+  useLayoutEffect(() => {
+    const el = panel.current
+    if (!open || !el) { setPlacement(HOME); return }
+    const view = el.ownerDocument.defaultView
+    if (!view) return
+    const box = el.getBoundingClientRect(), anchor = button.current?.getBoundingClientRect()
+    const shift = box.right > view.innerWidth ? view.innerWidth - box.right : box.left < 0 ? -box.left : 0
+    const above = Boolean(anchor) && box.bottom > view.innerHeight && anchor!.top - box.height >= 0
+    setPlacement({ shift, above })
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    panel.current?.querySelector<HTMLElement>(ITEMS)?.focus()
+    const outside = (event: Event) => {
+      const target = event.target as Node | null
+      if (target && !panel.current?.contains(target) && !button.current?.contains(target)) setOpen(false)
+    }
+    // The owner document: a viewer rendered into a popup window listens there.
+    const doc = button.current?.ownerDocument ?? document
+    doc.addEventListener('pointerdown', outside, true)
+    return () => doc.removeEventListener('pointerdown', outside, true)
+  }, [open])
+
+  const onPanelKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true) }
+    else if (e.key === 'Tab') close(false)
+    else roving(e)
+  }
+
+  const onTriggerKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); close(true) }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !open) { e.preventDefault(); setOpen(true) }
+  }
+
+  const triggerNode = trigger({
+    ref: button, 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': id,
+    onClick: () => setOpen(o => !o), onKeyDown: onTriggerKeyDown,
+  })
+
+  const side = align === 'end' ? 'ov:right-0' : 'ov:left-0'
+  const vertical = placement.above ? 'ov:bottom-full ov:mb-1' : 'ov:top-full ov:mt-1'
+  return (
+    <div className="ov:relative ov:inline-flex ov:shrink-0">
+      {triggerNode}
+      {open && (
+        <MenuCtx.Provider value={{ close }}>
+          <div
+            ref={panel}
+            id={id}
+            role="menu"
+            aria-label={label}
+            onKeyDown={onPanelKeyDown}
+            style={placement.shift ? { transform: `translateX(${placement.shift}px)` } : undefined}
+            className={`${panelCls('popover')} ov:absolute ${side} ${vertical} ov:z-10 ov:min-w-44`}
+          >
+            {children}
+          </div>
+        </MenuCtx.Provider>
+      )}
+    </div>
+  )
+}
+
+interface ItemShape {
+  role: 'menuitem' | 'menuitemradio'
+  checked?: boolean
+  disabled?: boolean
+  icon?: ReactNode
+  description?: string
+  onActivate: () => void
+  children: ReactNode
+}
+
+function Item({ role, checked, disabled, icon, description, onActivate, children }: ItemShape): ReactElement {
+  const descriptionId = useId()
+  const activate = () => { if (!disabled) onActivate() }
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-checked={checked}
+      aria-describedby={description ? descriptionId : undefined}
+      disabled={disabled}
+      tabIndex={-1}
+      onClick={activate}
+      // Enter and Space activate here, not through the browser's click, so the Space keyup cannot activate twice.
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate() } }}
+      onKeyUp={e => { if (e.key === ' ') e.preventDefault() }}
+      className={menuItemCls}
+    >
+      {role === 'menuitemradio' ? <span className="ov:inline-flex ov:size-4 ov:shrink-0">{checked && <Icon icon={Check} name="check" />}</span> : icon && <span className="ov:inline-flex ov:shrink-0" aria-hidden="true">{icon}</span>}
+      <span className="ov:grow">{children}</span>
+      {description && <span id={descriptionId} className="ov:text-sm ov:text-muted">{description}</span>}
+    </button>
+  )
+}
+
+export interface MenuItemProps {
+  onSelect: () => void
+  disabled?: boolean
+  icon?: ReactNode
+  description?: string
+  children: ReactNode
+}
+
+export function MenuItem({ onSelect, disabled, icon, description, children }: MenuItemProps): ReactElement {
+  const { close } = useContext(MenuCtx)
+  return <Item role="menuitem" disabled={disabled} icon={icon} description={description} onActivate={() => { close(true); onSelect() }}>{children}</Item>
+}
+
+export interface MenuRadioGroupProps<T extends string> {
+  label: string
+  value: T
+  onChange: (v: T) => void
+  options: readonly { value: T; label: string }[]
+}
+
+export function MenuRadioGroup<T extends string>({ label, value, onChange, options }: MenuRadioGroupProps<T>): ReactElement {
+  const { close } = useContext(MenuCtx)
+  return (
+    <div role="group" aria-label={label}>
+      {options.map(option => (
+        <Item key={option.value} role="menuitemradio" checked={option.value === value} onActivate={() => { close(true); onChange(option.value) }}>{option.label}</Item>
+      ))}
+    </div>
+  )
+}
+
+export function MenuSeparator(): ReactElement {
+  return <div role="separator" className={separatorCls} />
+}
+
+export function MenuLabel({ children }: { children: ReactNode }): ReactElement {
+  return <div aria-hidden="true" className={sectionLabelCls}>{children}</div>
+}
