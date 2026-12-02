@@ -153,6 +153,22 @@ describe('one-row sheet toolbar', () => {
     expect(ui.queryByRole('alert')).toBeNull()
   })
 
+  it('a Go To that leaves the active cell unchanged (a hidden target) keeps the typed address, so Go To again resubmits it', async () => {
+    const { SheetNavigator } = await import('../src/components/xlsx/SheetNavigator')
+    const onNavigate = vi.fn()
+    const props = { documentId: 'd', activeSheetId: 's', space: 'display' as const, onNavigate }
+    const ui = render(<SheetNavigator {...props} activeCell="B2" />)
+    fireEvent.change(nameBox(ui), { target: { value: 'A6' } })
+    fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
+    expect(nameBox(ui).value).toBe('A6')
+    fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
+    expect(onNavigate).toHaveBeenCalledTimes(2)
+    expect(onNavigate).toHaveBeenLastCalledWith({ addressSpace: 'display', at: { rowSlot: 5, col: 0 } })
+    // Once the active cell moves, the box shows it.
+    ui.rerender(<SheetNavigator {...props} activeCell="C3" />)
+    expect(nameBox(ui).value).toBe('C3')
+  })
+
   it('no Address space select remains', async () => {
     const ui = await mount()
     expect(ui.queryByRole('combobox', { name: 'Address space' })).toBeNull()

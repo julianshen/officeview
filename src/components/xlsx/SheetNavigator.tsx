@@ -25,6 +25,8 @@ export function SheetNavigator({ documentId, activeSheetId, activeCell, space, o
   const errorId = useId()
   const revert = () => { setDraft(null); setError('') }
   useEffect(revert, [documentId, activeSheetId])
+  // A Go To that moves the active cell shows it; one that leaves it in place (a hidden target) keeps the typed address.
+  useEffect(revert, [activeCell])
   return <nav aria-label="Worksheet navigation" data-officeview-ui="sheet-navigator" className="ov:relative ov:flex ov:items-center ov:gap-1 ov:grow ov:basis-[min-content] ov:min-w-min ov:max-w-max"
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
@@ -37,7 +39,8 @@ export function SheetNavigator({ documentId, activeSheetId, activeCell, space, o
         onNotice?.(INVALID)
         return
       }
-      try { onNavigate(request); revert() }
+      setError('')
+      try { onNavigate(request) }
       catch (error) {
         const notice = error instanceof Error ? error.message.slice(0, 256) : 'Navigation failed. Please retry.'
         setError(notice)
