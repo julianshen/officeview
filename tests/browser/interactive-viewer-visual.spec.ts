@@ -132,7 +132,7 @@ test.describe('visual review: interactive viewer layout', () => {
       const btn = document.querySelector<HTMLElement>('[data-header-column]')
       return btn ? getComputedStyle(btn).color : null
     })
-    expect(color).toBe('rgb(50, 49, 48)')
+    expect(color).toBe('rgb(63, 63, 70)')
   })
 
   test('desktop header action icons are fully visible inside their buttons and not clipped (browser)', async ({ page }) => {
@@ -358,11 +358,11 @@ test.describe('canvas paper and palettes', () => {
     await openViewer(page,'f2-1k.xlsx'); await settle(page)
     const pixels=await page.locator(base).evaluate(c=>(c as HTMLCanvasElement).toDataURL())
     const header=page.locator('[data-officeview-ui="grid-headers"]')
-    await expect(header).toHaveCSS('background-color','rgb(243, 242, 241)')
+    await expect(header).toHaveCSS('background-color','rgb(250, 250, 250)')
     await page.emulateMedia({colorScheme:'dark'})
-    await expect(header).toHaveCSS('background-color','rgb(32, 31, 30)'); await settle(page)
+    await expect(header).toHaveCSS('background-color','rgb(24, 24, 27)'); await settle(page)
     expect(await page.locator(base).evaluate(c=>(c as HTMLCanvasElement).toDataURL())).toBe(pixels)
-    await expect(page.locator('[data-officeview-root]')).toHaveCSS('background-color','rgb(22, 21, 20)')
+    await expect(page.locator('[data-officeview-root]')).toHaveCSS('background-color','rgb(9, 9, 11)')
     const tones=await page.locator(base).evaluate(c=>{
       const canvas=c as HTMLCanvasElement,d=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data
       let white=false,grid=false
@@ -408,7 +408,7 @@ test.describe('canvas paper and palettes', () => {
       }).observe({type:'layout-shift'})
     })
     await page.emulateMedia({colorScheme:'dark'}); await settle(page)
-    await expect(page.locator('[data-officeview-ui="grid-headers"]')).toHaveCSS('background-color','rgb(32, 31, 30)')
+    await expect(page.locator('[data-officeview-ui="grid-headers"]')).toHaveCSS('background-color','rgb(24, 24, 27)')
     expect(await page.locator('[data-officeview-sheet-instance]').boundingBox()).toEqual(before)
     if(browserName==='chromium') expect(await page.evaluate(()=>(window as unknown as {__paletteCLS:number}).__paletteCLS)).toBe(0)
   })

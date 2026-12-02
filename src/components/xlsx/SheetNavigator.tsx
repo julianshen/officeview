@@ -22,10 +22,12 @@ export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChang
   // Coarse pointer: the visible label text is dropped to save rows on a phone;
   // every control keeps its own aria-label, so names are unchanged.
   const labelCls = 'ov:coarse:sr-only'
-  const focusCls = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-accent'
+  const focusCls = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
   const controlCls = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ${focusCls}`
+  // Text fields and selects take the 3:1 input border; the Go To button keeps the soft one.
+  const fieldCls = `ov:rounded-control ov:border ov:border-input ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ${focusCls}`
   // Native selects with a drawn chevron (the base appearance: none drops the native arrow).
-  const selectCls = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:pr-6 ov:py-1 ov:text-xs ov:select-chevron ${focusCls}`
+  const selectCls = `ov:rounded-control ov:border ov:border-input ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:pr-6 ov:py-1 ov:text-xs ov:select-chevron ${focusCls}`
   return <nav aria-label="Worksheet navigation" data-officeview-ui="sheet-navigator" style={row}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
@@ -57,7 +59,7 @@ export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChang
         <option value="display">Displayed cell</option><option value="source">Original cell</option>
       </select></label>
       <label><span className={labelCls}>Go To cell </span><input aria-label="Go To cell" value={address} onChange={event => { setAddress(event.target.value); setError(''); setInvalid(false) }} maxLength={16}
-        disabled={disabled} className={controlCls} style={control} aria-invalid={invalid} aria-describedby={error ? errorId : undefined} placeholder="A1" /></label>
+        disabled={disabled} className={fieldCls} style={control} aria-invalid={invalid} aria-describedby={error ? errorId : undefined} placeholder="A1" /></label>
       <button type="submit" disabled={disabled} className={`${controlCls} ov:font-medium`} style={control}>Go To</button>
       {error && <span id={errorId}>{error}</span>}
     </form>

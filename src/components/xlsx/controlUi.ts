@@ -15,15 +15,15 @@ export interface ControlProps {
   onApplied: (snapshot: ControlSnapshot) => void
 }
 export const controlTarget = { minHeight: 44, minWidth: 44 } as const
-/** Accent focus ring for dialog and sheet controls (the theme root sets
+/** Focus ring in the ring token (`outline-ring`) for dialog and sheet controls (the theme root sets
  * `color-scheme`, and under `dark` the browser default ring turns white). */
-const CONTROL_FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-accent'
+const CONTROL_FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
 /** Buttons sitting next to each other in the flow keep a gap. */
 const CONTROL_GAP = 'ov:mr-1 ov:mb-1'
-export const CONTROL_CLS = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ${CONTROL_FOCUS}`
+export const CONTROL_CLS = `ov:rounded-control ov:border ov:border-input ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ${CONTROL_FOCUS}`
 /** A native <select> with a drawn dropdown chevron (the base rule's
  * appearance: none removes the native one). */
-export const SELECT_CLS = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:pr-6 ov:py-1 ov:text-xs ov:select-chevron ${CONTROL_FOCUS}`
+export const SELECT_CLS = `ov:rounded-control ov:border ov:border-input ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:pr-6 ov:py-1 ov:text-xs ov:select-chevron ${CONTROL_FOCUS}`
 export const CONTROL_BTN_CLS = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ov:font-medium ${CONTROL_GAP} ${CONTROL_FOCUS}`
 /** Primary action. Disabled drops the accent fill entirely, so a disabled OK
  * never reads as an enabled primary button. */

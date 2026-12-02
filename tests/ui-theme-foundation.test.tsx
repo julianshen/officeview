@@ -6,6 +6,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import postcss from 'postcss'
 import css from '../src/styles/officeview.css?inline'
 import { OfficeDoc } from '../src/components/OfficeDoc'
@@ -122,7 +124,7 @@ describe('theme tokens (spec §6.8)', () => {
     Object.entries(themeRootProps(undefined, 't')).forEach(([k, v]) => el.setAttribute(k, v))
     document.body.appendChild(el)
     const cs = getComputedStyle(el)
-    expect(cs.getPropertyValue('--ov-color-accent').trim()).toBe('#0f6cbd')
+    expect(cs.getPropertyValue('--ov-color-accent').trim()).toBe('#18181b')
     expect(cs.getPropertyValue('--ov-sentinel').trim()).toBe('1')
     el.remove()
   })
@@ -131,7 +133,7 @@ describe('theme tokens (spec §6.8)', () => {
     const el = document.createElement('div')
     Object.entries(themeRootProps('dark', 't')).forEach(([k, v]) => el.setAttribute(k, v))
     document.body.appendChild(el)
-    expect(getComputedStyle(el).getPropertyValue('--ov-color-surface').trim()).toBe('#292827')
+    expect(getComputedStyle(el).getPropertyValue('--ov-color-surface').trim()).toBe('#18181b')
     el.remove()
   })
 
@@ -147,12 +149,92 @@ describe('theme tokens (spec §6.8)', () => {
       expect(system[`--ov-color-${name}`], `system ${name}`).toBe(THEME_DEFAULTS.dark[name])
     }
     // Radii and shadows (plan Global Constraints, Default values).
-    expect(light['--ov-radius-control']).toBe('4px')
-    expect(light['--ov-radius-panel']).toBe('6px')
-    expect(light['--ov-shadow-rest']).toBe('0 1.6px 3.6px rgba(0,0,0,.13)')
-    expect(light['--ov-shadow-popover']).toBe('0 6.4px 14.4px rgba(0,0,0,.18)')
-    expect(dark['--ov-shadow-rest']).toBe('0 1.6px 3.6px rgba(0,0,0,.5)')
-    expect(system['--ov-shadow-popover']).toBe('0 6.4px 14.4px rgba(0,0,0,.6)')
+    expect(light['--ov-radius-control']).toBe('6px')
+    expect(light['--ov-radius-panel']).toBe('10px')
+    expect(light['--ov-shadow-rest']).toBe('0 1px 2px rgba(0,0,0,.05)')
+    expect(light['--ov-shadow-popover']).toBe('0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)')
+    expect(dark['--ov-shadow-rest']).toBe('0 1px 2px rgba(0,0,0,.4)')
+    expect(system['--ov-shadow-popover']).toBe('0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4)')
+  })
+
+  it('neutral defaults: near-black accent in light, near-white in dark and system-dark, with a ring', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    expect(light['--ov-color-accent']).toBe('#18181b')
+    expect(light['--ov-color-ring']).toBe('#71717a')
+    expect(dark['--ov-color-accent']).toBe('#fafafa')
+    expect(dark['--ov-color-ring']).toBe('#a1a1aa')
+    expect(system['--ov-color-accent']).toBe('#fafafa')
+    expect(system['--ov-color-ring']).toBe('#a1a1aa')
+  })
+
+  it('density, type, radii and destructive colours are tokens with their defaults (restyle Task 5)', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    for (const block of [light, dark, system]) {
+      expect(block['--ov-color-destructive']).toBe('#dc2626')
+      expect(block['--ov-color-on-destructive']).toBe('#ffffff')
+    }
+    const metrics: Record<string, string> = {
+      '--ov-control-height': '30px',
+      '--ov-radius-item': '4px',
+      '--ov-radius-sheet': '12px',
+      '--ov-font-family': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      '--ov-text-xs': '11px',
+      '--ov-text-sm': '12px',
+      '--ov-text-base': '13px',
+      '--ov-font-weight-medium': '500',
+      '--ov-font-weight-semibold': '600',
+      '--ov-menu-list-height': '240px',
+    }
+    for (const [name, value] of Object.entries(metrics)) {
+      expect(light[name], name).toBe(value)
+      // They do not vary with the theme, so only the light block sets them.
+      expect(dark[name], `dark ${name}`).toBeUndefined()
+      expect(system[name], `system ${name}`).toBeUndefined()
+    }
+  })
+
+  it('the @theme map and the theme root base rule read the new tokens (restyle Task 5)', () => {
+    const source = readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')
+    const theme = /@theme inline reference \{([\s\S]*?)\n\}/.exec(source)![1]
+    for (const [key, token] of [
+      ['--color-destructive', '--ov-color-destructive'], ['--color-on-destructive', '--ov-color-on-destructive'],
+      ['--radius-item', '--ov-radius-item'], ['--radius-sheet', '--ov-radius-sheet'],
+      ['--text-xs', '--ov-text-xs'], ['--text-sm', '--ov-text-sm'], ['--text-base', '--ov-text-base'],
+      ['--font-weight-medium', '--ov-font-weight-medium'], ['--font-weight-semibold', '--ov-font-weight-semibold'],
+    ]) expect(theme, key).toContain(`${key}: var(${token});`)
+    const base: Record<string, string> = {}
+    postcss.parse(css).walkRules((rule) => { if (rule.selector === '[data-ov-theme-root]') rule.walkDecls((d) => { base[d.prop] = d.value }) })
+    expect(base['font-family']).toBe('var(--ov-font-family)')
+    expect(base['font-size']).toBe('var(--ov-text-base)')
+  })
+
+  it('form-field borders have their own input token at 3:1 against the field and chrome (final review, R8)', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    expect(light['--ov-color-input']).toBe('#8b8b93')
+    expect(dark['--ov-color-input']).toBe('#71717a')
+    expect(system['--ov-color-input']).toBe('#71717a')
+    const luminance = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+    const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    for (const [name, theme] of Object.entries(THEME_DEFAULTS)) {
+      for (const bg of ['field', 'chrome', 'surface'] as const) {
+        expect(contrast(theme.input, theme[bg]), `${name} input on ${bg}`).toBeGreaterThanOrEqual(3)
+      }
+    }
+    expect(readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')).toContain('--color-input: var(--ov-color-input);')
+  })
+
+  it('canvas tokens keep their 0.11.0 values', () => {
+    expect(THEME_DEFAULTS.light.selection).toBe('#107c41')
+    expect(THEME_DEFAULTS.light['find-active']).toBe('#ca5010')
+    expect(THEME_DEFAULTS.dark.pending).toBe('#e1dfdd')
   })
 })
 

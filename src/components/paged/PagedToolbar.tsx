@@ -54,7 +54,7 @@ export interface PagedToolbarProps {
 const BLOCKED = 'Copy blocked — press ⌘C'
 const COPY_STATE = { idle: 'idle', done: 'copied', failed: 'blocked' } as const
 const MOTION = 'ov:transition-colors ov:duration-150 ov:motion-reduce:transition-none'
-const FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-accent'
+const FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
 const BASE = `ov:inline-flex ov:items-center ov:justify-center ov:gap-1 ov:shrink-0 ov:py-0 ov:px-1 ov:rounded-control ov:bg-transparent ov:border-0 ov:text-icon ov:cursor-pointer ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:cursor-default ov:aria-pressed:bg-header-active ov:aria-pressed:text-accent ${MOTION} ${FOCUS}`
 /** Regular: 28px controls in a 40px bar (44px on a coarse pointer); compact: 44px. */
 const button = (compact: boolean) => `${BASE} ${compact ? 'ov:min-h-11 ov:min-w-11' : 'ov:h-7 ov:min-w-7 ov:coarse:min-h-11 ov:coarse:min-w-11'}`
@@ -70,7 +70,7 @@ const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 
 
 const MENU_ITEM = [
   'ov:flex ov:w-full ov:items-center ov:gap-2 ov:py-0 ov:px-3 ov:min-h-11 ov:text-left ov:text-base ov:text-text ov:bg-transparent ov:border-0 ov:cursor-pointer',
-  'ov:hover:bg-hover ov:focus-visible:bg-hover ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:-outline-offset-2 ov:focus-visible:outline-accent',
+  'ov:hover:bg-hover ov:focus-visible:bg-hover ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:-outline-offset-2 ov:focus-visible:outline-ring',
 ].join(' ')
 
 /** Present items for the compact More menu (the split control does not fit

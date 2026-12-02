@@ -395,10 +395,10 @@ test.describe('backdrop token', () => {
   test('the paged backdrop follows the theme and host token overrides; an explicit background prop wins; pages stay white', async ({ page }) => {
     const colours = () => region(page).evaluate((el) => ({ backdrop: getComputedStyle(el).backgroundColor, page: getComputedStyle(el.querySelector('canvas')!).backgroundColor }))
     await open(page, 'Report.docx', { query: { theme: 'light' } })
-    expect(await colours()).toEqual({ backdrop: 'rgb(240, 239, 238)', page: 'rgb(255, 255, 255)' })
+    expect(await colours()).toEqual({ backdrop: 'rgb(244, 244, 245)', page: 'rgb(255, 255, 255)' })
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await open(page, 'Report.docx', { query: { theme: 'dark' } })
-    expect(await colours()).toEqual({ backdrop: 'rgb(22, 21, 20)', page: 'rgb(255, 255, 255)' })
+    expect(await colours()).toEqual({ backdrop: 'rgb(9, 9, 11)', page: 'rgb(255, 255, 255)' })
     await page.addStyleTag({ content: '[data-ov-theme-root] { --ov-color-backdrop: #123456 }' })
     expect(await colours()).toEqual({ backdrop: 'rgb(18, 52, 86)', page: 'rgb(255, 255, 255)' })
     await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -610,7 +610,7 @@ test('Present from a menu item hands focus to the show and Esc exits (browser)',
 
 test('dark: paged page pixels are white and the backdrop is dark', async ({page}) => {
   await open(page,'Report.docx',{query:{theme:'dark'}})
-  await expect(region(page)).toHaveCSS('background-color','rgb(22, 21, 20)')
+  await expect(region(page)).toHaveCSS('background-color','rgb(9, 9, 11)')
   const shot=await region(page).locator('canvas').first().screenshot()
   const corner=await page.evaluate(async png=>{
     const img=new Image(), loaded=new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error('PNG load'))})
