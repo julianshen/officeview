@@ -87,9 +87,14 @@ test.describe('worksheet tabs (restyle stage 2)', () => {
     const padding = await list.evaluate(el => parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom))
     expect(Math.abs(strip.height - (boxes[0]!.height + padding))).toBeLessThanOrEqual(1)
 
-    // The strip overflows and scrolls; its scroll buttons are shown.
+    // The strip overflows and scrolls; its scroll buttons are shown, one at each end of the strip.
     expect(await list.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
     await expect(page.getByRole('button', { name: 'Scroll tabs right' })).toBeVisible()
+    const left = (await page.getByRole('button', { name: 'Scroll tabs left' }).boundingBox())!
+    const right = (await page.getByRole('button', { name: 'Scroll tabs right' }).boundingBox())!
+    const shown = (await list.boundingBox())!
+    expect(left.x + left.width, 'Scroll tabs left ends before the strip').toBeLessThanOrEqual(shown.x + 0.5)
+    expect(right.x, 'Scroll tabs right starts after the strip').toBeGreaterThanOrEqual(shown.x + shown.width - 0.5)
     await page.getByRole('button', { name: 'Scroll tabs right' }).click()
     expect(await list.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
 

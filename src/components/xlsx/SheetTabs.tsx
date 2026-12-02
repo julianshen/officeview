@@ -65,10 +65,7 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
   return <div data-officeview-ui="sheet-tabs" className="ov:flex ov:items-center ov:gap-1 ov:min-w-0 ov:bg-chrome ov:border-t ov:border-border ov:px-1"
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
-    {overflow && <>
-      <button type="button" aria-label="Scroll tabs left" className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(-1)}><Icon icon={ChevronLeft} name="chevron-left" size={14} /></button>
-      <button type="button" aria-label="Scroll tabs right" className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(1)}><Icon icon={ChevronRight} name="chevron-right" size={14} /></button>
-    </>}
+    {overflow && <button type="button" aria-label="Scroll tabs left" className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(-1)}><Icon icon={ChevronLeft} name="chevron-left" size={14} /></button>}
     <div ref={strip} role="tablist" aria-label="Worksheets" aria-orientation="horizontal" onKeyDown={roving}
       className="ov:relative ov:flex ov:flex-1 ov:items-center ov:gap-1 ov:min-w-0 ov:p-1 ov:overflow-x-auto ov:overflow-y-hidden ov:[scrollbar-width:none] ov:[&::-webkit-scrollbar]:hidden">
       {sheets.map(sheet => {
@@ -80,5 +77,6 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
         </button>
       })}
     </div>
+    {overflow && <button type="button" aria-label="Scroll tabs right" className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(1)}><Icon icon={ChevronRight} name="chevron-right" size={14} /></button>}
   </div>
 }
