@@ -34,6 +34,7 @@ export const GENERATED_FIXTURES = {
   'f5-drawing.xlsx': 'F5 structure variant: twoCell drawing anchor at rows 10..13',
   'f7-two-sheets.xlsx': 'F7-shaped two sheets A/B with identical first revisions, hidden rows and a tiny row height',
   'f7-three-sheets.xlsx': 'F7 variant: three sheets A/B/C for multi-sheet switching memory plateau',
+  'f7-forty-sheets.xlsx': 'F7 variant: forty small sheets S1..S40 for the worksheet tabs strip (restyle stage 2)',
 } as const
 export type FixtureName = keyof typeof GENERATED_FIXTURES | 'f1-small.xlsx' | 'f3sparse-small.xlsx' | 'f4-small.xlsx' | 'f5-small.xlsx' | 'f8-small.xlsx'
   /** S13: written by native Microsoft Excel (see tests/xlsx-viewer-native-excel.test.ts). */
@@ -144,6 +145,7 @@ export async function ensureFixtures(): Promise<void> {
   await want('f5-drawing.xlsx', path => writeFileSync(path, f5DrawingPackage()))
   await want('f7-two-sheets.xlsx', path => writeSheetsPackage(path, [{ name: 'A', rows: sortTable(40, 0) }, { name: 'B', rows: sortTable(40, 1000) }]))
   await want('f7-three-sheets.xlsx', path => writeSheetsPackage(path, [{ name: 'A', rows: sortTable(40, 0) }, { name: 'B', rows: sortTable(40, 1000) }, { name: 'C', rows: sortTable(40, 2000) }]))
+  await want('f7-forty-sheets.xlsx', path => writeSheetsPackage(path, Array.from({ length: 40 }, (_, i) => ({ name: `S${i + 1}`, rows: sortTable(4, i * 10) }))))
   generated = true
 }
 
