@@ -18,7 +18,7 @@ const PERIODS: Array<[PivotDateGroupPeriod, string]> = [['seconds', 'Seconds'], 
 const FOCUSABLE = 'button, input, select, [tabindex]:not([tabindex="-1"])'
 /** A fieldset: a column under its section label, with no native frame. */
 const GROUP_CLS = 'ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col ov:gap-1'
-const FIELD_CLS = `${fieldLabelCls} ov:px-2`
+const FIELD_CLS = fieldLabelCls
 const ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
 const dateInput = (serial: number | undefined, date1904: boolean): string => {
   if (serial === undefined || !Number.isFinite(serial)) return ''

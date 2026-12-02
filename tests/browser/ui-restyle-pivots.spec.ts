@@ -13,6 +13,11 @@
  *  - value settings, dark (Task 3): opened from a Values chip's Actions select, the panel paints the dark surface, the
  *    active tab's underline is the accent token, ArrowRight moves to and selects the next tab, a blank Custom Name's
  *    error paints the error token, the footer meets the panel's bottom edge, and Escape returns focus to the select;
+ *  - value settings, short viewport (S3-R6): at 1280 x 420 the dialog scrolls; scrolled to the middle, its footer
+ *    meets the panel's bottom edge with Cancel and OK in view;
+ *  - group dialog, dark (Task 3): on interaction/s4-group-date-single-months.xlsx, opened from an Actions select's
+ *    Group… option, the panel paints the dark surface, the inputs the dark input border, the footer reads Cancel then
+ *    OK, Shift+Tab from the first checkbox wraps to OK, and Escape returns focus to the select;
  *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
  *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
  */
@@ -29,8 +34,10 @@ const DARK_SURFACE = 'rgb(24, 24, 27)'
 /** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
 const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
 
-async function openFieldList(page: Page, theme: Theme): Promise<Locator> {
-  await page.route(url => url.pathname === '/__fixtures/restyle-pivots.xlsx', route => route.fulfill({ body: FIXTURE, contentType: 'application/octet-stream' }))
+const GROUP_FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/interaction/s4-group-date-single-months.xlsx', import.meta.url)))
+
+async function openFieldList(page: Page, theme: Theme, body: Buffer = FIXTURE): Promise<Locator> {
+  await page.route(url => url.pathname === '/__fixtures/restyle-pivots.xlsx', route => route.fulfill({ body, contentType: 'application/octet-stream' }))
   await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-pivots.xlsx', theme })}`)
   await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
   await expect(page.locator('[data-ov-theme-root]').first()).toHaveAttribute('data-ov-theme', theme)
@@ -275,6 +282,49 @@ test.describe('restyled PivotTable Fields list', () => {
         return { scroller: box.bottom - border, footer: foot!.getBoundingClientRect().bottom }
       }, await ok.locator('xpath=..').elementHandle())
       expect(Math.abs(edges.footer - edges.scroller), `footer bottom ${edges.footer} vs panel bottom ${edges.scroller}`).toBeLessThanOrEqual(1)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(opener).toBeFocused()
+    })
+  })
+
+  test.describe('value settings, short viewport (S3-R6)', () => {
+    test.use({ viewport: { width: 1280, height: 420 } })
+
+    test('scrolled to the middle, the footer meets the panel bottom and Cancel and OK are in view', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      await list.locator('select').filter({ has: page.locator('option[value="valueSettings"]') }).first().selectOption('valueSettings')
+      const dialog = page.getByRole('dialog', { name: 'Value Field Settings' })
+      const panel = dialog.locator('section'), ok = dialog.getByRole('button', { name: 'OK', exact: true })
+      await expect(ok).toBeVisible()
+      await footerFlushMidScroll(panel, ok.locator('xpath=..'), [dialog.getByRole('button', { name: 'Cancel', exact: true }), ok])
+    })
+  })
+
+  test.describe('group dialog, dark (Task 3)', () => {
+    test.use({ viewport: { width: 1280, height: 800 } })
+
+    test('surface, input borders, Cancel then OK, Shift+Tab wraps to OK, and Escape back to the opener', async ({ page }) => {
+      const list = await openFieldList(page, 'dark', GROUP_FIXTURE)
+      const opener = list.locator('select').filter({ has: page.locator('option[value="group"]') }).first()
+      await opener.focus()
+      await opener.selectOption('group')
+      const dialog = page.locator('[data-officeview-ui=pivot-group-dialog]')
+      await expect(dialog).toBeVisible()
+      await expect(dialog).toHaveAttribute('aria-modal', 'true')
+      expect(await style(dialog.locator('section'), 'background-color')).toBe(DARK_SURFACE)
+      expect(await style(dialog, 'background-color')).toBe(await tokenColour(page, '--ov-color-scrim'))
+      const inputs = await dialog.locator('input:not([type="checkbox"])').all()
+      expect(inputs.length).toBeGreaterThanOrEqual(3)
+      for (const input of inputs) expect(await style(input, 'border-top-color'), await nameOf(input)).toBe(INPUT_BORDER.dark)
+      const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true }), ok = dialog.getByRole('button', { name: 'OK', exact: true })
+      expect((await cancel.boundingBox())!.x, 'Cancel, then OK').toBeLessThan((await ok.boundingBox())!.x)
+      const first = dialog.getByRole('checkbox').first()
+      await expect(first).toBeFocused()
+      await page.keyboard.press('Shift+Tab')
+      await expect(ok).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(first).toBeFocused()
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
       await expect(opener).toBeFocused()
