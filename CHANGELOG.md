@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Word equations no longer disappear.** An equation in a Word document used to be dropped without notice. It now shows as plain linear text in the paragraph's font (for example `E=mc^2`), and the paragraph records an `unsupported-math` diagnostic. Display equations are centred as in Word. Search, copy and screen readers include the text. Drawing equations properly is planned.
+
 ## [0.11.0] - 2026-12-02
 
 Excel conditional formatting, interactive pivot tables, and server streaming.

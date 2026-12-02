@@ -13,6 +13,7 @@ import { attemptedMalformedRelationshipIssue, isExhausted, malformedRelationship
 import { DOCX_REQUIREMENTS, contentRepresentation, coverageIssueMatchesEntry, featureOfKind, chartChoiceFeature, supportedChoiceRequirements, type DrawingCoverageEntry } from '../drawing/coverage'
 import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, partRelationshipNodes, reserveDrawingNode, resolvePartTarget } from '../drawing/parts'
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
+import { ommlLinearText } from './math-text'
 import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
 
 function alignOf(pPr: XmlNode | undefined): ParagraphAlign {
@@ -410,9 +411,23 @@ export function parseParagraph(
       inline.push({ kind: 'image', image })
     }
   }
+  // Office Math: shown as linear text in the paragraph's font until equations are drawn (OMML design, stage 0).
+  const addMath = (node: XmlNode, display: boolean) => {
+    const texts = (display ? getChildren(node, 'oMath') : [node]).map(ommlLinearText).filter(text => text.length > 0)
+    if (!texts.length) return
+    texts.forEach((text, i) => {
+      if (i > 0) addRun({ ...inherited, text: '\n' })
+      addRun({ ...inherited, text, mathLinear: true })
+    })
+    paragraph.diagnostics ??= []
+    if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math')) {
+      paragraph.diagnostics.push({ kind: 'unsupported-math', feature: 'OMML', message: 'Equation shown as linear text' })
+    }
+  }
   const walk = (parent: XmlNode): void => {
     for (const [name, node] of orderedChildren(parent)) {
-      if (name === 'r') {
+      if (name === 'oMath' || name === 'oMathPara') addMath(node, name === 'oMathPara')
+      else if (name === 'r') {
         const rPr = getChildren(node, 'rPr')[0]
         const hasText = getChildren(node, 't').length > 0 || getChildren(node, 'tab').length > 0 || getChildren(node, 'br').length > 0 || getChildren(node, 'sym').length > 0
         if (hasText) {
@@ -635,6 +650,14 @@ export function parseParagraph(
     paragraph.inline = inline.filter((item) => item.kind === 'image' || retained.has(item.run))
   }
   applyParagraphDefaults(paragraph, p, context?.styles, context?.tableLayers)
+  // A paragraph holding only a display equation is aligned by m:oMathParaPr/m:jc, else by a direct w:jc, else
+  // centred, after the style cascade (which would otherwise resolve no authored alignment to start).
+  const content = orderedChildren(p).filter(([name]) => name !== '#text' && name !== 'pPr')
+  if (content.length === 1 && content[0][0] === 'oMathPara' && paragraph.runs.some(run => run.mathLinear)) {
+    const jc = attrs(getChildren(getChildren(content[0][1], 'oMathParaPr')[0], 'jc')[0]).val
+    if (jc === 'left' || jc === 'right') paragraph.align = jc
+    else if (jc === 'center' || jc === 'centerGroup' || !getChildren(pPr, 'jc').length) paragraph.align = 'center'
+  }
 
   for (const issue of inheritedIssues) {
     const cat = issueCategory(issue.feature)
