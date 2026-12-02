@@ -235,12 +235,15 @@ test.describe('dark theme legibility before the chrome migration (review R1)', (
       // WCAG 1.4.3 exempts inactive controls, so disabled toolbar controls are
       // skipped (the Find arrows keep their pre-existing inline #888); the
       // action buttons are checked enabled or not.
+      // Reset sizes is an action in the More sheet actions menu: open it so its item is checked too.
+      await page.locator('[data-viewer=sheet]').getByRole('button', { name: 'More sheet actions' }).click()
       const results = await contrasts(page, [
         { sel: '[data-viewer=sheet] [data-officeview-ui=sheet-toolbar] *', disabled: false },
         { sel: '[data-viewer=sheet] [data-officeview-ui=sheet-actions] button', disabled: true },
+        { sel: '[data-viewer=sheet] [role=menu] [role^=menuitem]', disabled: true },
         { sel: '[data-viewer=paged] [data-testid=officeview-search] input', disabled: false },
       ])
-      expect(results.filter((r) => r.key.includes('sheet-actions')).length).toBeGreaterThanOrEqual(3)
+      expect(results.filter((r) => r.key.includes('sheet-actions') || r.key.includes('Reset sizes')).length).toBeGreaterThanOrEqual(3)
       const failing = results.filter((r) => r.ratio < 4.5).map((r) => `${r.key}: ${r.color} on ${r.background} = ${r.ratio.toFixed(2)}`)
       expect(failing).toEqual([])
     })

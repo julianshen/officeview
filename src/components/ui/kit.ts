@@ -26,6 +26,9 @@ export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize =
   return `${buttonBase} ${buttonVariants[variant]} ${buttonSizes[size]}`
 }
 
+/** A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). */
+export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:hover:bg-hover ${buttonSizes.icon}`
+
 export const inputCls = `ov:h-(--ov-control-height) ov:w-full ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
 
 export const selectCls = `${inputCls} ov:pr-7 ov:select-chevron`

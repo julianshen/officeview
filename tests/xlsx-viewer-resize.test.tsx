@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/react'
+import { chooseSheetId, sheetTabIds } from './helpers/sheet-tabs'
 import InteractiveSheetDoc, { type SheetFrameStats } from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficeFile } from '../src/components/OfficeFile'
 import { ViewerKernel } from '../src/worker/viewerKernel'
@@ -61,6 +62,11 @@ function goTo(ui: RenderResult, at: string): HTMLElement {
   const grid = ui.getByRole('grid')
   act(() => grid.focus())
   return grid
+}
+/** Reset sizes is an item in the "More sheet actions" menu: opens the menu unless it is open, and returns the item. */
+function resetSizesItem(ui: Pick<RenderResult, 'getByRole' | 'queryByRole'>): HTMLButtonElement {
+  if (!ui.queryByRole('menu')) fireEvent.click(ui.getByRole('button', { name: 'More sheet actions' }))
+  return ui.getByRole('menuitem', { name: 'Reset sizes' }) as HTMLButtonElement
 }
 const resizeKey = (target: HTMLElement, key: string) => fireEvent.keyDown(target, { key, altKey: true, shiftKey: true })
 const status = (ui: RenderResult) => ui.container.textContent ?? ''
@@ -121,6 +127,10 @@ describe('view-only resize: pointer', () => {
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 160, clientY: 10 })
     // Live guide only: the geometry is unchanged until release.
     expect(ui.container.querySelector('[data-officeview-ui="resize-guide"]')?.textContent).toBe('Width: 72 px')
+    // Drawn over the paper, so canvas tokens (the chrome accent is near-white in dark mode; restyle stage 2).
+    const guide = ui.container.querySelector<HTMLElement>('[data-officeview-ui="resize-guide"]')!
+    expect(guide.style.background).toBe('var(--ov-color-selection)')
+    expect(guide.querySelector('span')!.style.background).toBe('var(--ov-color-selection)')
     expect(headerWidth(ui, 'B')).toBe(12)
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 10 })
     painted.length = 0
@@ -188,6 +198,8 @@ describe('view-only resize: coarse pointers', () => {
       expect(row.textContent).toBe('2')
       expect(row.querySelector('svg[data-icon="move-vertical"]')).toBeTruthy()
       expect(row.getAttribute('aria-label')).toBe('Resize row 2')
+      // The header token only: no hard-coded fallback colour (restyle stage 2).
+      expect(row.style.background).toBe('var(--ov-color-header)')
       expect(column.getAttribute('aria-label')).toBe('Resize column C')
       fireEvent.pointerDown(row, { button: 0, pointerId: 4, clientY: 60, pointerType: 'touch' })
       fireEvent.pointerMove(window, { pointerId: 4, clientY: 76, pointerType: 'touch' })
@@ -209,7 +221,7 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(52))
     resizeKey(grid, 'ArrowDown'); resizeKey(grid, 'ArrowDown')
     await waitFor(() => expect(rowHeightOf(ui, '3')).toBe(36))
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(resetSizesItem(ui).disabled).toBe(false)
     // Sort by column A: 'alpha' (source row 3) moves; its height goes with it.
     goTo(ui, 'A1')
     fireEvent.click(ui.getByRole('button', { name: 'Cycle sort column A' }))
@@ -226,20 +238,19 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     await settle()
     expect(headerWidth(ui, 'B')).toBe(52)
     // Another sheet has its own (workbook) sizes; returning keeps this sheet's.
-    const select = ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement
-    const [first, second] = [...select.options].map(option => option.value)
-    fireEvent.change(select, { target: { value: second } })
+    const [first, second] = sheetTabIds(ui)
+    chooseSheetId(ui, second)
     await waitFor(() => expect(f.last().activeSheetId).toBe(second))
     expect(headerWidth(ui, 'B')).toBe(64)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(select, { target: { value: first } })
+    expect(resetSizesItem(ui).disabled).toBe(true)
+    chooseSheetId(ui, first)
     await waitFor(() => expect(f.last().activeSheetId).toBe(first))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(52))
-    fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
+    fireEvent.click(resetSizesItem(ui))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(12))
     expect(rowHeightOf(ui, '3')).toBe(20)
     expect(status(ui)).toMatch(/restored to the workbook sizes/)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(resetSizesItem(ui).disabled).toBe(true)
   })
 
   it('charges the session sizes to the main ledger and releases them on Reset', FIRST_PAINT_TEST, async () => {
@@ -251,7 +262,7 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     expect(sizes()).toBe(0)
     resizeKey(goTo(ui, 'A1'), 'ArrowRight')
     await waitFor(() => expect(sizes()).toBeGreaterThan(0))
-    fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
+    fireEvent.click(resetSizesItem(ui))
     await waitFor(() => expect(sizes()).toBe(0))
   })
 })
@@ -302,7 +313,7 @@ describe('view-only resize on a worker-backed sheet', () => {
     expect(h.viewports()).toBe(before)
     expect(headerWidth(ui, 'B')).toBe(72)
     // Reset: the workbook geometry is the worker's again, so cold tiles ask it.
-    fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
+    fireEvent.click(resetSizesItem(ui))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(64))
     goTo(ui, 'B20000')
     await waitFor(() => expect(h.viewports()).toBeGreaterThan(before))
@@ -310,7 +321,7 @@ describe('view-only resize on a worker-backed sheet', () => {
 })
 
 describe('codex review round 1', () => {
-  const sheetIdsOf = (ui: RenderResult) => [...(ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement).options].map(option => option.value)
+  const sheetIdsOf = (ui: RenderResult) => sheetTabIds(ui)
 
   it('#1 auto-fit measures in a per-fit scratch that is charged while it runs and released after', FIRST_PAINT_TEST, async () => {
     const ledgers: Array<{ ownerBytes(pool: 'layout', owner: string): number; set(pool: 'layout', owner: string, bytes: number): void }> = []
@@ -348,7 +359,7 @@ describe('codex review round 1', () => {
     expect(headerWidth(ui, 'A')).toBe(64)
     expect(ledger.bytes).toBeLessThanOrEqual(budget)
     expect((ledger as unknown as { snapshot(): { byPool: Record<string, number> } }).snapshot().byPool.drawings).toBe(drawingsBefore)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(resetSizesItem(ui).disabled).toBe(true)
     ledger.set('copy', 'filler', 0)
   })
 
@@ -500,13 +511,12 @@ describe('codex review round 1', () => {
     const [first, second] = sheetIdsOf(ui)
     fireEvent.pointerDown(ui.container.querySelector<HTMLElement>('[data-resize-column="0"]')!, { button: 0, pointerId: 1, clientX: 100 })
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 120 })
-    const select = ui.getByRole('combobox', { name: 'Worksheet' })
-    fireEvent.change(select, { target: { value: second } })
+    chooseSheetId(ui, second)
     await waitFor(() => expect(f.last().activeSheetId).toBe(second))
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 140 })
     await settle()
     expect(headerWidth(ui, 'A')).toBe(64)
-    fireEvent.change(select, { target: { value: first } })
+    chooseSheetId(ui, first)
     await waitFor(() => expect(f.last().activeSheetId).toBe(first))
     expect(headerWidth(ui, 'A')).toBe(64)
   })

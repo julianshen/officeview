@@ -1,11 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { SortSpec } from '../../xlsx/view/contracts'
 import { columnToLetters, lettersToColumn } from '../../xlsx/view/coordinates'
 import type { DetectedRange } from '../../xlsx/view/rangeDetection'
 import { sameFilterRange } from './controlsClient'
 import { m } from 'motion/react'
 import { dialog, useMotionProps } from '../motion/presets'
-import { controlTarget, CONTROL_CLS, SELECT_CLS, CONTROL_BTN_CLS, CONTROL_PRIMARY_BTN_CLS, CHECKBOX_CLS, failureText, useControlLifetime, type ControlProps } from './controlUi'
+import { failureText, useControlLifetime, type ControlProps } from './controlUi'
+import { ChevronDown, ChevronUp, Plus, X } from 'lucide-react'
+import { Icon } from '../Icon'
+import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, panelCls, sectionLabelCls, selectCls } from '../ui/kit'
+import { checkLabelCls } from './ConditionEditor'
 export interface SortDialogProps extends ControlProps { applied: SortSpec | null; col?: number }
 interface Level { id: number; column: string; order: 'asc' | 'desc' }
 export function SortDialog(props: SortDialogProps): ReactElement | null {
@@ -67,7 +71,7 @@ export function SortDialog(props: SortDialogProps): ReactElement | null {
   }
   if (props.open === false) return null
   return <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label="Sort worksheet" aria-modal={props.embedded ? undefined : true} data-officeview-ui="sort-dialog"
-    className="ov:rounded-panel ov:shadow-popover ov:bg-surface ov:border ov:border-border"
+    className={panelCls('popover')}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { life.cancel(); return }
@@ -79,22 +83,35 @@ export function SortDialog(props: SortDialogProps): ReactElement | null {
         if (event.shiftKey && (document.activeElement === first || !root.current!.contains(document.activeElement))) { event.preventDefault(); last?.focus() }
         else if (!event.shiftKey && (document.activeElement === last || !root.current!.contains(document.activeElement))) { event.preventDefault(); first?.focus() }
       }
-    }} style={{ width: 'min(560px, calc(100vw - 16px))', maxHeight: '80vh', overflowY: 'auto', padding: '12px 12px calc(12px + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
-    <form onSubmit={event => { event.preventDefault(); apply() }}>
-      <h2>Sort worksheet</h2><p>View-only sort; formulas unchanged.</p>
-      {levels.map((level, index) => <fieldset key={level.id} data-sort-level={level.id}><legend>Level {index + 1}</legend>
-        <label>Column letter <input aria-label={`Column level ${index + 1}`} className={CONTROL_CLS} style={controlTarget} value={level.column} aria-invalid={Boolean(validation)} onChange={event => setLevels(levels.map(item => item.id === level.id ? { ...item, column: event.target.value } : item))} /></label>
-        <label>Direction <select aria-label={`Direction level ${index + 1}`} className={SELECT_CLS} style={controlTarget} value={level.order} onChange={event => setLevels(levels.map(item => item.id === level.id ? { ...item, order: event.target.value as 'asc' | 'desc' } : item))}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
-        <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} onClick={() => { focus.current = levels.length > 1 ? `[data-sort-level="${levels[index === 0 ? 1 : 0].id}"] input` : '[data-add-level]'; setLevels(levels.filter(item => item.id !== level.id)) }}>Remove level {index + 1}</button>
-        <button type="button" data-move={-1} className={CONTROL_BTN_CLS} style={controlTarget} disabled={index === 0} onClick={() => move(index, -1)}>Move level {index + 1} up</button><button type="button" data-move={1} className={CONTROL_BTN_CLS} style={controlTarget} disabled={index === levels.length - 1} onClick={() => move(index, 1)}>Move level {index + 1} down</button>
+    }} style={{ width: 'min(560px, calc(100vw - 16px))', maxHeight: '80vh', overflowY: 'auto', padding: '12px 12px calc(12px + var(--officeview-safe-bottom))', '--officeview-safe-bottom': 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } as CSSProperties}>
+    <form className="ov:flex ov:flex-col ov:gap-2" onSubmit={event => { event.preventDefault(); apply() }}>
+      <div className="ov:flex ov:flex-col ov:gap-0.5">
+        <h2 className="ov:m-0 ov:text-base ov:font-semibold">Sort worksheet</h2>
+        <p className={`${footnoteCls} ov:m-0`}>View-only sort; formulas unchanged.</p>
+      </div>
+      {levels.map((level, index) => <fieldset key={level.id} data-sort-level={level.id} className="ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-wrap ov:items-center ov:gap-2">
+        {/* Floated, the legend is laid out as the row's first item while still naming the group. */}
+        <legend className={`${sectionLabelCls} ov:float-left ov:shrink-0 ov:whitespace-nowrap`}>Level {index + 1}</legend>
+        <div className="ov:w-20 ov:shrink-0"><input aria-label={`Column level ${index + 1}`} placeholder="Column" title="Column letter" className={inputCls} value={level.column} aria-invalid={Boolean(validation)} onChange={event => setLevels(levels.map(item => item.id === level.id ? { ...item, column: event.target.value } : item))} /></div>
+        <select aria-label={`Direction level ${index + 1}`} title="Direction" className={`${selectCls} ov:flex-1 ov:min-w-28`} value={level.order} onChange={event => setLevels(levels.map(item => item.id === level.id ? { ...item, order: event.target.value as 'asc' | 'desc' } : item))}><option value="asc">Ascending</option><option value="desc">Descending</option></select>
+        <div className="ov:flex ov:items-center ov:shrink-0">
+          <button type="button" data-move={-1} aria-label={`Move level ${index + 1} up`} title="Move up" className={buttonCls('ghost', 'icon')} disabled={index === 0} onClick={() => move(index, -1)}><Icon icon={ChevronUp} name="chevron-up" size={14} /></button>
+          <button type="button" data-move={1} aria-label={`Move level ${index + 1} down`} title="Move down" className={buttonCls('ghost', 'icon')} disabled={index === levels.length - 1} onClick={() => move(index, 1)}><Icon icon={ChevronDown} name="chevron-down" size={14} /></button>
+          <button type="button" aria-label={`Remove level ${index + 1}`} title="Remove level" className={buttonCls('ghost', 'icon')} onClick={() => { focus.current = levels.length > 1 ? `[data-sort-level="${levels[index === 0 ? 1 : 0].id}"] input` : '[data-add-level]'; setLevels(levels.filter(item => item.id !== level.id)) }}><Icon icon={X} name="x" size={14} /></button>
+        </div>
       </fieldset>)}
-      <button type="button" data-add-level="" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || levels.length >= 8 || Boolean(range && levels.length >= range.range.c1 - range.range.c0 + 1)} onClick={add}>Add level</button>
-      <label style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} aria-label="Case sensitive" checked={caseSensitive} onChange={event => setCaseSensitive(event.target.checked)} />Case sensitive</label>
-      {range && <><label style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} aria-label="Range has a header row" checked={range.range.headerRows === 1} disabled={busy || range.source.kind === 'table'} onChange={event => resolve(event.target.checked ? 1 : 0)} />Range has a header row</label>
-        {range.source.kind === 'table' && <p>Table metadata protects {range.range.headerRows} header row(s) and {range.range.totalsRows} totals row(s).</p>}</>}
-      {validation && <p>{validation}</p>}{error && <p>{error}</p>}{busy && <div role="progressbar" aria-label={progress}>{progress}</div>}
-      {!busy && !range && <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} onClick={() => resolve()}>Retry range</button>}
-      <button type="submit" className={CONTROL_PRIMARY_BTN_CLS} style={controlTarget} disabled={busy || !spec || life.invalid}>OK</button><button type="button" className={CONTROL_BTN_CLS} style={controlTarget} onClick={() => life.cancel()}>Cancel</button>
+      <div><button type="button" data-add-level="" className={buttonCls('ghost', 'sm')} disabled={busy || levels.length >= 8 || Boolean(range && levels.length >= range.range.c1 - range.range.c0 + 1)} onClick={add}><Icon icon={Plus} name="plus" size={14} />Add level</button></div>
+      <label className={checkLabelCls}><input type="checkbox" className={checkboxCls} aria-label="Case sensitive" checked={caseSensitive} onChange={event => setCaseSensitive(event.target.checked)} />Case sensitive</label>
+      {range && <><label className={checkLabelCls}><input type="checkbox" className={checkboxCls} aria-label="Range has a header row" checked={range.range.headerRows === 1} disabled={busy || range.source.kind === 'table'} onChange={event => resolve(event.target.checked ? 1 : 0)} />Range has a header row</label>
+        {range.source.kind === 'table' && <p className={`${footnoteCls} ov:m-0 ov:px-2`}>Table metadata protects {range.range.headerRows} header row(s) and {range.range.totalsRows} totals row(s).</p>}</>}
+      {validation && <p role="alert" className={`${alertCls} ov:m-0`}>{validation}</p>}{error && <p role="alert" className={`${alertCls} ov:m-0`}>{error}</p>}
+      {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}</div>}
+      {!busy && !range && <div><button type="button" className={buttonCls('outline', 'sm')} onClick={() => resolve()}>Retry range</button></div>}
+      {/* OK/Cancel stay in view at the bottom of the scrolling dialog. */}
+      <div className="ov:flex ov:justify-end ov:gap-2 ov:border-t ov:border-border ov:bg-surface" style={{ position: 'sticky', bottom: 'calc(-12px - var(--officeview-safe-bottom))', margin: '0 -12px calc(-12px - var(--officeview-safe-bottom))', padding: '8px 12px calc(12px + var(--officeview-safe-bottom))' }}>
+        <button type="button" className={buttonCls('outline')} onClick={() => life.cancel()}>Cancel</button>
+        <button type="submit" className={buttonCls('default')} disabled={busy || !spec || life.invalid}>OK</button>
+      </div>
     </form>
   </m.div>
 }

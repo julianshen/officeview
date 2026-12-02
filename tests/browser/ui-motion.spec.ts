@@ -69,7 +69,7 @@ test.describe('reduced motion', () => {
 test.describe('chrome motion', () => {
   test.beforeAll(async () => { await ensureFixtures() })
 
-  test('sheet switch and zoom play the chrome tick: picker in place, readout keyed', async ({ page }) => {
+  test('sheet switch keeps the tab in place and zoom plays the readout tick', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await openViewer(page, 'f7-two-sheets.xlsx')
     /** True when the motion element under `selector` is mid-animation on the next frame. */
@@ -78,14 +78,11 @@ test.describe('chrome motion', () => {
       const cs = getComputedStyle(el)
       resolve(el.getAnimations().length > 0 || cs.opacity !== '1' || (cs.transform !== 'none' && cs.transform !== 'matrix(1, 0, 0, 1, 0, 0)'))
     })), selector)
-    const picker = page.getByRole('combobox', { name: 'Worksheet' })
-    const pickerTick = 'label > [data-ov-motion=tick]'
-    expect(await animating(pickerTick), 'no tick on first mount').toBe(false)
+    const picker = page.getByRole('tab', { name: 'B', exact: true })
     const before = await picker.elementHandle()
-    const value = await picker.locator('option', { hasText: 'B' }).getAttribute('value')
-    await picker.selectOption(value!)
-    expect(await animating(pickerTick), 'the picker ticks on a sheet switch').toBe(true)
-    // In place: the same select node (never remounted).
+    await picker.click()
+    await expect(picker).toHaveAttribute('aria-selected', 'true')
+    // In place: the same tab node (never remounted).
     expect(await page.evaluate(([a, b]) => a === b, [before, await picker.elementHandle()])).toBe(true)
     await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
     expect(await animating('[aria-label="Reset zoom"] [data-ov-motion=tick]'), 'the zoom readout ticks').toBe(true)

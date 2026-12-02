@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheetId } from '../helpers/sheet-tabs'
 import RemoteDocView, { TEXT_UNAVAILABLE } from '../../src/components/remote/RemoteDocView'
 import { StreamSessionError } from '../../src/stream/remote/errors'
 import type { PrintedPage, RemoteOfficeDoc, RemoteSheets } from '../../src/stream/remote/remote-doc'
@@ -155,7 +156,7 @@ describe('RemoteSheetView (tiles mode)', { timeout: 30_000 }, () => {
     await grid(v)
     await waitFor(() => expect(sheets!.layout).toHaveBeenCalledTimes(1))
     expect(vi.mocked(sheets!.layout).mock.calls[0]![0]).toBe('0')
-    fireEvent.change(v.getByRole('combobox', { name: 'Worksheet' }), { target: { value: '1' } })
+    chooseSheetId(v, '1')
     await waitFor(() => expect(vi.mocked(sheets!.layout).mock.calls.filter(c => c[0] === '1')).toHaveLength(1))
     // Later renders of the same activation ask for nothing more.
     await act(async () => { await new Promise(r => setTimeout(r, 50)) })

@@ -83,7 +83,6 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       for (const field of [
         page.getByRole('searchbox', { name: 'Search document' }),
         page.getByRole('textbox', { name: 'Go To cell' }),
-        page.getByRole('combobox', { name: 'Worksheet' }),
       ]) await expect.poll(() => style(field, 'border-top-color')).toBe(INPUT_BORDER[theme])
     })
 

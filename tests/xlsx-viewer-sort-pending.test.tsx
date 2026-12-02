@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { GRID_HEADER_SIZE } from '../src/components/xlsx/GridHeaders'
 import * as controlsModule from '../src/components/xlsx/viewerControlsClient'
@@ -205,7 +206,7 @@ describe('header sort pending acknowledgment', () => {
     await ready(ui)
     act(() => { fireEvent.click(ui.getByRole('button', { name: 'Cycle sort column B' })) })
     expect(pending(ui).busy).toBe(true)
-    act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: 'B' } }) })
+    act(() => { void chooseSheet(ui, 'Sheet B') })
     expect(ui.getByRole('grid').getAttribute('aria-busy')).not.toBe('true')
     expect(statusText(ui)).not.toMatch(/Sorting column/)
     await act(async () => { release() })

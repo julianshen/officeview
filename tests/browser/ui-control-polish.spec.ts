@@ -29,7 +29,7 @@ test.describe('sheet control polish (browser)', () => {
     await openViewer(page, 'f2-1k.xlsx')
     await page.getByRole('button', { name: /^Filter column A/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Column filter' })
-    for (const select of [page.getByRole('combobox', { name: 'Worksheet' }), page.getByRole('combobox', { name: 'Address space' }), dialog.getByRole('combobox', { name: 'Filter method' })]) {
+    for (const select of [dialog.getByRole('combobox', { name: 'Filter method' })]) {
       expect(await css(select, 'background-image')).toContain('linear-gradient')
       expect(parseFloat(await css(select, 'padding-right'))).toBeGreaterThanOrEqual(20)
       expect(await css(select, 'background-repeat')).toContain('no-repeat')

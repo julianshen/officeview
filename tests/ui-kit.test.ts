@@ -3,11 +3,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
-  alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
+  alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, iconButtonCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
 } from '../src/components/ui/kit'
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
 const KIT = 'src/components/ui/kit.ts'
+const MENU = 'src/components/ui/menu.tsx'
 
 describe('ui kit', () => {
   it('every interactive builder carries the compact height, the coarse 44 px floor, disabled and focus styles', () => {
@@ -19,6 +20,15 @@ describe('ui kit', () => {
       expect(cls).toContain('ov:disabled:opacity-50')
       expect(cls).toContain('ov:disabled:cursor-default')
     }
+  })
+
+  it('the icon-tone ghost icon button draws its glyph in the icon colour, keeping the ghost icon button\'s other classes', () => {
+    const cls = iconButtonCls.split(/\s+/)
+    expect(cls).toContain('ov:text-icon')
+    expect(cls).not.toContain('ov:text-text')
+    const ghost = buttonCls('ghost', 'icon').split(/\s+/)
+    expect(new Set(cls)).toEqual(new Set(ghost.map(c => c === 'ov:text-text' ? 'ov:text-icon' : c)))
+    for (const c of ['ov:coarse:min-h-11', 'ov:coarse:min-w-11', 'ov:border-0', 'ov:bg-transparent', 'ov:p-0', 'ov:focus-visible:outline-ring', 'ov:motion-reduce:transition-none']) expect(cls).toContain(c)
   })
 
   it('every builder that sets a transition turns it off under reduced motion', () => {
@@ -155,6 +165,22 @@ describe('ui kit', () => {
     if (existsSync(moduleMapFile)) {
       const map = JSON.parse(readFileSync(moduleMapFile, 'utf8')) as ModuleMap
       expect([...eagerModules(map)].some(id => id.replace(/\\/g, '/').endsWith(KIT))).toBe(false)
+    }
+  })
+
+  it('the menu primitive is not in the eager graph', () => {
+    const synthetic: ModuleMap = {
+      'index.js': { modules: ['/repo/src/index.ts'], imports: [], dynamicImports: ['lazy.js'] },
+      'lazy.js': { modules: [`/repo/${MENU}`], imports: [], dynamicImports: [] },
+    }
+    expect([...eagerModules(synthetic)].some(id => id.endsWith(MENU))).toBe(false)
+    const eagerMenu: ModuleMap = { 'index.js': { modules: [`/repo/${MENU}`], imports: [], dynamicImports: [] } }
+    expect([...eagerModules(eagerMenu)].some(id => id.endsWith(MENU))).toBe(true)
+
+    const moduleMapFile = join(__dirname, '..', 'dist', '.module-map.json')
+    if (existsSync(moduleMapFile)) {
+      const map = JSON.parse(readFileSync(moduleMapFile, 'utf8')) as ModuleMap
+      expect([...eagerModules(map)].some(id => id.replace(/\\/g, '/').endsWith(MENU))).toBe(false)
     }
   })
 })

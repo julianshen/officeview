@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
+import { SheetTabs } from '../src/components/xlsx/SheetTabs'
 import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
 import { gridSelectionOverlay, paintGridSelectionOverlay } from '../src/core/overlay'
@@ -35,23 +37,24 @@ describe('controlled S6.1 navigator/status shell', () => {
   })
   it('emits explicit display/source Go To requests through full capacity', () => {
     const navigate = vi.fn(), change = vi.fn()
-    const ui = render(<SheetNavigator documentId="doc" sheets={sheets} activeSheetId="a" onSheetChange={change} onNavigate={navigate} />)
+    const tabs = <SheetTabs sheets={sheets} activeSheetId="a" onSheetChange={change} />
+    const ui = render(<><SheetNavigator documentId="doc" activeSheetId="a" activeCell="" space="display" onNavigate={navigate} />{tabs}</>)
     fireEvent.change(ui.getByLabelText('Go To cell'), { target: { value: 'XFD1048576' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
     expect(navigate).toHaveBeenLastCalledWith({ addressSpace: 'display', at: { rowSlot: 1048575, col: 16383 } })
-    fireEvent.change(ui.getByLabelText('Address space'), { target: { value: 'source' } })
+    ui.rerender(<><SheetNavigator documentId="doc" activeSheetId="a" activeCell="" space="source" onNavigate={navigate} />{tabs}</>)
     fireEvent.change(ui.getByLabelText('Go To cell'), { target: { value: '$a$2' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
     expect(navigate).toHaveBeenLastCalledWith({ addressSpace: 'source', at: { row: 1, col: 0 } })
-    fireEvent.change(ui.getByLabelText('Worksheet'), { target: { value: 'b' } })
+    void chooseSheet(ui, 'Second')
     expect(change).toHaveBeenCalledWith('b')
     expect(ui.container.querySelector('img')).toBeNull()
   })
   it('a disabled navigator is visibly inert, never silently accepting a Go To, and navigates once re-enabled', () => {
     const navigate = vi.fn(), notice = vi.fn()
-    const props = { documentId: 'doc', sheets, activeSheetId: 'a', onSheetChange: () => {}, onNavigate: navigate, onNotice: notice }
+    const props = { documentId: 'doc', activeSheetId: 'a', activeCell: '', space: 'display' as const, onNavigate: navigate, onNotice: notice }
     const ui = render(<SheetNavigator {...props} disabled />)
-    for (const name of ['Worksheet', 'Address space', 'Go To cell']) expect((ui.getByLabelText(name) as HTMLInputElement).disabled).toBe(true)
+    for (const name of ['Go To cell']) expect((ui.getByLabelText(name) as HTMLInputElement).disabled).toBe(true)
     const button = ui.getByRole('button', { name: 'Go To' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)
     // Even a submit that bypasses the disabled button (a host form submit) is a no-op, with no notice.
@@ -66,7 +69,7 @@ describe('controlled S6.1 navigator/status shell', () => {
   })
   it('diagnoses invalid addresses without issuing navigation and isolates viewer gestures', () => {
     const navigate = vi.fn(), notice = vi.fn(), parent = vi.fn()
-    const ui = render(<div onPointerDown={parent} onDoubleClick={parent} onKeyDown={parent}><SheetNavigator documentId="doc" sheets={sheets} activeSheetId="a" onSheetChange={() => {}} onNavigate={navigate} onNotice={notice} /></div>)
+    const ui = render(<div onPointerDown={parent} onDoubleClick={parent} onKeyDown={parent}><SheetNavigator documentId="doc" activeSheetId="a" activeCell="" space="display" onNavigate={navigate} onNotice={notice} /></div>)
     const input = ui.getByLabelText('Go To cell')
     fireEvent.change(input, { target: { value: 'XFE1048577' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
@@ -92,7 +95,7 @@ describe('controlled S6.1 navigator/status shell', () => {
   })
   it('keeps operational navigation failures distinct from invalid addresses', () => {
     const notice = vi.fn()
-    const ui = render(<SheetNavigator documentId="doc" sheets={sheets} activeSheetId="a" onSheetChange={() => {}} onNavigate={() => { throw new Error('Navigation is loading; retry.') }} onNotice={notice} />)
+    const ui = render(<SheetNavigator documentId="doc" activeSheetId="a" activeCell="" space="display" onNavigate={() => { throw new Error('Navigation is loading; retry.') }} onNotice={notice} />)
     fireEvent.change(ui.getByLabelText('Go To cell'), { target: { value: 'A1' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
     expect(notice).toHaveBeenCalledWith('Navigation is loading; retry.')

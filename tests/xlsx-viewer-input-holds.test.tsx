@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Suspense, startTransition, useState, type JSX } from 'react'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { workbookOf } from './helpers/xlsx-find'
 
@@ -101,7 +102,7 @@ it('shared input across two sheets stays retained when only one sheet prop is re
   const header = () => ui.getByRole('columnheader', { name: /^Column A/ })
   fireEvent.click(ui.getByRole('button', { name: 'Cycle sort column A' }))
   await waitFor(() => expect(header().getAttribute('aria-sort')).toBe('ascending'))
-  fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: 'B' } })
+  void chooseSheet(ui, 'Sheet B')
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   fireEvent.click(ui.getByRole('button', { name: 'Cycle sort column A' }))
   await waitFor(() => expect(header().getAttribute('aria-sort')).toBe('ascending'))

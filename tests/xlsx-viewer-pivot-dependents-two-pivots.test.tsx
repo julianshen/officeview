@@ -4,6 +4,7 @@
 // later within budget lose their "out of date" marks (only those).
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { chooseSheetId, activeSheetTabId } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import type { XlsxDocument } from '../src/xlsx/types'
 import { twoPivotSeed } from './helpers/xlsx-pivots-two-pivot-seed'
@@ -25,9 +26,8 @@ afterEach(() => { cleanup(); calls.length = 0 })
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const status = (container: HTMLElement) => [...container.querySelectorAll('[role=status]')].map(node => node.textContent ?? '').join(' ')
 const showSheet = async (ui: ReturnType<typeof render>, index: string) => {
-  const selector = ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement
-  fireEvent.change(selector, { target: { value: index } })
-  await waitFor(() => expect(selector.value).toBe(index))
+  chooseSheetId(ui, index)
+  await waitFor(() => expect(activeSheetTabId(ui)).toBe(index))
 }
 
 // ---- per-pivot reset (S3-AF) ---------------------------------------------------------------------------------------

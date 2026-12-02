@@ -11,14 +11,16 @@ import { ArrowUpDown, ArrowUp, ArrowDown, Loader2, Filter, Ellipsis, ArrowUpLeft
 import { Icon } from '../Icon'
 import { m } from 'motion/react'
 import { popover, useMotionProps } from '../motion/presets'
+import { buttonCls, menuItemCls, panelCls } from '../ui/kit'
 
 export const GRID_HEADER_SIZE = 44
-/** Header strip token names (WCAG AA on `header`: text/action/active >= 4.5:1). */
+/** Header strip token names (WCAG AA on `header`: text/action/active >= 4.5:1). An applied sort or filter is
+ * `active` text plus an accent dot: the neutral accent alone reads as plain text. */
 export const HEADER_COLORS = Object.freeze({
   background: 'header',
   text: 'header-text',
   action: 'icon',
-  active: 'accent',
+  active: 'text',
 } as const)
 /** Desktop header layout: label font, per-letter estimate and one action glyph's width (CSS px). */
 const LABEL_FONT_PX = 12, LABEL_LETTER_PX = 7, LABEL_PAD_PX = 4, ACTION_PX = 14
@@ -227,15 +229,15 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
           <span className="ov:mr-0.5">{columnToLetters(laneCol)}</span><Icon icon={Ellipsis} name="ellipsis" size={14} />
         </button>
         {laneOpen && <m.div {...laneMotion} id={laneId} role="group" aria-label={`Column ${columnToLetters(laneCol)} actions`} data-officeview-ui="header-lane"
-          className="ov:rounded-panel ov:shadow-popover ov:bg-surface ov:border ov:border-border"
+          className={panelCls('popover')}
           onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeLane(true) } }}
           onClick={() => { setOpenLane(null) }}
-          style={{ position: 'absolute', left: 0, top: GRID_HEADER_SIZE * 2, width: GRID_HEADER_SIZE, zIndex: 3 }}>
+          style={{ ...PANEL_LANE, top: GRID_HEADER_SIZE * 2, width: GRID_HEADER_SIZE }}>
           {props.onSelect && <button type="button" data-header-column={laneCol} data-header-lane={laneCol} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
             aria-label={`Select whole column ${columnToLetters(laneCol)}`} style={laneTarget(0)}
-            className="ov:bg-surface ov:text-header-text ov:border-0 ov:px-1 ov:py-1 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover"
+            className={PANEL_ITEM}
             onClick={event => props.onSelect?.('column', laneCol, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey }, event)}>{columnToLetters(laneCol)}</button>}
-          {actions && columnActions(props, laneCol, index => laneTarget(index + (props.onSelect ? 1 : 0)))}
+          {actions && columnActions(props, laneCol, index => laneTarget(index + (props.onSelect ? 1 : 0)), undefined, false, true)}
         </m.div>}
       </>}
     </div>
@@ -282,32 +284,40 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
                 className="ov:bg-transparent ov:text-icon ov:border-0 ov:px-1 ov:py-0 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover"
                 style={cellTarget}><span style={iconClip}><Icon icon={Ellipsis} name="ellipsis" size={14} /></span></button>
               {open && <m.div {...colMotion} id={colGroupId} role="group" aria-label={`Column ${letters} actions`} data-officeview-ui="header-actions"
-                className="ov:rounded-panel ov:shadow-popover ov:bg-surface ov:border ov:border-border"
+                className={panelCls('popover')}
                 onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeCol(true) } }}
                 onClick={() => { setOpenCol(null) }}
-                style={{ position: 'absolute', left: 0, top: height, width: GRID_HEADER_SIZE, height: count * GRID_HEADER_SIZE, zIndex: 3 }}>
-                {columnActions(props, col, index => laneTarget(index))}
+                style={{ ...PANEL_LANE, top: height, width: GRID_HEADER_SIZE, height: count * GRID_HEADER_SIZE }}>
+                {columnActions(props, col, index => laneTarget(index), undefined, false, true)}
               </m.div>}
             </>}</div>)}
       </div>
     })}
   </div>
 }
-/** Sort / filter / more-sort buttons of one column; `style(i)` places the i-th. */
 /** Hidden until the header is hovered or focused (or the button itself has keyboard focus). */
 const QUIET = 'ov:opacity-0 ov:group-hover:opacity-100 ov:group-focus-within:opacity-100 ov:focus-visible:opacity-100 ov:transition-opacity ov:motion-reduce:transition-none'
-function columnActions(props: GridHeadersProps, col: number, style: (index: number) => CSSProperties, iconClip: CSSProperties = { display: 'block', overflow: 'hidden', textAlign: 'center' }, quiet = false): ReactElement {
+/** The disclosure panels are exactly the 44 px lane their targets fill (§9.3 ownership), so the kit popover's
+ * padding is dropped and its buttons are placed by `style(i)`. */
+const PANEL_LANE: CSSProperties = { position: 'absolute', left: 0, zIndex: 3, padding: 0 }
+const PANEL_ITEM = `${menuItemCls} ov:justify-center`
+/** Idle action glyphs take the icon colour; an applied one keeps the kit's text colour and gains the accent dot. */
+const IDLE = 'ov:enabled:text-icon'
+const AppliedMark = () => <span data-applied-mark="" aria-hidden="true" className="ov:absolute ov:left-1/2 ov:top-[calc(50%+9px)] ov:size-0.5 ov:-translate-x-1/2 ov:rounded-full ov:bg-accent ov:pointer-events-none" />
+/** Sort / filter / more-sort buttons of one column; `style(i)` places the i-th. `menu`: inside a disclosure panel. */
+function columnActions(props: GridHeadersProps, col: number, style: (index: number) => CSSProperties, iconClip: CSSProperties = { display: 'block', overflow: 'hidden', textAlign: 'center' }, quiet = false, menu = false): ReactElement {
   const priority = props.sort?.keys.findIndex(key => key.col === col) ?? -1
   const direction = priority < 0 ? undefined : props.sort!.keys[priority].order === 'asc' ? 'ascending' : 'descending'
   const label = `Column ${columnToLetters(col)}${direction ? `; sort priority ${priority + 1}, ${direction}` : ''}`
   const rule = props.filter?.columns.get(col), description = rule ? columnRuleDescription(rule) : 'No viewer filter'
+  const base = menu ? PANEL_ITEM : `${buttonCls('ghost', 'icon')} ov:relative`
   return <>
     <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
       style={style(0)} disabled={!props.onSortCycle} aria-label={`Cycle sort column ${columnToLetters(col)}`}
       aria-busy={props.pendingSortColumn === col ? true : undefined}
       aria-description={props.pendingSortColumn === col ? 'sorting' : direction ?? 'unsorted'}
       aria-pressed={Boolean(direction)} title={`${label}; ${props.pendingSortColumn === col ? 'sorting' : direction ?? 'unsorted'}`}
-      className={`ov:bg-transparent ov:border-0 ov:p-0 ov:flex ov:items-center ov:justify-center ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:rounded-control ${direction ? 'ov:text-accent' : 'ov:text-icon'} ${quiet && !direction && props.pendingSortColumn !== col ? QUIET : ''}`}
+      className={`${base} ${direction ? '' : IDLE} ${quiet && !direction && props.pendingSortColumn !== col ? QUIET : ''}`}
       onClick={event => props.onSortCycle?.(col, event.shiftKey, event.currentTarget)}>
       <span style={iconClip}>
         {props.pendingSortColumn === col ? <Icon icon={Loader2} name="loader" size={14} className="ov:motion-safe:animate-spin" />
@@ -315,19 +325,21 @@ function columnActions(props: GridHeadersProps, col: number, style: (index: numb
           : direction === 'descending' ? <Icon icon={ArrowDown} name="arrow-down" size={14} />
           : <Icon icon={ArrowUpDown} name="arrow-up-down" size={14} />}
       </span>
+      {direction && <AppliedMark />}
     </button>
     <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
       style={style(1)} disabled={!props.onFilter} aria-label={`Filter column ${columnToLetters(col)} — ${description}`}
       aria-pressed={Boolean(rule)} title={description}
-      className={`ov:bg-transparent ov:border-0 ov:p-0 ov:flex ov:items-center ov:justify-center ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:rounded-control ${rule ? 'ov:text-accent' : 'ov:text-icon'} ${quiet && !rule ? QUIET : ''}`}
+      className={`${base} ${rule ? '' : IDLE} ${quiet && !rule ? QUIET : ''}`}
       onClick={event => { props.onNotice?.(`${label}; ${description}`); props.onFilter?.(col, event.currentTarget) }}>
       <span style={iconClip}>
         <Icon icon={Filter} name="filter" size={14} fill={rule ? 'currentColor' : 'none'} />
       </span>
+      {rule && <AppliedMark />}
     </button>
     {props.onSortDialog && <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
       style={style(2)} aria-label={`More sort options for ${columnToLetters(col)}`}
-      className={`ov:bg-transparent ov:text-icon ov:border-0 ov:p-0 ov:flex ov:items-center ov:justify-center ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:rounded-control ${quiet ? QUIET : ''}`}
+      className={`${base} ${IDLE} ${quiet ? QUIET : ''}`}
       onClick={event => props.onSortDialog?.(col, event.currentTarget)}>
       <span style={iconClip}><Icon icon={Ellipsis} name="ellipsis" size={14} /></span>
     </button>}

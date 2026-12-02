@@ -61,7 +61,7 @@ export function ViewerStatus({ records, announcement, inspection, countMode, loa
     announcement ? ` — ${announcement}` : '',
     inspection ? ` — Original cell ${formatA1(inspection.target)}; ${inspection.hiddenReason}; read-only. ${inspectionText(snapshot?.key === key ? snapshot.read : null)}` : '',
   ].join('')
-  return <div role="status" aria-live="polite" aria-atomic="true" data-officeview-ui="viewer-status" className="ov:bg-chrome ov:border-t ov:border-border ov:text-muted ov:text-xs ov:px-3 ov:py-0" style={style} title={style ? text : undefined}>
+  return <div role="status" aria-live="polite" aria-atomic="true" data-officeview-ui="viewer-status" className="ov:bg-chrome ov:border-t ov:border-border ov:text-muted ov:text-sm ov:px-3 ov:py-0" style={style} title={style ? text : undefined}>
     {/* The live region stays; the inline run inside it is keyed (opacity only, so the ellipsis still applies). */}
     <Tick k={motionKey} v={fade} className="">{text}</Tick>
   </div>

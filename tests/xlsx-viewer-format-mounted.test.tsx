@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import * as display from '../src/xlsx/render'
 import type { XlsxDocument } from '../src/xlsx/types'
@@ -61,18 +62,17 @@ it('uses the latest external source-sheet filter when an inactive sheet owns a s
   const ui = render(<InteractiveSheetDoc doc={document} views={{ B: { revision: 1, visibility: visible } }} />)
   try {
     await waitFor(() => expect(hostCandidates.some(Boolean)).toBe(true), FIRST_PAINT_WAIT)
-    const worksheet = ui.getByRole('combobox', { name: 'Worksheet' })
-    fireEvent.change(worksheet, { target: { value: 'B' } })
-    await waitFor(() => expect((worksheet as HTMLSelectElement).value).toBe('B'), FIRST_PAINT_WAIT)
-    fireEvent.change(worksheet, { target: { value: 'A' } })
-    await waitFor(() => expect((worksheet as HTMLSelectElement).value).toBe('A'), FIRST_PAINT_WAIT)
+    void chooseSheet(ui, 'Source')
+    await waitFor(() => expect(ui.getByRole('tab', { name: 'Source' }).getAttribute('aria-selected')).toBe('true'), FIRST_PAINT_WAIT)
+    void chooseSheet(ui, 'Host')
+    await waitFor(() => expect(ui.getByRole('tab', { name: 'Host' }).getAttribute('aria-selected')).toBe('true'), FIRST_PAINT_WAIT)
     await waitFor(() => expect(hostCandidates.slice(-10).some(Boolean)).toBe(true), FIRST_PAINT_WAIT)
     ui.rerender(<InteractiveSheetDoc doc={document} views={{ B: { revision: 2, visibility: hidden } }} />)
     await waitFor(() => expect(document.sheets[0].diagnostics?.some(item => item.feature === 'sparkline-filter-hidden')).toBe(true), FIRST_PAINT_WAIT)
-    fireEvent.change(worksheet, { target: { value: 'B' } })
-    await waitFor(() => expect((worksheet as HTMLSelectElement).value).toBe('B'), FIRST_PAINT_WAIT)
-    fireEvent.change(worksheet, { target: { value: 'A' } })
-    await waitFor(() => expect((worksheet as HTMLSelectElement).value).toBe('A'), FIRST_PAINT_WAIT)
+    void chooseSheet(ui, 'Source')
+    await waitFor(() => expect(ui.getByRole('tab', { name: 'Source' }).getAttribute('aria-selected')).toBe('true'), FIRST_PAINT_WAIT)
+    void chooseSheet(ui, 'Host')
+    await waitFor(() => expect(ui.getByRole('tab', { name: 'Host' }).getAttribute('aria-selected')).toBe('true'), FIRST_PAINT_WAIT)
     const priorCandidates = hostCandidates.length
     ui.rerender(<InteractiveSheetDoc doc={document} views={{ B: { revision: 1, visibility: visible } }} watermark={{ text: 'refresh', opacity: 0.2 }} />)
     fireEvent.click(ui.getByRole('button', { name: 'Zoom in' }))

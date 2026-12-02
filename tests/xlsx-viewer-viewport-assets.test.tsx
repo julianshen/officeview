@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { act, render, waitFor } from '@testing-library/react'
+import { chooseSheetId } from './helpers/sheet-tabs'
 import { prepareSheetAssets } from '../src/components/xlsx/sheetAssets'
 import type { XlsxDocument, XlsxSheet } from '../src/xlsx/types'
 
@@ -138,14 +139,14 @@ describe('round 2: SVG bounds, shared image budget, stale sheet pixels', () => {
       return prepareSheetAssets(d, options)
     }
     const { default: InteractiveSheetDoc } = await import('../src/components/xlsx/InteractiveSheetDoc')
-    const { fireEvent, waitFor: wait } = await import('@testing-library/react')
+    const { waitFor: wait } = await import('@testing-library/react')
     const ui = render(<InteractiveSheetDoc doc={doc} assetLoader={loader} />)
     const base = () => ui.getByTestId('officeview-sheet-base') as HTMLCanvasElement
     const pixels = () => [...base().getContext('2d')!.getImageData(0, 0, 120, 24).data].join()
     await wait(() => expect(pixels()).not.toBe(new Array(120 * 24 * 4).fill(0).join()))
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
     const sheetA = pixels()
-    act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: '2' } }) })
+    act(() => { chooseSheetId(ui, '2') })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
     expect(pixels()).not.toBe(sheetA)
     expect(ui.getByRole('status').textContent).toContain('Loading sheet')

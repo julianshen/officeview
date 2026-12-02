@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import RemoteSheetView, { streamShellFor } from '../src/components/remote/RemoteSheetView'
 import { TEXT_UNAVAILABLE } from '../src/components/remote/textUnavailable'
 import { createStreamA11yText, STREAM_A11Y_MAX_CELLS } from '../src/components/xlsx/streamA11y'
@@ -430,7 +431,7 @@ describe('stream a11y in the viewer', { timeout: 30_000 }, () => {
     expect(view.container.textContent).not.toContain('Read-only inspection')
     expect(view.container.textContent).not.toContain('read-only.')
     // The other sheet has no author-hidden notice.
-    fireEvent.change(view.getByRole('combobox', { name: 'Worksheet' }), { target: { value: (view.getByRole('option', { name: 'Second' }) as HTMLOptionElement).value } })
+    void chooseSheet(view, 'Second')
     await waitFor(() => expect(notices(view)).not.toContain(AUTHOR_HIDDEN))
   })
 })
