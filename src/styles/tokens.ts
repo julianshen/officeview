@@ -13,7 +13,7 @@
  * only the DOM header dividers, never the canvas gridlines. */
 const CHROME_TOKENS = [
   'surface', 'chrome', 'field', 'border', 'text', 'muted', 'icon', 'hover',
-  'accent', 'on-accent', 'header', 'header-text', 'header-active', 'gridline', 'backdrop', 'ring',
+  'accent', 'on-accent', 'header', 'header-text', 'header-active', 'gridline', 'ring', 'backdrop',
 ] as const
 
 /** Overlay colours drawn on paper (white in both themes, decision B). */

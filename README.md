@@ -167,21 +167,22 @@ Colour tokens (`--ov-color-<name>`):
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
-| `--ov-color-surface` | `#ffffff` | `#292827` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
-| `--ov-color-chrome` | `#faf9f8` | `#201f1e` | Toolbar and status line background. |
-| `--ov-color-field` | `#ffffff` | `#1b1a19` | Text inputs (Find, Go To). |
-| `--ov-color-border` | `#e1dfdd` | `#3b3a39` | Control, panel and toolbar borders. |
-| `--ov-color-text` | `#201f1e` | `#f3f2f1` | Primary chrome text. |
-| `--ov-color-muted` | `#605e5c` | `#a19f9d` | Secondary text (status line, hints). |
-| `--ov-color-icon` | `#323130` | `#d2d0ce` | Toolbar and header icons. |
-| `--ov-color-hover` | `#f3f2f1` | `#3b3a39` | Hover and pressed background. |
-| `--ov-color-accent` | `#0f6cbd` | `#479ef5` | Focus ring, active and selected controls, primary buttons. |
-| `--ov-color-on-accent` | `#ffffff` | `#1b1a19` | Text and icons on `accent`. |
-| `--ov-color-header` | `#f3f2f1` | `#201f1e` | Spreadsheet row/column header background. |
-| `--ov-color-header-text` | `#323130` | `#d2d0ce` | Spreadsheet header labels. |
-| `--ov-color-header-active` | `#deecf9` | `#1c3149` | Pressed toggle buttons (`aria-pressed`). |
-| `--ov-color-gridline` | `#edebe9` | `#3b3a39` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
-| `--ov-color-backdrop` | `#f0efee` | `#161514` | Area around the pages or sheet. The `background` prop overrides it. |
+| `--ov-color-surface` | `#ffffff` | `#18181b` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
+| `--ov-color-chrome` | `#fafafa` | `#09090b` | Toolbar and status line background. |
+| `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs (Find, Go To). |
+| `--ov-color-border` | `#e4e4e7` | `#27272a` | Control, panel and toolbar borders. |
+| `--ov-color-text` | `#09090b` | `#fafafa` | Primary chrome text. |
+| `--ov-color-muted` | `#71717a` | `#a1a1aa` | Secondary text (status line, hints). |
+| `--ov-color-icon` | `#3f3f46` | `#d4d4d8` | Toolbar and header icons. |
+| `--ov-color-hover` | `#f4f4f5` | `#27272a` | Hover and pressed background. |
+| `--ov-color-accent` | `#18181b` | `#fafafa` | Active and selected controls, primary buttons. |
+| `--ov-color-on-accent` | `#fafafa` | `#18181b` | Text and icons on `accent`. |
+| `--ov-color-header` | `#fafafa` | `#18181b` | Spreadsheet row/column header background. |
+| `--ov-color-header-text` | `#3f3f46` | `#d4d4d8` | Spreadsheet header labels. |
+| `--ov-color-header-active` | `#e4e4e7` | `#3f3f46` | Pressed toggle buttons (`aria-pressed`). |
+| `--ov-color-gridline` | `#e4e4e7` | `#27272a` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
+| `--ov-color-ring` | `#a1a1aa` | `#71717a` | Keyboard focus outline. |
+| `--ov-color-backdrop` | `#f4f4f5` | `#09090b` | Area around the pages or sheet. The `background` prop overrides it. |
 | `--ov-color-selection` | `#107c41` | `#107c41` | Cell selection border (drawn on paper). |
 | `--ov-color-selection-fill` | `rgba(16,124,65,.12)` | `rgba(16,124,65,.12)` | Cell selection fill (on paper). |
 | `--ov-color-find` | `rgba(255,214,0,.45)` | `rgba(255,214,0,.45)` | Find match highlight (on paper). |
@@ -195,9 +196,9 @@ The last eight are drawn on the document's white paper in both themes, so their
 dark defaults are chosen to read on `#ffffff`. If you override them, keep
 strokes at 3:1 or more against white.
 
-Radii and shadows: `--ov-radius-control` (`4px`), `--ov-radius-panel` (`6px`),
-`--ov-shadow-rest` (`0 1.6px 3.6px rgba(0,0,0,.13)`, dark alpha `.5`) and
-`--ov-shadow-popover` (`0 6.4px 14.4px rgba(0,0,0,.18)`, dark alpha `.6`). The
+Radii and shadows: `--ov-radius-control` (`6px`), `--ov-radius-panel` (`10px`),
+`--ov-shadow-rest` (`0 1px 2px rgba(0,0,0,.05)`, dark alpha `.4`) and
+`--ov-shadow-popover` (`0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)`, dark alphas `.6` and `.4`). The
 defaults meet WCAG contrast in both themes (text 4.5:1, controls 3:1); check your
 own values against the same rules.
 
