@@ -124,7 +124,8 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
       ? `${panelCls('sheet')} ov:fixed ov:inset-x-0 ov:bottom-0 ov:z-10 ov:max-h-[85dvh] ov:overflow-y-auto`
       : 'ov:w-[300px] ov:flex-[0_0_300px] ov:overflow-y-auto ov:bg-surface ov:text-text ov:border-l ov:border-border'}>
     {/* The section scrolls; the column is an inner box, so a tall list scrolls instead of shrinking its rows. */}
-    <div className={`ov:flex ov:flex-col ov:gap-3 ${mobile ? 'ov:p-1.5' : 'ov:p-3'}`}>
+    {/* Docked, the column fills the panel and the footer sits at its bottom, below the sheet's floating zoom controls. */}
+    <div className={`ov:flex ov:flex-col ov:gap-3 ${mobile ? 'ov:p-1.5' : 'ov:p-3 ov:min-h-full'}`}>
     <header className="ov:flex ov:items-center ov:justify-between ov:gap-2">
       <h2 className={dialogTitleCls}>PivotTable Fields</h2>
       <button type="button" className={buttonCls('ghost', 'icon')} aria-label="Close field list" onClick={close}><Icon icon={X} name="x" /></button>
@@ -180,7 +181,7 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
         </div>
       </fieldset>)}
     </div>
-    <footer className={mobile ? dialogFooterCls : 'ov:flex ov:justify-end ov:gap-2'}><button type="button" className={buttonCls('ghost')} onClick={() => onApply('reset')}>Reset to saved view</button><button type="button" className={buttonCls('outline')} onClick={close}>Close</button></footer>
+    <footer className={mobile ? dialogFooterCls : 'ov:mt-auto ov:flex ov:justify-end ov:gap-2'}><button type="button" className={buttonCls('ghost')} onClick={() => onApply('reset')}>Reset to saved view</button><button type="button" className={buttonCls('outline')} onClick={close}>Close</button></footer>
     </div>
     </section>
     {groupField !== null && fieldIndex.fieldsByIndex.get(groupField)?.group?.kind && <PivotGroupDialog field={fieldIndex.fieldsByIndex.get(groupField)!} date1904={model.date1904 ?? false}

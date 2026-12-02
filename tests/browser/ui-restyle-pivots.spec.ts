@@ -3,10 +3,12 @@
  * The workbook is the Excel-saved fixture tests/fixtures/xlsx-pivots/pivot-layout-compact.xlsx (also used by
  * xlsx-pivots.spec.ts), routed from disk; the list opens from the toolbar's "Pivot fields" button.
  *  - docked (fine pointer, 1280 x 800): every button, select and text input has a visible boundary, unless it is a
- *    ghost button whose background changes on hover; the panel does not scroll sideways;
+ *    ghost button whose background changes on hover; the panel does not scroll sideways; the footer is not covered;
  *  - phone (touch, 390 x 844): every target is at least 44 x 44 (a checkbox's target is its row label), the footer
  *    is inside the viewport, the backdrop paints the scrim token, and Tab stays inside the sheet;
- *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border.
+ *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border;
+ *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
+ *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +47,16 @@ const tokenColour = (page: Page, token: string) => page.evaluate(name => {
   return value
 }, token)
 
+const LONG = 'A field name that runs on for sixty characters to test trims'
+
+/** Writes LONG into the first field row's name and the first Rows chip's name; true for each span that truncates. */
+const injectLongNames = (list: Locator) => list.evaluate((root, text) => {
+  const rowName = root.querySelector<HTMLElement>('label input[type="checkbox"] + span')!
+  const rows = root.querySelector<HTMLElement>('fieldset[aria-label="Rows"]')!
+  const chipName = rows.querySelector<HTMLElement>('[draggable="true"] > span')!
+  return [rowName, chipName].map(span => { span.textContent = text; return span.scrollWidth > span.clientWidth })
+}, LONG)
+
 const nameOf = async (control: Locator) => (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? ''
 
 test.describe('restyled PivotTable Fields list', () => {
@@ -70,8 +82,26 @@ test.describe('restyled PivotTable Fields list', () => {
         ghosts++
       }
       expect(ghosts, 'the close icon and Reset to saved view are the ghost buttons').toBe(2)
+      // Checkboxes are 16 px natives with the platform's own boundary; their target is the row label.
+      for (const checkbox of await list.getByRole('checkbox').all()) {
+        const box = (await checkbox.boundingBox())!
+        expect([Math.round(box.width), Math.round(box.height)], await nameOf(checkbox)).toEqual([16, 16])
+        expect(await style(checkbox, 'appearance'), await nameOf(checkbox)).toBe('auto')
+      }
       for (const select of await list.locator('select').all()) expect(await style(select, 'border-top-color'), await nameOf(select)).toBe(INPUT_BORDER.light)
       expect(await style(list, 'border-left-style')).toBe('solid')
+      // The footer sits at the panel's bottom, clear of the sheet's floating zoom controls.
+      for (const name of ['Reset to saved view', 'Close']) {
+        const button = list.getByRole('button', { name, exact: true })
+        expect(await button.evaluate(node => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }), `${name} is not covered`).toBe(true)
+      }
+      expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow').toBeLessThanOrEqual(0)
+    })
+
+    test('60-character names truncate in the field row and the chip; the panel does not scroll sideways', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      expect(LONG).toHaveLength(60)
+      expect(await injectLongNames(list), 'field row name, chip name truncate').toEqual([true, true])
       expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow').toBeLessThanOrEqual(0)
     })
   })
@@ -125,6 +155,8 @@ test.describe('restyled PivotTable Fields list', () => {
       await expect(last).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(first).toBeFocused()
+      expect(await injectLongNames(list), 'field row name, chip name truncate').toEqual([true, true])
+      expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow with long names').toBeLessThanOrEqual(0)
     })
   })
 
