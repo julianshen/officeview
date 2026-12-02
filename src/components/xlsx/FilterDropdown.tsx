@@ -143,7 +143,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
       maxHeight: bottomSheet ? '85dvh' : props.embedded ? undefined : '80vh', overflowY: bottomSheet || !props.embedded ? 'auto' : undefined, paddingBottom: 'calc(6px + var(--officeview-safe-bottom))', '--officeview-safe-bottom': 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } as CSSProperties}>
     <form className="ov:flex ov:flex-col ov:gap-1" onSubmit={event => { event.preventDefault(); apply() }}>
       <div className="ov:flex ov:items-center ov:gap-2 ov:px-2">
-        <h2 className="ov:m-0 ov:flex-1 ov:min-w-0 ov:truncate ov:text-base ov:font-[600]">{header || `Column ${letters}`}</h2>
+        <h2 className="ov:m-0 ov:flex-1 ov:min-w-0 ov:truncate ov:text-base ov:font-semibold">{header || `Column ${letters}`}</h2>
         <button type="button" aria-label="Close" className={buttonCls('ghost', 'icon')} onClick={() => life.cancel()}><Icon icon={X} name="x" /></button>
       </div>
       <div>
@@ -198,7 +198,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
       {periods.map(period => <p key={period} className={`${footnoteCls} ov:m-0 ov:px-2`}>{period}</p>)}
       {inspection && <pre className="ov:m-0 ov:px-2 ov:text-sm ov:whitespace-pre-wrap ov:break-all">{inspection}</pre>}
       {validation && <p role="alert" className={`${alertCls} ov:m-0`}>{validation}</p>}{error && <p role="alert" className={`${alertCls} ov:m-0`}>{error}</p>}
-      <div className="ov:flex ov:items-center ov:gap-2 ov:min-h-[30px] ov:coarse:min-h-11">
+      <div className="ov:flex ov:items-center ov:gap-2 ov:min-h-(--ov-control-height) ov:coarse:min-h-11">
         {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}</div>}
         {!busy && (!page?.complete || error) && <button type="button" className={buttonCls('outline', 'sm')} onClick={initialize}>Retry values</button>}
       </div>

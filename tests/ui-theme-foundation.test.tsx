@@ -6,6 +6,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import postcss from 'postcss'
 import css from '../src/styles/officeview.css?inline'
 import { OfficeDoc } from '../src/components/OfficeDoc'
@@ -165,6 +167,48 @@ describe('theme tokens (spec §6.8)', () => {
     expect(dark['--ov-color-ring']).toBe('#a1a1aa')
     expect(system['--ov-color-accent']).toBe('#fafafa')
     expect(system['--ov-color-ring']).toBe('#a1a1aa')
+  })
+
+  it('density, type, radii and destructive colours are tokens with their defaults (restyle Task 5)', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    for (const block of [light, dark, system]) {
+      expect(block['--ov-color-destructive']).toBe('#dc2626')
+      expect(block['--ov-color-on-destructive']).toBe('#ffffff')
+    }
+    const metrics: Record<string, string> = {
+      '--ov-control-height': '30px',
+      '--ov-radius-item': '4px',
+      '--ov-radius-sheet': '12px',
+      '--ov-font-family': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      '--ov-text-xs': '11px',
+      '--ov-text-sm': '12px',
+      '--ov-text-base': '13px',
+      '--ov-font-weight-medium': '500',
+      '--ov-font-weight-semibold': '600',
+    }
+    for (const [name, value] of Object.entries(metrics)) {
+      expect(light[name], name).toBe(value)
+      // They do not vary with the theme, so only the light block sets them.
+      expect(dark[name], `dark ${name}`).toBeUndefined()
+      expect(system[name], `system ${name}`).toBeUndefined()
+    }
+  })
+
+  it('the @theme map and the theme root base rule read the new tokens (restyle Task 5)', () => {
+    const source = readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')
+    const theme = /@theme inline reference \{([\s\S]*?)\n\}/.exec(source)![1]
+    for (const [key, token] of [
+      ['--color-destructive', '--ov-color-destructive'], ['--color-on-destructive', '--ov-color-on-destructive'],
+      ['--radius-item', '--ov-radius-item'], ['--radius-sheet', '--ov-radius-sheet'],
+      ['--text-xs', '--ov-text-xs'], ['--text-sm', '--ov-text-sm'], ['--text-base', '--ov-text-base'],
+      ['--font-weight-medium', '--ov-font-weight-medium'], ['--font-weight-semibold', '--ov-font-weight-semibold'],
+    ]) expect(theme, key).toContain(`${key}: var(${token});`)
+    const base: Record<string, string> = {}
+    postcss.parse(css).walkRules((rule) => { if (rule.selector === '[data-ov-theme-root]') rule.walkDecls((d) => { base[d.prop] = d.value }) })
+    expect(base['font-family']).toBe('var(--ov-font-family)')
+    expect(base['font-size']).toBe('var(--ov-text-base)')
   })
 
   it('canvas tokens keep their 0.11.0 values', () => {

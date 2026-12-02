@@ -6,7 +6,8 @@
  *  - phone (touch, 390 x 844): every button and checkbox target is 44 x 44 or
  *    larger, and OK and Cancel sit inside the viewport;
  *  - host rebrand: accent tokens set on the theme root by a host stylesheet
- *    turn OK violet;
+ *    turn OK violet, and density, radius and type tokens resize OK, round it
+ *    and set the menu's font family and title size;
  *  - long value: a 200-character value truncates inside the list and its
  *    Inspect button is reachable with Tab.
  */
@@ -73,6 +74,17 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       const { ok } = await openFilter(page, 'A')
       await expect.poll(() => style(ok, 'background-color')).toBe('rgb(124, 58, 237)')
       expect(await style(ok, 'color')).toBe('rgb(255, 255, 255)')
+    })
+
+    test(`host density, radius and type tokens reach OK, the panel and the title (${theme})`, async ({ page }) => {
+      await open(page, theme)
+      await page.addStyleTag({ content: '[data-ov-theme-root] { --ov-control-height: 36px; --ov-radius-control: 2px; --ov-font-family: Georgia, serif; --ov-text-base: 15px; }' })
+      const { menu, ok } = await openFilter(page, 'A')
+      const box = (await ok.boundingBox())!
+      expect(Math.abs(box.height - 36), `OK height ${box.height}`).toBeLessThanOrEqual(1)
+      expect(await style(ok, 'border-radius')).toBe('2px')
+      expect(await style(menu, 'font-family')).toMatch(/^Georgia/)
+      expect(await style(menu.getByRole('heading', { level: 2 }), 'font-size')).toBe('15px')
     })
 
     test(`a 200-character value truncates inside the list and its Inspect button takes Tab focus (${theme})`, async ({ page }) => {

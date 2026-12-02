@@ -17,6 +17,13 @@ in git history.
   corners and soft shadows. The default values of the `--ov-color-*` tokens
   change, and a new `--ov-color-ring` sets the focus outline. A host that sets
   `--ov-color-accent` still re-brands primary buttons and active states.
+- **More of the look is themeable.** New tokens, overridable on the theme root
+  like the colours: density (`--ov-control-height`), type (`--ov-font-family`,
+  `--ov-text-xs`, `--ov-text-sm`, `--ov-text-base`,
+  `--ov-font-weight-medium`, `--ov-font-weight-semibold`), radii
+  (`--ov-radius-item`, `--ov-radius-sheet`) and destructive colours
+  (`--ov-color-destructive`, `--ov-color-on-destructive`). The 44 px touch
+  target on coarse pointers stays fixed.
 
 ## [0.11.0] - 2026-12-02
 

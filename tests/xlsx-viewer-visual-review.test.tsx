@@ -187,11 +187,14 @@ describe('#19 chrome font', () => {
     const wrapper = ui.container.querySelector('[data-officeview-sheet-instance]') as HTMLElement
     // The font comes from the scoped base rule on the theme root (Task 1), not
     // an inline style; this file installs the full real stylesheet.
+    // The family is the --ov-font-family token (restyle Task 5); jsdom does not
+    // substitute var(), so the token's default is read from the theme root.
     expect(wrapper.hasAttribute('data-ov-theme-root')).toBe(true)
-    expect(getComputedStyle(wrapper).fontFamily).toMatch(/system-ui/)
+    expect(getComputedStyle(wrapper).fontFamily).toBe('var(--ov-font-family)')
+    expect(getComputedStyle(wrapper).getPropertyValue('--ov-font-family')).toMatch(/^system-ui/)
     expect(document.head.querySelector('style[data-officeview-sheet-font]')).toBeNull()
     const btn = ui.getByRole('button', { name: 'Copy selection' })
-    expect(getComputedStyle(btn).fontFamily).toMatch(/system-ui/)
+    expect(getComputedStyle(btn).fontFamily).toBe('var(--ov-font-family)')
   })
 })
 

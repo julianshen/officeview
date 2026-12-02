@@ -631,9 +631,10 @@ describe('restyle stage 1: the filter menu on the compact kit', () => {
     expect(menu.className).toContain('ov:rounded-panel')
     for (const [name, icon] of [['Sort ascending', 'sort-asc'], ['Sort descending', 'sort-desc'], ['Clear column', 'filter-x'], ['Clear all filters', 'list-x']]) {
       const row = within(menu).getByRole('button', { name })
-      expect(row.className).toContain('ov:h-[30px]')
+      expect(row.className).toContain('ov:h-(--ov-control-height)')
       expect(row.querySelector(`svg[data-icon="${icon}"]`), name).toBeTruthy()
     }
+    expect(within(menu).getByRole('heading', { level: 2 }).className).toContain('ov:font-semibold')
     // "Clear column" is a row above, not repeated in the footer.
     expect(within(menu).getAllByRole('button', { name: 'Clear column' })).toHaveLength(1)
     expect(within(menu).getByText('Filter method').tagName).toBe('LABEL')

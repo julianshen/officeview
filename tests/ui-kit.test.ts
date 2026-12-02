@@ -11,7 +11,7 @@ const KIT = 'src/components/ui/kit.ts'
 describe('ui kit', () => {
   it('every interactive builder carries the compact height, the coarse 44 px floor, disabled and focus styles', () => {
     for (const cls of [buttonCls(), buttonCls('default'), buttonCls('ghost', 'icon'), inputCls, selectCls, menuItemCls]) {
-      expect(cls).toMatch(/ov:(min-)?h-\[30px\]|ov:size-\[30px\]/)
+      expect(cls).toMatch(/ov:(min-)?h-\(--ov-control-height\)|ov:size-\(--ov-control-height\)/)
       expect(cls).toContain('ov:coarse:min-h-11')
       expect(cls).toContain('ov:coarse:min-w-11')
       expect(cls).toContain('ov:focus-visible:outline-ring')
@@ -37,7 +37,7 @@ describe('ui kit', () => {
     expect(checkboxCls).toContain('ov:focus-visible:outline-ring')
     expect(checkboxCls).toContain('ov:disabled:opacity-50')
     expect(checkboxCls).toContain('ov:disabled:cursor-default')
-    expect(checkboxCls).not.toContain('ov:h-[30px]')
+    expect(checkboxCls).not.toContain('--ov-control-height')
     expect(checkboxCls).not.toContain('ov:coarse:min-h-11')
   })
 
@@ -59,7 +59,7 @@ describe('ui kit', () => {
 
   it('defaults to the outline variant at the default size, and the icon size is a 30 px square', () => {
     expect(buttonCls()).toBe(buttonCls('outline', 'default'))
-    expect(buttonCls('ghost', 'icon')).toContain('ov:size-[30px]')
+    expect(buttonCls('ghost', 'icon')).toContain('ov:size-(--ov-control-height)')
     expect(buttonCls('ghost', 'icon')).not.toBe(buttonCls('ghost', 'default'))
     expect(buttonCls('outline', 'sm')).not.toBe(buttonCls('outline', 'default'))
   })
@@ -74,7 +74,7 @@ describe('ui kit', () => {
     expect(panelCls('popover')).toContain('ov:rounded-panel')
     expect(panelCls('popover')).toContain('ov:shadow-popover')
     expect(panelCls('popover')).toContain('ov:bg-surface')
-    expect(panelCls('sheet')).toContain('ov:rounded-t-[12px]')
+    expect(panelCls('sheet')).toContain('ov:rounded-t-sheet')
     expect(panelCls('sheet')).toContain('ov:border-t')
     expect(panelCls('sheet')).not.toBe(panelCls('popover'))
     expect(separatorCls).toContain('ov:h-px')
@@ -102,6 +102,21 @@ describe('ui kit', () => {
     }
     // Icon buttons zero all padding so a host padding cannot squeeze the icon.
     expect(buttonCls('ghost', 'icon').split(' ')).toContain('ov:p-0')
+  })
+
+  it('every visual value is a token: no hex colour and no px literal in the kit source (restyle Task 5)', () => {
+    const source = readFileSync(join(__dirname, '..', KIT), 'utf8')
+    expect(source.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([])
+    expect(source.match(/\[\d+px\]/g) ?? []).toEqual([])
+    expect(buttonCls('destructive')).toContain('ov:bg-destructive')
+    expect(buttonCls('destructive')).toContain('ov:text-on-destructive')
+    expect(menuItemCls).toContain('ov:rounded-item')
+    expect(menuItemCls).toContain('ov:h-(--ov-control-height)')
+    expect(inputCls).toContain('ov:h-(--ov-control-height)')
+    for (const size of ['default', 'sm'] as const) expect(buttonCls('outline', size)).toContain('ov:h-(--ov-control-height)')
+    expect(buttonCls('ghost', 'icon')).toContain('ov:size-(--ov-control-height)')
+    expect(buttonCls()).toContain('ov:font-medium')
+    expect(sectionLabelCls).toContain('ov:font-medium')
   })
 
   it('a disabled primary drops the accent fill instead of only fading it', () => {
