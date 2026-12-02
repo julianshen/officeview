@@ -95,6 +95,7 @@
   /* Density and type. They do not vary with the theme, so only this block sets
    * them. The coarse-pointer 44 px target floor is not a token (README). */
   --ov-control-height: 30px;
+  --ov-menu-list-height: 240px;
   --ov-font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   --ov-text-xs: 11px;
   --ov-text-sm: 12px;

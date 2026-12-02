@@ -55,7 +55,7 @@ describe('README theming documentation', () => {
       ['--ov-control-height', '30px'], ['--ov-radius-item', '4px'], ['--ov-radius-sheet', '12px'],
       ['--ov-font-family', 'system-ui, -apple-system, "Segoe UI", sans-serif'],
       ['--ov-text-xs', '11px'], ['--ov-text-sm', '12px'], ['--ov-text-base', '13px'],
-      ['--ov-font-weight-medium', '500'], ['--ov-font-weight-semibold', '600'],
+      ['--ov-font-weight-medium', '500'], ['--ov-font-weight-semibold', '600'], ['--ov-menu-list-height', '240px'],
     ]) expect(section, token).toContain(`\`${token}\` (\`${value}\`)`)
     expect(section).toMatch(/44\s?px[^.]*not themeable/)
   })

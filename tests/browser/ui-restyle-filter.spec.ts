@@ -78,6 +78,24 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       await expect.poll(() => style(search, 'border-top-color')).toBe(INPUT_BORDER[theme])
     })
 
+    test(`the sheet's Find and Go To inputs and its selects use the input border too (${theme})`, async ({ page }) => {
+      await open(page, theme)
+      for (const field of [
+        page.getByRole('searchbox', { name: 'Search document' }),
+        page.getByRole('textbox', { name: 'Go To cell' }),
+        page.getByRole('combobox', { name: 'Worksheet' }),
+      ]) await expect.poll(() => style(field, 'border-top-color')).toBe(INPUT_BORDER[theme])
+    })
+
+    test(`a host --ov-menu-list-height sets the value list's height (${theme})`, async ({ page }) => {
+      await open(page, theme)
+      await page.addStyleTag({ content: '[data-ov-theme-root] { --ov-menu-list-height: 180px; }' })
+      const { menu } = await openFilter(page, 'A')
+      const list = menu.locator('label[data-value-ordinal]').first().locator('xpath=..')
+      const box = (await list.boundingBox())!
+      expect(Math.abs(box.height - 180), `list height ${box.height}`).toBeLessThanOrEqual(1)
+    })
+
     test(`a host rebrand on the theme root turns OK violet (${theme})`, async ({ page }) => {
       await open(page, theme)
       await page.addStyleTag({ content: '[data-ov-theme-root] { --ov-color-accent: #7c3aed; --ov-color-on-accent: #ffffff; }' })

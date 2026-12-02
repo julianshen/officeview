@@ -5,6 +5,7 @@ import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
   alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
 } from '../src/components/ui/kit'
+import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
 const KIT = 'src/components/ui/kit.ts'
 
@@ -126,6 +127,14 @@ describe('ui kit', () => {
     }
     expect(buttonCls('outline').split(' ')).toContain('ov:border-border')
     expect(panelCls('popover').split(' ')).toContain('ov:border-border')
+  })
+
+  it('text inputs and selects outside the kit take the input border too; their buttons keep the soft border (Task 5 review, fix round 1)', () => {
+    for (const cls of [CONTROL_CLS, SELECT_CLS]) {
+      expect(cls.split(' ')).toContain('ov:border-input')
+      expect(cls.split(' ')).not.toContain('ov:border-border')
+    }
+    for (const cls of [CONTROL_BTN_CLS, CONTROL_PRIMARY_BTN_CLS]) expect(cls.split(' ')).toContain('ov:border-border')
   })
 
   it('a disabled primary drops the accent fill instead of only fading it', () => {

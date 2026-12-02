@@ -171,7 +171,7 @@ Colour tokens (`--ov-color-<name>`):
 | `--ov-color-chrome` | `#fafafa` | `#09090b` | Toolbar and status line background. |
 | `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs (Find, Go To). |
 | `--ov-color-border` | `#e4e4e7` | `#27272a` | Panel, toolbar, divider and outline-button borders (decorative). |
-| `--ov-color-input` | `#8b8b93` | `#71717a` | Borders of the kit's text inputs and selects (3:1). |
+| `--ov-color-input` | `#8b8b93` | `#71717a` | Borders of text inputs and selects (3:1). |
 | `--ov-color-text` | `#09090b` | `#fafafa` | Primary chrome text. |
 | `--ov-color-muted` | `#71717a` | `#a1a1aa` | Secondary text (status line, hints). |
 | `--ov-color-icon` | `#3f3f46` | `#d4d4d8` | Toolbar and header icons. |
@@ -210,7 +210,8 @@ is the height of buttons, fields and menu rows and the side of icon buttons;
 `--ov-font-family` (`system-ui, -apple-system, "Segoe UI", sans-serif`) and
 `--ov-text-base` (`13px`) set the chrome's base font; `--ov-text-xs` (`11px`),
 `--ov-text-sm` (`12px`), `--ov-font-weight-medium` (`500`) and
-`--ov-font-weight-semibold` (`600`). The 44px minimum touch target on coarse
+`--ov-font-weight-semibold` (`600`). `--ov-menu-list-height` (`240px`) is the
+height of the filter menu's scrolling value list. The 44px minimum touch target on coarse
 pointers is an accessibility floor and is not themeable: a smaller
 `--ov-control-height` never shrinks a touch target below it.
 

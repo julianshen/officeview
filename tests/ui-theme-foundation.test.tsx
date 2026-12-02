@@ -187,6 +187,7 @@ describe('theme tokens (spec §6.8)', () => {
       '--ov-text-base': '13px',
       '--ov-font-weight-medium': '500',
       '--ov-font-weight-semibold': '600',
+      '--ov-menu-list-height': '240px',
     }
     for (const [name, value] of Object.entries(metrics)) {
       expect(light[name], name).toBe(value)

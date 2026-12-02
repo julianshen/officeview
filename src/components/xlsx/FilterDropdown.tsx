@@ -170,7 +170,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
           <button type="button" className={buttonCls('ghost', 'sm')} disabled={busy || !page || life.invalid} onClick={() => refresh(query, { kind: 'all', selected: false, includeBlanks })}>Deselect All</button>
         </div>
         {query.text && <label className={checkLabelCls}><input type="checkbox" className={checkboxCls} disabled={changing || life.invalid} checked={includeBlanks} onChange={event => setIncludeBlanks(event.target.checked)} />Include blanks in searched Select All</label>}
-        <div className="ov:h-[240px] ov:overflow-y-auto ov:rounded-control ov:border ov:border-border ov:p-1">{page?.entries.map(entry => {
+        <div className="ov:h-(--ov-menu-list-height) ov:overflow-y-auto ov:rounded-control ov:border ov:border-border ov:p-1">{page?.entries.map(entry => {
           const text = `${entry.label}${entry.kind === 'error' ? ' (error)' : ''}${entry.selected === 'pending' ? ' — selection pending' : ''}`
           return <label key={entry.ordinal} data-value-ordinal={entry.ordinal} className={`${menuItemCls} ov:group`}>
             <input type="checkbox" className={checkboxCls} aria-label={`${entry.label}${entry.kind === 'error' ? ' (error)' : ''}`} checked={entry.selected === true} disabled={busy || entry.selected === 'pending' || life.invalid}
