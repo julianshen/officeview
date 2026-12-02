@@ -62,9 +62,12 @@ export function PivotMenuShell({ title, onClose, children }: { title: string; on
     : { position: 'relative', width: 'min(420px, calc(100vw - 16px))', boxSizing: 'border-box' }
   return <div ref={root} data-pivot-menu={bottomSheet ? 'bottom-sheet' : 'dropdown'} data-officeview-ui="pivot-menu" onKeyDown={onKeyDown}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
-    className={`${bottomSheet ? panelCls('sheet') : 'ov:p-2'} ov:flex ov:flex-col ov:gap-1`} style={style}>
-    <h2 className={`${dialogTitleCls} ov:truncate ov:px-2 ov:py-1`} title={title}>{title}</h2>
-    {children}
+    className={bottomSheet ? panelCls('sheet') : 'ov:p-2'} style={style}>
+    {/* The root scrolls; the column is an inner box, so a tall menu scrolls instead of shrinking its rows. */}
+    <div className="ov:flex ov:flex-col ov:gap-1">
+      <h2 className={`${dialogTitleCls} ov:truncate ov:px-2 ov:py-1`} title={title}>{title}</h2>
+      {children}
+    </div>
   </div>
 }
 
