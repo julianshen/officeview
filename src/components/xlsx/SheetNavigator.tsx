@@ -29,7 +29,9 @@ export function SheetNavigator({ documentId, activeSheetId, activeCell, space, o
   useEffect(revert, [activeCell])
   return <nav aria-label="Worksheet navigation" data-officeview-ui="sheet-navigator" className="ov:relative ov:flex ov:items-center ov:gap-1 ov:grow ov:basis-[min-content] ov:min-w-min ov:max-w-max"
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
-    onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
+    onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}
+    // The edit survives focus moving between the box and Go To (Tab, then Enter submits it); leaving the navigator reverts it.
+    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) revert() }}>
     <form className="ov:flex ov:items-center ov:gap-1 ov:min-w-0" onSubmit={event => {
       event.preventDefault()
       if (disabled) return
@@ -52,10 +54,10 @@ export function SheetNavigator({ documentId, activeSheetId, activeCell, space, o
         <input aria-label="Go To cell" value={draft ?? activeCell} maxLength={16} placeholder="A1" disabled={disabled}
           className={`${inputCls} ov:tabular-nums`} aria-invalid={error === INVALID} aria-describedby={error ? errorId : undefined}
           onChange={event => { setDraft(event.target.value); setError('') }}
-          onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); revert() } }}
-          onBlur={revert} />
+          onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); revert() } }} />
       </div>
-      {/* Keeps focus in the box: a blur first would revert the edit before the click submits it. */}
+      {/* A click keeps focus in the box: WebKit does not focus a clicked button, so the blur would name no target inside
+          the navigator and revert the edit before the click submits it. */}
       <button type="submit" aria-label="Go To" disabled={disabled} className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onMouseDown={event => event.preventDefault()}>
         <Icon icon={CornerDownLeft} name="corner-down-left" size={14} />
       </button>

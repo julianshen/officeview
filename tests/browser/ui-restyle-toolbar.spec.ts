@@ -39,6 +39,35 @@ test.describe('one-row toolbar, desktop', () => {
   })
 })
 
+test.describe('name box, keyboard Go To', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+  test('type A6, Tab to Go To, Enter: navigates to A6; Tab out of the navigator reverts an edit', async ({ page }) => {
+    await openViewer(page, 'f2-1k.xlsx')
+    await nameBox(page).fill('B2')
+    await nameBox(page).press('Enter')
+    await expect(nameBox(page)).toHaveValue('B2')
+    await nameBox(page).fill('A6')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Go To' })).toBeFocused()
+    await expect(nameBox(page)).toHaveValue('A6')
+    await page.keyboard.press('Enter')
+    await expect(nameBox(page)).toHaveValue('A6')
+    await expect(page.getByRole('grid')).toHaveAttribute('aria-activedescendant', /.+/)
+    const active = await page.evaluate(() => {
+      const id = document.querySelector('[role=grid]')!.getAttribute('aria-activedescendant')
+      const cell = id ? document.getElementById(id) : null
+      return cell?.getAttribute('aria-label') ?? cell?.textContent ?? ''
+    })
+    expect(active).toMatch(/^A6\b/)
+    // An edit abandoned by tabbing past Go To reverts to the active cell.
+    await nameBox(page).fill('D9')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Go To' })).not.toBeFocused()
+    await expect(nameBox(page)).toHaveValue('A6')
+  })
+})
+
 test.describe('one-row toolbar, phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   test('no horizontal scroll, 44 px targets, the menu stays in the viewport', async ({ page }) => {
