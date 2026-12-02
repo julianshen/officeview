@@ -4,7 +4,8 @@
  * callbacks never run in this file, so only explicit releases end a charge.
  */
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { createViewerControlResources, viewerControls } from '../src/components/xlsx/viewerControlsClient'
 import { MainMemoryLedger } from '../src/xlsx/view/mainLedger'
@@ -44,7 +45,7 @@ it('sheet switching keeps semantic presentation charges bounded by the active sh
   await waitFor(() => expect(ui.getByRole('status').textContent).not.toContain('Loading sheet'))
   await settled()
   const choose = async (sheetId: string) => {
-    fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: sheetId } })
+    void chooseSheet(ui, `Sheet ${sheetId}`)
     await waitFor(() => expect(ui.getByRole('grid').getAttribute('aria-label') ?? ui.getByRole('grid').textContent).toContain(sheetId))
     await settled()
   }

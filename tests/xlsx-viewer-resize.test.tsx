@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/react'
+import { chooseSheetId, sheetTabIds } from './helpers/sheet-tabs'
 import InteractiveSheetDoc, { type SheetFrameStats } from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficeFile } from '../src/components/OfficeFile'
 import { ViewerKernel } from '../src/worker/viewerKernel'
@@ -226,13 +227,12 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     await settle()
     expect(headerWidth(ui, 'B')).toBe(52)
     // Another sheet has its own (workbook) sizes; returning keeps this sheet's.
-    const select = ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement
-    const [first, second] = [...select.options].map(option => option.value)
-    fireEvent.change(select, { target: { value: second } })
+    const [first, second] = sheetTabIds(ui)
+    chooseSheetId(ui, second)
     await waitFor(() => expect(f.last().activeSheetId).toBe(second))
     expect(headerWidth(ui, 'B')).toBe(64)
     expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(select, { target: { value: first } })
+    chooseSheetId(ui, first)
     await waitFor(() => expect(f.last().activeSheetId).toBe(first))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(52))
     fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
@@ -310,7 +310,7 @@ describe('view-only resize on a worker-backed sheet', () => {
 })
 
 describe('codex review round 1', () => {
-  const sheetIdsOf = (ui: RenderResult) => [...(ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement).options].map(option => option.value)
+  const sheetIdsOf = (ui: RenderResult) => sheetTabIds(ui)
 
   it('#1 auto-fit measures in a per-fit scratch that is charged while it runs and released after', FIRST_PAINT_TEST, async () => {
     const ledgers: Array<{ ownerBytes(pool: 'layout', owner: string): number; set(pool: 'layout', owner: string, bytes: number): void }> = []
@@ -500,13 +500,12 @@ describe('codex review round 1', () => {
     const [first, second] = sheetIdsOf(ui)
     fireEvent.pointerDown(ui.container.querySelector<HTMLElement>('[data-resize-column="0"]')!, { button: 0, pointerId: 1, clientX: 100 })
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 120 })
-    const select = ui.getByRole('combobox', { name: 'Worksheet' })
-    fireEvent.change(select, { target: { value: second } })
+    chooseSheetId(ui, second)
     await waitFor(() => expect(f.last().activeSheetId).toBe(second))
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 140 })
     await settle()
     expect(headerWidth(ui, 'A')).toBe(64)
-    fireEvent.change(select, { target: { value: first } })
+    chooseSheetId(ui, first)
     await waitFor(() => expect(f.last().activeSheetId).toBe(first))
     expect(headerWidth(ui, 'A')).toBe(64)
   })

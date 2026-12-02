@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { chooseSheet, chooseSheetId, activeSheetTabId } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -243,8 +244,7 @@ it('a printout after every pivot is back to its saved view prints the document a
 
 // ---- the reader sheets' values move with the recompute: value-keyed consumers on them see the live values --------
 const pickSheet = (ui: ReturnType<typeof render>, name: string) => {
-  const picker = ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement
-  fireEvent.change(picker, { target: { value: [...picker.options].find(option => option.textContent === name)!.value } })
+  void chooseSheet(ui, name)
 }
 const goTo = (ui: ReturnType<typeof render>, at: string) => {
   fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: at } })
@@ -341,9 +341,8 @@ async function hideItem(doc: XlsxDocument, item: string) {
 }
 
 async function showFormulaSheet(ui: ReturnType<typeof render>) {
-  const selector = ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement
-  fireEvent.change(selector, { target: { value: '3' } })
-  await waitFor(() => expect(selector.value).toBe('3'))
+  chooseSheetId(ui, '3')
+  await waitFor(() => expect(activeSheetTabId(ui)).toBe('3'))
 }
 
 it('a cell on another sheet at coordinates inside the pivot rectangle reads its own sheet, not the pivot overlay', async () => {
@@ -362,8 +361,8 @@ it('S3-T: an unmeasured GETPIVOTDATA keeps its saved value with the notice, unti
   expect(value(doc, 'K1')).toBe(5) // retained, as S3-T requires
   await showFormulaSheet(ui)
   await waitFor(() => expect(statusText(ui.container)).toMatch(/saved values/i)) // ... and flagged stale, as S3-T requires
-  fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: '2' } })
-  await waitFor(() => expect((ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement).value).toBe('2'))
+  chooseSheetId(ui, '2')
+  await waitFor(() => expect(activeSheetTabId(ui)).toBe('2'))
   fireEvent.click(ui.getByRole('button', { name: 'Filter and sort Region' }))
   const region = await ui.findByRole('dialog', { name: 'Region' })
   fireEvent.click(within(region).getByRole('button', { name: 'Reset to saved view' }))

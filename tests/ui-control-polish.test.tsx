@@ -28,15 +28,15 @@ describe('sheet control polish classes', () => {
     expect(has(CONTROL_CLS, ...FOCUS)).toEqual([])
   })
   it('the sheet navigator selects use the chevron', () => {
-    const ui = render(<SheetNavigator sheets={[{ id: 's1', name: 'One' }, { id: 's2', name: 'Two' }]} activeSheetId="s1" documentId="d" onSheetChange={vi.fn()} onNavigate={vi.fn()} />)
-    for (const name of ['Worksheet', 'Address space']) {
+    const ui = render(<SheetNavigator activeSheetId="s1" documentId="d" onNavigate={vi.fn()} />)
+    for (const name of ['Address space']) {
       const select = ui.getByRole('combobox', { name })
       expect(has(select.className, 'ov:select-chevron', 'ov:pr-6', ...FOCUS), name).toEqual([])
     }
   })
   it('sheet navigator label text is visually hidden on a coarse pointer (controls keep aria-labels)', () => {
-    const ui = render(<SheetNavigator sheets={[{ id: 's1', name: 'One' }]} activeSheetId="s1" documentId="d" onSheetChange={vi.fn()} onNavigate={vi.fn()} />)
-    for (const text of ['Worksheet', 'Address space', 'Go To cell']) {
+    const ui = render(<SheetNavigator activeSheetId="s1" documentId="d" onNavigate={vi.fn()} />)
+    for (const text of ['Address space', 'Go To cell']) {
       const span = [...ui.container.querySelectorAll('label > span')].find(el => el.textContent?.trim() === text)
       expect(span?.className, text).toContain('ov:coarse:sr-only')
       expect(ui.getByLabelText(text, { selector: 'select, input' })).toBeTruthy()

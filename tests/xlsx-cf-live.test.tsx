@@ -3,6 +3,7 @@ import { prepareCfPaint, disposeSheetCfStatistics } from '../src/xlsx/cf/render'
 import { createCfMemory } from '../src/xlsx/cf/limits'
 import { createObjectWorkbookSource } from '../src/xlsx/view/source'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { chooseSheetId } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import * as paint from '../src/xlsx/cf/render'
 import type { XlsxSheet } from '../src/xlsx/types'
@@ -211,7 +212,6 @@ it('sorted filtered frozen panes keep source CF and reject an older external vie
 })
 
 it('rapid sheet switches discard delayed preparations, including removal before completion',async()=>{
- const {fireEvent}=await import('@testing-library/react')
  const {prepareSheetAssets}=await import('../src/components/xlsx/sheetAssets')
  const a=sheet(),b={...sheet(),sheetId:'b',name:'Other'},doc={sheets:[a,b]},source=createObjectWorkbookSource(doc,'switch')
  let release!:()=>void
@@ -220,9 +220,9 @@ it('rapid sheet switches discard delayed preparations, including removal before 
  const ui=render(<InteractiveSheetDoc doc={doc} source={source} assetLoader={loader}/>)
  try{
   await waitFor(()=>expect(leases.length).toBeGreaterThan(0))
-  fireEvent.change(ui.getByRole('combobox',{name:'Worksheet'}),{target:{value:'b'}})
+  chooseSheetId(ui,'b')
   await waitFor(()=>expect(leases.length).toBeGreaterThan(1))
-  fireEvent.change(ui.getByRole('combobox',{name:'Worksheet'}),{target:{value:'s'}})
+  chooseSheetId(ui,'s')
   await waitFor(()=>expect(leases.length).toBeGreaterThan(2))
   ui.unmount()
   await act(async()=>release())

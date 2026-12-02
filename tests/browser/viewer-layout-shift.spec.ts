@@ -111,14 +111,13 @@ for (const theme of ['light', 'dark'] as const) test.describe(`S10.2 viewer layo
     await phase('open')
     await page.setInputFiles('#perf-file', fixturePath('f7-two-sheets.xlsx'))
     await page.waitForFunction(() => (window as unknown as W).__viewerPerf.marks.completeAt !== null, undefined, { timeout: 90_000 })
-    const picker = page.getByRole('combobox', { name: 'Worksheet' })
+    const picker = page.getByRole('tablist', { name: 'Worksheets' })
     // The theme really applies: the chrome is dark only in the dark run.
     const chrome = await page.locator('[data-officeview-ui="sheet-toolbar"]').evaluate(el => Number(/\d+/.exec(getComputedStyle(el).backgroundColor)![0]))
     expect(theme === 'dark' ? chrome < 100 : chrome > 150, `toolbar red channel ${chrome}`).toBe(true)
     for (const sheet of ['B', 'A', 'B']) {
       await phase(`sheet-${sheet}`)
-      const label = await picker.locator('option', { hasText: sheet }).getAttribute('value')
-      await picker.selectOption(label!)
+      await picker.getByRole('tab', { name: sheet, exact: true }).click()
       await expect(page.getByRole('grid')).toHaveAttribute('aria-label', `Worksheet ${sheet}`, { timeout: 30_000 })
       await page.waitForTimeout(600)
     }

@@ -57,11 +57,11 @@ test.describe('visual review: interactive viewer layout', () => {
     test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
     test('#13 toolbar controls never overlap; the filter sheet is not covered by the zoom buttons', async ({ page }) => {
       await openViewer(page, 'f2-1k.xlsx')
-      const boxes = await page.evaluate(() => ['[aria-label=Worksheet]', '[aria-label="Address space"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
+      const boxes = await page.evaluate(() => ['[aria-label=Worksheets]', '[aria-label="Address space"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
         .map(s => ({ s, ...document.querySelector(s)!.getBoundingClientRect().toJSON() })))
       for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(overlaps(a, b), `${a.s} overlaps ${b.s}`).toBe(false)
       const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
-      if (coarse) for (const s of ['[aria-label="Search document"]', '[aria-label="Next match"]', '[aria-label=Worksheet]']) {
+      if (coarse) for (const s of ['[aria-label="Search document"]', '[aria-label="Next match"]', '[role=tab]']) {
         const box = await rect(page, s)
         expect(box.height, s).toBeGreaterThanOrEqual(44)
       }
@@ -270,7 +270,7 @@ test.describe('visual review: interactive viewer layout', () => {
     test('#13 toolbar controls never overlap in dark scheme', async ({ page }) => {
       await openViewer(page, 'f2-1k.xlsx')
       await page.emulateMedia({ colorScheme: 'dark' })
-      const boxes = await page.evaluate(() => ['[aria-label=Worksheet]', '[aria-label="Address space"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
+      const boxes = await page.evaluate(() => ['[aria-label=Worksheets]', '[aria-label="Address space"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
         .map(s => ({ s, ...document.querySelector(s)!.getBoundingClientRect().toJSON() })))
       for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(overlaps(a, b), `${a.s} overlaps ${b.s}`).toBe(false)
     })

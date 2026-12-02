@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TimelineController } from '../src/xlsx/pivots/slicers/controller'
 import { TimelineLayer } from '../src/components/xlsx/pivot/TimelineLayer'
@@ -250,15 +251,14 @@ describe('interactive timeline layer', () => {
     dataSheet.drawings = [timeline!]
     expect(dataSheet.pivotTables).toBeUndefined()
     const ui = render(<InteractiveSheetDoc doc={doc} />)
-    const navigator = await ui.findByRole('combobox', { name: 'Worksheet' })
-    const dataOption = [...(navigator as HTMLSelectElement).options].find(option => option.textContent === 'Data')!
-    fireEvent.change(navigator, { target: { value: dataOption.value } })
+    await ui.findByRole('tab', { name: 'Data' })
+    void chooseSheet(ui, 'Data')
     const layer = await ui.findByRole('group', { name: 'Date timeline' })
     const march = (await within(layer).findAllByRole('button', { name: /^Select / }))[0]!
     fireEvent.click(march)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Clear timeline selection' }).hasAttribute('disabled')).toBe(false))
     expect(ui.queryByRole('button', { name: /Filter and sort/ })).toBeNull()
-    fireEvent.change(navigator, { target: { value: [...(navigator as HTMLSelectElement).options].find(option => option.textContent === '工作表1')!.value } })
+    void chooseSheet(ui, '工作表1')
     await waitFor(() => expect(cellText(ui.container, 4, 1)).toContain('40'))
     expect(screen.queryByRole('group', { name: 'Date timeline' })).toBeNull()
   }, 30_000)

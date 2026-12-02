@@ -700,7 +700,7 @@ test.describe('S10.1 real interactive viewer', () => {
     await expect(page.getByRole('rowheader', { name: 'Row 11' })).toBeVisible()
     await expect(page.getByRole('rowheader', { name: 'Row 10', exact: true })).toHaveCount(0)
     expect(await page.getByRole('gridcell').count()).toBeGreaterThan(20)
-    const sheet = page.getByRole('combobox', { name: 'Worksheet' })
+    const sheet = page.getByRole('tablist', { name: 'Worksheets' })
     const zoomLabel = page.getByRole('button', { name: 'Reset zoom' })
     await page.getByRole('button', { name: 'Zoom in' }).click()
     const zoomed = await zoomLabel.textContent()
@@ -716,7 +716,7 @@ test.describe('S10.1 real interactive viewer', () => {
     expect(await zoomLabel.textContent()).toBe(zoomed) // a committed view keeps zoom (§10.1)
 
     // Sheet B (also revision 1 after its own sort) must not adopt A's view or caches.
-    await sheet.selectOption({ label: 'B' })
+    await sheet.getByRole('tab', { name: 'B', exact: true }).click()
     await expect(page.getByRole('grid')).toHaveAttribute('aria-label', 'Worksheet B')
     await expect(page.getByRole('columnheader', { name: /^Column B/ })).not.toHaveAttribute('aria-sort', /ascending|descending/)
     await goTo(page, 'A1')
@@ -727,7 +727,7 @@ test.describe('S10.1 real interactive viewer', () => {
     await expect.poll(async () => (await activeCell(page))?.label ?? '').toBe('B2, value 1000; original B41')
 
     // Back to A: its own sort and data, not B's.
-    await sheet.selectOption({ label: 'A' })
+    await sheet.getByRole('tab', { name: 'A', exact: true }).click()
     await expect(page.getByRole('grid')).toHaveAttribute('aria-label', 'Worksheet A')
     await expect(page.getByRole('columnheader', { name: /^Column B/ })).toHaveAttribute('aria-sort', 'ascending')
     await goTo(page, 'C2')
@@ -762,7 +762,7 @@ test.describe('S10.1 real interactive viewer', () => {
     }
 
     await openViewer(page, 'f7-three-sheets.xlsx')
-    const sheet = page.getByRole('combobox', { name: 'Worksheet' })
+    const sheet = page.getByRole('tablist', { name: 'Worksheets' })
 
     // On sheet A, apply cycle sort on column B: preserves compact applied sort state across switches (§12.4).
     await page.getByRole('button', { name: 'Cycle sort column B' }).click()
@@ -770,7 +770,7 @@ test.describe('S10.1 real interactive viewer', () => {
 
     const sheetIdMap: Record<string, string> = { A: '1', B: '2', C: '3' }
     const waitForSheet = async (target: string) => {
-      await sheet.selectOption({ label: target })
+      await sheet.getByRole('tab', { name: target, exact: true }).click()
       await expect(page.getByRole('grid')).toHaveAttribute('aria-label', `Worksheet ${target}`)
       const expectedId = sheetIdMap[target] ?? target
       await expect.poll(async () => {

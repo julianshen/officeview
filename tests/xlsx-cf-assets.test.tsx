@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { chooseSheetId } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import * as loader from '../src/xlsx/cfLoader'
 import { TileCache } from '../src/xlsx/view/tileCache'
@@ -84,7 +85,7 @@ it('releases a scoped CF lease while the next sheet assets are still pending', F
     await waitFor(()=>expect(disposed).toBeDefined(),FIRST_PAINT_WAIT)
     await act(async()=>{await new Promise(r=>setTimeout(r,100))})
     expect(disposed).not.toHaveBeenCalled()
-    act(()=>fireEvent.change(ui.getByRole('combobox',{name:'Worksheet'}),{target:{value:'2'}}))
+    act(()=>chooseSheetId(ui,'2'))
     await waitFor(()=>expect(load.mock.calls.some(([,o])=>o?.sheetIndex===1)).toBe(true),FIRST_PAINT_WAIT)
     await waitFor(()=>expect(disposed).toHaveBeenCalledTimes(1),FIRST_PAINT_WAIT)
   } finally {release();ui.unmount()}
