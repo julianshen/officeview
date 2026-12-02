@@ -42,7 +42,7 @@ describe('worksheet tabs (restyle stage 2)', () => {
     expect(ui.getByRole('tab', { name: 'Sheet A' }).getAttribute('aria-selected')).toBe('false')
   })
 
-  it('ArrowRight moves focus without switching; Enter switches', async () => {
+  it('ArrowRight moves focus without switching; activating the focused tab switches', async () => {
     const ui = await mount()
     const first = ui.getByRole('tab', { name: 'Sheet A' }), second = ui.getByRole('tab', { name: 'Sheet B' })
     first.focus()
@@ -56,8 +56,6 @@ describe('worksheet tabs (restyle stage 2)', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Home' })
     expect(document.activeElement).toBe(first)
     fireEvent.keyDown(first, { key: 'ArrowRight' })
-    // A button activates on Enter through its click; jsdom does not synthesise that click, so it is fired here.
-    fireEvent.keyDown(second, { key: 'Enter' })
     fireEvent.click(second)
     await waitFor(() => expect(ui.getByRole('grid').textContent).toContain('B-cell'))
     expect(second.getAttribute('aria-selected')).toBe('true')

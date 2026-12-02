@@ -29,7 +29,8 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
   const strip = useRef<HTMLDivElement | null>(null)
   const [overflow, setOverflow] = useState(false)
   const roving = useRovingFocus(strip, { selector: TABS, orientation: 'horizontal', loop: true })
-  // The tab stop: the active tab, or the first while no listed sheet is active.
+  // The tab stop: the active tab, or the first while no listed sheet is active. It keeps a button's native tab order
+  // (no tabindex attribute), so the viewer's only explicit tab stop stays the grid.
   const stop = sheets.some(sheet => sheet.id === activeSheetId) ? activeSheetId : sheets[0]?.id
 
   // The scroll buttons show only while the tabs overflow the strip.
@@ -70,7 +71,7 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
       className="ov:relative ov:flex ov:flex-1 ov:items-center ov:gap-1 ov:min-w-0 ov:p-1 ov:overflow-x-auto ov:overflow-y-hidden ov:[scrollbar-width:none] ov:[&::-webkit-scrollbar]:hidden">
       {sheets.map(sheet => {
         const selected = sheet.id === activeSheetId
-        return <button key={sheet.id} type="button" role="tab" data-sheet-id={sheet.id} aria-selected={selected} tabIndex={sheet.id === stop ? 0 : -1}
+        return <button key={sheet.id} type="button" role="tab" data-sheet-id={sheet.id} aria-selected={selected} tabIndex={sheet.id === stop ? undefined : -1}
           title={sheet.name} disabled={disabled} className={selected ? tabActive : tabIdle}
           onClick={() => { if (!selected) onSheetChange(sheet.id) }}>
           <span className="ov:truncate">{sheet.name}</span>
