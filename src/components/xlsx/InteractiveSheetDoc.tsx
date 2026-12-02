@@ -25,8 +25,10 @@ import { useCanvasColors } from '../canvasColors'
  */
 import { tilePlanSource, WorkerViewportPlans } from './workerViewport'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
-import { Copy, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
+import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
+import { buttonCls } from '../ui/kit'
+import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuSeparator } from '../ui/menu'
 import type { XlsxCell, XlsxCellStyle, XlsxDocument, XlsxDrawing, XlsxSheet } from '../../xlsx/types'
 import { markPagedDependentsStale, recomputeDependents, restoreDependentFormulaValues, savedDependentCells, type SavedDependentCells } from '../../xlsx/formula/workbook'
 import { workbookValuePolicy } from '../../xlsx/formula/value-policy'
@@ -36,7 +38,7 @@ import type {
 } from '../../xlsx/view/contracts'
 import { SHEET_MIN_ZOOM } from '../../xlsx/view/contracts'
 import type { NavigatorRequest, SourceCell, SourceRect } from '../../xlsx/view/coordinates'
-import { columnToLetters, MAX_COLS, parseA1Range, validateCoordinate, coverCellsToRects } from '../../xlsx/view/coordinates'
+import { columnToLetters, formatA1, MAX_COLS, parseA1Range, validateCoordinate, coverCellsToRects } from '../../xlsx/view/coordinates'
 import { createDocumentOverflowCache } from '../../xlsx/view/documentOverflow'
 import { withUnavailableFormulas } from '../../xlsx/view/unavailableFormulas'
 import { bindOverflowCache, OverflowResourceError, type OverflowCache } from '../../xlsx/view/overflowCache'
@@ -1118,6 +1120,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     return () => ro.disconnect()
   }, [live])
   const touchControls = useControlMedia('(pointer: coarse)')
+  const [addressSpace, setAddressSpace] = useState<'display' | 'source'>('display')
   const headerHeight = columnHeaderHeight(touchControls, true, true)
   // The row gutter fits the largest row number shown (it widens past row 9999),
   // measured on the window this sheet last presented.
@@ -3467,6 +3470,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     rerender()
   }
   const resized = Boolean(activeSheetId && (stream ? streamText && streamSized(activeSheetId) : !sizesOf(activeSheetId).empty))
+  // The name box shows the active cell in the chosen address space: a display slot maps back through the row order.
+  const activeCellA1 = entry && activeCell
+    ? formatA1(addressSpace === 'display' ? { row: entry.metrics.order.sourceToDisplay(activeCell.row), col: activeCell.col } : activeCell)
+    : ''
   // P15 (S4 §6.11): the stream notices. A 4a stream always says text is unavailable; a 4b one while copy or a11y is
   // off (this widens S3 item 10's "both"), and an author-hidden sheet says so while it is shown.
   // The header sort and filter menus: local and paged sheets, and (4c, P16) a stream whose session serves `sheetSort`.
@@ -3495,9 +3502,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // The canvases' CSS size is the one CSS scale of the pane (a stream at a fractional dpr: the bucket surface onto CSS
   // px); a stream zoom gesture in progress adds its transform to that same one layer.
   const canvasStyle: CSSProperties = { position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, pointerEvents: 'none', ...(gestureTransform ? { transform: gestureTransform, transformOrigin: '0 0' } : {}) }
-  // Coarse pointer: 44px targets (spec §9.3) shown icon-only; the label stays in
-  // the accessible name through an sr-only span, so names are unchanged.
-  const toolbarBtn = 'ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ov:font-medium ov:flex ov:items-center ov:justify-center ov:gap-1 ov:coarse:min-h-11 ov:coarse:min-w-11 ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
+  // Ghost actions with an icon and a label; a coarse pointer shows them icon-only at 44px (the kit's coarse floor),
+  // the label staying in the accessible name through an sr-only span.
+  const toolbarBtn = `${buttonCls('ghost')} ov:shrink-0 ov:disabled:text-muted`
   const toolbarLabel = 'ov:coarse:sr-only'
   return (
     // The outer wrapper is the host's flex item: it fills a sized flex-column host;
@@ -3521,9 +3528,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         }}
       >
         <div data-officeview-sheet-screen="" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-        <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-x-3 ov:gap-y-1 ov:px-2 ov:py-1">
-        <SheetNavigator documentId={docId} activeSheetId={activeSheetId} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
-        <div data-officeview-ui="sheet-actions" className="ov:flex ov:items-center ov:gap-1">
+        {/* One row; a phone or narrow pane (where zoom docks here too) cannot fit every 44 px target in one row, so it wraps there. */}
+        <div data-officeview-ui="sheet-toolbar" className={`ov:bg-chrome ov:border-b ov:border-border ov:flex ov:items-center ov:gap-1 ov:px-2 ov:min-w-0 ${dockZoom
+          ? 'ov:flex-wrap ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14 ov:py-1.5'
+          : 'ov:flex-nowrap ov:h-[calc(var(--ov-control-height)+12px)] ov:coarse:h-14'}`}>
+        <SheetNavigator documentId={docId} activeSheetId={activeSheetId} activeCell={activeCellA1} space={addressSpace} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
+        {!dockZoom && <div role="separator" aria-orientation="vertical" className="ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border" />}
+        <div data-officeview-ui="sheet-actions" className="ov:flex ov:items-center ov:gap-1 ov:shrink-0">
           {/* A stream's Copy is the server's (4b), and is absent while copy is off. */}
           {(stream ? streamText && allowCopy : true) && (
             <button type="button" className={toolbarBtn} disabled={!allowCopy || !selection.ranges.length || copyPending} onClick={() => void copyGrid()}>
@@ -3542,15 +3553,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
               <span className={toolbarLabel}>Print</span>
             </button>
           )}
-          {/* A stream's sizes are the server's: a 4a stream has none to reset; a 4b one resets through sheet-resize. */}
-          {(!stream || streamText) && (
-            <button type="button" className={toolbarBtn} disabled={!resized} aria-description="Restore this sheet's workbook column widths and row heights" onClick={resetSizes}>
-              <Icon icon={RotateCcw} name="rotate-ccw" size={14} />
-              <span className={toolbarLabel}>Reset sizes</span>
-            </button>
-          )}
           {stream ? props.remoteChrome?.toolbar : null}
-          {(activePivots ? activePivots.length > 0 && activePivots.some(def => !def.disableFieldList) : Boolean(remote && remote.layout(activeSheetId).hasPivotDisplay)) ? <button type="button" className={toolbarBtn} aria-expanded={fieldListPivot !== null} onClick={event => {
+          {(activePivots ? activePivots.length > 0 && activePivots.some(def => !def.disableFieldList) : Boolean(remote && remote.layout(activeSheetId).hasPivotDisplay)) ? <button type="button" className={`${toolbarBtn} ov:aria-expanded:bg-hover`} aria-expanded={fieldListPivot !== null} onClick={event => {
             if (fieldListPivot !== null) { setFieldListPivot(null); requestAnimationFrame(() => fieldListInvoker?.focus()) }
             else if (pivotController) void pivotController.showFieldList(activeIndex, selectedFieldListPivot, event.currentTarget)
           }}>Pivot fields</button> : null}
@@ -3566,15 +3570,29 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
             </button>
           )}
         </div>
+        <div aria-hidden="true" className="ov:flex-1" />
         {showZoomControls && dockZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
         {showSearch && (
-          <div data-officeview-ui="sheet-search" style={{ flex: '1 1 260px', minWidth: 0, display: 'flex', justifyContent: 'flex-end' }}>
-            <SearchBar inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
+          <div data-officeview-ui="sheet-search" className={`ov:flex ov:items-center ov:shrink ${dockZoom ? 'ov:grow ov:basis-0 ov:min-w-min' : 'ov:min-w-0'}`}>
+            <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
               countLabel={countLabel} note={searchNote}
               failure={!page ? searchFailure : undefined}
               indexing={searching} onPrev={() => void stepHit(-1)} onNext={() => void stepHit(1)} />
           </div>
         )}
+        <Menu label="More sheet actions" align="end" trigger={trigger => (
+          <button type="button" {...trigger} aria-label="More sheet actions" disabled={!entry} className={buttonCls('ghost', 'icon')}>
+            <Icon icon={Ellipsis} name="ellipsis" size={16} />
+          </button>
+        )}>
+          <MenuLabel>Cell addresses</MenuLabel>
+          <MenuRadioGroup label="Address space" value={addressSpace} onChange={setAddressSpace} options={ADDRESS_SPACES} />
+          {/* A stream's sizes are the server's: a 4a stream has none to reset; a 4b one resets through sheet-resize. */}
+          {(!stream || streamText) && <>
+            <MenuSeparator />
+            <MenuItem onSelect={resetSizes} disabled={!resized} icon={<Icon icon={RotateCcw} name="rotate-ccw" size={14} />} description="Restore this sheet's workbook column widths and row heights" descriptionVisible={false}>Reset sizes</MenuItem>
+          </>}
+        </Menu>
         </div>
         {/* The parent §15 notice, once (S4 §6.11; P15: on 4b while copy or a11y is off), and an author-hidden sheet's. */}
         {stream && (props.remoteChrome || streamNotices.length) ? <div role="status" data-officeview-notice="" className="ov:bg-chrome ov:text-muted ov:text-xs ov:px-3">{streamNotices.map((text, i) => <span key={text}>{i ? ` ${text}` : text}</span>)}</div> : null}
@@ -3749,17 +3767,20 @@ function intersectVisibility(mask: RowVisibility, other: CompactRowVisibility): 
 }
 
 /** Control-utility rule (spec §6.8): colour, background, padding and border as ov: utilities. */
-const DOCKED = 'ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-1.5 ov:py-1 ov:text-xs ov:font-semibold ov:flex ov:items-center ov:justify-center'
+const DOCKED = `${buttonCls('ghost', 'icon')} ov:shrink-0`
+// The percentage needs more room than an icon.
+const DOCKED_RESET = `${buttonCls('ghost', 'sm')} ov:shrink-0 ov:tabular-nums`
 /** Below this pane width (CSS px) the zoom controls dock into the toolbar. */
 const NARROW_PANE_PX = 600
+const ADDRESS_SPACES = [{ value: 'display', label: 'Displayed cell' }, { value: 'source', label: 'Original cell' }] as const
 /** The zoom controls as a toolbar group (same names and test id as the floating
  * cluster); 44px targets on a coarse pointer (spec §9.3). */
 function DockedZoomControls({ zoom, onIn, onOut, onReset, atFit, touch }: { zoom: number; onIn: () => void; onOut: () => void; onReset: () => void; atFit: boolean; touch: boolean }): ReactElement {
   const side = touch ? 44 : 28
   const btn: CSSProperties = { minWidth: side, minHeight: side }
-  return <div role="group" aria-label="Zoom" data-testid="officeview-zoom-controls" data-officeview-ui="sheet-zoom" className="ov:flex ov:items-center ov:gap-1">
+  return <div role="group" aria-label="Zoom" data-testid="officeview-zoom-controls" data-officeview-ui="sheet-zoom" className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
     <button type="button" onClick={onOut} aria-label="Zoom out" disabled={atFit} className={DOCKED} style={btn}><Icon icon={Minus} name="minus" size={14} /></button>
-    <button type="button" onClick={onReset} aria-label="Reset zoom" className={DOCKED} style={btn}><Tick k={Math.round(zoom * 100)}>{Math.round(zoom * 100)}%</Tick></button>
+    <button type="button" onClick={onReset} aria-label="Reset zoom" className={DOCKED_RESET} style={btn}><Tick k={Math.round(zoom * 100)}>{Math.round(zoom * 100)}%</Tick></button>
     <button type="button" onClick={onIn} aria-label="Zoom in" className={DOCKED} style={btn}><Icon icon={Plus} name="plus" size={14} /></button>
   </div>
 }

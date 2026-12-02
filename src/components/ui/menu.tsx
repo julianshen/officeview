@@ -160,18 +160,21 @@ interface ItemShape {
   disabled?: boolean
   icon?: ReactNode
   description?: string
+  descriptionVisible?: boolean
   onActivate: () => void
   children: ReactNode
 }
 
-function Item({ role, checked, disabled, icon, description, onActivate, children }: ItemShape): ReactElement {
-  const descriptionId = useId()
+function Item({ role, checked, disabled, icon, description, descriptionVisible = true, onActivate, children }: ItemShape): ReactElement {
+  const labelId = useId(), descriptionId = useId()
   const activate = () => { if (!disabled) onActivate() }
   return (
     <button
       type="button"
       role={role}
       aria-checked={checked}
+      // The name is the label alone: a description is read as the description, not appended to the name.
+      aria-labelledby={description ? labelId : undefined}
       aria-describedby={description ? descriptionId : undefined}
       disabled={disabled}
       tabIndex={-1}
@@ -182,8 +185,8 @@ function Item({ role, checked, disabled, icon, description, onActivate, children
       className={menuItemCls}
     >
       {role === 'menuitemradio' ? <span className="ov:inline-flex ov:size-4 ov:shrink-0">{checked && <Icon icon={Check} name="check" />}</span> : icon && <span className="ov:inline-flex ov:shrink-0" aria-hidden="true">{icon}</span>}
-      <span className="ov:grow">{children}</span>
-      {description && <span id={descriptionId} className="ov:text-sm ov:text-muted">{description}</span>}
+      <span id={labelId} className="ov:grow">{children}</span>
+      {description && <span id={descriptionId} className={descriptionVisible ? 'ov:text-sm ov:text-muted' : 'ov:sr-only'}>{description}</span>}
     </button>
   )
 }
@@ -192,13 +195,15 @@ export interface MenuItemProps {
   onSelect: () => void
   disabled?: boolean
   icon?: ReactNode
+  /** Exposed as the item's accessible description; drawn after the label (a shortcut hint) unless `descriptionVisible` is false (a sentence that would not fit one row). */
   description?: string
+  descriptionVisible?: boolean
   children: ReactNode
 }
 
-export function MenuItem({ onSelect, disabled, icon, description, children }: MenuItemProps): ReactElement {
+export function MenuItem({ onSelect, disabled, icon, description, descriptionVisible, children }: MenuItemProps): ReactElement {
   const { close } = useContext(MenuCtx)
-  return <Item role="menuitem" disabled={disabled} icon={icon} description={description} onActivate={() => { close(true); onSelect() }}>{children}</Item>
+  return <Item role="menuitem" disabled={disabled} icon={icon} description={description} descriptionVisible={descriptionVisible} onActivate={() => { close(true); onSelect() }}>{children}</Item>
 }
 
 export interface MenuRadioGroupProps<T extends string> {
