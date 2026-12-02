@@ -3528,10 +3528,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         }}
       >
         <div data-officeview-sheet-screen="" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-        {/* One row; a phone or narrow pane (where zoom docks here too) cannot fit every 44 px target in one row, so it wraps there. */}
-        <div data-officeview-ui="sheet-toolbar" className={`ov:bg-chrome ov:border-b ov:border-border ov:flex ov:items-center ov:gap-1 ov:px-2 ov:min-w-0 ${dockZoom
-          ? 'ov:flex-wrap ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14 ov:py-1.5'
-          : 'ov:flex-nowrap ov:h-[calc(var(--ov-control-height)+12px)] ov:coarse:h-14'}`}>
+        {/* One row whenever it fits: the name box and Find shrink to their floors first, then the row wraps (a phone's
+            44 px targets, or a narrow pane with a search status, cannot fit one row), never overflowing sideways. */}
+        <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-1 ov:px-2 ov:py-1 ov:min-w-0 ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14">
         <SheetNavigator documentId={docId} activeSheetId={activeSheetId} activeCell={activeCellA1} space={addressSpace} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
         {!dockZoom && <div role="separator" aria-orientation="vertical" className="ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border" />}
         <div data-officeview-ui="sheet-actions" className="ov:flex ov:items-center ov:gap-1 ov:shrink-0">
@@ -3573,7 +3572,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div aria-hidden="true" className="ov:flex-1" />
         {showZoomControls && dockZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
         {showSearch && (
-          <div data-officeview-ui="sheet-search" className={`ov:flex ov:items-center ov:shrink ${dockZoom ? 'ov:grow ov:basis-0 ov:min-w-min' : 'ov:min-w-0'}`}>
+          <div data-officeview-ui="sheet-search" className="ov:flex ov:items-center ov:justify-end ov:grow ov:basis-0 ov:min-w-min">
             <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
               countLabel={countLabel} note={searchNote}
               failure={!page ? searchFailure : undefined}

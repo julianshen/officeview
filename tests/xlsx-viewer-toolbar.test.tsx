@@ -44,8 +44,8 @@ describe('one-row sheet toolbar', () => {
   it('the toolbar is one row: name box, actions, search, More sheet actions — in that DOM order', async () => {
     const ui = await mount()
     const toolbar = ui.container.querySelector('[data-officeview-ui="sheet-toolbar"]') as HTMLElement
-    expect(toolbar.className).toContain('ov:flex-nowrap')
-    expect(toolbar.className).not.toMatch(/(^|\s)ov:flex-wrap(\s|$)/)
+    // One row is measured in the browser (ui-restyle-toolbar.spec.ts); here: the row's height floor is the control height + 12 px.
+    expect(toolbar.className).toContain('ov:min-h-[calc(var(--ov-control-height)+12px)]')
     const order = [nameBox(ui), ui.getByRole('button', { name: 'Copy selection' }), ui.getByLabelText('Search document'), more(ui)]
     for (const el of order) expect(toolbar.contains(el)).toBe(true)
     for (let i = 1; i < order.length; i++) {
