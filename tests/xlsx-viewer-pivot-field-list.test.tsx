@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { PivotFieldList } from '../src/components/xlsx/pivot/PivotFieldList'
+import { checkboxCls, dialogFooterCls, panelCls } from '../src/components/ui/kit'
 import type { PivotMenuModel } from '../src/components/xlsx/pivot/pivotClient'
 
 afterEach(cleanup)
@@ -103,12 +104,107 @@ describe('PivotFieldList', () => {
     render(<PivotFieldList model={model} pivot={0} onApply={vi.fn()} onClose={onClose} />)
     const dialog = screen.getByRole('dialog', { name: 'PivotTable Fields' })
     expect(dialog.getAttribute('data-pivot-field-list')).toBe('bottom-sheet')
+    // The 44 px coarse floor comes from the kit's classes (restyle stage 3), not an inline minimum.
     for (const node of dialog.querySelectorAll<HTMLElement>('button,input:not([type="checkbox"]),select')) {
-      expect(Number.parseFloat(node.style.minHeight || '0')).toBeGreaterThanOrEqual(44)
-      expect(Number.parseFloat(node.style.minWidth || '0')).toBeGreaterThanOrEqual(44)
+      const name = node.getAttribute('aria-label') ?? node.textContent ?? ''
+      expect(node.className.split(' '), name).toContain('ov:coarse:min-h-11')
+      expect(node.className.split(' '), name).toContain('ov:coarse:min-w-11')
+      expect(node.style.minHeight, name).toBe('')
+      expect(node.style.minWidth, name).toBe('')
     }
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledOnce()
     window.matchMedia = original
+  })
+
+  // Restyle stage 3 (Task 2): the field list is on the kit.
+  describe('on the kit (restyle stage 3)', () => {
+    const LONG = 'A field name that runs on for sixty characters to test trims'
+    const kitModel: PivotMenuModel = {
+      ...model, rows: [0], cols: [-2],
+      fields: [{ ...model.fields[0]!, name: LONG }, model.fields[1]!],
+    }
+    const withMedia = (matches: boolean, run: () => void) => {
+      const original = window.matchMedia
+      window.matchMedia = vi.fn().mockReturnValue({ matches, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as typeof window.matchMedia
+      try { run() } finally { window.matchMedia = original }
+    }
+    const classes = (node: Element) => node.className.toString().split(' ')
+
+    it('every select and text input has the 3:1 input border; field checkboxes are the kit checkbox in row labels', () => {
+      render(<PivotFieldList model={kitModel} pivot={0} pivotCount={2} onApply={vi.fn()} onClose={vi.fn()} />)
+      const region = screen.getByRole('region', { name: 'PivotTable Fields' })
+      const controls = region.querySelectorAll<HTMLElement>('select,input:not([type="checkbox"])')
+      const names = [...controls].map(node => node.getAttribute('aria-label'))
+      for (const name of ['Choose pivot', 'Search fields', `Move ${LONG}`, 'Move Sales', `Actions for ${LONG}`, 'Actions for Values', 'Actions for Sum of Sales']) expect(names, name).toContain(name)
+      for (const node of controls) {
+        expect(classes(node), node.getAttribute('aria-label') ?? '').toContain('ov:border-input')
+        expect(node.getAttribute('style') ?? '', node.getAttribute('aria-label') ?? '').toBe('')
+      }
+      expect(classes(screen.getByRole('combobox', { name: 'Choose pivot' }))).toContain('ov:w-full')
+      for (const checkbox of screen.getAllByRole('checkbox')) {
+        expect(checkbox.className).toBe(checkboxCls)
+        const row = checkbox.closest('label')!
+        expect(classes(row)).toContain('ov:coarse:min-h-11')
+        expect(row.getAttribute('style')).toBeNull()
+      }
+    })
+
+    it('the docked panel is the surface with a start border and no inline colours; buttons carry the kit', () => {
+      withMedia(false, () => {
+        render(<PivotFieldList model={kitModel} pivot={0} onApply={vi.fn()} onClose={vi.fn()} />)
+        const region = screen.getByRole('region', { name: 'PivotTable Fields' })
+        expect(region.getAttribute('data-pivot-field-list')).toBe('docked')
+        expect(region.getAttribute('data-officeview-ui')).toBe('pivot-field-list')
+        for (const cls of ['ov:bg-surface', 'ov:border-l', 'ov:border-border', 'ov:w-[300px]']) expect(classes(region), cls).toContain(cls)
+        expect(region.getAttribute('style')).toBeNull()
+        expect(region.querySelectorAll('[style]')).toHaveLength(0)
+        expect(classes(screen.getByRole('heading', { name: 'PivotTable Fields' }))).toContain('ov:font-semibold')
+        const close = screen.getByRole('button', { name: 'Close field list' })
+        expect(classes(close)).toContain('ov:bg-transparent')
+        expect(close.querySelector('svg[data-icon="x"]')).not.toBeNull()
+        const reset = screen.getByRole('button', { name: 'Reset to saved view' }), done = screen.getByRole('button', { name: 'Close' })
+        expect(reset.parentElement).toBe(done.parentElement)
+        expect(Boolean(reset.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+        expect(classes(reset)).toContain('ov:bg-transparent')
+        expect(classes(done)).toContain('ov:border-border')
+        expect(screen.getByRole('textbox', { name: 'Search fields' }).parentElement!.querySelector('svg[data-icon="search"]')).not.toBeNull()
+      })
+    })
+
+    it('area zones have a section legend and a dashed body; chips are outline rows whose 60-character names truncate', () => {
+      render(<PivotFieldList model={kitModel} pivot={0} onApply={vi.fn()} onClose={vi.fn()} />)
+      expect(LONG).toHaveLength(60)
+      for (const label of ['Filters', 'Columns', 'Rows', 'Values']) {
+        const zone = screen.getByRole('group', { name: label })
+        expect(classes(zone.querySelector('legend')!), label).toContain('ov:text-muted')
+        expect(zone.querySelector('.ov\\:border-dashed'), label).not.toBeNull()
+      }
+      const rowChip = screen.getByRole('group', { name: 'Rows' }).querySelector<HTMLElement>('[draggable="true"]')!
+      for (const cls of ['ov:border', 'ov:border-border', 'ov:min-h-(--ov-control-height)']) expect(classes(rowChip), cls).toContain(cls)
+      expect(classes(rowChip)).not.toContain('ov:h-(--ov-control-height)')
+      const chipName = [...rowChip.querySelectorAll('span')].find(span => span.textContent === LONG)!
+      expect(classes(chipName)).toContain('ov:truncate')
+      expect(chipName.getAttribute('title')).toBe(LONG)
+      expect(classes(screen.getByRole('combobox', { name: `Actions for ${LONG}` }))).toContain('ov:max-w-[130px]')
+      expect(classes(screen.getByRole('combobox', { name: `Move ${LONG}` }))).toContain('ov:max-w-[130px]')
+      const fieldName = [...screen.getByRole('checkbox', { name: LONG }).closest('label')!.querySelectorAll('span')].find(span => span.textContent === LONG)!
+      expect(classes(fieldName)).toContain('ov:truncate')
+      expect(fieldName.getAttribute('title')).toBe(LONG)
+    })
+
+    it('the bottom sheet is the kit sheet over a scrim backdrop, with the dialog footer', () => {
+      withMedia(true, () => {
+        render(<PivotFieldList model={kitModel} pivot={0} onApply={vi.fn()} onClose={vi.fn()} />)
+        const dialog = screen.getByRole('dialog', { name: 'PivotTable Fields' })
+        for (const cls of panelCls('sheet').split(' ')) expect(classes(dialog), cls).toContain(cls)
+        expect(dialog.getAttribute('style')).toBeNull()
+        const backdrop = document.querySelector<HTMLElement>('[data-officeview-ui="pivot-field-list-backdrop"]')!
+        expect(classes(backdrop)).toContain('ov:bg-scrim')
+        expect(backdrop.getAttribute('style')).toBeNull()
+        const footer = screen.getByRole('button', { name: 'Reset to saved view' }).parentElement!
+        expect(footer.className).toBe(dialogFooterCls)
+      })
+    })
   })
 })

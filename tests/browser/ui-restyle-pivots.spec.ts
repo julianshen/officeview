@@ -1,0 +1,142 @@
+/**
+ * Viewer restyle, stage 3 (Task 2): the PivotTable Fields list on the compact kit, measured with the real stylesheet.
+ * The workbook is the Excel-saved fixture tests/fixtures/xlsx-pivots/pivot-layout-compact.xlsx (also used by
+ * xlsx-pivots.spec.ts), routed from disk; the list opens from the toolbar's "Pivot fields" button.
+ *  - docked (fine pointer, 1280 x 800): every button, select and text input has a visible boundary, unless it is a
+ *    ghost button whose background changes on hover; the panel does not scroll sideways;
+ *  - phone (touch, 390 x 844): every target is at least 44 x 44 (a checkbox's target is its row label), the footer
+ *    is inside the viewport, the backdrop paints the scrim token, and Tab stays inside the sheet;
+ *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border.
+ */
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+type Theme = 'light' | 'dark'
+
+const FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/pivot-layout-compact.xlsx', import.meta.url)))
+const TARGET = 44
+/** --ov-color-surface in dark. */
+const DARK_SURFACE = 'rgb(24, 24, 27)'
+/** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
+const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
+
+async function openFieldList(page: Page, theme: Theme): Promise<Locator> {
+  await page.route(url => url.pathname === '/__fixtures/restyle-pivots.xlsx', route => route.fulfill({ body: FIXTURE, contentType: 'application/octet-stream' }))
+  await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-pivots.xlsx', theme })}`)
+  await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator('[data-ov-theme-root]').first()).toHaveAttribute('data-ov-theme', theme)
+  await page.getByRole('button', { name: 'Pivot fields' }).click({ timeout: 30_000 })
+  const list = page.locator('[data-officeview-ui=pivot-field-list]')
+  await expect(list).toBeVisible()
+  await expect(list.getByRole('checkbox').first()).toBeVisible()
+  return list
+}
+
+const style = (el: Locator, prop: string) => el.evaluate((node, p) => getComputedStyle(node).getPropertyValue(p), prop)
+
+/** A token's value as a computed colour, resolved under the theme root. */
+const tokenColour = (page: Page, token: string) => page.evaluate(name => {
+  const probe = document.createElement('div')
+  probe.style.background = `var(${name})`
+  document.querySelector('[data-ov-theme-root]')!.appendChild(probe)
+  const value = getComputedStyle(probe).backgroundColor
+  probe.remove()
+  return value
+}, token)
+
+const nameOf = async (control: Locator) => (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? ''
+
+test.describe('restyled PivotTable Fields list', () => {
+  test.describe('docked, fine pointer', () => {
+    test.use({ viewport: { width: 1280, height: 800 } })
+
+    test('every control has a visible boundary, or is a ghost button with a hover background; nothing overflows sideways', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      expect(await list.getAttribute('data-pivot-field-list')).toBe('docked')
+      const controls = await list.locator('button, select, input:not([type="checkbox"])').all()
+      expect(controls.length).toBeGreaterThanOrEqual(15)
+      let ghosts = 0
+      for (const control of controls) {
+        const name = await nameOf(control)
+        const borderStyle = await style(control, 'border-top-style'), borderWidth = Number.parseFloat(await style(control, 'border-top-width'))
+        const borderColour = await style(control, 'border-top-color')
+        if (borderStyle !== 'none' && borderWidth > 0 && borderColour !== 'rgba(0, 0, 0, 0)') continue
+        expect(await control.evaluate(node => node.tagName), `"${name}" is borderless, so it must be a ghost button`).toBe('BUTTON')
+        const rest = await style(control, 'background-color')
+        await control.hover()
+        await expect.poll(() => style(control, 'background-color'), `"${name}" hover background`).not.toBe(rest)
+        await page.mouse.move(0, 0)
+        ghosts++
+      }
+      expect(ghosts, 'the close icon and Reset to saved view are the ghost buttons').toBe(2)
+      for (const select of await list.locator('select').all()) expect(await style(select, 'border-top-color'), await nameOf(select)).toBe(INPUT_BORDER.light)
+      expect(await style(list, 'border-left-style')).toBe('solid')
+      expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow').toBeLessThanOrEqual(0)
+    })
+  })
+
+  test.describe('phone, touch', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+
+    test('every target is at least 44 x 44, the footer is in view, the backdrop is the scrim, and Tab stays in the sheet', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      expect(await list.getAttribute('data-pivot-field-list')).toBe('bottom-sheet')
+      await expect(page.getByRole('dialog', { name: 'PivotTable Fields' })).toBeVisible()
+      const controls = await list.locator('button, select, input:not([type="checkbox"])').all()
+      expect(controls.length).toBeGreaterThanOrEqual(15)
+      for (const control of controls) {
+        const name = await nameOf(control)
+        await control.scrollIntoViewIfNeeded()
+        const box = (await control.boundingBox())!
+        expect(box.width, `"${name}" width`).toBeGreaterThanOrEqual(TARGET - 0.5)
+        expect(box.height, `"${name}" height`).toBeGreaterThanOrEqual(TARGET - 0.5)
+      }
+      // A 16 px checkbox's touch target is the row label that wraps it.
+      const checkboxes = await list.getByRole('checkbox').all()
+      expect(checkboxes.length).toBeGreaterThanOrEqual(5)
+      for (const checkbox of checkboxes) {
+        const name = await nameOf(checkbox)
+        await checkbox.scrollIntoViewIfNeeded()
+        const box = (await checkbox.locator('xpath=ancestor::label[1]').boundingBox())!
+        expect(box.width, `checkbox "${name}" target width`).toBeGreaterThanOrEqual(TARGET - 0.5)
+        expect(box.height, `checkbox "${name}" target height`).toBeGreaterThanOrEqual(TARGET - 0.5)
+      }
+      await list.evaluate(node => { node.scrollTop = 0 })
+      for (const name of ['Reset to saved view', 'Close']) {
+        const box = (await list.getByRole('button', { name, exact: true }).boundingBox())!
+        expect(box.x, `${name} left`).toBeGreaterThanOrEqual(0)
+        expect(box.y, `${name} top`).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, `${name} right`).toBeLessThanOrEqual(390 + 0.5)
+        expect(box.y + box.height, `${name} bottom`).toBeLessThanOrEqual(844 + 0.5)
+      }
+      const backdrop = page.locator('[data-officeview-ui=pivot-field-list-backdrop]')
+      const scrim = await tokenColour(page, '--ov-color-scrim')
+      expect(scrim).toBe('rgba(9, 9, 11, 0.4)')
+      expect(await style(backdrop, 'background-color')).toBe(scrim)
+      const cover = (await backdrop.boundingBox())!
+      expect([cover.x, cover.y, cover.width, cover.height]).toEqual([0, 0, 390, 844])
+      expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow').toBeLessThanOrEqual(0)
+      // The Tab trap: Shift+Tab from the first control wraps to the last, and Tab from the last back to the first.
+      const first = list.getByRole('button', { name: 'Close field list' }), last = list.getByRole('button', { name: 'Close', exact: true })
+      await first.focus()
+      await page.keyboard.press('Shift+Tab')
+      await expect(last).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(first).toBeFocused()
+    })
+  })
+
+  test.describe('dark', () => {
+    test.use({ viewport: { width: 1280, height: 800 } })
+
+    test('the panel paints the dark surface token and the selects the dark input border', async ({ page }) => {
+      const list = await openFieldList(page, 'dark')
+      expect(await tokenColour(page, '--ov-color-surface')).toBe(DARK_SURFACE)
+      expect(await style(list, 'background-color')).toBe(DARK_SURFACE)
+      expect(await style(list.getByRole('heading', { name: 'PivotTable Fields' }), 'color')).toBe(await style(page.locator('[data-ov-theme-root]').first(), 'color'))
+      for (const select of await list.locator('select').all()) expect(await style(select, 'border-top-color'), await nameOf(select)).toBe(INPUT_BORDER.dark)
+    })
+  })
+})
