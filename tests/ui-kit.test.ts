@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
-  alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, iconButtonCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
+  alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, focusRing, footnoteCls, iconButtonCls, inputCls,
+  menuItemCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, tabCls,
 } from '../src/components/ui/kit'
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
@@ -36,6 +37,7 @@ describe('ui kit', () => {
     const all = [
       ...variants.flatMap(v => sizes.map(s => buttonCls(v, s))), inputCls, selectCls, checkboxCls, menuItemCls,
       panelCls('popover'), panelCls('sheet'), separatorCls, sectionLabelCls, footnoteCls, alertCls, focusRing,
+      radioCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, dialogFooterCls, tabCls(true), tabCls(false),
     ]
     const animated = all.filter(cls => /(^|\s)ov:(transition|duration-|animate-)/.test(cls))
     expect(animated.length, 'buttons animate their colours').toBeGreaterThanOrEqual(12)
@@ -52,10 +54,38 @@ describe('ui kit', () => {
     expect(checkboxCls).not.toContain('ov:coarse:min-h-11')
   })
 
+  it('the radio is a 16 px native control like the checkbox: accent colour, focus ring, disabled styles, no 30 px box (restyle stage 3)', () => {
+    for (const cls of ['ov:size-4', 'ov:accent-accent', 'ov:focus-visible:outline-ring', 'ov:disabled:opacity-50', 'ov:disabled:cursor-default']) expect(radioCls).toContain(cls)
+    expect(radioCls).not.toContain('--ov-control-height')
+    expect(radioCls).not.toContain('ov:coarse:min-h-11')
+  })
+
+  it('the dialog shell: a scrim backdrop above the viewer chrome, a popover panel, a title and a sticky footer (restyle stage 3)', () => {
+    const backdrop = dialogBackdropCls.split(' ')
+    for (const cls of ['ov:fixed', 'ov:inset-0', 'ov:bg-scrim', 'ov:flex', 'ov:items-center', 'ov:justify-center', 'ov:z-20']) expect(backdrop).toContain(cls)
+    for (const cls of ['ov:rounded-panel', 'ov:border-border', 'ov:shadow-popover', 'ov:bg-surface', 'ov:p-4', 'ov:max-h-[85dvh]', 'ov:overflow-y-auto']) expect(dialogPanelCls.split(' ')).toContain(cls)
+    expect(dialogPanelCls).toContain('ov:w-[min(480px,calc(100vw-16px))]')
+    for (const cls of ['ov:text-base', 'ov:font-semibold', 'ov:text-text']) expect(dialogTitleCls.split(' ')).toContain(cls)
+    for (const cls of ['ov:sticky', 'ov:bottom-0', 'ov:flex', 'ov:justify-end', 'ov:gap-2', 'ov:border-t', 'ov:border-border', 'ov:bg-surface', 'ov:pt-3']) expect(dialogFooterCls.split(' ')).toContain(cls)
+  })
+
+  it('a tab is a ghost control; only the active tab has the accent underline (restyle stage 3)', () => {
+    const active = tabCls(true).split(' '), idle = tabCls(false).split(' ')
+    for (const cls of [active, idle]) {
+      for (const c of ['ov:h-(--ov-control-height)', 'ov:px-3', 'ov:text-sm', 'ov:coarse:min-h-11', 'ov:focus-visible:outline-ring', 'ov:bg-transparent']) expect(cls).toContain(c)
+    }
+    expect(active).toContain('ov:border-accent')
+    expect(active).toContain('ov:text-text')
+    expect(idle).not.toContain('ov:border-accent')
+    expect(idle).toContain('ov:text-muted')
+    expect(idle).toContain('ov:hover:text-text')
+  })
+
   it('every class is ov-prefixed', () => {
     const all = [
       buttonCls('default'), buttonCls('outline', 'sm'), buttonCls('ghost', 'icon'), buttonCls('destructive'), inputCls, selectCls, checkboxCls,
       menuItemCls, panelCls('popover'), panelCls('sheet'), separatorCls, sectionLabelCls, footnoteCls, alertCls, focusRing,
+      radioCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, dialogFooterCls, tabCls(true), tabCls(false),
     ]
     for (const cls of all) {
       for (const token of cls.split(/\s+/).filter(Boolean)) expect(token, token).toMatch(/^ov:/)
@@ -101,7 +131,7 @@ describe('ui kit', () => {
     const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|on-destructive|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
     const controls = [
       ...(['default', 'outline', 'ghost', 'destructive'] as const).flatMap(v => (['default', 'sm', 'icon'] as const).map(size => buttonCls(v, size))),
-      inputCls, selectCls, checkboxCls, menuItemCls,
+      inputCls, selectCls, checkboxCls, menuItemCls, radioCls, tabCls(true), tabCls(false),
     ]
     for (const cls of controls) {
       const tokens = cls.split(/\s+/)

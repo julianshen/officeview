@@ -14,9 +14,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import type { CacheIdentity } from '../../../xlsx/view/contracts'
 import type { ColumnClassification } from '../../../xlsx/view/filter'
 import { encodeCivil } from '../../../xlsx/formula/serial'
-import { ConditionEditor, conditionInput, typedCondition, type ConditionInput } from '../ConditionEditor'
+import { ConditionEditor, conditionInput, fieldLabelCls, typedCondition, type ConditionInput } from '../ConditionEditor'
 import { useControlMedia } from '../controlMedia'
-import { controlTarget, CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, CHECKBOX_CLS, SELECT_CLS } from '../controlUi'
+import { alertCls, buttonCls, checkboxCls, dialogFooterCls, dialogTitleCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, type ButtonVariant } from '../../ui/kit'
 import { dateFilter, labelFilter, top10Filter, valueFilter, type DateOp, type LabelOp, type PivotDelta, type PivotDeltaKind, type PivotMenuField, type PivotMenuModel, type ValueOp } from './pivotClient'
 import { PivotGroupDialog } from './PivotGroupDialog'
 import { PivotValueSettingsDialog } from './PivotValueSettingsDialog'
@@ -55,42 +55,62 @@ export function PivotMenuShell({ title, onClose, children }: { title: string; on
     event.stopPropagation()
     if (event.key === 'Escape') { event.preventDefault(); onClose() }
   }
-  const style: CSSProperties = {
-    position: bottomSheet ? 'fixed' : 'relative', bottom: bottomSheet ? 0 : undefined, left: bottomSheet ? 0 : undefined, zIndex: bottomSheet ? 4 : undefined,
-    width: bottomSheet ? '100%' : 'min(420px, calc(100vw - 16px))', maxHeight: bottomSheet ? '85dvh' : undefined, overflowY: bottomSheet ? 'auto' : undefined,
-    padding: 12, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', boxSizing: 'border-box',
-  }
+  // Desktop: the host grid-popup is the panel (ruling S3-R3); the bottom sheet is its own panel. Every menu ends in
+  // the footer, which carries the safe-area inset.
+  const style: CSSProperties = bottomSheet
+    ? { position: 'fixed', bottom: 0, left: 0, zIndex: 4, width: '100%', maxHeight: '85dvh', overflowY: 'auto', boxSizing: 'border-box' }
+    : { position: 'relative', width: 'min(420px, calc(100vw - 16px))', boxSizing: 'border-box' }
   return <div ref={root} data-pivot-menu={bottomSheet ? 'bottom-sheet' : 'dropdown'} data-officeview-ui="pivot-menu" onKeyDown={onKeyDown}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
-    className={bottomSheet ? 'ov:rounded-t-[12px] ov:shadow-popover ov:bg-surface ov:border-t ov:border-border' : undefined} style={style}>
-    <h2>{title}</h2>
+    className={`${bottomSheet ? panelCls('sheet') : 'ov:p-2'} ov:flex ov:flex-col ov:gap-1`} style={style}>
+    <h2 className={`${dialogTitleCls} ov:truncate ov:px-2 ov:py-1`} title={title}>{title}</h2>
     {children}
   </div>
 }
 
-export const MenuButton = ({ children, onClick, primary, disabled, label }: { children: ReactNode; onClick(): void; primary?: boolean; disabled?: boolean; label?: string }) =>
-  <button type="button" className={primary ? CONTROL_PRIMARY_BTN_CLS : CONTROL_BTN_CLS} style={controlTarget} disabled={disabled} aria-label={label} onClick={onClick}>{children}</button>
+/** Pivot menu fieldsets and groups: a column of controls, with no native fieldset frame. */
+export const MENU_GROUP_CLS = 'ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col ov:gap-1'
+/** A label stacked over its input or select. */
+export const MENU_FIELD_CLS = `${fieldLabelCls} ov:px-2`
+/** An error line: the kit alert in the error colour. */
+export const MENU_ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
+
+/** A menu button: `ghost` for list actions (left, at its own width), `outline` for Cancel and section actions,
+ * `default` for the primary. A long label truncates inside the panel. */
+export const MenuButton = ({ children, onClick, variant = 'ghost', disabled, label }: { children: ReactNode; onClick(): void; variant?: ButtonVariant; disabled?: boolean; label?: string }) =>
+  <button type="button" className={`${buttonCls(variant)} ov:max-w-full${variant === 'ghost' ? ' ov:self-start' : ''}`} disabled={disabled} aria-label={label} onClick={onClick}>
+    <span className="ov:truncate ov:min-w-0">{children}</span>
+  </button>
+
+/** The footer: Cancel, then the primary action when there is one (Stage 1 ruling R5). */
+export const MenuFooter = ({ onCancel, children }: { onCancel(): void; children?: ReactNode }) =>
+  <div className={`${dialogFooterCls} ov:mt-1`}><MenuButton variant="outline" onClick={onCancel}>Cancel</MenuButton>{children}</div>
 
 /** The item checklist (FilterDropdown's values list): search, Select all and Clear act on the matching items. */
-export function ItemChecklist({ field, onApply }: { field: PivotMenuField; onApply(hidden: number[]): void }): ReactElement {
+export function ItemChecklist({ field, onApply, onCancel, trailing }: { field: PivotMenuField; onApply(hidden: number[]): void; onCancel(): void; trailing?: ReactNode }): ReactElement {
   const [text, setText] = useState('')
   const [shown, setShown] = useState(() => new Set(field.items.filter(item => !item.hidden).map(item => item.index)))
   const matching = useMemo(() => { const needle = text.trim().toLowerCase(); return field.items.filter(item => !needle || item.label.toLowerCase().includes(needle)) }, [field, text])
   const setAll = (selected: boolean) => setShown(current => { const next = new Set(current); for (const item of matching) if (selected) next.add(item.index); else next.delete(item.index); return next })
   const none = shown.size === 0
-  return <fieldset><legend>Items</legend>
-    <label>Search <input aria-label="Search items" className={CONTROL_CLS} style={controlTarget} value={text} onChange={event => setText(event.target.value)} /></label>
-    <div><MenuButton onClick={() => setAll(true)}>Select all</MenuButton><MenuButton onClick={() => setAll(false)}>Clear</MenuButton></div>
-    {/* Bounded DOM: at most 200 matching items are listed; search narrows a longer field. */}
-    <div style={{ maxHeight: 240, overflowY: 'auto' }}>{matching.slice(0, 200).map(item => <label key={item.index} style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}>
-      <input type="checkbox" className={CHECKBOX_CLS} aria-label={item.label || '(blank)'} checked={shown.has(item.index)}
-        onChange={event => setShown(current => { const next = new Set(current); if (event.target.checked) next.add(item.index); else next.delete(item.index); return next })} />
-      <span>{item.label || '(blank)'}</span>
-    </label>)}</div>
-    {matching.length > 200 && <p>Showing the first 200 of {matching.length} items; search to narrow.</p>}
-    {none && <p>Select at least one item.</p>}
-    <MenuButton primary disabled={none} onClick={() => onApply(field.items.filter(item => !shown.has(item.index)).map(item => item.index))}>OK</MenuButton>
-  </fieldset>
+  return <>
+    <fieldset className={MENU_GROUP_CLS}><legend className={sectionLabelCls}>Items</legend>
+      <label className={MENU_FIELD_CLS}>Search <input aria-label="Search items" className={inputCls} value={text} onChange={event => setText(event.target.value)} /></label>
+      <div className="ov:flex ov:gap-1"><MenuButton onClick={() => setAll(true)}>Select all</MenuButton><MenuButton onClick={() => setAll(false)}>Clear</MenuButton></div>
+      {/* Bounded DOM: at most 200 matching items are listed; search narrows a longer field. */}
+      <div className="ov:max-h-(--ov-menu-list-height) ov:overflow-y-auto ov:rounded-control ov:border ov:border-border ov:p-1">{matching.slice(0, 200).map(item => <label key={item.index} className={menuItemCls}>
+        <input type="checkbox" className={checkboxCls} aria-label={item.label || '(blank)'} checked={shown.has(item.index)}
+          onChange={event => setShown(current => { const next = new Set(current); if (event.target.checked) next.add(item.index); else next.delete(item.index); return next })} />
+        <span className="ov:truncate ov:min-w-0 ov:flex-1">{item.label || '(blank)'}</span>
+      </label>)}</div>
+      {matching.length > 200 && <p className={`${footnoteCls} ov:m-0 ov:px-2`}>Showing the first 200 of {matching.length} items; search to narrow.</p>}
+      {none && <p className={`${footnoteCls} ov:m-0 ov:px-2`}>Select at least one item.</p>}
+    </fieldset>
+    {trailing}
+    <MenuFooter onCancel={onCancel}>
+      <MenuButton variant="default" disabled={none} onClick={() => onApply(field.items.filter(item => !shown.has(item.index)).map(item => item.index))}>OK</MenuButton>
+    </MenuFooter>
+  </>
 }
 
 const TEXT: ColumnClassification = { kind: 'text', hasNumeric: false }
@@ -128,33 +148,39 @@ export function PivotFieldMenu(props: PivotMenuProps): ReactElement {
           {model.data.length > 1 ? `Value field settings: ${entry.name}…` : 'Value field settings…'}
         </MenuButton>
       ))}
-      <div><MenuButton onClick={() => onApply('reset')}>Reset to saved view</MenuButton><MenuButton onClick={props.onClose}>Cancel</MenuButton></div>
+      <MenuButton onClick={() => onApply('reset')}>Reset to saved view</MenuButton>
       {!model.disableFieldList && <MenuButton onClick={() => { props.onClose(); props.onShowFieldList?.() }}>Show field list</MenuButton>}
+      <MenuFooter onCancel={props.onClose} />
       {valueSettingsIndex !== null && model.data[valueSettingsIndex] && <PivotValueSettingsDialog model={model} dataIndex={valueSettingsIndex}
         onApply={delta => Promise.resolve(props.onApply(delta)).then(result => result !== false)} onClose={() => setValueSettingsIndex(null)} />}
     </PivotMenuShell>
   }
-  if (!field) return <PivotMenuShell title="Pivot table" onClose={props.onClose}><p>This field is no longer in the pivot table.</p><MenuButton onClick={props.onClose}>Close</MenuButton></PivotMenuShell>
+  if (!field) return <PivotMenuShell title="Pivot table" onClose={props.onClose}><p className={`${footnoteCls} ov:m-0 ov:px-2`}>This field is no longer in the pivot table.</p>
+    <div className={`${dialogFooterCls} ov:mt-1`}><MenuButton variant="outline" onClick={props.onClose}>Close</MenuButton></div></PivotMenuShell>
   const id = model.nextFilterId
   const attempt = (build: () => PivotDelta) => { try { setError(''); onApply(build()) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Check the condition.') } }
-  const dataSelect = (value: number, onChange: (next: number) => void, name: string) => <label>{name} <select aria-label={name} className={SELECT_CLS} style={controlTarget} value={value} onChange={event => onChange(Number(event.target.value))}>
+  const dataSelect = (value: number, onChange: (next: number) => void, name: string) => <label className={MENU_FIELD_CLS}>{name} <select aria-label={name} className={selectCls} value={value} onChange={event => onChange(Number(event.target.value))}>
     {model.data.map(entry => <option key={entry.index} value={entry.index}>{entry.name}</option>)}</select></label>
   const onAxis = field.axis === 'row' || field.axis === 'col'
+  const listActions = <>
+    <MenuButton onClick={() => onApply('reset')}>Reset to saved view</MenuButton>
+    {!model.disableFieldList && <MenuButton onClick={() => { props.onClose(); props.onShowFieldList?.() }}>Show field list</MenuButton>}
+  </>
   return <PivotMenuShell title={field.name} onClose={props.onClose}>
-    {siblings.length > 1 && <label>Select field <select aria-label="Select field" className={SELECT_CLS} style={controlTarget} value={field.index} onChange={event => setChosen(Number(event.target.value))}>
+    {siblings.length > 1 && <label className={MENU_FIELD_CLS}>Select field <select aria-label="Select field" className={selectCls} value={field.index} onChange={event => setChosen(Number(event.target.value))}>
       {siblings.map(entry => <option key={entry.index} value={entry.index}>{entry.name}</option>)}</select></label>}
-    {has('sort') && onAxis && <div role="group" aria-label="Sort">
+    {has('sort') && onAxis && <div role="group" aria-label="Sort" className={MENU_GROUP_CLS}>
       <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'ascending' })}>Sort ascending</MenuButton>
       <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'descending' })}>Sort descending</MenuButton>
-      {model.data.length > 0 && <div>{dataSelect(sortData, setSortData, 'Sort by value of')}
+      {model.data.length > 0 && <div className={MENU_GROUP_CLS}>{dataSelect(sortData, setSortData, 'Sort by value of')}
         <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'ascending', byData: sortData })}>Sort ascending by value</MenuButton>
         <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'descending', byData: sortData })}>Sort descending by value</MenuButton></div>}
     </div>}
-    {has('collapseField') && field.expandable && <div role="group" aria-label="Expand and collapse">
+    {has('collapseField') && field.expandable && <div role="group" aria-label="Expand and collapse" className={MENU_GROUP_CLS}>
       <MenuButton onClick={() => onApply({ kind: 'collapseField', field: field.index, collapsed: false })}>Expand entire field</MenuButton>
       <MenuButton onClick={() => onApply({ kind: 'collapseField', field: field.index, collapsed: true })}>Collapse entire field</MenuButton>
     </div>}
-    {has('collapseAll') && <div role="group" aria-label="Every field">
+    {has('collapseAll') && <div role="group" aria-label="Every field" className={MENU_GROUP_CLS}>
       <MenuButton onClick={() => onApply({ kind: 'collapseAll', collapsed: false })}>Expand all</MenuButton>
       <MenuButton onClick={() => onApply({ kind: 'collapseAll', collapsed: true })}>Collapse all</MenuButton>
     </div>}
@@ -169,39 +195,39 @@ export function PivotFieldMenu(props: PivotMenuProps): ReactElement {
       </MenuButton>
     )}
     {has('filter') && <>
-      {field.values === 'date' ? <div>
+      {field.values === 'date' ? <div className={MENU_GROUP_CLS}>
         <ConditionEditor value={date} onChange={setDate} classification={DATE} kinds={['date']} index={1} invalid={false} label="Date filter" />
-        <MenuButton onClick={() => attempt(() => { const rule = typedCondition(date); if (rule.kind !== 'date') throw new RangeError('Enter a calendar date.')
+        <MenuButton variant="outline" onClick={() => attempt(() => { const rule = typedCondition(date); if (rule.kind !== 'date') throw new RangeError('Enter a calendar date.')
           const day = (d: { year: number; month: number; day: number }) => serialOf(`${String(d.year).padStart(4, '0')}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`)
           return { kind: 'filter', field: field.index, filter: dateFilter(field.index, id, rule.op as DateOp, day(rule.first), rule.second ? day(rule.second) : undefined) } })}>Apply date filter</MenuButton>
-      </div> : <div>
+      </div> : <div className={MENU_GROUP_CLS}>
         <ConditionEditor value={label} onChange={setLabel} classification={TEXT} kinds={['text']} index={1} invalid={false} label="Label filter" />
-        <MenuButton onClick={() => attempt(() => { const rule = typedCondition(label); if (rule.kind !== 'text') throw new RangeError('Enter a label.')
+        <MenuButton variant="outline" onClick={() => attempt(() => { const rule = typedCondition(label); if (rule.kind !== 'text') throw new RangeError('Enter a label.')
           if (!rule.first) throw new RangeError('Enter a label to compare with.')
           return { kind: 'filter', field: field.index, filter: labelFilter(field.index, id, rule.op as LabelOp, rule.first, undefined, rule.wildcards) } })}>Apply label filter</MenuButton>
       </div>}
-      {model.data.length > 0 && <div>
+      {model.data.length > 0 && <div className={MENU_GROUP_CLS}>
         {dataSelect(valueData, setValueData, 'Value filter on')}
         <ConditionEditor value={value} onChange={setValue} classification={NUMBER} kinds={['number']} index={2} invalid={false} label="Value filter" />
-        <MenuButton onClick={() => attempt(() => { const rule = typedCondition(value); if (rule.kind !== 'number') throw new RangeError('Enter a number.')
+        <MenuButton variant="outline" onClick={() => attempt(() => { const rule = typedCondition(value); if (rule.kind !== 'number') throw new RangeError('Enter a number.')
           return { kind: 'filter', field: field.index, filter: valueFilter(field.index, id, valueData, rule.op as ValueOp, rule.first, rule.second) } })}>Apply value filter</MenuButton>
       </div>}
-      {model.data.length > 0 && <fieldset><legend>Top 10</legend>
+      {model.data.length > 0 && <fieldset className={MENU_GROUP_CLS}><legend className={sectionLabelCls}>Top 10</legend>
         {/* Bottom refuses until measured, so Excel's Top/Bottom choice is shown as text: Top only. */}
-        <p>Show the top items</p>
-        <label>Count <input aria-label="Top 10 count" inputMode="decimal" className={CONTROL_CLS} style={controlTarget} value={top.count} onChange={event => setTop({ ...top, count: event.target.value })} /></label>
-        <label>Of <select aria-label="Top 10 kind" className={SELECT_CLS} style={controlTarget} value={top.kind} onChange={event => setTop({ ...top, kind: event.target.value as typeof top.kind })}>
+        <p className={`${footnoteCls} ov:m-0 ov:px-2`}>Show the top items</p>
+        <label className={MENU_FIELD_CLS}>Count <input aria-label="Top 10 count" inputMode="decimal" className={inputCls} value={top.count} onChange={event => setTop({ ...top, count: event.target.value })} /></label>
+        <label className={MENU_FIELD_CLS}>Of <select aria-label="Top 10 kind" className={selectCls} value={top.kind} onChange={event => setTop({ ...top, kind: event.target.value as typeof top.kind })}>
           <option value="count">Items</option><option value="percent">Percent</option><option value="sum">Sum</option></select></label>
         {dataSelect(top.data, data => setTop({ ...top, data }), 'Top 10 by')}
-        <MenuButton onClick={() => attempt(() => { const count = Number(top.count); if (!top.count.trim() || !Number.isFinite(count) || count <= 0) throw new RangeError('Enter a positive number.')
+        <MenuButton variant="outline" onClick={() => attempt(() => { const count = Number(top.count); if (!top.count.trim() || !Number.isFinite(count) || count <= 0) throw new RangeError('Enter a positive number.')
           return { kind: 'filter', field: field.index, filter: top10Filter(field.index, id, top.data, top.kind, count) } })}>Apply top 10</MenuButton>
       </fieldset>}
     </>}
     {has('clearFilters') && <MenuButton onClick={() => onApply({ kind: 'clearFilters', field: field.index })}>{`Clear filter from ${field.name}`}</MenuButton>}
-    {has('items') && <ItemChecklist key={field.index} field={field} onApply={hidden => onApply({ kind: 'items', field: field.index, hidden })} />}
-    {error && <p role="alert">{error}</p>}
-    <div><MenuButton onClick={() => onApply('reset')}>Reset to saved view</MenuButton><MenuButton onClick={props.onClose}>Cancel</MenuButton></div>
-    {!model.disableFieldList && <MenuButton onClick={() => { props.onClose(); props.onShowFieldList?.() }}>Show field list</MenuButton>}
+    {error && <p role="alert" className={MENU_ERROR_CLS}>{error}</p>}
+    {has('items')
+      ? <ItemChecklist key={field.index} field={field} onApply={hidden => onApply({ kind: 'items', field: field.index, hidden })} onCancel={props.onClose} trailing={listActions} />
+      : <>{listActions}<MenuFooter onCancel={props.onClose} /></>}
     {groupOpen && field.group?.kind && <PivotGroupDialog field={field} date1904={model.date1904 ?? false}
       onApply={delta => Promise.resolve(props.onApply(delta)).then(result => result !== false)} onClose={() => setGroupOpen(false)} />}
     {valueSettingsIndex !== null && model.data[valueSettingsIndex] && <PivotValueSettingsDialog model={model} dataIndex={valueSettingsIndex}

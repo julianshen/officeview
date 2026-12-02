@@ -49,6 +49,12 @@ describe('README theming documentation', () => {
     expect(everywhere.length).toBe(COLOR_TOKENS.length)
   })
 
+  it('README documents the scrim and error tokens (restyle stage 3)', () => {
+    const rows = tokenRows(themingSection())
+    expect(rows).toContainEqual({ name: 'scrim', light: 'rgba(9,9,11,.4)', dark: 'rgba(0,0,0,.6)' })
+    expect(rows).toContainEqual({ name: 'error', light: '#dc2626', dark: '#f87171' })
+  })
+
   it('README names the density, type, radius and weight tokens with their defaults, and keeps the coarse 44 px floor fixed (restyle Task 5)', () => {
     const section = themingSection()
     for (const [token, value] of [

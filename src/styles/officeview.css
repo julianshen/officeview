@@ -39,6 +39,8 @@
   --color-ring: var(--ov-color-ring);
   --color-destructive: var(--ov-color-destructive);
   --color-on-destructive: var(--ov-color-on-destructive);
+  --color-scrim: var(--ov-color-scrim);
+  --color-error: var(--ov-color-error);
   --radius-control: var(--ov-radius-control);
   --radius-panel: var(--ov-radius-panel);
   --radius-item: var(--ov-radius-item);
@@ -88,6 +90,8 @@
   --ov-color-ring: #71717a;
   --ov-color-destructive: #dc2626;
   --ov-color-on-destructive: #ffffff;
+  --ov-color-scrim: rgba(9,9,11,.4);
+  --ov-color-error: #dc2626;
   --ov-radius-control: 6px;
   --ov-radius-panel: 10px;
   --ov-radius-item: 4px;
@@ -135,6 +139,8 @@
   --ov-color-ring: #a1a1aa;
   --ov-color-destructive: #dc2626;
   --ov-color-on-destructive: #ffffff;
+  --ov-color-scrim: rgba(0,0,0,.6);
+  --ov-color-error: #f87171;
   --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
   --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
 }
@@ -169,6 +175,8 @@
     --ov-color-ring: #a1a1aa;
     --ov-color-destructive: #dc2626;
     --ov-color-on-destructive: #ffffff;
+    --ov-color-scrim: rgba(0,0,0,.6);
+    --ov-color-error: #f87171;
     --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
     --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
   }
