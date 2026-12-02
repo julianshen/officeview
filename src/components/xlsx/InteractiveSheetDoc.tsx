@@ -3732,11 +3732,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
             </GridSemantics>
           )}
           <SheetChartDescriptions charts={activeCharts} />
+          {/* The floating zoom controls anchor to the grid pane, so they sit at the grid's corner: above the worksheet tabs and clear of a docked field list. A modal popup (the mobile filter sheet) owns the bottom of the viewer. */}
+          {showZoomControls && !dockZoom && !popup && <ZoomControls {...zoomProps} />}
         </div>
         {pivotUi && pivotController && fieldListState?.status === 'open' && fieldListState.model && !fieldListState.model.disableFieldList ? <pivotUi.PivotFieldList model={fieldListState.model} pivot={selectedFieldListPivot} pivotCount={activePivots?.length ?? 1} invoker={fieldListInvoker} verified={fieldListState.verified}
           onPivot={pivot => { setFieldListPivot(pivot); void pivotController.open(activeIndex, pivot) }} onApply={delta => pivotController.apply(activeIndex, selectedFieldListPivot, delta)} onClose={() => setFieldListPivot(null)} /> : null}
-        {/* The floating zoom controls anchor to this row, so they stay above the worksheet tabs. A modal popup (the mobile filter sheet) owns the bottom of the viewer. */}
-        {showZoomControls && !dockZoom && !popup && <ZoomControls {...zoomProps} />}
         </div>
         {/* The tabs are a row of their own under the pane: the pane's measured height already excludes them. */}
         <div className="ov:shrink-0">

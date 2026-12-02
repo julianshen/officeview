@@ -66,7 +66,10 @@ describe('ui kit', () => {
     for (const cls of ['ov:rounded-panel', 'ov:border-border', 'ov:shadow-popover', 'ov:bg-surface', 'ov:p-4', 'ov:max-h-[85dvh]', 'ov:overflow-y-auto']) expect(dialogPanelCls.split(' ')).toContain(cls)
     expect(dialogPanelCls).toContain('ov:w-[min(480px,calc(100vw-16px))]')
     for (const cls of ['ov:text-base', 'ov:font-semibold', 'ov:text-text']) expect(dialogTitleCls.split(' ')).toContain(cls)
-    for (const cls of ['ov:sticky', 'ov:bottom-0', 'ov:flex', 'ov:justify-end', 'ov:gap-2', 'ov:border-t', 'ov:border-border', 'ov:bg-surface', 'ov:pt-3']) expect(dialogFooterCls.split(' ')).toContain(cls)
+    // The footer bleeds through its scroller's bottom padding (S3-R6): the sheet and dialog panels declare it.
+    for (const cls of ['ov:sticky', 'ov:bottom-[calc(-1*var(--ov-footer-bleed,0px))]', 'ov:mb-[calc(-1*var(--ov-footer-bleed,0px))]', 'ov:pb-[calc(var(--ov-footer-bleed,0px)+env(safe-area-inset-bottom,0px))]', 'ov:flex', 'ov:justify-end', 'ov:gap-2', 'ov:border-t', 'ov:border-border', 'ov:bg-surface', 'ov:pt-3']) expect(dialogFooterCls.split(' ')).toContain(cls)
+    expect(dialogPanelCls.split(' ')).toContain('ov:[--ov-footer-bleed:16px]')
+    expect(panelCls('sheet').split(' ')).toContain('ov:[--ov-footer-bleed:6px]')
   })
 
   it('a tab is a ghost control; only the active tab has the accent underline (restyle stage 3)', () => {

@@ -44,20 +44,31 @@ export const menuItemCls = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--o
 
 const popoverSurface = 'ov:rounded-panel ov:border ov:border-border ov:shadow-popover ov:bg-surface ov:text-text'
 
+/**
+ * A scroller's bottom padding, for its sticky `dialogFooterCls` footer to bleed through: the footer reaches the
+ * scroller's bottom edge, so no content shows below it. Each value equals its panel's padding utility (p-1.5, p-4).
+ */
+const SHEET_FOOTER_BLEED = 'ov:[--ov-footer-bleed:6px]'
+const DIALOG_FOOTER_BLEED = 'ov:[--ov-footer-bleed:16px]'
+
 export const panelCls = (kind: 'popover' | 'sheet'): string => kind === 'popover'
   ? `${popoverSurface} ov:p-1.5`
-  : 'ov:rounded-t-sheet ov:border-t ov:border-border ov:shadow-popover ov:bg-surface ov:text-text ov:p-1.5'
+  : `ov:rounded-t-sheet ov:border-t ov:border-border ov:shadow-popover ov:bg-surface ov:text-text ov:p-1.5 ${SHEET_FOOTER_BLEED}`
 
 /** The modal backdrop: covers the page with the scrim, above the viewer chrome, and centres its panel. */
 export const dialogBackdropCls = 'ov:fixed ov:inset-0 ov:z-20 ov:flex ov:items-center ov:justify-center ov:bg-scrim'
 
 /** A modal dialog's panel: the popover surface with dialog padding, scrolling within 85% of the viewport. */
-export const dialogPanelCls = `${popoverSurface} ov:p-4 ov:box-border ov:w-[min(480px,calc(100vw-16px))] ov:max-h-[85dvh] ov:overflow-y-auto`
+export const dialogPanelCls = `${popoverSurface} ov:p-4 ${DIALOG_FOOTER_BLEED} ov:box-border ov:w-[min(480px,calc(100vw-16px))] ov:max-h-[85dvh] ov:overflow-y-auto`
 
 export const dialogTitleCls = 'ov:m-0 ov:text-base ov:font-semibold ov:text-text'
 
-/** The actions row: stays at the bottom of a scrolling panel, actions on the right (Cancel, then the primary). */
-export const dialogFooterCls = 'ov:sticky ov:bottom-0 ov:flex ov:justify-end ov:gap-2 ov:border-t ov:border-border ov:bg-surface ov:pt-3 ov:pb-[env(safe-area-inset-bottom,0px)]'
+/**
+ * The actions row: stays at the bottom of a scrolling panel, actions on the right (Cancel, then the primary). It
+ * covers its scroller's bottom padding (`--ov-footer-bleed`, set by the sheet and dialog panels) with a negative
+ * margin and inset, so it meets the scroller's bottom edge and content never shows beneath it.
+ */
+export const dialogFooterCls = 'ov:sticky ov:bottom-[calc(-1*var(--ov-footer-bleed,0px))] ov:mb-[calc(-1*var(--ov-footer-bleed,0px))] ov:flex ov:justify-end ov:gap-2 ov:border-t ov:border-border ov:bg-surface ov:pt-3 ov:pb-[calc(var(--ov-footer-bleed,0px)+env(safe-area-inset-bottom,0px))]'
 
 const tabBase = `ov:inline-flex ov:items-center ov:justify-center ov:h-(--ov-control-height) ov:px-3 ov:py-0 ov:text-sm ov:font-medium ov:whitespace-nowrap ov:bg-transparent ov:border-0 ov:border-b-2 ov:rounded-none ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ${disabled} ${coarseTarget} ${focusRing}`
 

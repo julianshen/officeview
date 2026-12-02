@@ -6,6 +6,9 @@
  *    ghost button whose background changes on hover; the panel does not scroll sideways; the footer is not covered;
  *  - phone (touch, 390 x 844): every target is at least 44 x 44 (a checkbox's target is its row label), the footer
  *    is inside the viewport, the backdrop paints the scrim token, and Tab stays inside the sheet;
+ *  - zoom controls (S3-R5): with the list docked, the floating zoom controls sit inside the grid pane and clear of the list;
+ *  - sticky footers (S3-R6): scrolled to the middle, the field list's and the field menu's bottom sheets keep their
+ *    footer flush with the sheet's bottom edge, so no content shows beneath it, and both footer buttons in full view;
  *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border;
  *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
  *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
@@ -57,6 +60,29 @@ const injectLongNames = (list: Locator) => list.evaluate((root, text) => {
   return [rowName, chipName].map(span => { span.textContent = text; return span.scrollWidth > span.clientWidth })
 }, LONG)
 
+type Box = { x: number; y: number; width: number; height: number }
+const inside = (a: Box, b: Box) => a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.width <= b.x + b.width + 0.5 && a.y + a.height <= b.y + b.height + 0.5
+const intersects = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+/** Scrolls a bottom sheet to the middle, then checks its footer meets the sheet's bottom edge and its buttons are in view. */
+async function footerFlushMidScroll(sheet: Locator, footer: Locator, buttons: Locator[]): Promise<void> {
+  const range = await sheet.evaluate(node => node.scrollHeight - node.clientHeight)
+  expect(range, 'the sheet scrolls').toBeGreaterThan(40)
+  await sheet.evaluate(node => { node.scrollTop = Math.round((node.scrollHeight - node.clientHeight) / 2) })
+  const edges = await sheet.evaluate((node, foot) => {
+    const box = node.getBoundingClientRect(), border = Number.parseFloat(getComputedStyle(node).borderBottomWidth)
+    return { scroller: box.bottom - border, footer: foot!.getBoundingClientRect().bottom }
+  }, await footer.elementHandle())
+  expect(Math.abs(edges.footer - edges.scroller), `footer bottom ${edges.footer} vs sheet bottom ${edges.scroller}`).toBeLessThanOrEqual(1)
+  const sheetBox = (await sheet.boundingBox())!
+  for (const button of buttons) {
+    const box = (await button.boundingBox())!
+    expect(inside(box, sheetBox), `${await button.textContent()} inside the sheet`).toBe(true)
+    expect(box.y + box.height, `${await button.textContent()} bottom in the viewport`).toBeLessThanOrEqual(844 + 0.5)
+    expect(await button.evaluate(node => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }), `${await button.textContent()} is not covered`).toBe(true)
+  }
+}
+
 const nameOf = async (control: Locator) => (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? ''
 
 test.describe('restyled PivotTable Fields list', () => {
@@ -96,6 +122,15 @@ test.describe('restyled PivotTable Fields list', () => {
         expect(await button.evaluate(node => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }), `${name} is not covered`).toBe(true)
       }
       expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow').toBeLessThanOrEqual(0)
+    })
+
+    test('the floating zoom controls sit inside the grid pane and clear of the docked list (S3-R5)', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      const zoom = (await page.getByTestId('officeview-zoom-controls').boundingBox())!
+      const pane = (await page.getByTestId('officeview-sheet-pane').boundingBox())!
+      const panel = (await list.boundingBox())!
+      expect(intersects(zoom, panel), `zoom ${JSON.stringify(zoom)} vs list ${JSON.stringify(panel)}`).toBe(false)
+      expect(inside(zoom, pane), `zoom ${JSON.stringify(zoom)} inside pane ${JSON.stringify(pane)}`).toBe(true)
     })
 
     test('60-character names truncate in the field row and the chip; the panel does not scroll sideways', async ({ page }) => {
@@ -157,6 +192,30 @@ test.describe('restyled PivotTable Fields list', () => {
       await expect(first).toBeFocused()
       expect(await injectLongNames(list), 'field row name, chip name truncate').toEqual([true, true])
       expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow with long names').toBeLessThanOrEqual(0)
+    })
+  })
+
+  test.describe('sticky footers on phone (S3-R6)', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+
+    test('the field list sheet: scrolled to the middle, the footer meets the sheet bottom and Reset and Close are in view', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      const close = list.getByRole('button', { name: 'Close', exact: true })
+      await footerFlushMidScroll(list, close.locator('xpath=..'), [list.getByRole('button', { name: 'Reset to saved view' }), close])
+    })
+
+    test('the field menu sheet: scrolled to the middle, the footer meets the sheet bottom and Cancel and OK are in view', async ({ page }) => {
+      await page.route(url => url.pathname === '/__fixtures/restyle-pivots.xlsx', route => route.fulfill({ body: FIXTURE, contentType: 'application/octet-stream' }))
+      await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-pivots.xlsx', theme: 'light' })}`)
+      await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
+      test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      await page.getByRole('button', { name: /^Filter and sort / }).first().click({ timeout: 30_000 })
+      const sheet = page.locator('[data-pivot-menu=bottom-sheet]')
+      await expect(sheet).toBeVisible()
+      const ok = sheet.getByRole('button', { name: 'OK', exact: true }), cancel = sheet.getByRole('button', { name: 'Cancel', exact: true })
+      await expect(ok).toBeVisible()
+      await footerFlushMidScroll(sheet, ok.locator('xpath=..'), [cancel, ok])
     })
   })
 

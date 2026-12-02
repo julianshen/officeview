@@ -125,7 +125,8 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
       : 'ov:w-[300px] ov:flex-[0_0_300px] ov:overflow-y-auto ov:bg-surface ov:text-text ov:border-l ov:border-border'}>
     {/* The section scrolls; the column is an inner box, so a tall list scrolls instead of shrinking its rows. */}
     {/* Docked, the column fills the panel and the footer sits at its bottom, below the sheet's floating zoom controls. */}
-    <div className={`ov:flex ov:flex-col ov:gap-3 ${mobile ? 'ov:p-1.5' : 'ov:p-3 ov:min-h-full'}`}>
+    {/* On the sheet the column has no bottom padding: the footer ends it and bleeds through the sheet's own padding. */}
+    <div className={`ov:flex ov:flex-col ov:gap-3 ${mobile ? 'ov:px-1.5 ov:pt-1.5' : 'ov:p-3 ov:min-h-full'}`}>
     <header className="ov:flex ov:items-center ov:justify-between ov:gap-2">
       <h2 className={dialogTitleCls}>PivotTable Fields</h2>
       <button type="button" className={buttonCls('ghost', 'icon')} aria-label="Close field list" onClick={close}><Icon icon={X} name="x" /></button>
