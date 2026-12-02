@@ -65,7 +65,10 @@ export interface MenuProps {
   align?: 'start' | 'end'
 }
 
-interface Placement { shift: number; above: boolean }
+/** Room kept between the panel and the viewport edge; it also covers the 4 px gap under the trigger. */
+const VIEWPORT_MARGIN = 8
+
+interface Placement { shift: number; above: boolean; maxHeight?: number }
 const HOME: Placement = { shift: 0, above: false }
 
 export function Menu({ label, trigger, children, align = 'end' }: MenuProps): ReactElement {
@@ -80,7 +83,8 @@ export function Menu({ label, trigger, children, align = 'end' }: MenuProps): Re
     if (refocus) button.current?.focus()
   }, [])
 
-  // Keep the panel inside the viewport: slide it sideways, or open above the trigger when there is no room below.
+  // Keep the panel inside the viewport: slide it sideways, open below the trigger unless there is more room above,
+  // and bound its height to the room on the chosen side so a long menu scrolls instead of running off screen.
   useLayoutEffect(() => {
     const el = panel.current
     if (!open || !el) { setPlacement(HOME); return }
@@ -88,8 +92,10 @@ export function Menu({ label, trigger, children, align = 'end' }: MenuProps): Re
     if (!view) return
     const box = el.getBoundingClientRect(), anchor = button.current?.getBoundingClientRect()
     const shift = box.right > view.innerWidth ? view.innerWidth - box.right : box.left < 0 ? -box.left : 0
-    const above = Boolean(anchor) && box.bottom > view.innerHeight && anchor!.top - box.height >= 0
-    setPlacement({ shift, above })
+    const below = anchor ? view.innerHeight - anchor.bottom : view.innerHeight - box.top, over = anchor ? anchor.top : 0
+    const above = box.height > below && over > below
+    const room = (above ? over : below) - VIEWPORT_MARGIN
+    setPlacement({ shift, above, maxHeight: box.height > room ? Math.max(0, room) : undefined })
   }, [open])
 
   useEffect(() => {
@@ -134,7 +140,10 @@ export function Menu({ label, trigger, children, align = 'end' }: MenuProps): Re
             role="menu"
             aria-label={label}
             onKeyDown={onPanelKeyDown}
-            style={placement.shift ? { transform: `translateX(${placement.shift}px)` } : undefined}
+            style={{
+              transform: placement.shift ? `translateX(${placement.shift}px)` : undefined,
+              maxHeight: placement.maxHeight, overflowY: placement.maxHeight === undefined ? undefined : 'auto',
+            }}
             className={`${panelCls('popover')} ov:absolute ${side} ${vertical} ov:z-10 ov:min-w-44`}
           >
             {children}

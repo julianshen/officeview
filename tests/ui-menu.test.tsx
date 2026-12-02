@@ -169,6 +169,60 @@ describe('Menu', () => {
   })
 })
 
+describe('Menu vertical placement (mocked rects; the viewport is window.innerHeight)', () => {
+  const VIEW = window.innerHeight
+  /** Opens the fixture with the trigger at [top, bottom] and a panel of the given natural height. */
+  function open(top: number, bottom: number, height: number) {
+    render(<Fixture />)
+    const proto = HTMLElement.prototype, original = proto.getBoundingClientRect
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'menu') return new DOMRect(10, bottom + 4, 100, height)
+      return this === trigger() ? new DOMRect(10, top, 60, bottom - top) : original.call(this)
+    }
+    try { fireEvent.click(trigger()) } finally { proto.getBoundingClientRect = original }
+    const menu = screen.getByRole('menu')
+    return { menu, classes: menu.className.split(' ') }
+  }
+
+  it('opens below, unbounded, when it fits', () => {
+    const { menu, classes } = open(100, 130, 200)
+    expect(classes).toContain('ov:top-full')
+    expect(classes).not.toContain('ov:bottom-full')
+    expect(menu.style.maxHeight).toBe('')
+    expect(menu.style.overflowY).toBe('')
+  })
+
+  it('flips above when it does not fit below and there is more room above', () => {
+    const { menu, classes } = open(600, 630, 300)
+    expect(classes).toContain('ov:bottom-full')
+    expect(classes).not.toContain('ov:top-full')
+    expect(menu.style.maxHeight).toBe('')
+  })
+
+  it('stays below when it does not fit but below has more room; the panel is bounded to that room and scrolls', () => {
+    const { menu, classes } = open(100, 130, 900)
+    expect(classes).toContain('ov:top-full')
+    const room = VIEW - 130 - 8
+    expect(menu.style.maxHeight).toBe(`${room}px`)
+    expect(menu.style.overflowY).toBe('auto')
+    expect(130 + 4 + room).toBeLessThanOrEqual(VIEW)
+  })
+
+  it('neither side fits: it takes the larger side, bounded to that room minus 8, inside the viewport', () => {
+    const above = open(450, 480, 2000)
+    expect(above.classes).toContain('ov:bottom-full')
+    const room = 450 - 8
+    expect(above.menu.style.maxHeight).toBe(`${room}px`)
+    expect(above.menu.style.overflowY).toBe('auto')
+    expect(450 - 4 - room).toBeGreaterThanOrEqual(0)
+    cleanup()
+    const below = open(300, 330, 2000)
+    expect(below.classes).toContain('ov:top-full')
+    expect(below.menu.style.maxHeight).toBe(`${VIEW - 330 - 8}px`)
+    expect(330 + 4 + (VIEW - 330 - 8)).toBeLessThanOrEqual(VIEW)
+  })
+})
+
 describe('useRovingFocus', () => {
   function Strip({ loop }: { loop?: boolean }) {
     const ref = useRef<HTMLDivElement | null>(null)
