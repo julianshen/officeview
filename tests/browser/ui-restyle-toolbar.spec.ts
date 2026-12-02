@@ -102,6 +102,47 @@ test.describe('one-row toolbar, phone', () => {
   })
 })
 
+/** S2-R11: a coarse pointer on a pane under 480 px moves the zoom controls into More sheet actions, so the toolbar
+ * keeps at most two rows (S2-R9) and the sheet keeps the height a third row would take. */
+test.describe('toolbar, 356 px coarse viewer', () => {
+  test.use({ viewport: { width: 356, height: 740 }, hasTouch: true, isMobile: true })
+  test('at most two rows; zoom in and out from the More sheet actions menu', async ({ page }) => {
+    await openViewer(page, 'f2-1k.xlsx')
+    test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+    const facts = await page.evaluate(() => {
+      const bar = document.querySelector('[data-officeview-ui=sheet-toolbar]') as HTMLElement
+      const pane = document.querySelector('[data-testid=officeview-sheet-pane]') as HTMLElement
+      const rows = new Set([...bar.children].filter(c => c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().height > 0)
+        .map(c => Math.round(c.getBoundingClientRect().top)))
+      const style = getComputedStyle(bar)
+      return { pane: pane.getBoundingClientRect().toJSON(), bar: bar.getBoundingClientRect().toJSON(), rows: rows.size,
+        pad: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth), gap: parseFloat(style.rowGap) }
+    })
+    expect(facts.pane.width, 'the pane is narrower than 480 px').toBeLessThan(480)
+    expect(facts.rows, 'toolbar rows').toBeLessThanOrEqual(2)
+    expect(facts.bar.height, 'toolbar height').toBeLessThanOrEqual(2 * TARGET + facts.gap + facts.pad + 0.5)
+    // Nothing sits between the toolbar and the sheet: the pane starts where the two-row toolbar ends.
+    expect(facts.pane.top - facts.bar.bottom, 'chrome between the toolbar and the pane').toBeLessThanOrEqual(0.5)
+    await expect(toolbar(page).getByTestId('officeview-zoom-controls')).toHaveCount(0)
+    const more = page.getByRole('button', { name: 'More sheet actions' })
+    await more.click()
+    const reset = page.getByRole('menuitem', { name: 'Reset zoom' })
+    await expect(reset).toContainText('100%')
+    await page.getByRole('menuitem', { name: 'Zoom in' }).click()
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await more.click()
+    await expect(reset).not.toContainText('100%')
+    await page.getByRole('menuitem', { name: 'Zoom out' }).click()
+    await more.click()
+    await expect(reset).toContainText('100%')
+    for (const name of ['Zoom out', 'Reset zoom', 'Zoom in']) {
+      const box = (await page.getByRole('menuitem', { name }).boundingBox())!
+      expect(box.height, `${name} height`).toBeGreaterThanOrEqual(TARGET - 0.5)
+      expect(box.x + box.width, `${name} inside the viewport`).toBeLessThanOrEqual(356.5)
+    }
+  })
+})
+
 test.describe('one-row toolbar, dark', () => {
   test.use({ viewport: { width: 1280, height: 800 } })
   test('the name box border is the 3:1 input colour', async ({ page }) => {

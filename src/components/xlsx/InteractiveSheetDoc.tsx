@@ -3498,6 +3498,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // Stream F: on a coarse pointer or a narrow pane the zoom controls dock into the
   // toolbar; floating, they covered visible cells on a phone.
   const dockZoom = touchControls || pane.width < NARROW_PANE_PX
+  // A phone (coarse pointer, pane under MENU_ZOOM_PANE_PX): the docked group would push Find to a third toolbar row,
+  // so the zoom controls move into More sheet actions, with the same names (S2-R11). Pinch zoom is unchanged.
+  const menuZoom = showZoomControls && touchControls && pane.width < MENU_ZOOM_PANE_PX
   const zoomProps = { zoom, onIn: () => zoomBy(1), onOut: () => zoomBy(-1), onReset: resetZoom, atFit: zoom <= SHEET_MIN_ZOOM }
   // The canvases' CSS size is the one CSS scale of the pane (a stream at a fractional dpr: the bucket surface onto CSS
   // px); a stream zoom gesture in progress adds its transform to that same one layer.
@@ -3570,7 +3573,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
           )}
         </div>
         <div aria-hidden="true" className="ov:flex-1" />
-        {showZoomControls && dockZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
+        {showZoomControls && dockZoom && !menuZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
         {showSearch && (
           <div data-officeview-ui="sheet-search" className="ov:flex ov:items-center ov:justify-end ov:grow ov:basis-[min-content] ov:min-w-0 ov:max-w-full">
             <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
@@ -3584,6 +3587,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
             <Icon icon={Ellipsis} name="ellipsis" size={16} />
           </button>
         )}>
+          {menuZoom && <>
+            <MenuLabel>Zoom</MenuLabel>
+            <MenuItem onSelect={zoomProps.onOut} disabled={zoomProps.atFit} icon={<Icon icon={Minus} name="minus" size={14} />}>Zoom out</MenuItem>
+            <MenuItem onSelect={zoomProps.onReset} icon={<Icon icon={RotateCcw} name="rotate-ccw" size={14} />} description={`${Math.round(zoom * 100)}%`}>Reset zoom</MenuItem>
+            <MenuItem onSelect={zoomProps.onIn} icon={<Icon icon={Plus} name="plus" size={14} />}>Zoom in</MenuItem>
+            <MenuSeparator />
+          </>}
           <MenuLabel>Cell addresses</MenuLabel>
           <MenuRadioGroup label="Address space" value={addressSpace} onChange={setAddressSpace} options={ADDRESS_SPACES} />
           {/* A stream's sizes are the server's: a 4a stream has none to reset; a 4b one resets through sheet-resize. */}
@@ -3771,6 +3781,8 @@ const DOCKED = `${buttonCls('ghost', 'icon')} ov:shrink-0`
 const DOCKED_RESET = `${buttonCls('ghost', 'sm')} ov:shrink-0 ov:tabular-nums`
 /** Below this pane width (CSS px) the zoom controls dock into the toolbar. */
 const NARROW_PANE_PX = 600
+/** On a coarse pointer below this pane width (CSS px) the zoom controls move into More sheet actions (S2-R11). */
+const MENU_ZOOM_PANE_PX = 480
 const ADDRESS_SPACES = [{ value: 'display', label: 'Displayed cell' }, { value: 'source', label: 'Original cell' }] as const
 /** The zoom controls as a toolbar group (same names and test id as the floating
  * cluster); 44px targets on a coarse pointer (spec §9.3). */
