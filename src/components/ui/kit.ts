@@ -26,7 +26,7 @@ export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize =
   return `${buttonBase} ${buttonVariants[variant]} ${buttonSizes[size]}`
 }
 
-export const inputCls = `ov:h-(--ov-control-height) ov:w-full ov:border ov:border-border ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
+export const inputCls = `ov:h-(--ov-control-height) ov:w-full ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
 
 export const selectCls = `${inputCls} ov:pr-7 ov:select-chevron`
 

@@ -170,7 +170,8 @@ Colour tokens (`--ov-color-<name>`):
 | `--ov-color-surface` | `#ffffff` | `#18181b` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
 | `--ov-color-chrome` | `#fafafa` | `#09090b` | Toolbar and status line background. |
 | `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs (Find, Go To). |
-| `--ov-color-border` | `#e4e4e7` | `#27272a` | Control, panel and toolbar borders. |
+| `--ov-color-border` | `#e4e4e7` | `#27272a` | Panel, toolbar, divider and outline-button borders (decorative). |
+| `--ov-color-input` | `#8b8b93` | `#71717a` | Borders of the kit's text inputs and selects (3:1). |
 | `--ov-color-text` | `#09090b` | `#fafafa` | Primary chrome text. |
 | `--ov-color-muted` | `#71717a` | `#a1a1aa` | Secondary text (status line, hints). |
 | `--ov-color-icon` | `#3f3f46` | `#d4d4d8` | Toolbar and header icons. |
@@ -213,8 +214,9 @@ is the height of buttons, fields and menu rows and the side of icon buttons;
 pointers is an accessibility floor and is not themeable: a smaller
 `--ov-control-height` never shrinks a touch target below it.
 
-The defaults meet WCAG contrast in both themes (text 4.5:1, controls 3:1);
-check your own values against the same rules.
+In both themes the defaults meet WCAG contrast for text 4.5:1, and for
+form-field borders and the focus ring 3:1; panel borders and dividers are
+decorative and lighter. Check your own values against the same rules.
 
 **Paper stays paper.** Dark mode darkens the chrome, the headers, the menus and
 the backdrop around the content. The document itself is never themed: page

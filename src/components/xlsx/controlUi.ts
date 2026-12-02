@@ -15,7 +15,7 @@ export interface ControlProps {
   onApplied: (snapshot: ControlSnapshot) => void
 }
 export const controlTarget = { minHeight: 44, minWidth: 44 } as const
-/** Accent focus ring for dialog and sheet controls (the theme root sets
+/** Focus ring in the ring token (`outline-ring`) for dialog and sheet controls (the theme root sets
  * `color-scheme`, and under `dark` the browser default ring turns white). */
 const CONTROL_FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
 /** Buttons sitting next to each other in the flow keep a gap. */

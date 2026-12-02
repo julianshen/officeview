@@ -211,6 +211,25 @@ describe('theme tokens (spec §6.8)', () => {
     expect(base['font-size']).toBe('var(--ov-text-base)')
   })
 
+  it('form-field borders have their own input token at 3:1 against the field and chrome (final review, R8)', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    expect(light['--ov-color-input']).toBe('#8b8b93')
+    expect(dark['--ov-color-input']).toBe('#71717a')
+    expect(system['--ov-color-input']).toBe('#71717a')
+    const luminance = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+    const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    for (const [name, theme] of Object.entries(THEME_DEFAULTS)) {
+      for (const bg of ['field', 'chrome', 'surface'] as const) {
+        expect(contrast(theme.input, theme[bg]), `${name} input on ${bg}`).toBeGreaterThanOrEqual(3)
+      }
+    }
+    expect(readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')).toContain('--color-input: var(--ov-color-input);')
+  })
+
   it('canvas tokens keep their 0.11.0 values', () => {
     expect(THEME_DEFAULTS.light.selection).toBe('#107c41')
     expect(THEME_DEFAULTS.light['find-active']).toBe('#ca5010')

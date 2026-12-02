@@ -24,6 +24,10 @@ in git history.
   (`--ov-radius-item`, `--ov-radius-sheet`) and destructive colours
   (`--ov-color-destructive`, `--ov-color-on-destructive`). The 44 px touch
   target on coarse pointers stays fixed.
+- **Form-field borders reach 3:1.** A new `--ov-color-input` (`#8b8b93` light,
+  `#71717a` dark) draws the borders of text inputs and selects;
+  `--ov-color-border` stays the softer colour for panels, dividers, toolbars
+  and outline buttons.
 
 ## [0.11.0] - 2026-12-02
 

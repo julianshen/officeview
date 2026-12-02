@@ -87,9 +87,9 @@ describe('ui kit', () => {
 
   it('every control builder declares colour, background, padding and border (spec §6.8 host isolation)', () => {
     // The same rule as tests/xlsx-viewer-visual-review.test.tsx: a host sheet (`.app button { padding: 20px }`) must not reach a kit control.
-    const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
+    const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|on-destructive|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
     const controls = [
-      ...(['default', 'outline', 'ghost'] as const).flatMap(v => (['default', 'sm', 'icon'] as const).map(size => buttonCls(v, size))),
+      ...(['default', 'outline', 'ghost', 'destructive'] as const).flatMap(v => (['default', 'sm', 'icon'] as const).map(size => buttonCls(v, size))),
       inputCls, selectCls, checkboxCls, menuItemCls,
     ]
     for (const cls of controls) {
@@ -117,6 +117,15 @@ describe('ui kit', () => {
     expect(buttonCls('ghost', 'icon')).toContain('ov:size-(--ov-control-height)')
     expect(buttonCls()).toContain('ov:font-medium')
     expect(sectionLabelCls).toContain('ov:font-medium')
+  })
+
+  it('text inputs and selects take the 3:1 input border; outline buttons and panels keep the soft border (final review, R8)', () => {
+    for (const cls of [inputCls, selectCls]) {
+      expect(cls.split(' ')).toContain('ov:border-input')
+      expect(cls.split(' ')).not.toContain('ov:border-border')
+    }
+    expect(buttonCls('outline').split(' ')).toContain('ov:border-border')
+    expect(panelCls('popover').split(' ')).toContain('ov:border-border')
   })
 
   it('a disabled primary drops the accent fill instead of only fading it', () => {

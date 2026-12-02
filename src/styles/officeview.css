@@ -16,6 +16,7 @@
   --color-chrome: var(--ov-color-chrome);
   --color-field: var(--ov-color-field);
   --color-border: var(--ov-color-border);
+  --color-input: var(--ov-color-input);
   --color-text: var(--ov-color-text);
   --color-muted: var(--ov-color-muted);
   --color-icon: var(--ov-color-icon);
@@ -64,6 +65,7 @@
   --ov-color-chrome: #fafafa;
   --ov-color-field: #ffffff;
   --ov-color-border: #e4e4e7;
+  --ov-color-input: #8b8b93;
   --ov-color-text: #09090b;
   --ov-color-muted: #71717a;
   --ov-color-icon: #3f3f46;
@@ -109,6 +111,7 @@
   --ov-color-chrome: #09090b;
   --ov-color-field: #09090b;
   --ov-color-border: #27272a;
+  --ov-color-input: #71717a;
   --ov-color-text: #fafafa;
   --ov-color-muted: #a1a1aa;
   --ov-color-icon: #d4d4d8;
@@ -142,6 +145,7 @@
     --ov-color-chrome: #09090b;
     --ov-color-field: #09090b;
     --ov-color-border: #27272a;
+    --ov-color-input: #71717a;
     --ov-color-text: #fafafa;
     --ov-color-muted: #a1a1aa;
     --ov-color-icon: #d4d4d8;

@@ -60,6 +60,14 @@ describe('README theming documentation', () => {
     expect(section).toMatch(/44\s?px[^.]*not themeable/)
   })
 
+  it('README states the contrast the defaults actually meet (final review, R8)', () => {
+    const section = themingSection().replace(/\s+/g, ' ')
+    expect(section).not.toContain('controls 3:1')
+    expect(section).toContain('text 4.5:1')
+    expect(section).toContain('form-field borders and the focus ring 3:1')
+    expect(section).toMatch(/panel borders and dividers are decorative and lighter/)
+  })
+
   it('README code samples carry no Python reprs (final review I3)', () => {
     expect(README).not.toContain("<class '")
     expect(themingSection()).toContain('<OfficeFile data={fileBytes} theme="light" />')

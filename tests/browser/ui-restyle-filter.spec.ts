@@ -2,7 +2,8 @@
  * Viewer restyle, stage 1 (Task 4): the filter menu on the compact kit, measured
  * with the real stylesheet in light and dark (`theme` prop).
  *  - desktop (fine pointer, 1280 x 800): OK is 30 px high with a 6 px radius,
- *    the menu panel has a 10 px radius, OK is filled with the neutral accent;
+ *    the menu panel has a 10 px radius, OK is filled with the neutral accent,
+ *    and the search field's border is the 3:1 input colour;
  *  - phone (touch, 390 x 844): every button and checkbox target is 44 x 44 or
  *    larger, and OK and Cancel sit inside the viewport;
  *  - host rebrand: accent tokens set on the theme root by a host stylesheet
@@ -28,6 +29,8 @@ const FIXTURE = xlsxBytes({
 })
 
 const OK_BG: Record<Theme, string> = { light: 'rgb(24, 24, 27)', dark: 'rgb(250, 250, 250)' }
+/** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
+const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
 const TARGET = 44
 
 async function open(page: Page, theme: Theme): Promise<void> {
@@ -66,6 +69,13 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       expect(await style(ok, 'border-radius')).toBe('6px')
       expect(await style(menu, 'border-radius')).toBe('10px')
       await expect.poll(() => style(ok, 'background-color')).toBe(OK_BG[theme])
+    })
+
+    test(`the search field's border uses the 3:1 input token (${theme})`, async ({ page }) => {
+      await open(page, theme)
+      const { menu } = await openFilter(page, 'A')
+      const search = menu.getByRole('textbox', { name: 'Search all values' })
+      await expect.poll(() => style(search, 'border-top-color')).toBe(INPUT_BORDER[theme])
     })
 
     test(`a host rebrand on the theme root turns OK violet (${theme})`, async ({ page }) => {

@@ -12,7 +12,7 @@
 /** Chrome colours: DOM toolbar, menus, headers and backdrop. `gridline` themes
  * only the DOM header dividers, never the canvas gridlines. */
 const CHROME_TOKENS = [
-  'surface', 'chrome', 'field', 'border', 'text', 'muted', 'icon', 'hover',
+  'surface', 'chrome', 'field', 'border', 'input', 'text', 'muted', 'icon', 'hover',
   'accent', 'on-accent', 'header', 'header-text', 'header-active', 'gridline', 'ring', 'destructive', 'on-destructive', 'backdrop',
 ] as const
 
@@ -44,6 +44,7 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'chrome': '#fafafa',
     'field': '#ffffff',
     'border': '#e4e4e7',
+    'input': '#8b8b93',
     'text': '#09090b',
     'muted': '#71717a',
     'icon': '#3f3f46',
@@ -65,6 +66,7 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'chrome': '#09090b',
     'field': '#09090b',
     'border': '#27272a',
+    'input': '#71717a',
     'text': '#fafafa',
     'muted': '#a1a1aa',
     'icon': '#d4d4d8',
