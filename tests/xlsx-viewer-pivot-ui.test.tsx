@@ -1131,6 +1131,19 @@ describe('pivot field and page menus on the kit (restyle stage 3)', () => {
     }
   })
 
+  it('the Sort, Expand and collapse and Every field groups show a visible section label and keep their accessible names', () => {
+    const expandable = { ...menuModel, fields: [{ ...menuModel.fields[0]!, expandable: true }, menuModel.fields[1]!] }
+    const ui = render(<PivotFieldMenu owner={OWNER} model={expandable} verified={new Set<PivotDeltaKind>(['sort', 'collapseField', 'collapseAll'])} field={0} onApply={vi.fn()} onClose={vi.fn()} onNotice={vi.fn()} />)
+    for (const name of ['Sort', 'Expand and collapse', 'Every field']) {
+      const group = ui.getByRole('group', { name })
+      const label = group.firstElementChild as HTMLElement
+      expect(label.textContent, name).toBe(name)
+      expect(label.getAttribute('aria-hidden'), name).toBe('true')
+      expect(label.className.split(' '), name).toContain('ov:text-xs')
+      expect(group.getAttribute('aria-label')).toBe(name)
+    }
+  })
+
   it('a 60-character field name truncates the menu title and keeps the full name as its title', () => {
     expect(LONG.length).toBe(60)
     const ui = render(<PivotFieldMenu owner={OWNER} model={menuModel} verified={new Set<PivotDeltaKind>(['items'])} field={0} onApply={vi.fn()} onClose={vi.fn()} onNotice={vi.fn()} />)

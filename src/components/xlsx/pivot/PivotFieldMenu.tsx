@@ -173,6 +173,7 @@ export function PivotFieldMenu(props: PivotMenuProps): ReactElement {
     {siblings.length > 1 && <label className={MENU_FIELD_CLS}>Select field <select aria-label="Select field" className={selectCls} value={field.index} onChange={event => setChosen(Number(event.target.value))}>
       {siblings.map(entry => <option key={entry.index} value={entry.index}>{entry.name}</option>)}</select></label>}
     {has('sort') && onAxis && <div role="group" aria-label="Sort" className={MENU_GROUP_CLS}>
+      <span aria-hidden="true" className={sectionLabelCls}>Sort</span>
       <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'ascending' })}>Sort ascending</MenuButton>
       <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'descending' })}>Sort descending</MenuButton>
       {model.data.length > 0 && <div className={MENU_GROUP_CLS}>{dataSelect(sortData, setSortData, 'Sort by value of')}
@@ -180,10 +181,12 @@ export function PivotFieldMenu(props: PivotMenuProps): ReactElement {
         <MenuButton onClick={() => onApply({ kind: 'sort', field: field.index, order: 'descending', byData: sortData })}>Sort descending by value</MenuButton></div>}
     </div>}
     {has('collapseField') && field.expandable && <div role="group" aria-label="Expand and collapse" className={MENU_GROUP_CLS}>
+      <span aria-hidden="true" className={sectionLabelCls}>Expand and collapse</span>
       <MenuButton onClick={() => onApply({ kind: 'collapseField', field: field.index, collapsed: false })}>Expand entire field</MenuButton>
       <MenuButton onClick={() => onApply({ kind: 'collapseField', field: field.index, collapsed: true })}>Collapse entire field</MenuButton>
     </div>}
     {has('collapseAll') && <div role="group" aria-label="Every field" className={MENU_GROUP_CLS}>
+      <span aria-hidden="true" className={sectionLabelCls}>Every field</span>
       <MenuButton onClick={() => onApply({ kind: 'collapseAll', collapsed: false })}>Expand all</MenuButton>
       <MenuButton onClick={() => onApply({ kind: 'collapseAll', collapsed: true })}>Collapse all</MenuButton>
     </div>}
