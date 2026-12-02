@@ -160,11 +160,11 @@ describe('theme tokens (spec §6.8)', () => {
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
     const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
     expect(light['--ov-color-accent']).toBe('#18181b')
-    expect(light['--ov-color-ring']).toBe('#a1a1aa')
+    expect(light['--ov-color-ring']).toBe('#71717a')
     expect(dark['--ov-color-accent']).toBe('#fafafa')
-    expect(dark['--ov-color-ring']).toBe('#71717a')
+    expect(dark['--ov-color-ring']).toBe('#a1a1aa')
     expect(system['--ov-color-accent']).toBe('#fafafa')
-    expect(system['--ov-color-ring']).toBe('#71717a')
+    expect(system['--ov-color-ring']).toBe('#a1a1aa')
   })
 
   it('canvas tokens keep their 0.11.0 values', () => {

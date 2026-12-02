@@ -181,7 +181,7 @@ Colour tokens (`--ov-color-<name>`):
 | `--ov-color-header-text` | `#3f3f46` | `#d4d4d8` | Spreadsheet header labels. |
 | `--ov-color-header-active` | `#e4e4e7` | `#3f3f46` | Pressed toggle buttons (`aria-pressed`). |
 | `--ov-color-gridline` | `#e4e4e7` | `#27272a` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
-| `--ov-color-ring` | `#a1a1aa` | `#71717a` | Keyboard focus outline. |
+| `--ov-color-ring` | `#71717a` | `#a1a1aa` | Keyboard focus outline. |
 | `--ov-color-backdrop` | `#f4f4f5` | `#09090b` | Area around the pages or sheet. The `background` prop overrides it. |
 | `--ov-color-selection` | `#107c41` | `#107c41` | Cell selection border (drawn on paper). |
 | `--ov-color-selection-fill` | `rgba(16,124,65,.12)` | `rgba(16,124,65,.12)` | Cell selection fill (on paper). |

@@ -77,7 +77,7 @@
   --ov-color-pending: #eceff3;
   --ov-color-pending-text: #605e5c;
   --ov-color-freeze: #5f6368;
-  --ov-color-ring: #a1a1aa;
+  --ov-color-ring: #71717a;
   --ov-radius-control: 6px;
   --ov-radius-panel: 10px;
   --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.05);
@@ -109,7 +109,7 @@
   --ov-color-pending: #e1dfdd;
   --ov-color-pending-text: #605e5c;
   --ov-color-freeze: #5f6368;
-  --ov-color-ring: #71717a;
+  --ov-color-ring: #a1a1aa;
   --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
   --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
 }
@@ -140,7 +140,7 @@
     --ov-color-pending: #e1dfdd;
     --ov-color-pending-text: #605e5c;
     --ov-color-freeze: #5f6368;
-    --ov-color-ring: #71717a;
+    --ov-color-ring: #a1a1aa;
     --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
     --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
   }

@@ -55,7 +55,7 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'header-active': '#e4e4e7',
     'gridline': '#e4e4e7',
     'backdrop': '#f4f4f5',
-    'ring': '#a1a1aa',
+    'ring': '#71717a',
     ...CANVAS_LIGHT,
   },
   dark: {
@@ -74,7 +74,7 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'header-active': '#3f3f46',
     'gridline': '#27272a',
     'backdrop': '#09090b',
-    'ring': '#71717a',
+    'ring': '#a1a1aa',
     ...CANVAS_LIGHT,
     'pending': '#e1dfdd',
   },
