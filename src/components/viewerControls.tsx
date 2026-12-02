@@ -82,13 +82,13 @@ export function SearchBar({
         ? 'ov:flex ov:flex-nowrap ov:items-center ov:gap-1 ov:min-w-0 ov:shrink ov:p-0 ov:text-text ov:bg-transparent ov:border-0'
         : `ov:absolute ov:top-[calc(env(safe-area-inset-top)+8px)] ov:right-3 ov:z-6 ov:max-w-[calc(100%-24px)] ov:box-border ov:flex ov:flex-wrap ov:justify-end ov:items-center ov:gap-1.5 ov:p-1.5 ov:text-text ${SURFACE}`}
     >
-      {/* inline: 180 px, shrinking to 96 px before anything else gives way. */}
-      {inline ? <div className="ov:basis-45 ov:min-w-24 ov:shrink">{input}</div> : input}
+      {/* inline: 180 px, shrinking to 120 px before anything else gives way. */}
+      {inline ? <div className="ov:basis-45 ov:min-w-30 ov:shrink-[1000]">{input}</div> : input}
       <span
         data-testid="officeview-search-status"
-        // inline: no room is held while there is no status to show; the input gives way first (down to its floor),
-        // and only a row too narrow even then truncates the status
-        className={`ov:text-sm ov:text-muted ov:text-center ${inline ? 'ov:empty:hidden ov:min-w-0 ov:shrink-[0.001] ov:truncate' : 'ov:min-w-16'}`}
+        // inline: no room is held while there is no status to show; the input (shrink 1000) gives way first, down to
+        // its floor, and only a row too narrow even then truncates the status
+        className={`ov:text-sm ov:text-muted ov:text-center ${inline ? 'ov:empty:hidden ov:min-w-0 ov:shrink ov:truncate' : 'ov:min-w-16'}`}
       >
         {status}
       </span>

@@ -101,6 +101,8 @@ test.describe('toolbar, 240 px viewer', () => {
     expect(facts.bar, 'toolbar overflows sideways').toBeLessThanOrEqual(0)
     expect(facts.doc, 'page scrolls sideways').toBeLessThanOrEqual(0)
     expect(facts.spill, 'a toolbar part spills past its box').toEqual([])
+    // Find's input keeps its 120 px floor; the row wraps and the status truncates instead.
+    expect((await page.getByRole('searchbox', { name: 'Search document' }).boundingBox())!.width, 'Find input floor').toBeGreaterThanOrEqual(120 - 0.5)
     for (const c of facts.controls) {
       expect(c.left, `${c.name} left`).toBeGreaterThanOrEqual(-0.5)
       expect(c.right, `${c.name} right`).toBeLessThanOrEqual(240.5)

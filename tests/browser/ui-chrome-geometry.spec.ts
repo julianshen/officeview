@@ -62,8 +62,8 @@ test.describe('shared viewer controls: geometry (spec §513, AC-A11Y-02)', () =>
         expect(sheet[name].height, `sheet ${name}`).toBeGreaterThanOrEqual(44)
         expect(sheet[name].width, `sheet ${name}`).toBeGreaterThanOrEqual(44)
       }
-      // the inline input stays within its 96 px floor and 180 px basis
-      expect(sheet['Search document'].width, 'sheet input').toBeGreaterThanOrEqual(96)
+      // the inline input stays within its 120 px floor and 180 px basis
+      expect(sheet['Search document'].width, 'sheet input').toBeGreaterThanOrEqual(120)
       expect(sheet['Search document'].width, 'sheet input').toBeLessThanOrEqual(180)
       const paged = await boxes(page, 'paged', PAGED_COMPACT)
       for (const name of PAGED_COMPACT) {
