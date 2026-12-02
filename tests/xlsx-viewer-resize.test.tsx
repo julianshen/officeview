@@ -127,6 +127,10 @@ describe('view-only resize: pointer', () => {
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 160, clientY: 10 })
     // Live guide only: the geometry is unchanged until release.
     expect(ui.container.querySelector('[data-officeview-ui="resize-guide"]')?.textContent).toBe('Width: 72 px')
+    // Drawn over the paper, so canvas tokens (the chrome accent is near-white in dark mode; restyle stage 2).
+    const guide = ui.container.querySelector<HTMLElement>('[data-officeview-ui="resize-guide"]')!
+    expect(guide.style.background).toBe('var(--ov-color-selection)')
+    expect(guide.querySelector('span')!.style.background).toBe('var(--ov-color-selection)')
     expect(headerWidth(ui, 'B')).toBe(12)
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 10 })
     painted.length = 0
@@ -194,6 +198,8 @@ describe('view-only resize: coarse pointers', () => {
       expect(row.textContent).toBe('2')
       expect(row.querySelector('svg[data-icon="move-vertical"]')).toBeTruthy()
       expect(row.getAttribute('aria-label')).toBe('Resize row 2')
+      // The header token only: no hard-coded fallback colour (restyle stage 2).
+      expect(row.style.background).toBe('var(--ov-color-header)')
       expect(column.getAttribute('aria-label')).toBe('Resize column C')
       fireEvent.pointerDown(row, { button: 0, pointerId: 4, clientY: 60, pointerType: 'touch' })
       fireEvent.pointerMove(window, { pointerId: 4, clientY: 76, pointerType: 'touch' })

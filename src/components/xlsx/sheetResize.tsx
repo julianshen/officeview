@@ -37,7 +37,8 @@ const FINE_HALF = 4
 const COARSE_HALF = GRID_HEADER_SIZE / 2
 /** Movement below this many CSS px is a click (a double-click never resizes). */
 const DRAG_SLOP = 2
-const GUIDE = '#1a73e8'
+/** Drawn over the paper (white in both themes), so a canvas token, never the chrome accent. */
+const GUIDE = 'var(--ov-color-selection)'
 
 export interface ResizeHandlesProps {
   projection: ProjectedSheetMetrics
@@ -195,7 +196,7 @@ export function ResizeHandles(props: ResizeHandlesProps): ReactElement {
     const end = pinnedRow(slot) ? pinnedCss.y : viewport.height
     if (box.height <= 0 || edge < start || edge > end || (!touch && !fits(end - start))) continue
     const regionLayout = touch ? layout : { ...layout, headerHeight: headerHeight + start, viewport: { ...viewport, height: end - start } }
-    handles.push(handle('row', projection.order.displayToSource(slot), slot, handlePlacement('row', touch ? edge : edge - start, regionLayout), touch ? { background: 'var(--ov-color-header, #f3f4f6)' } : {}))
+    handles.push(handle('row', projection.order.displayToSource(slot), slot, handlePlacement('row', touch ? edge : edge - start, regionLayout), touch ? { background: 'var(--ov-color-header)' } : {}))
   }
   if (drag?.moved) {
     const box = gridHeaderBox(projection, scroll, drag.kind, drag.kind === 'row' ? drag.slot : drag.index)
@@ -207,7 +208,7 @@ export function ResizeHandles(props: ResizeHandlesProps): ReactElement {
     // A body edge hidden under the pinned strip has no visible guide. Pinned
     // edges keep their fixed origin even when growing past the old divider.
     if (at >= min && at <= max) handles.push(<div key="guide" aria-hidden="true" data-officeview-ui="resize-guide" style={{ position: 'absolute', zIndex: 3, pointerEvents: 'none', background: GUIDE, ...placed(guidePlacement(drag.kind, at, layout)) }}>
-      <span style={{ position: 'absolute', left: 4, top: 4, whiteSpace: 'nowrap', font: '12px sans-serif', color: '#ffffff', background: GUIDE, borderRadius: 3, padding: '1px 4px' }}>{label}</span>
+      <span style={{ position: 'absolute', left: 4, top: 4, whiteSpace: 'nowrap', font: '12px var(--ov-font-family)', color: '#ffffff', background: GUIDE, borderRadius: 'var(--ov-radius-item)', padding: '1px 4px' }}>{label}</span>
     </div>)
   }
   return <>{handles}</>

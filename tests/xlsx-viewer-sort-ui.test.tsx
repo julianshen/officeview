@@ -34,12 +34,13 @@ describe('S9 atomic sort modal', () => {
     const f = setup(), invoker = document.createElement('button'); document.body.append(invoker)
     const ui = render(<SortDialog {...f.props} invoker={invoker} />)
     await waitFor(() => expect(ui.getByRole('textbox', { name: 'Column level 1' })).toBeTruthy())
-    const first = ui.getByRole('textbox', { name: 'Column level 1' }), cancel = ui.getByRole('button', { name: 'Cancel' })
-    act(() => cancel.focus()); fireEvent.keyDown(cancel, { key: 'Tab' })
+    // The footer is Cancel then OK (restyle stage 2), so OK is the last control of the trap.
+    const first = ui.getByRole('textbox', { name: 'Column level 1' }), ok = ui.getByRole('button', { name: 'OK' })
+    act(() => ok.focus()); fireEvent.keyDown(ok, { key: 'Tab' })
     expect(document.activeElement).toBe(first)
     fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
-    expect(document.activeElement).toBe(cancel)
-    fireEvent.keyDown(cancel, { key: 'Escape' })
+    expect(document.activeElement).toBe(ok)
+    fireEvent.keyDown(ok, { key: 'Escape' })
     expect(document.activeElement).toBe(invoker)
     expect(f.fixture.publications).toBe(0)
     expect(f.close).toHaveBeenCalledOnce()
@@ -90,6 +91,34 @@ it('sort Cancel/reopen resets private levels and never leaves an empty initial d
   expect(ui.queryByRole('textbox', { name: 'Column level 2' })).toBeNull()
 })
 
+// Restyle stage 2 (Task 4): the kit dialog shell. Coarse 44 px targets come from the kit's coarse classes, not inline styles.
+it('sort dialog on the kit: titled shell, level rows, footer Cancel then OK, coarse targets by class', async () => {
+  const f = setup(), ui = render(<SortDialog {...f.props} />)
+  await waitFor(() => expect(ui.getByRole('textbox', { name: 'Column level 1' })).toBeTruthy())
+  fireEvent.click(ui.getByRole('button', { name: 'Add level' }))
+  const dialog = ui.getByRole('dialog', { name: 'Sort worksheet' })
+  expect(ui.getByRole('heading', { name: 'Sort worksheet' }).className).toContain('ov:font-semibold')
+  expect(ui.getByText('View-only sort; formulas unchanged.').className).toContain('ov:text-muted')
+  const level = dialog.querySelector('[data-sort-level]')!
+  expect(level.tagName).toBe('FIELDSET')
+  expect(level.querySelector('legend')?.textContent).toBe('Level 1')
+  for (const name of ['Move level 1 up', 'Move level 1 down', 'Remove level 1']) {
+    const button = ui.getByRole('button', { name })
+    expect(button.textContent).toBe('')
+    expect(button.querySelector('svg')).not.toBeNull()
+  }
+  const cancel = ui.getByRole('button', { name: 'Cancel' }), ok = ui.getByRole('button', { name: 'OK' })
+  expect(cancel.nextElementSibling).toBe(ok)
+  expect(cancel.parentElement!.className).toContain('ov:justify-end')
+  const controls = [...dialog.querySelectorAll<HTMLElement>('button, input:not([type=checkbox]), select')]
+  expect(controls.length).toBeGreaterThan(8)
+  for (const control of controls) {
+    expect(control.style.minHeight, control.getAttribute('aria-label') ?? control.textContent ?? '').toBe('')
+    expect(control.className).toContain('ov:coarse:min-h-11')
+  }
+  for (const box of dialog.querySelectorAll<HTMLElement>('input[type=checkbox]')) expect(box.closest('label')!.className).toContain('ov:coarse:min-h-11')
+})
+
 import { GridHeaders } from '../src/components/xlsx/GridHeaders'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 it('provides separate named select/sort/funnel targets and reports committed rule state on tap', () => {
@@ -104,7 +133,49 @@ it('provides separate named select/sort/funnel targets and reports committed rul
   fireEvent.click(ui.getByRole('button', { name: /Filter column A.*Greater than 0/ }))
   expect(filter).toHaveBeenCalledWith(0, expect.any(HTMLButtonElement))
   expect(notice).toHaveBeenCalledWith(expect.stringContaining('Greater than 0'))
-  expect(ui.getAllByRole('button').every(button => button.style.minHeight === '44px' || button.style.height === '44px')).toBe(true)
+  // Every target on the page has a 44 px floor: header geometry inline, kit controls (the sort dialogs earlier tests left
+  // in the document) through the kit's coarse-pointer classes (restyle stage 1 rule; stage 2 moved SortDialog onto the kit).
+  expect(ui.getAllByRole('button').every(button => button.style.minHeight === '44px' || button.style.height === '44px' || button.className.includes('ov:coarse:min-h-11'))).toBe(true)
+})
+
+// Restyle stage 2 (Task 4): the neutral accent reads as plain text, so an applied sort or filter is text colour plus a
+// 2 px accent dot under the icon; the touch disclosure panel is a kit popover holding menu items.
+it('header actions on the kit: applied state is a dot, not accent text; the disclosure panel is a popover of menu items', () => {
+  const p = gridFixture(), range = { r0: 0, r1: 3, c0: 0, c1: 1, headerRows: 1 as const, totalsRows: 0 as const }
+  const ui = render(<div role="grid"><GridHeaders projection={p.projection} window={p.window} viewport={p.viewport} columns={[0, 1]} selection={p.selection} controlMode
+    sort={{ range, keys: [{ col: 0, order: 'asc' }], caseSensitive: false }} filter={{ range, columns: new Map([[0, { kind: 'number', op: 'gt', first: 0 }]]) }}
+    onSortCycle={vi.fn()} onFilter={vi.fn()} onSortDialog={vi.fn()} /></div>)
+  const dot = (button: HTMLElement) => button.querySelector('[data-applied-mark]')
+  for (const button of [ui.getByRole('button', { name: 'Cycle sort column A' }), ui.getByRole('button', { name: /^Filter column A/ })]) {
+    expect(button.className).not.toContain('ov:text-accent')
+    expect(button.className).toContain('ov:text-text')
+    expect(button.className).toContain('ov:coarse:min-h-11')
+    expect(dot(button)?.className).toContain('ov:bg-accent')
+  }
+  for (const button of [ui.getByRole('button', { name: 'Cycle sort column B' }), ui.getByRole('button', { name: /^Filter column B/ }), ui.getByRole('button', { name: 'More sort options for B' })]) {
+    expect(dot(button)).toBeNull()
+    expect(button.className).toContain('ov:enabled:text-icon')
+  }
+  // Applied filter: the funnel is filled; idle: outlined.
+  expect(ui.getByRole('button', { name: /^Filter column A/ }).querySelector('svg')!.getAttribute('fill')).toBe('currentColor')
+  expect(ui.getByRole('button', { name: /^Filter column B/ }).querySelector('svg')!.getAttribute('fill')).toBe('none')
+})
+it.each([[64, 'header-actions'], [30, 'header-lane']])('the touch %ipx disclosure opens a kit popover (%s) of menu-item actions', (width, kind) => {
+  const projection = createSheetMetrics({ rows: createAxisMetrics({ logicalCount: MAX_ROWS, defaultSizeCss: 24 }), cols: createAxisMetrics({ logicalCount: MAX_COLS, defaultSizeCss: width }) })
+  const viewport = { width: 600, height: 400 }
+  const ui = render(<GridHeaders projection={projection} window={createScrollWindow(projection, viewport)} viewport={viewport} columns={[0, 1, 2]}
+    selection={selectCell(emptyGridSelection(), projection, { row: 0, col: 0 })} sort={null} touchControls onSortCycle={vi.fn()} onFilter={vi.fn()} onSelect={vi.fn()} onSortDialog={vi.fn()} />)
+  fireEvent.click(ui.getAllByRole('button', { name: /^Actions for column/ })[0])
+  const panel = ui.container.querySelector<HTMLElement>(`[data-officeview-ui=${kind}]`)!
+  expect(panel.className.split(' ')).toEqual(expect.arrayContaining(['ov:rounded-panel', 'ov:shadow-popover', 'ov:bg-surface', 'ov:text-text']))
+  // The panel is exactly the 44 px lane its targets fill: the popover padding is dropped (§9.3 ownership).
+  expect(panel.style.padding).toBe('0px')
+  const items = [...panel.querySelectorAll<HTMLElement>('button')]
+  expect(items.length).toBeGreaterThanOrEqual(3)
+  for (const item of items) {
+    expect(item.className).toContain('ov:rounded-item')
+    expect(item.className).toContain('ov:justify-center')
+  }
 })
 
 import { cycleHeaderSort } from '../src/components/xlsx/controlsClient'

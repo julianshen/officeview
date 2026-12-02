@@ -189,6 +189,9 @@ it('surfaces approved load reports and authoritative body counts through the sol
   expect(ui.getAllByRole('status')).toHaveLength(1)
   for (const message of messages) expect(ui.getByRole('status').textContent).toContain(message)
   expect(ui.getByRole('status').textContent).toContain('Visible body 3 / complete body 10')
+  // Restyle stage 2: the kit's small muted text on the chrome strip.
+  expect(ui.getByRole('status').className.split(' ')).toEqual(expect.arrayContaining(['ov:text-sm', 'ov:text-muted', 'ov:bg-chrome', 'ov:border-t', 'ov:border-border']))
+  expect(ui.getByRole('status').className).not.toContain('ov:text-xs')
 })
 
 it('applies a typed OR builder atomically and replaces the old range with a notice', async () => {

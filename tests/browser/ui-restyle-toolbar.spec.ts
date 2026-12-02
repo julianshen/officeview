@@ -111,3 +111,121 @@ test.describe('toolbar, 240 px viewer', () => {
     }
   })
 })
+
+/**
+ * Stage 2 Task 4 (Review Focus 2): what is drawn over the paper keeps canvas tokens in dark mode, where the chrome
+ * accent is near-white on a white sheet. The resize guide and its label are measured on a real drag. No browser
+ * fixture produces a stale pivot formula, so the stale mark is checked as a token: a probe carrying the mark's own
+ * inline background (pinned by tests/xlsx-viewer-pivot-dependents.test.tsx) inside the viewer's theme root.
+ */
+test.describe('over the paper, dark', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+  test('the resize guide, its label and the stale-mark token keep their canvas colours', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await openViewer(page, 'f2-1k.xlsx')
+    // A dark-only fact first: the header strip is the dark header token, so the checks below run in the dark theme.
+    expect(await page.locator('[data-officeview-ui=grid-headers]').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(24, 24, 27)')
+    const edge = (await page.locator('[data-resize-column="1"]').first().boundingBox())!
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(edge.x + edge.width / 2 + 40, edge.y + edge.height / 2, { steps: 4 })
+    const guide = page.locator('[data-officeview-ui="resize-guide"]')
+    await expect(guide).toBeVisible()
+    const facts = await guide.evaluate(el => {
+      const label = getComputedStyle(el.querySelector('span')!)
+      return { guide: getComputedStyle(el).backgroundColor, label: label.backgroundColor, text: label.color, radius: label.borderRadius, font: label.fontFamily, accent: getComputedStyle(el).getPropertyValue('--ov-color-accent').trim() }
+    })
+    await page.mouse.up()
+    expect(facts.accent, 'dark chrome accent (why the guide must not use it)').toBe('#fafafa')
+    expect(facts.guide).toBe('rgb(16, 124, 65)')
+    expect(facts.label).toBe('rgb(16, 124, 65)')
+    expect(facts.text).toBe('rgb(255, 255, 255)')
+    expect(facts.radius).toBe('4px')
+    expect(facts.font).toMatch(/^system-ui/)
+    const stale = await page.locator('[data-officeview-ui=grid-headers]').evaluate(el => {
+      const probe = el.ownerDocument.createElement('span')
+      probe.style.background = 'var(--ov-color-find-active)'
+      el.append(probe)
+      const colour = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return colour
+    })
+    expect(stale).toBe('rgb(202, 80, 16)')
+  })
+})
+
+/** Stage 2 Task 4: header actions and the sort dialog on the kit, measured with the real stylesheet. */
+test.describe('header actions and sort dialog', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+  test('an applied sort is text colour plus a 2 px accent dot; idle glyphs keep the icon colour; the dialog lays levels out as rows', async ({ page }) => {
+    await openViewer(page, 'f2-1k.xlsx')
+    const cycle = page.getByRole('button', { name: 'Cycle sort column A' })
+    await page.locator('[role=columnheader][aria-label^="Column A"]').first().hover()
+    expect(await page.getByRole('button', { name: 'Cycle sort column B' }).evaluate(el => getComputedStyle(el).color)).toBe('rgb(63, 63, 70)')
+    // QUIET still fades by opacity (the kit's colour transition must not replace it).
+    expect(await page.getByRole('button', { name: 'Cycle sort column B' }).evaluate(el => getComputedStyle(el).transitionProperty)).toBe('opacity')
+    await cycle.click()
+    await expect(cycle).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 })
+    // The kit's 150 ms colour transition runs from the idle icon colour to the text colour.
+    await expect.poll(() => cycle.evaluate(el => getComputedStyle(el).color)).toBe('rgb(9, 9, 11)')
+    const applied = await cycle.evaluate(el => {
+      const dot = el.querySelector('[data-applied-mark]')!, d = dot.getBoundingClientRect(), b = el.getBoundingClientRect(), icon = el.querySelector('svg')!.getBoundingClientRect()
+      return { color: getComputedStyle(el).color, dot: getComputedStyle(dot).backgroundColor, w: d.width, h: d.height, below: d.top - icon.bottom, centre: d.left + d.width / 2 - (icon.left + icon.width / 2), inside: d.bottom <= b.bottom }
+    })
+    expect(applied.color).toBe('rgb(9, 9, 11)')
+    expect(applied.dot).toBe('rgb(24, 24, 27)')
+    expect([applied.w, applied.h]).toEqual([2, 2])
+    expect(applied.below).toBeGreaterThanOrEqual(0)
+    expect(applied.below).toBeLessThanOrEqual(4)
+    expect(Math.abs(applied.centre)).toBeLessThanOrEqual(1)
+    expect(applied.inside).toBe(true)
+
+    await page.getByRole('button', { name: 'More sort options for A' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Sort worksheet' })
+    await expect(dialog.getByRole('textbox', { name: 'Column level 1' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Add level' }).click()
+    const layout = await dialog.evaluate(el => {
+      const mid = (e: Element) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2 }
+      const row = el.querySelector('[data-sort-level]')!
+      const parts = [row.querySelector('legend')!, row.querySelector('input')!, row.querySelector('select')!, ...row.querySelectorAll('button')]
+      const cancel = [...el.querySelectorAll('button')].find(b => b.textContent === 'Cancel')!, ok = [...el.querySelectorAll('button')].find(b => b.textContent === 'OK')!
+      return { centres: parts.map(mid), legendLeft: parts[0].getBoundingClientRect().left, inputLeft: parts[1].getBoundingClientRect().left, cancelRight: cancel.getBoundingClientRect().right, okLeft: ok.getBoundingClientRect().left, okRight: ok.getBoundingClientRect().right, dialogRight: el.getBoundingClientRect().right, title: getComputedStyle(el.querySelector('h2')!).fontWeight, scroll: el.scrollWidth - el.clientWidth }
+    })
+    // One row per level: the legend, column, direction and the three icon buttons share a centre line.
+    for (const c of layout.centres) expect(Math.abs(c - layout.centres[0])).toBeLessThanOrEqual(1)
+    expect(layout.legendLeft).toBeLessThan(layout.inputLeft)
+    expect(layout.cancelRight).toBeLessThanOrEqual(layout.okLeft)
+    expect(layout.dialogRight - layout.okRight).toBeLessThanOrEqual(24)
+    expect(layout.title).toBe('600')
+    expect(layout.scroll).toBeLessThanOrEqual(0)
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toBeHidden()
+  })
+})
+
+test.describe('sort dialog, phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  test('no horizontal scroll; every control a 44 px target; the footer stays in view', async ({ page }) => {
+    await openViewer(page, 'f2-1k.xlsx')
+    test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+    const more = page.getByRole('button', { name: 'More sort options for A' })
+    if (!(await more.isVisible())) await page.getByRole('button', { name: 'Actions for column A' }).first().click()
+    await more.click()
+    const dialog = page.getByRole('dialog', { name: 'Sort worksheet' })
+    await expect(dialog.getByRole('textbox', { name: 'Column level 1' })).toBeVisible()
+    for (let i = 0; i < 4; i++) await dialog.getByRole('button', { name: 'Add level' }).click()
+    const facts = await dialog.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const targets = [...el.querySelectorAll<HTMLElement>('button, input:not([type=checkbox]), select, label:has(input[type=checkbox])')].map(t => ({ name: t.getAttribute('aria-label') ?? t.textContent ?? '', w: t.getBoundingClientRect().width, h: t.getBoundingClientRect().height }))
+      const ok = [...el.querySelectorAll('button')].find(b => b.textContent === 'OK')!.getBoundingClientRect()
+      return { scroll: el.scrollWidth - el.clientWidth, right: box.right, targets, okBottom: ok.bottom, dialogBottom: box.bottom }
+    })
+    expect(facts.scroll).toBeLessThanOrEqual(0)
+    expect(facts.right).toBeLessThanOrEqual(390.5)
+    for (const t of facts.targets) {
+      expect(t.h, `${t.name} height`).toBeGreaterThanOrEqual(43.5)
+      if (!/Level|Case|header/.test(t.name)) expect(t.w, `${t.name} width`).toBeGreaterThanOrEqual(43.5)
+    }
+    expect(facts.okBottom).toBeLessThanOrEqual(facts.dialogBottom + 0.5)
+  })
+})
