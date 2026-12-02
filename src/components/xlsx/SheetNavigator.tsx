@@ -1,19 +1,16 @@
 import { useEffect, useId, useState, type ReactElement } from 'react'
 import type { NavigatorRequest } from '../../xlsx/view/coordinates'
 import { navigatorRequestFromA1 } from '../../xlsx/view/scrollWindow'
-import { Pulse } from '../motion/presets'
 
 export interface SheetNavigatorProps {
   documentId: string
-  sheets: readonly { id: string; name: string }[]
   activeSheetId: string
-  onSheetChange: (sheetId: string) => void
   onNavigate: (request: NavigatorRequest) => void
   onNotice?: (message: string) => void
   disabled?: boolean
 }
 /** S5 mounts this controlled shell with its active worker session/viewport. */
-export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChange, onNavigate, onNotice, disabled }: SheetNavigatorProps): ReactElement {
+export function SheetNavigator({ documentId, activeSheetId, onNavigate, onNotice, disabled }: SheetNavigatorProps): ReactElement {
   const [address, setAddress] = useState(''), [space, setSpace] = useState<'display' | 'source'>('display'), [error, setError] = useState(''), [invalid, setInvalid] = useState(false)
   const errorId = useId()
   useEffect(() => { setAddress(''); setError(''); setInvalid(false) }, [documentId, activeSheetId])
@@ -31,10 +28,6 @@ export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChang
   return <nav aria-label="Worksheet navigation" data-officeview-ui="sheet-navigator" style={row}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
-    {/* The selected sheet ticks in place: the select is never remounted, so keyboard focus stays on it. */}
-    <label><span className={labelCls}>Worksheet </span><Pulse k={activeSheetId}><select aria-label="Worksheet" value={activeSheetId} disabled={disabled} className={selectCls} style={control} onChange={event => onSheetChange(event.target.value)}>
-      {sheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}
-    </select></Pulse></label>
     <form style={row} onSubmit={event => {
       event.preventDefault()
       if (disabled) return

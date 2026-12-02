@@ -95,6 +95,7 @@ import { SAVED_VALUES_DIAGNOSTIC, SAVED_VALUES_STATUS } from '../../xlsx/view/va
 import type { WorkbookSource } from '../../worker/viewerSession'
 import { coarseSelectionRecords, overlayRecords, paintFindOverlay, selectionContains } from './selectionOverlay'
 import { SheetNavigator } from './SheetNavigator'
+import { SheetTabs } from './SheetTabs'
 import type { HiddenCellInspection } from './ViewerStatus'
 import { SheetTileRenderer, TILE_BYTES, admitDeviceScale, createCanvasTile, paneSurfaceBytes, type CanvasTile, type SheetFrame } from './sheetTiles'
 import { createStreamTileSource, type StreamTileSource } from './streamTiles'
@@ -448,6 +449,7 @@ let copySerial = 0
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): ReactElement {
   const { doc, docId, views, watermark, fallbackFonts, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
+  const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
   const [activeSheetId, setActiveSheetId] = useState(sheetIds[0] ?? '')
   const [, setTick] = useState(0)
   const rerender = useCallback(() => setTick(tick => tick + 1), [])
@@ -3520,8 +3522,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       >
         <div data-officeview-sheet-screen="" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
         <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-x-3 ov:gap-y-1 ov:px-2 ov:py-1">
-        <SheetNavigator documentId={docId} sheets={doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name }))}
-          activeSheetId={activeSheetId} onSheetChange={onSheetChange} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
+        <SheetNavigator documentId={docId} activeSheetId={activeSheetId} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
         <div data-officeview-ui="sheet-actions" className="ov:flex ov:items-center ov:gap-1">
           {/* A stream's Copy is the server's (4b), and is absent while copy is off. */}
           {(stream ? streamText && allowCopy : true) && (
@@ -3577,7 +3578,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         </div>
         {/* The parent §15 notice, once (S4 §6.11; P15: on 4b while copy or a11y is off), and an author-hidden sheet's. */}
         {stream && (props.remoteChrome || streamNotices.length) ? <div role="status" data-officeview-notice="" className="ov:bg-chrome ov:text-muted ov:text-xs ov:px-3">{streamNotices.map((text, i) => <span key={text}>{i ? ` ${text}` : text}</span>)}</div> : null}
-        <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0, minWidth: 0 }}>
+        <div data-officeview-sheet-body="" style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minHeight: 0, minWidth: 0 }}>
         <div ref={paneRef} data-testid="officeview-sheet-pane" style={{ position: 'relative', flex: `1 1 ${FALLBACK_PANE.height}px`, minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
           {entry && scroll && (
             <GridSemantics fill gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
@@ -3707,6 +3708,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         </div>
         {pivotUi && pivotController && fieldListState?.status === 'open' && fieldListState.model && !fieldListState.model.disableFieldList ? <pivotUi.PivotFieldList model={fieldListState.model} pivot={selectedFieldListPivot} pivotCount={activePivots?.length ?? 1} invoker={fieldListInvoker} verified={fieldListState.verified}
           onPivot={pivot => { setFieldListPivot(pivot); void pivotController.open(activeIndex, pivot) }} onApply={delta => pivotController.apply(activeIndex, selectedFieldListPivot, delta)} onClose={() => setFieldListPivot(null)} /> : null}
+        {/* The floating zoom controls anchor to this row, so they stay above the worksheet tabs. A modal popup (the mobile filter sheet) owns the bottom of the viewer. */}
+        {showZoomControls && !dockZoom && !popup && <ZoomControls {...zoomProps} />}
+        </div>
+        {/* The tabs are a row of their own under the pane: the pane's measured height already excludes them. */}
+        <div className="ov:shrink-0">
+          <SheetTabs sheets={sheetTabs} activeSheetId={activeSheetId} onSheetChange={onSheetChange} disabled={!entry} />
         </div>
         </div>
         {allowPrint && (
@@ -3726,8 +3733,6 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
           </div>
         )}
       </div>
-      {/* A modal popup (the mobile filter sheet) owns the bottom of the viewer. */}
-      {showZoomControls && !dockZoom && !popup && <ZoomControls {...zoomProps} />}
     </div>
     </MotionRoot>
   )
