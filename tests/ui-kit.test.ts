@@ -1,0 +1,92 @@
+import { describe, it, expect } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { eagerModules, type ModuleMap } from './helpers/eager-graph'
+import {
+  alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
+} from '../src/components/ui/kit'
+
+const KIT = 'src/components/ui/kit.ts'
+
+describe('ui kit', () => {
+  it('every interactive builder carries the compact height, the coarse 44 px floor, disabled and focus styles', () => {
+    for (const cls of [buttonCls(), buttonCls('default'), buttonCls('ghost', 'icon'), inputCls, selectCls, menuItemCls]) {
+      expect(cls).toMatch(/ov:(min-)?h-\[30px\]|ov:size-\[30px\]/)
+      expect(cls).toContain('ov:coarse:min-h-11')
+      expect(cls).toContain('ov:coarse:min-w-11')
+      expect(cls).toContain('ov:focus-visible:outline-ring')
+      expect(cls).toContain('ov:disabled:opacity-50')
+      expect(cls).toContain('ov:disabled:cursor-default')
+    }
+  })
+
+  it('the checkbox is a 16 px native control with the accent colour, focus ring and disabled styles, and no 30 px box', () => {
+    expect(checkboxCls).toContain('ov:size-4')
+    expect(checkboxCls).toContain('ov:accent-accent')
+    expect(checkboxCls).toContain('ov:focus-visible:outline-ring')
+    expect(checkboxCls).toContain('ov:disabled:opacity-50')
+    expect(checkboxCls).toContain('ov:disabled:cursor-default')
+    expect(checkboxCls).not.toContain('ov:h-[30px]')
+    expect(checkboxCls).not.toContain('ov:coarse:min-h-11')
+  })
+
+  it('every class is ov-prefixed', () => {
+    const all = [
+      buttonCls('default'), buttonCls('outline', 'sm'), buttonCls('ghost', 'icon'), buttonCls('destructive'), inputCls, selectCls, checkboxCls,
+      menuItemCls, panelCls('popover'), panelCls('sheet'), separatorCls, sectionLabelCls, footnoteCls, alertCls, focusRing,
+    ]
+    for (const cls of all) {
+      for (const token of cls.split(/\s+/).filter(Boolean)) expect(token, token).toMatch(/^ov:/)
+    }
+  })
+
+  it('variants differ and the primary uses the accent tokens', () => {
+    expect(buttonCls('default')).toContain('ov:bg-accent')
+    expect(buttonCls('default')).toContain('ov:text-on-accent')
+    expect(new Set((['default', 'outline', 'ghost', 'destructive'] as const).map(v => buttonCls(v))).size).toBe(4)
+  })
+
+  it('defaults to the outline variant at the default size, and the icon size is a 30 px square', () => {
+    expect(buttonCls()).toBe(buttonCls('outline', 'default'))
+    expect(buttonCls('ghost', 'icon')).toContain('ov:size-[30px]')
+    expect(buttonCls('ghost', 'icon')).not.toBe(buttonCls('ghost', 'default'))
+    expect(buttonCls('outline', 'sm')).not.toBe(buttonCls('outline', 'default'))
+  })
+
+  it('the select is the input plus room for the chevron', () => {
+    expect(selectCls).toContain(inputCls)
+    expect(selectCls).toContain('ov:pr-7')
+    expect(selectCls).toContain('ov:select-chevron')
+  })
+
+  it('the panels, separator, labels and alert use the restyle tokens', () => {
+    expect(panelCls('popover')).toContain('ov:rounded-panel')
+    expect(panelCls('popover')).toContain('ov:shadow-popover')
+    expect(panelCls('popover')).toContain('ov:bg-surface')
+    expect(panelCls('sheet')).toContain('ov:rounded-t-[12px]')
+    expect(panelCls('sheet')).toContain('ov:border-t')
+    expect(panelCls('sheet')).not.toBe(panelCls('popover'))
+    expect(separatorCls).toContain('ov:h-px')
+    expect(sectionLabelCls).toContain('ov:text-xs')
+    expect(footnoteCls).toContain('ov:text-sm')
+    expect(alertCls).toContain('ov:rounded-control')
+    expect(focusRing).toContain('ov:focus-visible:outline-2')
+    expect(focusRing).toContain('ov:focus-visible:outline-offset-2')
+  })
+
+  it('the kit is not in the eager graph', () => {
+    const synthetic: ModuleMap = {
+      'index.js': { modules: ['/repo/src/index.ts'], imports: [], dynamicImports: ['lazy.js'] },
+      'lazy.js': { modules: [`/repo/${KIT}`], imports: [], dynamicImports: [] },
+    }
+    expect([...eagerModules(synthetic)].some(id => id.endsWith(KIT))).toBe(false)
+    const eagerKit: ModuleMap = { 'index.js': { modules: [`/repo/${KIT}`], imports: [], dynamicImports: [] } }
+    expect([...eagerModules(eagerKit)].some(id => id.endsWith(KIT))).toBe(true)
+
+    const moduleMapFile = join(__dirname, '..', 'dist', '.module-map.json')
+    if (existsSync(moduleMapFile)) {
+      const map = JSON.parse(readFileSync(moduleMapFile, 'utf8')) as ModuleMap
+      expect([...eagerModules(map)].some(id => id.replace(/\\/g, '/').endsWith(KIT))).toBe(false)
+    }
+  })
+})
