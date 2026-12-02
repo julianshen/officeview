@@ -22,7 +22,7 @@ export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChang
   // Coarse pointer: the visible label text is dropped to save rows on a phone;
   // every control keeps its own aria-label, so names are unchanged.
   const labelCls = 'ov:coarse:sr-only'
-  const focusCls = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-accent'
+  const focusCls = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
   const controlCls = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ${focusCls}`
   // Native selects with a drawn chevron (the base appearance: none drops the native arrow).
   const selectCls = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:pr-6 ov:py-1 ov:text-xs ov:select-chevron ${focusCls}`

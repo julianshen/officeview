@@ -12,7 +12,7 @@ import { GridHeaders } from '../src/components/xlsx/GridHeaders'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 
 const has = (cls: string, ...want: string[]) => want.filter(w => !cls.split(/\s+/).includes(w))
-const FOCUS = ['ov:focus-visible:outline-2', 'ov:focus-visible:outline-solid', 'ov:focus-visible:outline-accent']
+const FOCUS = ['ov:focus-visible:outline-2', 'ov:focus-visible:outline-solid', 'ov:focus-visible:outline-ring']
 
 describe('sheet control polish classes', () => {
   it('selects draw a chevron and reserve room for it', () => {

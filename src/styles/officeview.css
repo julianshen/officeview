@@ -35,6 +35,7 @@
   --color-pending: var(--ov-color-pending);
   --color-pending-text: var(--ov-color-pending-text);
   --color-freeze: var(--ov-color-freeze);
+  --color-ring: var(--ov-color-ring);
   --radius-control: var(--ov-radius-control);
   --radius-panel: var(--ov-radius-panel);
   --shadow-rest: var(--ov-shadow-rest);
@@ -43,6 +44,7 @@
   --text-sm: 12px;
   --text-base: 13px;
   --ease-fluent: cubic-bezier(.1,.9,.2,1);
+  --ease-out: cubic-bezier(.16,1,.3,1);
 }
 
 /* Tokens. :where() keeps them at zero specificity, so any host rule that
@@ -53,20 +55,20 @@
    * button) follow the theme; it inherits, scoped to the viewer. */
   color-scheme: light;
   --ov-color-surface: #ffffff;
-  --ov-color-chrome: #faf9f8;
+  --ov-color-chrome: #fafafa;
   --ov-color-field: #ffffff;
-  --ov-color-border: #e1dfdd;
-  --ov-color-text: #201f1e;
-  --ov-color-muted: #605e5c;
-  --ov-color-icon: #323130;
-  --ov-color-hover: #f3f2f1;
-  --ov-color-accent: #0f6cbd;
-  --ov-color-on-accent: #ffffff;
-  --ov-color-header: #f3f2f1;
-  --ov-color-header-text: #323130;
-  --ov-color-header-active: #deecf9;
-  --ov-color-gridline: #edebe9;
-  --ov-color-backdrop: #f0efee;
+  --ov-color-border: #e4e4e7;
+  --ov-color-text: #09090b;
+  --ov-color-muted: #71717a;
+  --ov-color-icon: #3f3f46;
+  --ov-color-hover: #f4f4f5;
+  --ov-color-accent: #18181b;
+  --ov-color-on-accent: #fafafa;
+  --ov-color-header: #fafafa;
+  --ov-color-header-text: #3f3f46;
+  --ov-color-header-active: #e4e4e7;
+  --ov-color-gridline: #e4e4e7;
+  --ov-color-backdrop: #f4f4f5;
   --ov-color-selection: #107c41;
   --ov-color-selection-fill: rgba(16,124,65,.12);
   --ov-color-find: rgba(255,214,0,.45);
@@ -75,29 +77,30 @@
   --ov-color-pending: #eceff3;
   --ov-color-pending-text: #605e5c;
   --ov-color-freeze: #5f6368;
-  --ov-radius-control: 4px;
-  --ov-radius-panel: 6px;
-  --ov-shadow-rest: 0 1.6px 3.6px rgba(0,0,0,.13);
-  --ov-shadow-popover: 0 6.4px 14.4px rgba(0,0,0,.18);
+  --ov-color-ring: #a1a1aa;
+  --ov-radius-control: 6px;
+  --ov-radius-panel: 10px;
+  --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.05);
+  --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06);
 }
 
 :where([data-ov-theme-root][data-ov-theme=dark]) {
   color-scheme: dark;
-  --ov-color-surface: #292827;
-  --ov-color-chrome: #201f1e;
-  --ov-color-field: #1b1a19;
-  --ov-color-border: #3b3a39;
-  --ov-color-text: #f3f2f1;
-  --ov-color-muted: #a19f9d;
-  --ov-color-icon: #d2d0ce;
-  --ov-color-hover: #3b3a39;
-  --ov-color-accent: #479ef5;
-  --ov-color-on-accent: #1b1a19;
-  --ov-color-header: #201f1e;
-  --ov-color-header-text: #d2d0ce;
-  --ov-color-header-active: #1c3149;
-  --ov-color-gridline: #3b3a39;
-  --ov-color-backdrop: #161514;
+  --ov-color-surface: #18181b;
+  --ov-color-chrome: #09090b;
+  --ov-color-field: #09090b;
+  --ov-color-border: #27272a;
+  --ov-color-text: #fafafa;
+  --ov-color-muted: #a1a1aa;
+  --ov-color-icon: #d4d4d8;
+  --ov-color-hover: #27272a;
+  --ov-color-accent: #fafafa;
+  --ov-color-on-accent: #18181b;
+  --ov-color-header: #18181b;
+  --ov-color-header-text: #d4d4d8;
+  --ov-color-header-active: #3f3f46;
+  --ov-color-gridline: #27272a;
+  --ov-color-backdrop: #09090b;
   --ov-color-selection: #107c41;
   --ov-color-selection-fill: rgba(16,124,65,.12);
   --ov-color-find: rgba(255,214,0,.45);
@@ -106,28 +109,29 @@
   --ov-color-pending: #e1dfdd;
   --ov-color-pending-text: #605e5c;
   --ov-color-freeze: #5f6368;
-  --ov-shadow-rest: 0 1.6px 3.6px rgba(0,0,0,.5);
-  --ov-shadow-popover: 0 6.4px 14.4px rgba(0,0,0,.6);
+  --ov-color-ring: #71717a;
+  --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
+  --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
 }
 
 @media (prefers-color-scheme: dark) {
   :where([data-ov-theme-root][data-ov-theme=system]) {
     color-scheme: dark;
-    --ov-color-surface: #292827;
-    --ov-color-chrome: #201f1e;
-    --ov-color-field: #1b1a19;
-    --ov-color-border: #3b3a39;
-    --ov-color-text: #f3f2f1;
-    --ov-color-muted: #a19f9d;
-    --ov-color-icon: #d2d0ce;
-    --ov-color-hover: #3b3a39;
-    --ov-color-accent: #479ef5;
-    --ov-color-on-accent: #1b1a19;
-    --ov-color-header: #201f1e;
-    --ov-color-header-text: #d2d0ce;
-    --ov-color-header-active: #1c3149;
-    --ov-color-gridline: #3b3a39;
-    --ov-color-backdrop: #161514;
+    --ov-color-surface: #18181b;
+    --ov-color-chrome: #09090b;
+    --ov-color-field: #09090b;
+    --ov-color-border: #27272a;
+    --ov-color-text: #fafafa;
+    --ov-color-muted: #a1a1aa;
+    --ov-color-icon: #d4d4d8;
+    --ov-color-hover: #27272a;
+    --ov-color-accent: #fafafa;
+    --ov-color-on-accent: #18181b;
+    --ov-color-header: #18181b;
+    --ov-color-header-text: #d4d4d8;
+    --ov-color-header-active: #3f3f46;
+    --ov-color-gridline: #27272a;
+    --ov-color-backdrop: #09090b;
     --ov-color-selection: #107c41;
     --ov-color-selection-fill: rgba(16,124,65,.12);
     --ov-color-find: rgba(255,214,0,.45);
@@ -136,8 +140,9 @@
     --ov-color-pending: #e1dfdd;
     --ov-color-pending-text: #605e5c;
     --ov-color-freeze: #5f6368;
-    --ov-shadow-rest: 0 1.6px 3.6px rgba(0,0,0,.5);
-    --ov-shadow-popover: 0 6.4px 14.4px rgba(0,0,0,.6);
+    --ov-color-ring: #71717a;
+    --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
+    --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
   }
 }
 

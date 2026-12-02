@@ -10,6 +10,14 @@ in git history.
 
 ## [Unreleased]
 
+### Changed
+
+- **A new, neutral look.** The viewer's controls, menus and dialogs move to a
+  compact, neutral design: zinc greys, a near-black primary, 6 px control
+  corners and soft shadows. The default values of the `--ov-color-*` tokens
+  change, and a new `--ov-color-ring` sets the focus outline. A host that sets
+  `--ov-color-accent` still re-brands primary buttons and active states.
+
 ## [0.11.0] - 2026-12-02
 
 Excel conditional formatting, interactive pivot tables, and server streaming.

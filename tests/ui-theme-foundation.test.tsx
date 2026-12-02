@@ -122,7 +122,7 @@ describe('theme tokens (spec §6.8)', () => {
     Object.entries(themeRootProps(undefined, 't')).forEach(([k, v]) => el.setAttribute(k, v))
     document.body.appendChild(el)
     const cs = getComputedStyle(el)
-    expect(cs.getPropertyValue('--ov-color-accent').trim()).toBe('#0f6cbd')
+    expect(cs.getPropertyValue('--ov-color-accent').trim()).toBe('#18181b')
     expect(cs.getPropertyValue('--ov-sentinel').trim()).toBe('1')
     el.remove()
   })
@@ -131,7 +131,7 @@ describe('theme tokens (spec §6.8)', () => {
     const el = document.createElement('div')
     Object.entries(themeRootProps('dark', 't')).forEach(([k, v]) => el.setAttribute(k, v))
     document.body.appendChild(el)
-    expect(getComputedStyle(el).getPropertyValue('--ov-color-surface').trim()).toBe('#292827')
+    expect(getComputedStyle(el).getPropertyValue('--ov-color-surface').trim()).toBe('#18181b')
     el.remove()
   })
 
@@ -147,12 +147,30 @@ describe('theme tokens (spec §6.8)', () => {
       expect(system[`--ov-color-${name}`], `system ${name}`).toBe(THEME_DEFAULTS.dark[name])
     }
     // Radii and shadows (plan Global Constraints, Default values).
-    expect(light['--ov-radius-control']).toBe('4px')
-    expect(light['--ov-radius-panel']).toBe('6px')
-    expect(light['--ov-shadow-rest']).toBe('0 1.6px 3.6px rgba(0,0,0,.13)')
-    expect(light['--ov-shadow-popover']).toBe('0 6.4px 14.4px rgba(0,0,0,.18)')
-    expect(dark['--ov-shadow-rest']).toBe('0 1.6px 3.6px rgba(0,0,0,.5)')
-    expect(system['--ov-shadow-popover']).toBe('0 6.4px 14.4px rgba(0,0,0,.6)')
+    expect(light['--ov-radius-control']).toBe('6px')
+    expect(light['--ov-radius-panel']).toBe('10px')
+    expect(light['--ov-shadow-rest']).toBe('0 1px 2px rgba(0,0,0,.05)')
+    expect(light['--ov-shadow-popover']).toBe('0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)')
+    expect(dark['--ov-shadow-rest']).toBe('0 1px 2px rgba(0,0,0,.4)')
+    expect(system['--ov-shadow-popover']).toBe('0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4)')
+  })
+
+  it('neutral defaults: near-black accent in light, near-white in dark and system-dark, with a ring', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    expect(light['--ov-color-accent']).toBe('#18181b')
+    expect(light['--ov-color-ring']).toBe('#a1a1aa')
+    expect(dark['--ov-color-accent']).toBe('#fafafa')
+    expect(dark['--ov-color-ring']).toBe('#71717a')
+    expect(system['--ov-color-accent']).toBe('#fafafa')
+    expect(system['--ov-color-ring']).toBe('#71717a')
+  })
+
+  it('canvas tokens keep their 0.11.0 values', () => {
+    expect(THEME_DEFAULTS.light.selection).toBe('#107c41')
+    expect(THEME_DEFAULTS.light['find-active']).toBe('#ca5010')
+    expect(THEME_DEFAULTS.dark.pending).toBe('#e1dfdd')
   })
 })
 

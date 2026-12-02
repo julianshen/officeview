@@ -143,7 +143,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
       className={notice ? 'ov:flex ov:items-center ov:gap-2 ov:p-2 ov:bg-chrome ov:text-text ov:border ov:border-border ov:rounded-control' : undefined}>
       <span role="status" className="ov:min-w-0" style={{ overflowWrap: 'anywhere' }}>{notice}</span>
       {notice && <button type="button" aria-label="Dismiss print notice" onClick={() => setNotice('')}
-        className="ov:shrink-0 ov:min-w-11 ov:min-h-11 ov:p-0 ov:bg-transparent ov:border-0 ov:text-icon ov:rounded-control ov:hover:bg-hover ov:focus-visible:outline-2 ov:focus-visible:outline-accent ov:inline-flex ov:items-center ov:justify-center"><Icon icon={X} name="x" /></button>}
+        className="ov:shrink-0 ov:min-w-11 ov:min-h-11 ov:p-0 ov:bg-transparent ov:border-0 ov:text-icon ov:rounded-control ov:hover:bg-hover ov:focus-visible:outline-2 ov:focus-visible:outline-ring ov:inline-flex ov:items-center ov:justify-center"><Icon icon={X} name="x" /></button>}
     </div>
   </>
 }
