@@ -183,8 +183,14 @@ export async function openViewer(page: Page, name: FixtureName, options: OpenOpt
 /** The grid's record/status line (GridSemantics status region). */
 export const status = (page: Page) => page.getByRole('status').filter({ hasText: 'Visible body' })
 
+/** Opens "More sheet actions" and picks the address space radio. */
+export async function chooseAddressSpace(page: Page, option: 'Displayed cell' | 'Original cell'): Promise<void> {
+  await page.getByRole('button', { name: 'More sheet actions' }).click()
+  await page.getByRole('menuitemradio', { name: option }).click()
+}
+
 export async function goTo(page: Page, address: string, space: 'display' | 'source' = 'display'): Promise<void> {
-  await page.getByRole('combobox', { name: 'Address space' }).selectOption(space)
+  await chooseAddressSpace(page, space === 'source' ? 'Original cell' : 'Displayed cell')
   await page.getByRole('textbox', { name: 'Go To cell' }).fill(address)
   await page.getByRole('button', { name: 'Go To' }).click()
 }

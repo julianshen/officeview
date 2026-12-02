@@ -63,6 +63,11 @@ function goTo(ui: RenderResult, at: string): HTMLElement {
   act(() => grid.focus())
   return grid
 }
+/** Reset sizes is an item in the "More sheet actions" menu: opens the menu unless it is open, and returns the item. */
+function resetSizesItem(ui: Pick<RenderResult, 'getByRole' | 'queryByRole'>): HTMLButtonElement {
+  if (!ui.queryByRole('menu')) fireEvent.click(ui.getByRole('button', { name: 'More sheet actions' }))
+  return ui.getByRole('menuitem', { name: 'Reset sizes' }) as HTMLButtonElement
+}
 const resizeKey = (target: HTMLElement, key: string) => fireEvent.keyDown(target, { key, altKey: true, shiftKey: true })
 const status = (ui: RenderResult) => ui.container.textContent ?? ''
 function paintedText() {
@@ -210,7 +215,7 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(52))
     resizeKey(grid, 'ArrowDown'); resizeKey(grid, 'ArrowDown')
     await waitFor(() => expect(rowHeightOf(ui, '3')).toBe(36))
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(resetSizesItem(ui).disabled).toBe(false)
     // Sort by column A: 'alpha' (source row 3) moves; its height goes with it.
     goTo(ui, 'A1')
     fireEvent.click(ui.getByRole('button', { name: 'Cycle sort column A' }))
@@ -231,15 +236,15 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     chooseSheetId(ui, second)
     await waitFor(() => expect(f.last().activeSheetId).toBe(second))
     expect(headerWidth(ui, 'B')).toBe(64)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(resetSizesItem(ui).disabled).toBe(true)
     chooseSheetId(ui, first)
     await waitFor(() => expect(f.last().activeSheetId).toBe(first))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(52))
-    fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
+    fireEvent.click(resetSizesItem(ui))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(12))
     expect(rowHeightOf(ui, '3')).toBe(20)
     expect(status(ui)).toMatch(/restored to the workbook sizes/)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(resetSizesItem(ui).disabled).toBe(true)
   })
 
   it('charges the session sizes to the main ledger and releases them on Reset', FIRST_PAINT_TEST, async () => {
@@ -251,7 +256,7 @@ describe('view-only resize: session persistence and Reset sizes', () => {
     expect(sizes()).toBe(0)
     resizeKey(goTo(ui, 'A1'), 'ArrowRight')
     await waitFor(() => expect(sizes()).toBeGreaterThan(0))
-    fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
+    fireEvent.click(resetSizesItem(ui))
     await waitFor(() => expect(sizes()).toBe(0))
   })
 })
@@ -302,7 +307,7 @@ describe('view-only resize on a worker-backed sheet', () => {
     expect(h.viewports()).toBe(before)
     expect(headerWidth(ui, 'B')).toBe(72)
     // Reset: the workbook geometry is the worker's again, so cold tiles ask it.
-    fireEvent.click(ui.getByRole('button', { name: 'Reset sizes' }))
+    fireEvent.click(resetSizesItem(ui))
     await waitFor(() => expect(headerWidth(ui, 'B')).toBe(64))
     goTo(ui, 'B20000')
     await waitFor(() => expect(h.viewports()).toBeGreaterThan(before))
@@ -348,7 +353,7 @@ describe('codex review round 1', () => {
     expect(headerWidth(ui, 'A')).toBe(64)
     expect(ledger.bytes).toBeLessThanOrEqual(budget)
     expect((ledger as unknown as { snapshot(): { byPool: Record<string, number> } }).snapshot().byPool.drawings).toBe(drawingsBefore)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(resetSizesItem(ui).disabled).toBe(true)
     ledger.set('copy', 'filler', 0)
   })
 

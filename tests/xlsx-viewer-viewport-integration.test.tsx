@@ -46,6 +46,7 @@ describe('tile grid math', () => {
 // ---------------------------------------------------------------------------
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { chooseSheetId } from './helpers/sheet-tabs'
+import { chooseAddressSpace } from './helpers/address-space'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import InteractiveSheetDoc, { type SheetFrameStats } from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficePackage } from '../src/core/zip'
@@ -536,7 +537,7 @@ describe('hidden targets, coarse selection (S5.2 review round 1)', () => {
     act(() => { fireEvent.click(grid, { clientX: 44 + 10, clientY: 44 + 5, detail: 1 }) })
     const before = grid.getAttribute('aria-activedescendant')
     act(() => { fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: 'A2' } }) })
-    act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Address space' }), { target: { value: 'source' } }) })
+    act(() => { void chooseAddressSpace(ui, 'Original cell') })
     act(() => { fireEvent.submit(ui.getByRole('textbox', { name: 'Go To cell' }).closest('form')!) })
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('Original cell A2'))
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('Value secret'))

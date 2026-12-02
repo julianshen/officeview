@@ -8,6 +8,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import { ensureFixtures, openViewer, status } from './viewer-e2e'
 
+/** Reset sizes is an item in the "More sheet actions" menu: opens the menu unless it is open, and returns the item. */
+async function resetSizesItem(page: Page) {
+  if (!(await page.getByRole('menu').count())) await page.getByRole('button', { name: 'More sheet actions' }).click()
+  return page.getByRole('menuitem', { name: 'Reset sizes' })
+}
+
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 test.beforeAll(async () => { await ensureFixtures() })
 
@@ -56,11 +62,11 @@ test.describe('view-only resize (real viewer)', () => {
     await expect.poll(() => rowHeight(page, 'Row 3')).toBeCloseTo(rowBefore + 24, 0)
     await expect(status(page)).toContainText(`Row 3 height ${Math.round(rowBefore + 24)} pixels`)
 
-    await page.getByRole('button', { name: 'Reset sizes' }).click()
+    await (await resetSizesItem(page)).click()
     await expect.poll(() => width(page, 'B')).toBeCloseTo(before, 0)
     await expect.poll(() => rowHeight(page, 'Row 3')).toBeCloseTo(rowBefore, 0)
     await expect(status(page)).toContainText('restored to the workbook sizes')
-    await expect(page.getByRole('button', { name: 'Reset sizes' })).toBeDisabled()
+    await expect(await resetSizesItem(page)).toBeDisabled()
   })
 
   test('keyboard: Alt+Shift+Arrow on the grid resizes the active column, announced', async ({ page }) => {
@@ -83,7 +89,7 @@ test.describe('view-only resize (real viewer)', () => {
     await page.mouse.up()
     await expect.poll(() => width(page, 'C')).toBeCloseTo(before + 80, 0)
     await expect.poll(async () => Buffer.compare(await paneShot(page), shot) !== 0).toBe(true)
-    await page.getByRole('button', { name: 'Reset sizes' }).click()
+    await (await resetSizesItem(page)).click()
     await expect.poll(() => width(page, 'C')).toBeCloseTo(before, 0)
   })
 })

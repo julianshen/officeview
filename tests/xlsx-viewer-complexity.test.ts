@@ -37,6 +37,7 @@ import { MAX_COLS, MAX_ROWS } from '../src/xlsx/view/coordinates'
 import { createFixture } from './helpers/xlsx-viewer-fixtures'
 import { xlsxBytes } from './helpers/xlsx-package'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
+import { addressSpaceOption, chooseAddressSpace } from './helpers/address-space'
 
 // The object path admits one row, so the worker-backed tests below are paged
 // on the main thread and in the worker alike (as in the S5.4 suite).
@@ -159,7 +160,7 @@ function frames() {
 }
 const internal = (props: Record<string, unknown>) => props as object
 function go(ui: ReturnType<typeof render>, at: string, space: 'display' | 'source' = 'display') {
-  fireEvent.change(ui.getByRole('combobox', { name: 'Address space' }), { target: { value: space } })
+  void chooseAddressSpace(ui, addressSpaceOption(space))
   fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: at } })
   fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
   const grid = ui.getByRole('grid')
