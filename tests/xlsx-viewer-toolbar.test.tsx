@@ -187,6 +187,25 @@ describe('one-row sheet toolbar', () => {
     expect(box.value).toBe('B2')
   })
 
+  it('keyboard Go To in another window: focus moving from the box to Go To keeps the typed address', async () => {
+    const { SheetNavigator } = await import('../src/components/xlsx/SheetNavigator')
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const doc = frame.contentDocument!, container = doc.createElement('div')
+    doc.body.append(container)
+    const onNavigate = vi.fn()
+    const ui = render(<SheetNavigator documentId="d" activeSheetId="s" activeCell="B2" space="display" onNavigate={onNavigate} />, { container, baseElement: doc.body })
+    const box = nameBox(ui), go = ui.getByRole('button', { name: 'Go To' })
+    expect(go instanceof Node).toBe(false)
+    act(() => { box.focus(); fireEvent.change(box, { target: { value: 'A6' } }) })
+    act(() => { fireEvent.blur(box, { relatedTarget: go }); go.focus() })
+    expect(box.value).toBe('A6')
+    act(() => { fireEvent.click(go) })
+    expect(onNavigate).toHaveBeenLastCalledWith({ addressSpace: 'display', at: { rowSlot: 5, col: 0 } })
+    ui.unmount()
+    frame.remove()
+  })
+
   it('no Address space select remains', async () => {
     const ui = await mount()
     expect(ui.queryByRole('combobox', { name: 'Address space' })).toBeNull()

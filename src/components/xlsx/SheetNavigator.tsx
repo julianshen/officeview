@@ -31,7 +31,7 @@ export function SheetNavigator({ documentId, activeSheetId, activeCell, space, o
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}
     // The edit survives focus moving between the box and Go To (Tab, then Enter submits it); leaving the navigator reverts it.
-    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) revert() }}>
+    onBlur={event => { const next = event.relatedTarget as Node | null; if (!next || !event.currentTarget.contains(next)) revert() }}>
     <form className="ov:flex ov:items-center ov:gap-1 ov:min-w-0" onSubmit={event => {
       event.preventDefault()
       if (disabled) return
