@@ -74,6 +74,30 @@ describe('ui kit', () => {
     expect(focusRing).toContain('ov:focus-visible:outline-offset-2')
   })
 
+  it('every control builder declares colour, background, padding and border (spec §6.8 host isolation)', () => {
+    // The same rule as tests/xlsx-viewer-visual-review.test.tsx: a host sheet (`.app button { padding: 20px }`) must not reach a kit control.
+    const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
+    const controls = [
+      ...(['default', 'outline', 'ghost'] as const).flatMap(v => (['default', 'sm', 'icon'] as const).map(size => buttonCls(v, size))),
+      inputCls, selectCls, checkboxCls, menuItemCls,
+    ]
+    for (const cls of controls) {
+      const tokens = cls.split(/\s+/)
+      expect(tokens.some(t => COLOUR.test(t)), `${cls}: colour`).toBe(true)
+      expect(tokens.some(t => BACKGROUND.test(t)), `${cls}: background`).toBe(true)
+      expect(tokens.some(t => /^ov:p-/.test(t)) || (tokens.some(t => /^ov:px-/.test(t)) && tokens.some(t => /^ov:py-/.test(t))), `${cls}: padding`).toBe(true)
+      expect(tokens.some(t => BORDER.test(t)), `${cls}: border`).toBe(true)
+      expect(tokens.some(t => PADDING.test(t))).toBe(true)
+    }
+    // Icon buttons zero all padding so a host padding cannot squeeze the icon.
+    expect(buttonCls('ghost', 'icon').split(' ')).toContain('ov:p-0')
+  })
+
+  it('a disabled primary drops the accent fill instead of only fading it', () => {
+    expect(buttonCls('default')).toContain('ov:disabled:bg-hover')
+    expect(buttonCls('default')).toContain('ov:disabled:text-muted')
+  })
+
   it('the kit is not in the eager graph', () => {
     const synthetic: ModuleMap = {
       'index.js': { modules: ['/repo/src/index.ts'], imports: [], dynamicImports: ['lazy.js'] },

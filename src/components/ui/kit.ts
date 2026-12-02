@@ -10,29 +10,29 @@ const control = `ov:rounded-control ov:text-base ${disabled} ${coarseTarget} ${f
 const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-[500] ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ${control}`
 
 const buttonVariants: Record<ButtonVariant, string> = {
-  default: 'ov:bg-accent ov:text-on-accent ov:hover:opacity-90',
+  default: 'ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted',
   outline: 'ov:border ov:border-border ov:bg-field ov:text-text ov:hover:bg-hover ov:shadow-rest',
-  ghost: 'ov:text-text ov:hover:bg-hover',
-  destructive: 'ov:bg-[#dc2626] ov:text-[#ffffff] ov:hover:opacity-90',
+  ghost: 'ov:border-0 ov:bg-transparent ov:text-text ov:hover:bg-hover',
+  destructive: 'ov:border-0 ov:bg-[#dc2626] ov:text-[#ffffff] ov:hover:opacity-90',
 }
 
 const buttonSizes: Record<ButtonSize, string> = {
-  default: 'ov:h-[30px] ov:px-3',
-  sm: 'ov:h-[30px] ov:px-2 ov:text-sm',
-  icon: 'ov:size-[30px]',
+  default: 'ov:h-[30px] ov:px-3 ov:py-0',
+  sm: 'ov:h-[30px] ov:px-2 ov:py-0 ov:text-sm',
+  icon: 'ov:size-[30px] ov:p-0',
 }
 
 export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize = 'default'): string {
   return `${buttonBase} ${buttonVariants[variant]} ${buttonSizes[size]}`
 }
 
-export const inputCls = `ov:h-[30px] ov:w-full ov:border ov:border-border ov:bg-field ov:text-text ov:px-2 ov:placeholder:text-muted ${control}`
+export const inputCls = `ov:h-[30px] ov:w-full ov:border ov:border-border ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
 
 export const selectCls = `${inputCls} ov:pr-7 ov:select-chevron`
 
-export const checkboxCls = `ov:size-4 ov:shrink-0 ov:accent-accent ov:cursor-pointer ${disabled} ${focusRing}`
+export const checkboxCls = `ov:size-4 ov:shrink-0 ov:p-0 ov:border-0 ov:bg-transparent ov:text-accent ov:accent-accent ov:cursor-pointer ${disabled} ${focusRing}`
 
-export const menuItemCls = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-[30px] ov:px-2 ov:rounded-[4px] ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ov:disabled:text-muted ${disabled} ${coarseTarget} ${focusRing}`
+export const menuItemCls = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-[30px] ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-[4px] ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ov:disabled:text-muted ${disabled} ${coarseTarget} ${focusRing}`
 
 export const panelCls = (kind: 'popover' | 'sheet'): string => kind === 'popover'
   ? 'ov:rounded-panel ov:border ov:border-border ov:shadow-popover ov:bg-surface ov:text-text ov:p-1.5'

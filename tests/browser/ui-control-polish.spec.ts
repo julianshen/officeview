@@ -48,11 +48,13 @@ test.describe('sheet control polish (browser)', () => {
     const disabledBg = await css(ok, 'background-color')
     expect(disabledBg).not.toBe(await accent(page))
     if (enabledBg) expect(disabledBg).not.toBe(enabledBg)
-    const [a, b] = [await ok.boundingBox(), await cancel.boundingBox()]
-    expect(b!.x - (a!.x + a!.width), 'OK to Cancel gap').toBeGreaterThanOrEqual(4)
+    // The footer reads Cancel then OK, with OK rightmost.
+    const [c, o] = [await cancel.boundingBox(), await ok.boundingBox()]
+    expect(o!.x - (c!.x + c!.width), 'Cancel to OK gap').toBeGreaterThanOrEqual(4)
+    // Sort actions are stacked menu rows: Sort descending sits below Sort ascending without overlapping it.
     const asc = await dialog.getByRole('button', { name: 'Sort ascending' }).boundingBox()
     const desc = await dialog.getByRole('button', { name: 'Sort descending' }).boundingBox()
-    expect(desc!.x - (asc!.x + asc!.width), 'sort buttons gap').toBeGreaterThanOrEqual(4)
+    expect(desc!.y, 'sort rows do not overlap').toBeGreaterThanOrEqual(asc!.y + asc!.height)
   })
 
   test('the focused dialog input shows the accent ring in the dark theme (browser)', async ({ page }) => {
