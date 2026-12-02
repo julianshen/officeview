@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactElement, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState, type ReactElement, type CSSProperties } from 'react'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, FilterX, ListX, Maximize2, Search, X } from 'lucide-react'
 import type { ColumnRule, FilterSpec, SortSpec } from '../../xlsx/view/contracts'
 import { FilterEngine, type ColumnClassification } from '../../xlsx/view/filter'
 import { lowerDateCondition } from '../../xlsx/view/datePredicates'
@@ -6,23 +7,30 @@ import { decodeSerial } from '../../xlsx/formula/serial'
 import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { DetectedRange } from '../../xlsx/view/rangeDetection'
 import { filterWithColumn, sameFilterRange, type DraftPage, type DraftQuery, type ValueDraftAction, type ValuesDraftPort } from './controlsClient'
-import { controlTarget, CONTROL_CLS, SELECT_CLS, CONTROL_BTN_CLS, CONTROL_PRIMARY_BTN_CLS, CHECKBOX_CLS, failureText, useControlLifetime, type ControlProps } from './controlUi'
+import { failureText, useControlLifetime, type ControlProps } from './controlUi'
+import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls } from '../ui/kit'
+import { Icon } from '../Icon'
 import { useControlMedia } from './controlMedia'
 import { m } from 'motion/react'
 import { popover, sheet, useMotionProps } from '../motion/presets'
-import { ConditionEditor, conditionInput, typedCondition } from './ConditionEditor'
-/** `typedConditions: false` (P16, a stream without `typedFilters`): number and date conditions are not offered. */
-export interface FilterDropdownProps extends ControlProps { col: number; applied: FilterSpec | null; snapshotHidden?: boolean; appliedSort?: SortSpec | null; typedConditions?: boolean }
+import { ConditionEditor, checkLabelCls, conditionInput, fieldLabelCls, typedCondition } from './ConditionEditor'
+/** `typedConditions: false` (P16, a stream without `typedFilters`): number and date conditions are not offered.
+ * `headerText` returns a cell's displayed text when the viewer already holds it (the menu's title), else undefined. */
+export interface FilterDropdownProps extends ControlProps { col: number; applied: FilterSpec | null; snapshotHidden?: boolean; appliedSort?: SortSpec | null; typedConditions?: boolean; headerText?: (row: number, col: number) => string | undefined }
 /** P16: the title of the number or date filter choice a viewing mode does not serve. */
 export const TYPED_CONDITIONS_UNAVAILABLE = "This filter isn't available in this viewing mode."
 const TEXT_CONDITIONS = Object.freeze(['text'] as const)
-/** Reserved height of the loaded page's controls ((Blanks), the selected-count
- * line, Previous/Next values) so their arrival moves nothing below them. */
-const PAGE_BLOCK_MIN_HEIGHT = 160
+/** Reserved height of the loaded page's controls (Previous/Next values and the
+ * selected-count line) so their arrival moves nothing below them. */
+const PAGE_BLOCK_CLS = 'ov:min-h-[56px] ov:coarse:min-h-[70px]'
+/** Inspect is always in the tab order; it shows on row hover or focus, and always under a coarse pointer. */
+const INSPECT_CLS = `${buttonCls('ghost', 'icon')} ov:shrink-0 ov:opacity-0 ov:group-hover:opacity-100 ov:group-focus-within:opacity-100 ov:coarse:opacity-100`
+const ICON_CLS = 'ov:text-icon ov:shrink-0'
 export function FilterDropdown(props: FilterDropdownProps): ReactElement | null {
   const bottomSheet = useControlMedia('(pointer: coarse), (max-width: 640px)')
   // The mobile sheet slides up; the desktop dropdown drops from its column.
   const motion = useMotionProps(bottomSheet ? sheet : popover)
+  const methodId = useId()
   const life = useControlLifetime(props), session = useRef<ValuesDraftPort | null>(null), searchInput = useRef<HTMLInputElement>(null), changingRef = useRef(false)
   const [range, setRange] = useState<DetectedRange | null>(null), [page, setPage] = useState<DraftPage | null>(null), [query, setQuery] = useState<DraftQuery>({ text: '', offset: 0 })
   const [changing, setChanging] = useState(false), [domainClass, setDomainClass] = useState<ColumnClassification | null>(null)
@@ -119,8 +127,11 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
     })().catch(error => { if (job.current()) { noticeError(life.error(error)); setBusy(false) } })
   }
   if (props.open === false) return null
-  return <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label={`Filter column ${columnToLetters(props.col)}`} data-officeview-ui="filter-dropdown"
-    className={bottomSheet ? "ov:rounded-t-[12px] ov:shadow-popover ov:bg-surface ov:border-t ov:border-border" : "ov:rounded-panel ov:shadow-popover ov:bg-surface ov:border ov:border-border"}
+  const letters = columnToLetters(props.col)
+  const header = range && range.range.headerRows >= 1 ? props.headerText?.(range.range.r0, props.col) : undefined
+  const replacing = Boolean(range && props.applied && !sameFilterRange(props.applied.range, range.range))
+  return <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label={`Filter column ${letters}`} data-officeview-ui="filter-dropdown"
+    className={panelCls(bottomSheet ? 'sheet' : 'popover')}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') return
@@ -129,44 +140,73 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
       else if (event.key === 'Enter' && event.target === searchInput.current) { event.preventDefault(); refresh({ ...query, offset: 0 }) }
     }} style={{ position: bottomSheet ? 'fixed' : 'relative', bottom: bottomSheet ? 0 : undefined, left: bottomSheet ? 0 : undefined, zIndex: bottomSheet ? 4 : undefined, width: bottomSheet ? '100%' : 'min(420px, calc(100vw - 16px))',
       // Embedded on desktop, the bounded grid popup is the one scroll container (no nested scroller taller than the pane).
-      maxHeight: bottomSheet ? '85dvh' : props.embedded ? undefined : '80vh', overflowY: bottomSheet || !props.embedded ? 'auto' : undefined, padding: '12px', paddingBottom: 'calc(12px + var(--officeview-safe-bottom))', '--officeview-safe-bottom': 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } as CSSProperties}>
-    <form onSubmit={event => { event.preventDefault(); apply() }}>
-      <h2>Filter column {columnToLetters(props.col)}</h2>
-      <div><button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || !range || life.invalid} onClick={() => apply('asc')}>Sort ascending</button><button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || !range || life.invalid} onClick={() => apply('desc')}>Sort descending</button></div>
-      <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || life.invalid} onClick={() => apply('clear')}>Clear column</button><button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || life.invalid} onClick={() => apply('clearAll')}>Clear all filters</button>
-      {/* Space reserved for what the value list's arrival fills in, so nothing below moves (no layout shift). */}
-      <p style={{ minHeight: '2.6em' }}>{range && <>{range.source.kind === 'table' ? `Table metadata: ${range.range.headerRows} header row(s), ${range.range.totalsRows} totals row(s).` : 'Resolved source range.'}{props.applied && !sameFilterRange(props.applied.range, range.range) ? ' OK will replace the previous filter range.' : ''}</>}</p>
-      <label>Filter method <select aria-label="Filter method" className={SELECT_CLS} style={controlTarget} value={method} onChange={event => setMethod(event.target.value as 'values' | 'custom')}><option value="values">Values and blanks</option>{(method === 'custom' || !['loading', 'empty'].includes(classification.kind)) && <option value="custom" {...(typedOff ? { disabled: true, title: TYPED_CONDITIONS_UNAVAILABLE } : {})}>{classification.kind === 'loading' ? 'Custom filters (classification pending)' : classification.kind === 'date' ? 'Date filters' : classification.kind === 'number' ? 'Number filters' : 'Text / mixed filters'}</option>}</select></label>
+      maxHeight: bottomSheet ? '85dvh' : props.embedded ? undefined : '80vh', overflowY: bottomSheet || !props.embedded ? 'auto' : undefined, paddingBottom: 'calc(6px + var(--officeview-safe-bottom))', '--officeview-safe-bottom': 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } as CSSProperties}>
+    <form className="ov:flex ov:flex-col ov:gap-1" onSubmit={event => { event.preventDefault(); apply() }}>
+      <div className="ov:flex ov:items-center ov:gap-2 ov:px-2">
+        <h2 className="ov:m-0 ov:flex-1 ov:min-w-0 ov:truncate ov:text-base ov:font-[600]">{header || `Column ${letters}`}</h2>
+        <button type="button" aria-label="Close" className={buttonCls('ghost', 'icon')} onClick={() => life.cancel()}><Icon icon={X} name="x" /></button>
+      </div>
+      <div>
+        <button type="button" className={menuItemCls} disabled={busy || !range || life.invalid} onClick={() => apply('asc')}><Icon icon={ArrowUpNarrowWide} name="sort-asc" className={ICON_CLS} />Sort ascending</button>
+        <button type="button" className={menuItemCls} disabled={busy || !range || life.invalid} onClick={() => apply('desc')}><Icon icon={ArrowDownWideNarrow} name="sort-desc" className={ICON_CLS} />Sort descending</button>
+        <div aria-hidden="true" className={separatorCls} />
+        <button type="button" className={menuItemCls} disabled={busy || life.invalid} onClick={() => apply('clear')}><Icon icon={FilterX} name="filter-x" className={ICON_CLS} />Clear column</button>
+        <button type="button" className={menuItemCls} disabled={busy || life.invalid} onClick={() => apply('clearAll')}><Icon icon={ListX} name="list-x" className={ICON_CLS} />Clear all filters</button>
+        <div aria-hidden="true" className={separatorCls} />
+      </div>
+      <div>
+        <label htmlFor={methodId} className={`${sectionLabelCls} ov:block`}>Filter method</label>
+        <select id={methodId} aria-label="Filter method" className={selectCls} value={method} onChange={event => setMethod(event.target.value as 'values' | 'custom')}><option value="values">Values and blanks</option>{(method === 'custom' || !['loading', 'empty'].includes(classification.kind)) && <option value="custom" {...(typedOff ? { disabled: true, title: TYPED_CONDITIONS_UNAVAILABLE } : {})}>{classification.kind === 'loading' ? 'Custom filters (classification pending)' : classification.kind === 'date' ? 'Date filters' : classification.kind === 'number' ? 'Number filters' : 'Text / mixed filters'}</option>}</select>
+      </div>
       {method === 'values' ? <>
-        <label>Search <input ref={searchInput} aria-label="Search all values" className={CONTROL_CLS} disabled={changing || life.invalid} style={controlTarget} value={query.text} onChange={event => refresh({ text: event.target.value, offset: 0, wildcards: query.wildcards })} /></label>
-        <label style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} disabled={changing || life.invalid} checked={Boolean(query.wildcards)} onChange={event => refresh({ ...query, offset: 0, wildcards: event.target.checked })} />Search with wildcards</label>
-        <p style={{ minHeight: '1.3em' }}>{page?.truncated ? 'Showing first 10,000; search all values.' : ''}</p>
-        <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || !page || life.invalid} onClick={() => refresh(query, { kind: 'all', selected: true, includeBlanks })}>Select All</button>
-        <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || !page || life.invalid} onClick={() => refresh(query, { kind: 'all', selected: false, includeBlanks })}>Deselect All</button>
-        {query.text && <label style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} disabled={changing || life.invalid} checked={includeBlanks} onChange={event => setIncludeBlanks(event.target.checked)} />Include blanks in searched Select All</label>}
-        <div style={{ height: 280, overflowY: 'auto' }}>{page?.entries.map(entry => <label key={entry.ordinal} data-value-ordinal={entry.ordinal} style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}>
-          <input type="checkbox" className={CHECKBOX_CLS} aria-label={`${entry.label}${entry.kind === 'error' ? ' (error)' : ''}`} checked={entry.selected === true} disabled={busy || entry.selected === 'pending' || life.invalid}
-            ref={input => { if (input) input.indeterminate = entry.selected === 'pending' }} onChange={event => refresh(query, { kind: 'toggle', ordinal: entry.ordinal, selected: event.target.checked })} />
-          <span>{entry.label}{entry.kind === 'error' ? ' (error)' : ''}{entry.selected === 'pending' ? ' — selection pending' : ''}</span>
-          <button type="button" aria-label={`Inspect value ${entry.ordinal + 1}`} className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || life.invalid} onClick={() => { if (busy || life.invalid) return; const job = life.begin(); void session.current!.inspect(entry.ordinal, job.signal).then(value => { if (job.current()) setInspection(value) }).catch(error => { if (job.current()) noticeError(life.error(error)) }) }}>Inspect</button>
-        </label>)}</div>
-        <div style={{ minHeight: PAGE_BLOCK_MIN_HEIGHT }}>{page && <><label style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} aria-label="(Blanks)" checked={page.blanks} disabled={busy || life.invalid} onChange={event => refresh(query, { kind: 'blanks', selected: event.target.checked })} />(Blanks)</label>
-          <p>{page.count.count} selected values{page.count.pending ? `; ${page.count.pending} pending` : ''}; {page.count.complete ? 'complete universe' : 'universe incomplete'}.</p>
-          <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || query.offset === 0} onClick={() => refresh({ ...query, offset: Math.max(0, query.offset - 200) })}>Previous values</button><button type="button" className={CONTROL_BTN_CLS} style={controlTarget} disabled={busy || query.offset + 200 >= page.displayed} onClick={() => refresh({ ...query, offset: query.offset + 200 })}>Next values</button></>}</div>
+        <div className="ov:relative">
+          <span className="ov:absolute ov:inset-y-0 ov:left-2 ov:flex ov:items-center ov:pointer-events-none ov:text-muted"><Icon icon={Search} name="search" size={14} /></span>
+          <input ref={searchInput} aria-label="Search all values" placeholder="Search values" className={`${inputCls} ov:pl-7`} disabled={changing || life.invalid} value={query.text} onChange={event => refresh({ text: event.target.value, offset: 0, wildcards: query.wildcards })} />
+        </div>
+        <label className={checkLabelCls}><input type="checkbox" className={checkboxCls} disabled={changing || life.invalid} checked={Boolean(query.wildcards)} onChange={event => refresh({ ...query, offset: 0, wildcards: event.target.checked })} />Search with wildcards</label>
+        <p className={`${footnoteCls} ov:m-0 ov:px-2 ov:min-h-[1.3em]`}>{page?.truncated ? 'Showing first 10,000; search all values.' : ''}</p>
+        <div className="ov:flex ov:gap-1">
+          <button type="button" className={buttonCls('ghost', 'sm')} disabled={busy || !page || life.invalid} onClick={() => refresh(query, { kind: 'all', selected: true, includeBlanks })}>Select All</button>
+          <button type="button" className={buttonCls('ghost', 'sm')} disabled={busy || !page || life.invalid} onClick={() => refresh(query, { kind: 'all', selected: false, includeBlanks })}>Deselect All</button>
+        </div>
+        {query.text && <label className={checkLabelCls}><input type="checkbox" className={checkboxCls} disabled={changing || life.invalid} checked={includeBlanks} onChange={event => setIncludeBlanks(event.target.checked)} />Include blanks in searched Select All</label>}
+        <div className="ov:h-[240px] ov:overflow-y-auto ov:rounded-control ov:border ov:border-border ov:p-1">{page?.entries.map(entry => {
+          const text = `${entry.label}${entry.kind === 'error' ? ' (error)' : ''}${entry.selected === 'pending' ? ' — selection pending' : ''}`
+          return <label key={entry.ordinal} data-value-ordinal={entry.ordinal} className={`${menuItemCls} ov:group`}>
+            <input type="checkbox" className={checkboxCls} aria-label={`${entry.label}${entry.kind === 'error' ? ' (error)' : ''}`} checked={entry.selected === true} disabled={busy || entry.selected === 'pending' || life.invalid}
+              ref={input => { if (input) input.indeterminate = entry.selected === 'pending' }} onChange={event => refresh(query, { kind: 'toggle', ordinal: entry.ordinal, selected: event.target.checked })} />
+            <span className="ov:truncate ov:min-w-0 ov:flex-1" title={text}>{text}</span>
+            <button type="button" aria-label={`Inspect value ${entry.ordinal + 1}`} className={INSPECT_CLS} disabled={busy || life.invalid} onClick={() => { if (busy || life.invalid) return; const job = life.begin(); void session.current!.inspect(entry.ordinal, job.signal).then(value => { if (job.current()) setInspection(value) }).catch(error => { if (job.current()) noticeError(life.error(error)) }) }}><Icon icon={Maximize2} name="maximize" size={14} /></button>
+          </label>
+        })}
+          {page && <label className={menuItemCls}><input type="checkbox" className={checkboxCls} aria-label="(Blanks)" checked={page.blanks} disabled={busy || life.invalid} onChange={event => refresh(query, { kind: 'blanks', selected: event.target.checked })} /><span className="ov:truncate ov:min-w-0 ov:flex-1">(Blanks)</span></label>}
+        </div>
+        <div className={PAGE_BLOCK_CLS}>{page && <>
+          <div className="ov:flex ov:gap-1">
+            <button type="button" className={buttonCls('ghost', 'sm')} disabled={busy || query.offset === 0} onClick={() => refresh({ ...query, offset: Math.max(0, query.offset - 200) })}>Previous values</button>
+            <button type="button" className={buttonCls('ghost', 'sm')} disabled={busy || query.offset + 200 >= page.displayed} onClick={() => refresh({ ...query, offset: query.offset + 200 })}>Next values</button>
+          </div>
+          <p className={`${footnoteCls} ov:m-0 ov:px-2`}>{`${page.count.count} selected${page.count.pending ? ` · ${page.count.pending} pending` : ''}${page.count.complete ? '' : ' · list incomplete'}`}</p>
+        </>}</div>
       </> : <>
         <ConditionEditor value={first} onChange={setFirst} classification={classification} index={1} invalid={Boolean(validation)} {...conditionKinds} />
-        <label style={{ ...controlTarget, display: 'flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} aria-label="Use two conditions" checked={compound} onChange={event => setCompound(event.target.checked)} />Use two conditions</label>
-        {compound && <><label>Combine <select aria-label="Combine conditions" className={SELECT_CLS} style={controlTarget} value={connective} onChange={event => setConnective(event.target.value as 'and' | 'or')}><option value="and">All (AND)</option><option value="or">Either (OR)</option></select></label><ConditionEditor value={second} onChange={setSecond} classification={classification} index={2} invalid={Boolean(validation)} {...conditionKinds} /></>}
-        {classification.kind === 'date' && <p>Calendar dates in {props.client.context().timeZone}; periods include times and resolve at apply time.</p>}
+        <label className={checkLabelCls}><input type="checkbox" className={checkboxCls} aria-label="Use two conditions" checked={compound} onChange={event => setCompound(event.target.checked)} />Use two conditions</label>
+        {compound && <><label className={fieldLabelCls}>Combine<select aria-label="Combine conditions" className={selectCls} value={connective} onChange={event => setConnective(event.target.value as 'and' | 'or')}><option value="and">All (AND)</option><option value="or">Either (OR)</option></select></label><ConditionEditor value={second} onChange={setSecond} classification={classification} index={2} invalid={Boolean(validation)} {...conditionKinds} /></>}
+        {classification.kind === 'date' && <p className={`${footnoteCls} ov:m-0 ov:px-2`}>Calendar dates in {props.client.context().timeZone}; periods include times and resolve at apply time.</p>}
       </>}
-      {periods.map(period => <p key={period}>{period}</p>)}
-      {inspection && <pre>{inspection}</pre>}{validation && <p>{validation}</p>}{error && <p>{error}</p>}
-      <div style={{ minHeight: controlTarget.minHeight }}>
-        {busy && <div role="progressbar" aria-label={progress}>{progress}</div>}
-        {!busy && (!page?.complete || error) && <button type="button" className={CONTROL_BTN_CLS} style={controlTarget} onClick={initialize}>Retry values</button>}
+      {replacing && <p className={`${footnoteCls} ov:m-0 ov:px-2`}>OK will replace the previous filter range.</p>}
+      {periods.map(period => <p key={period} className={`${footnoteCls} ov:m-0 ov:px-2`}>{period}</p>)}
+      {inspection && <pre className="ov:m-0 ov:px-2 ov:text-sm ov:whitespace-pre-wrap ov:break-all">{inspection}</pre>}
+      {validation && <p role="alert" className={`${alertCls} ov:m-0`}>{validation}</p>}{error && <p role="alert" className={`${alertCls} ov:m-0`}>{error}</p>}
+      <div className="ov:flex ov:items-center ov:gap-2 ov:min-h-[30px] ov:coarse:min-h-11">
+        {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}</div>}
+        {!busy && (!page?.complete || error) && <button type="button" className={buttonCls('outline', 'sm')} onClick={initialize}>Retry values</button>}
       </div>
       {/* OK/Cancel stay in view at the bottom of the scrolling popup. */}
-      <div className="ov:bg-surface" style={{ position: 'sticky', bottom: 'calc(-12px - var(--officeview-safe-bottom))', margin: '0 -12px calc(-12px - var(--officeview-safe-bottom))', padding: '4px 12px calc(12px + var(--officeview-safe-bottom))' }}><button type="submit" className={CONTROL_PRIMARY_BTN_CLS} style={controlTarget} disabled={busy || !canApply || life.invalid}>OK</button><button type="button" className={CONTROL_BTN_CLS} style={controlTarget} onClick={() => life.cancel()}>Cancel</button></div>
+      <div className="ov:flex ov:justify-end ov:gap-2 ov:px-2 ov:pt-1.5 ov:border-t ov:border-border ov:bg-surface" style={{ position: 'sticky', bottom: 'calc(-6px - var(--officeview-safe-bottom))', margin: '0 -6px calc(-6px - var(--officeview-safe-bottom))', paddingBottom: 'calc(6px + var(--officeview-safe-bottom))' }}>
+        <button type="button" className={buttonCls('outline')} onClick={() => life.cancel()}>Cancel</button>
+        <button type="submit" className={buttonCls('default')} disabled={busy || !canApply || life.invalid}>OK</button>
+      </div>
     </form>
   </m.div>
 }
