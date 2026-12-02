@@ -31,7 +31,7 @@ test.describe('visual review: interactive viewer layout', () => {
 
   test('#19 chrome controls and labels use the viewer font, never the host serif', async ({ page }) => {
     await openViewer(page, 'f2-1k.xlsx')
-    const fonts = await page.evaluate(() => ['[data-officeview-ui=sheet-navigator] label', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-navigator] select', '[data-testid=officeview-search] input']
+    const fonts = await page.evaluate(() => ['[role=tab]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-navigator] input', '[data-testid=officeview-search] input']
       .map(s => getComputedStyle(document.querySelector(s)!).fontFamily))
     for (const font of fonts) expect(font).toMatch(/^system-ui/)
   })

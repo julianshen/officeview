@@ -3572,7 +3572,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div aria-hidden="true" className="ov:flex-1" />
         {showZoomControls && dockZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
         {showSearch && (
-          <div data-officeview-ui="sheet-search" className="ov:flex ov:items-center ov:justify-end ov:grow ov:basis-0 ov:min-w-min">
+          <div data-officeview-ui="sheet-search" className="ov:flex ov:items-center ov:justify-end ov:grow ov:basis-0 ov:min-w-[min(100%,min-content)]">
             <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
               countLabel={countLabel} note={searchNote}
               failure={!page ? searchFailure : undefined}

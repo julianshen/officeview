@@ -81,3 +81,31 @@ test.describe('one-row toolbar, dark', () => {
     expect(await nameBox(page).evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgb(113, 113, 122)')
   })
 })
+
+test.describe('toolbar, 240 px viewer', () => {
+  test.use({ viewport: { width: 240, height: 700 } })
+  test('no horizontal overflow and every control reachable, with a search status shown', async ({ page }) => {
+    await openViewer(page, 'f2-1k.xlsx')
+    await page.getByRole('searchbox', { name: 'Search document' }).fill('a')
+    await expect(page.getByTestId('officeview-search-status')).toContainText('of')
+    const facts = await page.evaluate(() => {
+      const bar = document.querySelector('[data-officeview-ui=sheet-toolbar]') as HTMLElement
+      const controls = [...bar.querySelectorAll<HTMLElement>('button, input')].map(el => {
+        const b = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+        return { name: el.getAttribute('aria-label') ?? el.textContent ?? '', left: b.left, right: b.right, width: b.width, hit: Boolean(hit && (hit === el || el.contains(hit))) }
+      })
+      const children = [...bar.querySelectorAll<HTMLElement>('*')].filter(el => !el.closest('svg')).map(el => ({ ui: el.getAttribute('data-officeview-ui') ?? el.tagName, over: el.scrollWidth - el.clientWidth, overflow: getComputedStyle(el).overflowX }))
+      return { bar: bar.scrollWidth - bar.clientWidth, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth, controls, spill: children.filter(c => c.over > 0 && c.overflow === 'visible') }
+    })
+    expect(facts.bar, 'toolbar overflows sideways').toBeLessThanOrEqual(0)
+    expect(facts.doc, 'page scrolls sideways').toBeLessThanOrEqual(0)
+    expect(facts.spill, 'a toolbar part spills past its box').toEqual([])
+    for (const c of facts.controls) {
+      expect(c.left, `${c.name} left`).toBeGreaterThanOrEqual(-0.5)
+      expect(c.right, `${c.name} right`).toBeLessThanOrEqual(240.5)
+      expect(c.width, `${c.name} width`).toBeGreaterThan(0)
+      expect(c.hit, `${c.name} reachable at its centre`).toBe(true)
+    }
+  })
+})
