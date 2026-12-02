@@ -33,7 +33,8 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
   // (no tabindex attribute), so the viewer's only explicit tab stop stays the grid.
   const stop = sheets.some(sheet => sheet.id === activeSheetId) ? activeSheetId : sheets[0]?.id
 
-  // The scroll buttons show only while the tabs overflow the strip.
+  // The scroll buttons show only while the tabs overflow the strip. The strip and every tab are observed: a tab's own
+  // width moves with its active styling (and font loading) while the strip's box stays the same.
   useLayoutEffect(() => {
     const el = strip.current
     if (!el) return
@@ -42,8 +43,9 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(update)
     ro.observe(el)
+    for (const tab of el.querySelectorAll<HTMLElement>(TABS)) ro.observe(tab)
     return () => ro.disconnect()
-  }, [sheets])
+  }, [sheets, activeSheetId])
 
   // The active tab is scrolled into view inside the strip only (scrollIntoView could scroll the host page).
   useLayoutEffect(() => {

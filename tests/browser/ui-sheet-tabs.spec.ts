@@ -50,6 +50,29 @@ test.describe('worksheet tabs (restyle stage 2)', () => {
     await expect(tab(page, 'C')).toHaveAttribute('aria-selected', 'true')
   })
 
+  test('the scroll buttons follow the tabs\' content width, not only the strip\'s box (review fix round 1)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openViewer(page, 'f7-three-sheets.xlsx')
+    const list = tablist(page), right = page.getByRole('button', { name: 'Scroll tabs right' })
+    await expect(page.getByRole('grid')).toHaveAttribute('aria-label', 'Worksheet A', { timeout: 30_000 })
+    await expect(right).toHaveCount(0)
+    const stripBefore = (await list.boundingBox())!
+    // Widen one tab until the content just crosses the strip's width; the strip's own box does not change.
+    await tab(page, 'B').evaluate((el, list) => {
+      // Free room after the last tab (scrollWidth never reports less than clientWidth, so measure the content).
+      const last = list!.lastElementChild as HTMLElement
+      const spare = list!.clientWidth - (last.offsetLeft + last.offsetWidth + parseFloat(getComputedStyle(list!).paddingRight))
+      el.style.minWidth = `${el.getBoundingClientRect().width + spare + 8}px`
+      el.style.maxWidth = 'none'
+    }, await list.elementHandle())
+    await expect(right).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Scroll tabs left' })).toBeVisible()
+    expect((await list.boundingBox())!.height).toBeCloseTo(stripBefore.height, 0)
+    // Back under the threshold, the buttons go away again.
+    await tab(page, 'B').evaluate(el => { el.style.minWidth = ''; el.style.maxWidth = '' })
+    await expect(right).toHaveCount(0)
+  })
+
   test('forty sheets keep the strip on one row; it scrolls and the activated last tab is fully visible (Review Focus 1)', async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 700 })
     await openViewer(page, 'f7-forty-sheets.xlsx')
