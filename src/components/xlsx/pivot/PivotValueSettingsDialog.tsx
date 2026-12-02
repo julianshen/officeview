@@ -1,10 +1,19 @@
 /** Accessible, bounded Value Field Settings dialog (Task 36, spec §6.7, Ruling S4-H, S4-I). */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import type { PivotDelta, PivotMenuModel } from './pivotClient'
 import type { PivotDataFunction, PivotValueShowAs } from '../../../xlsx/pivots/session/delta'
 import { ZH_TW_CAPTIONS } from '../../../xlsx/pivots/session/captions'
 import { PIVOT_FUNCTION_NAMES } from '../../../xlsx/pivots/session/functionNames'
-import { controlTarget, CONTROL_CLS, SELECT_CLS, CONTROL_PRIMARY_BTN_CLS, CONTROL_BTN_CLS } from '../controlUi'
+import { fieldLabelCls } from '../ConditionEditor'
+import { alertCls, buttonCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, inputCls, menuItemCls, radioCls, sectionLabelCls, selectCls, tabCls } from '../../ui/kit'
+import { useRovingFocus } from '../../ui/menu'
+
+type SettingsTab = 'summary' | 'showAs'
+const TABS: ReadonlyArray<readonly [SettingsTab, string]> = [['summary', 'Summarize Values By'], ['showAs', 'Show Values As']]
+const FIELD_CLS = `${fieldLabelCls} ov:px-2`
+const ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
+/** The read-only Source Name: the kit input on the hover fill in place of the field fill (ruling S3-R1). */
+const SOURCE_NAME_CLS = inputCls.replace('ov:bg-field', 'ov:bg-hover')
 
 // Built-in number-format presets offered in Value Field Settings (Ruling S4-I):
 export const PIVOT_VALUE_NUMFMT_PRESETS: ReadonlyArray<{ readonly numFmtId: number; readonly label: string; readonly sample: string }> = [
@@ -125,7 +134,16 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
   const isZhTw = isZhTwLocale(model)
   const isAuto = isAutoCaption(currentData?.name ?? '', currentData?.fn ?? 'sum', sourceFieldMeta?.name ?? '', isZhTw)
 
-  const [activeTab, setActiveTab] = useState<'summary' | 'showAs'>('summary')
+  const [activeTab, setActiveTab] = useState<SettingsTab>('summary')
+  const tablist = useRef<HTMLDivElement>(null)
+  const roveTabs = useRovingFocus(tablist, { orientation: 'horizontal', selector: '[role=tab]' })
+  // Automatic activation (restyle stage 3, change c): an arrow, Home or End moves focus to a tab and selects it.
+  const onTabsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    roveTabs(event)
+    if (!event.defaultPrevented) return
+    const next = TABS.find(([id]) => id === (document.activeElement as HTMLElement | null)?.dataset.tab)
+    if (next) setActiveTab(next[0])
+  }
   const [customName, setCustomName] = useState(currentData?.name ?? '')
   const [nameTouched, setNameTouched] = useState(!isAuto)
   const [fn, setFn] = useState<PivotDataFunction>(isCalculated ? 'sum' : (currentData?.fn ?? 'sum'))
@@ -252,26 +270,6 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
   const allowedFunctions = isCalculated ? FUNCTIONS.filter(f => f.fn === 'sum') : FUNCTIONS
   const allowedShowAs = isCalculated ? SHOW_AS_MODES.filter(m => m.mode === 'normal' || m.mode === 'percentOfTotal') : SHOW_AS_MODES
 
-  const dialogStyle: CSSProperties = {
-    position: 'fixed',
-    inset: 0,
-    zIndex: 20,
-    display: 'grid',
-    placeItems: 'center',
-    background: '#0005',
-  }
-
-  const contentStyle: CSSProperties = {
-    background: 'var(--ov-color-surface, white)',
-    color: 'var(--ov-color-text, #222)',
-    padding: 16,
-    width: 'min(440px, calc(100vw - 24px))',
-    maxHeight: '85dvh',
-    overflowY: 'auto',
-    borderRadius: 8,
-    boxShadow: '0 4px 24px #0004',
-  }
-
   return (
     <div
       ref={root}
@@ -281,27 +279,19 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
       data-officeview-ui="pivot-value-settings-dialog"
       onKeyDown={onKeyDown}
       onPointerDown={event => event.stopPropagation()}
-      style={dialogStyle}
+      className={dialogBackdropCls}
     >
-      <section style={contentStyle}>
-        <h2 id="pivot-value-settings-title" style={{ margin: '0 0 12px 0', fontSize: 18 }}>Value Field Settings</h2>
+      <section className={dialogPanelCls}>
+        {/* The panel scrolls; the column is an inner box, so the sticky footer meets the panel's bottom edge. */}
+        <div className="ov:flex ov:flex-col ov:gap-3">
+          <h2 id="pivot-value-settings-title" className={dialogTitleCls}>Value Field Settings</h2>
 
-        <div style={{ marginBottom: 12 }}>
-          <label style={{ display: 'block', marginBottom: 4, fontWeight: 500 }}>
+          <label className={FIELD_CLS}>
             Source Name
-            <input
-              type="text"
-              readOnly
-              disabled
-              value={sourceFieldMeta?.name ?? ''}
-              className={CONTROL_CLS}
-              style={{ ...controlTarget, width: '100%', marginTop: 2, background: 'var(--ov-color-surface-disabled, #eee)' }}
-            />
+            <input type="text" readOnly disabled value={sourceFieldMeta?.name ?? ''} className={SOURCE_NAME_CLS} />
           </label>
-        </div>
 
-        <div style={{ marginBottom: 12 }}>
-          <label style={{ display: 'block', marginBottom: 4, fontWeight: 500 }}>
+          <label className={FIELD_CLS}>
             Custom Name
             <input
               aria-label="Custom Name"
@@ -311,154 +301,126 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
                 setNameTouched(true)
                 setCustomName(event.target.value)
               }}
-              className={CONTROL_CLS}
-              style={{ ...controlTarget, width: '100%', marginTop: 2 }}
+              className={inputCls}
             />
           </label>
-        </div>
 
-        <div role="tablist" aria-label="Settings tabs" style={{ display: 'flex', gap: 8, borderBottom: '1px solid var(--ov-color-border, #ccc)', marginBottom: 12 }}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'summary'}
-            onClick={() => setActiveTab('summary')}
-            style={{
-              ...controlTarget,
-              padding: '6px 12px',
-              border: 'none',
-              background: 'transparent',
-              borderBottom: activeTab === 'summary' ? '2px solid var(--ov-color-primary, #0066cc)' : '2px solid transparent',
-              fontWeight: activeTab === 'summary' ? 600 : 400,
-              cursor: 'pointer',
-            }}
-          >
-            Summarize Values By
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'showAs'}
-            onClick={() => setActiveTab('showAs')}
-            style={{
-              ...controlTarget,
-              padding: '6px 12px',
-              border: 'none',
-              background: 'transparent',
-              borderBottom: activeTab === 'showAs' ? '2px solid var(--ov-color-primary, #0066cc)' : '2px solid transparent',
-              fontWeight: activeTab === 'showAs' ? 600 : 400,
-              cursor: 'pointer',
-            }}
-          >
-            Show Values As
-          </button>
-        </div>
-
-        {activeTab === 'summary' && (
-          <div role="tabpanel" aria-label="Summarize Values By" style={{ marginBottom: 12 }}>
-            <fieldset style={{ border: '1px solid var(--ov-color-border, #ccc)', borderRadius: 4, padding: 8 }}>
-              <legend>Summarize value field by</legend>
-              <div style={{ maxHeight: 180, overflowY: 'auto' }}>
-                {allowedFunctions.map(item => (
-                  <label key={item.fn} style={{ display: 'block', padding: '4px 0', cursor: 'pointer' }}>
-                    <input
-                      type="radio"
-                      name="summaryFunction"
-                      value={item.fn}
-                      checked={fn === item.fn}
-                      onChange={() => onSelectFunction(item.fn)}
-                      style={{ marginRight: 6 }}
-                    />
-                    {item.label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          </div>
-        )}
-
-        {activeTab === 'showAs' && (
-          <div role="tabpanel" aria-label="Show Values As" style={{ marginBottom: 12 }}>
-            <label style={{ display: 'block', marginBottom: 8 }}>
-              Show values as
-              <select
-                aria-label="Show values as"
-                value={showAs}
-                onChange={event => setShowAs(event.target.value as PivotValueShowAs)}
-                className={SELECT_CLS}
-                style={{ ...controlTarget, width: '100%', marginTop: 2 }}
+          <div ref={tablist} role="tablist" aria-label="Settings tabs" onKeyDown={onTabsKeyDown} className="ov:flex ov:gap-1 ov:border-b ov:border-border">
+            {TABS.map(([id, title]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                data-tab={id}
+                aria-selected={activeTab === id}
+                tabIndex={activeTab === id ? 0 : -1}
+                onClick={() => setActiveTab(id)}
+                className={tabCls(activeTab === id)}
               >
-                {allowedShowAs.map(item => (
-                  <option key={item.mode} value={item.mode}>{item.label}</option>
-                ))}
-              </select>
-            </label>
+                {title}
+              </button>
+            ))}
+          </div>
 
-            {requiresBaseField(showAs) && (
-              <label style={{ display: 'block', marginBottom: 8 }}>
-                Base field
+          {activeTab === 'summary' && (
+            <div role="tabpanel" aria-label="Summarize Values By">
+              <fieldset className="ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col">
+                <legend className={sectionLabelCls}>Summarize value field by</legend>
+                <div className="ov:max-h-(--ov-menu-list-height) ov:overflow-y-auto ov:rounded-control ov:border ov:border-border ov:p-1">
+                  {allowedFunctions.map(item => (
+                    <label key={item.fn} className={menuItemCls}>
+                      <input
+                        type="radio"
+                        name="summaryFunction"
+                        value={item.fn}
+                        checked={fn === item.fn}
+                        onChange={() => onSelectFunction(item.fn)}
+                        className={radioCls}
+                      />
+                      {item.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+          )}
+
+          {activeTab === 'showAs' && (
+            <div role="tabpanel" aria-label="Show Values As" className="ov:flex ov:flex-col ov:gap-3">
+              <label className={FIELD_CLS}>
+                Show values as
                 <select
-                  aria-label="Base field"
-                  value={baseField}
-                  onChange={event => setBaseField(Number(event.target.value))}
-                  className={SELECT_CLS}
-                  style={{ ...controlTarget, width: '100%', marginTop: 2 }}
+                  aria-label="Show values as"
+                  value={showAs}
+                  onChange={event => setShowAs(event.target.value as PivotValueShowAs)}
+                  className={selectCls}
                 >
-                  {availableBaseFields.map(field => (
-                    <option key={field.index} value={field.index}>{field.name}</option>
+                  {allowedShowAs.map(item => (
+                    <option key={item.mode} value={item.mode}>{item.label}</option>
                   ))}
                 </select>
               </label>
-            )}
 
-            {requiresBaseItem(showAs) && (
-              <div style={{ display: 'block', marginBottom: 8 }}>
-                <label htmlFor="ov-pivot-base-item-search" style={{ display: 'block' }}>Search base items</label>
-                <input
-                  id="ov-pivot-base-item-search"
-                  aria-label="Search base items"
-                  type="search"
-                  value={baseItemSearch}
-                  onChange={event => setBaseItemSearch(event.target.value)}
-                  className={CONTROL_CLS}
-                  style={{ ...controlTarget, width: '100%', marginTop: 2, marginBottom: 4 }}
-                />
-                <select
-                  aria-label="Base item"
-                  value={baseItem}
-                  onChange={event => setBaseItem(Number(event.target.value))}
-                  onKeyDown={event => {
-                    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-                    const choices = [1048828, 1048829, ...baseItemChoices.map(item => item.index)]
-                    const current = choices.indexOf(baseItem)
-                    const direction = event.key === 'ArrowDown' ? 1 : -1
-                    const next = (current + direction + choices.length) % choices.length
-                    event.preventDefault()
-                    setBaseItem(choices[next]!)
-                  }}
-                  className={SELECT_CLS}
-                  style={{ ...controlTarget, width: '100%', marginTop: 2 }}
-                >
-                  <option value={1048828}>(previous)</option>
-                  <option value={1048829}>(next)</option>
-                  {baseItemChoices.map(item => (
-                    <option key={item.index} value={item.index}>{item.label || '(blank)'}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-        )}
+              {requiresBaseField(showAs) && (
+                <label className={FIELD_CLS}>
+                  Base field
+                  <select
+                    aria-label="Base field"
+                    value={baseField}
+                    onChange={event => setBaseField(Number(event.target.value))}
+                    className={selectCls}
+                  >
+                    {availableBaseFields.map(field => (
+                      <option key={field.index} value={field.index}>{field.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
-        <div style={{ marginBottom: 16 }}>
-          <label style={{ display: 'block', marginBottom: 4, fontWeight: 500 }}>
+              {requiresBaseItem(showAs) && (
+                <div className={FIELD_CLS}>
+                  <label htmlFor="ov-pivot-base-item-search">Search base items</label>
+                  <input
+                    id="ov-pivot-base-item-search"
+                    aria-label="Search base items"
+                    type="search"
+                    value={baseItemSearch}
+                    onChange={event => setBaseItemSearch(event.target.value)}
+                    className={inputCls}
+                  />
+                  <select
+                    aria-label="Base item"
+                    value={baseItem}
+                    onChange={event => setBaseItem(Number(event.target.value))}
+                    onKeyDown={event => {
+                      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                      const choices = [1048828, 1048829, ...baseItemChoices.map(item => item.index)]
+                      const current = choices.indexOf(baseItem)
+                      const direction = event.key === 'ArrowDown' ? 1 : -1
+                      const next = (current + direction + choices.length) % choices.length
+                      event.preventDefault()
+                      setBaseItem(choices[next]!)
+                    }}
+                    className={selectCls}
+                  >
+                    <option value={1048828}>(previous)</option>
+                    <option value={1048829}>(next)</option>
+                    {baseItemChoices.map(item => (
+                      <option key={item.index} value={item.index}>{item.label || '(blank)'}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+
+          <label className={FIELD_CLS}>
             Number Format
             <select
               aria-label="Number Format"
               value={numFmtId}
               onChange={event => setNumFmtId(event.target.value)}
-              className={SELECT_CLS}
-              style={{ ...controlTarget, width: '100%', marginTop: 2 }}
+              className={selectCls}
             >
               <option value="">Default (none)</option>
               {PIVOT_VALUE_NUMFMT_PRESETS.map(preset => (
@@ -473,28 +435,17 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
               )}
             </select>
           </label>
-        </div>
 
-        {error && <p role="alert" style={{ color: 'var(--ov-color-error, #d32f2f)', margin: '8px 0' }}>{error}</p>}
+          {error && <p role="alert" className={ERROR_CLS}>{error}</p>}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button
-            type="button"
-            className={CONTROL_PRIMARY_BTN_CLS}
-            style={controlTarget}
-            disabled={busy}
-            onClick={() => void apply()}
-          >
-            OK
-          </button>
-          <button
-            type="button"
-            className={CONTROL_BTN_CLS}
-            style={controlTarget}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
+          <div className={dialogFooterCls}>
+            <button type="button" className={buttonCls('outline')} onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className={buttonCls('default')} disabled={busy} onClick={() => void apply()}>
+              OK
+            </button>
+          </div>
         </div>
       </section>
     </div>

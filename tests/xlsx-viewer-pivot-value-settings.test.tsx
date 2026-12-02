@@ -18,6 +18,7 @@ import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { FORCE_PAGED_LIMITS } from '../src/debug/forcePaged'
 import { ViewerKernel } from '../src/worker/viewerKernel'
 import type { WorkerCommand, WorkerReply } from '../src/xlsx/view/contracts'
+import { buttonCls, radioCls, tabCls } from '../src/components/ui/kit'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -448,5 +449,77 @@ describe('Pivot value field settings UI', () => {
       fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     })
     expect(screen.getByRole('alert').textContent).toContain('The custom name cannot be blank.')
+  })
+})
+
+describe('Value Field Settings on the kit (restyle stage 3)', () => {
+  const hasAll = (el: Element, cls: string) => cls.split(' ').every(name => el.classList.contains(name))
+
+  it('the tabs rove with ArrowRight, ArrowLeft, Home and End, and each move also selects its tab', () => {
+    render(<PivotValueSettingsDialog model={makeModel()} dataIndex={0} onApply={vi.fn()} onClose={vi.fn()} />)
+    const summary = screen.getByRole('tab', { name: 'Summarize Values By' }), showAs = screen.getByRole('tab', { name: 'Show Values As' })
+    expect(summary.tabIndex).toBe(0)
+    expect(showAs.tabIndex).toBe(-1)
+    summary.focus()
+    fireEvent.keyDown(summary, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(showAs)
+    expect(showAs.getAttribute('aria-selected')).toBe('true')
+    expect(showAs.tabIndex).toBe(0)
+    expect(screen.getByRole('tabpanel', { name: 'Show Values As' })).toBeTruthy()
+    fireEvent.keyDown(showAs, { key: 'Home' })
+    expect(document.activeElement).toBe(summary)
+    expect(summary.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(summary, { key: 'End' })
+    expect(document.activeElement).toBe(showAs)
+    expect(showAs.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(showAs, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(summary)
+    expect(screen.getByRole('tabpanel', { name: 'Summarize Values By' })).toBeTruthy()
+    expect(summary.className).toBe(tabCls(true))
+    expect(showAs.className).toBe(tabCls(false))
+  })
+
+  it('arrow keys in Custom Name do not move to a tab', () => {
+    render(<PivotValueSettingsDialog model={makeModel()} dataIndex={0} onApply={vi.fn()} onClose={vi.fn()} />)
+    const name = screen.getByLabelText('Custom Name')
+    expect(document.activeElement).toBe(name)
+    for (const key of ['ArrowRight', 'Home', 'End']) fireEvent.keyDown(name, { key })
+    expect(document.activeElement).toBe(name)
+  })
+
+  it('has no inline styles: the disabled Source Name takes the hover fill, and no undefined colour token remains', async () => {
+    render(<PivotValueSettingsDialog model={makeModel()} dataIndex={0} onApply={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} />)
+    const dialog = screen.getByRole('dialog', { name: 'Value Field Settings' })
+    const source = screen.getByLabelText('Source Name') as HTMLInputElement
+    expect(source.disabled).toBe(true)
+    expect(source.getAttribute('style')).toBeNull()
+    expect(source.classList.contains('ov:bg-hover')).toBe(true)
+    expect(source.classList.contains('ov:bg-field')).toBe(false)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
+    const alert = screen.getByRole('alert')
+    expect(alert.classList.contains('ov:text-error')).toBe(true)
+    expect(alert.classList.contains('ov:text-text')).toBe(false)
+    const inline = () => [...dialog.querySelectorAll('*'), dialog].map(node => node.getAttribute('style') ?? '').join(';')
+    expect(inline()).not.toMatch(/var\(--ov-color-(primary|error|surface-disabled)/)
+    expect(dialog.querySelectorAll('[style]').length + (dialog.hasAttribute('style') ? 1 : 0)).toBe(0)
+    fireEvent.click(screen.getByRole('tab', { name: 'Show Values As' }))
+    fireEvent.change(screen.getByLabelText('Show values as'), { target: { value: 'percentDiff' } })
+    expect(inline()).not.toMatch(/var\(--ov-color-(primary|error|surface-disabled)/)
+    expect(dialog.querySelectorAll('[style]').length).toBe(0)
+  })
+
+  it('the radios take radioCls in row labels, and the footer reads Cancel then OK in kit buttons', () => {
+    render(<PivotValueSettingsDialog model={makeModel()} dataIndex={0} onApply={vi.fn()} onClose={vi.fn()} />)
+    const radios = screen.getAllByRole('radio')
+    expect(radios.length).toBeGreaterThan(1)
+    for (const radio of radios) {
+      expect(radio.className).toBe(radioCls)
+      expect(radio.closest('label')!.classList.contains('ov:coarse:min-h-11')).toBe(true)
+    }
+    const cancel = screen.getByRole('button', { name: 'Cancel' }), ok = screen.getByRole('button', { name: 'OK' })
+    expect(hasAll(cancel, buttonCls('outline'))).toBe(true)
+    expect(hasAll(ok, buttonCls('default'))).toBe(true)
+    expect(cancel.compareDocumentPosition(ok) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cancel.parentElement).toBe(ok.parentElement)
   })
 })

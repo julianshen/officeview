@@ -10,6 +10,9 @@
  *  - sticky footers (S3-R6): scrolled to the middle, the field list's and the field menu's bottom sheets keep their
  *    footer flush with the sheet's bottom edge, so no content shows beneath it, and both footer buttons in full view;
  *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border;
+ *  - value settings, dark (Task 3): opened from a Values chip's Actions select, the panel paints the dark surface, the
+ *    active tab's underline is the accent token, ArrowRight moves to and selects the next tab, a blank Custom Name's
+ *    error paints the error token, the footer meets the panel's bottom edge, and Escape returns focus to the select;
  *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
  *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
  */
@@ -228,6 +231,53 @@ test.describe('restyled PivotTable Fields list', () => {
       expect(await style(list, 'background-color')).toBe(DARK_SURFACE)
       expect(await style(list.getByRole('heading', { name: 'PivotTable Fields' }), 'color')).toBe(await style(page.locator('[data-ov-theme-root]').first(), 'color'))
       for (const select of await list.locator('select').all()) expect(await style(select, 'border-top-color'), await nameOf(select)).toBe(INPUT_BORDER.dark)
+    })
+  })
+
+  test.describe('value settings, dark (Task 3)', () => {
+    test.use({ viewport: { width: 1280, height: 800 } })
+
+    test('surface, accent tab underline, arrow-key tabs, error token, flush footer, and Escape back to the opener', async ({ page }) => {
+      const list = await openFieldList(page, 'dark')
+      const opener = list.locator('select').filter({ has: page.locator('option[value="valueSettings"]') }).first()
+      await expect(opener).toBeVisible()
+      await opener.focus()
+      await opener.selectOption('valueSettings')
+      const dialog = page.getByRole('dialog', { name: 'Value Field Settings' })
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByLabel('Custom Name')).toBeFocused()
+      const panel = dialog.locator('section')
+      expect(await style(panel, 'background-color')).toBe(DARK_SURFACE)
+      expect(await style(dialog, 'background-color')).toBe(await tokenColour(page, '--ov-color-scrim'))
+      const accent = await tokenColour(page, '--ov-color-accent')
+      const summary = dialog.getByRole('tab', { name: 'Summarize Values By' }), showAs = dialog.getByRole('tab', { name: 'Show Values As' })
+      await expect.poll(() => style(summary, 'border-bottom-color')).toBe(accent)
+      expect(await style(summary, 'border-bottom-width')).toBe('2px')
+      await summary.focus()
+      await page.keyboard.press('ArrowRight')
+      await expect(showAs).toBeFocused()
+      await expect(showAs).toHaveAttribute('aria-selected', 'true')
+      await expect.poll(() => style(showAs, 'border-bottom-color')).toBe(accent)
+      await expect(dialog.getByRole('tabpanel', { name: 'Show Values As' })).toBeVisible()
+      for (const control of await dialog.locator('select, input[type="text"], input[type="search"]').all()) {
+        expect(await style(control, 'border-top-color'), await nameOf(control)).toBe(INPUT_BORDER.dark)
+      }
+      await dialog.getByLabel('Custom Name').fill('   ')
+      await dialog.getByRole('button', { name: 'OK', exact: true }).click()
+      const alert = dialog.getByRole('alert')
+      await expect(alert).toHaveText('The custom name cannot be blank.')
+      expect(await style(alert, 'color')).toBe(await tokenColour(page, '--ov-color-error'))
+      const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true }), ok = dialog.getByRole('button', { name: 'OK', exact: true })
+      const [cancelBox, okBox] = [(await cancel.boundingBox())!, (await ok.boundingBox())!]
+      expect(cancelBox.x, 'Cancel, then OK').toBeLessThan(okBox.x)
+      const edges = await panel.evaluate((node, foot) => {
+        const box = node.getBoundingClientRect(), border = Number.parseFloat(getComputedStyle(node).borderBottomWidth)
+        return { scroller: box.bottom - border, footer: foot!.getBoundingClientRect().bottom }
+      }, await ok.locator('xpath=..').elementHandle())
+      expect(Math.abs(edges.footer - edges.scroller), `footer bottom ${edges.footer} vs panel bottom ${edges.scroller}`).toBeLessThanOrEqual(1)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(opener).toBeFocused()
     })
   })
 })

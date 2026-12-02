@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { PivotFieldList } from '../src/components/xlsx/pivot/PivotFieldList'
 import { PivotFieldMenu } from '../src/components/xlsx/pivot/PivotFieldMenu'
 import type { PivotMenuModel } from '../src/components/xlsx/pivot/pivotClient'
+import { PivotGroupDialog } from '../src/components/xlsx/pivot/PivotGroupDialog'
+import { buttonCls, checkboxCls, inputCls } from '../src/components/ui/kit'
 
 afterEach(cleanup)
 
@@ -93,9 +95,11 @@ describe('pivot grouping UI', () => {
     action.focus()
     fireEvent.change(action, { target: { value: 'group' } })
     const dialog = screen.getByRole('dialog', { name: 'Group Grouped Date' })
-    const focusable = dialog.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')
-    const last = focusable.item(focusable.length - 1)!
-    const first = focusable.item(0)!
+    // The trap's stops (restyle stage 3): every enabled button, input, select or tabbable node, in document order.
+    const focusable = [...dialog.querySelectorAll<HTMLElement>('button, input, select, [tabindex]:not([tabindex="-1"])')].filter(node => !(node as HTMLInputElement).disabled)
+    const last = focusable[focusable.length - 1]!
+    const first = focusable[0]!
+    expect(last).toBe(screen.getByRole('button', { name: 'OK' }))
     const focusFirst = vi.spyOn(first, 'focus')
     last.focus()
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
@@ -131,5 +135,42 @@ describe('pivot grouping UI', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
     await vi.waitFor(() => expect(onApply).toHaveBeenCalledWith({ kind: 'groupDate', field: 0, periods: ['months'], daysInterval: 1 }))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('Group dialog on the kit (restyle stage 3)', () => {
+  const hasAll = (el: Element, cls: string) => cls.split(' ').every(name => el.classList.contains(name))
+  const dateField = model.fields[1]!
+
+  it('the footer reads Cancel then OK in kit buttons; checkboxes take checkboxCls in row labels; inputs inputCls; no inline styles', async () => {
+    render(<PivotGroupDialog field={dateField} date1904={false} onApply={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} />)
+    const dialog = screen.getByRole('dialog', { name: 'Group Grouped Date' })
+    const cancel = screen.getByRole('button', { name: 'Cancel' }), ok = screen.getByRole('button', { name: 'OK' })
+    expect(hasAll(cancel, buttonCls('outline'))).toBe(true)
+    expect(hasAll(ok, buttonCls('default'))).toBe(true)
+    expect(cancel.compareDocumentPosition(ok) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes.length).toBe(9)
+    for (const checkbox of checkboxes) {
+      expect(checkbox.className).toBe(checkboxCls)
+      expect(checkbox.closest('label')!.classList.contains('ov:coarse:min-h-11')).toBe(true)
+    }
+    for (const name of ['Starting at', 'Ending at', 'Number of days']) expect(hasAll(screen.getByLabelText(name), inputCls), name).toBe(true)
+    await act(async () => { fireEvent.click(ok) })
+    const alert = screen.getByRole('alert')
+    expect(alert.classList.contains('ov:text-error')).toBe(true)
+    expect(alert.classList.contains('ov:text-text')).toBe(false)
+    expect(dialog.querySelectorAll('[style]').length + (dialog.hasAttribute('style') ? 1 : 0)).toBe(0)
+  })
+
+  it('Shift+Tab from the first control wraps to OK, the last control; Tab from OK wraps back to the first', () => {
+    render(<PivotGroupDialog field={dateField} date1904={false} onApply={vi.fn()} onClose={vi.fn()} />)
+    const first = screen.getAllByRole('checkbox')[0]!
+    expect(document.activeElement).toBe(first)
+    const ok = screen.getByRole('button', { name: 'OK' })
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(ok)
+    fireEvent.keyDown(ok, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
   })
 })
