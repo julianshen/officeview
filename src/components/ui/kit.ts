@@ -7,7 +7,7 @@ const disabled = 'ov:disabled:opacity-50 ov:disabled:cursor-default'
 const coarseTarget = 'ov:coarse:min-h-11 ov:coarse:min-w-11'
 const control = `ov:rounded-control ov:text-base ${disabled} ${coarseTarget} ${focusRing}`
 
-const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-[500] ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ${control}`
+const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-[500] ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ${control}`
 
 const buttonVariants: Record<ButtonVariant, string> = {
   default: 'ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted',

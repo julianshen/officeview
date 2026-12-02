@@ -20,6 +20,17 @@ describe('ui kit', () => {
     }
   })
 
+  it('every builder that sets a transition turns it off under reduced motion', () => {
+    const variants = ['default', 'outline', 'ghost', 'destructive'] as const, sizes = ['default', 'sm', 'icon'] as const
+    const all = [
+      ...variants.flatMap(v => sizes.map(s => buttonCls(v, s))), inputCls, selectCls, checkboxCls, menuItemCls,
+      panelCls('popover'), panelCls('sheet'), separatorCls, sectionLabelCls, footnoteCls, alertCls, focusRing,
+    ]
+    const animated = all.filter(cls => /(^|\s)ov:(transition|duration-|animate-)/.test(cls))
+    expect(animated.length, 'buttons animate their colours').toBeGreaterThanOrEqual(12)
+    for (const cls of animated) expect(cls).toContain('ov:motion-reduce:transition-none')
+  })
+
   it('the checkbox is a 16 px native control with the accent colour, focus ring and disabled styles, and no 30 px box', () => {
     expect(checkboxCls).toContain('ov:size-4')
     expect(checkboxCls).toContain('ov:accent-accent')
