@@ -6,7 +6,7 @@ import type { ReactElement } from 'react'
 import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react'
 import { Icon } from './Icon'
 import { Tick } from './motion/presets'
-import { buttonCls, inputCls } from './ui/kit'
+import { iconButtonCls, inputCls } from './ui/kit'
 
 /** Shared control styling (spec §6.1, §6.8). Every control declares colour,
  * background, padding and border as ov: utilities, which beat host rules such
@@ -53,7 +53,7 @@ export function SearchBar({
   const status = indexing ? 'indexing…' : failure ?? (count === 0 ? (query ? `no matches${qualifier}` : '') : `${active + 1} of ${countLabel ?? count}${qualifier}`)
   const inline = variant === 'inline'
   // inline (a toolbar): the kit's field and ghost icon buttons; floating keeps its own overlay styling.
-  const arrow = inline ? `${buttonCls('ghost', 'icon')} ov:shrink-0 ov:text-icon` : `ov:h-7 ov:w-7 ov:rounded-control ov:bg-transparent ov:border ov:border-border ${ICON_BUTTON}`
+  const arrow = inline ? `${iconButtonCls} ov:shrink-0` : `ov:h-7 ov:w-7 ov:rounded-control ov:bg-transparent ov:border ov:border-border ${ICON_BUTTON}`
   const input = (
     <input
       ref={inputRef}

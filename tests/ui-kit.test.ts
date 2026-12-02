@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
-  alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
+  alertCls, buttonCls, checkboxCls, focusRing, footnoteCls, iconButtonCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls,
 } from '../src/components/ui/kit'
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
@@ -20,6 +20,15 @@ describe('ui kit', () => {
       expect(cls).toContain('ov:disabled:opacity-50')
       expect(cls).toContain('ov:disabled:cursor-default')
     }
+  })
+
+  it('the icon-tone ghost icon button draws its glyph in the icon colour, keeping the ghost icon button\'s other classes', () => {
+    const cls = iconButtonCls.split(/\s+/)
+    expect(cls).toContain('ov:text-icon')
+    expect(cls).not.toContain('ov:text-text')
+    const ghost = buttonCls('ghost', 'icon').split(/\s+/)
+    expect(new Set(cls)).toEqual(new Set(ghost.map(c => c === 'ov:text-text' ? 'ov:text-icon' : c)))
+    for (const c of ['ov:coarse:min-h-11', 'ov:coarse:min-w-11', 'ov:border-0', 'ov:bg-transparent', 'ov:p-0', 'ov:focus-visible:outline-ring', 'ov:motion-reduce:transition-none']) expect(cls).toContain(c)
   })
 
   it('every builder that sets a transition turns it off under reduced motion', () => {

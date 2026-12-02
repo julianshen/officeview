@@ -152,6 +152,32 @@ test.describe('one-row toolbar, dark', () => {
   })
 })
 
+test.describe('inline Find arrows', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`Previous and Next match draw in the icon colour, not the text colour (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme })
+      await openViewer(page, 'f2-1k.xlsx')
+      const facts = await page.evaluate(() => {
+        const root = document.querySelector('[data-officeview-sheet-instance]') as HTMLElement
+        const resolve = (token: string) => {
+          const probe = document.createElement('span')
+          probe.style.color = `var(${token})`
+          root.appendChild(probe)
+          const color = getComputedStyle(probe).color
+          probe.remove()
+          return color
+        }
+        const arrow = (name: string) => getComputedStyle(document.querySelector(`[aria-label="${name}"]`)!).color
+        return { icon: resolve('--ov-color-icon'), text: resolve('--ov-color-text'), prev: arrow('Previous match'), next: arrow('Next match') }
+      })
+      expect(facts.icon).not.toBe(facts.text)
+      expect(facts.prev).toBe(facts.icon)
+      expect(facts.next).toBe(facts.icon)
+    })
+  }
+})
+
 test.describe('toolbar, 240 px viewer', () => {
   test.use({ viewport: { width: 240, height: 700 } })
   test('no horizontal overflow and every control reachable, with a search status shown', async ({ page }) => {
