@@ -1009,15 +1009,17 @@ export async function prepareCompatibleDrawingContent<Paragraph = ContentParagra
   const payloadNames = ['chart', 'relIds', 'contentPart', 'wsp']
   type Prepared = Omit<PreparedCompatibleContent<Paragraph, Text>, 'selections'>
   type Result = { prepared?: Prepared; selections: ContentSelection[]; failure?: string }
-  const structuralFeature = (node: XmlNode, depth: number): string | undefined => {
+  // Word text-box paragraphs (`txbxContent`) go to the paragraph adapter, which shows Office Math itself (as linear
+  // text), so math there does not make the drawing unsupported.
+  const structuralFeature = (node: XmlNode, depth: number, wordText = false): string | undefined => {
     if (depth >= maxDepth) return 'drawing-depth'
     const uri = attrs(node).uri?.toLowerCase() ?? ''
     if (uri.includes('model3d')) return 'model3D'
     for (const [name, childNode] of orderedChildren(node)) {
       if (name === 'AlternateContent' || name === '#text') continue
-      if (name === 'm' || name === 'oMath' || name === 'oMathPara') return 'OMML'
+      if (name === 'm' || name === 'oMath' || name === 'oMathPara') { if (wordText) continue; return 'OMML' }
       if (name.toLowerCase() === 'model3d') return 'model3D'
-      const feature = structuralFeature(childNode, depth + 1)
+      const feature = structuralFeature(childNode, depth + 1, wordText || (name === 'txbxContent' && !!adapters.parseParagraph))
       if (feature) return feature
     }
     return undefined

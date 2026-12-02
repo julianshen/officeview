@@ -32,15 +32,40 @@ function wrap(text: string): string {
   return [...text].length <= 1 ? text : `(${text})`
 }
 
-/** Every `t` and `tab` below `node`, in document order, read with an explicit stack. */
+/** `w:sym` as text: its `char` hex code point, or `''` when invalid. */
+export function symbolText(node: XmlNode): string {
+  const value = attrs(node).char ?? ''
+  const cp = /^[0-9a-f]{1,6}$/i.test(value) ? parseInt(value, 16) : NaN
+  return Number.isInteger(cp) && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : ''
+}
+
+/** The text a leaf token contributes (math or Word run content), or undefined when `name` is not a token. */
+function token(name: string, node: XmlNode): string | undefined {
+  switch (name) {
+    case 't': return textOf(node)
+    case 'tab': return '\t'
+    case 'br': case 'cr': return '\n'
+    case 'sym': return symbolText(node)
+    case 'noBreakHyphen': return '\u2011'
+    case 'softHyphen': return ''
+    default: return undefined
+  }
+}
+
+/** Content that is not shown: tracked deletions and moves away, and a phantom whose `show` is off. */
+function hidden(name: string, node: XmlNode): boolean {
+  return name === 'del' || name === 'moveFrom' || name === 'delText' || (name === 'phant' && !flag(node, 'phantPr', 'show', true))
+}
+
+/** The visible tokens below `node`, in document order, read with an explicit stack. */
 function flat(node: XmlNode): string {
   let out = ''
   const stack: Array<[string, XmlNode]> = [['', node]]
   while (stack.length) {
     const [name, current] = stack.pop()!
-    if (name === 't') { out += textOf(current); continue }
-    if (name === 'tab') { out += '\t'; continue }
-    if (name.endsWith('Pr')) continue
+    const text = token(name, current)
+    if (text !== undefined) { out += text; continue }
+    if (name.endsWith('Pr') || hidden(name, current)) continue
     const children = orderedChildren(current).filter(([child]) => child !== '#text')
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
   }
@@ -60,18 +85,13 @@ function raw(node: XmlNode | undefined, depth: number): string {
 }
 
 function element(name: string, node: XmlNode, depth: number): string {
+  const text = token(name, node)
+  if (text !== undefined) return text
+  if (hidden(name, node)) return ''
   if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node)
   const part = (child: string) => raw(getChild(node, child), depth)
   const arg = (child: string) => wrap(part(child))
   switch (name) {
-    case 'r': {
-      let out = ''
-      for (const [tag, child] of orderedChildren(node)) {
-        if (tag === 't') out += textOf(child)
-        else if (tag === 'tab') out += '\t'
-      }
-      return out
-    }
     case 'f': {
       const type = prop(node, 'fPr', 'type', 'bar')
       return `${arg('num')}${type === 'noBar' ? '¦' : '/'}${arg('den')}`
@@ -100,7 +120,7 @@ function element(name: string, node: XmlNode, depth: number): string {
     case 'limUpp': return `${part('e')}┴${arg('lim')}`
     case 'm': return `■(${getChildren(node, 'mr').map(row => getChildren(row, 'e').map(e => raw(e, depth)).join('&')).join('@')})`
     case 'eqArr': return `█(${getChildren(node, 'e').map(e => raw(e, depth)).join('@')})`
-    case 'phant': return flag(node, 'phantPr', 'show', true) ? part('e') : ''
+    case 'phant': return part('e')
     default: return raw(node, depth)
   }
 }
