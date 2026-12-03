@@ -20,6 +20,8 @@ export interface TimelineLayerProps {
 const hiddenButton: CSSProperties = { position: 'absolute', boxSizing: 'border-box', margin: 0, padding: 0, border: 0, background: 'transparent', color: 'transparent', overflow: 'hidden', cursor: 'pointer', pointerEvents: 'auto' }
 /** The level select sits on the paper, so its chevron takes the light theme's icon colour whichever theme the chrome is in. */
 const levelSelectStyle = { border: '1px solid #8b8b93', borderRadius: 'var(--ov-radius-item)', backgroundColor: '#ffffff', color: '#242424', padding: '0 20px 0 4px', '--ov-color-icon': '#3f3f46' } as CSSProperties
+/** The paper's focus ring colour (4.83:1 on white) in both themes: every focusRing inside the layer resolves to it. */
+const paperRing = { '--ov-color-ring': '#71717a' } as CSSProperties
 const levels: readonly TimelineLevel[] = ['years', 'quarters', 'months', 'days']
 const periodName = (period: { label: string; group?: string }): string => [period.label, period.group].filter(Boolean).join(' ')
 
@@ -90,7 +92,7 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
   const styleAt = (rect: { x: number; y: number; width: number; height: number }): CSSProperties => ({ ...hiddenButton, left: rect.x, top: rect.y, width: Math.max(0, rect.width), height: Math.max(0, rect.height) })
   const periodStart = (period: typeof periods[number]) => period.start
   return <div ref={root} role="group" aria-label={`${model.caption ?? model.name} timeline`} data-officeview-ui="timeline-layer" data-timeline-name={model.name}
-    style={{ position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none' }}
+    style={{ position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none', ...paperRing }}
     onPointerDown={event => { pointerStart.current = pointIndex(event) ?? null; pointerDragged.current = false }}
     onPointerMove={event => { const index = pointIndex(event); if (pointerStart.current !== null && index !== undefined && index !== pointerStart.current) pointerDragged.current = true }}
     onPointerUp={() => {

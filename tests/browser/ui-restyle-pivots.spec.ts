@@ -22,7 +22,8 @@
  *    the white paper, so they keep fixed paper-context colours: the Timeline level select paints a white fill, the
  *    #8b8b93 border and a #3f3f46 chevron (not the dark theme's light icon colour), the Clear timeline selection
  *    button its #888 border, the slicer's Clear Filter its #8a8886 border, all with the 4 px item radius, and a
- *    keyboard-focused control draws the ring outline;
+ *    keyboard-focused control draws the ring outline in the paper's #71717a (rgb(113,113,122)) in dark mode, a slicer item's
+ *    ring being drawn inside its box;
  *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
  *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
  */
@@ -351,13 +352,15 @@ test.describe('slicer and timeline controls over the paper (Task 4, S3-R2)', () 
     await expect(root).toBeAttached({ timeout: 30_000 })
     return root
   }
-  /** A programmatic focus after a key press draws the ring (:focus-visible); the outline is the ring token. */
+  /** A programmatic focus after a key press draws the ring (:focus-visible), in the paper's ring colour whatever the theme (S3-R8). */
+  const PAPER_RING = 'rgb(113, 113, 122)'
   const ringOn = async (page: Page, control: Locator) => {
     await page.keyboard.press('Shift')
     await control.focus()
     expect(await style(control, 'outline-style'), 'ring style').toBe('solid')
     expect(await style(control, 'outline-width')).toBe('2px')
-    expect(await style(control, 'outline-color')).toBe(await tokenColour(page, '--ov-color-ring'))
+    expect(await style(control, 'outline-color')).toBe(PAPER_RING)
+    expect(await tokenColour(page, '--ov-color-ring'), 'the chrome ring token itself is the dark theme one').not.toBe(PAPER_RING)
   }
 
   test('the Timeline level select stays a white, bordered, chevroned control on the paper in dark mode', async ({ page }) => {
@@ -393,5 +396,12 @@ test.describe('slicer and timeline controls over the paper (Task 4, S3-R2)', () 
     const items = layer.locator('[data-slicer-item]')
     expect(await items.count()).toBeGreaterThan(1)
     await ringOn(page, items.first())
+    // The item's ring is drawn inside its box, so the layer's overflow clip cannot cut it.
+    expect(await style(items.first(), 'outline-offset')).toBe('-2px')
+    for (const item of await items.all()) {
+      await item.focus()
+      const box = (await item.boundingBox())!, layerBox = (await layer.boundingBox())!
+      expect(inside(box, layerBox), 'the item and so its inside ring lie within the layer').toBe(true)
+    }
   })
 })

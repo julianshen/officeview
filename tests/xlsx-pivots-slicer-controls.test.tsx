@@ -54,15 +54,19 @@ describe('interactive slicer layer', () => {
     }
   })
 
-  it('gives every item button the focus ring and keeps its workbook-drawn border and fill', () => {
+  it('gives every item button an inside focus ring on the paper ring colour and keeps its workbook-drawn border and fill', () => {
     const controller = new SlicerController([model], { apply: vi.fn(), announce: vi.fn() })
     render(<SlicerLayer model={model} box={box} window={window} viewport={{ width: 400, height: 300 }} controller={controller} />)
     const items = [...document.querySelectorAll<HTMLButtonElement>('[data-slicer-item]')]
     expect(items).toHaveLength(3)
     for (const item of items) {
-      expect(item.className).toBe(focusRing)
+      const classes = item.className.split(' ')
+      expect(classes).toContain('ov:focus-visible:-outline-offset-2')
+      expect(classes).not.toContain('ov:focus-visible:outline-offset-2')
+      expect(classes).toEqual(expect.arrayContaining(focusRing.split(' ').filter(name => !name.endsWith('outline-offset-2'))))
       expect(item.style.borderRadius).toBe('3px')
     }
+    expect((document.querySelector('[data-officeview-ui="slicer-layer"]') as HTMLElement).style.getPropertyValue('--ov-color-ring')).toBe('#71717a')
   })
 
   it('maps Arrow navigation and Enter to the measured single-item action, and Escape restores the grid focus', async () => {

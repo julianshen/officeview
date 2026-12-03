@@ -20,6 +20,10 @@ export interface SlicerLayerProps {
 
 /** The Multi-Select and Clear Filter buttons: bordered like the items, in the paper context's fixed colours. */
 const headerButtonStyle: CSSProperties = { border: '1px solid #8a8886', borderRadius: 'var(--ov-radius-item)', background: '#f3f2f1', color: '#242424' }
+/** The paper's focus ring colour (4.83:1 on white) in both themes: every focusRing inside the layer resolves to it. */
+const paperRing = { '--ov-color-ring': '#71717a' } as CSSProperties
+/** An item's ring is drawn inside its box, so the layer's overflow clip cannot cut it at the viewport edge. */
+const itemFocusRing = focusRing.replace('ov:focus-visible:outline-offset-2', 'ov:focus-visible:-outline-offset-2')
 const buttonStyle: CSSProperties = { position: 'absolute', boxSizing: 'border-box', margin: 0, padding: 0, overflow: 'hidden', font: 'inherit', lineHeight: 'normal', whiteSpace: 'nowrap', textOverflow: 'ellipsis', cursor: 'pointer' }
 
 /** Accessible controls over the canvas-painted slicer. The visible item set is bounded by the drawing's viewport box. */
@@ -74,12 +78,12 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
     buttons[next]?.focus()
   }
   return <div ref={root} role="group" aria-label={`${model.caption ?? model.name} slicer`} data-officeview-ui="slicer-layer" data-slicer-name={model.name}
-    style={{ position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none' }}>
+    style={{ position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none', ...paperRing }}>
     {visible.map(({ item: placed, box: target }) => {
       const item = model.items[placed.index]!
       const paint = model.appearance?.items[placed.state]
       const name = `${item.label || '(blank)'}, ${item.selected ? 'selected' : 'not selected'}${item.noData ? ', no data' : ''}`
-      return <button key={item.id} type="button" className={focusRing} data-slicer-item="" tabIndex={-1} aria-label={name} aria-pressed={item.selected} disabled={item.noData}
+      return <button key={item.id} type="button" className={itemFocusRing} data-slicer-item="" tabIndex={-1} aria-label={name} aria-pressed={item.selected} disabled={item.noData}
         onClick={event => invoke(item.id, event)}
         onKeyDown={event => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); focusOffset(event.currentTarget, 1) }

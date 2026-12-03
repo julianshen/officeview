@@ -195,6 +195,7 @@ describe('interactive timeline layer', () => {
     expect(clear.style.borderRadius).toBe('var(--ov-radius-item)')
     expect(clear.className).toBe(focusRing)
     for (const control of [level, clear]) expect(control.getAttribute('style')).not.toMatch(/var\(--ov-color/)
+    expect((document.querySelector('[data-officeview-ui="timeline-layer"]') as HTMLElement).style.getPropertyValue('--ov-color-ring')).toBe('#71717a')
   })
 
   it('fails closed on drag, scroll and cancelled pointer input without changing the committed selection', async () => {
