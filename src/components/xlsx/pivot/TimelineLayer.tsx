@@ -3,7 +3,7 @@ import { logicalToViewport, type ViewportSize } from '../../../xlsx/view/scrollW
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
 import { focusRing } from '../../ui/kit'
-import { paperHit } from './paperHit'
+import { bottomLimit, paperHit } from './paperHit'
 import { PX_PER_PT } from '../../../xlsx/pivots/index'
 import { timelineLayout } from '../../../xlsx/pivots/slicers/paint'
 import type { Box, TimelineLevel, TimelineModel } from '../../../xlsx/pivots/slicers/model'
@@ -64,10 +64,14 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
   if (!periods.length) return null
   const levelBox = layout.level ? place(layout.level.right - 76, layout.level.baseline - 20, 76, 20, false) : undefined
   const clearBox = place(box.x + Math.max(6, box.width - 138), box.y + 30, 62, 24, false)
-  // On a coarse pointer the two header controls reach the 44 px target (S3-R9). Clear is drawn over the select's
-  // left edge, so where they share a row Clear's hit area stops at the select's left edge.
-  const levelHit = levelBox && paperHit(levelBox, viewport)
-  const clearHit = clearBox && paperHit(clearBox, viewport, levelBox && clearBox.y < levelBox.y + levelBox.height && levelBox.y < clearBox.y + clearBox.height ? { right: levelBox.x } : {})
+  // On a coarse pointer the two header controls reach the 44 px target (S3-R9), never down onto a period. Clear is
+  // drawn over the select's left edge, so where they share a row Clear's hit area stops at the select's left edge.
+  const periodRects = periods.map(period => period.rect)
+  const levelHit = levelBox && paperHit(levelBox, viewport, { bottom: bottomLimit(levelBox, periodRects) })
+  const clearHit = clearBox && paperHit(clearBox, viewport, {
+    bottom: bottomLimit(clearBox, periodRects),
+    right: levelBox && clearBox.y < levelBox.y + levelBox.height && levelBox.y < clearBox.y + clearBox.height ? levelBox.x : undefined,
+  })
   const trackBox = layout.track ? place(layout.track.x, layout.track.y, layout.track.width, layout.track.height, false) : undefined
   const visibleIndex = (index: number) => Math.max(0, Math.min(periods.length - 1, index))
   const announce = (message: string) => { root.current?.setAttribute('aria-label', `${model.caption ?? model.name} timeline. ${message}`); controller.report(message) }

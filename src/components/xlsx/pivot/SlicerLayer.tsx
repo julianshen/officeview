@@ -3,7 +3,7 @@ import { logicalToViewport, type ViewportSize } from '../../../xlsx/view/scrollW
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
 import { focusRing } from '../../ui/kit'
-import { paperHit } from './paperHit'
+import { bottomLimit, paperHit } from './paperHit'
 import { PX_PER_PT } from '../../../xlsx/pivots/index'
 import { slicerLayout } from '../../../xlsx/pivots/slicers/paint'
 import type { Box, SlicerModel } from '../../../xlsx/pivots/slicers/model'
@@ -71,7 +71,7 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
   // down onto an item below it. Multi-Select is always disabled, so it has none.
   const clearHit = clearBox && paperHit(clearBox, viewport, {
     left: multiBox ? multiBox.x + multiBox.width : undefined,
-    bottom: Math.min(...visible.map(entry => entry.box).filter(item => item.y >= clearBox.y + clearBox.height && item.x < clearBox.x + clearBox.width && clearBox.x < item.x + item.width).map(item => item.y)),
+    bottom: bottomLimit(clearBox, visible.map(entry => entry.box)),
   })
   const invoke = (id: number, event: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) {

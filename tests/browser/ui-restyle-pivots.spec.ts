@@ -686,4 +686,17 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     await level.blur()
     expect(await style(box, 'outline-style'), 'no ring once focus leaves').toBe('none')
   })
+
+  test('zoomed far out, the timeline\'s header hit areas stop above the periods (PR #134 review)', async ({ page }) => {
+    const layer = await openOn(page, 'timeline-light1-months.xlsx', 'timeline-layer', 'coarse')
+    await layer.getByRole('button', { name: 'Clear timeline selection' }).evaluate(node => node.removeAttribute('disabled'))
+    const zoomOut = page.getByRole('button', { name: 'Zoom out' })
+    while (await zoomOut.isEnabled()) await zoomOut.click()
+    await page.getByRole('grid').focus()
+    await page.keyboard.press('Control+Home')
+    // On a coarse pointer the select's border box is its hit area; the span behind it is what is drawn.
+    const drawn = layer.locator('[data-ov-paper-box]')
+    await expect.poll(async () => (await drawn.boundingBox())?.height ?? 99, 'the header is drawn far below 44 px').toBeLessThan(12)
+    expect(await ownBoxes(layer.locator('[data-timeline-index]')), 'every period keeps its whole box').toBe(true)
+  })
 })

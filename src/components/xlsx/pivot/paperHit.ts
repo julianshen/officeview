@@ -34,3 +34,9 @@ export function paperHit(box: ViewBox, layer: { width: number; height: number },
   const [top, bottom] = reach(box.y, box.y + box.height, Math.max(0, limits.top ?? 0), Math.min(layer.height, limits.bottom ?? layer.height))
   return { '--ov-hit-t': `${top}px`, '--ov-hit-r': `${right}px`, '--ov-hit-b': `${bottom}px`, '--ov-hit-l': `${left}px` } as CSSProperties
 }
+
+/** The top edge of the nearest of `others` drawn wholly below `box` in a shared column: the hit area's `bottom` limit. */
+export function bottomLimit(box: ViewBox, others: readonly ViewBox[]): number | undefined {
+  const below = others.filter(other => other.y >= box.y + box.height && other.x < box.x + box.width && box.x < other.x + other.width)
+  return below.length ? Math.min(...below.map(other => other.y)) : undefined
+}
