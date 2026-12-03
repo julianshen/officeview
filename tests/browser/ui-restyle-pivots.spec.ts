@@ -9,6 +9,10 @@
  *  - zoom controls (S3-R5): with the list docked, the floating zoom controls sit inside the grid pane and clear of the list;
  *  - sticky footers (S3-R6): scrolled to the middle, the field list's and the field menu's bottom sheets keep their
  *    footer flush with the sheet's bottom edge, so no content shows beneath it, and both footer buttons in full view;
+ *  - sticky heading: scrolled to the middle, the field list's heading row (title and Close) stays flush with the top
+ *    of the docked panel and of the phone sheet, so no content shows above it;
+ *  - field menu inset: every select and text input in the field menu, the condition editors' included, shares one
+ *    left and right edge, on the phone sheet and the desktop dropdown;
  *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border;
  *  - value settings, dark (Task 3): opened from a Values chip's Actions select, the panel paints the dark surface, the
  *    active tab's underline is the accent token, ArrowRight moves to and selects the next tab, a blank Custom Name's
@@ -103,6 +107,30 @@ async function footerFlushMidScroll(sheet: Locator, footer: Locator, buttons: Lo
   }
 }
 
+/** Scrolls a panel to the middle, then checks its heading row meets the panel's top edge, so no content shows above it. */
+async function headerFlushMidScroll(panel: Locator): Promise<void> {
+  const range = await panel.evaluate(node => node.scrollHeight - node.clientHeight)
+  expect(range, 'the panel scrolls').toBeGreaterThan(40)
+  await panel.evaluate(node => { node.scrollTop = Math.round((node.scrollHeight - node.clientHeight) / 2) })
+  const edges = await panel.evaluate(node => {
+    const box = node.getBoundingClientRect(), border = Number.parseFloat(getComputedStyle(node).borderTopWidth)
+    const header = node.querySelector('header')!.getBoundingClientRect(), title = node.querySelector('h2')!.getBoundingClientRect()
+    const close = node.querySelector('[aria-label="Close field list"]')!.getBoundingClientRect()
+    // Just inside the scroller's top edge, and 2 px in from each side at the heading row's middle (below the sheet's
+    // rounded corners): every point is the heading row's, so nothing scrolled under it (a focused control's ring
+    // included) shows above or beside it.
+    const inner = node.clientWidth, left = box.left + node.clientLeft, mid = (header.top + header.bottom) / 2
+    const strip = [[2, mid], [inner * 0.5, box.top + border + 1], [inner - 2, mid]].map(([x, y]) => node.querySelector('header')!.contains(document.elementFromPoint(left + x!, y!)))
+    return { scroller: box.top + border, header: header.top, title: title.top, titleHit: node.querySelector('h2')!.contains(document.elementFromPoint(title.left + 4, title.top + title.height / 2)),
+      closeHit: node.querySelector('[aria-label="Close field list"]')!.contains(document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2)), strip }
+  })
+  expect(Math.abs(edges.header - edges.scroller), `header top ${edges.header} vs panel top ${edges.scroller}`).toBeLessThanOrEqual(1)
+  expect(edges.title, 'the title is below the panel top').toBeGreaterThan(edges.scroller)
+  expect(edges.titleHit, 'the title is not covered').toBe(true)
+  expect(edges.closeHit, 'Close field list is not covered').toBe(true)
+  expect(edges.strip, 'no content shows above the heading row').toEqual([true, true, true])
+}
+
 const nameOf = async (control: Locator) => (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? ''
 
 test.describe('restyled PivotTable Fields list', () => {
@@ -142,6 +170,14 @@ test.describe('restyled PivotTable Fields list', () => {
         expect(await button.evaluate(node => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }), `${name} is not covered`).toBe(true)
       }
       expect(await list.evaluate(node => node.scrollWidth - node.clientWidth), 'horizontal overflow').toBeLessThanOrEqual(0)
+    })
+
+    test('scrolled to the middle, the heading row stays at the top of the docked panel', async ({ page }) => {
+      // A short window, so the docked list scrolls.
+      await page.setViewportSize({ width: 1280, height: 480 })
+      const list = await openFieldList(page, 'light')
+      expect(await list.getAttribute('data-pivot-field-list')).toBe('docked')
+      await headerFlushMidScroll(list)
     })
 
     test('the floating zoom controls sit inside the grid pane and clear of the docked list (S3-R5)', async ({ page }) => {
@@ -223,6 +259,12 @@ test.describe('restyled PivotTable Fields list', () => {
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
       const close = list.getByRole('button', { name: 'Close', exact: true })
       await footerFlushMidScroll(list, close.locator('xpath=..'), [list.getByRole('button', { name: 'Reset to saved view' }), close])
+    })
+
+    test('the field list sheet: scrolled to the middle, the heading row stays at the sheet top', async ({ page }) => {
+      const list = await openFieldList(page, 'light')
+      test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      await headerFlushMidScroll(list)
     })
 
     test('the field menu sheet: scrolled to the middle, the footer meets the sheet bottom and Cancel and OK are in view', async ({ page }) => {
