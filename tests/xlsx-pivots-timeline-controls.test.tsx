@@ -184,12 +184,13 @@ describe('interactive timeline layer', () => {
     const { controller } = setup()
     render(<TimelineLayer model={model} box={box} window={window} viewport={{ width: 1000, height: 400 }} controller={controller} />)
     const level = screen.getByRole('combobox', { name: 'Timeline level' })
-    expect(level.style.border).toBe('1px solid rgb(139, 139, 147)')
-    expect(level.style.backgroundColor).toBe('rgb(255, 255, 255)')
-    expect(level.style.color).toBe('rgb(36, 36, 36)')
-    expect(level.style.borderRadius).toBe('var(--ov-radius-item)')
+    // The select's paper drawing lives in the stylesheet (a coarse-pointer media rule grows its hit area, S3-R9, and a
+    // media query cannot override inline declarations); the browser spec reads the computed values.
+    expect(level.hasAttribute('data-ov-paper-select')).toBe(true)
+    const sheet = readFileSync(`${__dirname}/../src/styles/officeview.css`, 'utf8')
+    const paperRule = /\[data-ov-theme-root\] select\[data-ov-paper-select\],\s*\[data-ov-theme-root\] \[data-ov-paper-box\] \{([^}]*)\}/.exec(sheet)?.[1] ?? ''
+    for (const declaration of ['border: 1px solid #8b8b93;', 'background-color: #ffffff;', 'color: #242424;', 'border-radius: var(--ov-radius-item);', '--ov-color-icon: #3f3f46;']) expect(paperRule).toContain(declaration)
     expect(level.className.split(' ')).toEqual(expect.arrayContaining(['ov:select-chevron', ...focusRing.split(' ')]))
-    expect(level.style.getPropertyValue('--ov-color-icon')).toBe('#3f3f46')
     const clear = screen.getByRole('button', { name: 'Clear timeline selection' })
     expect(clear.style.border).toBe('1px solid rgb(136, 136, 136)')
     expect(clear.style.borderRadius).toBe('var(--ov-radius-item)')

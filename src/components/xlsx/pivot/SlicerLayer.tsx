@@ -3,6 +3,7 @@ import { logicalToViewport, type ViewportSize } from '../../../xlsx/view/scrollW
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
 import { focusRing } from '../../ui/kit'
+import { paperHit } from './paperHit'
 import { PX_PER_PT } from '../../../xlsx/pivots/index'
 import { slicerLayout } from '../../../xlsx/pivots/slicers/paint'
 import type { Box, SlicerModel } from '../../../xlsx/pivots/slicers/model'
@@ -18,8 +19,10 @@ export interface SlicerLayerProps {
   invoker?: HTMLElement
 }
 
-/** The Multi-Select and Clear Filter buttons: bordered like the items, in the paper context's fixed colours. */
-const headerButtonStyle: CSSProperties = { border: '1px solid #8a8886', borderRadius: 'var(--ov-radius-item)', background: '#f3f2f1', color: '#242424' }
+/** The Multi-Select and Clear Filter buttons: bordered like the items, in the paper context's fixed colours. Overflow
+ * stays visible for Clear Filter's coarse-pointer hit area (its ::after); the label span keeps the ellipsis. */
+const headerButtonStyle: CSSProperties = { border: '1px solid #8a8886', borderRadius: 'var(--ov-radius-item)', background: '#f3f2f1', color: '#242424', overflow: 'visible' }
+const headerLabelStyle: CSSProperties = { display: 'block', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }
 /** The paper's focus ring colour (4.83:1 on white) in both themes: every focusRing inside the layer resolves to it. */
 const paperRing = { '--ov-color-ring': '#71717a' } as CSSProperties
 /** An item's ring is drawn inside its box, so the layer's overflow clip cannot cut it at the viewport edge. */
@@ -61,6 +64,12 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
   // cover first-row items and steal their clicks (PR #60 review 4485611461).
   const multiBox = model.showCaption ? place(Math.max(box.x, box.x + box.width - 112), box.y, 58, 19 * PX_PER_PT) : undefined
   const clearBox = model.showCaption ? place(Math.max(box.x, box.x + box.width - 54), box.y, 48, 19 * PX_PER_PT) : undefined
+  // On a coarse pointer Clear Filter's hit area reaches the 44 px target (S3-R9): never left over Multi-Select, never
+  // down onto an item below it. Multi-Select is always disabled, so it has none.
+  const clearHit = clearBox && paperHit(clearBox, viewport, {
+    left: multiBox ? multiBox.x + multiBox.width : undefined,
+    bottom: Math.min(...visible.map(entry => entry.box).filter(item => item.y >= clearBox.y + clearBox.height && item.x < clearBox.x + clearBox.width && clearBox.x < item.x + item.width).map(item => item.y)),
+  })
   const invoke = (id: number, event: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
       controller.toggleMultiSelect(model.name, true)
@@ -111,9 +120,9 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
     {captionBox && <span aria-hidden="true" style={{ position: 'absolute', left: captionBox.x, top: captionBox.y, height: captionBox.height,
       lineHeight: `${19 * PX_PER_PT * zoom}px`, maxWidth: captionBox.width, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', fontWeight: 700 }}>{model.caption ?? model.name}</span>}
     {multiBox && <button type="button" className={focusRing} disabled aria-label="Multi-Select unavailable" aria-pressed={controller.multiSelect(model.name)} title="Not available: this interaction has not been measured in Excel."
-      style={{ ...buttonStyle, left: multiBox.x, top: multiBox.y, width: multiBox.width, height: multiBox.height, pointerEvents: 'auto', ...headerButtonStyle }}>Multi-Select</button>}
-    {clearBox && <button type="button" className={focusRing} aria-label="Clear Filter" disabled={!restricted}
+      style={{ ...buttonStyle, left: multiBox.x, top: multiBox.y, width: multiBox.width, height: multiBox.height, pointerEvents: 'auto', ...headerButtonStyle }}><span style={headerLabelStyle}>Multi-Select</span></button>}
+    {clearBox && <button type="button" className={focusRing} data-ov-paper-hit="" aria-label="Clear Filter" disabled={!restricted}
       onClick={() => void controller.clearSlicer(model.name, new AbortController().signal)}
-      style={{ ...buttonStyle, left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, pointerEvents: 'auto', ...headerButtonStyle }}>Clear Filter</button>}
+      style={{ ...buttonStyle, left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, pointerEvents: 'auto', ...headerButtonStyle, ...clearHit }}><span style={headerLabelStyle}>Clear Filter</span></button>}
   </div>
 }

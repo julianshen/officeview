@@ -24,6 +24,10 @@
  *    button its #888 border, the slicer's Clear Filter its #8a8886 border, all with the 4 px item radius, and a
  *    keyboard-focused control draws the ring outline in the paper's #71717a (rgb(113,113,122)) in dark mode, a slicer item's
  *    ring being drawn inside its box;
+ *  - coarse pointer (S3-R9, hasTouch at 1280 x 800): measured by elementFromPoint, the slicer's Clear Filter and the
+ *    timeline's level select and Clear reach a 44 x 44 hit area without taking a pixel from an item, a period, each
+ *    other or the column headers; at zoom 1 the slicer's header has only ~42 px between the headers and its first item,
+ *    so there Clear Filter takes all of it (and 44 x 44 once zoomed in). Their drawn pixels match a fine pointer's.
  *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
  *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
  */
@@ -403,5 +407,161 @@ test.describe('slicer and timeline controls over the paper (Task 4, S3-R2)', () 
       const box = (await item.boundingBox())!, layerBox = (await layer.boundingBox())!
       expect(inside(box, layerBox), 'the item and so its inside ring lie within the layer').toBe(true)
     }
+  })
+})
+
+test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, hasTouch: true })
+
+  const openOn = async (page: Page, file: string, layer: string, pointer: 'coarse' | 'fine'): Promise<Locator> => {
+    const body = readFileSync(fileURLToPath(new URL(`../fixtures/xlsx-pivots/${file}`, import.meta.url)))
+    await page.route(url => url.pathname === '/__fixtures/restyle-hit.xlsx', route => route.fulfill({ body, contentType: 'application/octet-stream' }))
+    await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-hit.xlsx', theme: 'light' })}`)
+    await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
+    const root = page.locator(`[data-officeview-ui=${layer}]`)
+    await expect(root).toBeAttached({ timeout: 30_000 })
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), `the context is a ${pointer} pointer`).toBe(pointer === 'coarse')
+    return root
+  }
+
+  /**
+   * A control's drawn box: its border box, or, for the Timeline level select on a coarse pointer, where its border box
+   * is the hit area (transparent borders), the [data-ov-paper-box] span drawn behind it.
+   */
+  const drawnBox = (control: Element): Box => {
+    const behind = control.previousElementSibling
+    const r = (control.tagName === 'SELECT' && behind?.matches('[data-ov-paper-box]') && getComputedStyle(behind).display !== 'none' ? behind : control).getBoundingClientRect()
+    return { x: r.x, y: r.y, width: r.width, height: r.height }
+  }
+
+  /**
+   * Samples every CSS pixel within 32 px of a control and keeps those where elementFromPoint resolves to the control
+   * or its label span (a button's ::after resolves to the button), so the hit area is measured as tapped, neighbours included.
+   * Returns the drawn box, the largest all-hit square, and the hit run through the drawn centre on each axis.
+   */
+  const hitAreas = (layer: Locator, names: string[]) => layer.evaluate((root, [labels, drawnSrc]) => {
+    const drawn = new Function(`return ${drawnSrc}`)() as (control: Element) => Box
+    return labels.map(label => {
+      const control = root.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+      const box = drawn(control), pad = 32
+      const x0 = Math.floor(box.x - pad), y0 = Math.floor(box.y - pad), w = Math.ceil(box.width + 2 * pad), h = Math.ceil(box.height + 2 * pad)
+      const hit = (x: number, y: number) => control.contains(document.elementFromPoint(x + 0.5, y + 0.5))
+      let best = { size: 0, x: 0, y: 0 }, prev = new Array<number>(w).fill(0)
+      for (let j = 0; j < h; j++) {
+        const row = new Array<number>(w).fill(0)
+        for (let i = 0; i < w; i++) {
+          if (!hit(x0 + i, y0 + j)) continue
+          row[i] = 1 + (i > 0 ? Math.min(prev[i]!, row[i - 1]!, prev[i - 1]!) : 0)
+          if (row[i]! > best.size) best = { size: row[i]!, x: x0 + i + 1 - row[i]!, y: y0 + j + 1 - row[i]! }
+        }
+        prev = row
+      }
+      const cx = Math.floor(box.x + box.width / 2), cy = Math.floor(box.y + box.height / 2)
+      let top = cy, bottom = cy, left = cx, right = cx
+      while (top > y0 && hit(cx, top - 1)) top--
+      while (bottom < y0 + h && hit(cx, bottom + 1)) bottom++
+      while (left > x0 && hit(left - 1, cy)) left--
+      while (right < x0 + w && hit(right + 1, cy)) right++
+      return { label, drawn: box, square: { x: best.x, y: best.y, width: best.size, height: best.size }, run: { top, bottom: bottom + 1, left, right: right + 1 } }
+    })
+  }, [names, drawnBox.toString()] as const)
+
+  /** True when every sampled pixel of each box (inset by one) still resolves to its own control. */
+  const ownBoxes = (locator: Locator) => locator.evaluateAll(nodes => nodes.every(node => {
+    const r = node.getBoundingClientRect()
+    for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y += 2) for (let x = Math.ceil(r.left) + 1; x < r.right - 1; x += 4) {
+      if (!node.contains(document.elementFromPoint(x + 0.5, y + 0.5))) return false
+    }
+    return true
+  }))
+
+  /**
+   * The controls' drawn pixels on a coarse pointer equal a fine pointer's: the hit area is invisible. The grid's
+   * headers are taller on a coarse pointer, so each page is clipped around its own drawn box.
+   */
+  async function sameDrawing(page: Page, file: string, layer: string, names: string[]): Promise<void> {
+    const clips = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, [labels, drawnSrc]) => {
+      const drawn = new Function(`return ${drawnSrc}`)() as (control: Element) => Box
+      return labels.map(label => {
+        const r = drawn(root.querySelector(`[aria-label="${label}"]`)!)
+        return { x: Math.floor(r.x) - 4, y: Math.floor(r.y) - 4, width: Math.ceil(r.width) + 8, height: Math.ceil(r.height) + 8, fraction: [r.x % 1, r.y % 1] }
+      })
+    }, [names, drawnBox.toString()] as const)
+    // hasTouch: false explicitly: a context opened beside a touch one otherwise matches pointer: coarse in Chromium.
+    const fine = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, baseURL: test.info().project.use.baseURL })
+    try {
+      const other = await fine.newPage()
+      await openOn(other, file, layer, 'fine')
+      const [coarseClips, fineClips] = [await clips(page), await clips(other)]
+      for (const [i, name] of names.entries()) {
+        const { fraction: a, ...coarseClip } = coarseClips[i]!, { fraction: b, ...fineClip } = fineClips[i]!
+        expect(b.map(v => v.toFixed(2)), `${name} sits at the same subpixel offset on both pointers`).toEqual(a.map(v => v.toFixed(2)))
+        expect([fineClip.width, fineClip.height], `${name} is drawn at the same size`).toEqual([coarseClip.width, coarseClip.height])
+        expect(Buffer.compare(await page.screenshot({ clip: coarseClip }), await other.screenshot({ clip: fineClip })), `${name} draws the same on a coarse and a fine pointer`).toBe(0)
+      }
+    } finally {
+      await fine.close()
+    }
+  }
+
+  const TARGET_SIZE = 44
+
+  test('the slicer\'s Clear Filter fills the room between the column headers and the first item, drawn at its own size', async ({ page }) => {
+    const layer = await openOn(page, 'slicer-light1.xlsx', 'slicer-layer', 'coarse')
+    // At zoom 1 this slicer sits 11 px under the column headers' Actions buttons and 5 px above its first item, so
+    // 44 px of height does not fit between them: the hit area takes all of it and covers neither.
+    const [clear] = await hitAreas(layer, ['Clear Filter'])
+    const layerTop = (await layer.boundingBox())!.y, firstItem = (await layer.locator('[data-slicer-item]').first().boundingBox())!
+    expect(clear!.drawn.height, 'the drawn button is smaller than the target').toBeLessThan(TARGET_SIZE)
+    expect(firstItem.y - layerTop, 'the room is under 44 px').toBeLessThan(TARGET_SIZE)
+    expect(Math.abs(clear!.run.top - layerTop), `hit area top ${clear!.run.top} meets the layer top ${layerTop}`).toBeLessThanOrEqual(1)
+    expect(Math.abs(clear!.run.bottom - firstItem.y), `hit area bottom ${clear!.run.bottom} meets the first item ${firstItem.y}`).toBeLessThanOrEqual(1)
+    expect(clear!.run.right - clear!.run.left, 'and is at least 44 wide').toBeGreaterThanOrEqual(TARGET_SIZE)
+    expect(await page.evaluate(y => document.elementFromPoint(400, y - 1)?.closest('[data-officeview-ui=slicer-layer]'), layerTop), 'the column header above keeps its pixels').toBeNull()
+    expect(await ownBoxes(layer.locator('[data-slicer-item]')), 'every item keeps its whole box').toBe(true)
+    expect(await ownBoxes(layer.getByRole('button', { name: 'Multi-Select unavailable' })), 'Multi-Select keeps its whole box').toBe(true)
+    await sameDrawing(page, 'slicer-light1.xlsx', 'slicer-layer', ['Clear Filter', 'Multi-Select unavailable'])
+  })
+
+  test('with room (zoomed in), the slicer\'s Clear Filter is a 44 x 44 tap target clear of the items', async ({ page }) => {
+    const layer = await openOn(page, 'slicer-light1.xlsx', 'slicer-layer', 'coarse')
+    const before = (await layer.getByRole('button', { name: 'Clear Filter' }).boundingBox())!
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+    // The zoom keeps the active cell in view, which scrolls the slicer's header under the column headers: back to A1.
+    await page.getByRole('grid').focus()
+    await page.keyboard.press('Control+Home')
+    await expect.poll(async () => (await layer.getByRole('button', { name: 'Clear Filter' }).boundingBox())?.height ?? 0).toBeGreaterThan(before.height + 2)
+    const [clear] = await hitAreas(layer, ['Clear Filter'])
+    expect(clear!.drawn.height, 'the drawn button is still smaller than the target').toBeLessThan(TARGET_SIZE)
+    expect(clear!.square.width, `Clear Filter hit square ${JSON.stringify(clear!.square)}`).toBeGreaterThanOrEqual(TARGET_SIZE)
+    expect(await ownBoxes(layer.locator('[data-slicer-item]')), 'every item keeps its whole box').toBe(true)
+    expect(await ownBoxes(layer.getByRole('button', { name: 'Multi-Select unavailable' })), 'Multi-Select keeps its whole box').toBe(true)
+  })
+
+  test('the timeline\'s level select and Clear are 44 x 44 tap targets that do not overlap, drawn at their own size', async ({ page }) => {
+    const layer = await openOn(page, 'timeline-light1-months.xlsx', 'timeline-layer', 'coarse')
+    const areas = await hitAreas(layer, ['Timeline level', 'Clear timeline selection'])
+    for (const { label, drawn, square } of areas) {
+      expect(drawn.height, `${label}: the drawn control is smaller than the target`).toBeLessThan(TARGET_SIZE)
+      expect(square.width, `${label} hit square ${JSON.stringify(square)}`).toBeGreaterThanOrEqual(TARGET_SIZE)
+    }
+    // The two drawn controls already overlap (Clear is drawn over the select's left edge); the hit areas added
+    // around them do not: Clear's ::after ends at or before the select's box, the select's own hit area.
+    const edges = await layer.evaluate(root => {
+      const clear = root.querySelector('[aria-label="Clear timeline selection"]')!, level = root.querySelector('[aria-label="Timeline level"]')!
+      const after = getComputedStyle(clear, '::after')
+      return { afterRight: clear.getBoundingClientRect().right - 1 - Number.parseFloat(after.right), levelLeft: level.getBoundingClientRect().left }
+    })
+    expect(edges.afterRight, `Clear's hit area right ${edges.afterRight} vs the select's left ${edges.levelLeft}`).toBeLessThanOrEqual(edges.levelLeft + 0.5)
+    expect(await ownBoxes(layer.locator('[data-timeline-index]')), 'every period keeps its whole box').toBe(true)
+    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'])
+    // The keyboard ring is drawn around the drawn box, not the grown hit area, in the paper's ring colour.
+    const level = layer.getByRole('combobox', { name: 'Timeline level' }), box = layer.locator('[data-ov-paper-box]')
+    await page.keyboard.press('Shift')
+    await level.focus()
+    expect(await style(level, 'outline-style'), 'the select itself draws no ring').toBe('none')
+    expect([await style(box, 'outline-style'), await style(box, 'outline-width'), await style(box, 'outline-offset'), await style(box, 'outline-color')]).toEqual(['solid', '2px', '2px', 'rgb(113, 113, 122)'])
+    await level.blur()
+    expect(await style(box, 'outline-style'), 'no ring once focus leaves').toBe('none')
   })
 })
