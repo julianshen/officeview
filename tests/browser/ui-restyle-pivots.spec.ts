@@ -239,6 +239,46 @@ test.describe('restyled PivotTable Fields list', () => {
     })
   })
 
+  /** Opens the first pivot field menu; on the phone it is a bottom sheet, on the desktop a dropdown. */
+  async function openFieldMenu(page: Page): Promise<Locator> {
+    await page.route(url => url.pathname === '/__fixtures/restyle-pivots.xlsx', route => route.fulfill({ body: FIXTURE, contentType: 'application/octet-stream' }))
+    await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-pivots.xlsx', theme: 'light' })}`)
+    await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
+    await page.getByRole('button', { name: /^Filter and sort / }).first().click({ timeout: 30_000 })
+    const menu = page.locator('[data-officeview-ui=pivot-menu]')
+    await expect(menu).toBeVisible()
+    return menu
+  }
+
+  /** Every select and text input in the menu (the condition editors' included) shares one left and one right edge. */
+  const fieldEdges = (menu: Locator) => menu.evaluate(root => [...root.querySelectorAll('select, input:not([type="checkbox"]):not([type="radio"])')].map(node => {
+    const r = node.getBoundingClientRect()
+    return { name: node.getAttribute('aria-label'), left: Math.round(r.left * 2) / 2, right: Math.round(r.right * 2) / 2 }
+  }))
+  const oneInset = (edges: { name: string | null; left: number; right: number }[]) => {
+    expect(edges.length, 'the menu has selects and inputs').toBeGreaterThanOrEqual(6)
+    for (const edge of edges) expect([edge.left, edge.right], `${edge.name} edges`).toEqual([edges[0]!.left, edges[0]!.right])
+  }
+
+  test.describe('field menu inset', () => {
+    test.describe('phone', () => {
+      test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+      test('the selects above and the condition editors below sit at one inset', async ({ page }) => {
+        const menu = await openFieldMenu(page)
+        expect(await menu.getAttribute('data-pivot-menu')).toBe('bottom-sheet')
+        oneInset(await fieldEdges(menu))
+      })
+    })
+    test.describe('desktop', () => {
+      test.use({ viewport: { width: 1280, height: 800 } })
+      test('the selects above and the condition editors below sit at one inset', async ({ page }) => {
+        const menu = await openFieldMenu(page)
+        expect(await menu.getAttribute('data-pivot-menu')).toBe('dropdown')
+        oneInset(await fieldEdges(menu))
+      })
+    })
+  })
+
   test.describe('dark', () => {
     test.use({ viewport: { width: 1280, height: 800 } })
 

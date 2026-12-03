@@ -73,8 +73,9 @@ export function PivotMenuShell({ title, onClose, children }: { title: string; on
 
 /** Pivot menu fieldsets and groups: a column of controls, with no native fieldset frame. */
 export const MENU_GROUP_CLS = 'ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col ov:gap-1'
-/** A label stacked over its input or select. */
-export const MENU_FIELD_CLS = `${fieldLabelCls} ov:px-2`
+/** A label stacked over its input or select. Its box meets the menu's padding edge, as the condition editors' fields
+ * and the outline buttons do, so every control in the menu shares one inset. */
+export const MENU_FIELD_CLS = fieldLabelCls
 /** An error line: the kit alert in the error colour. */
 export const MENU_ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
 
