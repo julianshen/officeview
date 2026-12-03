@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import type { CalendarDay, DateOp, DatePreset, NumberOp, TextOp, TypedCondition } from '../../xlsx/view/contracts'
 import type { ColumnClassification } from '../../xlsx/view/filter'
-import { controlTarget, CONTROL_CLS, SELECT_CLS, CHECKBOX_CLS } from './controlUi'
+import { checkboxCls, inputCls, sectionLabelCls, selectCls } from '../ui/kit'
 import { m } from 'motion/react'
 import { fade, useMotionProps } from '../motion/presets'
 
@@ -26,6 +26,10 @@ export function typedCondition(input: ConditionInput): TypedCondition {
   }
 }
 const operators = { number: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'], text: ['eq', 'neq', 'begins', 'ends', 'contains', 'not-contains'], date: ['eq', 'neq', 'before', 'after', 'between'], datePreset: [] }
+/** A field label stacked over its control (the filter menu's Combine select uses it too). */
+export const fieldLabelCls = 'ov:flex ov:flex-col ov:gap-1 ov:text-sm ov:text-muted'
+/** A standalone checkbox's label: the 30 px row is the target, 44 px under a coarse pointer (ruling R1). */
+export const checkLabelCls = 'ov:flex ov:items-center ov:gap-2 ov:h-[30px] ov:coarse:min-h-11 ov:px-2 ov:text-sm ov:text-text ov:cursor-pointer'
 const names: Record<string, string> = { eq: 'Equals', neq: 'Does not equal', gt: 'Greater than', gte: 'Greater than or equal', lt: 'Less than', lte: 'Less than or equal', between: 'Between (inclusive)', begins: 'Begins with', ends: 'Ends with', contains: 'Contains', 'not-contains': 'Does not contain', before: 'Before', after: 'After' }
 /** `kinds` narrows the condition types the classification offers (a pivot label, value or date filter takes one), and
  * `label` names the fieldset (default "Condition <index>"). */
@@ -35,15 +39,15 @@ export function ConditionEditor({ value, onChange, classification, index, invali
   const prefix = label ?? `Condition ${index}`
   // The second condition fades in when the user adds it; the first mounts with its dropdown.
   const motion = useMotionProps(fade, index > 1)
-  return <m.fieldset {...motion}><legend>{prefix}</legend>
-    <label>Type <select aria-label={`${prefix} type`} className={SELECT_CLS} value={value.kind} style={controlTarget} onChange={event => onChange(conditionInput(undefined, event.target.value as TypedCondition['kind']))}>
+  return <m.fieldset {...motion} className="ov:m-0 ov:p-0 ov:border-0 ov:flex ov:flex-col ov:gap-1.5 ov:min-w-0"><legend className={sectionLabelCls}>{prefix}</legend>
+    <label className={fieldLabelCls}>Type<select aria-label={`${prefix} type`} className={selectCls} value={value.kind} onChange={event => onChange(conditionInput(undefined, event.target.value as TypedCondition['kind']))}>
       {types.map(kind => <option key={kind} value={kind}>{kind === 'datePreset' ? 'Date preset' : kind === 'date' ? 'Calendar date' : kind === 'number' ? 'Number' : 'Text'}</option>)}</select></label>
-    {value.kind === 'datePreset' ? <label>Period <select aria-label={`${prefix} preset`} className={SELECT_CLS} value={value.preset} style={controlTarget} onChange={event => onChange({ ...value, preset: event.target.value as DatePreset })}>
+    {value.kind === 'datePreset' ? <label className={fieldLabelCls}>Period<select aria-label={`${prefix} preset`} className={selectCls} value={value.preset} onChange={event => onChange({ ...value, preset: event.target.value as DatePreset })}>
       {(['today', 'yesterday', 'tomorrow', 'thisWeek', 'thisMonth', 'thisYear'] as const).map(preset => <option key={preset} value={preset}>{preset}</option>)}</select></label> : <>
-      <label>Operator <select aria-label={`${prefix} operator`} className={SELECT_CLS} value={value.op} style={controlTarget} onChange={event => onChange({ ...value, op: event.target.value })}>{operators[value.kind].map(op => <option key={op} value={op}>{names[op]}</option>)}</select></label>
-      <label>{value.kind === 'date' ? 'Calendar date' : 'Value'} <input aria-label={`${prefix} first`} className={CONTROL_CLS} aria-invalid={invalid} value={value.first} placeholder={value.kind === 'date' ? 'YYYY-MM-DD' : undefined} style={controlTarget} onChange={event => onChange({ ...value, first: event.target.value })} /></label>
-      {value.op === 'between' && <label>Through <input aria-label={`${prefix} second`} className={CONTROL_CLS} aria-invalid={invalid} value={value.second} style={controlTarget} onChange={event => onChange({ ...value, second: event.target.value })} /></label>}
-      {value.kind === 'text' && <label style={{ ...controlTarget, display: 'inline-flex', alignItems: 'center' }}><input type="checkbox" className={CHECKBOX_CLS} checked={value.wildcards} onChange={event => onChange({ ...value, wildcards: event.target.checked })} />Use * / ? wildcards (~ escapes)</label>}
+      <label className={fieldLabelCls}>Operator<select aria-label={`${prefix} operator`} className={selectCls} value={value.op} onChange={event => onChange({ ...value, op: event.target.value })}>{operators[value.kind].map(op => <option key={op} value={op}>{names[op]}</option>)}</select></label>
+      <label className={fieldLabelCls}>{value.kind === 'date' ? 'Calendar date' : 'Value'}<input aria-label={`${prefix} first`} className={inputCls} aria-invalid={invalid} value={value.first} placeholder={value.kind === 'date' ? 'YYYY-MM-DD' : undefined} onChange={event => onChange({ ...value, first: event.target.value })} /></label>
+      {value.op === 'between' && <label className={fieldLabelCls}>Through<input aria-label={`${prefix} second`} className={inputCls} aria-invalid={invalid} value={value.second} onChange={event => onChange({ ...value, second: event.target.value })} /></label>}
+      {value.kind === 'text' && <label className={checkLabelCls}><input type="checkbox" className={checkboxCls} checked={value.wildcards} onChange={event => onChange({ ...value, wildcards: event.target.checked })} />Use * / ? wildcards (~ escapes)</label>}
     </>}
   </m.fieldset>
 }

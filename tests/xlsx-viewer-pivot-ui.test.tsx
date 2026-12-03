@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { chooseSheetId, sheetTabIds, activeSheetTabId } from './helpers/sheet-tabs'
 import InteractiveSheetDoc, { pivotCellMatch } from '../src/components/xlsx/InteractiveSheetDoc'
 import { PivotFieldList } from '../src/components/xlsx/pivot/PivotFieldList'
 import { OfficePackage } from '../src/core/zip'
@@ -807,11 +808,10 @@ describe('the paged path (worker sessions through RemotePivotSessions)', () => {
     fireEvent.click(await ui.findByRole('button', { name: /^Collapse East/ }, FIRST_PAINT_WAIT))
     await ui.findByRole('button', { name: 'Expand East (Region)' }, FIRST_PAINT_WAIT)
     await waitFor(() => expect(cellText(ui.container, 6, 0)).toContain('North'), FIRST_PAINT_WAIT)
-    const picker = ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement
-    const pivotSheetId = picker.value, other = [...picker.options].find(option => option.value !== pivotSheetId)!.value
-    fireEvent.change(picker, { target: { value: other } })
+    const pivotSheetId = activeSheetTabId(ui), other = sheetTabIds(ui).find(id => id !== pivotSheetId)!
+    chooseSheetId(ui, other)
     await waitFor(() => expect(ui.queryByRole('button', { name: 'Expand East (Region)' })).toBeNull(), FIRST_PAINT_WAIT)
-    fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: pivotSheetId } })
+    chooseSheetId(ui, pivotSheetId)
     // The worker kept the committed overlay: the collapsed layout shows again, with its controls.
     await ui.findByRole('button', { name: 'Expand East (Region)' }, FIRST_PAINT_WAIT)
     await waitFor(() => expect(cellText(ui.container, 6, 0)).toContain('North'), FIRST_PAINT_WAIT)
@@ -839,12 +839,12 @@ describe('the paged path (worker sessions through RemotePivotSessions)', () => {
     await waitFor(() => expect(remote.drawings(chartSheet).state).toBe('ready'), FIRST_PAINT_WAIT)
     await waitFor(() => expect(frames.includes(chartSheet)).toBe(true), FIRST_PAINT_WAIT)
     await new Promise(resolve => setTimeout(resolve, 100))
-    fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: otherSheet } })
+    chooseSheetId(ui, otherSheet)
     await waitFor(() => expect(frames.at(-1)).toBe(otherSheet), FIRST_PAINT_WAIT)
     // Only the chart sheet's drawing generation moves (a chart swapped while it is not shown; no other generation).
     ;(remote.drawings(chartSheet) as { gen: number }).gen++
     const invalidate = vi.spyOn(TileCache.prototype, 'invalidate')
-    fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: chartSheet } })
+    chooseSheetId(ui, chartSheet)
     await waitFor(() => expect(frames.at(-1)).toBe(chartSheet), FIRST_PAINT_WAIT)
     const key = (sheetId: string) => ({ identity: { docId: '', sheetId, valueGen: 0, fontGen: 0, viewGen: 0 }, col: 0, row: 0, zoom: 1, dpr: 1 }) as never
     expect(invalidate.mock.calls.some(([predicate]) => predicate(key(chartSheet)) && !predicate(key(otherSheet)))).toBe(true)
@@ -887,7 +887,7 @@ describe('the paged path (worker sessions through RemotePivotSessions)', () => {
     fireEvent.click(within(await ui.findByRole('dialog', { name: 'Region' })).getByRole('button', { name: 'Collapse entire field' }))
     await waitFor(() => expect(h.posted.filter(command => command.kind === 'pivotCommit')).toHaveLength(2), FIRST_PAINT_WAIT)
     const remote = handle.source as unknown as { pivotDisplay(sheetId: string): { state: string } }
-    const sheetId = (ui.getByRole('combobox', { name: 'Worksheet' }) as HTMLSelectElement).value
+    const sheetId = activeSheetTabId(ui)
     await waitFor(() => expect(remote.pivotDisplay(sheetId).state).toBe('failed'), FIRST_PAINT_WAIT)
     await waitFor(() => expect(fitCharges()).toEqual([]), FIRST_PAINT_WAIT)
     ui.unmount()

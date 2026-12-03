@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import { createElement, forwardRef, type ComponentType } from 'react'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { FilterDropdown } from '../src/components/xlsx/FilterDropdown'
@@ -67,7 +68,7 @@ describe('chrome-only motion (spec §6.4, decision A)', () => {
     expect(before.length).toBeGreaterThan(0)
     // No canvas ever sits inside an animated element.
     expect(screen.querySelectorAll('[data-ov-motion] canvas')).toHaveLength(0)
-    act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: 'B' } }) })
+    act(() => { void chooseSheet(ui, 'Sheet B') })
     // The picker's tick is running: the canvases are the same nodes, none exits.
     const during = canvases()
     expect(during).toHaveLength(before.length)
@@ -107,21 +108,19 @@ describe('chrome-only motion (spec §6.4, decision A)', () => {
     } finally { restore() }
   })
 
-  it('chrome animates on sheet switch and zoom: picker label, status line and zoom readout are m elements keyed by sheet/zoom', async () => {
+  it('chrome animates on sheet switch and zoom: status line and zoom readout are m elements keyed by sheet/zoom', async () => {
     const { ui } = await sheetViewer()
-    const picker = ui.getByRole('combobox', { name: 'Worksheet' })
-    const pickerTick = picker.closest('[data-ov-motion="tick"]') as HTMLElement
-    expect(pickerTick?.getAttribute('data-ov-tick')).toBe('A')
+    const picker = ui.getByRole('tab', { name: 'Sheet B' })
     const status = () => ui.getByRole('status').querySelector('[data-ov-motion]') as HTMLElement
     const statusBefore = status()
     expect(statusBefore.getAttribute('data-ov-tick')).toBe('A')
     picker.focus()
-    act(() => { fireEvent.change(picker, { target: { value: 'B' } }) })
+    act(() => { void chooseSheet(ui, 'Sheet B') })
     await settled()
-    // The native select is never remounted (keyboard focus stays on it).
-    expect(ui.getByRole('combobox', { name: 'Worksheet' })).toBe(picker)
+    // The tab is never remounted (keyboard focus stays on it).
+    expect(ui.getByRole('tab', { name: 'Sheet B' })).toBe(picker)
     expect(document.activeElement).toBe(picker)
-    expect(pickerTick.getAttribute('data-ov-tick')).toBe('B')
+    expect(picker.getAttribute('aria-selected')).toBe('true')
     // The status run is a new element keyed by the sheet; the live region stays.
     expect(status()).not.toBe(statusBefore)
     expect(status().getAttribute('data-ov-tick')).toBe('B')

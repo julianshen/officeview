@@ -35,9 +35,12 @@ const selectedCells = (page: Page) => page.locator('[role=gridcell][aria-selecte
 test.describe('S10.3 keyboard and focus (real viewer)', () => {
   test('one Tab stop; arrows, Enter, Home, Ctrl edges after recenter; announcements', async ({ page }) => {
     await openViewer(page, 'f2-1k.xlsx')
-    // One grid Tab entry: the toolbar's last stop (the search box; its match
-    // buttons are disabled) → grid → out of the grid; Shift+Tab returns to it.
+    // One grid Tab entry: the search box (its match buttons are disabled) →
+    // the toolbar's last stop, More sheet actions → grid → out of the grid;
+    // Shift+Tab returns to it.
     await page.getByRole('searchbox', { name: 'Search document' }).focus()
+    await page.keyboard.press('Tab')
+    expect(await focusedLabel(page)).toBe('More sheet actions')
     await page.keyboard.press('Tab')
     expect(await focusedLabel(page)).toBe('grid')
     await page.keyboard.press('Tab')
@@ -118,8 +121,10 @@ test.describe('S10.3 keyboard and focus (real viewer)', () => {
     const collapse = page.getByRole('button', { name: 'Collapse East (Region)' })
     await expect(collapse).toBeAttached({ timeout: 30_000 })
     expect(await page.locator('button[data-officeview-ui="pivot-button"]:not([tabindex="-1"])').count()).toBe(0)
-    // One grid Tab entry, as on any sheet: search → grid → out of the grid, never onto a pivot button.
+    // One grid Tab entry, as on any sheet: search → More sheet actions → grid → out of the grid, never onto a pivot button.
     await page.getByRole('searchbox', { name: 'Search document' }).focus()
+    await page.keyboard.press('Tab')
+    expect(await focusedLabel(page)).toBe('More sheet actions')
     await page.keyboard.press('Tab')
     expect(await focusedLabel(page)).toBe('grid')
     await page.keyboard.press('Tab')

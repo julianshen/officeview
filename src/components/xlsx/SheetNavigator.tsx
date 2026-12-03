@@ -1,51 +1,47 @@
 import { useEffect, useId, useState, type ReactElement } from 'react'
+import { CornerDownLeft } from 'lucide-react'
 import type { NavigatorRequest } from '../../xlsx/view/coordinates'
 import { navigatorRequestFromA1 } from '../../xlsx/view/scrollWindow'
-import { Pulse } from '../motion/presets'
+import { Icon } from '../Icon'
+import { alertCls, buttonCls, inputCls } from '../ui/kit'
 
 export interface SheetNavigatorProps {
   documentId: string
-  sheets: readonly { id: string; name: string }[]
   activeSheetId: string
-  onSheetChange: (sheetId: string) => void
+  /** The active cell, A1 in `space`; '' with no selection. Shown while the box is not being edited. */
+  activeCell: string
+  space: 'display' | 'source'
   onNavigate: (request: NavigatorRequest) => void
   onNotice?: (message: string) => void
   disabled?: boolean
 }
-/** S5 mounts this controlled shell with its active worker session/viewport. */
-export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChange, onNavigate, onNotice, disabled }: SheetNavigatorProps): ReactElement {
-  const [address, setAddress] = useState(''), [space, setSpace] = useState<'display' | 'source'>('display'), [error, setError] = useState(''), [invalid, setInvalid] = useState(false)
+
+const INVALID = 'Enter a valid cell address through XFD1048576.'
+
+/** The name box: the active cell, edited as free text; Enter or Go To navigates in `space`. */
+export function SheetNavigator({ documentId, activeSheetId, activeCell, space, onNavigate, onNotice, disabled }: SheetNavigatorProps): ReactElement {
+  // null: the box shows the active cell; a string: the user's edit in progress.
+  const [draft, setDraft] = useState<string | null>(null), [error, setError] = useState('')
   const errorId = useId()
-  useEffect(() => { setAddress(''); setError(''); setInvalid(false) }, [documentId, activeSheetId])
-  const control = { minHeight: 44, minWidth: 44 } as const
-  const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px' } as const
-  // Coarse pointer: the visible label text is dropped to save rows on a phone;
-  // every control keeps its own aria-label, so names are unchanged.
-  const labelCls = 'ov:coarse:sr-only'
-  const focusCls = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-accent'
-  const controlCls = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:py-1 ov:text-xs ${focusCls}`
-  // Native selects with a drawn chevron (the base appearance: none drops the native arrow).
-  const selectCls = `ov:rounded-control ov:border ov:border-border ov:bg-field ov:text-text ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:opacity-50 ov:disabled:cursor-default ov:px-2 ov:pr-6 ov:py-1 ov:text-xs ov:select-chevron ${focusCls}`
-  return <nav aria-label="Worksheet navigation" data-officeview-ui="sheet-navigator" style={row}
+  const revert = () => { setDraft(null); setError('') }
+  useEffect(revert, [documentId, activeSheetId])
+  // A Go To that moves the active cell shows it; one that leaves it in place (a hidden target) keeps the typed address.
+  useEffect(revert, [activeCell])
+  return <nav aria-label="Worksheet navigation" data-officeview-ui="sheet-navigator" className="ov:relative ov:flex ov:items-center ov:gap-1 ov:grow ov:basis-[min-content] ov:min-w-min ov:max-w-max"
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
-    onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
-    {/* The selected sheet ticks in place: the select is never remounted, so keyboard focus stays on it. */}
-    <label><span className={labelCls}>Worksheet </span><Pulse k={activeSheetId}><select aria-label="Worksheet" value={activeSheetId} disabled={disabled} className={selectCls} style={control} onChange={event => onSheetChange(event.target.value)}>
-      {sheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}
-    </select></Pulse></label>
-    <form style={row} onSubmit={event => {
+    onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}
+    // The edit survives focus moving between the box and Go To (Tab, then Enter submits it); leaving the navigator reverts it.
+    onBlur={event => { const next = event.relatedTarget as Node | null; if (!next || !event.currentTarget.contains(next)) revert() }}>
+    <form className="ov:flex ov:items-center ov:gap-1 ov:min-w-0" onSubmit={event => {
       event.preventDefault()
       if (disabled) return
       let request: NavigatorRequest
-      try { request = navigatorRequestFromA1(address, space) } catch {
-        const notice = 'Enter a valid cell address through XFD1048576.'
-        setError(notice)
-        setInvalid(true)
-        onNotice?.(notice)
+      try { request = navigatorRequestFromA1(draft ?? activeCell, space) } catch {
+        setError(INVALID)
+        onNotice?.(INVALID)
         return
       }
       setError('')
-      setInvalid(false)
       try { onNavigate(request) }
       catch (error) {
         const notice = error instanceof Error ? error.message.slice(0, 256) : 'Navigation failed. Please retry.'
@@ -53,13 +49,19 @@ export function SheetNavigator({ documentId, sheets, activeSheetId, onSheetChang
         onNotice?.(notice)
       }
     }}>
-      <label><span className={labelCls}>Address space </span><select aria-label="Address space" value={space} disabled={disabled} className={selectCls} style={control} onChange={event => setSpace(event.target.value === 'source' ? 'source' : 'display')}>
-        <option value="display">Displayed cell</option><option value="source">Original cell</option>
-      </select></label>
-      <label><span className={labelCls}>Go To cell </span><input aria-label="Go To cell" value={address} onChange={event => { setAddress(event.target.value); setError(''); setInvalid(false) }} maxLength={16}
-        disabled={disabled} className={controlCls} style={control} aria-invalid={invalid} aria-describedby={error ? errorId : undefined} placeholder="A1" /></label>
-      <button type="submit" disabled={disabled} className={`${controlCls} ov:font-medium`} style={control}>Go To</button>
-      {error && <span id={errorId}>{error}</span>}
+      {/* 96 px, shrinking to 72 px in a narrow toolbar; 72 px on a phone, where its 44 px row is shared with the actions. */}
+      <div className="ov:w-24 ov:min-w-18 ov:shrink ov:coarse:w-18">
+        <input aria-label="Go To cell" value={draft ?? activeCell} maxLength={16} placeholder="A1" disabled={disabled}
+          className={`${inputCls} ov:tabular-nums`} aria-invalid={error === INVALID} aria-describedby={error ? errorId : undefined}
+          onChange={event => { setDraft(event.target.value); setError('') }}
+          onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); revert() } }} />
+      </div>
+      {/* A click keeps focus in the box: WebKit does not focus a clicked button, so the blur would name no target inside
+          the navigator and revert the edit before the click submits it. */}
+      <button type="submit" aria-label="Go To" disabled={disabled} className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onMouseDown={event => event.preventDefault()}>
+        <Icon icon={CornerDownLeft} name="corner-down-left" size={14} />
+      </button>
     </form>
+    {error && <div id={errorId} role="alert" className={`${alertCls} ov:absolute ov:top-full ov:left-0 ov:mt-1 ov:z-10 ov:bg-surface ov:shadow-popover ov:w-max ov:max-w-64`}>{error}</div>}
   </nav>
 }

@@ -151,7 +151,7 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{label}
       <input type="number" min={1} max={count} step={1} value={range![key]} ref={key === 'from' ? fromInput : undefined}
         onChange={(e) => { const v = e.target.value; setRange((r) => r && { ...r, [key]: v }) }}
-        style={{ ...SURFACE, width: '5em', background: 'var(--ov-color-field, #fff)' }} />
+        style={{ ...SURFACE, width: '5em', background: 'var(--ov-color-field, #fff)', border: '1px solid var(--ov-color-input, #8b8b93)' }} />
     </label>
   )
   const running = progress !== undefined

@@ -183,8 +183,8 @@ test.describe('host isolation (spec §6.8)', () => {
     }))
     expect(resolved).toEqual([
       // The Find input is themed (Task 2): token text on the token field, no light pin.
-      { theme: 'light', rootColor: 'rgb(32, 31, 30)', accent: '#c50f1f', searchAccent: '#c50f1f', zoomSurface: '#ffffff', inputColor: 'rgb(32, 31, 30)' },
-      { theme: 'dark', rootColor: 'rgb(243, 242, 241)', accent: '#479ef5', searchAccent: '#479ef5', zoomSurface: '#292827', inputColor: 'rgb(243, 242, 241)' },
+      { theme: 'light', rootColor: 'rgb(9, 9, 11)', accent: '#c50f1f', searchAccent: '#c50f1f', zoomSurface: '#ffffff', inputColor: 'rgb(9, 9, 11)' },
+      { theme: 'dark', rootColor: 'rgb(250, 250, 250)', accent: '#fafafa', searchAccent: '#fafafa', zoomSurface: '#18181b', inputColor: 'rgb(250, 250, 250)' },
     ])
   })
 })
@@ -231,16 +231,19 @@ test.describe('dark theme legibility before the chrome migration (review R1)', (
       await ready(page)
       // The dark tokens really are active, so the check is meaningful.
       const accent = await page.evaluate(() => getComputedStyle(document.querySelector('[data-viewer=sheet] [data-ov-theme-root]')!).getPropertyValue('--ov-color-accent').trim())
-      expect(accent).toBe('#479ef5')
+      expect(accent).toBe('#fafafa')
       // WCAG 1.4.3 exempts inactive controls, so disabled toolbar controls are
       // skipped (the Find arrows keep their pre-existing inline #888); the
       // action buttons are checked enabled or not.
+      // Reset sizes is an action in the More sheet actions menu: open it so its item is checked too.
+      await page.locator('[data-viewer=sheet]').getByRole('button', { name: 'More sheet actions' }).click()
       const results = await contrasts(page, [
         { sel: '[data-viewer=sheet] [data-officeview-ui=sheet-toolbar] *', disabled: false },
         { sel: '[data-viewer=sheet] [data-officeview-ui=sheet-actions] button', disabled: true },
+        { sel: '[data-viewer=sheet] [role=menu] [role^=menuitem]', disabled: true },
         { sel: '[data-viewer=paged] [data-testid=officeview-search] input', disabled: false },
       ])
-      expect(results.filter((r) => r.key.includes('sheet-actions')).length).toBeGreaterThanOrEqual(3)
+      expect(results.filter((r) => r.key.includes('sheet-actions') || r.key.includes('Reset sizes')).length).toBeGreaterThanOrEqual(3)
       const failing = results.filter((r) => r.ratio < 4.5).map((r) => `${r.key}: ${r.color} on ${r.background} = ${r.ratio.toFixed(2)}`)
       expect(failing).toEqual([])
     })

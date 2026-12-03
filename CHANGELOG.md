@@ -10,6 +10,25 @@ in git history.
 
 ## [Unreleased]
 
+### Changed
+
+- **A new, neutral look.** The viewer's controls, menus and dialogs move to a
+  compact, neutral design: zinc greys, a near-black primary, 6 px control
+  corners and soft shadows. The default values of the `--ov-color-*` tokens
+  change, and a new `--ov-color-ring` sets the focus outline. A host that sets
+  `--ov-color-accent` still re-brands primary buttons and active states.
+- **More of the look is themeable.** New tokens, overridable on the theme root
+  like the colours: density (`--ov-control-height`, `--ov-menu-list-height`), type (`--ov-font-family`,
+  `--ov-text-xs`, `--ov-text-sm`, `--ov-text-base`,
+  `--ov-font-weight-medium`, `--ov-font-weight-semibold`), radii
+  (`--ov-radius-item`, `--ov-radius-sheet`) and destructive colours
+  (`--ov-color-destructive`, `--ov-color-on-destructive`). The 44 px touch
+  target on coarse pointers stays fixed.
+- **Form-field borders reach 3:1.** A new `--ov-color-input` (`#8b8b93` light,
+  `#71717a` dark) draws the borders of text inputs and selects;
+  `--ov-color-border` stays the softer colour for panels, dividers, toolbars
+  and outline buttons.
+
 ### Fixed
 
 - **Word equations no longer disappear.** An equation in a Word document used to be dropped without notice. It now shows as plain linear text in the paragraph's font (for example `E=mc^2`), and the paragraph records an `unsupported-math` diagnostic. Display equations are centred as in Word. Search, copy and screen readers include the text. Drawing equations properly is planned.

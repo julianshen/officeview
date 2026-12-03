@@ -7,7 +7,8 @@
  */
 import React, { StrictMode, Suspense, startTransition } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { MainMemoryLedger } from '../src/xlsx/view/mainLedger'
 import { semanticsFor } from '../src/xlsx/view/semanticsFor'
@@ -48,7 +49,7 @@ function setup(strict = false) {
   const live = () => [...tokens].reduce((sum, token) => sum + ledger.ownerBytes('document', token), 0)
   const suspendOnB = () => act(async () => {
     gate.suspend = true
-    startTransition(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: 'B' } }) })
+    startTransition(() => { void chooseSheet(ui, 'Sheet B') })
   })
   return { ui, live, suspendOnB }
 }

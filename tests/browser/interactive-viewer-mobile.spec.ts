@@ -5,7 +5,8 @@
  * - item 2: the column-header row stays one label row plus one 44px actions
  *   row (it was 4 x 44 = 176px), and every column action stays reachable
  *   with 44px targets;
- * - item 3: the zoom controls never cover the grid (they dock in the toolbar).
+ * - item 3: the zoom controls never cover the grid (they dock in the toolbar;
+ *   on a phone-width pane, under 480 px, they sit in More sheet actions, S2-R11).
  */
 import { expect, test, type Page } from '@playwright/test'
 import { ensureFixtures, openViewer } from './viewer-e2e'
@@ -48,6 +49,21 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 834, height: 1194 
       await expect(page.getByRole('status').filter({ hasText: 'Visible body' })).toContainText('View-only sort applied', { timeout: 60_000 })
       await expect(page.getByRole('group', { name: 'Column B actions' })).toHaveCount(0)
 
+      // A phone-width pane (S2-R11): the zoom controls are menu items in More sheet actions, never over the grid.
+      if (viewport.width < 480) {
+        await expect(page.getByTestId('officeview-zoom-controls')).toHaveCount(0)
+        const more = page.getByRole('button', { name: 'More sheet actions' })
+        await more.tap()
+        for (const name of ['Zoom in', 'Zoom out', 'Reset zoom']) {
+          const box = (await page.getByRole('menuitem', { name }).boundingBox())!
+          expect(box.width, name).toBeGreaterThanOrEqual(TARGET - 0.5)
+          expect(box.height, name).toBeGreaterThanOrEqual(TARGET - 0.5)
+        }
+        await page.getByRole('menuitem', { name: 'Zoom in' }).tap()
+        await more.tap()
+        await expect(page.getByRole('menuitem', { name: 'Reset zoom' })).not.toContainText('100%')
+        return
+      }
       // Zoom controls: docked outside the cell area, never over the active cell or data.
       const zoom = await rect(page, '[data-testid=officeview-zoom-controls]'), pane = await rect(page, '[data-testid=officeview-sheet-pane]')
       expect(intersects(zoom, pane), `zoom ${JSON.stringify(zoom)} covers the grid ${JSON.stringify(pane)}`).toBe(false)

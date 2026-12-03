@@ -146,6 +146,11 @@ function remoteDoc(o: { sheetView?: boolean; copy?: boolean; caps?: unknown; ops
 }
 
 // ── DOM helpers ──
+/** Reset sizes is an item in the "More sheet actions" menu: opens the menu unless it is open, and returns the item, or null when the menu has none. */
+function resetSizesItem(v: ReturnType<typeof render>): HTMLButtonElement | null {
+  if (!v.queryByRole('menu')) fireEvent.click(v.getByRole('button', { name: 'More sheet actions' }))
+  return v.queryByRole('menuitem', { name: 'Reset sizes' }) as HTMLButtonElement | null
+}
 const gridOf = (v: ReturnType<typeof render>) => v.findByRole('grid', {}, { timeout: 20_000 })
 const statusText = (v: ReturnType<typeof render>) => v.container.querySelector('[data-officeview-ui="viewer-status"]')?.textContent ?? ''
 const cellPart = (id: string | null) => id === null ? null : id.replace(/^.*-cell-/, '')
@@ -282,7 +287,7 @@ describe('4b stream resize and fit (P11, P12a)', { timeout: 60_000 }, () => {
     await waitFor(() => expect(statusText(s.view)).toContain('Column B width 120 pixels, fitted to content. View only; the file is unchanged.'))
 
     // Reset sizes sends `reset: true`.
-    const reset = s.view.getByRole('button', { name: 'Reset sizes' })
+    const reset = resetSizesItem(s.view)!
     await waitFor(() => expect((reset as HTMLButtonElement).disabled).toBe(false))
     await act(async () => { fireEvent.click(reset) })
     await waitFor(() => expect(s.ops!.resize).toHaveBeenCalledTimes(3))
@@ -450,6 +455,6 @@ describe('4a streams (no sheetView)', { timeout: 60_000 }, () => {
     expect(s.view.container.querySelectorAll('[role="gridcell"][aria-selected]')).toHaveLength(0)
     expect(s.view.queryByRole('searchbox')).toBeNull()
     expect(s.view.queryByRole('button', { name: /copy/i })).toBeNull()
-    expect(s.view.queryByRole('button', { name: 'Reset sizes' })).toBeNull()
+    expect(resetSizesItem(s.view)).toBeNull()
   })
 })

@@ -1327,11 +1327,11 @@ test('Stage 5 cross-sheet commit in the same live session repaints the dependent
       const page = await context.newPage()
       try {
         await openCf(page, 'stage5-pivot-cross', bytes, leg, { cfev: true })
-        const sheets = page.getByRole('combobox', { name: 'Worksheet' })
+        const sheets = page.getByRole('tablist', { name: 'Worksheets' })
         const collapse = page.getByRole('button', { name: /^Collapse East/ })
         await expect(collapse).toBeAttached({ timeout: 30_000 })
         // Visit the dependent sheet first: its tiles and CF scope are prepared and cached under the pre-commit pivot.
-        await sheets.selectOption({ label: 'Data' })
+        await sheets.getByRole('tab', { name: 'Data', exact: true }).click()
         await expect(cell(page, 'A2')).toContainText('East', { timeout: 30_000 })
         await expect.poll(async () => (await namesOf(page, ['A2']))[0], { timeout: 15_000, message: 'A2 settles before the commit' }).not.toMatch(/Conditional formatting applied/)
         const before = await settledCfGrid(page, 0)
@@ -1340,12 +1340,12 @@ test('Stage 5 cross-sheet commit in the same live session repaints the dependent
         const fillBefore = exact(before)
         expect(fillBefore, `${leg.name}: the rule's fill is absent before the commit`).toBeLessThan(100)
         // The commit: collapse East on the pivot's own sheet, in this session.
-        await sheets.selectOption({ label: 'Pivot' })
+        await sheets.getByRole('tab', { name: 'Pivot', exact: true }).click()
         await expect(collapse).toBeAttached({ timeout: 30_000 })
         await collapse.click()
         await expect(page.getByRole('button', { name: 'Expand East (Region)' })).toBeAttached({ timeout: 30_000 })
         // Back on the dependent sheet: it must show the committed state, announced and painted.
-        await sheets.selectOption({ label: 'Data' })
+        await sheets.getByRole('tab', { name: 'Data', exact: true }).click()
         await expect.poll(async () => (await namesOf(page, ['A2']))[0], { timeout: 30_000, message: `${leg.name}: A2 announces the rule after the pivot commit` }).toMatch(/Conditional formatting applied/)
         const after = await settledCfGrid(page, 0)
         await expect.poll(async () => exact(await settledCfGrid(page, 0)), { timeout: 30_000, message: `${leg.name}: A2's fill paints after the commit` }).toBeGreaterThan(fillBefore + 300)
@@ -1401,13 +1401,13 @@ test('Stage 5 slicer commit on another sheet repaints the visible dependent shee
       const page = await context.newPage()
       try {
         await openCf(page, 'stage5-slicer-controls', bytes, leg, { cfev: true })
-        const sheets = page.getByRole('combobox', { name: 'Worksheet' })
+        const sheets = page.getByRole('tablist', { name: 'Worksheets' })
         // The slicer's target is resolved against the pivot definitions of the sheets the viewer holds loaded (paged shells carry
         // none, InteractiveSheetDoc.tsx slicer apply). Wait for 工作表1's pivot display before leaving it: a pivot field button
         // (named after the field on the resident legs, after the saved caption when paged).
-        await expect(sheets.locator('option:checked')).toHaveText('工作表1')
+        await expect(sheets.getByRole('tab', { selected: true })).toHaveText('工作表1')
         await expect(page.getByRole('button', { name: /^Filter and sort / }).first()).toBeAttached({ timeout: 30_000 })
-        await sheets.selectOption({ label: 'Data' })
+        await sheets.getByRole('tab', { name: 'Data', exact: true }).click()
         await expect(cell(page, 'A2')).toContainText('2023', { timeout: 30_000 })
         const exact = (img: Img): number => countColor(img, 0, 0, img.width, img.height, 0xff, 0xc7, 0xce, 2)
         const a2 = async (): Promise<string> => (await namesOf(page, ['A2']))[0]!
@@ -1427,7 +1427,7 @@ test('Stage 5 slicer commit on another sheet repaints the visible dependent shee
         const remote = leg.paged ? 1 : 0
         await expect.poll(linked, { timeout: 30_000, message: `${leg.name}: ${remote} remote apply and commit` }).toEqual([applied0 + remote, committed0 + remote])
         // Data is still the selected worksheet: nothing below switches sheets.
-        await expect(sheets.locator('option:checked')).toHaveText('Data')
+        await expect(sheets.getByRole('tab', { selected: true })).toHaveText('Data')
         await expect.poll(a2, { timeout: 30_000, message: `${leg.name}: A2 announces the rule after the slicer commit` }).toMatch(/Conditional formatting applied/)
         await expect.poll(async () => exact(await settledCfGrid(page, 0)), { timeout: 30_000, message: `${leg.name}: A2's fill paints after the commit` }).toBeGreaterThan(fillAll + 300)
         // Commit 2, still on Data: Clear Filter restores All, and the rule goes away again.
@@ -1452,14 +1452,14 @@ test('Stage 5 slicer commit on another sheet re-prepares the dependent sheet\'s 
       const page = await context.newPage()
       try {
         await openCf(page, 'stage5-slicer-numfmt', bytes, leg, { cfev: true })
-        const sheets = page.getByRole('combobox', { name: 'Worksheet' })
-        await expect(sheets.locator('option:checked')).toHaveText('工作表1')
+        const sheets = page.getByRole('tablist', { name: 'Worksheets' })
+        await expect(sheets.getByRole('tab', { selected: true })).toHaveText('工作表1')
         await expect(page.getByRole('button', { name: /^Filter and sort / }).first()).toBeAttached({ timeout: 30_000 })
-        await sheets.selectOption({ label: 'Data' })
+        await sheets.getByRole('tab', { name: 'Data', exact: true }).click()
         await expect(cell(page, 'A2')).toContainText('2023', { timeout: 30_000 })
         await page.getByRole('button', { name: 'Apples, selected' }).click()
         await expect(page.getByRole('button', { name: 'Bananas, not selected' })).toBeAttached({ timeout: 30_000 })
-        await expect(sheets.locator('option:checked')).toHaveText('Data')
+        await expect(sheets.getByRole('tab', { selected: true })).toHaveText('Data')
         await expect(cell(page, 'A2'), `${leg.name}: A2 shows the rule's number format after the commit`).toContainText('HIT', { timeout: 30_000 })
         await page.getByRole('button', { name: 'Clear Filter' }).click()
         await expect(page.getByRole('button', { name: 'Bananas, selected' })).toBeAttached({ timeout: 30_000 })

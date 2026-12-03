@@ -45,6 +45,8 @@ describe('tile grid math', () => {
 // Component integration
 // ---------------------------------------------------------------------------
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { chooseSheetId } from './helpers/sheet-tabs'
+import { chooseAddressSpace } from './helpers/address-space'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import InteractiveSheetDoc, { type SheetFrameStats } from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficePackage } from '../src/core/zip'
@@ -258,7 +260,7 @@ describe('interactive sheet viewport (S5.2)', () => {
     expect(grid().getAttribute('aria-activedescendant')).toMatch(/cell-0$/)
     // The other sheet keeps its own zoom (default 1); S1 retains 1.25.
     expect(h.last().zoom).toBe(1)
-    act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: '1' } }) })
+    act(() => { chooseSheetId(ui, '1') })
     await settle()
     expect(h.last().zoom).toBe(1.25)
   })
@@ -535,7 +537,7 @@ describe('hidden targets, coarse selection (S5.2 review round 1)', () => {
     act(() => { fireEvent.click(grid, { clientX: 44 + 10, clientY: 44 + 5, detail: 1 }) })
     const before = grid.getAttribute('aria-activedescendant')
     act(() => { fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: 'A2' } }) })
-    act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Address space' }), { target: { value: 'source' } }) })
+    await chooseAddressSpace(ui, 'Original cell')
     act(() => { fireEvent.submit(ui.getByRole('textbox', { name: 'Go To cell' }).closest('form')!) })
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('Original cell A2'))
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('Value secret'))
@@ -989,7 +991,7 @@ describe('live bitmap bytes stay admitted (S5.2 review round 3)', () => {
         act(() => { el.scrollTop = step * 1500; el.scrollLeft = (step % 7) * 1500; fireEvent.scroll(el) })
         await settle()
       }
-      act(() => { fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: '2' } }) })
+      act(() => { chooseSheetId(ui, '2') })
       await settle()
       size.width = 3044; size.height = 2044
       act(() => { window.dispatchEvent(new Event('resize')) })

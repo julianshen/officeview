@@ -49,6 +49,25 @@ describe('README theming documentation', () => {
     expect(everywhere.length).toBe(COLOR_TOKENS.length)
   })
 
+  it('README names the density, type, radius and weight tokens with their defaults, and keeps the coarse 44 px floor fixed (restyle Task 5)', () => {
+    const section = themingSection()
+    for (const [token, value] of [
+      ['--ov-control-height', '30px'], ['--ov-radius-item', '4px'], ['--ov-radius-sheet', '12px'],
+      ['--ov-font-family', 'system-ui, -apple-system, "Segoe UI", sans-serif'],
+      ['--ov-text-xs', '11px'], ['--ov-text-sm', '12px'], ['--ov-text-base', '13px'],
+      ['--ov-font-weight-medium', '500'], ['--ov-font-weight-semibold', '600'], ['--ov-menu-list-height', '240px'],
+    ]) expect(section, token).toContain(`\`${token}\` (\`${value}\`)`)
+    expect(section).toMatch(/44\s?px[^.]*not themeable/)
+  })
+
+  it('README states the contrast the defaults actually meet (final review, R8)', () => {
+    const section = themingSection().replace(/\s+/g, ' ')
+    expect(section).not.toContain('controls 3:1')
+    expect(section).toContain('text 4.5:1')
+    expect(section).toContain('form-field borders and the focus ring 3:1')
+    expect(section).toMatch(/panel borders and dividers are decorative and lighter/)
+  })
+
   it('README code samples carry no Python reprs (final review I3)', () => {
     expect(README).not.toContain("<class '")
     expect(themingSection()).toContain('<OfficeFile data={fileBytes} theme="light" />')

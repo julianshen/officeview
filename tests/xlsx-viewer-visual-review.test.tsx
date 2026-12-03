@@ -187,11 +187,14 @@ describe('#19 chrome font', () => {
     const wrapper = ui.container.querySelector('[data-officeview-sheet-instance]') as HTMLElement
     // The font comes from the scoped base rule on the theme root (Task 1), not
     // an inline style; this file installs the full real stylesheet.
+    // The family is the --ov-font-family token (restyle Task 5); jsdom does not
+    // substitute var(), so the token's default is read from the theme root.
     expect(wrapper.hasAttribute('data-ov-theme-root')).toBe(true)
-    expect(getComputedStyle(wrapper).fontFamily).toMatch(/system-ui/)
+    expect(getComputedStyle(wrapper).fontFamily).toBe('var(--ov-font-family)')
+    expect(getComputedStyle(wrapper).getPropertyValue('--ov-font-family')).toMatch(/^system-ui/)
     expect(document.head.querySelector('style[data-officeview-sheet-font]')).toBeNull()
     const btn = ui.getByRole('button', { name: 'Copy selection' })
-    expect(getComputedStyle(btn).fontFamily).toMatch(/system-ui/)
+    expect(getComputedStyle(btn).fontFamily).toBe('var(--ov-font-family)')
   })
 })
 
@@ -296,15 +299,19 @@ describe('#13 popup and toolbar layout', () => {
     expect(copyBtn.className).toMatch(/ov:disabled:opacity-50/)
     expect(copyBtn.className).toMatch(/ov:disabled:cursor-default/)
   })
-  it('toolbar buttons draw icons with data-icon', () => {
+  it('toolbar buttons draw icons with data-icon', async () => {
     const ui = render(
       <div data-ov-theme-root="" data-ov-theme="light">
         <InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells: [{ row: 0, col: 0, value: 'x' }] }])} />
       </div>,
     )
     expect(ui.container.querySelector('[data-officeview-ui="sheet-actions"] svg[data-icon="copy"]')).toBeTruthy()
-    expect(ui.container.querySelector('[data-officeview-ui="sheet-actions"] svg[data-icon="rotate-ccw"]')).toBeTruthy()
-  })
+    // Reset sizes is an item in the More sheet actions menu.
+    const more = ui.getByRole('button', { name: 'More sheet actions' }) as HTMLButtonElement
+    await waitFor(() => expect(more.disabled).toBe(false), FIRST_PAINT_WAIT)
+    fireEvent.click(more)
+    expect(ui.getByRole('menuitem', { name: 'Reset sizes' }).querySelector('svg[data-icon="rotate-ccw"]')).toBeTruthy()
+  }, FIRST_PAINT_TEST.timeout)
 })
 
 describe('#12 spreadsheet print', () => {

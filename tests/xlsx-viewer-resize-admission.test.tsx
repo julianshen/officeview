@@ -7,7 +7,7 @@
  * refreshes authored-hidden rows even when the view revision is unchanged.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/react'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import type { MainMemoryLedger } from '../src/xlsx/view/mainLedger'
 import type { XlsxDocument, XlsxRow } from '../src/xlsx/types'
@@ -15,6 +15,12 @@ import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 import * as viewportModule from '../src/xlsx/view/viewport'
 import { createRowOrder } from '../src/xlsx/view/order'
 import { cell, docOf, frames, goTo, headerWidth, linesOver, mount, remoteOf, resizeKey, rowHeight, settle, shell, squeeze, status } from './helpers/resize-admission'
+
+/** Reset sizes is an item in the "More sheet actions" menu: opens the menu unless it is open, and returns the item. */
+function resetSizesItem(ui: Pick<RenderResult, 'getByRole' | 'queryByRole'>): HTMLButtonElement {
+  if (!ui.queryByRole('menu')) fireEvent.click(ui.getByRole('button', { name: 'More sheet actions' }))
+  return ui.getByRole('menuitem', { name: 'Reset sizes' }) as HTMLButtonElement
+}
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -67,7 +73,7 @@ describe('confirmation r3 C1: a resize admits its measured candidate before publ
     check()
     expect(status(ui)).toMatch(/Row 1 was not resized/)
     expect(ledger().snapshot().byPool.geometry).toBe(geometryBefore)
-    expect((ui.getByRole('button', { name: 'Reset sizes' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(resetSizesItem(ui).disabled).toBe(true)
     ledger().set('copy', 'filler', 0)
   })
 })

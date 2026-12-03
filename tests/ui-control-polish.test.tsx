@@ -12,7 +12,7 @@ import { GridHeaders } from '../src/components/xlsx/GridHeaders'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 
 const has = (cls: string, ...want: string[]) => want.filter(w => !cls.split(/\s+/).includes(w))
-const FOCUS = ['ov:focus-visible:outline-2', 'ov:focus-visible:outline-solid', 'ov:focus-visible:outline-accent']
+const FOCUS = ['ov:focus-visible:outline-2', 'ov:focus-visible:outline-solid', 'ov:focus-visible:outline-ring']
 
 describe('sheet control polish classes', () => {
   it('selects draw a chevron and reserve room for it', () => {
@@ -27,20 +27,14 @@ describe('sheet control polish classes', () => {
     expect(has(CHECKBOX_CLS, 'ov:mr-2')).toEqual([])
     expect(has(CONTROL_CLS, ...FOCUS)).toEqual([])
   })
-  it('the sheet navigator selects use the chevron', () => {
-    const ui = render(<SheetNavigator sheets={[{ id: 's1', name: 'One' }, { id: 's2', name: 'Two' }]} activeSheetId="s1" documentId="d" onSheetChange={vi.fn()} onNavigate={vi.fn()} />)
-    for (const name of ['Worksheet', 'Address space']) {
-      const select = ui.getByRole('combobox', { name })
-      expect(has(select.className, 'ov:select-chevron', 'ov:pr-6', ...FOCUS), name).toEqual([])
-    }
+  it('the sheet navigator has no select left: Address space is a radio group in the More sheet actions menu', () => {
+    const ui = render(<SheetNavigator activeSheetId="s1" documentId="d" activeCell="" space="display" onNavigate={vi.fn()} />)
+    expect(ui.queryByRole('combobox', { name: 'Address space' })).toBeNull()
   })
-  it('sheet navigator label text is visually hidden on a coarse pointer (controls keep aria-labels)', () => {
-    const ui = render(<SheetNavigator sheets={[{ id: 's1', name: 'One' }]} activeSheetId="s1" documentId="d" onSheetChange={vi.fn()} onNavigate={vi.fn()} />)
-    for (const text of ['Worksheet', 'Address space', 'Go To cell']) {
-      const span = [...ui.container.querySelectorAll('label > span')].find(el => el.textContent?.trim() === text)
-      expect(span?.className, text).toContain('ov:coarse:sr-only')
-      expect(ui.getByLabelText(text, { selector: 'select, input' })).toBeTruthy()
-    }
+  it('the sheet navigator name box keeps its aria-label without visible label text', () => {
+    const ui = render(<SheetNavigator activeSheetId="s1" documentId="d" activeCell="" space="display" onNavigate={vi.fn()} />)
+    expect(ui.getByLabelText('Go To cell', { selector: 'input' })).toBeTruthy()
+    expect(ui.container.querySelector('label > span')).toBeNull()
   })
   it('desktop header actions are quiet unless active; the header is the hover group', () => {
     const p = gridFixture()

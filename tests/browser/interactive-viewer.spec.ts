@@ -375,15 +375,20 @@ test.describe('S10.1 real interactive viewer', () => {
 
   test.describe('375px touch viewport (coarse pointer)', () => {
     test.use({ viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
-    // Spec §513 / AC-A11Y-02: 44px minimum control targets on mobile.
+    // Spec §513 / AC-A11Y-02: 44px minimum control targets on mobile. At 375 px the zoom controls are items in
+    // More sheet actions (S2-R11): they are measured with the menu open, against the search controls under it.
     test('search and zoom controls are at least 44x44, inside the viewer and non-overlapping', async ({ page }) => {
       await openViewer(page, 'f2-1k.xlsx')
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      await page.getByRole('button', { name: 'More sheet actions' }).click()
       const boxes = await page.evaluate(() => {
         const wrapper = document.querySelector('[data-officeview-sheet-instance]')!.getBoundingClientRect().toJSON()
-        const controls = ['[aria-label="Search document"]', '[aria-label="Previous match"]', '[aria-label="Next match"]', '[aria-label="Zoom in"]', '[aria-label="Zoom out"]', '[aria-label="Reset zoom"]']
-        return { wrapper, controls: controls.map(selector => ({ selector, ...document.querySelector(selector)!.getBoundingClientRect().toJSON() })) }
+        const controls = ['[aria-label="Search document"]', '[aria-label="Previous match"]', '[aria-label="Next match"]']
+        const items = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].filter(el => /^(Zoom in|Zoom out|Reset zoom)/.test(el.textContent ?? ''))
+        return { wrapper, controls: [...controls.map(selector => ({ selector, ...document.querySelector(selector)!.getBoundingClientRect().toJSON() })),
+          ...items.map(el => ({ selector: `menuitem ${el.textContent}`, ...el.getBoundingClientRect().toJSON() }))] }
       })
+      expect(boxes.controls).toHaveLength(6)
       for (const box of boxes.controls) {
         expect(box.height, box.selector).toBeGreaterThanOrEqual(44)
         expect(box.width, box.selector).toBeGreaterThanOrEqual(44)
@@ -505,23 +510,23 @@ test.describe('S10.1 real interactive viewer', () => {
     await page.getByRole('button', { name: /^Filter column A/ }).click()
     await expect(dialog.getByText('Showing first 10,000; search all values.')).toBeVisible({ timeout: 30_000 })
     await dialog.getByRole('button', { name: 'Deselect All', exact: true }).click()
-    await expect(dialog.getByText(/^0 selected values/)).toBeVisible()
+    await expect(dialog.getByText(/^0 selected$/)).toBeVisible()
     // item-11000 lies beyond the first 10,000 displayed values; search finds it.
     await dialog.getByRole('textbox', { name: 'Search all values' }).fill('item-11000')
     await expect(dialog.getByRole('checkbox', { name: 'item-11000', exact: true })).toBeVisible({ timeout: 30_000 })
     await dialog.getByRole('button', { name: 'Select All', exact: true }).click()
-    await expect(dialog.getByText(/^1 selected values; complete universe/)).toBeVisible()
+    await expect(dialog.getByText(/^1 selected$/)).toBeVisible()
     await dialog.getByRole('button', { name: 'OK' }).click()
     await expect(status(page)).toContainText('Visible body 1 / complete body 12000', { timeout: 30_000 })
     // Reopen: the applied choice is retained; Cancel publishes nothing.
     await page.getByRole('button', { name: /^Filter column A/ }).click()
-    await expect(dialog.getByText(/^1 selected values; complete universe/)).toBeVisible({ timeout: 30_000 })
+    await expect(dialog.getByText(/^1 selected$/)).toBeVisible({ timeout: 30_000 })
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(status(page)).toContainText('Visible body 1 / complete body 12000')
     // First (unsearched) Select All covers the whole 12,000-value universe, not the 10,000 shown.
     await page.getByRole('button', { name: /^Filter column A/ }).click()
     await dialog.getByRole('button', { name: 'Select All', exact: true }).click()
-    await expect(dialog.getByText(/^12000 selected values; complete universe/)).toBeVisible({ timeout: 30_000 })
+    await expect(dialog.getByText(/^12000 selected$/)).toBeVisible({ timeout: 30_000 })
     await dialog.getByRole('button', { name: 'OK' }).click()
     await expect(status(page)).toContainText('Visible body 12000 / complete body 12000', { timeout: 30_000 })
   })
@@ -700,7 +705,7 @@ test.describe('S10.1 real interactive viewer', () => {
     await expect(page.getByRole('rowheader', { name: 'Row 11' })).toBeVisible()
     await expect(page.getByRole('rowheader', { name: 'Row 10', exact: true })).toHaveCount(0)
     expect(await page.getByRole('gridcell').count()).toBeGreaterThan(20)
-    const sheet = page.getByRole('combobox', { name: 'Worksheet' })
+    const sheet = page.getByRole('tablist', { name: 'Worksheets' })
     const zoomLabel = page.getByRole('button', { name: 'Reset zoom' })
     await page.getByRole('button', { name: 'Zoom in' }).click()
     const zoomed = await zoomLabel.textContent()
@@ -716,7 +721,7 @@ test.describe('S10.1 real interactive viewer', () => {
     expect(await zoomLabel.textContent()).toBe(zoomed) // a committed view keeps zoom (§10.1)
 
     // Sheet B (also revision 1 after its own sort) must not adopt A's view or caches.
-    await sheet.selectOption({ label: 'B' })
+    await sheet.getByRole('tab', { name: 'B', exact: true }).click()
     await expect(page.getByRole('grid')).toHaveAttribute('aria-label', 'Worksheet B')
     await expect(page.getByRole('columnheader', { name: /^Column B/ })).not.toHaveAttribute('aria-sort', /ascending|descending/)
     await goTo(page, 'A1')
@@ -727,7 +732,7 @@ test.describe('S10.1 real interactive viewer', () => {
     await expect.poll(async () => (await activeCell(page))?.label ?? '').toBe('B2, value 1000; original B41')
 
     // Back to A: its own sort and data, not B's.
-    await sheet.selectOption({ label: 'A' })
+    await sheet.getByRole('tab', { name: 'A', exact: true }).click()
     await expect(page.getByRole('grid')).toHaveAttribute('aria-label', 'Worksheet A')
     await expect(page.getByRole('columnheader', { name: /^Column B/ })).toHaveAttribute('aria-sort', 'ascending')
     await goTo(page, 'C2')
@@ -762,7 +767,7 @@ test.describe('S10.1 real interactive viewer', () => {
     }
 
     await openViewer(page, 'f7-three-sheets.xlsx')
-    const sheet = page.getByRole('combobox', { name: 'Worksheet' })
+    const sheet = page.getByRole('tablist', { name: 'Worksheets' })
 
     // On sheet A, apply cycle sort on column B: preserves compact applied sort state across switches (§12.4).
     await page.getByRole('button', { name: 'Cycle sort column B' }).click()
@@ -770,7 +775,7 @@ test.describe('S10.1 real interactive viewer', () => {
 
     const sheetIdMap: Record<string, string> = { A: '1', B: '2', C: '3' }
     const waitForSheet = async (target: string) => {
-      await sheet.selectOption({ label: target })
+      await sheet.getByRole('tab', { name: target, exact: true }).click()
       await expect(page.getByRole('grid')).toHaveAttribute('aria-label', `Worksheet ${target}`)
       const expectedId = sheetIdMap[target] ?? target
       await expect.poll(async () => {

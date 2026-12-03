@@ -56,7 +56,9 @@ describe('S9 atomic client and complete values universe', () => {
 })
 
 import { useState } from 'react'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
+import { workbookOf } from './helpers/xlsx-find'
 import { vi } from 'vitest'
 import { FilterDropdown } from '../src/components/xlsx/FilterDropdown'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
@@ -187,6 +189,9 @@ it('surfaces approved load reports and authoritative body counts through the sol
   expect(ui.getAllByRole('status')).toHaveLength(1)
   for (const message of messages) expect(ui.getByRole('status').textContent).toContain(message)
   expect(ui.getByRole('status').textContent).toContain('Visible body 3 / complete body 10')
+  // Restyle stage 2: the kit's small muted text on the chrome strip.
+  expect(ui.getByRole('status').className.split(' ')).toEqual(expect.arrayContaining(['ov:text-sm', 'ov:text-muted', 'ov:bg-chrome', 'ov:border-t', 'ov:border-border']))
+  expect(ui.getByRole('status').className).not.toContain('ov:text-xs')
 })
 
 it('applies a typed OR builder atomically and replaces the old range with a notice', async () => {
@@ -387,7 +392,7 @@ it('permits a valid custom predicate when the values universe is incomplete', as
     return { ...port, async read(...input) { const page = await port.read(...input); return { ...page, complete: false, count: { ...page.count, complete: false } } } }
   } }
   const ui = render(<FilterHarness fixture={f} client={client} />)
-  await waitFor(() => expect(ui.getByText(/universe incomplete/)).toBeTruthy())
+  await waitFor(() => expect(ui.getByText(/^\d+ selected · list incomplete$/)).toBeTruthy())
   expect((ui.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.change(ui.getByRole('combobox', { name: 'Filter method' }), { target: { value: 'custom' } })
   fireEvent.change(ui.getByRole('combobox', { name: 'Condition 1 operator' }), { target: { value: 'contains' } })
@@ -484,7 +489,7 @@ it('drops a delayed values page after valueGen changes and retains the retry not
 it('respects no-header table metadata in the filter dropdown and includes the first row in body counts', async () => {
   const f = controlsFixture(6, { kind: 'text', hasNumeric: true }, true), ui = render(<FilterHarness fixture={f} />)
   await waitFor(() => expect(ui.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
-  expect(ui.getByText(/Table metadata: 0 header row/)).toBeTruthy()
+  expect(ui.queryByText(/Table metadata/)).toBeNull()
   fireEvent.click(ui.getByRole('checkbox', { name: 'item-3' }))
   await waitFor(() => expect((ui.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(ui.getByRole('button', { name: 'OK' }))
@@ -529,4 +534,117 @@ it('offers typed conditions from the resolved domain when values() fails on quot
   fireEvent.click(ui.getByRole('button', { name: 'OK' }))
   await waitFor(() => expect(f.publications).toBe(1))
   expect(f.snapshot.filter?.columns.get(0)).toMatchObject({ kind: 'text', op: 'contains', first: 'item' })
+})
+
+describe('restyle stage 1: the filter menu on the compact kit', () => {
+  it('titles the menu with the header cell text, falling back to the column letter', async () => {
+    const f = controlsFixture(10), headerText = vi.fn((row: number, col: number) => row === 0 && col === 0 ? 'Region' : undefined)
+    const ui = render(<FilterDropdown owner={f.snapshot.owner} client={f.client} col={0} applied={null} headerText={headerText} onClose={vi.fn()} onNotice={vi.fn()} onApplied={vi.fn()} />)
+    // Until the range resolves, the title is the column letter.
+    expect(ui.getByRole('heading', { name: 'Column A' })).toBeTruthy()
+    expect(await ui.findByRole('heading', { name: 'Region' })).toBeTruthy()
+    expect(headerText).toHaveBeenCalledWith(0, 0)
+    expect(ui.getByRole('dialog', { name: 'Filter column A' })).toBeTruthy()
+    ui.unmount()
+    // A range without a header row keeps the column letter.
+    const table = controlsFixture(6, { kind: 'text', hasNumeric: true }, true)
+    const next = render(<FilterDropdown owner={table.snapshot.owner} client={table.client} col={0} applied={null} headerText={() => 'Region'} onClose={vi.fn()} onNotice={vi.fn()} onApplied={vi.fn()} />)
+    await waitFor(() => expect(next.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
+    expect(next.getByRole('heading', { name: 'Column A' })).toBeTruthy()
+    expect(next.queryByRole('heading', { name: 'Region' })).toBeNull()
+  })
+  it('the viewer titles the menu with the header cell text it holds', async () => {
+    const cells = [{ row: 0, col: 2, value: 'Region' }, ...[1, 2, 3, 4].map(row => ({ row, col: 2, value: row * 10 }))]
+    const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells }])} />)
+    fireEvent.click(await waitFor(() => ui.getByRole('button', { name: /^Filter column C/ })))
+    expect(await ui.findByRole('heading', { name: 'Region' })).toBeTruthy()
+  })
+  it('drops internal status lines and shows the compact selected count', async () => {
+    for (const table of [false, true]) {
+      const f = controlsFixture(10, { kind: 'text', hasNumeric: true }, table), ui = render(<FilterHarness fixture={f} />)
+      await waitFor(() => expect(ui.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
+      expect(ui.queryByText(/Resolved source range|Table metadata/)).toBeNull()
+      expect(await ui.findByText(/^\d+ selected( · \d+ pending)?( · list incomplete)?$/)).toBeTruthy()
+      ui.unmount()
+    }
+  })
+  it('a long value truncates but keeps its full text reachable', async () => {
+    const f = controlsFixture(10), base = f.client, long = 'L'.repeat(200)
+    const client: ControlsClient = { ...base, async values(...args) {
+      const port = await base.values(...args)
+      return { ...port, async read(...input) { const page = await port.read(...input); return { ...page, entries: page.entries.map((entry, i) => i === 0 ? { ...entry, label: long } : entry) } } }
+    } }
+    const ui = render(<FilterDropdown owner={f.snapshot.owner} client={client} col={0} applied={null} onClose={vi.fn()} onNotice={vi.fn()} onApplied={vi.fn()} />)
+    const box = await ui.findByRole('checkbox', { name: long })
+    const row = box.closest('label')!, span = row.querySelector('span')!
+    expect(span.textContent).toBe(long)
+    expect(span.title).toBe(long)
+    expect(span.className.split(' ')).toEqual(expect.arrayContaining(['ov:truncate', 'ov:min-w-0', 'ov:flex-1']))
+    expect(row.className.split(' ')).toContain('ov:group')
+    const inspect = within(row).getByRole('button', { name: 'Inspect value 1' }) as HTMLButtonElement
+    expect(inspect.tabIndex).toBe(0)
+    expect(inspect.className.split(' ')).toEqual(expect.arrayContaining(['ov:opacity-0', 'ov:group-hover:opacity-100', 'ov:group-focus-within:opacity-100', 'ov:coarse:opacity-100']))
+    expect(inspect.querySelector('svg[data-icon="maximize"]')).toBeTruthy()
+  })
+  it('Close returns focus to the column button', async () => {
+    const f = controlsFixture(10), close = vi.fn(), invoker = document.createElement('button')
+    document.body.append(invoker)
+    try {
+      const ui = render(<FilterDropdown owner={f.snapshot.owner} client={f.client} col={0} applied={null} invoker={invoker} onClose={close} onApplied={vi.fn()} onNotice={vi.fn()} />)
+      await waitFor(() => expect(ui.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
+      fireEvent.click(ui.getByRole('button', { name: 'Close' }))
+      expect(close).toHaveBeenCalledOnce()
+      expect(document.activeElement).toBe(invoker)
+      expect(f.publications).toBe(0)
+    } finally { invoker.remove() }
+  })
+  it('controls no longer carry inline 44 px targets (coarse classes do)', async () => {
+    const f = controlsFixture(10), ui = render(<FilterHarness fixture={f} />)
+    await waitFor(() => expect(ui.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
+    fireEvent.change(ui.getByRole('textbox', { name: 'Search all values' }), { target: { value: 'item' } })
+    await waitFor(() => expect(ui.getByRole('checkbox', { name: 'Include blanks in searched Select All' })).toBeTruthy())
+    const check = (menu: HTMLElement) => {
+      const controls = [...menu.querySelectorAll<HTMLElement>('button, input:not([type="checkbox"]), select')]
+      expect(controls.length).toBeGreaterThan(8)
+      for (const control of controls) {
+        expect(control.style.minHeight, control.outerHTML).toBe('')
+        expect(control.className, control.outerHTML).toContain('ov:coarse:min-h-11')
+      }
+      // A checkbox's 30 px / coarse 44 px target is its row label (ruling R1).
+      for (const box of menu.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+        const label = box.closest('label')!
+        expect(label.style.minHeight, label.outerHTML).toBe('')
+        expect(label.className, label.outerHTML).toContain('ov:coarse:min-h-11')
+      }
+    }
+    const menu = ui.getByRole('dialog', { name: 'Filter column A' })
+    for (const b of within(menu).getAllByRole('button')) { expect(b.style.minHeight).toBe(''); expect(b.className).toContain('ov:coarse:min-h-11') }
+    check(menu)
+    fireEvent.change(ui.getByRole('combobox', { name: 'Filter method' }), { target: { value: 'custom' } })
+    fireEvent.click(ui.getByRole('checkbox', { name: 'Use two conditions' }))
+    fireEvent.change(ui.getByRole('combobox', { name: 'Condition 1 operator' }), { target: { value: 'between' } })
+    fireEvent.change(ui.getByRole('combobox', { name: 'Condition 1 type' }), { target: { value: 'number' } })
+    fireEvent.change(ui.getByRole('combobox', { name: 'Condition 1 operator' }), { target: { value: 'between' } })
+    check(menu)
+  })
+  it('lays out the title, sort rows, method label and footer on the kit', async () => {
+    const f = controlsFixture(10), ui = render(<FilterHarness fixture={f} />)
+    await waitFor(() => expect(ui.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
+    const menu = ui.getByRole('dialog', { name: 'Filter column A' })
+    expect(menu.className).toContain('ov:rounded-panel')
+    for (const [name, icon] of [['Sort ascending', 'sort-asc'], ['Sort descending', 'sort-desc'], ['Clear column', 'filter-x'], ['Clear all filters', 'list-x']]) {
+      const row = within(menu).getByRole('button', { name })
+      expect(row.className).toContain('ov:h-(--ov-control-height)')
+      expect(row.querySelector(`svg[data-icon="${icon}"]`), name).toBeTruthy()
+    }
+    expect(within(menu).getByRole('heading', { level: 2 }).className).toContain('ov:font-semibold')
+    // "Clear column" is a row above, not repeated in the footer.
+    expect(within(menu).getAllByRole('button', { name: 'Clear column' })).toHaveLength(1)
+    expect(within(menu).getByText('Filter method').tagName).toBe('LABEL')
+    expect((within(menu).getByRole('textbox', { name: 'Search all values' }) as HTMLInputElement).placeholder).toBe('Search values')
+    const cancel = within(menu).getByRole('button', { name: 'Cancel' }), ok = within(menu).getByRole('button', { name: 'OK' })
+    expect(cancel.parentElement).toBe(ok.parentElement)
+    expect(cancel.compareDocumentPosition(ok) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(ok.getAttribute('type')).toBe('submit')
+  })
 })

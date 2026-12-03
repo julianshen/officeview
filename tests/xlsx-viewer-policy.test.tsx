@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { chooseSheet } from './helpers/sheet-tabs'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import * as controlsModule from '../src/components/xlsx/viewerControlsClient'
 import { workbookOf } from './helpers/xlsx-find'
@@ -148,7 +149,7 @@ it('keeps only the two most recently visited control ports and disposes eviction
   const doc = workbookOf(['A', 'B', 'C'].map(sheetId => ({ sheetId, cells: [{ row: 0, col: 0, value: 'Name' }, { row: 1, col: 0, value: sheetId }] })))
   const ui = render(<InteractiveSheetDoc doc={doc} />)
   const visit = async (sheet: string, count: number) => {
-    fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: sheet } })
+    void chooseSheet(ui, `Sheet ${sheet}`)
     await waitFor(() => expect(ports).toHaveLength(count))
   }
   await waitFor(() => expect(ports).toHaveLength(1))
@@ -173,7 +174,7 @@ it('preserves applied value keys when a sheet control port is evicted and recrea
   fireEvent.click(ui.getByRole('button', { name: 'OK' }))
   await waitFor(() => expect(ui.getByRole('status').textContent).toMatch(/Visible body 1 \/ complete body 2/))
   for (const sheet of ['B', 'C', 'A']) {
-    fireEvent.change(ui.getByRole('combobox', { name: 'Worksheet' }), { target: { value: sheet } })
+    void chooseSheet(ui, `Sheet ${sheet}`)
     await waitFor(() => expect(ui.getByRole('status').textContent).not.toMatch(/Loading sheet/))
     go(ui, sheet === 'A' ? 'A3' : 'A2')
     fireEvent.click(ui.getByRole('button', { name: /Filter column A/ }))

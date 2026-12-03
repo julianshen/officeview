@@ -19,7 +19,9 @@ test.describe('visual review: interactive viewer layout', () => {
     await openViewer(page, 'f2-1k.xlsx')
     const wrapper = await rect(page, '[data-officeview-sheet-instance]'), pane = await rect(page, '[data-testid=officeview-sheet-pane]')
     expect(wrapper.bottom).toBeGreaterThan(800 - 1)
-    expect(pane.bottom).toBeGreaterThan(800 - 1)
+    const tabs = await rect(page, '[data-officeview-ui=sheet-tabs]')
+    expect(tabs.bottom).toBeGreaterThan(800 - 1)
+    expect(Math.abs(pane.bottom - tabs.top)).toBeLessThanOrEqual(1)
     const status = await rect(page, '[data-officeview-ui=viewer-status]')
     expect(status.height).toBeGreaterThan(10)
     expect(status.top).toBeGreaterThanOrEqual(pane.top)
@@ -29,7 +31,7 @@ test.describe('visual review: interactive viewer layout', () => {
 
   test('#19 chrome controls and labels use the viewer font, never the host serif', async ({ page }) => {
     await openViewer(page, 'f2-1k.xlsx')
-    const fonts = await page.evaluate(() => ['[data-officeview-ui=sheet-navigator] label', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-navigator] select', '[data-testid=officeview-search] input']
+    const fonts = await page.evaluate(() => ['[role=tab]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-navigator] input', '[data-testid=officeview-search] input']
       .map(s => getComputedStyle(document.querySelector(s)!).fontFamily))
     for (const font of fonts) expect(font).toMatch(/^system-ui/)
   })
@@ -57,11 +59,11 @@ test.describe('visual review: interactive viewer layout', () => {
     test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
     test('#13 toolbar controls never overlap; the filter sheet is not covered by the zoom buttons', async ({ page }) => {
       await openViewer(page, 'f2-1k.xlsx')
-      const boxes = await page.evaluate(() => ['[aria-label=Worksheet]', '[aria-label="Address space"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
+      const boxes = await page.evaluate(() => ['[aria-label=Worksheets]', '[aria-label="More sheet actions"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
         .map(s => ({ s, ...document.querySelector(s)!.getBoundingClientRect().toJSON() })))
       for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(overlaps(a, b), `${a.s} overlaps ${b.s}`).toBe(false)
       const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
-      if (coarse) for (const s of ['[aria-label="Search document"]', '[aria-label="Next match"]', '[aria-label=Worksheet]']) {
+      if (coarse) for (const s of ['[aria-label="Search document"]', '[aria-label="Next match"]', '[role=tab]']) {
         const box = await rect(page, s)
         expect(box.height, s).toBeGreaterThanOrEqual(44)
       }
@@ -132,7 +134,7 @@ test.describe('visual review: interactive viewer layout', () => {
       const btn = document.querySelector<HTMLElement>('[data-header-column]')
       return btn ? getComputedStyle(btn).color : null
     })
-    expect(color).toBe('rgb(50, 49, 48)')
+    expect(color).toBe('rgb(63, 63, 70)')
   })
 
   test('desktop header action icons are fully visible inside their buttons and not clipped (browser)', async ({ page }) => {
@@ -270,7 +272,7 @@ test.describe('visual review: interactive viewer layout', () => {
     test('#13 toolbar controls never overlap in dark scheme', async ({ page }) => {
       await openViewer(page, 'f2-1k.xlsx')
       await page.emulateMedia({ colorScheme: 'dark' })
-      const boxes = await page.evaluate(() => ['[aria-label=Worksheet]', '[aria-label="Address space"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
+      const boxes = await page.evaluate(() => ['[aria-label=Worksheets]', '[aria-label="More sheet actions"]', '[aria-label="Go To cell"]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-actions]', '[data-testid=officeview-search]']
         .map(s => ({ s, ...document.querySelector(s)!.getBoundingClientRect().toJSON() })))
       for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(overlaps(a, b), `${a.s} overlaps ${b.s}`).toBe(false)
     })
@@ -358,11 +360,11 @@ test.describe('canvas paper and palettes', () => {
     await openViewer(page,'f2-1k.xlsx'); await settle(page)
     const pixels=await page.locator(base).evaluate(c=>(c as HTMLCanvasElement).toDataURL())
     const header=page.locator('[data-officeview-ui="grid-headers"]')
-    await expect(header).toHaveCSS('background-color','rgb(243, 242, 241)')
+    await expect(header).toHaveCSS('background-color','rgb(250, 250, 250)')
     await page.emulateMedia({colorScheme:'dark'})
-    await expect(header).toHaveCSS('background-color','rgb(32, 31, 30)'); await settle(page)
+    await expect(header).toHaveCSS('background-color','rgb(24, 24, 27)'); await settle(page)
     expect(await page.locator(base).evaluate(c=>(c as HTMLCanvasElement).toDataURL())).toBe(pixels)
-    await expect(page.locator('[data-officeview-root]')).toHaveCSS('background-color','rgb(22, 21, 20)')
+    await expect(page.locator('[data-officeview-root]')).toHaveCSS('background-color','rgb(9, 9, 11)')
     const tones=await page.locator(base).evaluate(c=>{
       const canvas=c as HTMLCanvasElement,d=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data
       let white=false,grid=false
@@ -408,7 +410,7 @@ test.describe('canvas paper and palettes', () => {
       }).observe({type:'layout-shift'})
     })
     await page.emulateMedia({colorScheme:'dark'}); await settle(page)
-    await expect(page.locator('[data-officeview-ui="grid-headers"]')).toHaveCSS('background-color','rgb(32, 31, 30)')
+    await expect(page.locator('[data-officeview-ui="grid-headers"]')).toHaveCSS('background-color','rgb(24, 24, 27)')
     expect(await page.locator('[data-officeview-sheet-instance]').boundingBox()).toEqual(before)
     if(browserName==='chromium') expect(await page.evaluate(()=>(window as unknown as {__paletteCLS:number}).__paletteCLS)).toBe(0)
   })
