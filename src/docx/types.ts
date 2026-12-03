@@ -37,9 +37,9 @@ export interface DocxTextRun {
   textOutline?: { color: string; widthPx: number }
   /** WordArt outer shadow */
   textShadow?: { color: string; blurPx: number; offsetX: number; offsetY: number }
-  /** Footnote reference pointer */
   /** Linear text standing in for an Office Math equation (src/docx/math-text.ts); equations are not drawn yet. */
   mathLinear?: boolean
+  /** Footnote reference pointer */
   footnoteReference?: { id: number }
   /** Endnote reference pointer */
   endnoteReference?: { id: number }

@@ -306,6 +306,8 @@ export function parseInk(root: XmlNode): Extract<DrawingContent, { kind: 'ink' }
 
 export interface ContentLoadAdapters<Paragraph, Text> {
   parseParagraph?: (p: XmlNode) => Paragraph
+  /** True when `parseParagraph` shows Office Math in a text-box paragraph itself (Word's adapter). */
+  wordParagraphMath?: boolean
   parseDiagramText?: (node: XmlNode, shape: XmlNode) => Text
   /** Chart reader; the default is the shared lazy engine (`defaultParseChart`) for every format.
    * Only `native` is content: anything else leaves compatibility fallbacks to apply. */
@@ -1009,17 +1011,19 @@ export async function prepareCompatibleDrawingContent<Paragraph = ContentParagra
   const payloadNames = ['chart', 'relIds', 'contentPart', 'wsp']
   type Prepared = Omit<PreparedCompatibleContent<Paragraph, Text>, 'selections'>
   type Result = { prepared?: Prepared; selections: ContentSelection[]; failure?: string }
-  // Word text-box paragraphs (`txbxContent`) go to the paragraph adapter, which shows Office Math itself (as linear
-  // text), so math there does not make the drawing unsupported.
-  const structuralFeature = (node: XmlNode, depth: number, wordText = false): string | undefined => {
+  // Word's paragraph adapter shows Office Math that sits directly in a text-box paragraph (`txbxContent/p`) itself,
+  // as linear text, so only that math does not make the drawing unsupported. Math anywhere else, or under another
+  // format's adapter, keeps the drawing on its Fallback as before.
+  const structuralFeature = (node: XmlNode, depth: number, scope: 'none' | 'box' | 'paragraph' = 'none'): string | undefined => {
     if (depth >= maxDepth) return 'drawing-depth'
     const uri = attrs(node).uri?.toLowerCase() ?? ''
     if (uri.includes('model3d')) return 'model3D'
     for (const [name, childNode] of orderedChildren(node)) {
       if (name === 'AlternateContent' || name === '#text') continue
-      if (name === 'm' || name === 'oMath' || name === 'oMathPara') { if (wordText) continue; return 'OMML' }
+      if (name === 'm' || name === 'oMath' || name === 'oMathPara') { if (scope === 'paragraph') continue; return 'OMML' }
       if (name.toLowerCase() === 'model3d') return 'model3D'
-      const feature = structuralFeature(childNode, depth + 1, wordText || (name === 'txbxContent' && !!adapters.parseParagraph))
+      const next = name === 'txbxContent' && adapters.wordParagraphMath ? 'box' : scope === 'box' && name === 'p' ? 'paragraph' : 'none'
+      const feature = structuralFeature(childNode, depth + 1, next)
       if (feature) return feature
     }
     return undefined

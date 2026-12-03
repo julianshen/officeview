@@ -78,7 +78,7 @@ export async function loadDrawingParts(
   const load = async (drawing: XmlNode, inChoice: boolean): Promise<void> => {
     const wp = child(drawing, 'inline') ?? child(drawing, 'anchor')
     if (!wp) return
-    const compatible = await prepareCompatibleDrawingContent(pkg, wp, part, theme, drawingTheme, { chartContext: drawingPartContext(pkg).chart, parseParagraph, parseDiagramText: (node, shape) => parseTextBody(node, drawingTheme, undefined, textFontDefaults(child(shape, 'style'), drawingTheme)) })
+    const compatible = await prepareCompatibleDrawingContent(pkg, wp, part, theme, drawingTheme, { chartContext: drawingPartContext(pkg).chart, parseParagraph, wordParagraphMath: true, parseDiagramText: (node, shape) => parseTextBody(node, drawingTheme, undefined, textFontDefaults(child(shape, 'style'), drawingTheme)) })
     if (compatible?.selections.length) selections.set(drawing, compatible.selections)
     // A standalone chart nothing could draw becomes its card. Inside a Choice it never satisfies it (spec 6.3):
     // the paragraph walk places it only when no representation remains (`choiceCards`).

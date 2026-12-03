@@ -15,6 +15,8 @@ import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, par
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
 import { ommlLinearText, symbolText } from './math-text'
 
+import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
+
 const OFFICE_MATH_NS = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
 /** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
 function isOfficeMath(name: string, node: XmlNode): boolean {
@@ -22,7 +24,9 @@ function isOfficeMath(name: string, node: XmlNode): boolean {
   const uri = orderedElementNamespaceUri(node)
   return uri === undefined || OFFICE_MATH_NS.has(uri)
 }
-import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
+/** Content mathWithin does not enter: hidden text, field instructions, and drawings or text boxes, whose own
+ * paragraphs show their equations or record that they are not shown. */
+const MATH_WITHIN_SKIP = new Set(['#text', 'del', 'moveFrom', 'instrText', 'drawing', 'pict', 'txbxContent', 'AlternateContent', 'object'])
 
 function alignOf(pPr: XmlNode | undefined): ParagraphAlign {
   const jc = pPr ? getChildren(pPr, 'jc')[0] : undefined
@@ -422,7 +426,7 @@ export function parseParagraph(
       addRun({ ...inherited, text, mathLinear: true })
     })
     paragraph.diagnostics ??= []
-    if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math')) {
+    if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
       paragraph.diagnostics.push({ kind: 'unsupported-math', feature: 'OMML', message: 'Equation shown as linear text' })
     }
   }
@@ -432,7 +436,7 @@ export function parseParagraph(
     if (depth >= 128) return
     for (const [name, node] of orderedChildren(parent)) {
       if (isOfficeMath(name, node)) addMath(node, name === 'oMathPara')
-      else if (name !== '#text' && name !== 'del' && name !== 'moveFrom' && name !== 'instrText') mathWithin(node, depth + 1)
+      else if (!MATH_WITHIN_SKIP.has(name)) mathWithin(node, depth + 1)
     }
   }
   // A legacy VML text box's paragraphs are not shown at all, so an equation in one is recorded as not shown.
@@ -632,9 +636,14 @@ export function parseParagraph(
         if (original) for (const entry of context?.drawingCoverage?.slice(audited) ?? []) if (entry.scope === 'original' && entry.representation === 'fallback') entry.feature = original
       }
       else {
-        // An equation-only Choice with nothing usable after it still shows its equation.
+        // A Choice holding only equations, with nothing usable after it, still shows them.
         const mathBefore = inline.length
-        for (const choice of getChildren(node, 'Choice')) { mathWithin(choice); if (inline.length > mathBefore) break }
+        for (const choice of getChildren(node, 'Choice')) {
+          const content = orderedChildren(choice).filter(([name]) => name !== '#text')
+          if (!content.length || !content.every(([name, child]) => isOfficeMath(name, child))) continue
+          for (const [name, child] of content) addMath(child, name === 'oMathPara')
+          if (inline.length > mathBefore) break
+        }
         if (inline.length === mathBefore) {
           // The actual result: nothing usable here (no fallback, or it drew nothing), so the failure propagates.
           markExhausted(node)

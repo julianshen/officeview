@@ -122,3 +122,43 @@ describe('only the Office Math namespace counts', () => {
     expect(texts(para(`<mm:oMath><mm:r><mm:t>k</mm:t></mm:r></mm:oMath>`))).toEqual(['k'])
   })
 })
+
+// Verifier findings on the fix pass: recovery and the text-box scan must not reach into content they do not show.
+describe('equation recovery stays in context', () => {
+  const box = (inner: string) => `<w:r><w:drawing><wp:inline><wp:extent cx="1" cy="1"/><wp:docPr id="9" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent><w:p>${inner}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
+  it('an unusable Choice holding a text box does not pull its equation into the host paragraph', () => {
+    const p = para(`${wr('host ')}<mc:AlternateContent><mc:Choice Requires="zz9">${box(`${wr('label ')}${eq('z')}`)}</mc:Choice></mc:AlternateContent>`)
+    expect(p.runs.filter(run => run.mathLinear)).toEqual([])
+  })
+  it('the outer Fallback wins over an equation nested in an unusable inner Choice', () => {
+    const inner = `<mc:AlternateContent><mc:Choice Requires="zz9">${box(eq('z'))}</mc:Choice></mc:AlternateContent>`
+    const p = para(`${wr('host ')}<mc:AlternateContent><mc:Choice Requires="wps">${inner}</mc:Choice><mc:Fallback>${wr('FALLBACK')}</mc:Fallback></mc:AlternateContent>`)
+    expect(texts(p)).toEqual(['host ', 'FALLBACK'])
+  })
+  it('a simple field does not pull an equation out of a drawing inside it', () => {
+    expect(texts(para(`<w:fldSimple w:instr="QUOTE">${box(eq('z'))}</w:fldSimple>`)).filter(t => t === 'z')).toEqual([])
+  })
+  it('a visible equation still records its diagnostic after a legacy text-box one', () => {
+    const p = para(`<w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p>${eq('y')}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>${eq('k')}`)
+    expect(math(p).map(d => d.feature).sort()).toEqual(['OMML', 'OMML-legacy-text-box'])
+  })
+})
+
+describe('the drawing scan lets only Word text-box paragraph math through', async () => {
+  const { prepareCompatibleDrawingContent } = await import('../src/drawing/content')
+  const { parseThemeContext } = await import('../src/drawing/style')
+  const zip = new JSZip(); zip.file('word/document.xml', '<w:document xmlns:w="x"/>')
+  const pkg = await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))
+  const root = (box: string) => parseXmlOrdered(`<wp:inline ${DOC_NS}><wp:extent cx="1" cy="1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${box}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline>`)
+  const prepare = (box: string, adapters: object) => prepareCompatibleDrawingContent(pkg, root(box), 'word/document.xml', { colors: new Map(), fonts: new Map() }, parseThemeContext(), adapters as never)
+  const parseParagraph = () => ({ runs: [], images: [], align: 'left' })
+  it('Word: math directly in a text-box paragraph is drawn natively', async () => {
+    expect((await prepare(`<w:p>${eq('x')}</w:p>`, { parseParagraph, wordParagraphMath: true }))?.content).toBeDefined()
+  })
+  it('Word: math in a table inside the text box still fails the scan (the Fallback stays)', async () => {
+    expect(await prepare(`<w:tbl><w:tr><w:tc><w:p>${eq('x')}</w:p></w:tc></w:tr></w:tbl>`, { parseParagraph, wordParagraphMath: true })).toBeUndefined()
+  })
+  it('PowerPoint and Excel paragraph adapters do not get the exception', async () => {
+    expect(await prepare(`<w:p>${eq('x')}</w:p>`, { parseParagraph })).toBeUndefined()
+  })
+})
