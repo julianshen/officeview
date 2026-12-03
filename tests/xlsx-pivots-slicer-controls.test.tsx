@@ -4,6 +4,7 @@ import { SlicerController } from '../src/xlsx/pivots/slicers/controller'
 import { SlicerLayer } from '../src/components/xlsx/pivot/SlicerLayer'
 import { PX_PER_PT } from '../src/xlsx/pivots/buttons'
 import { slicerLayout } from '../src/xlsx/pivots/slicers/paint'
+import { focusRing } from '../src/components/ui/kit'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -37,6 +38,31 @@ describe('interactive slicer layer', () => {
     expect(apply).not.toHaveBeenCalled()
     expect(announce).toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Multi-Select unavailable' }).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('draws the header buttons with the slicer border, the item radius and the focus ring, over the paper (S3-R2)', () => {
+    const restricted = { ...model, allItemIds: [0, 1, 2, 3] }
+    const controller = new SlicerController([restricted], { apply: vi.fn(), announce: vi.fn() })
+    render(<SlicerLayer model={restricted} box={box} window={window} viewport={{ width: 400, height: 300 }} controller={controller} />)
+    for (const name of ['Multi-Select unavailable', 'Clear Filter']) {
+      const button = screen.getByRole('button', { name })
+      expect(button.style.border, name).toBe('1px solid rgb(138, 136, 134)')
+      expect(button.style.borderRadius, name).toBe('var(--ov-radius-item)')
+      expect(button.style.background, name).toContain('rgb(243, 242, 241)')
+      expect(button.className, name).toBe(focusRing)
+      expect(button.getAttribute('style'), name).not.toMatch(/--ov-color-(?!icon)|var\(--ov-color/)
+    }
+  })
+
+  it('gives every item button the focus ring and keeps its workbook-drawn border and fill', () => {
+    const controller = new SlicerController([model], { apply: vi.fn(), announce: vi.fn() })
+    render(<SlicerLayer model={model} box={box} window={window} viewport={{ width: 400, height: 300 }} controller={controller} />)
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[data-slicer-item]')]
+    expect(items).toHaveLength(3)
+    for (const item of items) {
+      expect(item.className).toBe(focusRing)
+      expect(item.style.borderRadius).toBe('3px')
+    }
   })
 
   it('maps Arrow navigation and Enter to the measured single-item action, and Escape restores the grid focus', async () => {

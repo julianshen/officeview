@@ -18,6 +18,11 @@
  *  - group dialog, dark (Task 3): on interaction/s4-group-date-single-months.xlsx, opened from an Actions select's
  *    Group… option, the panel paints the dark surface, the inputs the dark input border, the footer reads Cancel then
  *    OK, Shift+Tab from the first checkbox wraps to OK, and Escape returns focus to the select;
+ *  - slicer and timeline controls, dark (Task 4, S3-R2): on slicer-light1.xlsx and timeline-light1-months.xlsx they sit on
+ *    the white paper, so they keep fixed paper-context colours: the Timeline level select paints a white fill, the
+ *    #8b8b93 border and a #3f3f46 chevron (not the dark theme's light icon colour), the Clear timeline selection
+ *    button its #888 border, the slicer's Clear Filter its #8a8886 border, all with the 4 px item radius, and a
+ *    keyboard-focused control draws the ring outline;
  *  - long names: the fixture's field names are short, so a 60-character name is written into a field row's name and
  *    a chip's name after the list opens; both truncate and the panel still does not scroll sideways, docked and phone.
  */
@@ -329,5 +334,64 @@ test.describe('restyled PivotTable Fields list', () => {
       await expect(dialog).toHaveCount(0)
       await expect(opener).toBeFocused()
     })
+  })
+})
+
+test.describe('slicer and timeline controls over the paper (Task 4, S3-R2)', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  const PAPER_BORDER = 'rgb(138, 136, 134)', TIMELINE_BORDER = 'rgb(139, 139, 147)', CLEAR_BORDER = 'rgb(136, 136, 136)', PAPER_ICON = 'rgb(63, 63, 70)'
+  const open = async (page: Page, file: string, layer: string): Promise<Locator> => {
+    const body = readFileSync(fileURLToPath(new URL(`../fixtures/xlsx-pivots/${file}`, import.meta.url)))
+    await page.route(url => url.pathname === '/__fixtures/restyle-controls.xlsx', route => route.fulfill({ body, contentType: 'application/octet-stream' }))
+    await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-controls.xlsx', theme: 'dark' })}`)
+    await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('[data-ov-theme-root]').first()).toHaveAttribute('data-ov-theme', 'dark')
+    const root = page.locator(`[data-officeview-ui=${layer}]`)
+    await expect(root).toBeAttached({ timeout: 30_000 })
+    return root
+  }
+  /** A programmatic focus after a key press draws the ring (:focus-visible); the outline is the ring token. */
+  const ringOn = async (page: Page, control: Locator) => {
+    await page.keyboard.press('Shift')
+    await control.focus()
+    expect(await style(control, 'outline-style'), 'ring style').toBe('solid')
+    expect(await style(control, 'outline-width')).toBe('2px')
+    expect(await style(control, 'outline-color')).toBe(await tokenColour(page, '--ov-color-ring'))
+  }
+
+  test('the Timeline level select stays a white, bordered, chevroned control on the paper in dark mode', async ({ page }) => {
+    const layer = await open(page, 'timeline-light1-months.xlsx', 'timeline-layer')
+    const level = layer.getByRole('combobox', { name: 'Timeline level' })
+    expect(await style(level, 'background-color')).toBe('rgb(255, 255, 255)')
+    expect(await style(level, 'color')).toBe('rgb(36, 36, 36)')
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      expect(await style(level, `border-${side}-color`), side).toBe(TIMELINE_BORDER)
+      expect(await style(level, `border-${side}-width`), side).toBe('1px')
+    }
+    expect(await style(level, 'border-top-left-radius')).toBe('4px')
+    expect(await style(level, 'background-image')).toContain(PAPER_ICON)
+    await ringOn(page, level)
+    const clear = layer.getByRole('button', { name: 'Clear timeline selection' })
+    expect(await style(clear, 'border-top-color')).toBe(CLEAR_BORDER)
+    expect(await style(clear, 'border-top-left-radius')).toBe('4px')
+    expect(await style(clear, 'background-color')).toBe('rgb(255, 255, 255)')
+    await clear.evaluate(node => node.removeAttribute('disabled'))
+    await ringOn(page, clear)
+    for (const control of [level, clear]) expect(await control.getAttribute('tabindex'), 'the grid stays the only tab stop').toBe('-1')
+  })
+
+  test('the slicer header buttons are bordered over the paper and every item button draws the ring', async ({ page }) => {
+    const layer = await open(page, 'slicer-light1.xlsx', 'slicer-layer')
+    for (const name of ['Multi-Select unavailable', 'Clear Filter']) {
+      const button = layer.getByRole('button', { name })
+      expect(await style(button, 'border-top-color'), name).toBe(PAPER_BORDER)
+      expect(await style(button, 'border-top-width'), name).toBe('1px')
+      expect(await style(button, 'border-top-left-radius'), name).toBe('4px')
+      expect(await style(button, 'background-color'), name).toBe('rgb(243, 242, 241)')
+    }
+    const items = layer.locator('[data-slicer-item]')
+    expect(await items.count()).toBeGreaterThan(1)
+    await ringOn(page, items.first())
   })
 })

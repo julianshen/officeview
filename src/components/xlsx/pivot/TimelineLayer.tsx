@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as 
 import { logicalToViewport, type ViewportSize } from '../../../xlsx/view/scrollWindow'
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
+import { focusRing } from '../../ui/kit'
 import { PX_PER_PT } from '../../../xlsx/pivots/index'
 import { timelineLayout } from '../../../xlsx/pivots/slicers/paint'
 import type { Box, TimelineLevel, TimelineModel } from '../../../xlsx/pivots/slicers/model'
@@ -17,6 +18,8 @@ export interface TimelineLayerProps {
 }
 
 const hiddenButton: CSSProperties = { position: 'absolute', boxSizing: 'border-box', margin: 0, padding: 0, border: 0, background: 'transparent', color: 'transparent', overflow: 'hidden', cursor: 'pointer', pointerEvents: 'auto' }
+/** The level select sits on the paper, so its chevron takes the light theme's icon colour whichever theme the chrome is in. */
+const levelSelectStyle = { border: '1px solid #8b8b93', borderRadius: 'var(--ov-radius-item)', backgroundColor: '#ffffff', color: '#242424', padding: '0 20px 0 4px', '--ov-color-icon': '#3f3f46' } as CSSProperties
 const levels: readonly TimelineLevel[] = ['years', 'quarters', 'months', 'days']
 const periodName = (period: { label: string; group?: string }): string => [period.label, period.group].filter(Boolean).join(' ')
 
@@ -132,20 +135,20 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
           }
         }} />
     })}
-    {model.show?.timeLevel !== false && levelBox && <select ref={levelPicker} tabIndex={-1} aria-label="Timeline level" value={model.level} onChange={event => selectLevel(event.currentTarget.value as TimelineLevel)}
+    {model.show?.timeLevel !== false && levelBox && <select ref={levelPicker} className={`ov:select-chevron ${focusRing}`} tabIndex={-1} aria-label="Timeline level" value={model.level} onChange={event => selectLevel(event.currentTarget.value as TimelineLevel)}
       onKeyDown={event => {
         if (event.key === 'Tab') { event.preventDefault(); if (event.shiftKey) lastPeriod(); else if (clearButton.current) clearButton.current.focus(); else focusGrid() }
         else if (event.key === 'Escape') { event.preventDefault(); focusGrid() }
       }}
-      style={{ position: 'absolute', left: levelBox.x, top: levelBox.y, width: levelBox.width, height: levelBox.height, pointerEvents: 'auto' }}>
+      style={{ position: 'absolute', left: levelBox.x, top: levelBox.y, width: levelBox.width, height: levelBox.height, boxSizing: 'border-box', pointerEvents: 'auto', ...levelSelectStyle }}>
       {levels.map(level => <option key={level} value={level}>{level[0]!.toUpperCase() + level.slice(1)}</option>)}
     </select>}
-    {model.show?.selectionLabel !== false && clearBox && <button ref={clearButton} type="button" tabIndex={-1} aria-label="Clear timeline selection" disabled={!model.selection} onClick={() => void controller.clearTimeline(model.name, new AbortController().signal)}
+    {model.show?.selectionLabel !== false && clearBox && <button ref={clearButton} type="button" className={focusRing} tabIndex={-1} aria-label="Clear timeline selection" disabled={!model.selection} onClick={() => void controller.clearTimeline(model.name, new AbortController().signal)}
       onKeyDown={event => {
         if (event.key === 'Tab') { event.preventDefault(); if (event.shiftKey) { if (levelPicker.current) levelPicker.current.focus(); else lastPeriod() } else focusGrid() }
         else if (event.key === 'Escape') { event.preventDefault(); focusGrid() }
       }}
-      style={{ position: 'absolute', left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, boxSizing: 'border-box', border: '1px solid #888', borderRadius: 3, background: '#fff', color: '#242424', font: 'inherit', cursor: 'pointer', pointerEvents: 'auto' }}>Clear</button>}
+      style={{ position: 'absolute', left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, boxSizing: 'border-box', border: '1px solid #888', borderRadius: 'var(--ov-radius-item)', background: '#fff', color: '#242424', font: 'inherit', cursor: 'pointer', pointerEvents: 'auto' }}>Clear</button>}
     {trackBox && <button type="button" disabled tabIndex={-1} aria-label="Timeline scrolling unavailable; not measured" title="Timeline scrolling is unavailable until measured in Excel."
       style={styleAt(trackBox)} />}
     {draftLabel && <span role="status" style={{ position: 'absolute', left: 1, top: 1, width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{draftLabel}</span>}
