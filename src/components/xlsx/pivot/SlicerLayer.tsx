@@ -58,6 +58,9 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
   // showMissing drops no-data items: Clear stays available until everything
   // in the cache, not just everything drawn, is selected.
   const restricted = allIds.some(id => !selectedIds.has(id))
+  // The caption sits on the white paper, so it takes the slicer style's caption colour (else the item text's), never
+  // the chrome text colour it would otherwise inherit in dark mode.
+  const captionColour = model.appearance?.header.text ?? '#242424'
   const captionBox = model.showCaption ? place(box.x + 7 * PX_PER_PT, box.y, Math.max(0, box.width - 120), 19 * PX_PER_PT) : undefined
   // Excel's Display-header toggle removes the whole header chrome: with no
   // caption the items start 4 pt below the top, so the 19 pt buttons would
@@ -118,7 +121,7 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
         lineHeight: `${placed.rect.height * zoom}px`, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', color: model.appearance?.items[placed.state].text ?? '#242424' }}>{item.label || '(blank)'}</span>
     })}
     {captionBox && <span aria-hidden="true" style={{ position: 'absolute', left: captionBox.x, top: captionBox.y, height: captionBox.height,
-      lineHeight: `${19 * PX_PER_PT * zoom}px`, maxWidth: captionBox.width, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', fontWeight: 700 }}>{model.caption ?? model.name}</span>}
+      lineHeight: `${19 * PX_PER_PT * zoom}px`, maxWidth: captionBox.width, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', fontWeight: 700, color: captionColour }}>{model.caption ?? model.name}</span>}
     {multiBox && <button type="button" className={focusRing} disabled aria-label="Multi-Select unavailable" aria-pressed={controller.multiSelect(model.name)} title="Not available: this interaction has not been measured in Excel."
       style={{ ...buttonStyle, left: multiBox.x, top: multiBox.y, width: multiBox.width, height: multiBox.height, pointerEvents: 'auto', ...headerButtonStyle }}><span style={headerLabelStyle}>Multi-Select</span></button>}
     {clearBox && <button type="button" className={focusRing} data-ov-paper-hit="" aria-label="Clear Filter" disabled={!restricted}

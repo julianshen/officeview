@@ -131,7 +131,7 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
         (--ov-footer-bleed, 6 px on the sheet, none docked) and the column's 12 px inset (6 + 6 on the sheet) with
         negative margins, so it meets the scroller's top and side edges (a control scrolled under it, focus ring
         included, never shows beside it) and draws as before at rest. */}
-    <header className="ov:sticky ov:top-[calc(-1*var(--ov-footer-bleed,0px))] ov:z-1 ov:-mx-3 ov:-mt-3 ov:px-3 ov:pt-3 ov:bg-surface ov:flex ov:items-center ov:justify-between ov:gap-2">
+    <header className="ov:sticky ov:top-[calc(-1*var(--ov-footer-bleed,0px))] ov:z-1 ov:-mx-3 ov:-mt-3 ov:px-3 ov:pt-3 ov:bg-surface ov:border-b ov:border-border ov:flex ov:items-center ov:justify-between ov:gap-2">
       <h2 className={dialogTitleCls}>PivotTable Fields</h2>
       <button type="button" className={buttonCls('ghost', 'icon')} aria-label="Close field list" onClick={close}><Icon icon={X} name="x" /></button>
     </header>

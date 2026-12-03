@@ -10,7 +10,7 @@
  *  - sticky footers (S3-R6): scrolled to the middle, the field list's and the field menu's bottom sheets keep their
  *    footer flush with the sheet's bottom edge, so no content shows beneath it, and both footer buttons in full view;
  *  - sticky heading: scrolled to the middle, the field list's heading row (title and Close) stays flush with the top
- *    of the docked panel and of the phone sheet, so no content shows above it;
+ *    of the docked panel and of the phone sheet, so no content shows above it, with a 1 px border line beneath it;
  *  - field menu inset: every select and text input in the field menu, the condition editors' included, shares one
  *    left and right edge, on the phone sheet and the desktop dropdown;
  *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border;
@@ -193,6 +193,9 @@ test.describe('restyled PivotTable Fields list', () => {
       await page.setViewportSize({ width: 1280, height: 480 })
       const list = await openFieldList(page, 'light')
       expect(await list.getAttribute('data-pivot-field-list')).toBe('docked')
+      // A 1 px border-token line under the heading row, so content does not cut off hard beneath it.
+      const header = list.locator('header')
+      expect([await style(header, 'border-bottom-style'), await style(header, 'border-bottom-width'), await style(header, 'border-bottom-color')]).toEqual(['solid', '1px', await tokenColour(page, '--ov-color-border')])
       await headerFlushMidScroll(list)
       await focusClearOfHeading(page, list)
     })
@@ -497,6 +500,17 @@ test.describe('slicer and timeline controls over the paper (Task 4, S3-R2)', () 
       expect(await style(button, 'border-top-left-radius'), name).toBe('4px')
       expect(await style(button, 'background-color'), name).toBe('rgb(243, 242, 241)')
     }
+    // The caption span sits on the white paper too: a fixed paper colour, never the dark chrome text, legible on white.
+    const caption = await layer.evaluate(root => {
+      const span = [...root.querySelectorAll<HTMLElement>('span[aria-hidden="true"]')].find(node => node.style.fontWeight === '700')!
+      return getComputedStyle(span).color
+    })
+    expect(caption, 'the caption is not the chrome text colour').not.toBe('rgb(250, 250, 250)')
+    const luminance = (rgb: string) => {
+      const [r, g, b] = rgb.match(/\d+/g)!.slice(0, 3).map(Number).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) as [number, number, number]
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    expect((1 + 0.05) / (luminance(caption) + 0.05), `caption ${caption} contrast on white`).toBeGreaterThanOrEqual(4.5)
     const items = layer.locator('[data-slicer-item]')
     expect(await items.count()).toBeGreaterThan(1)
     await ringOn(page, items.first())
