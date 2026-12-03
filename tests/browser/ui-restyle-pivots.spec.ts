@@ -131,6 +131,22 @@ async function headerFlushMidScroll(panel: Locator): Promise<void> {
   expect(edges.strip, 'no content shows above the heading row').toEqual([true, true, true])
 }
 
+/** Scrolled to the bottom, Shift+Tab from the first field checkbox to Search fields: the focused input scrolls clear of the heading row. */
+async function focusClearOfHeading(page: Page, list: Locator): Promise<void> {
+  await list.evaluate(node => { node.scrollTop = node.scrollHeight })
+  const search = list.getByRole('textbox', { name: 'Search fields' })
+  await list.getByRole('checkbox').first().evaluate(node => (node as HTMLElement).focus({ preventScroll: true }))
+  expect(await list.evaluate(node => node.scrollTop), 'the list starts scrolled down').toBeGreaterThan(40)
+  await page.keyboard.press('Shift+Tab')
+  await expect(search).toBeFocused()
+  const at = await search.evaluate(node => {
+    const r = node.getBoundingClientRect(), header = node.closest('section')!.querySelector('header')!.getBoundingClientRect()
+    return { top: r.top, headerBottom: header.bottom, hit: node === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) }
+  })
+  expect(at.top, `Search fields top ${at.top} is below the heading row ${at.headerBottom}`).toBeGreaterThanOrEqual(at.headerBottom - 0.5)
+  expect(at.hit, 'Search fields is not covered').toBe(true)
+}
+
 const nameOf = async (control: Locator) => (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? ''
 
 test.describe('restyled PivotTable Fields list', () => {
@@ -178,6 +194,7 @@ test.describe('restyled PivotTable Fields list', () => {
       const list = await openFieldList(page, 'light')
       expect(await list.getAttribute('data-pivot-field-list')).toBe('docked')
       await headerFlushMidScroll(list)
+      await focusClearOfHeading(page, list)
     })
 
     test('the floating zoom controls sit inside the grid pane and clear of the docked list (S3-R5)', async ({ page }) => {
@@ -265,6 +282,7 @@ test.describe('restyled PivotTable Fields list', () => {
       const list = await openFieldList(page, 'light')
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
       await headerFlushMidScroll(list)
+      await focusClearOfHeading(page, list)
     })
 
     test('the field menu sheet: scrolled to the middle, the footer meets the sheet bottom and Cancel and OK are in view', async ({ page }) => {
@@ -622,6 +640,14 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
 
   test('the timeline\'s level select and Clear are 44 x 44 tap targets that do not overlap, drawn at their own size', async ({ page }) => {
     const layer = await openOn(page, 'timeline-light1-months.xlsx', 'timeline-layer', 'coarse')
+    // A disabled control takes no hit area (R9 exempts Multi-Select for the same reason): with nothing selected, Clear
+    // has no ::after to swallow taps on the paper around it. The fixture saves no selection, so Clear is enabled by
+    // hand for the rest, as the S3-R2 ring check above does.
+    const clear = layer.getByRole('button', { name: 'Clear timeline selection' })
+    await expect(clear).toBeDisabled()
+    expect(await clear.evaluate(node => getComputedStyle(node, '::after').content), 'no hit area while disabled').toBe('none')
+    await clear.evaluate(node => node.removeAttribute('disabled'))
+    expect(await clear.evaluate(node => getComputedStyle(node, '::after').content), 'a hit area once enabled').toBe('""')
     const areas = await hitAreas(layer, ['Timeline level', 'Clear timeline selection'])
     for (const { label, drawn, square } of areas) {
       expect(drawn.height, `${label}: the drawn control is smaller than the target`).toBeLessThan(TARGET_SIZE)

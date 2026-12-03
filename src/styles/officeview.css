@@ -229,7 +229,8 @@
  * size. On a coarse pointer each one's hit area grows to the 44 px target while its drawing stays put:
  * --ov-hit-t/r/b/l (inline, from paperHit.ts) say how far the area reaches past each drawn edge, cut back where a
  * neighbouring control is close. A button's area is its ::after (offset by the button's 1 px border; elementFromPoint
- * and taps resolve a pseudo-element to its button). A select draws no ::after, so the Timeline level select grows its
+ * and taps resolve a pseudo-element to its button), and only while it is enabled, so a disabled one takes no taps
+ * from the paper around it. A select draws no ::after, so the Timeline level select grows its
  * own box (min-width/min-height over its inline size --ov-w/--ov-h, negative margins holding the content in place)
  * into transparent borders 1 px wider than its drawn one, which keeps its text where it was; the box, line, radius and
  * chevron are then drawn by the [data-ov-paper-box] span behind it at the old size, and that span takes the focus
@@ -250,7 +251,7 @@
   display: none;
 }
 @media (pointer: coarse) {
-  [data-ov-theme-root] button[data-ov-paper-hit]::after {
+  [data-ov-theme-root] button[data-ov-paper-hit]:not(:disabled)::after {
     content: "";
     position: absolute;
     top: calc(-1px - var(--ov-hit-t, 0px));
