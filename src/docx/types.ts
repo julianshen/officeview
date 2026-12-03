@@ -37,6 +37,8 @@ export interface DocxTextRun {
   textOutline?: { color: string; widthPx: number }
   /** WordArt outer shadow */
   textShadow?: { color: string; blurPx: number; offsetX: number; offsetY: number }
+  /** Linear text standing in for an Office Math equation (src/docx/math-text.ts); equations are not drawn yet. */
+  mathLinear?: boolean
   /** Footnote reference pointer */
   footnoteReference?: { id: number }
   /** Endnote reference pointer */
@@ -130,7 +132,7 @@ export interface DocxParagraph {
   /** Suppress automatic hyphenation for this paragraph (w:suppressAutoHyphens) */
   suppressAutoHyphens?: boolean
   /** Unsupported appearance or warp diagnostics associated with this paragraph */
-  diagnostics?: Array<{ kind: 'unsupported-text-alignment' | 'unsupported-text-appearance' | 'unsupported-text-warp'; feature: string; message: string }>
+  diagnostics?: Array<{ kind: 'unsupported-text-alignment' | 'unsupported-text-appearance' | 'unsupported-text-warp' | 'unsupported-math'; feature: string; message: string }>
 }
 
 export interface DocxPageMargins {

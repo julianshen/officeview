@@ -79,6 +79,8 @@ const namespaceMap = new WeakMap<XmlNode, ReadonlyMap<string, string>>()
 const elementNamespaceMap = new WeakMap<XmlNode, string | undefined>()
 /** Own namespace of normalized child elements, including text-only scalar nodes. */
 const childNamespaceMap = new WeakMap<XmlNode, ReadonlyMap<string, readonly (string | undefined)[]>>()
+/** Namespace URI of each element built by parseXmlOrdered (its own prefix resolved in its own scope). */
+const orderedElementNamespaceMap = new WeakMap<XmlNode, string | undefined>()
 /** Namespace-sensitive child lists, retained only for worksheet roots with sparkline extensions and that extLst subtree. */
 const namespaceChildrenMap = new WeakMap<XmlNode, ReadonlyMap<string, readonly XmlNode[]>>()
 
@@ -124,6 +126,11 @@ export function namespaceUri(node: XmlNode | undefined, prefix: string): string 
 /** Resolve the namespace URI of a normalized element after prefix stripping. */
 export function elementNamespaceUri(node: XmlNode | undefined): string | undefined {
   return node ? elementNamespaceMap.get(node) : undefined
+}
+
+/** The namespace URI of an element built by parseXmlOrdered; undefined for nodes from any other reader, or unbound. */
+export function orderedElementNamespaceUri(node: XmlNode | undefined): string | undefined {
+  return node ? orderedElementNamespaceMap.get(node) : undefined
 }
 
 function stripPrefix(k: string): string {
@@ -175,7 +182,9 @@ function buildOrdered(entries: unknown[], inherited: ReadonlyMap<string, string>
         continue
       }
       if (!Array.isArray(v)) continue
-      const child = buildOrdered(v as unknown[], withNamespaces(inherited, (entry as Record<string, unknown>)[':@']))
+      const scope = withNamespaces(inherited, (entry as Record<string, unknown>)[':@'])
+      const child = buildOrdered(v as unknown[], scope)
+      orderedElementNamespaceMap.set(child, scope.get(k.includes(':') ? k.slice(0, k.indexOf(':')) : ''))
       push(nk, child)
       last = child
     }

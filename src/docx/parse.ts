@@ -5,7 +5,7 @@ import type { OfficePackage } from '../core/zip'
 import type { ChartDocumentContext } from '../charts/context'
 import { loadDocxEmbeddedFonts } from '../core/fonts/docx'
 import { sniffImageMime } from '../core/images'
-import { attrs, elementChildren, getChildren, orderedChildren, textOf, type XmlNode } from '../core/xml'
+import { attrs, elementChildren, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
 import { applyParagraphDefaults, authoredCategories, issueCategory, paragraphRunDefaults, readRunProperties, readTheme, styleChain, styleContext, type DocxStyleContext, type ParagraphStyleLayers } from './styles'
 import { choiceCards, loadDrawingParts, wordDrawingSelections } from './drawing'
 import { findSvgBlip, looksLikeSvg, scanSelfContainedSvg, svgCandidate, svgStateCandidate, type ImageSelection, type SvgCandidate, type SvgVerdict } from '../core/svg'
@@ -13,7 +13,20 @@ import { attemptedMalformedRelationshipIssue, isExhausted, malformedRelationship
 import { DOCX_REQUIREMENTS, contentRepresentation, coverageIssueMatchesEntry, featureOfKind, chartChoiceFeature, supportedChoiceRequirements, type DrawingCoverageEntry } from '../drawing/coverage'
 import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, partRelationshipNodes, reserveDrawingNode, resolvePartTarget } from '../drawing/parts'
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
+import { ommlLinearText, symbolText } from './math-text'
+
 import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
+
+const OFFICE_MATH_NS = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
+/** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
+function isOfficeMath(name: string, node: XmlNode): boolean {
+  if (name !== 'oMath' && name !== 'oMathPara') return false
+  const uri = orderedElementNamespaceUri(node)
+  return uri === undefined || OFFICE_MATH_NS.has(uri)
+}
+/** Content mathWithin does not enter: hidden text, field instructions, and drawings or text boxes, whose own
+ * paragraphs show their equations or record that they are not shown. */
+const MATH_WITHIN_SKIP = new Set(['#text', 'del', 'moveFrom', 'instrText', 'drawing', 'pict', 'txbxContent', 'AlternateContent', 'object'])
 
 function alignOf(pPr: XmlNode | undefined): ParagraphAlign {
   const jc = pPr ? getChildren(pPr, 'jc')[0] : undefined
@@ -91,12 +104,6 @@ function drawingReservation(pkg: OfficePackage, part: string): (drawing?: DocxDr
 interface FieldAwareRun extends DocxTextRun {
   _fldChar?: string
   _instr?: string
-}
-
-function symbolText(node: XmlNode): string {
-  const value = attrs(node).char ?? ''
-  const cp = /^[0-9a-f]{1,6}$/i.test(value) ? parseInt(value, 16) : NaN
-  return Number.isInteger(cp) && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : ''
 }
 
 function parseRun(r: XmlNode, inherited?: Partial<DocxTextRun>, context?: ParagraphContext, issues?: import('../drawing/text-parse').TextAppearanceIssue[]): FieldAwareRun {
@@ -410,9 +417,43 @@ export function parseParagraph(
       inline.push({ kind: 'image', image })
     }
   }
+  // Office Math: shown as linear text in the paragraph's font until equations are drawn (OMML design, stage 0).
+  const addMath = (node: XmlNode, display: boolean) => {
+    const texts = (display ? getChildren(node, 'oMath') : [node]).map(ommlLinearText).filter(text => text.length > 0)
+    if (!texts.length) return
+    texts.forEach((text, i) => {
+      if (i > 0) addRun({ ...inherited, text: '\n', mathLinear: true })
+      addRun({ ...inherited, text, mathLinear: true })
+    })
+    paragraph.diagnostics ??= []
+    if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
+      paragraph.diagnostics.push({ kind: 'unsupported-math', feature: 'OMML', message: 'Equation shown as linear text' })
+    }
+  }
+  // Equations inside wrappers whose other content the paragraph does not show (simple fields, custom XML, smart
+  // tags, an unselected Choice): only the math is taken, so nothing else about those wrappers changes.
+  const mathWithin = (parent: XmlNode, depth = 0): void => {
+    if (depth >= 128) return
+    for (const [name, node] of orderedChildren(parent)) {
+      if (isOfficeMath(name, node)) addMath(node, name === 'oMathPara')
+      else if (!MATH_WITHIN_SKIP.has(name)) mathWithin(node, depth + 1)
+    }
+  }
+  // A legacy VML text box's paragraphs are not shown at all, so an equation in one is recorded as not shown.
+  const legacyTextBoxMath = (pict: XmlNode): void => {
+    const found = (node: XmlNode, inBox: boolean, depth: number): boolean => depth < 128 && orderedChildren(node).some(([name, child]) =>
+      name !== '#text' && (inBox && isOfficeMath(name, child) || found(child, inBox || name === 'txbxContent', depth + 1)))
+    if (!found(pict, false, 0)) return
+    paragraph.diagnostics ??= []
+    if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML-legacy-text-box')) {
+      paragraph.diagnostics.push({ kind: 'unsupported-math', feature: 'OMML-legacy-text-box', message: 'Equation in a legacy text box is not shown' })
+    }
+  }
   const walk = (parent: XmlNode): void => {
     for (const [name, node] of orderedChildren(parent)) {
-      if (name === 'r') {
+      if (isOfficeMath(name, node)) addMath(node, name === 'oMathPara')
+      else if (name === 'fldSimple' || name === 'customXml' || name === 'smartTag') mathWithin(node)
+      else if (name === 'r') {
         const rPr = getChildren(node, 'rPr')[0]
         const hasText = getChildren(node, 't').length > 0 || getChildren(node, 'tab').length > 0 || getChildren(node, 'br').length > 0 || getChildren(node, 'sym').length > 0
         if (hasText) {
@@ -431,7 +472,7 @@ export function parseParagraph(
               if (text) addRun({ ...run, text, breakBefore: undefined })
             }
             else if (tag === 'drawing') addImage(parseDrawing(child, images, context))
-            else if (tag === 'pict') addImage(parsePict(child, context))
+            else if (tag === 'pict') { legacyTextBoxMath(child); addImage(parsePict(child, context)) }
             else if (tag === 'AlternateContent') alternate(child)
           }
         }
@@ -439,7 +480,7 @@ export function parseParagraph(
       else if (name === 'ins' || name === 'moveTo') walk(node) // Tracked insertions render (Final view); deletions stay hidden
       else if (name === 'del') { /* tracked deletions hidden */ }
       else if (name === 'drawing') addImage(parseDrawing(node, images, context))
-      else if (name === 'pict') addImage(parsePict(node, context))
+      else if (name === 'pict') { legacyTextBoxMath(node); addImage(parsePict(node, context)) }
       else if (name === 'AlternateContent') alternate(node)
       else if (name === 'sdt') {
         const content = getChildren(node, 'sdtContent')[0]
@@ -595,9 +636,19 @@ export function parseParagraph(
         if (original) for (const entry of context?.drawingCoverage?.slice(audited) ?? []) if (entry.scope === 'original' && entry.representation === 'fallback') entry.feature = original
       }
       else {
-        // The actual result: nothing usable here (no fallback, or it drew nothing), so the failure propagates.
-        markExhausted(node)
-        if (context?.reserveDrawing) placeCard(fallback, audited)
+        // A Choice holding only equations, with nothing usable after it, still shows them.
+        const mathBefore = inline.length
+        for (const choice of getChildren(node, 'Choice')) {
+          const content = orderedChildren(choice).filter(([name]) => name !== '#text')
+          if (!content.length || !content.every(([name, child]) => isOfficeMath(name, child))) continue
+          for (const [name, child] of content) addMath(child, name === 'oMathPara')
+          if (inline.length > mathBefore) break
+        }
+        if (inline.length === mathBefore) {
+          // The actual result: nothing usable here (no fallback, or it drew nothing), so the failure propagates.
+          markExhausted(node)
+          if (context?.reserveDrawing) placeCard(fallback, audited)
+        }
       }
     }
     // A failed compatibility wrapper still owns a source placement. Probing
@@ -635,6 +686,14 @@ export function parseParagraph(
     paragraph.inline = inline.filter((item) => item.kind === 'image' || retained.has(item.run))
   }
   applyParagraphDefaults(paragraph, p, context?.styles, context?.tableLayers)
+  // A paragraph holding only a display equation is aligned by m:oMathParaPr/m:jc, else by a direct w:jc, else
+  // centred, after the style cascade (which would otherwise resolve no authored alignment to start).
+  const content = orderedChildren(p).filter(([name]) => name !== '#text' && name !== 'pPr')
+  if (content.length === 1 && content[0][0] === 'oMathPara' && isOfficeMath('oMathPara', content[0][1]) && paragraph.runs.some(run => run.mathLinear)) {
+    const jc = attrs(getChildren(getChildren(content[0][1], 'oMathParaPr')[0], 'jc')[0]).val
+    if (jc === 'left' || jc === 'right') paragraph.align = jc
+    else if (jc === 'center' || jc === 'centerGroup' || !getChildren(pPr, 'jc').length) paragraph.align = 'center'
+  }
 
   for (const issue of inheritedIssues) {
     const cat = issueCategory(issue.feature)
@@ -681,6 +740,12 @@ function resolveFields(paragraph: DocxParagraph): void {
   let inResult = false
   const out: DocxTextRun[] = []
   for (const run of runs) {
+    // Equation text is visible wherever it sits in a field's result, and never takes the field's value; inside the
+    // field instruction it is hidden like the instruction.
+    if (run.mathLinear) {
+      if (!inField || inResult) out.push(run)
+      continue
+    }
     if (run._fldChar === 'begin') {
       inField = true
       inResult = false
@@ -717,6 +782,11 @@ function resolveFields(paragraph: DocxParagraph): void {
     out.push(run)
   }
   paragraph.runs = out
+  // An equation that only sat in a field instruction is not shown, so it leaves no "shown as linear text" diagnostic.
+  if (!out.some(run => run.mathLinear) && paragraph.diagnostics?.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
+    paragraph.diagnostics = paragraph.diagnostics.filter(d => !(d.kind === 'unsupported-math' && d.feature === 'OMML'))
+    if (!paragraph.diagnostics.length) delete paragraph.diagnostics
+  }
 }
 
 /** w:drawing -> wp:inline|wp:anchor -> a:graphic -> pic:pic -> a:blip r:embed */
