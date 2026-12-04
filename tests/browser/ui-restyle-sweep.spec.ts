@@ -239,6 +239,10 @@ for (const theme of ['light', 'dark'] as const) {
         expect(await coarse(page)).toBe(vp.touch)
         const bar = page.locator('[data-officeview-ui=sheet-toolbar]')
         await s.shot('s01', 'toolbar', bar)
+        // The notice line: copy off, so the sheet says selection copy is unavailable.
+        await s.open('f2-1k.xlsx', { copy: '0' })
+        await s.shot('s01', 'toolbar-copy-off', bar)
+        await s.open('f2-1k.xlsx')
         await press(s, page.getByRole('button', { name: 'More sheet actions' }))
         const more = page.getByRole('menu').first()
         await expect(more).toBeVisible()
@@ -294,9 +298,15 @@ for (const theme of ['light', 'dark'] as const) {
           await s.shot('s06', 'header-quiet', headers)
         }
         if (!vp.touch) {
-          // Compact at 50 %: the floating zoom's Zoom out, twice.
+          // Zoomed out: 67 % (pointer away, then on column B), then compact at 50 %.
           const out = page.getByRole('button', { name: 'Zoom out' })
           const readout = page.getByRole('button', { name: 'Reset zoom' })
+          for (let i = 0; i < 6 && (await readout.textContent()) !== '67%' && await out.isEnabled(); i++) await out.click()
+          await expect(readout).toHaveText('67%')
+          await page.mouse.move(640, 600)
+          await s.shot('s06', 'header-67pct', headers)
+          await page.locator('[role=columnheader][aria-label^="Column B"]').first().hover()
+          await s.shot('s06', 'header-67pct-hover-b', headers)
           for (let i = 0; i < 6 && (await readout.textContent()) !== '50%' && await out.isEnabled(); i++) await out.click()
           await expect(readout).toHaveText('50%')
           await page.mouse.move(640, 600)
@@ -466,6 +476,16 @@ for (const theme of ['light', 'dark'] as const) {
         // At 390 the paged viewer's Find is behind its More menu, so one search box shows.
         await expect(page.getByRole('searchbox')).toHaveCount(vp.touch ? 1 : 2)
         await s.shot('s27', 'host-isolation-hostile-last', undefined, { themed: false, note: 'two viewers on one host page; the root colour check is skipped' })
+        // Positive control for the contrast scan: a #c8c8c8-on-white span is reported.
+        await page.evaluate(() => {
+          const span = document.createElement('span')
+          span.id = 'scan-control'
+          span.textContent = 'scan positive control'
+          span.style.cssText = 'color:#c8c8c8;background:#fff;font-size:13px'
+          document.body.append(span)
+        })
+        const control = await page.evaluate(SCAN)
+        expect(control.lowContrast.some(x => (x as { text: string }).text === 'scan positive control')).toBe(true)
       })
     })
   }

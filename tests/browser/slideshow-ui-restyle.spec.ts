@@ -330,6 +330,12 @@ for (const scheme of ['light', 'dark'] as const) {
       for (const width of [1280, 390]) {
         await popup.setViewportSize({ width, height: width === 1280 ? 800 : 844 })
         await expect(view).toBeVisible()
+        // The current slide has repainted after the resize: the pane canvas's centre pixel is no longer black.
+        await expect.poll(() => view.locator('[data-officeview-presenter-current] canvas').evaluate((el) => {
+          const c = el as HTMLCanvasElement
+          const ctx = c.width > 0 ? c.getContext('2d') : null
+          return ctx ? [...ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data].slice(0, 3).join(',') : 'no context'
+        }), { timeout: 10_000 }).not.toMatch(/^(0,0,0|no context)$/)
         await s5shot(popup, `s26-presenter-popup-${width}-${scheme}`)
         await gridAndNotes(popup, view, (state) => `s26-presenter-popup-${state}-${width}-${scheme}`)
       }

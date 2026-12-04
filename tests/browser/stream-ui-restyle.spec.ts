@@ -320,6 +320,23 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=lo-tdf104788.pptx&print=cap2&copy=off`)
       await expect(page.locator('[data-unit-wrap]')).toHaveCount(6)
       const find = page.getByTestId('officeview-search')
+      /** Mid-print with Find open (Task 4's hold), captured, then released, and Find closed. */
+      const midPrint = async (state: string, theme: string) => {
+        await printButton(page).click()
+        await expect(dialog(page)).toBeVisible()
+        await dialog(page).getByRole('button', { name: 'Print', exact: true }).click()
+        const live = page.locator('[aria-live]', { hasText: 'Preparing pages' })
+        await expect(live).toHaveText(/^Preparing pages \d+ of \d+…$/)
+        await expect(find).toBeVisible()
+        await shot(state, theme)
+        release()
+        await expect(live).toHaveCount(0)
+        await page.getByLabel('Search document').focus()
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await expect(find).toHaveCount(0)
+      }
+      // The clean states first in both themes, so the dark captures carry no notice from the light pass.
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
         await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
@@ -335,25 +352,21 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
         await expect(page.getByLabel('Search document')).toBeFocused()
         await page.getByLabel('Search document').fill('Slide')
         await shot('find', theme)
-        // Mid-print with Find open (Task 4's hold).
-        await printButton(page).click()
-        await expect(dialog(page)).toBeVisible()
-        await dialog(page).getByRole('button', { name: 'Print', exact: true }).click()
-        const live = page.locator('[aria-live]', { hasText: 'Preparing pages' })
-        await expect(live).toHaveText(/^Preparing pages \d+ of \d+…$/)
-        await expect(find).toBeVisible()
-        await shot('mid-print-find', theme)
-        release()
-        await expect(live).toHaveCount(0)
-        await page.getByLabel('Search document').focus()
-        await page.keyboard.press('Escape')
-        await page.keyboard.press('Escape')
-        await expect(find).toHaveCount(0)
-        // The present notice: the remote show chunk fails to load.
+        await midPrint('mid-print-find', theme)
+      }
+      // Then the present notice (the remote show chunk fails to load), and mid-print with Find open under it.
+      const notice = page.locator('[data-ov-present-notice]')
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
         await presentButton(page).click()
-        const notice = page.locator('[data-ov-present-notice]')
         await expect(notice).toHaveText('Slideshow could not load. Reload to retry.')
         await shot('present-notice', theme)
+        await page.locator('[role="document"]').focus()
+        await page.keyboard.press('Control+f')
+        await expect(page.getByLabel('Search document')).toBeFocused()
+        await page.getByLabel('Search document').fill('Slide')
+        await midPrint('mid-print-find-present-notice', theme)
       }
       // The session-ended alert, last: the control port revokes every live session.
       const sids = (await (await page.request.get(`http://127.0.0.1:${P + 1}/sessions`)).json() as Array<{ sid: string; status: string }>).filter((x) => x.status === 'stream')
