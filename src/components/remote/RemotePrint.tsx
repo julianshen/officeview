@@ -188,8 +188,9 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
       ) : null}
       {notice ? <span role="alert" data-ov-print-notice="" className={`${errorAlertCls} ov:bg-surface ov:wrap-anywhere`}>{notice}</span> : null}
       {range && allowed ? (
-        // The modal shell (S4-R5): a press on the scrim neither closes the dialog nor moves focus out of it.
-        <div className={dialogBackdropCls} onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault() }}>
+        // The modal shell (S4-R5): a press on the scrim or on the panel's text neither closes the dialog nor moves
+        // focus out of it (the scroller around it is focusable); only the inputs and buttons take focus.
+        <div className={dialogBackdropCls} onMouseDown={(e) => { if (!(e.target as Element).closest('input, button')) e.preventDefault() }}>
           <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Print ${noun}`} data-ov-remote-chrome="" onKeyDown={onDialogKey} className={dialogPanelCls}>
             <div className="ov:flex ov:flex-col ov:gap-3">
               <h2 className={dialogTitleCls}>Print {noun}</h2>

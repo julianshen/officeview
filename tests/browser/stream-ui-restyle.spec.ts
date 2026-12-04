@@ -59,6 +59,9 @@ test('a 390 px phone: kit Print and Present; the range dialog fits over the scri
   await page.mouse.click(5, 840)
   await expect(d).toBeVisible()
   expect(await inside()).toBe(true)
+  // So does a press on the panel's own text (the title).
+  await d.getByRole('heading', { name: 'Print pages' }).click()
+  expect(await inside()).toBe(true)
   await page.keyboard.press('Escape')
   await expect(d).toHaveCount(0)
   await expect(printButton(page)).toBeFocused()
@@ -73,9 +76,13 @@ test('a 390 px phone: kit Print and Present; the range dialog fits over the scri
   await page.screenshot({ path: test.info().outputPath('dialog-dark.png') })
   await page.keyboard.press('Escape')
 
-  // A hostile host button rule changes neither the buttons' box nor their colours.
-  const look = () => printButton(page).evaluate((el) => { const s = getComputedStyle(el); return [s.padding, s.backgroundColor, s.borderTopWidth, s.borderTopColor] })
+  // A hostile host sheet (Review Focus 4: `.app button`, class specificity) changes neither button's box nor colours.
+  const look = () => Promise.all([printButton(page), presentButton(page)].map((b) => b.evaluate((el) => {
+    const s = getComputedStyle(el)
+    return [s.padding, s.backgroundColor, s.color, s.borderTopWidth, s.borderTopColor, el.getBoundingClientRect().height]
+  })))
   const before = await look()
-  await page.addStyleTag({ content: 'button { padding: 20px; background: red; border: 3px solid red }' })
+  await page.evaluate(() => document.body.classList.add('app'))
+  await page.addStyleTag({ content: '.app button { padding: 20px; background: red; color: red; border: 3px solid red }' })
   expect(await look()).toEqual(before)
 })
