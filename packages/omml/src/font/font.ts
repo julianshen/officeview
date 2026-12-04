@@ -170,10 +170,20 @@ function load(bytes: Uint8Array): MathFont {
   return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs), cff, math, ssty)
 }
 
+/** A byte view of the input; a buffer that cannot be viewed (detached) is malformed input. */
+function view(bytes: Uint8Array | ArrayBuffer): Uint8Array {
+  if (bytes instanceof Uint8Array) return bytes
+  try {
+    return new Uint8Array(bytes)
+  } catch (error) {
+    throw new FontReadError(`the font buffer cannot be read: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** Reads a math font. Returns a refusal for anything it cannot read faithfully; never throws. */
 export function loadFont(bytes: Uint8Array | ArrayBuffer): MathFont | FontRefusal {
   try {
-    return load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+    return load(view(bytes))
   } catch (error) {
     if (error instanceof Refusal) return { refused: true, reason: error.reason, detail: error.detail }
     if (error instanceof CffRefusal) return { refused: true, reason: error.reason, detail: error.message }

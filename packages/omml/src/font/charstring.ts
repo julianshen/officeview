@@ -2,7 +2,9 @@
  * Type 2 charstring interpreter. It emits path commands in the same order and with the same arithmetic as fontTools'
  * T2OutlineExtractor (each contour closed with Z at the next moveto and at the end), so outlines can be checked
  * against its oracle. Limits: subroutine nesting 10, argument stack 48, 65,536 operators per glyph. The deprecated
- * arithmetic and storage operators, seac (endchar with 4 arguments) and reserved operators refuse.
+ * arithmetic and storage operators, seac (endchar with 4 arguments) and reserved operators refuse. Every drawing
+ * operator takes exactly the operand counts the Type 2 specification allows, a glyph must end with endchar, and a
+ * subroutine must end with return or endchar: anything else refuses rather than drawing a partial or NaN path.
  */
 import type { CffFont, Index } from './cff'
 import { FontReadError, type Reader } from './reader'
@@ -38,6 +40,7 @@ class Interpreter {
 
   run(charString: Reader): PathCommand[] {
     this.execute(charString, 0)
+    if (!this.ended) throw new FontReadError('charstring ends without endchar')
     this.endPath()
     return this.path
   }
@@ -95,12 +98,17 @@ class Interpreter {
     this.sawMoveTo = false
   }
 
-  private need(args: number[], count: number, op: string): void {
-    if (args.length < count) throw new FontReadError(`${op} with ${args.length} arguments`)
+  /** Checks an operand count: at least `min`, and `min` plus a whole number of `step`s (step 0: exactly `min`). */
+  private need(args: number[], min: number, op: string, step = 0, alsoPlus = -1): void {
+    const extra = args.length - min
+    const fits = extra >= 0 && (step === 0 ? extra === 0 : extra % step === 0 || extra % step === alsoPlus)
+    if (!fits) throw new FontReadError(`${op} with ${args.length} arguments`)
   }
 
   private alternatingLines(horizontal: boolean): void {
-    for (const arg of this.popall()) {
+    const args = this.popall()
+    this.need(args, 1, horizontal ? 'hlineto' : 'vlineto', 1)
+    for (const arg of args) {
       if (horizontal) this.lineTo(arg, 0)
       else this.lineTo(0, arg)
       horizontal = !horizontal
@@ -123,7 +131,8 @@ class Interpreter {
     }
   }
 
-  private execute(code: Reader, depth: number): void {
+  /** Runs `code`; true when it stopped at return or endchar, false when it ran off its end. */
+  private execute(code: Reader, depth: number): boolean {
     if (depth > CHARSTRING_LIMITS.subrDepth) throw new FontReadError(`subroutines nested deeper than ${CHARSTRING_LIMITS.subrDepth}`)
     let i = 0
     while (i < code.length && !this.ended) {
@@ -149,20 +158,20 @@ class Interpreter {
         case 21: { this.endPath(); const a = this.popallWidth(); this.need(a, 2, 'rmoveto'); this.moveTo(a[0], a[1]); break }
         case 22: { this.endPath(); const a = this.popallWidth(1); this.need(a, 1, 'hmoveto'); this.moveTo(a[0], 0); break }
         case 4: { this.endPath(); const a = this.popallWidth(1); this.need(a, 1, 'vmoveto'); this.moveTo(0, a[0]); break }
-        case 5: { const a = this.popall(); for (let k = 0; k + 1 < a.length; k += 2) this.lineTo(a[k], a[k + 1]); break }
+        case 5: { const a = this.popall(); this.need(a, 2, 'rlineto', 2); for (let k = 0; k + 1 < a.length; k += 2) this.lineTo(a[k], a[k + 1]); break }
         case 6: this.alternatingLines(true); break
         case 7: this.alternatingLines(false); break
-        case 8: { const a = this.popall(); for (let k = 0; k + 5 < a.length; k += 6) this.curveTo(a[k], a[k + 1], a[k + 2], a[k + 3], a[k + 4], a[k + 5]); break }
+        case 8: { const a = this.popall(); this.need(a, 6, 'rrcurveto', 6); for (let k = 0; k + 5 < a.length; k += 6) this.curveTo(a[k], a[k + 1], a[k + 2], a[k + 3], a[k + 4], a[k + 5]); break }
         case 24: { // rcurveline
           const a = this.popall()
-          this.need(a, 8, 'rcurveline')
+          this.need(a, 8, 'rcurveline', 6)
           for (let k = 0; k < a.length - 2; k += 6) this.curveTo(a[k], a[k + 1], a[k + 2], a[k + 3], a[k + 4], a[k + 5])
           this.lineTo(a[a.length - 2], a[a.length - 1])
           break
         }
         case 25: { // rlinecurve
           const a = this.popall()
-          this.need(a, 8, 'rlinecurve')
+          this.need(a, 8, 'rlinecurve', 2)
           const lines = a.length - 6
           for (let k = 0; k < lines; k += 2) this.lineTo(a[k], a[k + 1])
           this.curveTo(a[lines], a[lines + 1], a[lines + 2], a[lines + 3], a[lines + 4], a[lines + 5])
@@ -170,6 +179,7 @@ class Interpreter {
         }
         case 26: { // vvcurveto
           let a = this.popall()
+          this.need(a, 4, 'vvcurveto', 4, 1)
           let dx1 = 0
           if (a.length % 2) { dx1 = a[0]; a = a.slice(1) }
           for (let k = 0; k + 3 < a.length; k += 4) { this.curveTo(dx1, a[k], a[k + 1], a[k + 2], 0, a[k + 3]); dx1 = 0 }
@@ -177,6 +187,7 @@ class Interpreter {
         }
         case 27: { // hhcurveto
           let a = this.popall()
+          this.need(a, 4, 'hhcurveto', 4, 1)
           let dy1 = 0
           if (a.length % 2) { dy1 = a[0]; a = a.slice(1) }
           for (let k = 0; k + 3 < a.length; k += 4) { this.curveTo(a[k], dy1, a[k + 1], a[k + 2], a[k + 3], 0); dy1 = 0 }
@@ -190,16 +201,16 @@ class Interpreter {
           if (!subrs) throw new FontReadError('callsubr without local subroutines')
           const n = this.stack.pop()
           if (n === undefined) throw new FontReadError('callsubr with an empty stack')
-          this.execute(subrs.element(n + (local ? this.localBias : this.globalBias)), depth + 1)
+          if (!this.execute(subrs.element(n + (local ? this.localBias : this.globalBias)), depth + 1)) throw new FontReadError('subroutine ends without return or endchar')
           break
         }
-        case 11: return // return
+        case 11: return true // return
         case 14: { // endchar
           this.endPath()
           const a = this.popallWidth()
           if (a.length) throw new FontReadError(`endchar with ${a.length} arguments (seac)`)
           this.ended = true
-          return
+          return true
         }
         case 12: {
           const b1 = code.u8(i)
@@ -210,6 +221,7 @@ class Interpreter {
         default: throw new FontReadError(`reserved charstring operator ${b0}`)
       }
     }
+    return this.ended
   }
 
   private flex(op: number): void {

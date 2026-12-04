@@ -1,6 +1,7 @@
 /**
  * Unicode cmap: a format 12 subtable from (3,10), (0,6) or (0,4) when present, else format 4 from (3,1), (0,4) or
- * (0,3). Everything is read at load, so lookups never touch the font bytes and cannot fail.
+ * (0,3). Everything is read at load, so lookups never touch the font bytes and cannot fail. Each subtable is read only
+ * within its declared length, and groups or segments must be in order without overlap, so load work is bounded.
  */
 import { FontReadError, type Reader } from './reader'
 
@@ -42,6 +43,7 @@ function format4(table: Reader, numGlyphs: number): CodePointMap {
     const start = table.u16(starts + s * 2), end = table.u16(ends + s * 2)
     const delta = table.u16(deltas + s * 2), rangeOffset = table.u16(rangeOffsets + s * 2)
     if (end < start) throw new FontReadError('cmap format 4 segment end before start')
+    if (s > 0 && start <= table.u16(ends + (s - 1) * 2)) throw new FontReadError('cmap format 4 segments out of order')
     for (let cp = start; cp <= end && cp !== 0xffff; cp++) {
       let gid: number
       if (rangeOffset === 0) gid = (cp + delta) & 0xffff
@@ -66,8 +68,8 @@ export function readCmap(cmap: Reader, numGlyphs: number): CodePointMap {
   const find = (pairs: number[][], format: number) =>
     pairs.map(([p, e]) => subtables.find(s => s.platform === p && s.encoding === e && s.format === format)).find(Boolean)
   const full = find(FULL, 12)
-  if (full) return format12(full.table, numGlyphs)
+  if (full) return format12(full.table.sub(0, full.table.u32(4)), numGlyphs)
   const bmp = find(BMP, 4)
-  if (bmp) return format4(bmp.table, numGlyphs)
+  if (bmp) return format4(bmp.table.sub(0, bmp.table.u16(2)), numGlyphs)
   throw new FontReadError('no Unicode cmap subtable (format 12 or 4)')
 }

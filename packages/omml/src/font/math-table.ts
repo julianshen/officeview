@@ -1,9 +1,12 @@
 /**
- * The OpenType MATH table, read in full at load: constants, italic corrections, top accent attachments, extended
- * shapes, math kerns and glyph constructions. Device tables are ignored (MathValueRecord values only).
+ * The OpenType MATH table (version 1.x), read in full at load: constants, italic corrections, top accent attachments,
+ * extended shapes, math kerns and glyph constructions. Device tables are ignored (MathValueRecord values only). The
+ * header's three offsets are required; the subtable offsets the specification lets be null may be 0. Kern tables and
+ * glyph constructions shared by several glyphs are decoded once, so load work follows the distinct data, not the
+ * number of references to it.
  */
 import { readCoverage } from './coverage'
-import type { Reader } from './reader'
+import { FontReadError, type Reader } from './reader'
 
 export type GlyphConstruction = {
   variants: { glyphId: number; advance: number }[]
@@ -79,44 +82,59 @@ function construction(t: Reader, at: number): GlyphConstruction {
   return { variants, assembly: { italicCorrection: t.i16(a), parts } }
 }
 
+/** Decodes each offset once: later references to the same offset share the first result. */
+function memo<T>(decode: (t: Reader, at: number) => T): (t: Reader, at: number) => T {
+  const seen = new Map<number, T>()
+  return (t, at) => {
+    let value = seen.get(at)
+    if (value === undefined) seen.set(at, (value = decode(t, at)))
+    return value
+  }
+}
+
 function constructions(t: Reader, variantsAt: number, coverageAt: number, count: number, offsetsAt: number): Map<number, GlyphConstruction> {
   const out = new Map<number, GlyphConstruction>()
   if (!coverageAt) return out
+  const decode = memo(construction)
   for (const [glyph, index] of readCoverage(t, variantsAt + coverageAt)) {
-    if (index < count) out.set(glyph, construction(t, variantsAt + t.u16(offsetsAt + index * 2)))
+    if (index < count) out.set(glyph, decode(t, variantsAt + t.u16(offsetsAt + index * 2)))
   }
   return out
 }
 
 export function readMathTable(t: Reader): MathTable {
+  const major = t.u16(0)
+  if (major !== 1) throw new FontReadError(`MATH version ${major}.${t.u16(2)}`)
   const constantsAt = t.u16(4), infoAt = t.u16(6), variantsAt = t.u16(8)
-  const info = (field: number) => (infoAt && t.u16(infoAt + field) ? infoAt + t.u16(infoAt + field) : 0)
+  if (!constantsAt || !infoAt || !variantsAt) throw new FontReadError('MATH header has a null MathConstants, MathGlyphInfo or MathVariants offset')
+  const info = (field: number) => (t.u16(infoAt + field) ? infoAt + t.u16(infoAt + field) : 0)
   const italicAt = info(0), accentAt = info(2), extendedAt = info(4), kernAt = info(6)
 
   const kerns = new Map<number, Partial<Record<MathKernCorner, MathKern>>>()
   if (kernAt) {
     const count = t.u16(kernAt + 2)
+    const decode = memo(kern)
     for (const [glyph, index] of readCoverage(t, kernAt + t.u16(kernAt))) {
       if (index >= count) continue
       const record: Partial<Record<MathKernCorner, MathKern>> = {}
       ;(['topRight', 'topLeft', 'bottomRight', 'bottomLeft'] as const).forEach((corner, c) => {
         const offset = t.u16(kernAt + 4 + index * 8 + c * 2)
-        if (offset) record[corner] = kern(t, kernAt + offset)
+        if (offset) record[corner] = decode(t, kernAt + offset)
       })
       kerns.set(glyph, record)
     }
   }
 
-  const vCount = variantsAt ? t.u16(variantsAt + 6) : 0
-  const hCount = variantsAt ? t.u16(variantsAt + 8) : 0
+  const vCount = t.u16(variantsAt + 6)
+  const hCount = t.u16(variantsAt + 8)
   return {
-    constants: Object.freeze(constantsAt ? constants(t, constantsAt) : {}),
+    constants: Object.freeze(constants(t, constantsAt)),
     italicCorrections: valuesByGlyph(t, italicAt),
     topAccentAttachments: valuesByGlyph(t, accentAt),
     extendedShapes: new Set(extendedAt ? readCoverage(t, extendedAt).keys() : []),
     kerns,
-    minConnectorOverlap: variantsAt ? t.u16(variantsAt) : 0,
-    vertical: variantsAt ? constructions(t, variantsAt, t.u16(variantsAt + 2), vCount, variantsAt + 10) : new Map(),
-    horizontal: variantsAt ? constructions(t, variantsAt, t.u16(variantsAt + 4), hCount, variantsAt + 10 + vCount * 2) : new Map(),
+    minConnectorOverlap: t.u16(variantsAt),
+    vertical: constructions(t, variantsAt, t.u16(variantsAt + 2), vCount, variantsAt + 10),
+    horizontal: constructions(t, variantsAt, t.u16(variantsAt + 4), hCount, variantsAt + 10 + vCount * 2),
   }
 }
