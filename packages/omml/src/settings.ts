@@ -37,6 +37,9 @@ const ENUMS: Partial<Record<keyof MathSettings, readonly string[]>> = {
   naryLim: ['subSup', 'undOvr'],
 }
 
+/** Numbers whose value when present without `val` differs from their absent value: §22.1.2.59 and §22.1.2.90. */
+const PRESENT_WITHOUT_VAL: Partial<Record<keyof MathSettings, number>> = { lMargin: 1440, rMargin: 1440 }
+
 function mathVal(node: OmmlNodeLike): string | null {
   for (const ns of M_NS) {
     const value = node.getAttributeNS?.(ns, 'val')
@@ -57,7 +60,8 @@ export function parseMathSettings(mathPr: OmmlNodeLike | undefined): MathSetting
       if (value === null || ['1', 'on', 'true'].includes(value)) out[name] = true
       else if (['0', 'off', 'false'].includes(value)) out[name] = false
     } else if (typeof fallback === 'number') {
-      if (value !== null && /^-?\d{1,9}$/.test(value)) out[name] = Number(value)
+      if (value === null) out[name] = PRESENT_WITHOUT_VAL[name] ?? fallback
+      else if (/^-?\d{1,9}$/.test(value)) out[name] = Number(value)
     } else if (ENUMS[name]) {
       if (value !== null && ENUMS[name]!.includes(value)) out[name] = value
     } else if (value !== null) {

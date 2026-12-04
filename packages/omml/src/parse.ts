@@ -46,9 +46,8 @@ function label(node: OmmlNodeLike): string {
   return `${ns === 'other' ? `{${node.namespaceURI ?? ''}}` : `${ns}:`}${node.localName ?? ''}`
 }
 
-function children(node: OmmlNodeLike): OmmlNodeLike[] {
-  return Array.from(node.childNodes ?? [])
-}
+/** Entries of child lists an input may hold, of any node type: three per element, the most a string can produce. */
+const VISIT_LIMIT = 3 * XML_LIMITS.elements
 
 function attr(node: OmmlNodeLike, uris: readonly string[], name: string): string | null {
   for (const uri of uris) {
@@ -60,25 +59,33 @@ function attr(node: OmmlNodeLike, uris: readonly string[], name: string): string
 
 const isText = (node: OmmlNodeLike) => node.nodeType === 3 || node.nodeType === 4
 
-/** Text of a text-bearing element (`m:t`, `w:t`): its text and CDATA children. */
-function textContent(node: OmmlNodeLike): string {
-  let out = ''
-  for (const child of children(node)) if (isText(child)) out += child.nodeValue ?? ''
-  return out
-}
+/**
+ * The math properties each property element may hold (ECMA-376 Part 1 §22.1.2): any other math element in it refuses.
+ * `ctrlPr` (the control's run properties) is allowed in every structure's properties.
+ */
+const PR_ALLOWED: Record<string, ReadonlySet<string>> = Object.fromEntries(Object.entries({
+  accPr: 'chr ctrlPr', barPr: 'pos ctrlPr', boxPr: 'opEmu noBreak diff brk aln ctrlPr',
+  borderBoxPr: 'hideTop hideBot hideLeft hideRight strikeH strikeV strikeBLTR strikeTLBR ctrlPr',
+  dPr: 'begChr sepChr endChr grow shp ctrlPr', eqArrPr: 'baseJc maxDist objDist rSpRule rSp ctrlPr', fPr: 'type ctrlPr',
+  funcPr: 'ctrlPr', groupChrPr: 'chr pos vertJc ctrlPr', limLowPr: 'ctrlPr', limUppPr: 'ctrlPr',
+  mPr: 'baseJc plcHide rSpRule cGpRule rSp cSp cGp mcs ctrlPr', naryPr: 'chr limLoc grow subHide supHide ctrlPr',
+  phantPr: 'show zeroWid zeroAsc zeroDesc transp ctrlPr', radPr: 'degHide ctrlPr', sPrePr: 'ctrlPr', sSubPr: 'ctrlPr',
+  sSubSupPr: 'alnScr ctrlPr', sSupPr: 'ctrlPr', rPr: 'lit nor scr sty brk aln', oMathParaPr: 'jc', mcPr: 'count mcJc',
+}).map(([name, list]) => [name, new Set(list.split(' '))]))
 
 const ON = ['1', 'on', 'true']
 const OFF = ['0', 'off', 'false']
 
-/** Property readers over one `…Pr` element. */
+/** Property readers over one `…Pr` element, given its already-read children. */
 class Props {
   private readonly byName = new Map<string, OmmlNodeLike>()
 
-  constructor(pr: OmmlNodeLike | undefined) {
-    for (const child of pr ? children(pr) : []) {
+  constructor(pr: OmmlNodeLike | undefined, kids: readonly OmmlNodeLike[], allowed: ReadonlySet<string>) {
+    for (const child of kids) {
       if (child.nodeType !== 1 || nsOf(child) !== 'm') continue
       const name = child.localName ?? ''
       if (!KNOWN_MATH.has(name)) refuse('unknown-element', `${label(child)} in ${label(pr!)}`)
+      if (!allowed.has(name)) refuse('unknown-element', `${label(child)} is not allowed in ${label(pr!)}`)
       if (!this.byName.has(name)) this.byName.set(name, child)
     }
   }
@@ -109,19 +116,25 @@ class Props {
     return this.byName.has(name) ? this.choice(name, allowed, allowed[0]) : undefined
   }
 
-  /** A character property: absent → `absent`; present without `val` → '' (the character is absent). */
+  /**
+   * A character property (ST_Char, exactly one character): absent → `absent`; present without `val` → '' (the
+   * character is absent).
+   */
   char(name: string, absent: string): string {
     const node = this.byName.get(name)
     if (!node) return absent
-    return attr(node, M_NS, 'val') ?? ''
+    const value = attr(node, M_NS, 'val')
+    if (value === null) return ''
+    if ([...value].length === 1) return value
+    return refuse('invalid-property', `m:${name} val="${value}"`)
   }
 
-  int(name: string, absent: number): number {
+  /** An integer property in `min..max`: absent, or present without `val`, → `absent`. */
+  int(name: string, absent: number, min: number, max: number): number {
     const node = this.byName.get(name)
     const value = node ? attr(node, M_NS, 'val') : null
     if (value === null) return absent
-    if (/^-?\d{1,9}$/.test(value)) return Number(value)
-    return refuse('invalid-property', `m:${name} val="${value}"`)
+    return integer(value, min, max) ?? refuse('invalid-property', `m:${name} val="${value}"`)
   }
 
   brk(): { alnAt?: number } | undefined {
@@ -129,18 +142,27 @@ class Props {
     if (!node) return undefined
     const value = attr(node, M_NS, 'alnAt')
     if (value === null) return {}
-    if (/^\d{1,3}$/.test(value)) return { alnAt: Number(value) }
-    return refuse('invalid-property', `m:brk alnAt="${value}"`)
+    const alnAt = integer(value, 1, 255)
+    return alnAt === undefined ? refuse('invalid-property', `m:brk alnAt="${value}"`) : { alnAt }
   }
 }
+
+function integer(value: string, min: number, max: number): number | undefined {
+  if (!/^-?\d{1,10}$/.test(value)) return undefined
+  const n = Number(value)
+  return n >= min && n <= max ? n : undefined
+}
+
+/** ST_SpacingRule (0..4) and ST_UnSignedInteger (here capped at 9 digits, a twips length well past any page). */
+const RULE = [0, 4] as const
+const UNSIGNED = [0, 999_999_999] as const
 
 const SCR = ['roman', 'script', 'fraktur', 'double-struck', 'sans-serif', 'monospace'] as const
 const STY = ['p', 'b', 'i', 'bi'] as const
 const TOP_BOT = ['top', 'bot'] as const
 const Y_ALIGN = ['top', 'center', 'bottom'] as const
 
-function runStyle(pr: OmmlNodeLike | undefined): RunStyle {
-  const props = new Props(pr)
+function runStyle(props: Props): RunStyle {
   const style: RunStyle = { scr: props.choice('scr', SCR, 'roman'), nor: props.onOff('nor', false), lit: props.onOff('lit', false), aln: props.onOff('aln', false) }
   const sty = props.optionalChoice('sty', STY)
   if (sty) style.sty = sty
@@ -158,10 +180,10 @@ function wordOnOff(node: OmmlNodeLike | undefined): boolean | undefined {
   return undefined
 }
 
-function wordProps(rPr: OmmlNodeLike | undefined): WordRunProps {
+function wordProps(kids: readonly OmmlNodeLike[]): WordRunProps {
   const props: WordRunProps = {}
   const byName = new Map<string, OmmlNodeLike>()
-  for (const child of rPr ? children(rPr) : []) if (child.nodeType === 1 && nsOf(child) === 'w' && !byName.has(child.localName ?? '')) byName.set(child.localName ?? '', child)
+  for (const child of kids) if (child.nodeType === 1 && nsOf(child) === 'w' && !byName.has(child.localName ?? '')) byName.set(child.localName ?? '', child)
   const font = byName.get('rFonts') && attr(byName.get('rFonts')!, W_NS, 'ascii')
   if (font) props.font = font
   const bold = wordOnOff(byName.get('b'))
@@ -187,6 +209,43 @@ function symbol(node: OmmlNodeLike): string {
 class Parser {
   private nodes = 0
   private text = 0
+  private visits = 0
+  private elements = 0
+
+  /**
+   * The children of an input node. Every child list goes through here once, so the visit budget bounds the work on
+   * node input that creates no math nodes, before anything is copied; entries that are not nodes refuse.
+   */
+  private children(node: OmmlNodeLike | undefined): OmmlNodeLike[] {
+    const list = node?.childNodes
+    if (list == null) return []
+    const length = list.length
+    if (!Number.isInteger(length) || length < 0) refuse('invalid-node', `childNodes.length is ${String(length)} in ${label(node!)}`)
+    this.visits += length
+    if (this.visits > VISIT_LIMIT) refuse('xml-elements', `more than ${VISIT_LIMIT} child nodes`)
+    const out: OmmlNodeLike[] = new Array(length)
+    for (let i = 0; i < length; i++) {
+      const child = list[i]
+      if (child === null || typeof child !== 'object' || typeof child.nodeType !== 'number') refuse('invalid-node', `child ${i} of ${label(node!)} is not a node`)
+      if (child.nodeType === 1 && ++this.elements > XML_LIMITS.elements) refuse('xml-elements', `more than ${XML_LIMITS.elements} elements`)
+      out[i] = child
+    }
+    return out
+  }
+
+  private props(pr: OmmlNodeLike | undefined, prName: string): Props {
+    return new Props(pr, this.children(pr), PR_ALLOWED[prName] ?? new Set())
+  }
+
+  /** Text of a text-bearing element (`m:t`, `w:t`): its text and CDATA children; an element inside it refuses. */
+  private textContent(node: OmmlNodeLike): string {
+    let out = ''
+    for (const child of this.children(node)) {
+      if (isText(child)) out += child.nodeValue ?? ''
+      else if (child.nodeType === 1) this.misplaced(child, node)
+    }
+    return out
+  }
 
   /** Every element visit goes through here, so depth is checked before any recursion. */
   private enter(depth: number): void {
@@ -210,12 +269,12 @@ class Parser {
     if (name !== 'oMathPara') return refuse('not-math', `root is ${root.nodeType === 1 ? label(root) : `node type ${root.nodeType}`}`)
     const equations: MathRow[] = []
     let jc: MathTree['jc']
-    for (const child of children(root)) {
+    for (const child of this.children(root)) {
       if (this.skippable(child, root)) continue
       this.enter(2)
       if (nsOf(child) === 'm' && child.localName === 'oMath') equations.push(this.row(child, 2, 0))
       else if (nsOf(child) === 'm' && child.localName === 'oMathParaPr') {
-        const props = new Props(child)
+        const props = this.props(child, 'oMathParaPr')
         jc = props.get('jc') ? props.choice('jc', ['left', 'right', 'center', 'centerGroup'] as const, 'centerGroup') : undefined
       } else this.misplaced(child, root)
     }
@@ -246,7 +305,7 @@ class Parser {
   }
 
   private rowInto(out: MathRow, container: OmmlNodeLike, depth: number, mathDepth: number): void {
-    for (const child of children(container)) {
+    for (const child of this.children(container)) {
       if (this.skippable(child, container)) continue
       this.enter(depth + 1)
       const name = child.localName ?? ''
@@ -270,7 +329,7 @@ class Parser {
     const name = child.localName ?? ''
     if (nsOf(child) !== 'w') return this.misplaced(child, run)
     switch (name) {
-      case 't': return textContent(child)
+      case 't': return this.textContent(child)
       case 'tab': return '\t'
       case 'sym': return symbol(child)
       case 'noBreakHyphen': return '‑'
@@ -286,29 +345,29 @@ class Parser {
     this.count()
     let text = ''
     let rPr: OmmlNodeLike | undefined
-    for (const child of children(run)) {
+    for (const child of this.children(run)) {
       if (this.skippable(child, run)) continue
       this.enter(depth + 1)
       const ns = nsOf(child)
-      if (ns === 'm' && child.localName === 't') text += textContent(child)
+      if (ns === 'm' && child.localName === 't') text += this.textContent(child)
       else if (ns === 'm' && child.localName === 'rPr') rPr ??= child
       else if ((ns === 'w' || ns === 'a') && child.localName === 'rPr') continue
       else text += this.runToken(child, run) ?? ''
     }
-    return { kind: 'run', text: this.addText(text), style: runStyle(rPr) }
+    return { kind: 'run', text: this.addText(text), style: runStyle(this.props(rPr, 'rPr')) }
   }
 
   private wordRun(run: OmmlNodeLike, depth: number): MathNode {
     this.count()
     let text = ''
     let rPr: OmmlNodeLike | undefined
-    for (const child of children(run)) {
+    for (const child of this.children(run)) {
       if (this.skippable(child, run)) continue
       this.enter(depth + 1)
       if (nsOf(child) === 'w' && child.localName === 'rPr') rPr ??= child
       else text += this.runToken(child, run) ?? ''
     }
-    return { kind: 'run', text: this.addText(text), style: runStyle(undefined), word: wordProps(rPr) }
+    return { kind: 'run', text: this.addText(text), style: runStyle(this.props(undefined, 'rPr')), word: wordProps(this.children(rPr)) }
   }
 
   /**
@@ -318,7 +377,7 @@ class Parser {
   private slots(node: OmmlNodeLike, depth: number, prName: string | null, allowed: readonly string[]): { props: Props; slots: Map<string, OmmlNodeLike[]> } {
     let pr: OmmlNodeLike | undefined
     const slots = new Map<string, OmmlNodeLike[]>(allowed.map(name => [name, []]))
-    for (const child of children(node)) {
+    for (const child of this.children(node)) {
       if (this.skippable(child, node)) continue
       this.enter(depth + 1)
       const name = child.localName ?? ''
@@ -327,7 +386,7 @@ class Parser {
       else if (nsOf(child) === 'm' && name === 'ctrlPr') continue
       else this.misplaced(child, node)
     }
-    return { props: new Props(pr), slots }
+    return { props: this.props(pr, prName ?? ''), slots }
   }
 
   private structure(node: OmmlNodeLike, depth: number, mathDepth: number): MathNode {
@@ -392,7 +451,7 @@ class Parser {
         if (rows.length > OMML_LIMITS.eqArrRows) refuse('eqarr-too-large', `${rows.length} rows`)
         return {
           kind: 'eqArr', baseJc: props.choice('baseJc', Y_ALIGN, 'center'), maxDist: props.onOff('maxDist', false), objDist: props.onOff('objDist', false),
-          rSpRule: props.int('rSpRule', 0), rSp: props.int('rSp', 0), rows: rows.map(e => this.row(e, depth + 1, mathDepth)),
+          rSpRule: props.int('rSpRule', 0, ...RULE), rSp: props.int('rSp', 0, ...UNSIGNED), rows: rows.map(e => this.row(e, depth + 1, mathDepth)),
         }
       }
       case 'phant': return {
@@ -415,16 +474,17 @@ class Parser {
     if (cellCount > OMML_LIMITS.matrixCells) refuse('matrix-too-large', `${cellCount} cells`)
     const columns: { count: number; mcJc: 'left' | 'center' | 'right' }[] = []
     const mcs = props.get('mcs')
-    for (const mc of mcs ? children(mcs) : []) {
+    for (const mc of this.children(mcs)) {
       if (mc.nodeType !== 1 || nsOf(mc) !== 'm') continue
       if (mc.localName !== 'mc') this.misplaced(mc, mcs!)
-      const mcPr = children(mc).find(child => child.nodeType === 1 && nsOf(child) === 'm' && child.localName === 'mcPr')
-      const column = new Props(mcPr)
-      columns.push({ count: column.int('count', 1), mcJc: column.choice('mcJc', ['left', 'center', 'right'] as const, 'center') })
+      const mcPr = this.children(mc).find(child => child.nodeType === 1 && nsOf(child) === 'm' && child.localName === 'mcPr')
+      const column = this.props(mcPr, 'mcPr')
+      columns.push({ count: column.int('count', 1, 1, 255), mcJc: column.choice('mcJc', ['left', 'center', 'right'] as const, 'center') })
     }
     return {
       kind: 'm', baseJc: props.choice('baseJc', Y_ALIGN, 'center'), plcHide: props.onOff('plcHide', false),
-      rSpRule: props.int('rSpRule', 0), rSp: props.int('rSp', 0), cGpRule: props.int('cGpRule', 0), cGp: props.int('cGp', 0), cSp: props.int('cSp', 0),
+      rSpRule: props.int('rSpRule', 0, ...RULE), rSp: props.int('rSp', 0, ...UNSIGNED), cGpRule: props.int('cGpRule', 0, ...RULE),
+      cGp: props.int('cGp', 0, ...UNSIGNED), cSp: props.int('cSp', 0, ...UNSIGNED),
       columns, rows: cellRows.map(cells => cells.map(e => this.row(e, depth + 2, mathDepth))),
     }
   }
@@ -437,7 +497,10 @@ const STRUCTURE_SLOTS: Record<string, readonly string[]> = {
 }
 const STRUCTURES = new Set(Object.keys(STRUCTURE_SLOTS))
 
-/** Parses an `m:oMath` or `m:oMathPara` (string or node) into a MathTree, or refuses with a reason. Never throws. */
+/**
+ * Parses an `m:oMath` or `m:oMathPara` (string or node) into a MathTree, or refuses with a reason. Never throws: an
+ * exception raised while reading a caller's node (a throwing accessor in its adapter) refuses with `invalid-node`.
+ */
 export function parse(input: string | OmmlNodeLike): MathTree | ParseRefusal {
   let root: OmmlNodeLike
   if (typeof input === 'string') {
@@ -449,6 +512,7 @@ export function parse(input: string | OmmlNodeLike): MathTree | ParseRefusal {
     return new Parser().tree(root)
   } catch (error) {
     if (error instanceof Refused) return { refused: true, reason: error.reason, detail: error.detail }
+    if (typeof input !== 'string') return { refused: true, reason: 'invalid-node', detail: `reading the input node threw: ${error instanceof Error ? error.message : String(error)}` }
     throw error
   }
 }

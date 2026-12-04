@@ -199,3 +199,33 @@ describe('readXml limits', () => {
     expect(performance.now() - start).toBeLessThan(200)
   })
 })
+
+describe('readXml final-review fixes', () => {
+  it('refuses inherited object keys as entity names', () => {
+    expect(refusal('<r>&toString;</r>')).toBe('xml-entity')
+    expect(refusal('<r>&constructor;</r>')).toBe('xml-entity')
+    expect(refusal('<r>&__proto__;</r>')).toBe('xml-entity')
+  })
+
+  it('refuses character references outside the XML 1.0 Char production', () => {
+    for (const ref of ['&#1;', '&#x8;', '&#xB;', '&#x1F;', '&#xFFFE;', '&#xFFFF;']) expect(refusal(`<r>${ref}</r>`)).toBe('xml-entity')
+    expect(kids(ok('<r>&#9;&#xA;&#xD;&#x20;&#xFFFD;&#x10000;</r>'))[0].nodeValue).toBe('\t\n\r �\u{10000}')
+  })
+
+  it('refuses literal characters outside the XML 1.0 Char production, in text and attributes', () => {
+    expect(refusal('<r>a\u0001b</r>')).toBe('xml-malformed')
+    expect(refusal('<r v="\u0008"/>')).toBe('xml-malformed')
+    expect(refusal('<r>￿</r>')).toBe('xml-malformed')
+    expect(refusal('<r>\uD800</r>')).toBe('xml-malformed')
+    expect(refusal('<r>\uDC00x</r>')).toBe('xml-malformed')
+    expect(kids(ok('<r>\u{1D465}\t</r>'))[0].nodeValue).toBe('\u{1D465}\t')
+  })
+
+  it('checks duplicate attributes in linear time: 50,000 distinct attributes on one tag read quickly', () => {
+    const attrs = Array.from({ length: 50_000 }, (_, k) => `a${k}="1"`).join(' ')
+    const start = performance.now()
+    ok(`<r ${attrs}/>`)
+    expect(performance.now() - start).toBeLessThan(500)
+    expect(refusal('<r a="1" b="2" a="3"/>')).toBe('xml-malformed')
+  })
+})

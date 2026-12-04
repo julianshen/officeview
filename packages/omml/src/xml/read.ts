@@ -16,7 +16,14 @@ export const XML_LIMITS = { textLength: 4_194_304, depth: 256, elements: 100_000
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace'
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/'
-const PREDEFINED: Record<string, string> = { lt: '<', gt: '>', amp: '&', apos: "'", quot: '"' }
+const PREDEFINED = new Map([['lt', '<'], ['gt', '>'], ['amp', '&'], ['apos', "'"], ['quot', '"']])
+// Code units outside XML 1.0's Char production: C0 controls other than tab, LF and CR; U+FFFE and U+FFFF; unpaired
+// surrogates.
+const NOT_CHAR = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+function isXmlChar(cp: number): boolean {
+  return cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff)
+}
 
 type Attribute = { namespace: string | null; localName: string; value: string }
 
@@ -65,10 +72,10 @@ function decode(raw: string): string {
       const digits = hex ? name.slice(2) : name.slice(1)
       if (!(hex ? /^[0-9a-fA-F]{1,8}$/ : /^[0-9]{1,10}$/).test(digits)) fail('xml-entity', `bad character reference &${name};`)
       const cp = parseInt(digits, hex ? 16 : 10)
-      if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail('xml-entity', `character reference out of range &${name};`)
+      if (!isXmlChar(cp)) fail('xml-entity', `character reference out of range &${name};`)
       out += String.fromCodePoint(cp)
     } else {
-      const value = PREDEFINED[name]
+      const value = PREDEFINED.get(name)
       if (value === undefined) fail('xml-entity', `unknown entity &${name};`)
       out += value
     }
@@ -84,6 +91,8 @@ function splitName(qname: string): [string | null, string] {
 
 function read(text: string): ElementNode {
   if (text.length > XML_LIMITS.textLength) fail('xml-too-large', `${text.length} code units`)
+  const bad = NOT_CHAR.exec(text)
+  if (bad) fail('xml-malformed', `character U+${bad[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')} at ${bad.index} is not allowed in XML`)
   const stack: ElementNode[] = []
   // The qualified names of open elements, parallel to `stack`: an end tag must repeat its start tag's name exactly.
   const openNames: string[] = []
@@ -155,6 +164,7 @@ function read(text: string): ElementNode {
     const qname = text.slice(nameStart, j)
     if (!qname || /[<=&"']/.test(qname)) fail('xml-malformed', `bad element name at ${i}`)
     const raw: Array<[string, string]> = []
+    const seen = new Set<string>()
     let selfClosing = false
     for (;;) {
       while (j < n && isSpace(text.charCodeAt(j))) j++
@@ -179,7 +189,8 @@ function read(text: string): ElementNode {
       if (valueEnd < 0) fail('xml-malformed', `unterminated attribute ${attrName}`)
       const value = text.slice(j + 1, valueEnd)
       if (value.indexOf('<') >= 0) fail('xml-malformed', `'<' in attribute ${attrName}`)
-      if (raw.some(([name]) => name === attrName)) fail('xml-malformed', `duplicate attribute ${attrName}`)
+      if (seen.has(attrName)) fail('xml-malformed', `duplicate attribute ${attrName}`)
+      seen.add(attrName)
       raw.push([attrName, decode(value)])
       j = valueEnd + 1
     }
