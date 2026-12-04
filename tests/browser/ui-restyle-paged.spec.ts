@@ -24,16 +24,19 @@ function fixture(name: string): Promise<Uint8Array> {
   return fixtures.get(name)!
 }
 
-/** No console error is allowed unless a test names one. */
-const NONE = /(?!)/
-const PRINT_CHUNK = (url: URL) => url.pathname.endsWith('/src/components/paged/printDocument.ts')
-/** The one console error a test induces on purpose: the aborted print chunk. */
-const INDUCED = /Failed to fetch dynamically imported module|printDocument\.ts|net::ERR_FAILED/
+const PRINT_CHUNK_PATH = '/src/components/paged/printDocument.ts'
+const PRINT_CHUNK = (url: URL) => url.pathname === PRINT_CHUNK_PATH
+
+/** A console error a test may log: matched by exact text and source URL, never by a pattern. */
+type Allowance = (text: string, url: string) => boolean
+const pathOf = (url: string): string | null => { try { return new URL(url).pathname } catch { return null } }
+/** The one error the print-notice step induces: the aborted print chunk's own load failure. */
+const isInducedPrintFailure: Allowance = (text, url) => text === 'Failed to load resource: net::ERR_FAILED' && pathOf(url) === PRINT_CHUNK_PATH
 /**
  * Ctrl+wheel zoom logs this once: OfficeDoc's React `onWheel` (a passive listener) calls preventDefault. The zoom
  * still applies, and the native non-passive `suppressPageZoom` listener is what stops the browser's page zoom.
  */
-const PASSIVE_WHEEL = /Unable to preventDefault inside passive event listener invocation/
+const isPassiveWheel: Allowance = (text) => text === 'Unable to preventDefault inside passive event listener invocation.'
 
 async function open(page: Page, name: string, query: Record<string, string> = {}): Promise<void> {
   await page.route((url) => url.pathname.startsWith('/__fixtures/'), async (route) => {
@@ -67,18 +70,19 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: dir ? join(dir, `s4-${name}.png`) : test.info().outputPath(`s4-${name}.png`) })
 }
 
-/** Console errors and warnings, page errors included; `allowed` names the one error a test may log. */
-function watchConsole(page: Page, allowed: RegExp = NONE): { errors: string[]; warnings: string[] } {
-  const seen = { errors: [] as string[], warnings: [] as string[] }
+interface Seen { errors: string[]; warnings: string[]; allowed: string[]; allow: Allowance | null }
+/** Console errors and warnings, page errors included. While `allow` is set, the errors it matches go to `allowed`. */
+function watchConsole(page: Page, allow: Allowance | null = null): Seen {
+  const seen: Seen = { errors: [], warnings: [], allowed: [], allow }
   page.on('pageerror', (e) => seen.errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => {
-    if (m.type() === 'error' && !allowed.test(`${m.text()} ${m.location().url}`)) seen.errors.push(m.text())
+    if (m.type() === 'error') (seen.allow?.(m.text(), m.location().url) ? seen.allowed : seen.errors).push(`${m.text()} (${m.location().url})`)
     if (m.type() === 'warning') seen.warnings.push(m.text())
   })
   return seen
 }
-function reportConsole(seen: { errors: string[]; warnings: string[] }): void {
-  console.log(`[s4-console] ${test.info().title}: ${seen.errors.length} errors, ${seen.warnings.length} warnings${seen.warnings.length ? ` (${seen.warnings.join(' | ')})` : ''}`)
+function reportConsole(seen: Seen): void {
+  console.log(`[s4-console] ${test.info().title}: ${seen.errors.length} errors, ${seen.allowed.length} allowed (${seen.allowed.join(' | ')}), ${seen.warnings.length} warnings${seen.warnings.length ? ` (${seen.warnings.join(' | ')})` : ''}`)
   expect(seen.errors).toEqual([])
 }
 
@@ -86,6 +90,23 @@ function reportConsole(seen: { errors: string[]; warnings: string[] }): void {
 const iconButtons = (page: Page) => toolbar(page).evaluate((bar) => [...bar.querySelectorAll<HTMLElement>('button[data-ov-control]')]
   .filter((b) => b.getAttribute('data-ov-control') !== 'zoom-reset')
   .map((b) => ({ key: b.getAttribute('data-ov-control'), width: b.getBoundingClientRect().width, height: b.getBoundingClientRect().height })))
+
+test('the console allowances match only their own error: another failed load or import still counts', () => {
+  const base = 'http://127.0.0.1:4173'
+  expect(isInducedPrintFailure('Failed to load resource: net::ERR_FAILED', `${base}${PRINT_CHUNK_PATH}`)).toBe(true)
+  for (const [text, url] of [
+    ['Failed to load resource: net::ERR_FAILED', `${base}/src/components/paged/PagedChrome.tsx`],
+    ['Failed to load resource: net::ERR_FAILED', `${base}/src/styles/officeview.css`],
+    ['Failed to load resource: net::ERR_FAILED', `${base}/elsewhere${PRINT_CHUNK_PATH}`],
+    ['Failed to load resource: net::ERR_FAILED', `${base}${PRINT_CHUNK_PATH}.map`],
+    ['Failed to load resource: net::ERR_FAILED', ''],
+    [`TypeError: Failed to fetch dynamically imported module: ${base}${PRINT_CHUNK_PATH}`, `${base}${PRINT_CHUNK_PATH}`],
+    [`TypeError: Failed to fetch dynamically imported module: ${base}/src/components/paged/PagedChrome.tsx`, ''],
+    ['Failed to load resource: the server responded with a status of 404 (Not Found)', `${base}${PRINT_CHUNK_PATH}`],
+  ]) expect(isInducedPrintFailure(text, url), `${text} @ ${url}`).toBe(false)
+  expect(isPassiveWheel('Unable to preventDefault inside passive event listener invocation.', '')).toBe(true)
+  expect(isPassiveWheel('Failed to load resource: net::ERR_FAILED', '')).toBe(false)
+})
 
 test.describe('desktop 1280, fine pointer', () => {
   test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false })
@@ -198,16 +219,18 @@ test.describe('compact 375x667, fine pointer, 3-digit page count (Review Focus 2
 
   test('a 100-page document at 250%: the bar is no wider than at a95a81f0 (375), every control is 44 px inside it, the open More menu fits', async ({ page }) => {
     test.setTimeout(240_000)
-    const seen = watchConsole(page, PASSIVE_WHEEL)
+    const seen = watchConsole(page)
     await open(page, 'Hundred.docx')
     expect(await coarse(page)).toBe(false)
     const pos = page.getByTestId('officeview-page-position')
     await expect(pos).toHaveText(/^1 \/ \d{3}$/, { timeout: 120_000 })
+    seen.allow = isPassiveWheel
     await page.mouse.move(187, 400)
     await page.keyboard.down('Control')
     await page.mouse.wheel(0, -229)
     await page.keyboard.up('Control')
     await expect(toolbar(page).getByLabel('Reset zoom')).toHaveText('250%')
+    seen.allow = null
     await expect(pos).toHaveText(/^1 \/ \d{3}$/)
     await motionSettled(page)
     const m = await toolbar(page).evaluate((el) => ({
@@ -323,7 +346,7 @@ for (const theme of ['light', 'dark'] as const) {
       test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch, colorScheme: theme })
 
       test(`${theme} ${vp.width}: toolbar and status, menus and the print notice`, async ({ page }) => {
-        const seen = watchConsole(page, INDUCED)
+        const seen = watchConsole(page)
         const compact = vp.width < 600
         const tap = (label: string) => (vp.touch ? toolbar(page).getByLabel(label).tap() : toolbar(page).getByLabel(label).click())
         await open(page, 'Report.docx', { theme })
@@ -335,6 +358,7 @@ for (const theme of ['light', 'dark'] as const) {
           await page.keyboard.press('Escape')
         }
         // The print notice: the print chunk fails to load, so the viewer says the document could not be printed.
+        seen.allow = isInducedPrintFailure
         await page.route(PRINT_CHUNK, (route) => route.abort())
         if (compact) {
           await tap('More options')
@@ -347,6 +371,9 @@ for (const theme of ['light', 'dark'] as const) {
         expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(vp.touch ? 44 : 30)
         await shot(page, `paged-print-notice-${theme}-${vp.width}`)
         await page.unrouteAll({ behavior: 'ignoreErrors' })
+        // The allowance closes with the print step, and the failure it allowed really happened, once.
+        seen.allow = null
+        expect(seen.allowed).toHaveLength(1)
 
         await open(page, 'Deck.pptx', { theme })
         await tap(compact ? 'More options' : 'Present options')
