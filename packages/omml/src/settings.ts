@@ -1,0 +1,68 @@
+/**
+ * Document math settings (`m:mathPr` in Word's settings part), ECMA-376 Part 1 §22.1.2. Lengths are twips. Settings
+ * never refuse: a missing or invalid value keeps its default.
+ */
+import { M_NS } from './xml/names'
+import type { OmmlNodeLike } from './xml/node'
+
+export type MathSettings = {
+  brkBin: 'before' | 'after' | 'repeat'
+  brkBinSub: '--' | '-+' | '+-'
+  defJc: 'left' | 'right' | 'center' | 'centerGroup'
+  dispDef: boolean
+  interSp: number
+  intraSp: number
+  intLim: 'subSup' | 'undOvr'
+  naryLim: 'subSup' | 'undOvr'
+  lMargin: number
+  rMargin: number
+  mathFont: string
+  postSp: number
+  preSp: number
+  smallFrac: boolean
+  wrapIndent: number
+  wrapRight: boolean
+}
+
+export const DEFAULT_MATH_SETTINGS: MathSettings = Object.freeze({
+  brkBin: 'before', brkBinSub: '--', defJc: 'centerGroup', dispDef: true, interSp: 0, intraSp: 0, intLim: 'subSup', naryLim: 'undOvr',
+  lMargin: 0, rMargin: 0, mathFont: 'Cambria Math', postSp: 0, preSp: 0, smallFrac: false, wrapIndent: 1440, wrapRight: false,
+})
+
+const ENUMS: Partial<Record<keyof MathSettings, readonly string[]>> = {
+  brkBin: ['before', 'after', 'repeat'],
+  brkBinSub: ['--', '-+', '+-'],
+  defJc: ['left', 'right', 'center', 'centerGroup'],
+  intLim: ['subSup', 'undOvr'],
+  naryLim: ['subSup', 'undOvr'],
+}
+
+function mathVal(node: OmmlNodeLike): string | null {
+  for (const ns of M_NS) {
+    const value = node.getAttributeNS?.(ns, 'val')
+    if (value != null) return value
+  }
+  return null
+}
+
+export function parseMathSettings(mathPr: OmmlNodeLike | undefined): MathSettings {
+  const out: Record<string, unknown> = { ...DEFAULT_MATH_SETTINGS }
+  for (const child of Array.from(mathPr?.childNodes ?? [])) {
+    if (child.nodeType !== 1 || !M_NS.includes(child.namespaceURI ?? '')) continue
+    const name = child.localName as keyof MathSettings
+    if (!(name in DEFAULT_MATH_SETTINGS)) continue
+    const value = mathVal(child)
+    const fallback = DEFAULT_MATH_SETTINGS[name]
+    if (typeof fallback === 'boolean') {
+      if (value === null || ['1', 'on', 'true'].includes(value)) out[name] = true
+      else if (['0', 'off', 'false'].includes(value)) out[name] = false
+    } else if (typeof fallback === 'number') {
+      if (value !== null && /^-?\d{1,9}$/.test(value)) out[name] = Number(value)
+    } else if (ENUMS[name]) {
+      if (value !== null && ENUMS[name]!.includes(value)) out[name] = value
+    } else if (value !== null) {
+      out[name] = value
+    }
+  }
+  return out as MathSettings
+}
