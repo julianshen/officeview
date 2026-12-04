@@ -4,7 +4,7 @@ import type { PivotDelta } from './pivotClient'
 import type { PivotDateGroupPeriod } from '../../../xlsx/pivots/session/delta'
 import type { PivotMenuField } from './pivotClient'
 import { fieldLabelCls } from '../ConditionEditor'
-import { alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, inputCls, menuItemCls, sectionLabelCls } from '../../ui/kit'
+import { buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, inputCls, menuItemCls, sectionLabelCls } from '../../ui/kit'
 import { decodeSerial, encodeCivil } from '../../../xlsx/formula/serial'
 
 export interface PivotGroupDialogProps {
@@ -19,7 +19,7 @@ const FOCUSABLE = 'button, input, select, [tabindex]:not([tabindex="-1"])'
 /** A fieldset: a column under its section label, with no native frame. */
 const GROUP_CLS = 'ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col ov:gap-1'
 const FIELD_CLS = fieldLabelCls
-const ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
+const ERROR_CLS = `${errorAlertCls} ov:m-0`
 const dateInput = (serial: number | undefined, date1904: boolean): string => {
   if (serial === undefined || !Number.isFinite(serial)) return ''
   const decoded = decodeSerial(serial, date1904 ? '1904' : '1900')

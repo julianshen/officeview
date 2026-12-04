@@ -16,7 +16,7 @@ import type { ColumnClassification } from '../../../xlsx/view/filter'
 import { encodeCivil } from '../../../xlsx/formula/serial'
 import { ConditionEditor, conditionInput, fieldLabelCls, typedCondition, type ConditionInput } from '../ConditionEditor'
 import { useControlMedia } from '../controlMedia'
-import { alertCls, buttonCls, checkboxCls, dialogFooterCls, dialogTitleCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, sheetScrimCls, type ButtonVariant } from '../../ui/kit'
+import { buttonCls, checkboxCls, dialogFooterCls, dialogTitleCls, errorAlertCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, sheetScrimCls, type ButtonVariant } from '../../ui/kit'
 import { dateFilter, labelFilter, top10Filter, valueFilter, type DateOp, type LabelOp, type PivotDelta, type PivotDeltaKind, type PivotMenuField, type PivotMenuModel, type ValueOp } from './pivotClient'
 import { PivotGroupDialog } from './PivotGroupDialog'
 import { PivotValueSettingsDialog } from './PivotValueSettingsDialog'
@@ -84,7 +84,7 @@ export const MENU_GROUP_CLS = 'ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:f
  * and the outline buttons do, so every control in the menu shares one inset. */
 export const MENU_FIELD_CLS = fieldLabelCls
 /** An error line: the kit alert in the error colour. */
-export const MENU_ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
+export const MENU_ERROR_CLS = `${errorAlertCls} ov:m-0`
 
 /** A menu button: `ghost` for list actions (left, at its own width), `outline` for Cancel and section actions,
  * `default` for the primary. A long label truncates inside the panel. */

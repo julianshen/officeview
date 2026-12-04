@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { SearchBar, ZoomControls } from '../src/components/viewerControls'
-import { iconButtonCls, inputBaseCls } from '../src/components/ui/kit'
+import { buttonCls, iconButtonCls, inputBaseCls } from '../src/components/ui/kit'
 import { PagedToolbar, type PagedToolbarProps } from '../src/components/paged/PagedToolbar'
 import type { PaintableArray } from '../src/render/paint'
 import { workbookOf } from './helpers/xlsx-find'
@@ -186,6 +186,29 @@ describe('touch targets (spec §513, AC-A11Y-02)', () => {
       expect(el.classList.contains('ov:coarse:min-w-11'), name).toBe(true)
     }
     expect(ui.getByRole('searchbox').classList.contains('ov:w-37')).toBe(true)
+  })
+})
+
+describe('floating zoom controls on the kit (restyle stage 5)', () => {
+  const SURFACE = ['ov:bg-surface', 'ov:border', 'ov:border-border', 'ov:rounded-control', 'ov:shadow-popover']
+  it('the zoom buttons are kit icon buttons on the surface, 36 px square; the readout is a small 36 x 28 px kit button with tabular digits', () => {
+    const ui = render(<ZoomControls zoom={1.25} onIn={() => {}} onOut={() => {}} onReset={() => {}} atFit={false} />)
+    const kitIcon = iconButtonCls.split(' ').filter(c => !['ov:border-0', 'ov:bg-transparent', 'ov:size-(--ov-control-height)'].includes(c))
+    for (const name of ['Zoom in', 'Zoom out']) {
+      const classes = [...ui.getByRole('button', { name }).classList]
+      for (const c of [...kitIcon, ...SURFACE, 'ov:w-9', 'ov:h-9']) expect(classes, `${name} ${c}`).toContain(c)
+      for (const c of ['ov:border-0', 'ov:bg-transparent', 'ov:size-(--ov-control-height)']) expect(classes, `${name} ${c}`).not.toContain(c)
+    }
+    const reset = ui.getByRole('button', { name: 'Reset zoom' })
+    const replaced = ['ov:border-0', 'ov:bg-transparent', 'ov:h-(--ov-control-height)', 'ov:px-2']
+    const kitReadout = buttonCls('ghost', 'sm').split(' ').filter(c => !replaced.includes(c))
+    for (const c of [...kitReadout, ...SURFACE, 'ov:tabular-nums', 'ov:w-9', 'ov:h-7', 'ov:px-0']) expect([...reset.classList], c).toContain(c)
+    for (const c of replaced) expect([...reset.classList], c).not.toContain(c)
+    expect(reset.textContent).toBe('125%')
+    for (const el of ui.getByTestId('officeview-zoom-controls').querySelectorAll('button')) {
+      expect(el.classList.contains('ov:font-[600]'), el.getAttribute('aria-label')!).toBe(false)
+      expect(el.classList.contains('ov:focus-visible:outline-offset-1'), el.getAttribute('aria-label')!).toBe(false)
+    }
   })
 })
 

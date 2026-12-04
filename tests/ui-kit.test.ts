@@ -6,7 +6,6 @@ import {
   alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, focusRing, footnoteCls, iconButtonCls, inputBaseCls, inputCls, insetFocusRing,
   menuItemCls, menuItemTouchCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls, tabCls,
 } from '../src/components/ui/kit'
-import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
 const KIT = 'src/components/ui/kit.ts'
 const MENU = 'src/components/ui/menu.tsx'
@@ -192,12 +191,8 @@ describe('ui kit', () => {
     expect(panelCls('popover').split(' ')).toContain('ov:border-border')
   })
 
-  it('text inputs and selects outside the kit take the input border too; their buttons keep the soft border (Task 5 review, fix round 1)', () => {
-    for (const cls of [CONTROL_CLS, SELECT_CLS]) {
-      expect(cls.split(' ')).toContain('ov:border-input')
-      expect(cls.split(' ')).not.toContain('ov:border-border')
-    }
-    for (const cls of [CONTROL_BTN_CLS, CONTROL_PRIMARY_BTN_CLS]) expect(cls.split(' ')).toContain('ov:border-border')
+  it('controlUi keeps only the control lifetime: the old class constants are gone (restyle stage 5)', async () => {
+    expect(Object.keys(await import('../src/components/xlsx/controlUi')).sort()).toEqual(['failureText', 'useControlLifetime'])
   })
 
   it('a disabled primary drops the accent fill instead of only fading it', () => {

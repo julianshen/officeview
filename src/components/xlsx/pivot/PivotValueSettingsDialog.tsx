@@ -5,13 +5,13 @@ import type { PivotDataFunction, PivotValueShowAs } from '../../../xlsx/pivots/s
 import { ZH_TW_CAPTIONS } from '../../../xlsx/pivots/session/captions'
 import { PIVOT_FUNCTION_NAMES } from '../../../xlsx/pivots/session/functionNames'
 import { fieldLabelCls } from '../ConditionEditor'
-import { alertCls, buttonCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, inputCls, menuItemCls, radioCls, sectionLabelCls, selectCls, tabCls } from '../../ui/kit'
+import { buttonCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, inputCls, menuItemCls, radioCls, sectionLabelCls, selectCls, tabCls } from '../../ui/kit'
 import { useRovingFocus } from '../../ui/menu'
 
 type SettingsTab = 'summary' | 'showAs'
 const TABS: ReadonlyArray<readonly [SettingsTab, string]> = [['summary', 'Summarize Values By'], ['showAs', 'Show Values As']]
 const FIELD_CLS = fieldLabelCls
-const ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
+const ERROR_CLS = `${errorAlertCls} ov:m-0`
 /** The read-only Source Name: the kit input on the hover fill in place of the field fill (ruling S3-R1). */
 const SOURCE_NAME_CLS = inputCls.replace('ov:bg-field', 'ov:bg-hover')
 
