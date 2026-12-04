@@ -297,8 +297,13 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
 }
 /** Header buttons: the ghost icon button with the ring drawn inside, since the header cell clips its overflow. */
 const HEADER_BUTTON = buttonCls('ghost', 'icon').replace(focusRing, insetFocusRing)
-/** The column label button: the header button in the header text colour. */
-const HEADER_LABEL = HEADER_BUTTON.replace('ov:text-text', 'ov:text-header-text')
+/** The kit button's colour transition. */
+const COLOUR_TRANSITION = ' ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none'
+/**
+ * The column label button: the header button in the header text colour, with no colour transition. The strip behind
+ * it changes colour at once on a theme change; a fading label would show the old theme's text on the new strip.
+ */
+const HEADER_LABEL = HEADER_BUTTON.replace('ov:text-text', 'ov:text-header-text').replace(COLOUR_TRANSITION, '')
 /** Hidden until the header is hovered or focused (or the button itself has keyboard focus). */
 const QUIET = 'ov:opacity-0 ov:group-hover:opacity-100 ov:group-focus-within:opacity-100 ov:focus-visible:opacity-100 ov:transition-opacity ov:motion-reduce:transition-none'
 /** The disclosure panels are exactly the 44 px lane their targets fill (§9.3 ownership), so the kit popover's

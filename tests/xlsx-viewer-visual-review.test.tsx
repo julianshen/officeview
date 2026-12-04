@@ -110,6 +110,18 @@ describe('#9 header actions and labels', () => {
   })
 })
 
+describe('header labels on a theme change', () => {
+  // The header strip's background changes at once with the theme; a label that faded its colour over 150 ms would
+  // spend those frames in the old theme's text colour on the new strip (1.7:1 in dark, Task 6 fix round 2). Column
+  // labels, like the row labels, take no colour transition.
+  it('column and row header labels carry no colour transition', () => {
+    const ui = render(<GridSemantics {...gridFixture()} />)
+    const labels = [...ui.container.querySelectorAll<HTMLElement>('[data-header-column], [data-header-row]')]
+    expect(labels.length).toBeGreaterThan(1)
+    for (const label of labels) expect(label.className.split(/\s+/).filter(c => /transition|duration|ease/.test(c)), label.getAttribute('aria-label') ?? '').toEqual([])
+  })
+})
+
 describe('#18 status line', () => {
   it('is a visible fixed-height bar inside the grid wrapper', () => {
     const ui = render(<GridSemantics {...gridFixture()} />)
