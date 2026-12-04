@@ -151,3 +151,34 @@ test.describe('390 touch', () => {
     expect(facts.height).toBeGreaterThan(24)
   })
 })
+
+// Final review (S5-C4 covers warnings): a load notice, here the compatibility-mode notice, leads the line too and is
+// not clipped at 390. A desktop pointer: the mobile emulation's smaller memory profile does not open this file.
+test.describe('390 fine pointer', () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 })
+  test('the compatibility-mode notice leads the status line and is not clipped', async ({ page }) => {
+    await openViewer(page, 'f2-storage.xlsx')
+    await expectLeadVisible(page, 'Large file — opened in compatibility mode')
+  })
+})
+
+/** The status line starts with `lead`, drawn inside the line and the viewport, and the line clips nothing. */
+async function expectLeadVisible(page: Page, lead: string): Promise<void> {
+  const line = page.locator('[data-officeview-ui=viewer-status]')
+  await expect(line).toContainText(lead, { timeout: 60_000 })
+  const facts = await line.evaluate((el, words) => {
+    const text = el.textContent ?? ''
+    const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!
+    const range = document.createRange()
+    range.setStart(node, 0)
+    range.setEnd(node, Math.min(words.length, node.textContent!.length))
+    const first = range.getBoundingClientRect(), box = el.getBoundingClientRect()
+    return {
+      starts: text.startsWith(words),
+      inside: first.left >= box.left - 0.5 && first.right <= box.right + 0.5 && first.top >= box.top - 0.5 && first.bottom <= box.bottom + 0.5,
+      inViewport: first.left >= 0 && first.right <= innerWidth && first.bottom <= innerHeight,
+      clipped: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
+    }
+  }, lead)
+  expect(facts, JSON.stringify(facts)).toMatchObject({ starts: true, inside: true, inViewport: true, clipped: false })
+}

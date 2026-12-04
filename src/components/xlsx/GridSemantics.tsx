@@ -49,6 +49,8 @@ export interface GridSemanticsProps {
   onChange: (transition: GridTransition) => void
   cellPresentation?: (at: SourceCell) => GridCellPresentation
   announcement?: string
+  /** Status warnings, typed at their source; they lead the status line (ViewerStatus `warnings`). */
+  warnings?: readonly string[]
   popup?: GridPopup
   onFilter?: (col: number, invoker: HTMLElement) => void
   children?: ReactNode
@@ -392,7 +394,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
   // Stale-value marks of the rendered cells (Ruling S3-AM), collected while the rows render and drawn above them.
   const staleMarks: ReactNode[] = []
   const status = [props.announcement, current.announcement, notice, coarse || subDetail ? 'Zoom in or inspect a cell for detail.' : ''].filter(Boolean).join(' ')
-  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, inspection: props.inspection ?? props.status?.inspection }
+  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, warnings: props.warnings, inspection: props.inspection ?? props.status?.inspection }
   return <div ref={wrapperRef} onKeyDown={keyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setControlMode(false) }} style={props.fill ? { position: 'absolute', inset: 0 } : { position: 'relative', width: viewport.width + gutter, height: viewport.height + headerHeight + (props.statusSlot === undefined ? STATUS_BAR_HEIGHT : 0) }}>
     <div ref={gridRef} role="grid" aria-label={props.label ?? 'Worksheet'} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
       aria-multiselectable={selectable ? 'true' : undefined} aria-activedescendant={active ? `${prefix}-cell-${cellId(active.row, active.col)}` : undefined}

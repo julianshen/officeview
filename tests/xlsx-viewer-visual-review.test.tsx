@@ -160,12 +160,28 @@ describe('#18 status line', () => {
       expect(line.style.overflow).toBe('visible')
     }
     slot.remove()
-    // Without an error the line stays one fixed 24 px row with its ellipsis.
+    // Counts only (no error, warning or notice): the line stays one fixed 24 px row with its ellipsis.
     cleanup()
-    render(<GridSemantics {...gridFixture()} status={{ ...status, loadReport: { status: 'ready', notices: ['Showing saved values'] } }} />)
+    render(<GridSemantics {...gridFixture()} status={{ ...status, loadReport: { status: 'ready' } }} />)
     const plain = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
     expect(plain.textContent!.startsWith('Visible body')).toBe(true)
     expect([plain.style.height, plain.style.whiteSpace, plain.style.textOverflow]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap', 'ellipsis'])
+  })
+  // Final review (S5-C4 covers warnings): a warning, passed as one (`warnings`), and a load notice lead the line and
+  // let it wrap; a plain announcement (a selection or copy message) stays after the counts in the fixed row.
+  it('a long warning and a notice lead the line and wrap; a plain announcement keeps the fixed one-line row', () => {
+    const warning = 'This view is too large for the display memory budget. Make the viewer smaller.'
+    const records = { visible: 10, total: 10, completeness: 'complete' as const }
+    render(<GridSemantics {...gridFixture()} warnings={[warning]} announcement="A1, value 1." status={{ records, countMode: 'body', loadReport: { status: 'ready', notices: ['Large file — opened in compatibility mode'] } }} />)
+    const line = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(line.textContent!.startsWith(`${warning} — Large file — opened in compatibility mode — Visible body`), line.textContent!).toBe(true)
+    expect(line.textContent!.endsWith('A1, value 1.')).toBe(true)
+    expect([line.style.height, line.style.minHeight, line.style.whiteSpace]).toEqual(['auto', `${STATUS_BAR_HEIGHT}px`, 'normal'])
+    cleanup()
+    render(<GridSemantics {...gridFixture()} announcement="Copied 3 cells." status={{ records, countMode: 'body' }} />)
+    const plain = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(plain.textContent).toBe('Visible body 10 / complete body 10 — Copied 3 cells.')
+    expect([plain.style.height, plain.style.whiteSpace]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap'])
   })
   it('in the viewer pane it fills its positioned parent, so the status line follows the pane at once', () => {
     const ui = render(<GridSemantics {...gridFixture()} fill />)
