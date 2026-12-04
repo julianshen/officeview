@@ -166,8 +166,11 @@ have its own theme and overrides.
 Presenter View is its own theme root, always dark: it re-declares the dark
 tokens, so a rule aimed only at the viewer's theme root (by class or
 `data-ov-instance`) doesn't reach the in-page (single-screen) Presenter View.
-To restyle it, set `--ov-color-*` on `[data-officeview-presenter-view]`; your
-stylesheets are copied into the presenter window, so the rule reaches it there too.
+To restyle it, set `--ov-color-*` on `[data-officeview-presenter-view]`. Your
+linked (`<link rel="stylesheet">`) and `<style>` sheets are copied into the
+presenter window, so a rule there reaches it too. Constructed sheets in
+`document.adoptedStyleSheets` are not copied: put the rule in a linked or
+`<style>` sheet if the presenter window must see it.
 
 Colour tokens (`--ov-color-<name>`):
 
