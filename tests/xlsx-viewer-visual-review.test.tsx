@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
+import InteractiveSheetDoc, { statusQueryNotice } from '../src/components/xlsx/InteractiveSheetDoc'
 import { GridHeaders, GridRowHeader, HEADER_COLORS, rowGutterWidth, GRID_HEADER_SIZE } from '../src/components/xlsx/GridHeaders'
 import { GridSemantics, STATUS_BAR_HEIGHT } from '../src/components/xlsx/GridSemantics'
 import { paintFindOverlay } from '../src/components/xlsx/selectionOverlay'
@@ -182,6 +182,25 @@ describe('#18 status line', () => {
     const plain = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
     expect(plain.textContent).toBe('Visible body 10 / complete body 10 — Copied 3 cells.')
     expect([plain.style.height, plain.style.whiteSpace]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap'])
+  })
+  // Ruling S5-C7: a stream query-timeout notice (typed a warning by its producer) leads the line and wraps; any other
+  // query notice stays a plain announcement after the counts in the fixed row.
+  it('a query-timeout notice leads and wraps; another query notice stays a plain announcement', () => {
+    const records = { visible: 10, total: 10, completeness: 'complete' as const }
+    const timeout = 'Query timed out after 120 seconds. Retry or choose a smaller range.'
+    const asWarning = statusQueryNotice({ queryNotice: timeout, queryNoticeLevel: 'warning' }, '')
+    render(<GridSemantics {...gridFixture()} warnings={asWarning.warnings} announcement={asWarning.announcement} status={{ records, countMode: 'body' }} />)
+    const line = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(line.textContent).toBe(`${timeout} — Visible body 10 / complete body 10`)
+    expect([line.style.height, line.style.minHeight, line.style.whiteSpace]).toEqual(['auto', `${STATUS_BAR_HEIGHT}px`, 'normal'])
+    cleanup()
+    const plain = statusQueryNotice({ queryNotice: 'stream-no-cell-data: queryStructural has no cell data on a streamed sheet' }, '')
+    render(<GridSemantics {...gridFixture()} warnings={plain.warnings} announcement={plain.announcement} status={{ records, countMode: 'body' }} />)
+    const other = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(other.textContent).toBe('Visible body 10 / complete body 10 — stream-no-cell-data: queryStructural has no cell data on a streamed sheet')
+    expect([other.style.height, other.style.whiteSpace]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap'])
+    // The same notice as the grid's own announcement is not repeated.
+    expect(statusQueryNotice({ queryNotice: timeout, queryNoticeLevel: 'warning' }, timeout)).toEqual({ warnings: [], announcement: '' })
   })
   it('in the viewer pane it fills its positioned parent, so the status line follows the pane at once', () => {
     const ui = render(<GridSemantics {...gridFixture()} fill />)

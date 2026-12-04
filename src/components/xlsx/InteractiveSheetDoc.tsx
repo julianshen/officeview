@@ -302,6 +302,15 @@ export function sheetIdOf(sheet: XlsxSheet, index: number): string { return shee
 
 /** The failed-load notice with its recovery path: a storage failure ended the
  * import and removed its pages, so only reopening after freeing space helps. */
+/**
+ * The source's query notice in the status line (ruling S5-C7): one its producer typed a warning (a query timeout,
+ * which says to retry or narrow the range) leads the line; any other stays a plain announcement. A notice the grid
+ * already announces is not repeated.
+ */
+export function statusQueryNotice(source: { queryNotice?: string; queryNoticeLevel?: 'warning' } | null | undefined, announcement: string): { warnings: string[]; announcement: string } {
+  const notice = source?.queryNotice && source.queryNotice !== announcement ? source.queryNotice : ''
+  return source?.queryNoticeLevel === 'warning' ? { warnings: notice ? [notice] : [], announcement: '' } : { warnings: [], announcement: notice }
+}
 function loadFailureNotice(message: string, code?: string): string {
   const recovery = code === 'quota' || code === 'storage-error'
     ? ' Free some browser storage for this site (or use a smaller file), then reopen the file.'
@@ -3680,8 +3689,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
                 const anchor = rootRef.current?.querySelector<HTMLElement>(`[data-pivot-key="${target.pivot}:${at.row}:${at.col}"]`) ?? undefined
                 void pivotController.activate(activeIndex, target.pivot, target.button, grid, anchor)
                 return true
-              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? STREAM_FIND_TRUNCATED : '', resourceNotice, overflowNotice, findOverflowNotice === overflowNotice ? '' : findOverflowNotice, assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? `${assets.lease.refusedImages} picture${assets.lease.refusedImages === 1 ? ' is' : 's are'} not shown (image memory budget).` : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? 'Charts are shown as placeholders: the chart engine could not be loaded.' : '', selectionIncomplete ? 'Selection highlight is incomplete at this zoom; zoom in for detail.' : ''].filter(Boolean)}
-                announcement={[sortPending ? `Sorting column ${columnToLetters(sortPending.col)}…` : '', assets?.sheetId !== activeSheetId ? 'Loading sheet…' : '', remote?.queryNotice === announcement ? '' : remote?.queryNotice, announcement].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={`Worksheet ${entry.sheet.name}`}
+              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? STREAM_FIND_TRUNCATED : '', resourceNotice, overflowNotice, findOverflowNotice === overflowNotice ? '' : findOverflowNotice, assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? `${assets.lease.refusedImages} picture${assets.lease.refusedImages === 1 ? ' is' : 's are'} not shown (image memory budget).` : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? 'Charts are shown as placeholders: the chart engine could not be loaded.' : '', selectionIncomplete ? 'Selection highlight is incomplete at this zoom; zoom in for detail.' : '', ...statusQueryNotice(remote, announcement).warnings].filter(Boolean)}
+                announcement={[sortPending ? `Sorting column ${columnToLetters(sortPending.col)}…` : '', assets?.sheetId !== activeSheetId ? 'Loading sheet…' : '', statusQueryNotice(remote, announcement).announcement, announcement].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={`Worksheet ${entry.sheet.name}`}
               cellPresentation={stream ? streamCells ? at => {
                 // P10: the server's text, cached under the sheet's viewGen; 'Loading…' while it is asked (the paged string).
                 const text = streamCells.textAt(activeSheetId, streamViewGen, at)
