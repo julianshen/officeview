@@ -1,0 +1,87 @@
+/**
+ * `loadFont`: an OpenType font with a MATH table and CFF outlines, read into a `MathFont`. Bad bytes refuse with a
+ * reason; nothing here or on a returned font throws.
+ */
+import { readCmap, type CodePointMap } from './cmap'
+import { FontReadError, Reader } from './reader'
+import { readDirectory, type TableDirectory } from './sfnt'
+
+export type FontRefusal = {
+  refused: true
+  reason: 'font-malformed' | 'font-collection' | 'font-too-large' | 'no-math-table' | 'outline-format' | 'cff-cid' | 'missing-table'
+  detail: string
+}
+
+export const FONT_MAX_BYTES = 33_554_432
+
+export interface MathFont {
+  readonly unitsPerEm: number
+  readonly ascender: number
+  readonly descender: number
+  readonly numGlyphs: number
+  /** The glyph for a Unicode code point; 0 when absent. */
+  glyphForCodePoint(cp: number): number
+  /** Advance width in font units; 0 for a glyph id out of range. */
+  advance(glyphId: number): number
+}
+
+class Refusal {
+  constructor(readonly reason: FontRefusal['reason'], readonly detail: string) {}
+}
+
+function need(tables: TableDirectory, tag: string): Reader {
+  const table = tables.get(tag)
+  if (!table) throw new Refusal('missing-table', `no ${tag} table`)
+  return table
+}
+
+class LoadedFont implements MathFont {
+  constructor(
+    readonly unitsPerEm: number,
+    readonly ascender: number,
+    readonly descender: number,
+    readonly numGlyphs: number,
+    private readonly advances: Uint16Array,
+    private readonly cmap: CodePointMap,
+  ) {}
+
+  glyphForCodePoint(cp: number): number {
+    return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? this.cmap(cp) : 0
+  }
+
+  advance(glyphId: number): number {
+    return Number.isInteger(glyphId) && glyphId >= 0 && glyphId < this.numGlyphs ? this.advances[glyphId] : 0
+  }
+}
+
+function load(bytes: Uint8Array): MathFont {
+  if (bytes.length > FONT_MAX_BYTES) throw new Refusal('font-too-large', `${bytes.length} bytes`)
+  const file = new Reader(bytes)
+  if (file.length >= 4 && file.tag(0) === 'ttcf') throw new Refusal('font-collection', 'TrueType collection')
+  const tables = readDirectory(file)
+  if (!tables.has('MATH')) throw new Refusal('no-math-table', 'the font has no MATH table')
+  if (!tables.has('CFF ')) {
+    if (tables.has('glyf') || tables.has('CFF2')) throw new Refusal('outline-format', tables.has('glyf') ? 'TrueType outlines' : 'CFF2 outlines')
+    throw new Refusal('missing-table', 'no CFF table')
+  }
+  const head = need(tables, 'head'), hhea = need(tables, 'hhea'), hmtx = need(tables, 'hmtx'), maxp = need(tables, 'maxp'), cmap = need(tables, 'cmap')
+  const unitsPerEm = head.u16(18)
+  if (unitsPerEm < 16 || unitsPerEm > 16384) throw new FontReadError(`unitsPerEm ${unitsPerEm}`)
+  const numGlyphs = maxp.u16(4)
+  const hMetrics = hhea.u16(34)
+  if (hMetrics < 1 || hMetrics > numGlyphs) throw new FontReadError(`numberOfHMetrics ${hMetrics} of ${numGlyphs} glyphs`)
+  const advances = new Uint16Array(numGlyphs)
+  for (let g = 0; g < numGlyphs; g++) advances[g] = g < hMetrics ? hmtx.u16(g * 4) : advances[hMetrics - 1]
+  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs))
+}
+
+/** Reads a math font. Returns a refusal for anything it cannot read faithfully; never throws. */
+export function loadFont(bytes: Uint8Array | ArrayBuffer): MathFont | FontRefusal {
+  try {
+    return load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+  } catch (error) {
+    if (error instanceof Refusal) return { refused: true, reason: error.reason, detail: error.detail }
+    if (error instanceof FontReadError) return { refused: true, reason: 'font-malformed', detail: error.message }
+    throw error
+  }
+}
