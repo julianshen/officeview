@@ -130,7 +130,7 @@ describe('RemoteSheetView (tiles mode)', { timeout: 30_000 }, () => {
     await waitFor(() => expect(sheets!.layout).toHaveBeenCalled(), { timeout: 20_000 })
     const slot = v.container.querySelector('[data-officeview-ui="status-slot"]') as HTMLElement
     expect(slot).not.toBeNull()
-    expect(slot.style.height).toBe('24px')
+    expect(slot.style.minHeight).toBe('24px')
   })
 
   it('a11y grid has positions, no text', async () => {

@@ -256,9 +256,74 @@ for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
       await expect.poll(async () => overlap(await box(find), await box(notice))).toBe(false)
       const after = await box(bar)
       expect((await box(find)).y).toBeGreaterThanOrEqual(after.y + after.height - 0.5)
+
+      // Ruling S5-C5: with the present notice up (the show chunk fails to load), a held print's chip and Find both sit
+      // below it, so nothing covers the notice, and Find stays clear of the chip.
+      route.refuse = false
+      await noticeStaysClear(page, { find, chip, release })
     })
   })
 }
+
+/** Raises the present notice, starts a print the route holds, and checks that chip, Find and notice do not overlap. */
+async function noticeStaysClear(page: Page, o: { find: Locator; chip: Locator; release: () => void }): Promise<void> {
+  await page.route((url) => url.pathname === '/src/stream/remote/show.ts', (r) => r.abort())
+  await presentButton(page).click()
+  const notice = page.locator('[data-ov-present-notice]')
+  await expect(notice).toHaveText('Slideshow could not load. Reload to retry.')
+  await printButton(page).click()
+  await expect(dialog(page)).toBeVisible()
+  await dialog(page).getByRole('button', { name: 'Print', exact: true }).click()
+  await expect(page.locator('[aria-live]', { hasText: 'Preparing pages' })).toHaveText(/^Preparing pages \d+ of \d+…$/)
+  await expect(o.find).toBeVisible()
+  // Find follows the bar through its ResizeObserver, so its box is read once that has run (as the refusal check above).
+  const boxes = async () => { const [n, c, f] = [await box(notice), await box(o.chip), await box(o.find)]; return { chipNotice: overlap(c, n), findNotice: overlap(f, n), findChip: overlap(f, c), n, c, f } }
+  await expect.poll(async () => { const b = await boxes(); return [b.chipNotice, b.findNotice, b.findChip] }).toEqual([false, false, false])
+  o.release()
+}
+
+// Ruling S5-C5 at 1280 (one row): the held print's chip and Find stay clear of the present notice there too.
+test.describe('present notice 1280', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+  test('1280: a held print\'s chip and Find stay clear of the present notice', async ({ page }) => {
+    const route = { hold: false, held: [] as Array<string | Buffer>, client: undefined as undefined | { send(m: string | Buffer): void } }
+    await page.routeWebSocket(new RegExp(`:${P}/`), (ws) => {
+      const server = ws.connectToServer()
+      route.client = ws
+      ws.onMessage((m) => {
+        const msg = typeof m === 'string' ? (JSON.parse(m) as { type?: string }) : undefined
+        if (msg?.type === 'print') route.hold = true
+        server.send(m)
+      })
+      server.onMessage((m) => { if (route.hold) route.held.push(m); else ws.send(m) })
+    })
+    await page.addInitScript(() => {
+      new MutationObserver((records) => {
+        for (const r of records) for (const n of r.addedNodes) {
+          if (n instanceof HTMLIFrameElement && n.hasAttribute('data-officeview-print-frame') && n.contentWindow) n.contentWindow.print = () => {}
+        }
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await open(page)
+    await page.locator('[role="document"]').focus()
+    await page.keyboard.press('Control+f')
+    const find = page.getByTestId('officeview-search')
+    await expect(find).toBeVisible()
+    const chip = page.locator('[aria-live]', { hasText: 'Preparing pages' }).locator('xpath=..')
+    await noticeStaysClear(page, { find, chip, release: () => { route.hold = false; for (const m of route.held.splice(0)) route.client!.send(m) } })
+  })
+})
+
+// Ruling S5-C6: on a phone the streamed sheet's grid reaches the pane's bottom edge: no blank band under the last row.
+test.describe('streamed sheet 390', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  test('390: the streamed grid fills its pane down to the tabs', async ({ page }) => {
+    await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=grid500x100&sheets=tiles`)
+    await expect(page.getByRole('grid')).toBeVisible()
+    const grid = await box(page.getByRole('grid')), pane = await box(page.getByTestId('officeview-sheet-pane'))
+    expect(Math.abs(grid.y + grid.height - (pane.y + pane.height)), `grid ${JSON.stringify(grid)} pane ${JSON.stringify(pane)}`).toBeLessThanOrEqual(1)
+  })
+})
 
 /**
  * Restyle stage 5 evidence (Task 6, S23 and S24): the streamed document's Print/Present overlay and notice, Find, the
@@ -387,14 +452,13 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=grid500x100&sheets=tiles`)
       await expect(page.getByRole('grid')).toBeVisible()
       await expect(page.locator('[data-officeview-ui=viewer-status]')).toBeVisible()
+      const stats = () => page.evaluate(() => (window as unknown as { __ovSheetStats?: { frames: number; pendingTiles: number; tileHits: number } }).__ovSheetStats ?? null)
       for (const theme of ['light', 'dark'] as const) {
+        const before = (await stats())?.frames ?? 0
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
         await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
-        // Settled: the latest frame shows server tiles and nothing is pending (stream-sheet.spec.ts's wait).
-        await expect.poll(() => page.evaluate(() => {
-          const s = (window as unknown as { __ovSheetStats?: { frames: number; pendingTiles: number; tileHits: number } }).__ovSheetStats
-          return s ? s.frames > 0 && s.pendingTiles === 0 && s.tileHits > 0 : false
-        }), { timeout: 30_000 }).toBe(true)
+        // Settled: a frame after the theme change shows server tiles and nothing is pending (stream-sheet.spec.ts's wait).
+        await expect.poll(async () => { const s = await stats(); return s ? s.frames > before && s.pendingTiles === 0 && s.tileHits > 0 : false }, { timeout: 30_000 }).toBe(true)
         await page.screenshot({ path: `${S5}/s5-s24-streamed-sheet-${vp.width}-${theme}.png` })
         const more = page.getByRole('button', { name: 'More sheet actions' })
         if (await more.count()) {

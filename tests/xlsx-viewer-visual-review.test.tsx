@@ -129,6 +129,32 @@ describe('#18 status line', () => {
     expect(run.childNodes[0].nodeType).toBe(Node.TEXT_NODE)
     expect(status.title).toBe(status.textContent)
   })
+  // Ruling S5-C4: an error leads the line, before the counts, and the line may wrap (24 px minimum, not fixed).
+  it('an error status puts the message first and may wrap: at least 24 px tall, not fixed, in the slot and standalone', () => {
+    const quota = 'This sheet could not be fully loaded: browser storage quota exceeded while writing a source page.'
+    const status = { records: { visible: 0, total: 0, completeness: 'incomplete' as const }, countMode: 'body' as const, loadReport: { status: 'ready' as const, notices: ['Showing saved values'], errors: [quota] } }
+    const slot = document.createElement('div')
+    document.body.append(slot)
+    for (const statusSlot of [undefined, slot]) {
+      cleanup()
+      render(<GridSemantics {...gridFixture()} status={status} {...(statusSlot ? { statusSlot } : {})} />)
+      const line = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+      expect(line.textContent!.startsWith(quota), line.textContent!).toBe(true)
+      expect(line.textContent).toContain('Visible body 0')
+      expect(line.textContent).toContain('Showing saved values')
+      expect(line.style.height).toBe('auto')
+      expect(line.style.minHeight).toBe(`${STATUS_BAR_HEIGHT}px`)
+      expect(line.style.whiteSpace).toBe('normal')
+      expect(line.style.overflow).toBe('visible')
+    }
+    slot.remove()
+    // Without an error the line stays one fixed 24 px row with its ellipsis.
+    cleanup()
+    render(<GridSemantics {...gridFixture()} status={{ ...status, loadReport: { status: 'ready', notices: ['Showing saved values'] } }} />)
+    const plain = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(plain.textContent!.startsWith('Visible body')).toBe(true)
+    expect([plain.style.height, plain.style.whiteSpace, plain.style.textOverflow]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap', 'ellipsis'])
+  })
   it('in the viewer pane it fills its positioned parent, so the status line follows the pane at once', () => {
     const ui = render(<GridSemantics {...gridFixture()} fill />)
     const wrapper = ui.container.firstElementChild as HTMLElement

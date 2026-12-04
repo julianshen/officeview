@@ -14,7 +14,8 @@ export interface ViewerStatusProps {
   announcement?: string
   inspection?: HiddenCellInspection
   countMode?: 'records' | 'body'
-  loadReport?: { status: 'ready'; notices?: readonly string[] } | { status: 'error'; message: string }
+  /** `errors` (and an `error` report's message) lead the line, before the counts, and let it wrap (ruling S5-C4). */
+  loadReport?: { status: 'ready'; notices?: readonly string[]; errors?: readonly string[] } | { status: 'error'; message: string }
   /** Placement/appearance of the visible status line (GridSemantics). */
   style?: CSSProperties
   /** The status run fades in when this changes (the active sheet). */
@@ -53,15 +54,20 @@ export function ViewerStatus({ records, announcement, inspection, countMode, loa
     return () => { alive = false; controller.abort() }
   }, [key])
   const counts = !validCounts ? 'Record counts unavailable' : countMode === 'body' ? `Visible body ${records.visible} / ${records.completeness === 'complete' ? 'complete body' : 'body'} ${records.total}` : records.total === 0 ? '0 records' : `${records.visible} of ${records.total} records`
-  const notices = loadReport?.status === 'error' ? [loadReport.message] : loadReport?.notices ?? []
-  // One text run: a visible status line whose parts change must not move later parts (layout shift).
+  const errors = loadReport?.status === 'error' ? [loadReport.message] : loadReport?.errors ?? []
+  const notices = loadReport?.status === 'error' ? [] : loadReport?.notices ?? []
+  // One text run: a visible status line whose parts change must not move later parts (layout shift). An error comes
+  // first, so a narrow line still shows it.
   const text = [
+    ...errors.map(message => `${message} — `),
     `${counts}${validCounts && records.completeness && records.completeness !== 'complete' ? ` (${records.completeness})` : ''}`,
     ...notices.map(message => ` — ${message}`),
     announcement ? ` — ${announcement}` : '',
     inspection ? ` — Original cell ${formatA1(inspection.target)}; ${inspection.hiddenReason}; read-only. ${inspectionText(snapshot?.key === key ? snapshot.read : null)}` : '',
   ].join('')
-  return <div role="status" aria-live="polite" aria-atomic="true" data-officeview-ui="viewer-status" className="ov:bg-chrome ov:border-t ov:border-border ov:text-muted ov:text-sm ov:px-3 ov:py-0" style={style} title={style ? text : undefined}>
+  // With an error the fixed one-line row becomes its minimum, and the text wraps instead of ending in an ellipsis.
+  const lineStyle = style && errors.length ? { ...style, height: 'auto', minHeight: style.height, whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } satisfies CSSProperties : style
+  return <div role="status" aria-live="polite" aria-atomic="true" data-officeview-ui="viewer-status" className="ov:bg-chrome ov:border-t ov:border-border ov:text-muted ov:text-sm ov:px-3 ov:py-0" style={lineStyle} title={style ? text : undefined}>
     {/* The live region stays; the inline run inside it is keyed (opacity only, so the ellipsis still applies). */}
     <Tick k={motionKey} v={fade} className="">{text}</Tick>
   </div>

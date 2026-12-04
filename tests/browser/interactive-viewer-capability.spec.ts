@@ -121,3 +121,33 @@ test.describe('S10.3 capability fallbacks', () => {
     await expect.poll(async () => (await activeCell(page))?.label.split(',')[0] ?? '').toBe('C5')
   })
 })
+
+// Restyle stage 5, ruling S5-C4: on a phone the quota failure leads the status line, which wraps instead of cutting
+// it: its first words are drawn inside the line and the viewport, and nothing in the line is clipped.
+test.describe('390 touch', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+  test('the quota failure leads the status line and is not clipped', async ({ page }) => {
+    await openViewer(page, 'f2-storage.xlsx', { worker: true, workerCaps: ['idb-quota'], ready: false })
+    const line = page.locator('[data-officeview-ui=viewer-status]')
+    const lead = 'This sheet could not be fully loaded'
+    await expect(line).toContainText(lead, { timeout: 60_000 })
+    const facts = await line.evaluate((el, words) => {
+      const text = el.textContent ?? ''
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const node = walker.nextNode()!
+      const range = document.createRange()
+      range.setStart(node, 0)
+      range.setEnd(node, words.length)
+      const first = range.getBoundingClientRect(), box = el.getBoundingClientRect()
+      return {
+        starts: text.startsWith(words),
+        inside: first.left >= box.left - 0.5 && first.right <= box.right + 0.5 && first.top >= box.top - 0.5 && first.bottom <= box.bottom + 0.5,
+        inViewport: first.left >= 0 && first.right <= innerWidth && first.bottom <= innerHeight,
+        clipped: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
+        height: box.height,
+      }
+    }, lead)
+    expect(facts).toMatchObject({ starts: true, inside: true, inViewport: true, clipped: false })
+    expect(facts.height).toBeGreaterThan(24)
+  })
+})
