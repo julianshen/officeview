@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useRef, useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuSeparator, useRovingFocus } from '../src/components/ui/menu'
+import { Menu, MenuCheckboxItem, MenuItem, MenuLabel, MenuRadioGroup, MenuSeparator, useRovingFocus } from '../src/components/ui/menu'
 
 afterEach(() => cleanup())
 
@@ -166,6 +166,141 @@ describe('Menu', () => {
       fireEvent.click(trigger())
       expect(screen.getByRole('menu').style.transform).toBe('translateX(-60px)')
     } finally { proto.getBoundingClientRect = original }
+  })
+})
+
+describe('Menu stage 4 additions (opt-in)', () => {
+  it('MenuCheckboxItem exposes menuitemcheckbox with aria-checked, draws a check when on, toggles, closes and refocuses', () => {
+    const seen: boolean[] = []
+    function Checks() {
+      const [on, setOn] = useState(false)
+      return (
+        <Menu label="More" trigger={props => <button type="button" {...props}>Open</button>}>
+          <MenuCheckboxItem checked={on} onCheckedChange={next => { seen.push(next); setOn(next) }}>Notes</MenuCheckboxItem>
+        </Menu>
+      )
+    }
+    render(<Checks />)
+    fireEvent.click(trigger())
+    let item = screen.getByRole('menuitemcheckbox', { name: 'Notes' })
+    expect(item.getAttribute('aria-checked')).toBe('false')
+    expect(item.querySelector('svg[data-icon="check"]')).toBeNull()
+    key(item, 'Enter')
+    expect(seen).toEqual([true])
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+    fireEvent.click(trigger())
+    item = screen.getByRole('menuitemcheckbox', { name: 'Notes' })
+    expect(item.getAttribute('aria-checked')).toBe('true')
+    const check = item.querySelector('svg[data-icon="check"]')
+    expect(check).not.toBeNull()
+    expect(check!.getAttribute('width')).toBe('14')
+    expect((check!.closest('span') ?? check!).getAttribute('class')?.split(' ')).toContain('ov:ml-auto')
+    fireEvent.click(item)
+    expect(seen).toEqual([true, false])
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('focusableWhenDisabled: the item is aria-disabled, arrows reach it, Enter and click do not fire and the menu stays open', () => {
+    const onTwo = vi.fn(), onCheck = vi.fn()
+    render(
+      <Menu label="Actions" trigger={props => <button type="button" {...props}>Open</button>}>
+        <MenuItem onSelect={() => undefined}>One</MenuItem>
+        <MenuItem onSelect={onTwo} disabled focusableWhenDisabled>Two</MenuItem>
+        <MenuCheckboxItem checked={false} onCheckedChange={onCheck} disabled focusableWhenDisabled>Three</MenuCheckboxItem>
+      </Menu>,
+    )
+    fireEvent.click(trigger())
+    const one = screen.getByRole('menuitem', { name: 'One' }), two = screen.getByRole('menuitem', { name: 'Two' })
+    const three = screen.getByRole('menuitemcheckbox', { name: 'Three' })
+    for (const el of [two, three]) {
+      expect(el.getAttribute('aria-disabled')).toBe('true')
+      expect(el.hasAttribute('disabled')).toBe(false)
+    }
+    key(one, 'ArrowDown')
+    expect(document.activeElement).toBe(two)
+    key(two, 'Enter')
+    key(two, ' ')
+    fireEvent.click(two)
+    key(two, 'ArrowDown')
+    expect(document.activeElement).toBe(three)
+    key(three, 'Enter')
+    fireEvent.click(three)
+    expect(onTwo).not.toHaveBeenCalled()
+    expect(onCheck).not.toHaveBeenCalled()
+    expect(screen.getByRole('menu')).toBeTruthy()
+  })
+
+  it('keepFocus: activating closes without moving focus to the trigger', () => {
+    const onSelect = vi.fn()
+    render(
+      <Menu label="Actions" trigger={props => <button type="button" {...props}>Open</button>}>
+        <MenuItem onSelect={onSelect} keepFocus>Start</MenuItem>
+      </Menu>,
+    )
+    fireEvent.click(trigger())
+    key(screen.getByRole('menuitem', { name: 'Start' }), 'Enter')
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).not.toBe(trigger())
+  })
+
+  it('refocusOnOutside: an outside pointerdown closes and focuses the trigger; without it focus is not moved', () => {
+    function Outside({ refocus }: { refocus?: boolean }) {
+      return (
+        <>
+          <Menu label="Actions" refocusOnOutside={refocus} trigger={props => <button type="button" {...props}>Open</button>}>
+            <MenuItem onSelect={() => undefined}>Alpha</MenuItem>
+          </Menu>
+          <p>elsewhere</p>
+        </>
+      )
+    }
+    render(<Outside refocus />)
+    fireEvent.click(trigger())
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Alpha' }))
+    fireEvent.pointerDown(screen.getByText('elsewhere'))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+    cleanup()
+    render(<Outside />)
+    fireEvent.click(trigger())
+    const alpha = screen.getByRole('menuitem', { name: 'Alpha' })
+    expect(document.activeElement).toBe(alpha)
+    fireEvent.pointerDown(screen.getByText('elsewhere'))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).not.toBe(trigger())
+  })
+
+  it('touch: every row carries ov:min-h-11 and no coarse-only floor', () => {
+    function Rows({ touch }: { touch?: boolean }) {
+      return (
+        <Menu label="Actions" touch={touch} trigger={props => <button type="button" {...props}>Open</button>}>
+          <MenuItem onSelect={() => undefined}>Alpha</MenuItem>
+          <MenuCheckboxItem checked onCheckedChange={() => undefined}>Beta</MenuCheckboxItem>
+          <MenuRadioGroup label="Pick" value="a" onChange={() => undefined} options={[{ value: 'a', label: 'A' }]} />
+        </Menu>
+      )
+    }
+    render(<Rows touch />)
+    fireEvent.click(trigger())
+    const rows = [...screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^=menuitem]')]
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      const cls = row.className.split(' ')
+      expect(cls).toContain('ov:min-h-11')
+      expect(cls).not.toContain('ov:coarse:min-h-11')
+      expect(cls).not.toContain('ov:coarse:min-w-11')
+    }
+    cleanup()
+    render(<Rows />)
+    fireEvent.click(trigger())
+    for (const row of [...screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^=menuitem]')]) {
+      const cls = row.className.split(' ')
+      expect(cls).not.toContain('ov:min-h-11')
+      expect(cls).toContain('ov:coarse:min-h-11')
+    }
   })
 })
 

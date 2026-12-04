@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { Check } from 'lucide-react'
 import { Icon } from '../Icon'
-import { menuItemCls, panelCls, sectionLabelCls, separatorCls } from './kit'
+import { menuItemCls, menuItemTouchCls, panelCls, sectionLabelCls, separatorCls } from './kit'
 
 const ITEMS = '[role^=menuitem]:not(:disabled)'
 
@@ -45,8 +45,8 @@ export function useRovingFocus(container: RefObject<HTMLElement | null>, opts: R
   }, [container, selector, orientation, loop])
 }
 
-interface MenuContext { close: (refocus: boolean) => void }
-const MenuCtx = createContext<MenuContext>({ close: () => undefined })
+interface MenuContext { close: (refocus: boolean) => void; touch: boolean }
+const MenuCtx = createContext<MenuContext>({ close: () => undefined, touch: false })
 
 export interface MenuTriggerProps {
   ref: Ref<HTMLButtonElement>
@@ -63,6 +63,10 @@ export interface MenuProps {
   trigger: (props: MenuTriggerProps) => ReactElement
   children: ReactNode
   align?: 'start' | 'end'
+  /** An outside pointerdown also returns focus to the trigger (default false: Stage 2 behaviour). */
+  refocusOnOutside?: boolean
+  /** Rows are 44 px on any pointer (menuItemTouchCls), for menus opened from the compact toolbar (default false). */
+  touch?: boolean
 }
 
 /** Room kept between the panel and the viewport edge; it also covers the 4 px gap under the trigger. */
@@ -71,7 +75,7 @@ const VIEWPORT_MARGIN = 8
 interface Placement { shift: number; above: boolean; maxHeight?: number }
 const HOME: Placement = { shift: 0, above: false }
 
-export function Menu({ label, trigger, children, align = 'end' }: MenuProps): ReactElement {
+export function Menu({ label, trigger, children, align = 'end', refocusOnOutside = false, touch = false }: MenuProps): ReactElement {
   const [open, setOpen] = useState(false)
   const [placement, setPlacement] = useState<Placement>(HOME)
   const button = useRef<HTMLButtonElement | null>(null), panel = useRef<HTMLDivElement | null>(null)
@@ -103,13 +107,13 @@ export function Menu({ label, trigger, children, align = 'end' }: MenuProps): Re
     panel.current?.querySelector<HTMLElement>(ITEMS)?.focus()
     const outside = (event: Event) => {
       const target = event.target as Node | null
-      if (target && !panel.current?.contains(target) && !button.current?.contains(target)) setOpen(false)
+      if (target && !panel.current?.contains(target) && !button.current?.contains(target)) close(refocusOnOutside)
     }
     // The owner document: a viewer rendered into a popup window listens there.
     const doc = button.current?.ownerDocument ?? document
     doc.addEventListener('pointerdown', outside, true)
     return () => doc.removeEventListener('pointerdown', outside, true)
-  }, [open])
+  }, [open, close, refocusOnOutside])
 
   const onPanelKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true) }
@@ -133,7 +137,7 @@ export function Menu({ label, trigger, children, align = 'end' }: MenuProps): Re
     <div className="ov:relative ov:inline-flex ov:shrink-0">
       {triggerNode}
       {open && (
-        <MenuCtx.Provider value={{ close }}>
+        <MenuCtx.Provider value={{ close, touch }}>
           <div
             ref={panel}
             id={id}
@@ -155,9 +159,10 @@ export function Menu({ label, trigger, children, align = 'end' }: MenuProps): Re
 }
 
 interface ItemShape {
-  role: 'menuitem' | 'menuitemradio'
+  role: 'menuitem' | 'menuitemradio' | 'menuitemcheckbox'
   checked?: boolean
   disabled?: boolean
+  focusableWhenDisabled?: boolean
   icon?: ReactNode
   description?: string
   descriptionVisible?: boolean
@@ -165,8 +170,11 @@ interface ItemShape {
   children: ReactNode
 }
 
-function Item({ role, checked, disabled, icon, description, descriptionVisible = true, onActivate, children }: ItemShape): ReactElement {
+function Item({ role, checked, disabled, focusableWhenDisabled, icon, description, descriptionVisible = true, onActivate, children }: ItemShape): ReactElement {
+  const { touch } = useContext(MenuCtx)
   const labelId = useId(), descriptionId = useId()
+  // A reachable disabled item keeps no disabled attribute, so the arrows still stop on it.
+  const reachable = disabled && focusableWhenDisabled
   const activate = () => { if (!disabled) onActivate() }
   return (
     <button
@@ -176,17 +184,19 @@ function Item({ role, checked, disabled, icon, description, descriptionVisible =
       // The name is the label alone: a description is read as the description, not appended to the name.
       aria-labelledby={description ? labelId : undefined}
       aria-describedby={description ? descriptionId : undefined}
-      disabled={disabled}
+      disabled={reachable ? undefined : disabled}
+      aria-disabled={reachable ? true : undefined}
       tabIndex={-1}
       onClick={activate}
       // Enter and Space activate here, not through the browser's click, so the Space keyup cannot activate twice.
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate() } }}
       onKeyUp={e => { if (e.key === ' ') e.preventDefault() }}
-      className={menuItemCls}
+      className={touch ? menuItemTouchCls : menuItemCls}
     >
       {role === 'menuitemradio' ? <span className="ov:inline-flex ov:size-4 ov:shrink-0">{checked && <Icon icon={Check} name="check" />}</span> : icon && <span className="ov:inline-flex ov:shrink-0" aria-hidden="true">{icon}</span>}
       <span id={labelId} className="ov:grow">{children}</span>
       {description && <span id={descriptionId} className={descriptionVisible ? 'ov:text-sm ov:text-muted' : 'ov:sr-only'}>{description}</span>}
+      {role === 'menuitemcheckbox' && checked && <span className="ov:ml-auto ov:inline-flex ov:shrink-0"><Icon icon={Check} name="check" size={14} /></span>}
     </button>
   )
 }
@@ -198,12 +208,37 @@ export interface MenuItemProps {
   /** Exposed as the item's accessible description; drawn after the label (a shortcut hint) unless `descriptionVisible` is false (a sentence that would not fit one row). */
   description?: string
   descriptionVisible?: boolean
+  /** With `disabled`: render aria-disabled="true" instead of the disabled attribute, so arrows still reach it; activation does nothing and the menu stays open. */
+  focusableWhenDisabled?: boolean
+  /** The action moves focus itself (a show start): close without refocusing the trigger. */
+  keepFocus?: boolean
   children: ReactNode
 }
 
-export function MenuItem({ onSelect, disabled, icon, description, descriptionVisible, children }: MenuItemProps): ReactElement {
+export function MenuItem({ onSelect, disabled, focusableWhenDisabled, keepFocus, icon, description, descriptionVisible, children }: MenuItemProps): ReactElement {
   const { close } = useContext(MenuCtx)
-  return <Item role="menuitem" disabled={disabled} icon={icon} description={description} descriptionVisible={descriptionVisible} onActivate={() => { close(true); onSelect() }}>{children}</Item>
+  return (
+    <Item role="menuitem" disabled={disabled} focusableWhenDisabled={focusableWhenDisabled} icon={icon} description={description} descriptionVisible={descriptionVisible}
+      onActivate={() => { close(!keepFocus); onSelect() }}>{children}</Item>
+  )
+}
+
+export interface MenuCheckboxItemProps {
+  checked: boolean
+  onCheckedChange: (next: boolean) => void
+  icon?: ReactNode
+  disabled?: boolean
+  focusableWhenDisabled?: boolean
+  children: ReactNode
+}
+
+/** A toggle row: role="menuitemcheckbox", a 14 px check at the row's end when on. */
+export function MenuCheckboxItem({ checked, onCheckedChange, icon, disabled, focusableWhenDisabled, children }: MenuCheckboxItemProps): ReactElement {
+  const { close } = useContext(MenuCtx)
+  return (
+    <Item role="menuitemcheckbox" checked={checked} disabled={disabled} focusableWhenDisabled={focusableWhenDisabled} icon={icon}
+      onActivate={() => { close(true); onCheckedChange(!checked) }}>{children}</Item>
+  )
 }
 
 export interface MenuRadioGroupProps<T extends string> {
