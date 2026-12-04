@@ -15,7 +15,13 @@ import { useControlMedia } from './controlMedia'
 import { ResizeHandles, type ResizeRequest } from './sheetResize'
 import { RESIZE_KEY_STEP } from '../../xlsx/view/axisSizes'
 import { fade, Pop, Presence } from '../motion/presets'
-import { insetFocusRing } from '../ui/kit'
+
+/**
+ * The grid's keyboard focus ring (Ruling S5-C1): the kit ring's token, width and style, drawn by a pseudo-element
+ * above the grid's own layers (headers z 2, resize handles z 3). An outline would sit under those layers inside the
+ * grid, and outside it the pane's `overflow: hidden` clips it. The ring never takes a pointer event.
+ */
+const GRID_FOCUS_RING = "ov:focus-visible:outline-none ov:focus-visible:after:content-[''] ov:focus-visible:after:absolute ov:focus-visible:after:inset-0 ov:focus-visible:after:z-4 ov:focus-visible:after:pointer-events-none ov:focus-visible:after:border-2 ov:focus-visible:after:border-solid ov:focus-visible:after:border-ring"
 
 /** `expanded`: the cell carries a pivot ± button (spec §8: expanded/collapsed state on row headers). `control`: the
  * cell's control and its key, announced in the cell's description (a pivot button, Ruling S3-J). `stale`: the cell's
@@ -391,7 +397,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
     <div ref={gridRef} role="grid" aria-label={props.label ?? 'Worksheet'} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
       aria-multiselectable={selectable ? 'true' : undefined} aria-activedescendant={active ? `${prefix}-cell-${cellId(active.row, active.col)}` : undefined}
       aria-description={`Worksheet capacity ${MAX_ROWS} rows by ${MAX_COLS} columns.${coarse ? ' Coarse view. Zoom in or inspect a cell for detail.' : ''}`}
-      tabIndex={controlMode ? -1 : 0} data-officeview-grid="" className={insetFocusRing}
+      tabIndex={controlMode ? -1 : 0} data-officeview-grid="" className={GRID_FOCUS_RING}
       onFocusCapture={event => {
         // Only F2 or a restored header invoker enters control mode; incidental
         // focus (mousedown, screen-reader cursor) returns to the single grid stop.

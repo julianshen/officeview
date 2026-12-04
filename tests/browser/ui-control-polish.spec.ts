@@ -152,19 +152,40 @@ test.describe('inset focus rings (browser)', () => {
     await page.screenshot({ path: test.info().outputPath('header-more-ring.png'), clip: { x: cell.left - 20, y: cell.top - 10, width: cell.width + 40, height: cell.height + 20 } })
   })
 
-  test('the keyboard-focused grid draws the kit ring inset on the ring token, not the browser ring (browser)', async ({ page }) => {
+  // Ruling S5-C1: the ring must paint. Pixels 1 px inside each edge of the grid, under the header row (z 2), the
+  // row headers and the cells, read the ring colour from a screenshot.
+  test('the keyboard-focused grid paints a 2 px ring on the ring token above its own layers (browser)', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await openViewer(page, 'f2-1k.xlsx')
     const grid = page.getByRole('grid')
     for (let i = 0; i < 40 && !(await grid.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
     await expect(grid).toBeFocused()
     expect(await grid.evaluate((el) => el.matches(':focus-visible'))).toBe(true)
-    await expect(grid).toHaveCSS('outline-style', 'solid')
-    await expect(grid).toHaveCSS('outline-width', '2px')
-    await expect(grid).toHaveCSS('outline-offset', '-2px')
     const ring = await token(page, '--ov-color-ring')
     expect(ring).toBe('rgb(113, 113, 122)')
-    await expect(grid).toHaveCSS('outline-color', ring)
-    await page.screenshot({ path: test.info().outputPath('grid-ring.png') })
+    const box = (await grid.boundingBox())!
+    const png = await page.screenshot({ path: test.info().outputPath('grid-ring.png') })
+    const points = [
+      { edge: 'top (header row)', x: box.x + box.width / 2, y: box.y + 1 },
+      { edge: 'left (row headers)', x: box.x + 1, y: box.y + box.height / 2 },
+      { edge: 'right (cells)', x: box.x + box.width - 1.5, y: box.y + box.height / 2 },
+      { edge: 'bottom (cells)', x: box.x + box.width / 2, y: box.y + box.height - 1.5 },
+    ]
+    const pixels = await page.evaluate(async ({ b64, points }) => {
+      const img = new Image()
+      img.src = `data:image/png;base64,${b64}`
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(img, 0, 0)
+      return points.map((p) => { const d = ctx.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data; return { edge: p.edge, rgb: `rgb(${d[0]}, ${d[1]}, ${d[2]})` } })
+    }, { b64: png.toString('base64'), points })
+    expect(pixels).toEqual(points.map((p) => ({ edge: p.edge, rgb: ring })))
+    const after = await grid.evaluate((el) => { const cs = getComputedStyle(el, '::after'); return { content: cs.content, width: cs.borderTopWidth, style: cs.borderTopStyle, color: cs.borderTopColor, events: cs.pointerEvents } })
+    expect(after).toEqual({ content: '""', width: '2px', style: 'solid', color: ring, events: 'none' })
+    // The ring takes no hit: a click 1 px inside the top edge still lands on the header row.
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-officeview-ui=grid-headers]') != null, { x: points[0].x, y: points[0].y })).toBe(true)
   })
 })
