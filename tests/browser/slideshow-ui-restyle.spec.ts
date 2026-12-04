@@ -254,3 +254,87 @@ test.describe('coarse pointer', () => {
     await expect.poll(() => log(page)).toContain('a:ended')
   })
 })
+
+/**
+ * Restyle stage 5 evidence (Task 6, S25 and S26): the single-screen swap host at 390 (stacked) and 1280, and the
+ * presenter popup at 1280 and 390, each with "See all slides" open and the notes text one step larger. The presenter is
+ * forced dark, so each OS scheme is captured to show the view is the same in both. Skipped unless
+ * `OV_S5_EVIDENCE=<dir>` is set; each capture is `s5-<surface>-<state>-<width>-<os scheme>.png` there.
+ */
+async function s5shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: `${process.env.OV_S5_EVIDENCE}/s5-${name}.png` })
+}
+/** "See all slides" open, then closed; the notes text one step larger. */
+async function gridAndNotes(page: Page, view: Locator, name: (state: string) => string): Promise<void> {
+  await view.locator('button[aria-label="See all slides"]').click()
+  await expect(view.locator('[data-officeview-presenter-grid] button[data-slide]').first()).toBeVisible()
+  await s5shot(page, name('grid'))
+  // The grid's own Close (Escape would end the show).
+  await view.locator('[data-officeview-presenter-grid-close]').click()
+  await expect(view.locator('[data-officeview-presenter-grid]')).toHaveCount(0)
+  const larger = view.locator('button[aria-label="Larger notes text"]')
+  await larger.scrollIntoViewIfNeeded()
+  await larger.click()
+  await s5shot(page, name('notes-larger'))
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`stage 5 evidence, ${scheme} OS`, () => {
+    test.skip(!process.env.OV_S5_EVIDENCE, 'evidence: set OV_S5_EVIDENCE=<dir>')
+    test.use({ colorScheme: scheme })
+    // Console errors from the page and the popup join the page errors the file's afterEach requires to be empty.
+    const warnings: string[] = []
+    test.beforeEach(({ page, context }) => {
+      warnings.length = 0
+      const watch = (p: Page) => p.on('console', (m) => {
+        if (m.type() === 'error') errors.push(`${m.text()} (${p.url()})`)
+        if (m.type() === 'warning') warnings.push(m.text())
+      })
+      watch(page)
+      context.on('page', watch)
+    })
+    test.afterEach(() => {
+      console.log(`[s5-console] ${test.info().title}: ${errors.length} errors, ${warnings.length} warnings${warnings.length ? ` (${warnings.join(' | ')})` : ''}`)
+    })
+
+    for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) test(`S25 ${scheme} OS, ${vp.width}: the swap host, its grid and notes`, async ({ page }) => {
+      await page.setViewportSize(vp)
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto(`${PAGE}?deck=nav`)
+      await page.waitForFunction(() => window.__slideshowStart?.ready === true)
+      await page.click('#present-a')
+      await expect.poll(() => log(page)).toContain('a:started')
+      await page.keyboard.press('Alt+F5')
+      const view = page.locator('[data-viewer="a"] [data-officeview-show] [data-officeview-presenter-view]')
+      await expect(view).toHaveAttribute('data-host', 'swap')
+      await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
+      await s5shot(page, `s25-presenter-swap-${vp.width}-${scheme}`)
+      await gridAndNotes(page, view, (state) => `s25-presenter-swap-${state}-${vp.width}-${scheme}`)
+      await page.evaluate(() => window.__slideshowStart!.sessions.a!.exit())
+      await expect.poll(() => log(page)).toContain('a:ended')
+    })
+
+    test(`S26 ${scheme} OS: the presenter popup at 1280 and 390, its grid and notes`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto(`${PAGE}?presenter=1&deck=nav`)
+      await page.waitForFunction(() => window.__slideshowStart?.ready === true)
+      await expect(page.locator('[data-officeview-show]').first()).toBeAttached()
+      const popupEvent = page.waitForEvent('popup')
+      await page.click('#present-a')
+      const popup = await popupEvent
+      await popup.emulateMedia({ colorScheme: scheme })
+      await expect.poll(() => log(page)).toContain('a:started')
+      const view = popup.locator('[data-officeview-presenter-view]')
+      await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
+      for (const width of [1280, 390]) {
+        await popup.setViewportSize({ width, height: width === 1280 ? 800 : 844 })
+        await expect(view).toBeVisible()
+        await s5shot(popup, `s26-presenter-popup-${width}-${scheme}`)
+        await gridAndNotes(popup, view, (state) => `s26-presenter-popup-${state}-${width}-${scheme}`)
+      }
+      await page.evaluate(() => window.__slideshowStart!.sessions.a!.exit())
+      await expect.poll(() => popup.isClosed()).toBe(true)
+    })
+  })
+}

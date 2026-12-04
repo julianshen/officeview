@@ -259,3 +259,140 @@ for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
     })
   })
 }
+
+/**
+ * Restyle stage 5 evidence (Task 6, S23 and S24): the streamed document's Print/Present overlay and notice, Find, the
+ * range dialog, the mid-print chip with Find open (held by the same `routeWebSocket` hold as above), the present
+ * notice (the remote show chunk fails to load) and the session-ended alert (the control port revokes the session);
+ * then the streamed sheet. Light and dark in one session per width and document. Skipped unless
+ * `OV_S5_EVIDENCE=<dir>` is set; each capture is `s5-<surface>-<state>-<width>-<theme>.png` there, and the console
+ * totals go to `stream-console.jsonl`.
+ */
+const S5 = process.env.OV_S5_EVIDENCE
+const SHOW_CHUNK = '/src/stream/remote/show.ts'
+for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, height: 844, touch: true }]) {
+  test.describe(`stage 5 evidence ${vp.width}`, () => {
+    test.skip(!S5, 'evidence: set OV_S5_EVIDENCE=<dir>')
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    const watch = (page: Page, allow: (text: string, url: string) => boolean) => {
+      const seen = { errors: [] as string[], allowed: [] as string[], warnings: [] as string[] }
+      page.on('pageerror', (e) => seen.errors.push(`pageerror: ${e.message}`))
+      page.on('console', (m) => {
+        if (m.type() === 'error') (allow(m.text(), m.location().url) ? seen.allowed : seen.errors).push(`${m.text()} (${m.location().url})`)
+        if (m.type() === 'warning') seen.warnings.push(m.text())
+      })
+      return seen
+    }
+    const log = async (name: string, seen: { errors: string[]; allowed: string[]; warnings: string[] }) => {
+      const { appendFileSync } = await import('node:fs')
+      appendFileSync(`${S5}/stream-console.jsonl`, `${JSON.stringify({ test: name, width: vp.width, ...seen })}\n`)
+    }
+
+    test(`${vp.width}: S23 the streamed document, light and dark`, async ({ page }) => {
+      test.setTimeout(240_000)
+      const seen = watch(page, (text, url) => {
+        try { return text === 'Failed to load resource: net::ERR_FAILED' && new URL(url).pathname === SHOW_CHUNK } catch { return false }
+      })
+      const shot = (state: string, theme: string) => page.screenshot({ path: `${S5}/s5-s23-${state}-${vp.width}-${theme}.png` })
+      await page.addInitScript(() => {
+        new MutationObserver((records) => {
+          for (const r of records) for (const n of r.addedNodes) {
+            if (n instanceof HTMLIFrameElement && n.hasAttribute('data-officeview-print-frame') && n.contentWindow) n.contentWindow.print = () => {}
+          }
+        }).observe(document, { childList: true, subtree: true })
+      })
+      const route = { hold: false, held: [] as Array<string | Buffer>, client: undefined as undefined | { send(m: string | Buffer): void } }
+      await page.routeWebSocket(new RegExp(`:${P}/`), (ws) => {
+        const server = ws.connectToServer()
+        route.client = ws
+        ws.onMessage((m) => {
+          const msg = typeof m === 'string' ? (JSON.parse(m) as { type?: string }) : undefined
+          if (msg?.type === 'print') route.hold = true
+          server.send(m)
+        })
+        server.onMessage((m) => { if (route.hold) route.held.push(m); else ws.send(m) })
+      })
+      const release = () => { route.hold = false; for (const m of route.held.splice(0)) route.client!.send(m) }
+      await page.route((url) => url.pathname === SHOW_CHUNK, (r) => r.abort())
+
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+      await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=lo-tdf104788.pptx&print=cap2&copy=off`)
+      await expect(page.locator('[data-unit-wrap]')).toHaveCount(6)
+      const find = page.getByTestId('officeview-search')
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(printButton(page)).toBeVisible()
+        await shot('overlay-notice', theme)
+        await printButton(page).click()
+        await expect(dialog(page)).toBeVisible()
+        await shot('print-range-dialog', theme)
+        await page.keyboard.press('Escape')
+        await expect(dialog(page)).toHaveCount(0)
+        await page.locator('[role="document"]').focus()
+        await page.keyboard.press('Control+f')
+        await expect(page.getByLabel('Search document')).toBeFocused()
+        await page.getByLabel('Search document').fill('Slide')
+        await shot('find', theme)
+        // Mid-print with Find open (Task 4's hold).
+        await printButton(page).click()
+        await expect(dialog(page)).toBeVisible()
+        await dialog(page).getByRole('button', { name: 'Print', exact: true }).click()
+        const live = page.locator('[aria-live]', { hasText: 'Preparing pages' })
+        await expect(live).toHaveText(/^Preparing pages \d+ of \d+…$/)
+        await expect(find).toBeVisible()
+        await shot('mid-print-find', theme)
+        release()
+        await expect(live).toHaveCount(0)
+        await page.getByLabel('Search document').focus()
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await expect(find).toHaveCount(0)
+        // The present notice: the remote show chunk fails to load.
+        await presentButton(page).click()
+        const notice = page.locator('[data-ov-present-notice]')
+        await expect(notice).toHaveText('Slideshow could not load. Reload to retry.')
+        await shot('present-notice', theme)
+      }
+      // The session-ended alert, last: the control port revokes every live session.
+      const sids = (await (await page.request.get(`http://127.0.0.1:${P + 1}/sessions`)).json() as Array<{ sid: string; status: string }>).filter((x) => x.status === 'stream')
+      for (const { sid } of sids) await page.request.post(`http://127.0.0.1:${P + 1}/revoke?sid=${sid}`)
+      const ended = page.getByRole('alert').filter({ hasText: 'This viewing session has ended.' })
+      await expect(ended).toBeVisible({ timeout: 30_000 })
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await shot('session-ended', theme)
+      }
+      await log('S23', seen)
+      expect(seen.errors).toEqual([])
+    })
+
+    test(`${vp.width}: S24 the streamed sheet, light and dark`, async ({ page }) => {
+      const seen = watch(page, () => false)
+      await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=grid500x100&sheets=tiles`)
+      await expect(page.getByRole('grid')).toBeVisible()
+      await expect(page.locator('[data-officeview-ui=viewer-status]')).toBeVisible()
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        // Settled: the latest frame shows server tiles and nothing is pending (stream-sheet.spec.ts's wait).
+        await expect.poll(() => page.evaluate(() => {
+          const s = (window as unknown as { __ovSheetStats?: { frames: number; pendingTiles: number; tileHits: number } }).__ovSheetStats
+          return s ? s.frames > 0 && s.pendingTiles === 0 && s.tileHits > 0 : false
+        }), { timeout: 30_000 }).toBe(true)
+        await page.screenshot({ path: `${S5}/s5-s24-streamed-sheet-${vp.width}-${theme}.png` })
+        const more = page.getByRole('button', { name: 'More sheet actions' })
+        if (await more.count()) {
+          await more.click()
+          await expect(page.getByRole('menu').first()).toBeVisible()
+          await page.screenshot({ path: `${S5}/s5-s24-streamed-sheet-more-${vp.width}-${theme}.png` })
+          await page.keyboard.press('Escape')
+        }
+      }
+      await log('S24', seen)
+      expect(seen.errors).toEqual([])
+    })
+  })
+}
