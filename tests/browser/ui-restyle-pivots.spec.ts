@@ -207,6 +207,13 @@ test.describe('restyled PivotTable Fields list', () => {
       const panel = (await list.boundingBox())!
       expect(intersects(zoom, panel), `zoom ${JSON.stringify(zoom)} vs list ${JSON.stringify(panel)}`).toBe(false)
       expect(inside(zoom, pane), `zoom ${JSON.stringify(zoom)} inside pane ${JSON.stringify(pane)}`).toBe(true)
+      // Restyle stage 5: the zoom floats 12 px above the pane bottom, left of the dock; the status row spans the whole viewer.
+      expect(zoom.x + zoom.width).toBeLessThanOrEqual(panel.x + 0.5)
+      expect(Math.abs(zoom.y + zoom.height - (pane.y + pane.height - 12))).toBeLessThanOrEqual(1)
+      const status = (await page.locator('[data-officeview-ui=viewer-status]').boundingBox())!
+      const root = (await page.locator('[data-officeview-sheet-instance]').boundingBox())!
+      expect(Math.abs(status.x - root.x)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(status.x + status.width - (root.x + root.width))).toBeLessThanOrEqual(0.5)
     })
 
     test('60-character names truncate in the field row and the chip; the panel does not scroll sideways', async ({ page }) => {

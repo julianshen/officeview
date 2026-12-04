@@ -157,3 +157,18 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
     })
   })
 }
+
+// Restyle stage 5: a tiles-mode stream sheet keeps its status line under the worksheet tabs (or under the pane).
+test('a streamed sheet shows its status line below the tabs', async ({ page }) => {
+  await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=grid500x100&sheets=tiles`)
+  await expect(page.getByRole('grid')).toBeVisible()
+  const status = page.locator('[data-officeview-ui=viewer-status]')
+  await expect(status).toBeVisible()
+  const statusBox = await box(status)
+  const tabs = page.locator('[data-officeview-ui=sheet-tabs]')
+  if (await tabs.count()) expect(statusBox.y).toBeGreaterThanOrEqual((await box(tabs)).y + (await box(tabs)).height - 0.5)
+  else {
+    const pane = await box(page.getByTestId('officeview-sheet-pane'))
+    expect(statusBox.y).toBeGreaterThanOrEqual(pane.y + pane.height - 0.5)
+  }
+})

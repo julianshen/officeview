@@ -1121,10 +1121,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }, [live])
   const touchControls = useControlMedia('(pointer: coarse)')
   const [addressSpace, setAddressSpace] = useState<'display' | 'source'>('display')
+  const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   const headerHeight = columnHeaderHeight(touchControls, true, true)
   // The row gutter fits the largest row number shown (it widens past row 9999),
   // measured on the window this sheet last presented.
-  const viewportHeight = Math.max(1, pane.height - headerHeight - STATUS_BAR_HEIGHT)
+  const viewportHeight = Math.max(1, pane.height - headerHeight)
   const gutterOf = (sheetEntry: SheetEntry, win: ScrollWindow | undefined) => win ? rowGutterWidth(lastVisibleRowLabel(sheetEntry.metrics, win, viewportHeight)) : GRID_HEADER_SIZE
   const presented = entry ? windows.get(activeSheetId) : undefined
   const gutter = entry ? gutterOf(entry, presented) : GRID_HEADER_SIZE
@@ -3608,7 +3609,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div data-officeview-sheet-body="" style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minHeight: 0, minWidth: 0 }}>
         <div ref={paneRef} data-testid="officeview-sheet-pane" style={{ position: 'relative', flex: `1 1 ${FALLBACK_PANE.height}px`, minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
           {entry && scroll && (
-            <GridSemantics fill gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
+            <GridSemantics fill statusSlot={statusSlot} gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
               body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(activeCharts), ...(loadState?.failure ? [loadFailureNotice(loadState.failure, loadState.code)] : [])] } }}
               {...(stream ? streamText ? { positionsOnly: !streamCells, onResize: resizeLine, ...(stream.sortOps ? sortFilterMenus : {}) } : { positionsOnly: true, selectable: false } : {
                 onResize: resizeLine, ...sortFilterMenus,
@@ -3742,6 +3743,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div className="ov:shrink-0">
           <SheetTabs sheets={sheetTabs} activeSheetId={activeSheetId} onSheetChange={onSheetChange} disabled={!entry} />
         </div>
+        {/* The status line's row under the tabs, reserved from the first frame so the grid never moves when it fills. */}
+        <div ref={setStatusSlot} data-officeview-ui="status-slot" className="ov:shrink-0 ov:bg-chrome" style={{ height: STATUS_BAR_HEIGHT }} />
         </div>
         {allowPrint && (
           <div data-officeview-sheet-print="" aria-hidden="true">

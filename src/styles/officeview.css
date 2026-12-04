@@ -300,9 +300,9 @@
   box-shadow: none !important;
   padding: 0 !important;
 }
-/* 36px = STATUS_BAR_HEIGHT (24px) + 12px floating margin, over the grid pane (beside a docked field list, above the worksheet tabs) */
+/* 12px floating margin over the grid pane */
 [data-ov-theme-root] [data-testid=officeview-sheet-pane] > [data-testid=officeview-zoom-controls] {
-  bottom: calc(env(safe-area-inset-bottom) + 36px) !important;
+  bottom: calc(env(safe-area-inset-bottom) + 12px) !important;
 }
 
 /* Slideshow host (slideshow spec 4.1): always mounted, hidden until a show

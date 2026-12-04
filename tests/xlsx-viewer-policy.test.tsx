@@ -106,7 +106,7 @@ it('touch headers and the canvas share the label-plus-actions header height (str
   const canvas = ui.getByTestId('officeview-sheet-base') as HTMLCanvasElement
   const header = ui.container.querySelector('[data-officeview-ui="grid-headers"]') as HTMLElement
   expect(header.style.height).toBe('88px')
-  expect(canvas.style.height).toBe('288px') // 400px pane - 88px header - 24px status line
+  expect(canvas.style.height).toBe('312px') // 400px pane - 88px header (the status line is a row under the tabs)
   expect(canvas.parentElement?.style.top).toBe('88px')
 })
 

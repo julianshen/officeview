@@ -135,6 +135,18 @@ describe('#18 status line', () => {
     expect(wrapper.style.position).toBe('absolute')
     expect(wrapper.style.inset).toBe('0px')
   })
+  it('#18 in the sheet viewer the status line is portalled into the slot after the worksheet tabs', async () => {
+    const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells: [{ row: 0, col: 0, value: 'x' }] }, { sheetId: 'B', cells: [] }])} />)
+    await waitFor(() => expect(ui.getByRole('grid')).toBeTruthy(), FIRST_PAINT_WAIT)
+    const slot = ui.container.querySelector('[data-officeview-ui="status-slot"]') as HTMLElement
+    expect(slot).not.toBeNull()
+    expect(slot.previousElementSibling?.querySelector('[role="tablist"]')).not.toBeNull()
+    const status = await waitFor(() => { const found = slot.querySelector('[data-officeview-ui="viewer-status"][role="status"]') as HTMLElement | null; expect(found).not.toBeNull(); return found! })
+    expect(status.style.position).not.toBe('absolute')
+    expect(status.style.height).toBe('24px')
+    const wrapper = ui.getByRole('grid').parentElement as HTMLElement
+    expect(wrapper.querySelector('[data-officeview-ui="viewer-status"]')).toBeNull()
+  }, FIRST_PAINT_TEST.timeout)
   it('a cached document with no affected formulas states the saved-values policy without "0 formulas ... (file too large)"', async () => {
     const { createObjectWorkbookSource } = await import('../src/xlsx/view/source')
     const { valueStatus } = await import('../src/xlsx/view/values')
@@ -275,7 +287,7 @@ describe('#13 popup and toolbar layout', () => {
   it('the floating zoom cluster clears the status bar without overlapping it', () => {
     const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells: [{ row: 0, col: 0, value: 'x' }] }])} />)
     const zoom = ui.getByTestId('officeview-zoom-controls')
-    expect(getComputedStyle(zoom).bottom).toMatch(/36px/)
+    expect(getComputedStyle(zoom).bottom).toMatch(/12px/)
   })
   it('header action buttons do not carry inline background or padding that overrides utilities', () => {
     const props = gridFixture()
@@ -375,8 +387,8 @@ describe('cosmetics: desktop floating zoom pill clearance and whole-row find scr
     const ui = render(<InteractiveSheetDoc doc={doc} />)
     await waitFor(() => expect(ui.getByRole('gridcell', { name: /^A1, value start/ })).toBeTruthy(), FIRST_PAINT_WAIT)
     expect(ui.getByTestId('officeview-zoom-controls')).toBeTruthy()
-    // Fallback pane is 640x400; floating zoom controls sit at right 12..56, bottom 36..152 from pane bottom-right.
-    const zoomRect = { left: 640 - 56, right: 640 - 12, top: 400 - STATUS_BAR_HEIGHT - 128, bottom: 400 - STATUS_BAR_HEIGHT - 12 }
+    // Fallback pane is 640x400; floating zoom controls sit at right 12..56, bottom 12..128 from pane bottom-right.
+    const zoomRect = { left: 640 - 56, right: 640 - 12, top: 400 - 128, bottom: 400 - 12 }
 
     // 1. Go To XFD1048576
     fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: 'XFD1048576' } })
