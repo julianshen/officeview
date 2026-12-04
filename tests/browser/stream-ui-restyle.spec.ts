@@ -172,3 +172,87 @@ test('a streamed sheet shows its status line below the tabs', async ({ page }) =
     expect(statusBox.y).toBeGreaterThanOrEqual(pane.y + pane.height - 0.5)
   }
 })
+
+/**
+ * Restyle stage 5 (S5-P7, S5-R3, S5-R4): mid-print on a phone. The page's stream socket is routed through
+ * `routeWebSocket`: every frame is forwarded, except that once the client sends its print request the server's frames
+ * are held (in order) until the test releases them, so the progress chip stays up to be measured. A second print is
+ * answered by the route with a `print-too-large` refusal instead of reaching the server. One session per width.
+ */
+for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
+  test.describe(`mid-print ${vp.width}`, () => {
+    test.use({ viewport: vp, hasTouch: true, isMobile: true })
+
+    test(`${vp.width}: Find sits under the wrapped Print/Present row, clear of Cancel and of the print notice`, async ({ page }) => {
+      await page.addInitScript(() => {
+        // The print surface's frame prints into a stub; the window itself never prints.
+        const rec = { frames: 0 }
+        ;(window as unknown as { __ovPrints: typeof rec }).__ovPrints = rec
+        new MutationObserver((records) => {
+          for (const r of records) for (const n of r.addedNodes) {
+            if (n instanceof HTMLIFrameElement && n.hasAttribute('data-officeview-print-frame') && n.contentWindow) n.contentWindow.print = () => { rec.frames++ }
+          }
+        }).observe(document, { childList: true, subtree: true })
+      })
+      const route = { hold: false, held: [] as Array<string | Buffer>, refuse: false, client: undefined as undefined | { send(m: string | Buffer): void } }
+      await page.routeWebSocket(new RegExp(`:${P}/`), (ws) => {
+        const server = ws.connectToServer()
+        route.client = ws
+        ws.onMessage((m) => {
+          const msg = typeof m === 'string' ? (JSON.parse(m) as { type?: string; reqId?: number }) : undefined
+          if (msg?.type === 'print' && route.refuse) { ws.send(JSON.stringify({ reqId: msg.reqId, type: 'refused', code: 'print-too-large' })); return }
+          if (msg?.type === 'print') route.hold = true
+          server.send(m)
+        })
+        server.onMessage((m) => { if (route.hold) route.held.push(m); else ws.send(m) })
+      })
+      const release = () => { route.hold = false; for (const m of route.held.splice(0)) route.client!.send(m) }
+
+      await open(page)
+      await page.locator('[role="document"]').focus()
+      await page.keyboard.press('Control+f')
+      const find = page.getByTestId('officeview-search')
+      await expect(find).toBeVisible()
+      const bar = printButton(page).locator('xpath=..')
+      const printRange = async () => {
+        await printButton(page).click()
+        await expect(dialog(page)).toBeVisible()
+        await dialog(page).getByRole('button', { name: 'Print', exact: true }).click()
+      }
+
+      await printRange()
+      const live = page.locator('[aria-live]', { hasText: 'Preparing pages' })
+      await expect(live).toHaveText(/^Preparing pages \d+ of \d+…$/)
+      expect(route.hold).toBe(true)
+      await expect(find).toBeVisible()
+      const chip = live.locator('xpath=..')
+      const cancel = chip.getByRole('button', { name: 'Cancel' })
+      await page.screenshot({ path: test.info().outputPath(`mid-print-${vp.width}.png`) })
+      const findBox = await box(find), barBox = await box(bar)
+      expect(overlap(findBox, await box(chip))).toBe(false)
+      const gap = findBox.y - (barBox.y + barBox.height)
+      expect(gap).toBeGreaterThanOrEqual(0)
+      expect(gap).toBeLessThanOrEqual(8.5)
+      const c = await box(cancel)
+      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.textContent, [c.x + c.width / 2, c.y + c.height / 2])).toBe('Cancel')
+      expect(await cancel.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x!, y!)), [c.x + c.width / 2, c.y + c.height / 2])).toBe(true)
+      expect(await chip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+
+      // Released, the job completes: the chip goes and the print frame prints.
+      release()
+      await expect(live).toHaveCount(0)
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __ovPrints: { frames: number } }).__ovPrints.frames)).toBe(1)
+
+      // A refused print: the notice joins the bar, and Find stays clear of it.
+      route.refuse = true
+      await printRange()
+      const notice = page.locator('[data-ov-print-notice]')
+      await expect(notice).toBeVisible()
+      await expect(find).toBeVisible()
+      await page.screenshot({ path: test.info().outputPath(`print-notice-${vp.width}.png`) })
+      await expect.poll(async () => overlap(await box(find), await box(notice))).toBe(false)
+      const after = await box(bar)
+      expect((await box(find)).y).toBeGreaterThanOrEqual(after.y + after.height - 0.5)
+    })
+  })
+}

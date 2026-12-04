@@ -42,7 +42,7 @@ export interface RemotePrint {
 export type RemotePlacement = 'overlay' | 'toolbar'
 
 const BAR: Record<RemotePlacement, string> = {
-  overlay: 'ov:absolute ov:top-2 ov:left-3 ov:flex ov:flex-wrap ov:items-center ov:gap-2 ov:max-w-[calc(50%-12px)]',
+  overlay: 'ov:absolute ov:top-2 ov:left-3 ov:flex ov:flex-wrap ov:items-center ov:gap-2 ov:max-w-[calc(100%-24px)]',
   toolbar: 'ov:relative ov:flex ov:flex-wrap ov:items-center ov:gap-1',
 }
 
@@ -181,7 +181,7 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
         </button>
       ) : null}
       {running ? (
-        <span className="ov:inline-flex ov:items-center ov:gap-2 ov:rounded-control ov:border ov:border-border ov:bg-surface ov:px-2 ov:py-0.5 ov:text-sm ov:text-muted">
+        <span className="ov:inline-flex ov:items-center ov:gap-2 ov:whitespace-nowrap ov:rounded-control ov:border ov:border-border ov:bg-surface ov:px-2 ov:py-0.5 ov:text-sm ov:text-muted">
           <span aria-live="polite">Preparing pages {progress.done} of {progress.total}…</span>
           <button type="button" onClick={() => { job.current?.abort() ; job.current = null; setProgress(undefined) }} className={buttonCls('ghost', 'sm')}>Cancel</button>
         </span>

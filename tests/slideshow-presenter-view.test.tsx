@@ -1034,3 +1034,20 @@ describe('Presenter View on the kit (restyle stage 4, S4-R7, S4-R8)', () => {
     expect(thumb).not.toMatch(/padding|background|color|border/)
   })
 })
+
+// Restyle stage 5 (S5-P6, deliberate change f): on a phone-width window the presenter is one column.
+describe('Presenter View on a phone (restyle stage 5)', () => {
+  it('the presenter stylesheet stacks the panes under 640 px', () => {
+    const css = readFileSync('src/styles/officeview.css', 'utf8')
+    const at = css.indexOf('@media (max-width: 640px)')
+    expect(at).toBeGreaterThan(0)
+    // The block runs to its closing brace at the start of a line.
+    const block = css.slice(at, css.indexOf('\n}', at) + 2)
+    expect(block).not.toContain('orientation')
+    expect(block).toMatch(/\[data-ov-theme-root\] \[data-officeview-presenter-panes\] \{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*grid-template-rows: auto auto minmax\(0, 1fr\);?[^}]*\}/)
+    expect(block).toMatch(/\[data-ov-theme-root\] \[data-officeview-presenter-current\] \{[^}]*grid-row: auto;?[^}]*\}/)
+    expect(block).toMatch(/\[data-ov-theme-root\] \[data-officeview-presenter-next\] \{[^}]*max-width: 50%;?[^}]*\}/)
+    // The print rules stay.
+    expect(css).toMatch(/@media print[\s\S]*\[data-ov-theme-root\]\[data-officeview-presenter\]\[data-ov-print="false"\]/)
+  })
+})

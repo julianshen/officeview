@@ -138,6 +138,26 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
       expect(await fluentGreys(view)).toEqual([])
       await shot(page, `presenter-swap-${scheme}-${vp.width}`)
+      // Restyle stage 5 (S5-P6): one column on a phone; the desktop two-track grid is unchanged.
+      const panes = await view.locator('[data-officeview-presenter-panes]').evaluate((el) => {
+        const r = (sel: string) => { const b = el.querySelector(sel)!.getBoundingClientRect(); return { w: b.width, h: b.height } }
+        return {
+          clientWidth: el.clientWidth, scrollWidth: el.scrollWidth, columns: getComputedStyle(el).gridTemplateColumns,
+          current: r('[data-officeview-presenter-current] [data-officeview-presenter-pane]'), next: r('[data-officeview-presenter-next]'),
+          notes: r('[data-officeview-presenter-notes-pane]'),
+        }
+      })
+      if (vp.width === 390) {
+        expect(Math.abs(panes.current.w - panes.clientWidth)).toBeLessThanOrEqual(1)
+        expect(Math.abs(panes.current.h - (panes.current.w * 9) / 16)).toBeLessThanOrEqual(1)
+        expect(panes.next.w).toBeLessThanOrEqual(panes.clientWidth / 2 + 1)
+        expect(panes.notes.h).toBeGreaterThanOrEqual(96)
+        expect(panes.scrollWidth).toBeLessThanOrEqual(panes.clientWidth)
+      } else {
+        const [a, b] = panes.columns.split(' ').map(parseFloat)
+        expect(Math.abs(a! - 746)).toBeLessThanOrEqual(1)
+        expect(Math.abs(b! - 498)).toBeLessThanOrEqual(1)
+      }
 
       const clean = await controls(page)
       expect(clean.length).toBeGreaterThan(8)

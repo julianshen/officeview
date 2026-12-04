@@ -506,6 +506,19 @@
 [data-ov-theme-root] [data-officeview-presenter-current] {
   grid-row: 1 / span 2;
 }
+/* A phone-width window (restyle stage 5): one column, the current slide on top, the next one at half width. */
+@media (max-width: 640px) {
+  [data-ov-theme-root] [data-officeview-presenter-panes] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  [data-ov-theme-root] [data-officeview-presenter-current] {
+    grid-row: auto;
+  }
+  [data-ov-theme-root] [data-officeview-presenter-next] {
+    max-width: 50%;
+  }
+}
 [data-ov-theme-root] [data-officeview-presenter-panes] figure {
   margin: 0;
   min-width: 0;
