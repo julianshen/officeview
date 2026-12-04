@@ -699,6 +699,35 @@ describe('restyle stage 5: the phone filter sheet scrim', () => {
     } finally { restore() }
   })
 
+  it('a sheet opened from a narrow column\'s header disclosure returns focus to the disclosure button on Cancel, Escape and a scrim click', async () => {
+    const restore = media(true)
+    try {
+      const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells }])} />)
+      const disclosure = await waitFor(() => ui.getByRole('button', { name: 'Actions for column C' }))
+      const openFromPanel = async () => {
+        fireEvent.click(ui.getByRole('button', { name: 'Actions for column C' }))
+        fireEvent.click(within(ui.getByRole('group', { name: 'Column C actions' })).getByRole('button', { name: /^Filter column C/ }))
+        const sheet = await waitFor(() => ui.container.querySelector<HTMLElement>('[data-officeview-ui="filter-dropdown"]')!)
+        await waitFor(() => expect(within(sheet).getByRole('checkbox', { name: '10' })).toBeTruthy())
+        // The panel closed as the filter opened: its filter button is gone.
+        expect(ui.queryByRole('group', { name: 'Column C actions' })).toBeNull()
+        return sheet
+      }
+      const closed = async () => {
+        await waitFor(() => expect(ui.container.querySelector('[data-officeview-ui="filter-dropdown"]')).toBeNull())
+        await waitFor(() => expect(document.activeElement).toBe(ui.getByRole('button', { name: 'Actions for column C' })))
+      }
+      fireEvent.click(within(await openFromPanel()).getByRole('button', { name: 'Cancel' }))
+      await closed()
+      fireEvent.keyDown(within(await openFromPanel()).getByRole('textbox', { name: 'Search all values' }), { key: 'Escape' })
+      await closed()
+      await openFromPanel()
+      fireEvent.click(ui.container.querySelector('[data-officeview-ui="filter-backdrop"]')!)
+      await closed()
+      expect(disclosure.isConnected).toBe(true)
+    } finally { restore() }
+  })
+
   it('the standalone phone sheet cancels through the scrim as through Escape', async () => {
     const restore = media(true)
     const f = controlsFixture(10), invoker = document.createElement('button'), close = vi.fn()

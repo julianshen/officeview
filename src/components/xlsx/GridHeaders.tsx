@@ -304,6 +304,12 @@ const PANEL_ITEM = `${menuItemCls} ov:justify-center`
 /** Idle action glyphs take the icon colour; an applied one keeps the kit's text colour and gains the accent dot. */
 const IDLE = 'ov:enabled:text-icon'
 const AppliedMark = () => <span data-applied-mark="" aria-hidden="true" className="ov:absolute ov:left-1/2 ov:top-[calc(50%+9px)] ov:size-0.5 ov:-translate-x-1/2 ov:rounded-full ov:bg-accent ov:pointer-events-none" />
+/**
+ * The control a popup returns focus to: the pressed button, or, for a button inside a disclosure panel (which closes
+ * as the popup opens, unmounting the button), the column's disclosure button.
+ */
+const popupInvoker = (button: HTMLButtonElement, menu: boolean): HTMLButtonElement =>
+  menu ? button.closest('[role=columnheader]')?.querySelector<HTMLButtonElement>('button[data-header-disclosure]') ?? button : button
 /** Sort / filter / more-sort buttons of one column; `style(i)` places the i-th. `menu`: inside a disclosure panel. */
 function columnActions(props: GridHeadersProps, col: number, style: (index: number) => CSSProperties, iconClip: CSSProperties = { display: 'block', overflow: 'hidden', textAlign: 'center' }, quiet = false, menu = false): ReactElement {
   const priority = props.sort?.keys.findIndex(key => key.col === col) ?? -1
@@ -331,7 +337,7 @@ function columnActions(props: GridHeadersProps, col: number, style: (index: numb
       style={style(1)} disabled={!props.onFilter} aria-label={`Filter column ${columnToLetters(col)} — ${description}`}
       aria-pressed={Boolean(rule)} title={description}
       className={`${base} ${rule ? '' : IDLE} ${quiet && !rule ? QUIET : ''}`}
-      onClick={event => { props.onNotice?.(`${label}; ${description}`); props.onFilter?.(col, event.currentTarget) }}>
+      onClick={event => { props.onNotice?.(`${label}; ${description}`); props.onFilter?.(col, popupInvoker(event.currentTarget, menu)) }}>
       <span style={iconClip}>
         <Icon icon={Filter} name="filter" size={14} fill={rule ? 'currentColor' : 'none'} />
       </span>
@@ -340,7 +346,7 @@ function columnActions(props: GridHeadersProps, col: number, style: (index: numb
     {props.onSortDialog && <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
       style={style(2)} aria-label={`More sort options for ${columnToLetters(col)}`}
       className={`${base} ${IDLE} ${quiet ? QUIET : ''}`}
-      onClick={event => props.onSortDialog?.(col, event.currentTarget)}>
+      onClick={event => props.onSortDialog?.(col, popupInvoker(event.currentTarget, menu))}>
       <span style={iconClip}><Icon icon={Ellipsis} name="ellipsis" size={14} /></span>
     </button>}
   </>

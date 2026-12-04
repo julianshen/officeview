@@ -179,7 +179,7 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
     })
 
     // Restyle stage 5 (S5-R2, S5-P2): the sheet sits over a scrim; a tap on it over the toolbar's More sheet actions
-    // button cancels the sheet as Cancel does, and the button does not activate.
+    // button cancels the sheet as Cancel does, the button does not activate, and focus returns to the invoker.
     test(`a tap on the scrim above the sheet cancels it; the control beneath does not activate (${theme})`, async ({ page }) => {
       await open(page, theme)
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
@@ -206,14 +206,15 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       await expect(backdrop).toHaveCount(0)
       expect(await more.getAttribute('aria-expanded')).not.toBe('true')
       await expect(page.locator('[role=menu]'), 'the More sheet actions menu is not open').toHaveCount(0)
-      // At 390 px column B's filter button sits in the header's disclosure panel, which closes when the filter opens,
-      // so focus returns where Cancel and Escape return it: the grid.
-      const grid = page.getByRole('grid')
-      await expect(grid).toBeFocused()
+      // At 390 px column B's filter button sits in the header's disclosure panel, which closes as the filter opens, so
+      // focus returns to the column's disclosure button, the stable control the user started from; Cancel agrees.
+      const disclosure = page.getByRole('button', { name: 'Actions for column B', exact: true })
+      await expect(disclosure).toHaveAttribute('data-header-disclosure', '1')
+      await expect(disclosure).toBeFocused()
       const again = await openFilter(page, 'B')
       await again.cancel.click()
       await expect(again.menu).toHaveCount(0)
-      await expect(grid, 'Cancel returns focus to the same place').toBeFocused()
+      await expect(disclosure, 'Cancel returns focus to the same control').toBeFocused()
     })
   })
 })
