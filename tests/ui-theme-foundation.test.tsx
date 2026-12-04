@@ -197,6 +197,24 @@ describe('theme tokens (spec §6.8)', () => {
     }
   })
 
+  it('the scrim and error colours are tokens in all three blocks, mapped for utilities (restyle stage 3)', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
+    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    expect(light['--ov-color-scrim']).toBe('rgba(9,9,11,.4)')
+    expect(light['--ov-color-error']).toBe('#dc2626')
+    for (const block of [dark, system]) {
+      expect(block['--ov-color-scrim']).toBe('rgba(0,0,0,.6)')
+      expect(block['--ov-color-error']).toBe('#f87171')
+    }
+    expect(THEME_DEFAULTS.light.scrim).toBe('rgba(9,9,11,.4)')
+    expect(THEME_DEFAULTS.dark.error).toBe('#f87171')
+    const source = readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')
+    const theme = /@theme inline reference \{([\s\S]*?)\n\}/.exec(source)![1]
+    expect(theme).toContain('--color-scrim: var(--ov-color-scrim);')
+    expect(theme).toContain('--color-error: var(--ov-color-error);')
+  })
+
   it('the @theme map and the theme root base rule read the new tokens (restyle Task 5)', () => {
     const source = readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')
     const theme = /@theme inline reference \{([\s\S]*?)\n\}/.exec(source)![1]

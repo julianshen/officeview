@@ -13,7 +13,7 @@
  * only the DOM header dividers, never the canvas gridlines. */
 const CHROME_TOKENS = [
   'surface', 'chrome', 'field', 'border', 'input', 'text', 'muted', 'icon', 'hover',
-  'accent', 'on-accent', 'header', 'header-text', 'header-active', 'gridline', 'ring', 'destructive', 'on-destructive', 'backdrop',
+  'accent', 'on-accent', 'header', 'header-text', 'header-active', 'gridline', 'ring', 'destructive', 'on-destructive', 'scrim', 'error', 'backdrop',
 ] as const
 
 /** Overlay colours drawn on paper (white in both themes, decision B). */
@@ -59,6 +59,8 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'ring': '#71717a',
     'destructive': '#dc2626',
     'on-destructive': '#ffffff',
+    'scrim': 'rgba(9,9,11,.4)',
+    'error': '#dc2626',
     ...CANVAS_LIGHT,
   },
   dark: {
@@ -81,6 +83,8 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'ring': '#a1a1aa',
     'destructive': '#dc2626',
     'on-destructive': '#ffffff',
+    'scrim': 'rgba(0,0,0,.6)',
+    'error': '#f87171',
     ...CANVAS_LIGHT,
     'pending': '#e1dfdd',
   },

@@ -185,6 +185,8 @@ Colour tokens (`--ov-color-<name>`):
 | `--ov-color-ring` | `#71717a` | `#a1a1aa` | Keyboard focus outline. |
 | `--ov-color-destructive` | `#dc2626` | `#dc2626` | Destructive buttons. |
 | `--ov-color-on-destructive` | `#ffffff` | `#ffffff` | Text on `destructive` (4.83:1). |
+| `--ov-color-scrim` | `rgba(9,9,11,.4)` | `rgba(0,0,0,.6)` | Backdrop behind modal dialogs and the mobile field list. |
+| `--ov-color-error` | `#dc2626` | `#f87171` | Error text (4.83:1 on white, 6.3:1 on the dark surface). |
 | `--ov-color-backdrop` | `#f4f4f5` | `#09090b` | Area around the pages or sheet. The `background` prop overrides it. |
 | `--ov-color-selection` | `#107c41` | `#107c41` | Cell selection border (drawn on paper). |
 | `--ov-color-selection-fill` | `rgba(16,124,65,.12)` | `rgba(16,124,65,.12)` | Cell selection fill (on paper). |

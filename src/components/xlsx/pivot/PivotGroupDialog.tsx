@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactElement, type KeyboardEvent } fr
 import type { PivotDelta } from './pivotClient'
 import type { PivotDateGroupPeriod } from '../../../xlsx/pivots/session/delta'
 import type { PivotMenuField } from './pivotClient'
-import { controlTarget, CONTROL_CLS } from '../controlUi'
+import { fieldLabelCls } from '../ConditionEditor'
+import { alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, inputCls, menuItemCls, sectionLabelCls } from '../../ui/kit'
 import { decodeSerial, encodeCivil } from '../../../xlsx/formula/serial'
 
 export interface PivotGroupDialogProps {
@@ -13,6 +14,12 @@ export interface PivotGroupDialogProps {
   onClose: () => void
 }
 const PERIODS: Array<[PivotDateGroupPeriod, string]> = [['seconds', 'Seconds'], ['minutes', 'Minutes'], ['hours', 'Hours'], ['days', 'Days'], ['months', 'Months'], ['quarters', 'Quarters'], ['years', 'Years']]
+/** The Tab trap's stops: every enabled control, the checkboxes included (restyle stage 3). */
+const FOCUSABLE = 'button, input, select, [tabindex]:not([tabindex="-1"])'
+/** A fieldset: a column under its section label, with no native frame. */
+const GROUP_CLS = 'ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col ov:gap-1'
+const FIELD_CLS = fieldLabelCls
+const ERROR_CLS = `${alertCls.replace('ov:text-text', 'ov:text-error')} ov:m-0`
 const dateInput = (serial: number | undefined, date1904: boolean): string => {
   if (serial === undefined || !Number.isFinite(serial)) return ''
   const decoded = decodeSerial(serial, date1904 ? '1904' : '1900')
@@ -49,7 +56,7 @@ export function PivotGroupDialog({ field, date1904, onApply, onClose }: PivotGro
     event.stopPropagation()
     if (event.key === 'Escape') { event.preventDefault(); onClose(); return }
     if (event.key === 'Tab') {
-      const nodes = [...(root.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)') ?? [])]
+      const nodes = [...(root.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter(node => !(node as HTMLInputElement).disabled)
       if (!nodes.length) return
       const first = nodes[0]!, last = nodes[nodes.length - 1]!
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
@@ -83,17 +90,20 @@ export function PivotGroupDialog({ field, date1904, onApply, onClose }: PivotGro
     finally { setBusy(false) }
   }
   return <div ref={root} role="dialog" aria-modal="true" aria-labelledby="pivot-group-title" data-officeview-ui="pivot-group-dialog" onKeyDown={onKeyDown}
-    onPointerDown={event => event.stopPropagation()} style={{ position: 'fixed', inset: 0, zIndex: 20, display: 'grid', placeItems: 'center', background: '#0005' }}>
-    <section style={{ background: 'var(--ov-color-surface, white)', color: 'var(--ov-color-text, #222)', padding: 16, width: 'min(420px, calc(100vw - 24px))', maxHeight: '85dvh', overflowY: 'auto' }}>
-      <h2 id="pivot-group-title">Group {field.name}</h2>
-      <fieldset><legend>Starting at</legend><label><input type="checkbox" checked={autoStart} onChange={event => setAutoStart(event.target.checked)} /> Auto</label><input aria-label="Starting at" type={isDate ? 'date' : 'number'} className={CONTROL_CLS} style={controlTarget} disabled={autoStart} value={isDate ? startDate : startNumber} onChange={event => isDate ? setStartDate(event.target.value) : setStartNumber(event.target.value)} /></fieldset>
-      <fieldset><legend>Ending at</legend><label><input type="checkbox" checked={autoEnd} onChange={event => setAutoEnd(event.target.checked)} /> Auto</label><input aria-label="Ending at" type={isDate ? 'date' : 'number'} className={CONTROL_CLS} style={controlTarget} disabled={autoEnd} value={isDate ? endDate : endNumber} onChange={event => isDate ? setEndDate(event.target.value) : setEndNumber(event.target.value)} /></fieldset>
-      {isDate ? <fieldset><legend>By</legend>{PERIODS.map(([period, title]) => <label key={period} style={{ display: 'block' }}><input type="checkbox" checked={periods.includes(period)} onChange={event => setPeriods(old => event.target.checked ? [...old, period] : old.filter(item => item !== period))} /> {title}</label>)}
-        <label>Number of days <input aria-label="Number of days" type="number" min="1" max="32767" disabled={periods.length !== 1 || periods[0] !== 'days'} className={CONTROL_CLS} style={controlTarget} value={days} onChange={event => setDays(event.target.value)} /></label></fieldset>
-        : <label>By <input aria-label="By" type="number" min="0.000000000001" className={CONTROL_CLS} style={controlTarget} value={by} onChange={event => setBy(event.target.value)} /></label>}
-      {error && <p role="alert">{error}</p>}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}><button type="button" style={controlTarget} disabled={busy} onClick={() => void apply()}>OK</button><button type="button" style={controlTarget} onClick={onClose}>Cancel</button></div>
-      <span hidden>{date1904 ? '1904 date system' : '1900 date system'}</span>
+    onPointerDown={event => event.stopPropagation()} className={dialogBackdropCls}>
+    <section className={dialogPanelCls}>
+      {/* The panel scrolls; the column is an inner box, so the sticky footer meets the panel's bottom edge. */}
+      <div className="ov:flex ov:flex-col ov:gap-3">
+        <h2 id="pivot-group-title" className={`${dialogTitleCls} ov:truncate`} title={`Group ${field.name}`}>Group {field.name}</h2>
+        <fieldset className={GROUP_CLS}><legend className={sectionLabelCls}>Starting at</legend><label className={menuItemCls}><input type="checkbox" className={checkboxCls} checked={autoStart} onChange={event => setAutoStart(event.target.checked)} /> Auto</label><input aria-label="Starting at" type={isDate ? 'date' : 'number'} className={inputCls} disabled={autoStart} value={isDate ? startDate : startNumber} onChange={event => isDate ? setStartDate(event.target.value) : setStartNumber(event.target.value)} /></fieldset>
+        <fieldset className={GROUP_CLS}><legend className={sectionLabelCls}>Ending at</legend><label className={menuItemCls}><input type="checkbox" className={checkboxCls} checked={autoEnd} onChange={event => setAutoEnd(event.target.checked)} /> Auto</label><input aria-label="Ending at" type={isDate ? 'date' : 'number'} className={inputCls} disabled={autoEnd} value={isDate ? endDate : endNumber} onChange={event => isDate ? setEndDate(event.target.value) : setEndNumber(event.target.value)} /></fieldset>
+        {isDate ? <fieldset className={GROUP_CLS}><legend className={sectionLabelCls}>By</legend>{PERIODS.map(([period, title]) => <label key={period} className={menuItemCls}><input type="checkbox" className={checkboxCls} checked={periods.includes(period)} onChange={event => setPeriods(old => event.target.checked ? [...old, period] : old.filter(item => item !== period))} /> {title}</label>)}
+          <label className={FIELD_CLS}>Number of days <input aria-label="Number of days" type="number" min="1" max="32767" disabled={periods.length !== 1 || periods[0] !== 'days'} className={inputCls} value={days} onChange={event => setDays(event.target.value)} /></label></fieldset>
+          : <label className={FIELD_CLS}>By <input aria-label="By" type="number" min="0.000000000001" className={inputCls} value={by} onChange={event => setBy(event.target.value)} /></label>}
+        {error && <p role="alert" className={ERROR_CLS}>{error}</p>}
+        <span hidden>{date1904 ? '1904 date system' : '1900 date system'}</span>
+        <div className={dialogFooterCls}><button type="button" className={buttonCls('outline')} onClick={onClose}>Cancel</button><button type="button" className={buttonCls('default')} disabled={busy} onClick={() => void apply()}>OK</button></div>
+      </div>
     </section>
   </div>
 }

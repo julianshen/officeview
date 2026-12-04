@@ -8,6 +8,7 @@ import { timelineLayout } from '../src/xlsx/pivots/slicers/paint'
 import { buildTimelineModel, timelineLabelLocale, type TimelineCacheDef } from '../src/xlsx/pivots/slicers/parseTimelines'
 import type { ScrollWindow } from '../src/xlsx/view/contracts'
 import { readFileSync } from 'node:fs'
+import { focusRing } from '../src/components/ui/kit'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -177,6 +178,25 @@ describe('interactive timeline layer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear timeline selection' }))
     await waitFor(() => expect(controller.model(model.name)?.selection).toBeUndefined())
     expect(apply).toHaveBeenCalledTimes(2)
+  })
+
+  it('draws the level select and the clear button as paper-context controls with the item radius and the focus ring (S3-R2)', () => {
+    const { controller } = setup()
+    render(<TimelineLayer model={model} box={box} window={window} viewport={{ width: 1000, height: 400 }} controller={controller} />)
+    const level = screen.getByRole('combobox', { name: 'Timeline level' })
+    // The select's paper drawing lives in the stylesheet (a coarse-pointer media rule grows its hit area, S3-R9, and a
+    // media query cannot override inline declarations); the browser spec reads the computed values.
+    expect(level.hasAttribute('data-ov-paper-select')).toBe(true)
+    const sheet = readFileSync(`${__dirname}/../src/styles/officeview.css`, 'utf8')
+    const paperRule = /\[data-ov-theme-root\] select\[data-ov-paper-select\],\s*\[data-ov-theme-root\] \[data-ov-paper-box\] \{([^}]*)\}/.exec(sheet)?.[1] ?? ''
+    for (const declaration of ['border: 1px solid #8b8b93;', 'background-color: #ffffff;', 'color: #242424;', 'border-radius: var(--ov-radius-item);', '--ov-color-icon: #3f3f46;']) expect(paperRule).toContain(declaration)
+    expect(level.className.split(' ')).toEqual(expect.arrayContaining(['ov:select-chevron', ...focusRing.split(' ')]))
+    const clear = screen.getByRole('button', { name: 'Clear timeline selection' })
+    expect(clear.style.border).toBe('1px solid rgb(136, 136, 136)')
+    expect(clear.style.borderRadius).toBe('var(--ov-radius-item)')
+    expect(clear.className).toBe(focusRing)
+    for (const control of [level, clear]) expect(control.getAttribute('style')).not.toMatch(/var\(--ov-color/)
+    expect((document.querySelector('[data-officeview-ui="timeline-layer"]') as HTMLElement).style.getPropertyValue('--ov-color-ring')).toBe('#71717a')
   })
 
   it('fails closed on drag, scroll and cancelled pointer input without changing the committed selection', async () => {

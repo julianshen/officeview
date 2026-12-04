@@ -39,6 +39,8 @@
   --color-ring: var(--ov-color-ring);
   --color-destructive: var(--ov-color-destructive);
   --color-on-destructive: var(--ov-color-on-destructive);
+  --color-scrim: var(--ov-color-scrim);
+  --color-error: var(--ov-color-error);
   --radius-control: var(--ov-radius-control);
   --radius-panel: var(--ov-radius-panel);
   --radius-item: var(--ov-radius-item);
@@ -88,6 +90,8 @@
   --ov-color-ring: #71717a;
   --ov-color-destructive: #dc2626;
   --ov-color-on-destructive: #ffffff;
+  --ov-color-scrim: rgba(9,9,11,.4);
+  --ov-color-error: #dc2626;
   --ov-radius-control: 6px;
   --ov-radius-panel: 10px;
   --ov-radius-item: 4px;
@@ -135,6 +139,8 @@
   --ov-color-ring: #a1a1aa;
   --ov-color-destructive: #dc2626;
   --ov-color-on-destructive: #ffffff;
+  --ov-color-scrim: rgba(0,0,0,.6);
+  --ov-color-error: #f87171;
   --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
   --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
 }
@@ -169,6 +175,8 @@
     --ov-color-ring: #a1a1aa;
     --ov-color-destructive: #dc2626;
     --ov-color-on-destructive: #ffffff;
+    --ov-color-scrim: rgba(0,0,0,.6);
+    --ov-color-error: #f87171;
     --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
     --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
   }
@@ -217,6 +225,65 @@
   background-repeat: no-repeat;
 }
 
+/* Restyle stage 3 (S3-R2, S3-R9): the slicer and timeline header controls sit on the white paper at the workbook's
+ * size. On a coarse pointer each one's hit area grows to the 44 px target while its drawing stays put:
+ * --ov-hit-t/r/b/l (inline, from paperHit.ts) say how far the area reaches past each drawn edge, cut back where a
+ * neighbouring control is close. A button's area is its ::after (offset by the button's 1 px border; elementFromPoint
+ * and taps resolve a pseudo-element to its button), and only while it is enabled, so a disabled one takes no taps
+ * from the paper around it. A select draws no ::after, so the Timeline level select grows its
+ * own box (min-width/min-height over its inline size --ov-w/--ov-h, negative margins holding the content in place)
+ * into transparent borders 1 px wider than its drawn one, which keeps its text where it was; the box, line, radius and
+ * chevron are then drawn by the [data-ov-paper-box] span behind it at the old size, and that span takes the focus
+ * ring. The select's drawing lives here, not inline, because a media query cannot override inline declarations. */
+[data-ov-theme-root] select[data-ov-paper-select],
+[data-ov-theme-root] [data-ov-paper-box] {
+  box-sizing: border-box;
+  border: 1px solid #8b8b93;
+  border-radius: var(--ov-radius-item);
+  background-color: #ffffff;
+  color: #242424;
+  --ov-color-icon: #3f3f46;
+}
+[data-ov-theme-root] select[data-ov-paper-select] {
+  padding: 0 20px 0 4px;
+}
+[data-ov-theme-root] [data-ov-paper-box] {
+  display: none;
+}
+@media (pointer: coarse) {
+  [data-ov-theme-root] button[data-ov-paper-hit]:not(:disabled)::after {
+    content: "";
+    position: absolute;
+    top: calc(-1px - var(--ov-hit-t, 0px));
+    right: calc(-1px - var(--ov-hit-r, 0px));
+    bottom: calc(-1px - var(--ov-hit-b, 0px));
+    left: calc(-1px - var(--ov-hit-l, 0px));
+  }
+  [data-ov-theme-root] select[data-ov-paper-select] {
+    --ov-hit-t0: max(0px, var(--ov-hit-t, 0px));
+    --ov-hit-r0: max(0px, var(--ov-hit-r, 0px));
+    --ov-hit-b0: max(0px, var(--ov-hit-b, 0px));
+    --ov-hit-l0: max(0px, var(--ov-hit-l, 0px));
+    margin: calc(-1 * var(--ov-hit-t0)) 0 0 calc(-1 * var(--ov-hit-l0));
+    min-width: calc(var(--ov-w) + var(--ov-hit-l0) + var(--ov-hit-r0));
+    min-height: calc(var(--ov-h) + var(--ov-hit-t0) + var(--ov-hit-b0));
+    border-color: transparent;
+    border-width: calc(1px + var(--ov-hit-t0)) calc(1px + var(--ov-hit-r0)) calc(1px + var(--ov-hit-b0)) calc(1px + var(--ov-hit-l0));
+    background-color: transparent;
+    background-image: none;
+  }
+  [data-ov-theme-root] select[data-ov-paper-select]:focus-visible {
+    outline-style: none;
+  }
+  [data-ov-theme-root] [data-ov-paper-box] {
+    display: block;
+  }
+  [data-ov-theme-root] [data-ov-paper-box]:has(+ select[data-ov-paper-select]:focus-visible) {
+    outline: 2px solid var(--ov-color-ring);
+    outline-offset: 2px;
+  }
+}
+
 /* stream E (spec §6.8, §6.10): spreadsheet chrome base rules */
 [data-ov-theme-root] :is([data-officeview-sheet-instance], [data-officeview-sheet-instance] *) :is(button, input, select, textarea) {
   font: inherit;
@@ -233,8 +300,8 @@
   box-shadow: none !important;
   padding: 0 !important;
 }
-/* 36px = STATUS_BAR_HEIGHT (24px) + 12px floating margin, over the sheet body (the pane row above the worksheet tabs) */
-[data-ov-theme-root] [data-officeview-sheet-body] > [data-testid=officeview-zoom-controls] {
+/* 36px = STATUS_BAR_HEIGHT (24px) + 12px floating margin, over the grid pane (beside a docked field list, above the worksheet tabs) */
+[data-ov-theme-root] [data-testid=officeview-sheet-pane] > [data-testid=officeview-zoom-controls] {
   bottom: calc(env(safe-area-inset-bottom) + 36px) !important;
 }
 

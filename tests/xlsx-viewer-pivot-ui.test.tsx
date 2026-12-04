@@ -16,6 +16,10 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { chooseSheetId, sheetTabIds, activeSheetTabId } from './helpers/sheet-tabs'
 import InteractiveSheetDoc, { pivotCellMatch } from '../src/components/xlsx/InteractiveSheetDoc'
 import { PivotFieldList } from '../src/components/xlsx/pivot/PivotFieldList'
+import { PivotFieldMenu } from '../src/components/xlsx/pivot/PivotFieldMenu'
+import { PivotPageMenu } from '../src/components/xlsx/pivot/PivotPageMenu'
+import { radioCls } from '../src/components/ui/kit'
+import type { PivotMenuModel } from '../src/components/xlsx/pivot/pivotClient'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { pivotEngine, pivotRuntimeFor } from '../src/xlsx/pivotLoader'
@@ -551,7 +555,11 @@ describe('the interactive viewer', () => {
     fireEvent.keyDown(grid, { key: 'ArrowUp' })
     fireEvent.keyDown(grid, { key: 'ArrowDown', altKey: true })
     const menu = await ui.findByRole('dialog', { name: 'Region' })
-    for (const button of within(menu).getAllByRole('button')) expect(Number.parseFloat(button.style.minHeight), button.textContent ?? '').toBeGreaterThanOrEqual(44)
+    // The 44 px coarse floor comes from the kit's classes (restyle stage 3), not an inline minimum.
+    for (const button of within(menu).getAllByRole('button')) {
+      expect(button.className.split(' '), button.textContent ?? '').toContain('ov:coarse:min-h-11')
+      expect(button.style.minHeight, button.textContent ?? '').toBe('')
+    }
     expect(menu.querySelector('[data-pivot-menu]')?.getAttribute('data-pivot-menu')).toBe('dropdown')
     fireEvent.keyDown(within(menu).getByRole('button', { name: 'Sort ascending' }), { key: 'Escape' })
     await waitFor(() => expect(ui.queryByRole('dialog', { name: 'Region' })).toBeNull())
@@ -1078,4 +1086,69 @@ describe('interactive slicer controls (Task 41)', () => {
     await waitFor(() => expect(cellText(ui.container, 7, 4)).toContain('150'), FIRST_PAINT_WAIT)
     ui.unmount()
   }, 60_000)
+})
+
+// Restyle stage 3 (Task 1): the field and page menus are on the kit.
+describe('pivot field and page menus on the kit (restyle stage 3)', () => {
+  const OWNER = { docId: 'doc', sheetId: '1', valueGen: 0, fontGen: 0, viewGen: 0 }
+  const LONG = 'A field name that runs on for sixty characters to test trims'
+  const menuField = (index: number, name: string, axis: 'row' | 'page', page?: 'all' | number[]): PivotMenuModel['fields'][number] => ({
+    index, sourceOrder: index, name, axis, sort: 'manual', filters: [], values: 'text', expandable: false, defaultDataFn: 'count', page,
+    items: ['Apples', 'Bananas', 'Cherries'].map((label, item) => ({ index: item, label, hidden: false, collapsed: false })),
+    permissions: { dragToRow: true, dragToCol: true, dragToPage: true, dragToData: true, dragOff: true },
+  })
+  const menuModel: PivotMenuModel = {
+    name: 'Kit', rows: [0], cols: [], pages: [1], valuesCaption: 'Values', nextFilterId: 1, data: [],
+    fields: [menuField(0, LONG, 'row'), menuField(1, 'Product', 'page', 'all')],
+  }
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  it('the page menu radios take the kit radio in row labels, and its footer reads Cancel, then OK', () => {
+    const ui = render(<PivotPageMenu owner={OWNER} model={menuModel} verified={new Set<PivotDeltaKind>(['page', 'clearFilters'])} field={1} onApply={vi.fn()} onClose={vi.fn()} onNotice={vi.fn()} />)
+    const radios = ui.getAllByRole('radio')
+    expect(radios.length).toBe(4)
+    for (const radio of radios) {
+      expect(radio.className).toBe(radioCls)
+      expect(radio.closest('label')!.className.split(' ')).toContain('ov:coarse:min-h-11')
+      expect(radio.closest('label')!.style.minHeight).toBe('')
+    }
+    const cancel = ui.getByRole('button', { name: 'Cancel' }), ok = ui.getByRole('button', { name: 'OK' })
+    expect(cancel.parentElement).toBe(ok.parentElement)
+    expect(before(cancel, ok)).toBe(true)
+    expect(cancel.className.split(' ')).toContain('ov:border-border')
+    expect(ok.className.split(' ')).toContain('ov:bg-accent')
+  })
+
+  it('the field menu footer reads Cancel, then OK; the list actions are ghost buttons', () => {
+    const ui = render(<PivotFieldMenu owner={OWNER} model={menuModel} verified={new Set<PivotDeltaKind>(['items', 'clearFilters'])} field={0} onApply={vi.fn()} onClose={vi.fn()} onNotice={vi.fn()} />)
+    const cancel = ui.getByRole('button', { name: 'Cancel' }), ok = ui.getByRole('button', { name: 'OK' })
+    expect(cancel.parentElement).toBe(ok.parentElement)
+    expect(before(cancel, ok)).toBe(true)
+    for (const name of [`Clear filter from ${LONG}`, 'Reset to saved view', 'Show field list']) {
+      const button = ui.getByRole('button', { name })
+      expect(button.className.split(' '), name).toContain('ov:bg-transparent')
+      expect(button.style.minHeight, name).toBe('')
+    }
+  })
+
+  it('the Sort, Expand and collapse and Every field groups show a visible section label and keep their accessible names', () => {
+    const expandable = { ...menuModel, fields: [{ ...menuModel.fields[0]!, expandable: true }, menuModel.fields[1]!] }
+    const ui = render(<PivotFieldMenu owner={OWNER} model={expandable} verified={new Set<PivotDeltaKind>(['sort', 'collapseField', 'collapseAll'])} field={0} onApply={vi.fn()} onClose={vi.fn()} onNotice={vi.fn()} />)
+    for (const name of ['Sort', 'Expand and collapse', 'Every field']) {
+      const group = ui.getByRole('group', { name })
+      const label = group.firstElementChild as HTMLElement
+      expect(label.textContent, name).toBe(name)
+      expect(label.getAttribute('aria-hidden'), name).toBe('true')
+      expect(label.className.split(' '), name).toContain('ov:text-xs')
+      expect(group.getAttribute('aria-label')).toBe(name)
+    }
+  })
+
+  it('a 60-character field name truncates the menu title and keeps the full name as its title', () => {
+    expect(LONG.length).toBe(60)
+    const ui = render(<PivotFieldMenu owner={OWNER} model={menuModel} verified={new Set<PivotDeltaKind>(['items'])} field={0} onApply={vi.fn()} onClose={vi.fn()} onNotice={vi.fn()} />)
+    const title = ui.getByRole('heading', { name: LONG })
+    expect(title.className.split(' ')).toContain('ov:truncate')
+    expect(title.getAttribute('title')).toBe(LONG)
+  })
 })
