@@ -3,3 +3,4 @@ export { parseMathSettings, DEFAULT_MATH_SETTINGS, type MathSettings } from './s
 export { OMML_LIMITS } from './limits'
 export type { MathNode, MathRow, MathTree, ParseRefusal, RunStyle, WordRunProps } from './tree'
 export type { OmmlNodeLike } from './xml/node'
+export { toLinearText } from './linear'
