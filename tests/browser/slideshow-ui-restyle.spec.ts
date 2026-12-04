@@ -79,3 +79,95 @@ test('a light OS: the presenter popup is dark, Next is primary, Previous is outl
   await page.evaluate(() => window.__slideshowStart!.sessions.a!.exit())
   await expect.poll(() => popup.isClosed()).toBe(true)
 })
+
+const FLUENT_GREYS = ['rgb(32, 31, 30)', 'rgb(43, 42, 41)', 'rgb(59, 58, 57)', 'rgb(96, 94, 92)', 'rgb(200, 198, 196)', 'rgb(161, 159, 157)']
+/** Review Focus 4's hostile host rule, class-scoped so it outranks a bare element reset. */
+const HOSTILE_CSS = '.app button { padding: 20px; background: red; border: 3px solid red }'
+
+async function shot(page: Page, name: string): Promise<void> {
+  const dir = process.env.OV_S4_EVIDENCE
+  await page.screenshot({ path: dir ? `${dir}/s4-${name}.png` : test.info().outputPath(`s4-${name}.png`) })
+}
+
+/** Every presenter button: box, colours, border and padding. */
+const controls = (page: Page) => page.locator('[data-officeview-presenter-view] button').evaluateAll((els) => els.map((el) => {
+  const s = getComputedStyle(el)
+  const b = el.getBoundingClientRect()
+  return { name: el.getAttribute('aria-label') ?? el.textContent, box: [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 2) / 2), color: s.color, background: s.backgroundColor, border: [s.borderTopWidth, s.borderTopStyle, s.borderTopColor], padding: s.padding }
+}))
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`${scheme} OS`, () => {
+    test.use({ colorScheme: scheme })
+    // Console errors from the page and the popup join the page errors the file's afterEach requires to be empty.
+    test.beforeEach(({ page, context }) => {
+      const watch = (p: Page) => p.on('console', (m) => { if (m.type() === 'error') errors.push(`${m.text()} (${p.url()})`) })
+      watch(page)
+      context.on('page', watch)
+    })
+
+    // A full-screen window cannot be resized, so each width is its own show.
+    for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) test(`${scheme} OS, ${vp.width}: the single-screen swap host is dark, keeps no Fluent grey, and a hostile host sheet changes no control`, async ({ page }) => {
+      await page.setViewportSize(vp)
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto(`${PAGE}?deck=nav`)
+      await page.waitForFunction(() => window.__slideshowStart?.ready === true)
+      await page.click('#present-a')
+      await expect.poll(() => log(page)).toContain('a:started')
+      await page.keyboard.press('Alt+F5')
+      const view = page.locator('[data-viewer="a"] [data-officeview-show] [data-officeview-presenter-view]')
+      await expect(view).toHaveAttribute('data-host', 'swap')
+      expect(await page.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)).toBe(scheme === 'light')
+      await expect(view).toHaveCSS('background-color', 'rgb(9, 9, 11)')
+      await expect(view).toHaveCSS('color', 'rgb(250, 250, 250)')
+      await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
+      const greys = await view.evaluate((root, fluent) => [root, ...root.querySelectorAll('*')].flatMap((el) => {
+        const s = getComputedStyle(el)
+        return [s.color, s.backgroundColor, s.borderTopColor].filter((c) => fluent.includes(c)).map((c) => `${el.tagName}[${el.getAttribute('aria-label') ?? ''}] ${c}`)
+      }), FLUENT_GREYS)
+      expect(greys).toEqual([])
+      await shot(page, `presenter-swap-${scheme}-${vp.width}`)
+
+      const clean = await controls(page)
+      expect(clean.length).toBeGreaterThan(8)
+      await page.evaluate((css) => {
+        document.body.classList.add('app')
+        const style = document.createElement('style')
+        style.textContent = css
+        document.head.append(style)
+        const probe = document.createElement('button')
+        probe.id = 'host-probe'
+        probe.textContent = 'Host button'
+        document.body.append(probe)
+      }, HOSTILE_CSS)
+      // The sheet is live: a host's own button takes it.
+      expect(await page.locator('#host-probe').evaluate((el) => getComputedStyle(el).paddingTop)).toBe('20px')
+      expect(await controls(page)).toEqual(clean)
+      await page.keyboard.press('Escape')
+      await expect.poll(() => log(page)).toContain('a:ended')
+    })
+
+    test(`${scheme} OS: the presenter popup screenshots`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto(`${PAGE}?presenter=1&deck=nav`)
+      await page.waitForFunction(() => window.__slideshowStart?.ready === true)
+      await expect(page.locator('[data-officeview-show]').first()).toBeAttached()
+      const popupEvent = page.waitForEvent('popup')
+      await page.click('#present-a')
+      const popup = await popupEvent
+      await popup.emulateMedia({ colorScheme: scheme })
+      await expect.poll(() => log(page)).toContain('a:started')
+      const view = popup.locator('[data-officeview-presenter-view]')
+      await expect(view).toHaveCSS('background-color', 'rgb(9, 9, 11)')
+      await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
+      await popup.setViewportSize({ width: 1280, height: 800 })
+      await shot(popup, `presenter-popup-${scheme}-1280`)
+      await popup.setViewportSize({ width: 390, height: 844 })
+      await expect(view).toBeVisible()
+      await shot(popup, `presenter-popup-${scheme}-390`)
+      await page.evaluate(() => window.__slideshowStart!.sessions.a!.exit())
+      await expect.poll(() => popup.isClosed()).toBe(true)
+    })
+  })
+}

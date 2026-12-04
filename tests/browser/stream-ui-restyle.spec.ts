@@ -86,3 +86,54 @@ test('a 390 px phone: kit Print and Present; the range dialog fits over the scri
   await page.addStyleTag({ content: '.app button { padding: 20px; background: red; color: red; border: 3px solid red }' })
   expect(await look()).toEqual(before)
 })
+
+/**
+ * Stage 4 evidence (Task 6): the floating Print and Present bar, the range dialog, the floating Find and the
+ * text-unavailable notice (`copy=off`), light and dark in one session per width. `OV_S4_EVIDENCE=<dir>` writes the
+ * screenshots there; otherwise they go to the test's output folder.
+ */
+for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, height: 844, touch: true }]) {
+  test.describe(`screens ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test(`${vp.width}: Print and Present, the range dialog, Find and a notice, light and dark`, async ({ page }) => {
+      const errors: string[] = []
+      const warnings: string[] = []
+      page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); if (m.type() === 'warning') warnings.push(m.text()) })
+      const shot = (name: string) => {
+        const dir = process.env.OV_S4_EVIDENCE
+        return page.screenshot({ path: dir ? `${dir}/s4-${name}.png` : test.info().outputPath(`s4-${name}.png`) })
+      }
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+      await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=lo-tdf104788.pptx&print=cap2&copy=off`)
+      await expect(page.locator('[data-unit-wrap]')).toHaveCount(6)
+      const notice = page.getByText("Text selection and search aren't available in this view.")
+      await expect(notice).toHaveCount(1)
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(printButton(page)).toBeVisible()
+        await expect(presentButton(page)).toBeVisible()
+        await expect(notice).toBeVisible()
+        await shot(`stream-bar-notice-${theme}-${vp.width}`)
+
+        await printButton(page).click()
+        await expect(dialog(page)).toBeVisible()
+        await shot(`stream-print-dialog-${theme}-${vp.width}`)
+        await page.keyboard.press('Escape')
+        await expect(dialog(page)).toHaveCount(0)
+
+        await page.locator('[role="document"]').focus()
+        await page.keyboard.press('Control+f')
+        const input = page.getByLabel('Search document')
+        await expect(input).toBeFocused()
+        await input.fill('Slide')
+        await shot(`stream-find-${theme}-${vp.width}`)
+        await page.keyboard.press('Escape')
+      }
+      console.log(`[s4-console] stream ${vp.width}: ${errors.length} errors, ${warnings.length} warnings${warnings.length ? ` (${warnings.join(' | ')})` : ''}`)
+      expect(errors).toEqual([])
+    })
+  })
+}
