@@ -45,6 +45,7 @@ function fixture(name: string): Promise<Uint8Array> {
     fixtures.set(name, name === 'Report.docx' ? buildDocx(lines(220))
       : name === 'Tall.docx' ? buildDocx(lines(60))
         : name === 'Hundred.docx' ? buildDocx(lines(4400, 'Row'))
+          : name === 'Thousand.docx' ? buildDocx(lines(43000, 'Row'))
           : name === 'Deck.pptx' ? deck(3)
             : Promise.reject(new Error(`no fixture ${name}`)))
   }
@@ -350,6 +351,42 @@ test.describe('desktop 1280x800', () => {
     await page.mouse.move(640, 400)
     await page.mouse.wheel(0, 300)
     await expect.poll(() => region(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(before)
+  })
+})
+
+test.describe('compact 375x667 fine pointer, 4-digit page count', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: false, isMobile: false })
+
+  test('1000 / 1000 at 250%: every control stays inside the 375 px bar at 44 px; the position shrinks, its name stays whole', async ({ page }) => {
+    test.setTimeout(240_000)
+    await open(page, 'Thousand.docx')
+    const pos = page.getByTestId('officeview-page-position')
+    await expect(pos).toHaveText(/ \/ \d{4}$/, { timeout: 120_000 })
+    await region(page).evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await expect(pos).toHaveText(/^(\d{4}) \/ \1$/)
+    await page.mouse.move(187, 400)
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -229)
+    await page.keyboard.up('Control')
+    await expect(toolbar(page).getByLabel('Reset zoom')).toHaveText('250%')
+    await motionSettled(page)
+    const total = (await pos.textContent())!.split(' / ')[1]
+    await expect(pos).toHaveAttribute('aria-label', `Page ${total} of ${total}`)
+    await expect(pos).toHaveAttribute('title', `${total} / ${total}`)
+    const m = await toolbar(page).evaluate((el) => ({
+      clientWidth: el.clientWidth,
+      scrollWidth: el.scrollWidth,
+      buttons: [...el.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { name: b.getAttribute('aria-label'), left: r.left, right: r.right, width: r.width, height: r.height } }),
+    }))
+    expect(m.clientWidth).toBe(375)
+    expect(m.scrollWidth).toBeLessThanOrEqual(375)
+    expect(m.buttons.map((b) => b.name)).toEqual(['Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
+    for (const b of m.buttons) {
+      expect(b.left, b.name!).toBeGreaterThanOrEqual(0)
+      expect(b.right, b.name!).toBeLessThanOrEqual(375)
+      expect(b.width, b.name!).toBeGreaterThanOrEqual(44)
+      expect(b.height, b.name!).toBeGreaterThanOrEqual(44)
+    }
   })
 })
 

@@ -64,6 +64,9 @@ const readout = (compact: boolean) => compact
   : `${buttonCls('ghost', 'sm')} ${READOUT}`
 /** Copy grows to show "Copied", so it has a minimum width, not a fixed size. */
 const copyButton = (btn: string) => `${btn.replace('ov:size-(--ov-control-height) ov:p-0', 'ov:h-(--ov-control-height) ov:min-w-(--ov-control-height) ov:px-1.5 ov:py-0')} ov:data-[state=copied]:text-text`
+/** Compact drops the in-group gaps, and only the position text may shrink: at 375px seven 44px targets leave it about 59px, and a 4-digit count needs more. */
+const navGroup = (compact: boolean) => compact ? 'ov:flex ov:items-center ov:gap-0 ov:min-w-0 ov:shrink' : 'ov:flex ov:items-center ov:gap-0.5 ov:shrink-0'
+const POSITION = 'ov:px-1 ov:text-sm ov:text-text ov:tabular-nums ov:whitespace-nowrap'
 const DIVIDER = 'ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border'
 /** Compact drops the group dividers: 44px targets need the width at 375px. */
 const divider = (compact: boolean) => (compact ? null : <span className={DIVIDER} aria-hidden="true" />)
@@ -275,9 +278,9 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       {present && !compact && <PresentMenu present={present} buttonClass={btn} />}
       <span className="ov:flex-1" />
       {!(compact && findOpen) && (
-        <div className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
+        <div className={navGroup(compact)}>
           <button type="button" data-ov-control="prev" aria-label={`Previous ${unit}`} disabled={p.current <= 1} onClick={p.onPrev} className={btn}><Icon icon={ChevronLeft} name="chevron-left" /></button>
-          <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} className="ov:px-1 ov:text-sm ov:text-text ov:tabular-nums ov:whitespace-nowrap">
+          <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} title={compact && p.total > 0 ? `${p.current} / ${p.total}` : undefined} className={compact ? `${POSITION.replace('ov:px-1', 'ov:px-0')} ov:min-w-0 ov:overflow-hidden ov:text-ellipsis` : POSITION}>
             {/* no numeric position until the pages are known */}
             {p.total > 0 ? <>{kind === 'slides' && !compact ? 'Slide ' : ''}{p.current} / {p.total}</> : '—'}
           </span>
@@ -287,7 +290,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       {p.showZoom && !(compact && findOpen) && (
         <>
           {divider(compact)}
-          <div data-testid="officeview-zoom-controls" className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
+          <div data-testid="officeview-zoom-controls" className={`ov:flex ov:items-center ${compact ? 'ov:gap-0' : 'ov:gap-0.5'} ov:shrink-0`}>
             <button type="button" data-ov-control="zoom-out" aria-label="Zoom out" disabled={p.zoom <= 1} onClick={p.onZoomOut} className={btn}><Icon icon={Minus} name="minus" /></button>
             <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(compact)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
             <button type="button" data-ov-control="zoom-in" aria-label="Zoom in" onClick={p.onZoomIn} className={btn}><Icon icon={Plus} name="plus" /></button>
