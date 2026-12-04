@@ -36,6 +36,10 @@
         "react": ">=18",
       },
     },
+    "packages/omml": {
+      "name": "@officeview/omml",
+      "version": "0.0.0",
+    },
     "server": {
       "name": "@officeview/stream-server",
       "dependencies": {
@@ -208,6 +212,8 @@
     "@napi-rs/lzma-linux-x64-gnu": ["@napi-rs/lzma-linux-x64-gnu@1.5.1", "https://registry.npmmirror.com/@napi-rs/lzma-linux-x64-gnu/-/lzma-linux-x64-gnu-1.5.1.tgz", { "os": "linux", "cpu": "x64" }, "sha512-oTXEIha4SsuXdTA4Iyskj0kpdx2yVXdhd75c2v3xGrHFfVMsbhTPZU/nMPL4sWKo4pBHm3aucLaqGlF696dTyQ=="],
 
     "@nodable/entities": ["@nodable/entities@3.0.0", "https://registry.npmmirror.com/@nodable/entities/-/entities-3.0.0.tgz", {}, "sha512-8L9xFeTYKhm49xfIypoe2W5wV1m/3Z58kT+7kR9A8OyFxcPduI4VmxaUMQyKYrRjUoLLSXv6EKKID5Tvj9cUVw=="],
+
+    "@officeview/omml": ["@officeview/omml@workspace:packages/omml"],
 
     "@officeview/stream-server": ["@officeview/stream-server@workspace:server"],
 

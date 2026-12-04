@@ -1,7 +1,7 @@
 {
   "name": "officeview",
   "version": "0.11.0",
-  "description": "React components that render Office documents (Word, PowerPoint, Excel, RTF) on <canvas> \u2014 pixel-faithful, not HTML translation. Interactive spreadsheets with conditional formatting and pivot tables, and optional server-side streaming. Works on desktop and mobile.",
+  "description": "React components that render Office documents (Word, PowerPoint, Excel, RTF) on <canvas> — pixel-faithful, not HTML translation. Interactive spreadsheets with conditional formatting and pivot tables, and optional server-side streaming. Works on desktop and mobile.",
   "keywords": [
     "react",
     "canvas",
@@ -56,7 +56,8 @@
     "dist"
   ],
   "workspaces": [
-    "server"
+    "server",
+    "packages/*"
   ],
   "scripts": {
     "build": "tsc --noEmit && vite build && vite build -c vite.core.config.ts && tsc -p tsconfig.build.json",
@@ -80,7 +81,9 @@
     "gates:core": "OV_MODULE_MAP=1 bun run build && bun scripts/core-gates.ts",
     "test:server": "cd server && bun test",
     "typecheck:server": "cd server && bun run typecheck",
-    "stream:demo": "bun --preload ./scripts/stream-s0/napi-preload.ts server/src/main.ts --demo --doc-dir corpus"
+    "stream:demo": "bun --preload ./scripts/stream-s0/napi-preload.ts server/src/main.ts --demo --doc-dir corpus",
+    "test:omml": "vitest run --config packages/omml/vitest.config.ts",
+    "typecheck:omml": "tsc -p packages/omml/tsconfig.json && tsc -p packages/omml/tsconfig.test.json"
   },
   "peerDependencies": {
     "react": ">=18"

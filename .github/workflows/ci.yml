@@ -67,6 +67,13 @@ jobs:
       - name: Typecheck the stream server
         run: bun run typecheck:server
 
+      # packages/omml is a standalone package (no runtime deps); its own lib/types settings forbid DOM and Node use.
+      - name: Typecheck the omml package
+        run: bun run typecheck:omml
+
+      - name: Test the omml package
+        run: bun run test:omml
+
       # The corpus report below parses and paints the real files.
       - name: Fetch the real-file corpus
         run: bun scripts/fetch-corpus.ts
