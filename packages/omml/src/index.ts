@@ -5,3 +5,5 @@ export type { MathNode, MathRow, MathTree, ParseRefusal, RunStyle, WordRunProps 
 export type { OmmlNodeLike } from './xml/node'
 export { toLinearText } from './linear'
 export { loadFont, type FontRefusal, type MathFont } from './font/font'
+export type { GlyphOutline, PathCommand } from './font/charstring'
+export type { GlyphBounds } from './font/bounds'

@@ -2,6 +2,9 @@
  * `loadFont`: an OpenType font with a MATH table and CFF outlines, read into a `MathFont`. Bad bytes refuse with a
  * reason; nothing here or on a returned font throws.
  */
+import { outlineBounds, type GlyphBounds } from './bounds'
+import { CffRefusal, readCff, type CffFont } from './cff'
+import { drawGlyph, type GlyphOutline } from './charstring'
 import { readCmap, type CodePointMap } from './cmap'
 import { FontReadError, Reader } from './reader'
 import { readDirectory, type TableDirectory } from './sfnt'
@@ -23,6 +26,10 @@ export interface MathFont {
   glyphForCodePoint(cp: number): number
   /** Advance width in font units; 0 for a glyph id out of range. */
   advance(glyphId: number): number
+  /** The glyph's outline in font units, y up; cached per glyph. A glyph that cannot be read refuses. */
+  outline(glyphId: number): GlyphOutline | FontRefusal
+  /** Exact bounds including curve extrema; undefined for an empty or unreadable glyph. */
+  glyphBounds(glyphId: number): GlyphBounds | undefined
 }
 
 class Refusal {
@@ -36,6 +43,9 @@ function need(tables: TableDirectory, tag: string): Reader {
 }
 
 class LoadedFont implements MathFont {
+  private readonly outlines = new Map<number, GlyphOutline | FontRefusal>()
+  private readonly bounds = new Map<number, GlyphBounds | undefined>()
+
   constructor(
     readonly unitsPerEm: number,
     readonly ascender: number,
@@ -43,6 +53,7 @@ class LoadedFont implements MathFont {
     readonly numGlyphs: number,
     private readonly advances: Uint16Array,
     private readonly cmap: CodePointMap,
+    private readonly cff: CffFont,
   ) {}
 
   glyphForCodePoint(cp: number): number {
@@ -51,6 +62,31 @@ class LoadedFont implements MathFont {
 
   advance(glyphId: number): number {
     return Number.isInteger(glyphId) && glyphId >= 0 && glyphId < this.numGlyphs ? this.advances[glyphId] : 0
+  }
+
+  outline(glyphId: number): GlyphOutline | FontRefusal {
+    let outline = this.outlines.get(glyphId)
+    if (!outline) {
+      if (!Number.isInteger(glyphId) || glyphId < 0 || glyphId >= this.numGlyphs) outline = { refused: true, reason: 'font-malformed', detail: `glyph ${glyphId} out of range` }
+      else {
+        try {
+          outline = drawGlyph(this.cff, glyphId)
+        } catch (error) {
+          if (!(error instanceof FontReadError)) throw error
+          outline = { refused: true, reason: 'font-malformed', detail: `glyph ${glyphId}: ${error.message}` }
+        }
+      }
+      this.outlines.set(glyphId, outline)
+    }
+    return outline
+  }
+
+  glyphBounds(glyphId: number): GlyphBounds | undefined {
+    if (!this.bounds.has(glyphId)) {
+      const outline = this.outline(glyphId)
+      this.bounds.set(glyphId, 'refused' in outline ? undefined : outlineBounds(outline))
+    }
+    return this.bounds.get(glyphId)
   }
 }
 
@@ -72,7 +108,8 @@ function load(bytes: Uint8Array): MathFont {
   if (hMetrics < 1 || hMetrics > numGlyphs) throw new FontReadError(`numberOfHMetrics ${hMetrics} of ${numGlyphs} glyphs`)
   const advances = new Uint16Array(numGlyphs)
   for (let g = 0; g < numGlyphs; g++) advances[g] = g < hMetrics ? hmtx.u16(g * 4) : advances[hMetrics - 1]
-  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs))
+  const cff = readCff(need(tables, 'CFF '))
+  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs), cff)
 }
 
 /** Reads a math font. Returns a refusal for anything it cannot read faithfully; never throws. */
@@ -81,6 +118,7 @@ export function loadFont(bytes: Uint8Array | ArrayBuffer): MathFont | FontRefusa
     return load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
   } catch (error) {
     if (error instanceof Refusal) return { refused: true, reason: error.reason, detail: error.detail }
+    if (error instanceof CffRefusal) return { refused: true, reason: error.reason, detail: error.message }
     if (error instanceof FontReadError) return { refused: true, reason: 'font-malformed', detail: error.message }
     throw error
   }
