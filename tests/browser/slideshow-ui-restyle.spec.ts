@@ -3,7 +3,7 @@
  * `slideshow` Playwright project) through src/debug/slideshow-start.tsx (`presenter=1`). jsdom twin: the "Presenter
  * View on the kit" block in tests/slideshow-presenter-view.test.tsx.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { checkIdentity, gitIdentity } from '../../scripts/harness/identity'
 
@@ -89,6 +89,12 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: dir ? `${dir}/s4-${name}.png` : test.info().outputPath(`s4-${name}.png`) })
 }
 
+/** Computed colours on the view or any descendant that equal a Fluent grey. */
+const fluentGreys = (view: Locator) => view.evaluate((root, fluent) => [root, ...root.querySelectorAll('*')].flatMap((el) => {
+  const s = getComputedStyle(el)
+  return [s.color, s.backgroundColor, s.borderTopColor].filter((c) => fluent.includes(c)).map((c) => `${el.tagName}[${el.getAttribute('aria-label') ?? ''}] ${c}`)
+}), FLUENT_GREYS)
+
 /** Every presenter button: box, colours, border and padding. */
 const controls = (page: Page) => page.locator('[data-officeview-presenter-view] button').evaluateAll((els) => els.map((el) => {
   const s = getComputedStyle(el)
@@ -99,11 +105,20 @@ const controls = (page: Page) => page.locator('[data-officeview-presenter-view] 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`${scheme} OS`, () => {
     test.use({ colorScheme: scheme })
-    // Console errors from the page and the popup join the page errors the file's afterEach requires to be empty.
+    // Console errors from the page and the popup join the page errors the file's afterEach requires to be empty;
+    // warnings are logged for the evidence report.
+    const warnings: string[] = []
     test.beforeEach(({ page, context }) => {
-      const watch = (p: Page) => p.on('console', (m) => { if (m.type() === 'error') errors.push(`${m.text()} (${p.url()})`) })
+      warnings.length = 0
+      const watch = (p: Page) => p.on('console', (m) => {
+        if (m.type() === 'error') errors.push(`${m.text()} (${p.url()})`)
+        if (m.type() === 'warning') warnings.push(m.text())
+      })
       watch(page)
       context.on('page', watch)
+    })
+    test.afterEach(() => {
+      console.log(`[s4-console] ${test.info().title}: ${errors.length} errors, ${warnings.length} warnings${warnings.length ? ` (${warnings.join(' | ')})` : ''}`)
     })
 
     // A full-screen window cannot be resized, so each width is its own show.
@@ -121,11 +136,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(view).toHaveCSS('background-color', 'rgb(9, 9, 11)')
       await expect(view).toHaveCSS('color', 'rgb(250, 250, 250)')
       await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
-      const greys = await view.evaluate((root, fluent) => [root, ...root.querySelectorAll('*')].flatMap((el) => {
-        const s = getComputedStyle(el)
-        return [s.color, s.backgroundColor, s.borderTopColor].filter((c) => fluent.includes(c)).map((c) => `${el.tagName}[${el.getAttribute('aria-label') ?? ''}] ${c}`)
-      }), FLUENT_GREYS)
-      expect(greys).toEqual([])
+      expect(await fluentGreys(view)).toEqual([])
       await shot(page, `presenter-swap-${scheme}-${vp.width}`)
 
       const clean = await controls(page)
@@ -147,7 +158,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect.poll(() => log(page)).toContain('a:ended')
     })
 
-    test(`${scheme} OS: the presenter popup screenshots`, async ({ page }) => {
+    test(`${scheme} OS: the presenter popup is dark with no Fluent grey (screenshots)`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 })
       await page.emulateMedia({ colorScheme: scheme })
       await page.goto(`${PAGE}?presenter=1&deck=nav`)
@@ -161,6 +172,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const view = popup.locator('[data-officeview-presenter-view]')
       await expect(view).toHaveCSS('background-color', 'rgb(9, 9, 11)')
       await expect(view.locator('[data-officeview-presenter-current] canvas')).toHaveCount(1)
+      expect(await fluentGreys(view)).toEqual([])
       await popup.setViewportSize({ width: 1280, height: 800 })
       await shot(popup, `presenter-popup-${scheme}-1280`)
       await popup.setViewportSize({ width: 390, height: 844 })

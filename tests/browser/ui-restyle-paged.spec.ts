@@ -24,6 +24,8 @@ function fixture(name: string): Promise<Uint8Array> {
   return fixtures.get(name)!
 }
 
+/** No console error is allowed unless a test names one. */
+const NONE = /(?!)/
 const PRINT_CHUNK = (url: URL) => url.pathname.endsWith('/src/components/paged/printDocument.ts')
 /** The one console error a test induces on purpose: the aborted print chunk. */
 const INDUCED = /Failed to fetch dynamically imported module|printDocument\.ts|net::ERR_FAILED/
@@ -65,8 +67,8 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: dir ? join(dir, `s4-${name}.png`) : test.info().outputPath(`s4-${name}.png`) })
 }
 
-/** Console errors and warnings, page errors included; the induced print-chunk failure is allowed. */
-function watchConsole(page: Page, allowed: RegExp = INDUCED): { errors: string[]; warnings: string[] } {
+/** Console errors and warnings, page errors included; `allowed` names the one error a test may log. */
+function watchConsole(page: Page, allowed: RegExp = NONE): { errors: string[]; warnings: string[] } {
   const seen = { errors: [] as string[], warnings: [] as string[] }
   page.on('pageerror', (e) => seen.errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => {
@@ -321,7 +323,7 @@ for (const theme of ['light', 'dark'] as const) {
       test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch, colorScheme: theme })
 
       test(`${theme} ${vp.width}: toolbar and status, menus and the print notice`, async ({ page }) => {
-        const seen = watchConsole(page)
+        const seen = watchConsole(page, INDUCED)
         const compact = vp.width < 600
         const tap = (label: string) => (vp.touch ? toolbar(page).getByLabel(label).tap() : toolbar(page).getByLabel(label).click())
         await open(page, 'Report.docx', { theme })
