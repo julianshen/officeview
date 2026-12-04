@@ -95,11 +95,11 @@ const fluentGreys = (view: Locator) => view.evaluate((root, fluent) => [root, ..
   return [s.color, s.backgroundColor, s.borderTopColor].filter((c) => fluent.includes(c)).map((c) => `${el.tagName}[${el.getAttribute('aria-label') ?? ''}] ${c}`)
 }), FLUENT_GREYS)
 
-/** Every presenter button: box, colours, border and padding. */
+/** Every presenter button: box, colours, border and padding. A 0 px border paints nothing, so its colour is not compared. */
 const controls = (page: Page) => page.locator('[data-officeview-presenter-view] button').evaluateAll((els) => els.map((el) => {
   const s = getComputedStyle(el)
   const b = el.getBoundingClientRect()
-  return { name: el.getAttribute('aria-label') ?? el.textContent, box: [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 2) / 2), color: s.color, background: s.backgroundColor, border: [s.borderTopWidth, s.borderTopStyle, s.borderTopColor], padding: s.padding }
+  return { name: el.getAttribute('aria-label') ?? el.textContent, box: [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 2) / 2), color: s.color, background: s.backgroundColor, border: [s.borderTopWidth, s.borderTopStyle, s.borderTopWidth === '0px' ? 'none' : s.borderTopColor], padding: s.padding }
 }))
 
 for (const scheme of ['light', 'dark'] as const) {
