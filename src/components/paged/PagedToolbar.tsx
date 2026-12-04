@@ -11,6 +11,7 @@ import { showLoader } from '../present'
 import { Icon } from '../Icon'
 import { MoreMenu, type MoreItem } from './MoreMenu'
 import { Menu, MenuItem } from '../ui/menu'
+import { buttonCls, iconButtonCls } from '../ui/kit'
 import { m } from 'motion/react'
 import { Presence, Tick, tick, useMotionProps } from '../motion/presets'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
@@ -54,11 +55,15 @@ export interface PagedToolbarProps {
 
 const BLOCKED = 'Copy blocked — press ⌘C'
 const COPY_STATE = { idle: 'idle', done: 'copied', failed: 'blocked' } as const
-const MOTION = 'ov:transition-colors ov:duration-150 ov:motion-reduce:transition-none'
-const FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
-const BASE = `ov:inline-flex ov:items-center ov:justify-center ov:gap-1 ov:shrink-0 ov:py-0 ov:px-1 ov:rounded-control ov:bg-transparent ov:border-0 ov:text-icon ov:cursor-pointer ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:cursor-default ov:aria-pressed:bg-header-active ov:aria-pressed:text-accent ${MOTION} ${FOCUS}`
-/** Regular: 28px controls in a 40px bar (44px on a coarse pointer); compact: 44px. */
-const button = (compact: boolean) => `${BASE} ${compact ? 'ov:min-h-11 ov:min-w-11' : 'ov:h-7 ov:min-w-7 ov:coarse:min-h-11 ov:coarse:min-w-11'}`
+/** Kit ghost icon buttons. Regular: 30px in a 40px bar (44px on a coarse pointer); compact: 44px on any pointer. */
+const button = (compact: boolean) => `${iconButtonCls} ov:shrink-0 ov:aria-pressed:bg-hover ov:aria-pressed:text-text ov:disabled:text-muted${compact ? ' ov:min-h-11 ov:min-w-11' : ''}`
+const READOUT = 'ov:shrink-0 ov:min-w-11 ov:tabular-nums'
+/** The zoom readout: a small ghost button; compact keeps px-1 so it is no wider at 375px. */
+const readout = (compact: boolean) => compact
+  ? `${buttonCls('ghost', 'sm').replace('ov:px-2', 'ov:px-1')} ${READOUT} ov:min-h-11`
+  : `${buttonCls('ghost', 'sm')} ${READOUT}`
+/** Copy grows to show "Copied", so it has a minimum width, not a fixed size. */
+const copyButton = (btn: string) => `${btn.replace('ov:size-(--ov-control-height) ov:p-0', 'ov:h-(--ov-control-height) ov:min-w-(--ov-control-height) ov:px-1.5 ov:py-0')} ov:data-[state=copied]:text-text`
 const DIVIDER = 'ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border'
 /** Compact drops the group dividers: 44px targets need the width at 375px. */
 const divider = (compact: boolean) => (compact ? null : <span className={DIVIDER} aria-hidden="true" />)
@@ -262,17 +267,17 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
         if (input) { input.focus(); (input as HTMLInputElement).select() }
       }}
       style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'] }}
-      className={`ov:flex ov:items-center ov:shrink-0 ov:min-w-0 ${compact ? 'ov:gap-0 ov:px-1 ov:py-0.5' : 'ov:gap-1 ov:px-2 ov:py-1.5'} ov:bg-chrome ov:text-text ov:border-b ov:border-border ov:text-base`}
+      className={`ov:flex ov:items-center ov:shrink-0 ov:min-w-0 ${compact ? 'ov:gap-0 ov:px-1 ov:py-0' : 'ov:gap-1 ov:px-2 ov:py-0'} ov:bg-chrome ov:text-text ov:border-b ov:border-border ov:text-base`}
     >
       {!compact && p.title && (
-        <span data-testid="officeview-title" title={p.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-[600] ov:px-1">{p.title}</span>
+        <span data-testid="officeview-title" title={p.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium ov:px-1">{p.title}</span>
       )}
       {present && !compact && <PresentMenu present={present} buttonClass={btn} />}
       <span className="ov:flex-1" />
       {!(compact && findOpen) && (
-        <div className="ov:flex ov:items-center ov:gap-0 ov:shrink-0">
+        <div className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
           <button type="button" data-ov-control="prev" aria-label={`Previous ${unit}`} disabled={p.current <= 1} onClick={p.onPrev} className={btn}><Icon icon={ChevronLeft} name="chevron-left" /></button>
-          <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} className="ov:px-1 ov:whitespace-nowrap ov:tabular-nums ov:text-text">
+          <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} className="ov:px-1 ov:text-sm ov:text-text ov:tabular-nums ov:whitespace-nowrap">
             {/* no numeric position until the pages are known */}
             {p.total > 0 ? <>{kind === 'slides' && !compact ? 'Slide ' : ''}{p.current} / {p.total}</> : '—'}
           </span>
@@ -282,9 +287,9 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       {p.showZoom && !(compact && findOpen) && (
         <>
           {divider(compact)}
-          <div data-testid="officeview-zoom-controls" className="ov:flex ov:items-center ov:gap-0 ov:shrink-0">
+          <div data-testid="officeview-zoom-controls" className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
             <button type="button" data-ov-control="zoom-out" aria-label="Zoom out" disabled={p.zoom <= 1} onClick={p.onZoomOut} className={btn}><Icon icon={Minus} name="minus" /></button>
-            <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={`${btn} ov:min-w-11 ov:text-sm ov:font-[600] ov:tabular-nums ov:text-text`}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
+            <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(compact)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
             <button type="button" data-ov-control="zoom-in" aria-label="Zoom in" onClick={p.onZoomIn} className={btn}><Icon icon={Plus} name="plus" /></button>
             {!compact && <button type="button" data-ov-control="fit" aria-label="Fit to width" aria-pressed={p.fitActive} onClick={p.onFit} className={btn}>{fitIcon}</button>}
           </div>
@@ -316,7 +321,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
               title={p.copyState === 'failed' ? BLOCKED : 'Copy selection'}
               disabled={!p.copyEnabled}
               onClick={p.onCopy}
-              className={`${btn} ov:data-[state=copied]:text-accent`}
+              className={copyButton(btn)}
             >
               {copyIcon}
               <Presence>{p.copyState === 'done' && <m.span key="copied" {...copied} className="ov:text-sm ov:text-text">Copied</m.span>}</Presence>

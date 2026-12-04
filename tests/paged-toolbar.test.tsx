@@ -189,6 +189,69 @@ describe('paged toolbar and status line', () => {
     expect(document.activeElement).toBe(input)
   })
 
+  it('regular toolbar: every button but Copy and Reset zoom is a kit ghost icon button (ov:size-(--ov-control-height)); no ov:h-7, ov:font-[600] or ov:outline-offset-1 anywhere in the bar', async () => {
+    const ui = await mount({ title: 'Report.docx' })
+    const bar = await toolbar(ui)
+    const controls = [...bar.querySelectorAll<HTMLElement>('button[data-ov-control]')]
+    expect(controls.map((b) => b.dataset.ovControl)).toEqual(['prev', 'next', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit', 'copy', 'print'])
+    for (const b of controls.filter((c) => c.dataset.ovControl !== 'copy' && c.dataset.ovControl !== 'zoom-reset')) {
+      const cls = b.className.split(' ')
+      for (const token of ['ov:size-(--ov-control-height)', 'ov:p-0', 'ov:border-0', 'ov:bg-transparent', 'ov:text-icon', 'ov:hover:bg-hover', 'ov:shrink-0']) expect(cls, `${b.dataset.ovControl} ${token}`).toContain(token)
+    }
+    // the inline Find bar's buttons too
+    for (const b of within(bar).getAllByRole('button').filter((c) => !['copy', 'zoom-reset'].includes(c.dataset.ovControl ?? ''))) expect(b.className.split(' '), b.getAttribute('aria-label') ?? '').toContain('ov:size-(--ov-control-height)')
+    const reset = within(bar).getByLabelText('Reset zoom')
+    for (const token of ['ov:h-(--ov-control-height)', 'ov:px-2', 'ov:py-0', 'ov:text-sm', 'ov:min-w-11', 'ov:tabular-nums', 'ov:shrink-0']) expect(reset.className.split(' ')).toContain(token)
+    for (const el of [bar, ...bar.querySelectorAll<HTMLElement>('*')]) {
+      const cls = (el.getAttribute('class') ?? '').split(' ')
+      for (const bad of ['ov:h-7', 'ov:font-[600]', 'ov:outline-offset-1', 'ov:focus-visible:outline-offset-1']) expect(cls, bad).not.toContain(bad)
+    }
+    expect(within(bar).getByText('Report.docx').className.split(' ')).toContain('ov:font-medium')
+    expect(bar.className.split(' ')).toEqual(expect.arrayContaining(['ov:gap-1', 'ov:px-2', 'ov:py-0']))
+  })
+
+  it('Copy grows to show Copied: it has ov:min-w-(--ov-control-height) and no ov:size-(--ov-control-height)', async () => {
+    const ui = await mount()
+    const copy = within(await toolbar(ui)).getByLabelText('Copy selection')
+    const cls = copy.className.split(' ')
+    expect(cls).toEqual(expect.arrayContaining(['ov:h-(--ov-control-height)', 'ov:min-w-(--ov-control-height)', 'ov:px-1.5', 'ov:py-0', 'ov:data-[state=copied]:text-text']))
+    expect(cls).not.toContain('ov:size-(--ov-control-height)')
+    expect(cls).not.toContain('ov:p-0')
+    expect(cls).not.toContain('ov:data-[state=copied]:text-accent')
+  })
+
+  it('Fit pressed uses the grey active state: ov:aria-pressed:bg-hover, never ov:aria-pressed:bg-header-active', async () => {
+    const ui = await mount()
+    const fit = within(await toolbar(ui)).getByLabelText('Fit to width')
+    const cls = fit.className.split(' ')
+    expect(cls).toEqual(expect.arrayContaining(['ov:aria-pressed:bg-hover', 'ov:aria-pressed:text-text']))
+    expect(cls).not.toContain('ov:aria-pressed:bg-header-active')
+    expect(cls).not.toContain('ov:aria-pressed:text-accent')
+  })
+
+  it('compact toolbar: every button has unconditional ov:min-h-11 and ov:min-w-11', async () => {
+    size.width = 375
+    const ui = await mount()
+    const bar = await toolbar(ui)
+    expect(bar.className.split(' ')).toEqual(expect.arrayContaining(['ov:gap-0', 'ov:px-1', 'ov:py-0']))
+    for (const b of within(bar).getAllByRole('button')) {
+      const cls = b.className.split(' ')
+      expect(cls, b.getAttribute('aria-label') ?? '').toEqual(expect.arrayContaining(['ov:min-h-11', 'ov:min-w-11']))
+    }
+    // the readout keeps today's px-1 so it is no wider at 375px
+    const reset = within(bar).getByLabelText('Reset zoom').className.split(' ')
+    expect(reset).toContain('ov:px-1')
+    expect(reset).not.toContain('ov:px-2')
+  })
+
+  it('the status line is muted 12 px on the chrome background', async () => {
+    const ui = await mount()
+    await toolbar(ui)
+    const line = status(ui.container)!
+    expect(line.className.split(' ')).toEqual(expect.arrayContaining(['ov:text-sm', 'ov:text-muted', 'ov:bg-chrome', 'ov:border-t']))
+    expect(line.style.height).toBe('24px')
+  })
+
   it('More menu: opens focused on first item, arrows/Home/End move, Escape and outside click close and return focus', async () => {
     size.width = 375
     const ui = await mount()
