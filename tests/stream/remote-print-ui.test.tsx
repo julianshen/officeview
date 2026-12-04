@@ -1,8 +1,10 @@
 /** Stage 3b Task 7: the remote view prints only server-drawn print rasters. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { StrictMode, useRef } from 'react'
 import RemoteDocView, { remotePrintGuard } from '../../src/components/remote/RemoteDocView'
+import { remoteButtonCls, useRemotePrint } from '../../src/components/remote/RemotePrint'
+import { buttonCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, errorAlertCls, footnoteCls, inputBaseCls } from '../../src/components/ui/kit'
 import { StreamSessionError } from '../../src/stream/remote/errors'
 import type { PrintedPage, RemoteOfficeDoc } from '../../src/stream/remote/remote-doc'
 
@@ -413,5 +415,126 @@ describe('remote print: the screen never prints', () => {
     const add = vi.spyOn(window, 'addEventListener')
     view(fakeDoc())
     expect(add.mock.calls.filter((c) => c[0] === 'beforeprint')).toEqual([])
+  })
+})
+
+/** Every class of `cls` is on `el`. */
+const hasAll = (el: Element | null, cls: string) => {
+  const missing = cls.split(/\s+/).filter((c) => c && !el?.classList.contains(c))
+  expect(missing, `${el?.tagName}: ${cls}`).toEqual([])
+}
+
+describe('remote print: the kit (restyle stage 4)', () => {
+  it('the range dialog is the kit modal shell: scrim backdrop, panel, h2 title, Cancel then Print with kit classes', () => {
+    const v = view(fakeDoc({ caps: { maxPages: 2, maxSessionPages: 5 } }))
+    fireEvent.click(printBtn(v)!)
+    const d = dialog(v)!
+    hasAll(d, dialogPanelCls)
+    hasAll(d.parentElement, dialogBackdropCls)
+    expect(d.parentElement!.closest('[data-ov-remote-chrome]')).toBeTruthy()
+    const title = d.querySelector('h2')!
+    expect(title.textContent).toBe('Print pages')
+    hasAll(title, dialogTitleCls)
+    for (const name of ['From', 'To']) {
+      const input = v.getByLabelText(name)
+      hasAll(input, `${inputBaseCls} ov:w-20`)
+      hasAll(input.closest('label'), 'ov:inline-flex ov:items-center ov:gap-2 ov:text-sm')
+    }
+    for (const line of ['Up to 2 pages per print.', 'Up to 5 pages in this session.']) hasAll(within(d).getByText(line), footnoteCls)
+    const buttons = within(d).getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['Cancel', 'Print'])
+    hasAll(buttons[0]!.parentElement, 'ov:flex ov:justify-end ov:gap-2 ov:pt-3')
+    hasAll(buttons[0]!, buttonCls('outline'))
+    hasAll(buttons[1]!, buttonCls('default'))
+  })
+
+  it('Tab from Print wraps to From and Shift+Tab from From wraps to Print; Escape returns focus to the Print button', () => {
+    const v = view(fakeDoc({ caps: { maxPages: 2, maxSessionPages: null } }))
+    printBtn(v)!.focus()
+    fireEvent.click(printBtn(v)!)
+    const d = dialog(v)!
+    const from = v.getByLabelText('From'), submit = within(d).getByRole('button', { name: 'Print' })
+    submit.focus()
+    expect(fireEvent.keyDown(submit, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(from)
+    expect(fireEvent.keyDown(from, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(submit)
+    fireEvent.keyDown(submit, { key: 'Escape' })
+    expect(dialog(v)).toBeNull()
+    expect(document.activeElement).toBe(printBtn(v))
+  })
+
+  it('no remote control carries an inline style; each declares ov: colour, background, padding and border utilities', async () => {
+    const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|inherit)$/
+    const BACKGROUND = /^ov:bg-/
+    const BORDER = /^ov:border(-0)?$/
+    // A dialog view (Present, Print, From, To, Cancel, Print) and a running job (Present, Print, Cancel).
+    const a = view(fakeDoc({ caps: { maxPages: 2, maxSessionPages: null } }))
+    fireEvent.click(printBtn(a)!)
+    const running = fakeDoc()
+    running.print.mockImplementation(() => new Promise<PrintedPage[]>(() => {}))
+    const b = view(running)
+    fireEvent.click(printBtn(b)!)
+    await waitFor(() => expect(b.container.textContent).toContain('Preparing pages 0 of 3'))
+    const controls = [a, b].flatMap((v) => [...v.container.querySelectorAll('[data-ov-remote-chrome] :is(button, input)')])
+    expect(controls).toHaveLength(6 + 3)
+    const missing = controls.flatMap((el) => {
+      const classes = [...el.classList]
+      const label = el.textContent || el.getAttribute('aria-label') || el.tagName
+      const padded = classes.some((c) => /^ov:p-/.test(c)) || (classes.some((c) => /^ov:px-/.test(c)) && classes.some((c) => /^ov:py-/.test(c)))
+      return [
+        ...(el.hasAttribute('style') ? [`${label}: inline style`] : []),
+        ...([['colour', COLOUR], ['background', BACKGROUND], ['border', BORDER]] as const).filter(([, re]) => !classes.some((c) => re.test(c))).map(([w]) => `${label}: ${w}`),
+        ...(padded ? [] : [`${label}: padding`]),
+      ]
+    })
+    expect(missing).toEqual([])
+    // The bar, the progress chip and the dialog shell are classes too.
+    const bar = printBtn(b)!.parentElement!
+    hasAll(bar, 'ov:absolute ov:top-2 ov:left-3 ov:flex ov:flex-wrap ov:items-center ov:gap-2 ov:max-w-[calc(50%-12px)]')
+    const chip = b.getByText('Preparing pages 0 of 3', { exact: false }).parentElement!
+    hasAll(chip, 'ov:inline-flex ov:items-center ov:gap-2 ov:rounded-control ov:border ov:border-border ov:bg-surface ov:px-2 ov:py-0.5 ov:text-sm ov:text-muted')
+    hasAll(within(chip).getByRole('button', { name: 'Cancel' }), buttonCls('ghost', 'sm'))
+    for (const el of [bar, chip, dialog(a)!, dialog(a)!.parentElement!]) expect(el.hasAttribute('style'), el.tagName).toBe(false)
+  })
+
+  it('the print notice is a kit error alert on the surface', async () => {
+    const doc = fakeDoc()
+    doc.print.mockRejectedValue(new Error('boom'))
+    const v = view(doc)
+    fireEvent.click(printBtn(v)!)
+    await waitFor(() => expect(v.container.querySelector('[data-ov-print-notice]')).toBeTruthy())
+    const n = v.container.querySelector('[data-ov-print-notice]')!
+    expect(n.getAttribute('role')).toBe('alert')
+    hasAll(n, `${errorAlertCls} ov:bg-surface`)
+    expect(n.hasAttribute('style')).toBe(false)
+  })
+
+  it('toolbar placement renders ghost toolbar buttons; overlay placement renders outline sm buttons', () => {
+    expect(remoteButtonCls('overlay')).toBe(buttonCls('outline', 'sm'))
+    expect(remoteButtonCls('toolbar')).toBe(`${buttonCls('ghost')} ov:shrink-0`)
+    // Overlay (the remote document view): Print and Present are outline sm, a 14 px icon and a visible label.
+    const o = view(fakeDoc())
+    for (const [btn, icon, label] of [[printBtn(o)!, 'printer', 'Print'], [o.container.querySelector('button[data-ov-present-button]')!, 'presentation', 'Present']] as const) {
+      expect(btn.className).toBe(remoteButtonCls('overlay'))
+      expect(btn.querySelector(`svg[data-icon="${icon}"]`)?.getAttribute('width')).toBe('14')
+      expect(btn.textContent).toBe(label)
+      expect(btn.querySelector('.ov\\:coarse\\:sr-only')).toBeNull()
+    }
+    cleanup()
+    // Toolbar (the sheet viewer's toolbar): ghost, the label visually hidden on a coarse pointer, the name unchanged.
+    const doc = fakeDoc()
+    function Toolbar() {
+      const root = useRef<HTMLDivElement | null>(null)
+      const p = useRemotePrint(doc as unknown as RemoteOfficeDoc, { allowPrint: true, themeRoot: root, noun: 'sheets', placement: 'toolbar' })
+      return <div ref={root}>{p.ui}</div>
+    }
+    const t = render(<Toolbar />)
+    const btn = t.getByRole('button', { name: 'Print' })
+    expect(btn.className).toBe(remoteButtonCls('toolbar'))
+    expect(btn.querySelector('svg[data-icon="printer"]')?.getAttribute('width')).toBe('14')
+    expect(btn.querySelector('span')?.className).toBe('ov:coarse:sr-only')
+    hasAll(btn.parentElement, 'ov:relative ov:flex ov:flex-wrap ov:items-center ov:gap-1')
+    expect(btn.parentElement!.hasAttribute('style')).toBe(false)
   })
 })

@@ -543,8 +543,9 @@ server paints the mark. A copy that takes the server too long says "This
 selection took too long to copy. Try a smaller selection." A dropped connection
 resumes the same session within the server's grace period (30 seconds in the
 reference server, `detachGraceMs`). A session that ends shows
-"Viewing session ended (<code>)" and calls `onStreamNotice` with that code; to
-recover, pass a new source.
+"This viewing session has ended." (the code is on the alert's
+`data-stream-error`) and calls `onStreamNotice` with that code; to recover,
+pass a new source.
 
 The stream client is a lazy chunk, so pages that only load files never download
 it, and byte sources load exactly as before. A `StreamSource` never reaches

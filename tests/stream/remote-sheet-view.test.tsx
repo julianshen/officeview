@@ -211,6 +211,21 @@ describe('RemoteSheetView (tiles mode)', { timeout: 30_000 }, () => {
     expect(dialog.textContent).toContain('Up to 1 sheets per print.')
   })
 
+  it('TEXT_UNAVAILABLE is the plain sentence (restyle S4-R6)', () => {
+    expect(TEXT_UNAVAILABLE).toBe("Text selection and search aren't available in this view.")
+  })
+
+  it('a session end shows the kit error alert, the code kept in data-stream-error (restyle S4-R6)', async () => {
+    const { doc } = fakeDoc()
+    doc.ended = Promise.resolve(new StreamSessionError('revoked'))
+    const v = view(doc)
+    await waitFor(() => expect(v.container.querySelector('[data-stream-error="revoked"]')).toBeTruthy())
+    const alert = v.container.querySelector<HTMLElement>('[data-stream-error="revoked"]')!
+    expect(alert.textContent).toBe('This viewing session has ended.')
+    expect(alert.getAttribute('role')).toBe('alert')
+    for (const c of ['ov:text-error', 'ov:mx-3', 'ov:my-1', 'ov:bg-surface']) expect(alert.classList.contains(c), c).toBe(true)
+  })
+
   it('print off: no Print button, and Ctrl/Cmd+P prints nothing', async () => {
     const { doc } = fakeDoc({ print: false })
     const v = view(doc)

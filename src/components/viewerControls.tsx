@@ -6,7 +6,7 @@ import type { ReactElement } from 'react'
 import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react'
 import { Icon } from './Icon'
 import { Tick } from './motion/presets'
-import { iconButtonCls, inputCls } from './ui/kit'
+import { iconButtonCls, inputBaseCls, inputCls } from './ui/kit'
 
 /** Shared control styling (spec §6.1, §6.8). Every control declares colour,
  * background, padding and border as ov: utilities, which beat host rules such
@@ -52,8 +52,8 @@ export function SearchBar({
   const qualifier = note ? ` (${note})` : ''
   const status = indexing ? 'indexing…' : failure ?? (count === 0 ? (query ? `no matches${qualifier}` : '') : `${active + 1} of ${countLabel ?? count}${qualifier}`)
   const inline = variant === 'inline'
-  // inline (a toolbar): the kit's field and ghost icon buttons; floating keeps its own overlay styling.
-  const arrow = inline ? `${iconButtonCls} ov:shrink-0` : `ov:h-7 ov:w-7 ov:rounded-control ov:bg-transparent ov:border ov:border-border ${ICON_BUTTON}`
+  // Both variants: the kit's field and ghost icon buttons (floating over the remote view, inline in a toolbar).
+  const arrow = `${iconButtonCls} ov:shrink-0`
   const input = (
     <input
       ref={inputRef}
@@ -68,7 +68,7 @@ export function SearchBar({
       }}
       className={inline
         ? inputCls
-        : `ov:h-7 ov:w-37 ov:min-w-0 ov:shrink ov:basis-24 ov:grow ov:max-w-37 ov:py-0 ov:px-2 ov:rounded-control ov:border ov:border-input ov:bg-field ov:text-text ov:text-[14px] ov:placeholder:text-muted ov:outline-none ov:focus-visible:border-accent ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-0 ov:focus-visible:outline-ring ${MOTION} ${TARGET}`}
+        : `${inputBaseCls} ov:w-37 ov:min-w-0 ov:shrink ov:basis-24 ov:grow ov:max-w-37`}
     />
   )
   return (
@@ -80,7 +80,7 @@ export function SearchBar({
       // status/buttons wrap; inline: one row that shrinks inside the toolbar
       className={inline
         ? 'ov:flex ov:flex-nowrap ov:items-center ov:gap-1 ov:min-w-0 ov:shrink ov:p-0 ov:text-text ov:bg-transparent ov:border-0'
-        : `ov:absolute ov:top-[calc(env(safe-area-inset-top)+8px)] ov:right-3 ov:z-6 ov:max-w-[calc(100%-24px)] ov:box-border ov:flex ov:flex-wrap ov:justify-end ov:items-center ov:gap-1.5 ov:p-1.5 ov:text-text ${SURFACE}`}
+        : `ov:absolute ov:top-[calc(env(safe-area-inset-top)+8px)] ov:right-3 ov:z-6 ov:max-w-[calc(100%-24px)] ov:box-border ov:flex ov:flex-wrap ov:justify-end ov:items-center ov:gap-1.5 ov:p-1.5 ov:text-text ov:rounded-panel ov:border ov:border-border ov:bg-surface ov:shadow-popover`}
     >
       {/* inline: 180 px, shrinking to 120 px before anything else gives way. */}
       {inline ? <div className="ov:basis-45 ov:min-w-30 ov:shrink-[1000]">{input}</div> : input}

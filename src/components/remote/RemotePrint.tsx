@@ -5,9 +5,12 @@
  * the shared hidden-iframe surface (`printRasters`, loaded on demand); the
  * on-screen canvases never print. Every element is `data-ov-remote-chrome`.
  */
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
+import { Printer } from 'lucide-react'
 import type { Manifest } from '../../stream/manifest'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
+import { Icon } from '../Icon'
+import { buttonCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, errorAlertCls, footnoteCls, inputBaseCls } from '../ui/kit'
 
 const FAILED = 'The document could not be printed. Please try again.'
 
@@ -35,15 +38,29 @@ export interface RemotePrint {
   start(): void
 }
 
-const BAR: CSSProperties = { position: 'absolute', top: 8, left: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', maxWidth: 'calc(50% - 12px)' }
-const SURFACE: CSSProperties = { background: 'var(--ov-color-chrome, #fff)', color: 'var(--ov-color-text, inherit)', border: '1px solid var(--ov-color-border, #ccc)', borderRadius: 'var(--ov-radius-control, 6px)', padding: '4px 8px' }
-export const BUTTON: CSSProperties = { ...SURFACE, cursor: 'pointer', font: 'inherit', minHeight: 28 }
+/** Where the remote controls sit: floating over the pages (`overlay`) or inline in the sheet viewer's toolbar. */
+export type RemotePlacement = 'overlay' | 'toolbar'
+
+const BAR: Record<RemotePlacement, string> = {
+  overlay: 'ov:absolute ov:top-2 ov:left-3 ov:flex ov:flex-wrap ov:items-center ov:gap-2 ov:max-w-[calc(50%-12px)]',
+  toolbar: 'ov:relative ov:flex ov:flex-wrap ov:items-center ov:gap-1',
+}
+
+/** The Print and Present buttons (S4-R9): outline over the pages, ghost in a toolbar. */
+export function remoteButtonCls(placement: RemotePlacement): string {
+  return placement === 'overlay' ? buttonCls('outline', 'sm') : `${buttonCls('ghost')} ov:shrink-0`
+}
+
+/** A remote control's visible label: in a toolbar it is visually hidden on a coarse pointer (the icon stays). */
+export const remoteLabel = (placement: RemotePlacement, text: string): ReactElement | string =>
+  placement === 'toolbar' ? <span className="ov:coarse:sr-only">{text}</span> : text
 
 /** `lead`: controls shown first in the same bar (the remote view's Present button). Stage 4a (tiles mode, where each
- * unit is one sheet's static print unit): `noun` names the units in the range dialog (default `'pages'`), and `bar`
- * replaces the bar's own placement (the sheet viewer lays it out inline in its toolbar). */
-export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; title?: string; themeRoot: RefObject<HTMLElement | null>; lead?: ReactElement | null; noun?: 'pages' | 'sheets'; bar?: CSSProperties }): RemotePrint {
+ * unit is one sheet's static print unit): `noun` names the units in the range dialog (default `'pages'`), and
+ * `placement` lays the bar out over the pages (default) or inline in the sheet viewer's toolbar. */
+export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; title?: string; themeRoot: RefObject<HTMLElement | null>; lead?: ReactElement | null; noun?: 'pages' | 'sheets'; placement?: RemotePlacement }): RemotePrint {
   const noun = o.noun ?? 'pages'
+  const placement = o.placement ?? 'overlay'
   // A resume may replace the manifest (caps and can.print): re-render and re-read.
   const [, setManifestRev] = useState(0)
   useEffect(() => doc.onManifestChange?.(() => setManifestRev((n) => n + 1)), [doc])
@@ -148,34 +165,42 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
   }
 
   const numberInput = (label: 'From' | 'To', key: 'from' | 'to') => (
-    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{label}
+    <label className="ov:inline-flex ov:items-center ov:gap-2 ov:text-sm">{label}
       <input type="number" min={1} max={count} step={1} value={range![key]} ref={key === 'from' ? fromInput : undefined}
         onChange={(e) => { const v = e.target.value; setRange((r) => r && { ...r, [key]: v }) }}
-        style={{ ...SURFACE, width: '5em', background: 'var(--ov-color-field, #fff)', border: '1px solid var(--ov-color-input, #8b8b93)' }} />
+        className={`${inputBaseCls} ov:w-20`} />
     </label>
   )
   const running = progress !== undefined
   const ui = allowed || notice || o.lead ? (
-    <div data-ov-remote-chrome="" style={o.bar ?? BAR}>
+    <div data-ov-remote-chrome="" className={BAR[placement]}>
       {o.lead}
-      {allowed ? <button type="button" data-ov-print-button="" ref={printBtn} disabled={running} onClick={start} style={BUTTON}>Print</button> : null}
+      {allowed ? (
+        <button type="button" data-ov-print-button="" ref={printBtn} disabled={running} onClick={start} className={remoteButtonCls(placement)}>
+          <Icon icon={Printer} name="printer" size={14} />{remoteLabel(placement, 'Print')}
+        </button>
+      ) : null}
       {running ? (
-        <span style={{ ...SURFACE, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <span className="ov:inline-flex ov:items-center ov:gap-2 ov:rounded-control ov:border ov:border-border ov:bg-surface ov:px-2 ov:py-0.5 ov:text-sm ov:text-muted">
           <span aria-live="polite">Preparing pages {progress.done} of {progress.total}…</span>
-          <button type="button" onClick={() => { job.current?.abort() ; job.current = null; setProgress(undefined) }} style={BUTTON}>Cancel</button>
+          <button type="button" onClick={() => { job.current?.abort() ; job.current = null; setProgress(undefined) }} className={buttonCls('ghost', 'sm')}>Cancel</button>
         </span>
       ) : null}
-      {notice ? <span role="alert" data-ov-print-notice="" style={{ ...SURFACE, overflowWrap: 'anywhere' }}>{notice}</span> : null}
+      {notice ? <span role="alert" data-ov-print-notice="" className={`${errorAlertCls} ov:bg-surface ov:wrap-anywhere`}>{notice}</span> : null}
       {range && allowed ? (
-        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Print ${noun}`} data-ov-remote-chrome="" onKeyDown={onDialogKey}
-          style={{ ...SURFACE, position: 'absolute', top: '100%', left: 0, marginTop: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 220, zIndex: 7, boxShadow: 'var(--ov-shadow-popover, 0 4px 12px rgba(0,0,0,.2))' }}>
-          <strong>Print {noun}</strong>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>{numberInput('From', 'from')}{numberInput('To', 'to')}</div>
-          {caps?.maxPages != null ? <div>Up to {caps.maxPages} {noun} per print.</div> : null}
-          {caps?.maxSessionPages != null ? <div>Up to {caps.maxSessionPages} {noun} in this session.</div> : null}
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button type="button" onClick={closeDialog} style={BUTTON}>Cancel</button>
-            <button type="button" disabled={!valid} onClick={submit} style={BUTTON}>Print</button>
+        // The modal shell (S4-R5): a press on the scrim neither closes the dialog nor moves focus out of it.
+        <div className={dialogBackdropCls} onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault() }}>
+          <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Print ${noun}`} data-ov-remote-chrome="" onKeyDown={onDialogKey} className={dialogPanelCls}>
+            <div className="ov:flex ov:flex-col ov:gap-3">
+              <h2 className={dialogTitleCls}>Print {noun}</h2>
+              <div className="ov:flex ov:flex-wrap ov:gap-3">{numberInput('From', 'from')}{numberInput('To', 'to')}</div>
+              {caps?.maxPages != null ? <div className={footnoteCls}>Up to {caps.maxPages} {noun} per print.</div> : null}
+              {caps?.maxSessionPages != null ? <div className={footnoteCls}>Up to {caps.maxSessionPages} {noun} in this session.</div> : null}
+              <div className="ov:flex ov:justify-end ov:gap-2 ov:pt-3">
+                <button type="button" onClick={closeDialog} className={buttonCls('outline')}>Cancel</button>
+                <button type="button" disabled={!valid} onClick={submit} className={buttonCls('default')}>Print</button>
+              </div>
+            </div>
           </div>
         </div>
       ) : null}

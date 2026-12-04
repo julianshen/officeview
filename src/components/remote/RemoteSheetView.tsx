@@ -20,7 +20,7 @@ import type { XlsxDocument } from '../../xlsx/types'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import type { ThemeMode } from '../theme'
 import { useRemotePrint } from './RemotePrint'
-import { TEXT_UNAVAILABLE } from './textUnavailable'
+import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 import { copyFailure } from './RemoteText'
 
 export interface RemoteSheetViewProps {
@@ -51,14 +51,11 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
   return shell
 }
 
-/** The print controls sit in the viewer's toolbar, laid out inline (the dialog opens under them). */
-const INLINE_BAR: CSSProperties = { position: 'relative', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }
-
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
   const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame } = props
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
-  const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', bar: INLINE_BAR, ...(title !== undefined ? { title } : {}) })
+  const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
   // §10: a session that ends says so once; recovery is a host-driven re-open.
   const [ended, setEnded] = useState<string>()
   useEffect(() => {
@@ -75,7 +72,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
   const a11y = sheetView ? doc.manifest.caps.a11y : 'off'
   return (
     <div ref={root} data-ov-remote-sheet="" className={className} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, ...style }}>
-      {ended ? <div role="alert" data-stream-error={ended}>Viewing session ended ({ended}).</div> : null}
+      {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView}

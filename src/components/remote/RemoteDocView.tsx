@@ -8,20 +8,21 @@
  * (Present button, F5, the `present()` handle): the eager start in present.ts
  * over this view's show host, then the lazy remote show (stream/remote/show.ts).
  * There is no zoom.
- * With copy and text a11y both off the view says "text unavailable in this
- * viewing mode" once.
+ * With copy and text a11y both off the view says `TEXT_UNAVAILABLE` once.
  * Stage 4a: a tiles-mode session (`document.sheets` set) is routed, before any
  * units-mode hook runs, to the lazy RemoteSheetView (the interactive sheet
  * viewer over server tiles); no unit, text or a11y request is sent for it.
  */
+import { Presentation } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement } from 'react'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import { presentRemote } from '../../stream/remote/present-start'
 import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type SlideShowDiagnostic, type SlideShowMotion } from '../present'
 import { themeRootProps, type ThemeMode } from '../theme'
-import { BUTTON, useRemotePrint } from './RemotePrint'
+import { Icon } from '../Icon'
+import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText } from './RemoteText'
-import { TEXT_UNAVAILABLE } from './textUnavailable'
+import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 
 export interface RemoteDocViewProps {
   document: RemoteOfficeDoc
@@ -98,7 +99,11 @@ function RemoteUnitsView({
     return () => { presentRef.current = null }
   })
   const presentButton = present.offered
-    ? <button type="button" data-ov-present-button="" onClick={() => void present.start({ from: 'beginning' }).catch(() => {})} style={BUTTON}>Present</button>
+    ? (
+      <button type="button" data-ov-present-button="" onClick={() => void present.start({ from: 'beginning' }).catch(() => {})} className={remoteButtonCls('overlay')}>
+        <Icon icon={Presentation} name="presentation" size={14} />Present
+      </button>
+    )
     : null
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, lead: presentButton, ...(title !== undefined ? { title } : {}) })
   // The observer below is created per document; it reaches the latest a11y handler through this ref.
@@ -170,9 +175,9 @@ function RemoteUnitsView({
         {text.bar || print.ui ? <div data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, height: 0, zIndex: 6 }}>{print.ui}{text.bar}</div> : null}
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" style={{ minHeight: '1lh' }}>{text.message ?? (textOff ? TEXT_UNAVAILABLE : '')}</div>
-        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="">{present.notice}</div> : null}
-        {ended ? <div role="alert" data-stream-error={ended}>Viewing session ended ({ended}).</div> : null}
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? (textOff ? TEXT_UNAVAILABLE : '')}</div>
+        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}
+        {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: pageGapPx, padding: pageGapPx }}>
           {units.map((u, i) => (
             <UnitWrap key={i} index={i} w={u.w} h={u.h} boxes={text.boxes(i)} layer={text.layer(i)} {...(text.onPointerDown ? { onPointerDown: text.onPointerDown } : {})}>
