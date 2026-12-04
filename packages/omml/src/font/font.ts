@@ -6,6 +6,8 @@ import { outlineBounds, type GlyphBounds } from './bounds'
 import { CffRefusal, readCff, type CffFont } from './cff'
 import { drawGlyph, type GlyphOutline } from './charstring'
 import { readCmap, type CodePointMap } from './cmap'
+import { readSsty } from './gsub'
+import { readMathTable, type GlyphConstruction, type MathKernCorner, type MathTable } from './math-table'
 import { FontReadError, Reader } from './reader'
 import { readDirectory, type TableDirectory } from './sfnt'
 
@@ -30,6 +32,19 @@ export interface MathFont {
   outline(glyphId: number): GlyphOutline | FontRefusal
   /** Exact bounds including curve extrema; undefined for an empty or unreadable glyph. */
   glyphBounds(glyphId: number): GlyphBounds | undefined
+  /** Every MathConstants field, keyed by its OpenType name (e.g. `AxisHeight`). */
+  readonly constants: Readonly<Record<string, number>>
+  readonly minConnectorOverlap: number
+  /** 0 when absent. */
+  italicCorrection(glyphId: number): number
+  topAccentAttachment(glyphId: number): number | undefined
+  isExtendedShape(glyphId: number): boolean
+  /** The kern at `height` for a corner: kern i applies for heights in [height i-1, height i). 0 when absent. */
+  mathKern(glyphId: number, corner: MathKernCorner, height: number): number
+  verticalConstruction(glyphId: number): GlyphConstruction | undefined
+  horizontalConstruction(glyphId: number): GlyphConstruction | undefined
+  /** The `ssty` alternate for script level 1 or 2, or `glyphId` when there is none. */
+  scriptVariant(glyphId: number, level: 1 | 2): number
 }
 
 class Refusal {
@@ -54,7 +69,48 @@ class LoadedFont implements MathFont {
     private readonly advances: Uint16Array,
     private readonly cmap: CodePointMap,
     private readonly cff: CffFont,
-  ) {}
+    private readonly math: MathTable,
+    private readonly ssty: Map<number, [number, number]>,
+  ) {
+    this.constants = math.constants
+    this.minConnectorOverlap = math.minConnectorOverlap
+  }
+
+  readonly constants: Readonly<Record<string, number>>
+  readonly minConnectorOverlap: number
+
+  italicCorrection(glyphId: number): number {
+    return this.math.italicCorrections.get(glyphId) ?? 0
+  }
+
+  topAccentAttachment(glyphId: number): number | undefined {
+    return this.math.topAccentAttachments.get(glyphId)
+  }
+
+  isExtendedShape(glyphId: number): boolean {
+    return this.math.extendedShapes.has(glyphId)
+  }
+
+  mathKern(glyphId: number, corner: MathKernCorner, height: number): number {
+    const kern = this.math.kerns.get(glyphId)?.[corner]
+    if (!kern) return 0
+    let i = 0
+    while (i < kern.heights.length && height >= kern.heights[i]) i++
+    return kern.kerns[i]
+  }
+
+  verticalConstruction(glyphId: number): GlyphConstruction | undefined {
+    return this.math.vertical.get(glyphId)
+  }
+
+  horizontalConstruction(glyphId: number): GlyphConstruction | undefined {
+    return this.math.horizontal.get(glyphId)
+  }
+
+  scriptVariant(glyphId: number, level: 1 | 2): number {
+    const pair = this.ssty.get(glyphId)
+    return pair ? pair[level - 1] : glyphId
+  }
 
   glyphForCodePoint(cp: number): number {
     return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? this.cmap(cp) : 0
@@ -109,7 +165,9 @@ function load(bytes: Uint8Array): MathFont {
   const advances = new Uint16Array(numGlyphs)
   for (let g = 0; g < numGlyphs; g++) advances[g] = g < hMetrics ? hmtx.u16(g * 4) : advances[hMetrics - 1]
   const cff = readCff(need(tables, 'CFF '))
-  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs), cff)
+  const math = readMathTable(need(tables, 'MATH'))
+  const ssty = readSsty(tables.get('GSUB'))
+  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs), cff, math, ssty)
 }
 
 /** Reads a math font. Returns a refusal for anything it cannot read faithfully; never throws. */
