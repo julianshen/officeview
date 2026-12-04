@@ -8,20 +8,21 @@
  * (Present button, F5, the `present()` handle): the eager start in present.ts
  * over this view's show host, then the lazy remote show (stream/remote/show.ts).
  * There is no zoom.
- * With copy and text a11y both off the view says "text unavailable in this
- * viewing mode" once.
+ * With copy and text a11y both off the view says `TEXT_UNAVAILABLE` once.
  * Stage 4a: a tiles-mode session (`document.sheets` set) is routed, before any
  * units-mode hook runs, to the lazy RemoteSheetView (the interactive sheet
  * viewer over server tiles); no unit, text or a11y request is sent for it.
  */
+import { Presentation } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement } from 'react'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import { presentRemote } from '../../stream/remote/present-start'
 import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type SlideShowDiagnostic, type SlideShowMotion } from '../present'
 import { themeRootProps, type ThemeMode } from '../theme'
-import { BUTTON, useRemotePrint } from './RemotePrint'
+import { Icon } from '../Icon'
+import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText } from './RemoteText'
-import { TEXT_UNAVAILABLE } from './textUnavailable'
+import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 
 export interface RemoteDocViewProps {
   document: RemoteOfficeDoc
@@ -53,6 +54,9 @@ export { TEXT_UNAVAILABLE }
  * marked data-ov-remote-chrome) never prints. Owned by this view, so local
  * documents' print behaviour is untouched. */
 const PRINT_CSS = '@media print { [data-ov-remote-chrome] { display: none !important; } }'
+/** The floating Print/Present row: its 8 px offset (`ov:top-2`) plus one kit control, 44 px on a coarse pointer. */
+const CONTROL_ROW_HEIGHT = 'ov:h-[calc(8px+var(--ov-control-height))] ov:coarse:h-[calc(8px+max(var(--ov-control-height),44px))]'
+const CONTROL_ROW_TOP = 'ov:top-[calc(8px+var(--ov-control-height))] ov:coarse:top-[calc(8px+max(var(--ov-control-height),44px))]'
 /** The view's own print guard, so hiding the screen canvases never depends on
  * officeview.css being loaded: this instance's root is display:none in print
  * media. CSS string escaping (as in PagedChrome), not identifier escaping:
@@ -98,7 +102,11 @@ function RemoteUnitsView({
     return () => { presentRef.current = null }
   })
   const presentButton = present.offered
-    ? <button type="button" data-ov-present-button="" onClick={() => void present.start({ from: 'beginning' }).catch(() => {})} style={BUTTON}>Present</button>
+    ? (
+      <button type="button" data-ov-present-button="" onClick={() => void present.start({ from: 'beginning' }).catch(() => {})} className={remoteButtonCls('overlay')}>
+        <Icon icon={Presentation} name="presentation" size={14} />Present
+      </button>
+    )
     : null
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, lead: presentButton, ...(title !== undefined ? { title } : {}) })
   // The observer below is created per document; it reaches the latest a11y handler through this ref.
@@ -166,13 +174,21 @@ function RemoteUnitsView({
       <style>{PRINT_CSS}</style>
       <div ref={scroller} data-officeview-root="" role="document" aria-label={title ?? doc.manifest.name} tabIndex={0}
         style={{ overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)' }}>
-        {/* The floating search bar stays at the top of the scroller (zero height: no layout change). */}
-        {text.bar || print.ui ? <div data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, height: 0, zIndex: 6 }}>{print.ui}{text.bar}</div> : null}
         {/* One line is always reserved: a copy message coming or going must not
-            shift the units under a drag in progress. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" style={{ minHeight: '1lh' }}>{text.message ?? (textOff ? TEXT_UNAVAILABLE : '')}</div>
-        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="">{present.notice}</div> : null}
-        {ended ? <div role="alert" data-stream-error={ended}>Viewing session ended ({ended}).</div> : null}
+            shift the units under a drag in progress. It comes first, so no floating control covers it. */}
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? (textOff ? TEXT_UNAVAILABLE : '')}</div>
+        {/* The floating controls stay at the top of the scroller (zero height: opening Find moves nothing). Under the
+            Print/Present row, the search bar floats one row lower, so on a narrow view it never covers those buttons. */}
+        {text.bar || print.ui ? (
+          <div data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, height: 0, zIndex: 6 }}>
+            {print.ui}
+            {text.bar && print.ui ? <div className={`ov:absolute ov:inset-x-0 ${CONTROL_ROW_TOP}`}>{text.bar}</div> : text.bar}
+          </div>
+        ) : null}
+        {/* The Print/Present row's own space, so it covers neither the notice nor the first unit at rest. */}
+        {print.ui ? <div aria-hidden="true" data-ov-remote-chrome="" className={CONTROL_ROW_HEIGHT} /> : null}
+        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}
+        {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: pageGapPx, padding: pageGapPx }}>
           {units.map((u, i) => (
             <UnitWrap key={i} index={i} w={u.w} h={u.h} boxes={text.boxes(i)} layer={text.layer(i)} {...(text.onPointerDown ? { onPointerDown: text.onPointerDown } : {})}>

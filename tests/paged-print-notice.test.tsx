@@ -24,4 +24,18 @@ describe('print notice', () => {
     expect(dismiss.querySelector('svg[data-icon="x"]')).not.toBeNull()
     expect(dismiss.textContent).toBe('')
   })
+
+  it('the shown notice is a kit alert on the surface and Dismiss is a kit icon button', async () => {
+    const { OfficeDoc } = await import('../src/components/OfficeDoc')
+    const { printLoader } = await import('../src/components/paged/PagedChrome')
+    const { alertCls, iconButtonCls } = await import('../src/components/ui/kit')
+    vi.spyOn(printLoader, 'load').mockRejectedValue(new Error('network'))
+    const view = render(<OfficeDoc document={docxModel(['one'])} />)
+    await waitFor(() => expect(view.container.querySelector('[data-ov-print-notice]')).not.toBeNull())
+    fireEvent.keyDown(view.getByRole('region'), { key: 'p', ctrlKey: true })
+    const dismiss = await view.findByRole('button', { name: 'Dismiss print notice' })
+    const box = view.container.querySelector('[data-ov-print-notice]') as HTMLElement
+    expect(box.className).toBe(`${alertCls} ov:flex ov:items-center ov:gap-2 ov:bg-surface ov:shadow-popover`)
+    expect(dismiss.className.split(' ')).toEqual(expect.arrayContaining(iconButtonCls.split(' ')))
+  })
 })

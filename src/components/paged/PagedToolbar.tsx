@@ -5,13 +5,15 @@
  * name, Find collapsed to an icon button, and Fit/Copy/Print in a More menu.
  * Presentational: all document state arrives as props (see PagedChrome).
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, Minus, MoveHorizontal, Plus, Presentation, Printer, Search } from 'lucide-react'
 import { showLoader } from '../present'
 import { Icon } from '../Icon'
 import { MoreMenu, type MoreItem } from './MoreMenu'
+import { Menu, MenuItem } from '../ui/menu'
+import { buttonCls, iconButtonCls } from '../ui/kit'
 import { m } from 'motion/react'
-import { Pop, Presence, popover, Tick, tick, useMotionProps } from '../motion/presets'
+import { Presence, Tick, tick, useMotionProps } from '../motion/presets'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
 import type { PagedKind } from './PagedStatus'
 
@@ -53,11 +55,18 @@ export interface PagedToolbarProps {
 
 const BLOCKED = 'Copy blocked — press ⌘C'
 const COPY_STATE = { idle: 'idle', done: 'copied', failed: 'blocked' } as const
-const MOTION = 'ov:transition-colors ov:duration-150 ov:motion-reduce:transition-none'
-const FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
-const BASE = `ov:inline-flex ov:items-center ov:justify-center ov:gap-1 ov:shrink-0 ov:py-0 ov:px-1 ov:rounded-control ov:bg-transparent ov:border-0 ov:text-icon ov:cursor-pointer ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:cursor-default ov:aria-pressed:bg-header-active ov:aria-pressed:text-accent ${MOTION} ${FOCUS}`
-/** Regular: 28px controls in a 40px bar (44px on a coarse pointer); compact: 44px. */
-const button = (compact: boolean) => `${BASE} ${compact ? 'ov:min-h-11 ov:min-w-11' : 'ov:h-7 ov:min-w-7 ov:coarse:min-h-11 ov:coarse:min-w-11'}`
+/** Kit ghost icon buttons. Regular: 30px in a 40px bar (44px on a coarse pointer); compact: 44px on any pointer. */
+const button = (compact: boolean) => `${iconButtonCls} ov:shrink-0 ov:aria-pressed:bg-hover ov:aria-pressed:text-text ov:disabled:text-muted${compact ? ' ov:min-h-11 ov:min-w-11' : ''}`
+const READOUT = 'ov:shrink-0 ov:min-w-11 ov:tabular-nums'
+/** The zoom readout: a small ghost button; compact keeps px-1 so it is no wider at 375px. */
+const readout = (compact: boolean) => compact
+  ? `${buttonCls('ghost', 'sm').replace('ov:px-2', 'ov:px-1')} ${READOUT} ov:min-h-11`
+  : `${buttonCls('ghost', 'sm')} ${READOUT}`
+/** Copy grows to show "Copied", so it has a minimum width, not a fixed size. */
+const copyButton = (btn: string) => `${btn.replace('ov:size-(--ov-control-height) ov:p-0', 'ov:h-(--ov-control-height) ov:min-w-(--ov-control-height) ov:px-1.5 ov:py-0')} ov:data-[state=copied]:text-text`
+/** Compact drops the in-group gaps, and only the position text may shrink: at 375px seven 44px targets leave it about 59px, and a 4-digit count needs more. */
+const navGroup = (compact: boolean) => compact ? 'ov:flex ov:items-center ov:gap-0 ov:min-w-0 ov:shrink' : 'ov:flex ov:items-center ov:gap-0.5 ov:shrink-0'
+const POSITION = 'ov:px-1 ov:text-sm ov:text-text ov:tabular-nums ov:whitespace-nowrap'
 const DIVIDER = 'ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border'
 /** Compact drops the group dividers: 44px targets need the width at 375px. */
 const divider = (compact: boolean) => (compact ? null : <span className={DIVIDER} aria-hidden="true" />)
@@ -67,11 +76,6 @@ const isInput = (t: unknown): t is HTMLInputElement => (t as Element | null)?.ta
 
 /** Where focus goes when the layout crosses the compact threshold. */
 const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 'more', more: 'fit', find: 'search', present: 'more', 'present-more': 'more' }
-
-const MENU_ITEM = [
-  'ov:flex ov:w-full ov:items-center ov:gap-2 ov:py-0 ov:px-3 ov:min-h-11 ov:text-left ov:text-base ov:text-text ov:bg-transparent ov:border-0 ov:cursor-pointer',
-  'ov:hover:bg-hover ov:focus-visible:bg-hover ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:-outline-offset-2 ov:focus-visible:outline-ring',
-].join(' ')
 
 /** Present items for the compact More menu (the split control does not fit
  * at 375px): a start moves focus into the show, so the menu must not steal
@@ -88,13 +92,7 @@ const presentationItems = (present: NonNullable<PagedToolbarProps['present']>): 
  * the More-menu keyboard contract: opens on the first item, Arrow/Home/End
  * move, Escape and Tab and outside clicks close it and return focus. */
 function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; buttonClass: string }): ReactElement {
-  const id = useId()
-  const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const button = useRef<HTMLButtonElement | null>(null)
-  const menu = useRef<HTMLDivElement | null>(null)
-  const close = () => { setOpen(false); button.current?.focus() }
-  const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^=menuitem]') ?? [])]
 
   // Preload hint (spec §4.1, §5.3): one fetch per control; the catch keeps an
   // offline hover from surfacing an unhandled rejection. Every hint also
@@ -114,43 +112,11 @@ function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; bu
     void showLoader.load().catch(() => {}).finally(() => setBusy(false))
   }
 
-  useEffect(() => {
-    if (!open) return
-    entries()[0]?.focus()
-    const outside = (e: Event) => {
-      const t = e.target as Node
-      if (!menu.current?.contains(t) && !button.current?.contains(t)) close()
-    }
-    const doc = button.current?.ownerDocument ?? document
-    doc.addEventListener('pointerdown', outside, true)
-    return () => doc.removeEventListener('pointerdown', outside, true)
-  }, [open])
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const list = entries()
-    const i = list.indexOf(menu.current?.ownerDocument.activeElement as HTMLElement)
-    const go = (n: number) => { e.preventDefault(); list[(n + list.length) % list.length]?.focus() }
-    if (e.key === 'ArrowDown') go(i + 1)
-    else if (e.key === 'ArrowUp') go(i - 1)
-    else if (e.key === 'Home') go(0)
-    else if (e.key === 'End') go(list.length - 1)
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() }
-    else if (e.key === 'Tab') setOpen(false)
-  }
-
+  // a start moves focus into the show host: the item closes without refocusing
   const item = (label: string, from: 'beginning' | 'current', presenterView?: boolean) => (
-    <button
-      key={label}
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      // a start moves focus into the show host: close without refocusing
-      onClick={() => { start(from, presenterView); setOpen(false) }}
-      className={MENU_ITEM}
-    >
-      <Icon icon={Presentation} name="presentation" />
+    <MenuItem key={label} keepFocus icon={<Icon icon={Presentation} name="presentation" size={14} />} onSelect={() => start(from, presenterView)}>
       {label}
-    </button>
+    </MenuItem>
   )
 
   return (
@@ -171,38 +137,31 @@ function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; bu
           ? <Icon icon={Loader2} name="loader" className="ov:motion-safe:animate-spin" />
           : <Icon icon={Presentation} name="presentation" />}
       </button>
-      <button
-        ref={button}
-        type="button"
-        aria-label="Present options"
-        title="Present options"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={id}
-        data-ov-control="present-more"
-        onPointerEnter={preload}
-        onFocus={preload}
-        onClick={(e) => { preload(e); setOpen((o) => !o) }}
-        className={p.buttonClass}
+      <Menu
+        label="Present options"
+        align="start"
+        touch={false}
+        refocusOnOutside
+        trigger={(t) => (
+          <button
+            {...t}
+            type="button"
+            aria-label="Present options"
+            title="Present options"
+            data-ov-control="present-more"
+            onPointerEnter={preload}
+            onFocus={preload}
+            onClick={(e) => { preload(e); t.onClick() }}
+            className={p.buttonClass}
+          >
+            <Icon icon={ChevronDown} name="chevron-down" />
+          </button>
+        )}
       >
-        <Icon icon={ChevronDown} name="chevron-down" />
-      </button>
-      <Presence>{open && (
-        <Pop
-          key="present-menu"
-          v={popover}
-          ref={menu}
-          id={id}
-          role="menu"
-          aria-label="Present options"
-          onKeyDown={onKeyDown}
-          className="ov:absolute ov:left-0 ov:top-full ov:mt-1 ov:z-10 ov:min-w-44 ov:py-1 ov:bg-surface ov:text-text ov:border ov:border-border ov:rounded-panel ov:shadow-popover"
-        >
-          {item('From beginning', 'beginning')}
-          {item('From current slide', 'current')}
-          {item('Presenter View', 'beginning', true)}
-        </Pop>
-      )}</Presence>
+        {item('From beginning', 'beginning')}
+        {item('From current slide', 'current')}
+        {item('Presenter View', 'beginning', true)}
+      </Menu>
     </div>
   )
 }
@@ -311,17 +270,17 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
         if (input) { input.focus(); (input as HTMLInputElement).select() }
       }}
       style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'] }}
-      className={`ov:flex ov:items-center ov:shrink-0 ov:min-w-0 ${compact ? 'ov:gap-0 ov:px-1 ov:py-0.5' : 'ov:gap-1 ov:px-2 ov:py-1.5'} ov:bg-chrome ov:text-text ov:border-b ov:border-border ov:text-base`}
+      className={`ov:flex ov:items-center ov:shrink-0 ov:min-w-0 ${compact ? 'ov:gap-0 ov:px-1 ov:py-0' : 'ov:gap-1 ov:px-2 ov:py-0'} ov:bg-chrome ov:text-text ov:border-b ov:border-border ov:text-base`}
     >
       {!compact && p.title && (
-        <span data-testid="officeview-title" title={p.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-[600] ov:px-1">{p.title}</span>
+        <span data-testid="officeview-title" title={p.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium ov:px-1">{p.title}</span>
       )}
       {present && !compact && <PresentMenu present={present} buttonClass={btn} />}
       <span className="ov:flex-1" />
       {!(compact && findOpen) && (
-        <div className="ov:flex ov:items-center ov:gap-0 ov:shrink-0">
+        <div className={navGroup(compact)}>
           <button type="button" data-ov-control="prev" aria-label={`Previous ${unit}`} disabled={p.current <= 1} onClick={p.onPrev} className={btn}><Icon icon={ChevronLeft} name="chevron-left" /></button>
-          <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} className="ov:px-1 ov:whitespace-nowrap ov:tabular-nums ov:text-text">
+          <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} title={compact && p.total > 0 ? `${p.current} / ${p.total}` : undefined} className={compact ? `${POSITION.replace('ov:px-1', 'ov:px-0')} ov:min-w-0 ov:overflow-hidden ov:text-ellipsis` : POSITION}>
             {/* no numeric position until the pages are known */}
             {p.total > 0 ? <>{kind === 'slides' && !compact ? 'Slide ' : ''}{p.current} / {p.total}</> : '—'}
           </span>
@@ -331,9 +290,9 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       {p.showZoom && !(compact && findOpen) && (
         <>
           {divider(compact)}
-          <div data-testid="officeview-zoom-controls" className="ov:flex ov:items-center ov:gap-0 ov:shrink-0">
+          <div data-testid="officeview-zoom-controls" className={`ov:flex ov:items-center ${compact ? 'ov:gap-0' : 'ov:gap-0.5'} ov:shrink-0`}>
             <button type="button" data-ov-control="zoom-out" aria-label="Zoom out" disabled={p.zoom <= 1} onClick={p.onZoomOut} className={btn}><Icon icon={Minus} name="minus" /></button>
-            <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={`${btn} ov:min-w-11 ov:text-sm ov:font-[600] ov:tabular-nums ov:text-text`}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
+            <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(compact)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
             <button type="button" data-ov-control="zoom-in" aria-label="Zoom in" onClick={p.onZoomIn} className={btn}><Icon icon={Plus} name="plus" /></button>
             {!compact && <button type="button" data-ov-control="fit" aria-label="Fit to width" aria-pressed={p.fitActive} onClick={p.onFit} className={btn}>{fitIcon}</button>}
           </div>
@@ -365,7 +324,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
               title={p.copyState === 'failed' ? BLOCKED : 'Copy selection'}
               disabled={!p.copyEnabled}
               onClick={p.onCopy}
-              className={`${btn} ov:data-[state=copied]:text-accent`}
+              className={copyButton(btn)}
             >
               {copyIcon}
               <Presence>{p.copyState === 'done' && <m.span key="copied" {...copied} className="ov:text-sm ov:text-text">Copied</m.span>}</Presence>

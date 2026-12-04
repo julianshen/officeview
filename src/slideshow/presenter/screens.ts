@@ -19,6 +19,7 @@
  * failures are diagnosed separately, never as `popup-blocked`.
  */
 import { preparedPlacement, type PresentFullscreenOptions, type ScreenDetails, type ScreenLike } from '../../components/present'
+import { buttonCls } from '../../components/ui/kit'
 import type { DiagnosticSink, SlideShowDiagnostic } from '../types'
 
 export type { ScreenDetails, ScreenLike }
@@ -272,6 +273,7 @@ export function createDragHint(doc: Document, options?: DragHintOptions): HTMLEl
   hint.textContent = 'Drag this presenter window to your other display. '
   const dismiss = doc.createElement('button')
   dismiss.type = 'button'
+  dismiss.className = buttonCls('outline', 'sm')
   dismiss.textContent = 'Dismiss'
   dismiss.onclick = () => {
     markDragHintDismissed(storage)

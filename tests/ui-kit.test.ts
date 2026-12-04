@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
-  alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, focusRing, footnoteCls, iconButtonCls, inputCls,
-  menuItemCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, tabCls,
+  alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, focusRing, footnoteCls, iconButtonCls, inputBaseCls, inputCls,
+  menuItemCls, menuItemTouchCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, tabCls,
 } from '../src/components/ui/kit'
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
@@ -129,12 +129,27 @@ describe('ui kit', () => {
     expect(focusRing).toContain('ov:focus-visible:outline-offset-2')
   })
 
+  it('stage 4 pieces: inputBaseCls is inputCls without the width, menuItemTouchCls is 44 px on any pointer, errorAlertCls is the error alert', () => {
+    expect(inputCls).toBe(`${inputBaseCls} ov:w-full`)
+    expect(inputBaseCls.split(/\s+/).some(t => t.startsWith('ov:w-'))).toBe(false)
+    const touch = menuItemTouchCls.split(/\s+/)
+    expect(touch).toContain('ov:min-h-11')
+    expect(touch).not.toContain('ov:coarse:min-h-11')
+    expect(touch).not.toContain('ov:coarse:min-w-11')
+    expect(errorAlertCls).toBe(alertCls.replace('ov:text-text', 'ov:text-error'))
+    expect(errorAlertCls.split(/\s+/)).toContain('ov:text-error')
+    expect(errorAlertCls.split(/\s+/)).not.toContain('ov:text-text')
+    for (const cls of [menuItemCls, menuItemTouchCls]) {
+      for (const t of ['ov:aria-disabled:text-muted', 'ov:aria-disabled:opacity-50', 'ov:aria-disabled:cursor-default']) expect(cls.split(/\s+/)).toContain(t)
+    }
+  })
+
   it('every control builder declares colour, background, padding and border (spec §6.8 host isolation)', () => {
     // The same rule as tests/xlsx-viewer-visual-review.test.tsx: a host sheet (`.app button { padding: 20px }`) must not reach a kit control.
     const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|on-destructive|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
     const controls = [
       ...(['default', 'outline', 'ghost', 'destructive'] as const).flatMap(v => (['default', 'sm', 'icon'] as const).map(size => buttonCls(v, size))),
-      inputCls, selectCls, checkboxCls, menuItemCls, radioCls, tabCls(true), tabCls(false),
+      inputCls, selectCls, checkboxCls, menuItemCls, radioCls, tabCls(true), tabCls(false), menuItemTouchCls, inputBaseCls,
     ]
     for (const cls of controls) {
       const tokens = cls.split(/\s+/)

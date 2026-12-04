@@ -163,6 +163,15 @@ A `theme="system"` viewer switches its dark set inside
 override it there. Two viewers on one page resolve their own tokens, so each can
 have its own theme and overrides.
 
+Presenter View is its own theme root, always dark: it re-declares the dark
+tokens, so a rule aimed only at the viewer's theme root (by class or
+`data-ov-instance`) doesn't reach the in-page (single-screen) Presenter View.
+To restyle it, set `--ov-color-*` on `[data-officeview-presenter-view]`. Your
+linked (`<link rel="stylesheet">`) and `<style>` sheets are copied into the
+presenter window, so a rule there reaches it too. Constructed sheets in
+`document.adoptedStyleSheets` are not copied: put the rule in a linked or
+`<style>` sheet if the presenter window must see it.
+
 Colour tokens (`--ov-color-<name>`):
 
 | Token | Light | Dark | Used for |
@@ -543,8 +552,9 @@ server paints the mark. A copy that takes the server too long says "This
 selection took too long to copy. Try a smaller selection." A dropped connection
 resumes the same session within the server's grace period (30 seconds in the
 reference server, `detachGraceMs`). A session that ends shows
-"Viewing session ended (<code>)" and calls `onStreamNotice` with that code; to
-recover, pass a new source.
+"This viewing session has ended." (the code is on the alert's
+`data-stream-error`) and calls `onStreamNotice` with that code; to recover,
+pass a new source.
 
 The stream client is a lazy chunk, so pages that only load files never download
 it, and byte sources load exactly as before. A `StreamSource` never reaches

@@ -29,7 +29,10 @@ export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize =
 /** A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). */
 export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:hover:bg-hover ${buttonSizes.icon}`
 
-export const inputCls = `ov:h-(--ov-control-height) ov:w-full ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
+/** A text input without a width, for a caller that sets its own (`inputCls` is this at full width). */
+export const inputBaseCls = `ov:h-(--ov-control-height) ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
+
+export const inputCls = `${inputBaseCls} ov:w-full`
 
 export const selectCls = `${inputCls} ov:pr-7 ov:select-chevron`
 
@@ -40,7 +43,13 @@ export const checkboxCls = nativeChoice
 
 export const radioCls = nativeChoice
 
-export const menuItemCls = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-item ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ov:disabled:text-muted ${disabled} ${coarseTarget} ${focusRing}`
+/** A menu row; an `aria-disabled` row (one kept in the arrow order) looks like a `disabled` one. */
+const menuItemBase = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-item ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ov:disabled:text-muted ${disabled} ov:aria-disabled:text-muted ov:aria-disabled:opacity-50 ov:aria-disabled:cursor-default ${focusRing}`
+
+export const menuItemCls = `${menuItemBase} ${coarseTarget}`
+
+/** A menu row 44 px tall on any pointer, for menus opened from the compact toolbar (compact is decided by width, not pointer). */
+export const menuItemTouchCls = `${menuItemBase} ov:min-h-11`
 
 const popoverSurface = 'ov:rounded-panel ov:border ov:border-border ov:shadow-popover ov:bg-surface ov:text-text'
 
@@ -84,3 +93,6 @@ export const sectionLabelCls = 'ov:text-xs ov:font-medium ov:text-muted ov:px-2 
 export const footnoteCls = 'ov:text-sm ov:text-muted'
 
 export const alertCls = 'ov:text-sm ov:text-text ov:rounded-control ov:border ov:border-border ov:px-2 ov:py-1.5'
+
+/** The alert in the error colour. */
+export const errorAlertCls = alertCls.replace('ov:text-text', 'ov:text-error')

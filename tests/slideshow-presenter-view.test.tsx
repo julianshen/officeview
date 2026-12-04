@@ -29,6 +29,7 @@ import { SlideGrid, GRID_CELL, gridWindow } from '../src/slideshow/presenter/gri
 import { diagnosticKind, PANEL_KIND } from '../src/slideshow/presenter/diagnostics'
 import { DIAGNOSTIC_CODES } from '../src/slideshow/diagnostics'
 import { previewTimeline } from '../src/slideshow/presenter/preview'
+import { buttonCls, focusRing, inputBaseCls } from '../src/components/ui/kit'
 
 type FakePopup = Window & { closeCalls: number }
 function fakePopup(): FakePopup {
@@ -914,5 +915,122 @@ describe('PR #19 review 9', () => {
     expect(r.s.surface).toBe('fullscreen')
     expect(refused()).toBeNull()
     r.s.exit()
+  })
+})
+
+describe('Presenter View on the kit (restyle stage 4, S4-R7, S4-R8)', () => {
+  const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|inherit)$/
+  const BACKGROUND = /^ov:bg-/
+  const BORDER = /^ov:border(-0)?$/
+  const missing = (els: Element[]) => els.flatMap((el) => {
+    const classes = [...el.classList]
+    const label = el.getAttribute('aria-label') ?? el.textContent ?? el.tagName
+    // padding on both axes: a lone ov:px-* lets a host rule set the block padding
+    const padded = classes.some((c) => /^ov:p-/.test(c)) || (classes.some((c) => /^ov:px-/.test(c)) && classes.some((c) => /^ov:py-/.test(c)))
+    return [
+      ...(padded ? [] : [`${label}: padding`]),
+      ...([['colour', COLOUR], ['background', BACKGROUND], ['border', BORDER]] as const).filter(([, re]) => !classes.some((c) => re.test(c))).map(([w]) => `${label}: ${w}`),
+    ]
+  })
+  const hasAll = (el: Element | null, cls: string) => {
+    expect(el).not.toBeNull()
+    const missingCls = cls.split(/\s+/).filter((c) => c && !el!.classList.contains(c))
+    expect(missingCls).toEqual([])
+  }
+  const controls = (root: ParentNode) => [...root.querySelectorAll('[data-officeview-presenter-view] :is(button, input, select, textarea)')]
+
+  it('the presenter view is a dark theme root', async () => {
+    const popup = fakePopup()
+    const r = await show(await deck(), popup)
+    const view = q(popup.document, 'section[data-officeview-presenter-view]')
+    expect(view.hasAttribute('data-ov-theme-root')).toBe(true)
+    expect(view.getAttribute('data-ov-theme')).toBe('dark')
+    r.s.exit()
+    // The single-screen swap view is forced dark too, inside the host's own theme root.
+    const b = await show(await deck(), null)
+    const swap = q(b.host, 'section[data-officeview-presenter-view]')
+    expect(swap.hasAttribute('data-ov-theme-root')).toBe(true)
+    expect(swap.getAttribute('data-ov-theme')).toBe('dark')
+    b.s.exit()
+  })
+
+  it('every presenter control carries kit classes and the §6.8 colour, background, padding and border utilities', async () => {
+    // Window host with the Window Management API (Use both screens), grid open.
+    const presenterScreen = { availLeft: 0, availTop: 0, availWidth: 1440, availHeight: 900, isPrimary: true, label: 'laptop' }
+    const audienceScreen = { availLeft: 1440, availTop: 0, availWidth: 1920, availHeight: 1080, label: 'projector' }
+    ;(window as { getScreenDetails?: unknown }).getScreenDetails = vi.fn(() => Promise.resolve({ screens: [presenterScreen, audienceScreen] }))
+    const popup = fakePopup()
+    const r = await show(await deck({ hidden: 1 }), popup, { retry: async () => 'entered' })
+    const pdoc = popup.document
+    button(pdoc, 'See all slides').click()
+    await flush()
+    const win = controls(pdoc)
+    const labels = win.map((el) => el.getAttribute('aria-label'))
+    expect(labels).toEqual(expect.arrayContaining(['Pause timer', 'Reset timer', 'Smaller notes text', 'Larger notes text', 'Previous slide', 'Next slide', 'Black screen', 'See all slides', 'Go to slide', 'Use both screens', 'End show', 'Close all slides', 'Slide 1', 'Slide 2 (hidden)', 'Slide 3']))
+    expect(missing(win)).toEqual([])
+    // After placement: Swap displays.
+    button(pdoc, 'Use both screens').click()
+    await flush()
+    expect(button(pdoc, 'Swap displays')).not.toBeNull()
+    expect(missing(controls(pdoc))).toEqual([])
+    hasAll(button(pdoc, 'Swap displays'), buttonCls('outline'))
+    r.s.exit()
+
+    // Swap host: Audience view.
+    delete (window as { getScreenDetails?: unknown }).getScreenDetails
+    const b = await show(await deck(), null)
+    expect(button(b.host, 'Show audience view')).not.toBeNull()
+    expect(missing(controls(b.host))).toEqual([])
+    hasAll(button(b.host, 'Show audience view'), buttonCls('outline'))
+    b.s.exit()
+
+    // No API: the drag hint's Dismiss, in the hint slot inside the view.
+    preparedPlacement.delete(document)
+    const p3 = fakePopup()
+    const h = await show(await deck(), p3)
+    const dismiss = q<HTMLButtonElement>(p3.document, '[data-officeview-presenter-view] [data-officeview-drag-hint] button')
+    expect(dismiss).not.toBeNull()
+    expect(missing([dismiss])).toEqual([])
+    h.s.exit()
+  })
+
+  it('Next is the primary button, Pause and Reset are ghost, Black screen shows its pressed state through aria-pressed utilities', async () => {
+    const popup = fakePopup()
+    const r = await show(await deck(), popup)
+    const pdoc = popup.document
+    hasAll(button(pdoc, 'Next slide'), buttonCls('default'))
+    for (const name of ['Previous slide', 'See all slides', 'End show']) hasAll(button(pdoc, name), buttonCls('outline'))
+    hasAll(button(pdoc, 'Black screen'), `${buttonCls('outline')} ov:aria-pressed:bg-accent ov:aria-pressed:text-on-accent`)
+    for (const name of ['Pause timer', 'Reset timer', 'Smaller notes text', 'Larger notes text']) hasAll(button(pdoc, name), buttonCls('ghost', 'sm'))
+    hasAll(q(pdoc, 'input[aria-label="Go to slide"]'), `${inputBaseCls} ov:w-20`)
+    button(pdoc, 'See all slides').click()
+    await flush()
+    hasAll(button(pdoc, 'Close all slides'), buttonCls('outline', 'sm'))
+    hasAll(q(pdoc, '[data-officeview-presenter-grid] button[data-slide="0"]'), `ov:border ov:border-border ov:bg-surface ov:text-text ov:p-1 ov:rounded-control ov:cursor-pointer ov:hover:bg-hover ${focusRing}`)
+    // Visible text stays.
+    expect(button(pdoc, 'Next slide').textContent).toBe('Next')
+    expect(button(pdoc, 'Pause timer').textContent).toBe('Pause')
+    r.s.exit()
+  })
+
+  it('the presenter stylesheet has no Fluent greys and no generic control rule', () => {
+    const css = readFileSync('src/styles/officeview.css', 'utf8')
+    const start = css.indexOf('/* Presenter View (slideshow S2-5)')
+    const end = css.indexOf('@import "tailwindcss/utilities.css"')
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const block = css.slice(start, end)
+    for (const grey of ['#201f1e', '#2b2a29', '#3b3a39', '#605e5c', '#c8c6c4', '#a19f9d']) expect(block).not.toContain(grey)
+    expect(block).not.toContain('[data-officeview-presenter-view] button,')
+    expect(block).not.toMatch(/\[data-officeview-presenter-view\] button(\[aria-pressed="true"\]|:disabled)?\s*\{/)
+    // The view's chrome reads the (forced dark) tokens.
+    expect(block).toMatch(/\[data-officeview-presenter-view\] \{[^}]*background: var\(--ov-color-chrome\);[^}]*color: var\(--ov-color-text\);[^}]*font: 14px\/1\.4 var\(--ov-font-family\);/)
+    // The focus rule only covers what has no kit focus ring.
+    expect(block).toContain('[data-ov-theme-root] [data-officeview-presenter-view] [tabindex]:not(button):focus-visible {\n  outline: 2px solid var(--ov-color-ring);\n  outline-offset: 2px;\n}')
+    // The view fills the popup window: its own ring is inset, or the window edge clips it.
+    expect(block).toContain('[data-ov-theme-root] [data-officeview-presenter-view]:focus-visible {\n  outline: 2px solid var(--ov-color-ring);\n  outline-offset: -2px;\n}')
+    // The grid's thumbnail rule keeps only geometry.
+    const thumb = /\[data-officeview-presenter-grid\] li button \{([^}]*)\}/.exec(block)![1]!
+    expect(thumb).not.toMatch(/padding|background|color|border/)
   })
 })

@@ -460,9 +460,9 @@
   height: 100%;
   padding: 12px;
   overflow: hidden;
-  background: #201f1e;
-  color: #fff;
-  font: 14px/1.4 system-ui, sans-serif;
+  background: var(--ov-color-chrome);
+  color: var(--ov-color-text);
+  font: 14px/1.4 var(--ov-font-family);
   outline: none;
 }
 [data-ov-theme-root] [data-officeview-presenter-sr] {
@@ -510,7 +510,7 @@
 }
 [data-ov-theme-root] [data-officeview-presenter-panes] figcaption {
   margin-top: 4px;
-  color: #c8c6c4;
+  color: var(--ov-color-muted);
 }
 [data-ov-theme-root] [data-officeview-presenter-pane],
 [data-ov-theme-root] [data-officeview-presenter-end] {
@@ -553,8 +553,9 @@
   min-height: 0;
   overflow: auto;
   padding: 8px 12px;
+  border: 1px solid var(--ov-color-border);
   border-radius: var(--ov-radius-panel);
-  background: #2b2a29;
+  background: var(--ov-color-surface);
 }
 [data-ov-theme-root] [data-officeview-presenter-notes] p {
   margin: 0 0 0.5em;
@@ -566,30 +567,15 @@
   align-items: center;
   gap: 8px;
 }
-[data-ov-theme-root] [data-officeview-presenter-view] button,
-[data-ov-theme-root] [data-officeview-presenter-view] input {
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid #605e5c;
-  border-radius: var(--ov-radius-control);
-  background: #3b3a39;
-  color: #fff;
-  font: inherit;
+/* The controls carry kit classes (their own focus ring); these rings are for
+ * the focusable regions. The view fills the popup, so its ring is inset. */
+[data-ov-theme-root] [data-officeview-presenter-view] [tabindex]:not(button):focus-visible {
+  outline: 2px solid var(--ov-color-ring);
+  outline-offset: 2px;
 }
-[data-ov-theme-root] [data-officeview-presenter-view] button {
-  cursor: pointer;
-}
-[data-ov-theme-root] [data-officeview-presenter-view] button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-[data-ov-theme-root] [data-officeview-presenter-view] button[aria-pressed="true"] {
-  background: var(--ov-color-accent);
-  color: var(--ov-color-on-accent);
-}
-[data-ov-theme-root] [data-officeview-presenter-view] :is(button, input, [tabindex]):focus-visible {
-  outline: 2px solid var(--ov-color-accent);
-  outline-offset: 1px;
+[data-ov-theme-root] [data-officeview-presenter-view]:focus-visible {
+  outline: 2px solid var(--ov-color-ring);
+  outline-offset: -2px;
 }
 [data-ov-theme-root] [data-officeview-presenter-grid] {
   position: absolute;
@@ -597,9 +583,9 @@
   z-index: 2;
   overflow: auto;
   padding: 12px;
-  border: 1px solid #605e5c;
+  border: 1px solid var(--ov-color-border);
   border-radius: var(--ov-radius-panel);
-  background: #201f1e;
+  background: var(--ov-color-surface);
 }
 [data-ov-theme-root] [data-officeview-presenter-grid-close] {
   position: sticky;
@@ -622,7 +608,6 @@
   gap: 4px;
   width: 168px;
   height: 120px;
-  padding: 4px;
 }
 [data-ov-theme-root] [data-officeview-presenter-grid] button[aria-current="true"] {
   border-color: var(--ov-color-accent);
@@ -642,7 +627,7 @@
   height: 100%;
   align-items: center;
   justify-content: center;
-  color: #a19f9d;
+  color: var(--ov-color-muted);
   font-size: 12px;
 }
 [data-ov-theme-root] [data-officeview-presenter-thumb] canvas {
@@ -666,8 +651,9 @@
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
+  border: 1px solid var(--ov-color-border);
   border-radius: var(--ov-radius-panel);
-  background: #3b3a39;
+  background: var(--ov-color-surface);
 }
 
 /* Utilities come last in source order, so they follow the base. source("..")

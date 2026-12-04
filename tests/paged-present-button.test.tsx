@@ -181,6 +181,20 @@ describe('paged Present button', () => {
     }
   })
 
+  it('Present options is a kit menu: items carry the menu row class and the panel the popover classes', async () => {
+    const { menuItemCls, panelCls } = await import('../src/components/ui/kit')
+    const ui = await mount({ document: PPTX })
+    fireEvent.click(within(await toolbar(ui)).getByLabelText('Present options'))
+    const menu = ui.getByRole('menu', { name: 'Present options' })
+    expect(menu.className.split(' ')).toEqual(expect.arrayContaining(panelCls('popover').split(' ')))
+    const items = [...menu.querySelectorAll<HTMLElement>('[role=menuitem]')]
+    expect(items).toHaveLength(3)
+    for (const item of items) {
+      expect(item.className).toBe(menuItemCls)
+      expect(item.querySelector('svg[data-icon="presentation"]')?.getAttribute('width')).toBe('14')
+    }
+  })
+
   it('compact: Present lives in More, and the zoom group stays', async () => {
     size.width = 375
     const load = vi.spyOn(showLoader, 'load').mockImplementation(() => new Promise(() => {}) as never)

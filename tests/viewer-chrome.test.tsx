@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { SearchBar, ZoomControls } from '../src/components/viewerControls'
+import { iconButtonCls, inputBaseCls } from '../src/components/ui/kit'
 import { PagedToolbar, type PagedToolbarProps } from '../src/components/paged/PagedToolbar'
 import type { PaintableArray } from '../src/render/paint'
 import { workbookOf } from './helpers/xlsx-find'
@@ -154,6 +155,18 @@ describe('search bar in a narrow viewer', () => {
     const bar = ui.getByTestId('officeview-search')
     for (const cls of ['ov:max-w-[calc(100%-24px)]', 'ov:box-border', 'ov:flex-wrap']) expect(bar.classList.contains(cls), cls).toBe(true)
     expect(ui.getByRole('searchbox').classList.contains('ov:min-w-0')).toBe(true)
+  })
+  it('floating: the arrows are kit icon buttons and the input is the kit field (restyle stage 4)', () => {
+    const ui = render(<SearchBar inputRef={{ current: null }} query="x" onQuery={() => {}} count={3} active={0} indexing={false} onPrev={() => {}} onNext={() => {}} />)
+    for (const name of ['Previous match', 'Next match']) {
+      const arrow = ui.getByRole('button', { name })
+      for (const c of `${iconButtonCls} ov:shrink-0`.split(' ')) expect(arrow.classList.contains(c), `${name}: ${c}`).toBe(true)
+    }
+    const input = ui.getByRole('searchbox')
+    for (const c of `${inputBaseCls} ov:w-37 ov:min-w-0 ov:shrink ov:basis-24 ov:grow ov:max-w-37`.split(' ')) expect(input.classList.contains(c), c).toBe(true)
+    for (const c of ['ov:h-7', 'ov:text-[14px]', 'ov:outline-none', 'ov:focus-visible:border-accent']) expect(input.classList.contains(c), c).toBe(false)
+    const bar = ui.getByTestId('officeview-search')
+    for (const c of 'ov:rounded-panel ov:border ov:border-border ov:bg-surface ov:shadow-popover'.split(' ')) expect(bar.classList.contains(c), c).toBe(true)
   })
 })
 

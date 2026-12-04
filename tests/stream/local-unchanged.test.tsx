@@ -20,6 +20,6 @@ describe('local loads stay local', () => {
     await waitFor(() => expect(view.container.querySelector('[data-officeview-root]')).toBeTruthy(), { timeout: 15_000 })
     expect(ws).not.toHaveBeenCalled()
     expect(h.imported).toBe(0)
-    expect(view.container.textContent).not.toContain('text unavailable in this viewing mode')
+    expect(view.container.textContent).not.toContain("Text selection and search aren't available in this view.")
   }, 20_000)
 })

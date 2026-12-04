@@ -12,6 +12,7 @@
  * line instead while it loads or after it failed.
  */
 import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { buttonCls } from '../../components/ui/kit'
 import type { NoteParagraph } from '../types'
 
 /** Notes text sizes (CSS px) the A+ and A− controls step through. */
@@ -40,6 +41,7 @@ export interface NotesPaneProps {
 }
 
 const refuse = (e: SyntheticEvent) => e.preventDefault()
+const SIZE_BUTTON = buttonCls('ghost', 'sm')
 /** The server draws notes 720 CSS px wide at any scale: show the backing at that
  * size (never its device pixels), shrinking to a narrower pane. */
 const IMAGE_SIZE = { display: 'block', width: '100%', maxWidth: '720px', height: 'auto' } as const
@@ -75,8 +77,8 @@ export function NotesPane({ notes, selectable }: NotesPaneProps): ReactElement {
   return (
     <div data-officeview-presenter-notes-pane="">
       <div data-officeview-presenter-notes-tools="" role="group" aria-label="Notes text size">
-        <button type="button" aria-label="Smaller notes text" disabled={size <= 0} onClick={() => setSize((s) => Math.max(0, s - 1))}>A−</button>
-        <button type="button" aria-label="Larger notes text" disabled={size >= NOTES_SIZES.length - 1} onClick={() => setSize((s) => Math.min(NOTES_SIZES.length - 1, s + 1))}>A+</button>
+        <button type="button" className={SIZE_BUTTON} aria-label="Smaller notes text" disabled={size <= 0} onClick={() => setSize((s) => Math.max(0, s - 1))}>A−</button>
+        <button type="button" className={SIZE_BUTTON} aria-label="Larger notes text" disabled={size >= NOTES_SIZES.length - 1} onClick={() => setSize((s) => Math.min(NOTES_SIZES.length - 1, s + 1))}>A+</button>
       </div>
       <div
         data-officeview-presenter-notes=""
