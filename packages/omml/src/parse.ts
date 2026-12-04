@@ -117,15 +117,15 @@ class Props {
   }
 
   /**
-   * A character property (ST_Char, exactly one character): absent → `absent`; present without `val` → '' (the
-   * character is absent).
+   * A character property (ST_Char, at most one character, §22.1.3.3): absent → `absent`; present without `val`, or
+   * with `val=""`, → '' (no character, as in a one-sided delimiter).
    */
   char(name: string, absent: string): string {
     const node = this.byName.get(name)
     if (!node) return absent
     const value = attr(node, M_NS, 'val')
     if (value === null) return ''
-    if ([...value].length === 1) return value
+    if ([...value].length <= 1) return value
     return refuse('invalid-property', `m:${name} val="${value}"`)
   }
 

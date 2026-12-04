@@ -1,9 +1,12 @@
 /**
  * Document math settings (`m:mathPr` in Word's settings part), ECMA-376 Part 1 §22.1.2. Lengths are twips. Settings
- * never refuse: a missing or invalid value keeps its default.
+ * never refuse and never throw: a missing or invalid value keeps its default, and so does input that is not a usable
+ * node (a non-node child is skipped; a child list longer than any document could hold, or an adapter that throws,
+ * gives the defaults).
  */
 import { M_NS } from './xml/names'
 import type { OmmlNodeLike } from './xml/node'
+import { XML_LIMITS } from './xml/read'
 
 export type MathSettings = {
   brkBin: 'before' | 'after' | 'repeat'
@@ -49,9 +52,21 @@ function mathVal(node: OmmlNodeLike): string | null {
 }
 
 export function parseMathSettings(mathPr: OmmlNodeLike | undefined): MathSettings {
+  try {
+    return read(mathPr)
+  } catch {
+    return DEFAULT_MATH_SETTINGS
+  }
+}
+
+function read(mathPr: OmmlNodeLike | undefined): MathSettings {
   const out: Record<string, unknown> = { ...DEFAULT_MATH_SETTINGS }
-  for (const child of Array.from(mathPr?.childNodes ?? [])) {
-    if (child.nodeType !== 1 || !M_NS.includes(child.namespaceURI ?? '')) continue
+  const list = mathPr?.childNodes
+  const length = list?.length ?? 0
+  if (!Number.isInteger(length) || length < 0 || length > XML_LIMITS.elements) return DEFAULT_MATH_SETTINGS
+  for (let i = 0; i < length; i++) {
+    const child = list![i]
+    if (child === null || typeof child !== 'object' || child.nodeType !== 1 || !M_NS.includes(child.namespaceURI ?? '')) continue
     const name = child.localName as keyof MathSettings
     if (!(name in DEFAULT_MATH_SETTINGS)) continue
     const value = mathVal(child)

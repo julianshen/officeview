@@ -36,9 +36,9 @@ describe('parse: element content is validated', () => {
 describe('parse: property value domains', () => {
   const d = (pr: string) => math(`<m:d><m:dPr>${pr}</m:dPr><m:e>${r('a')}</m:e><m:e>${r('b')}</m:e></m:d>`)
 
-  it('a character property holds exactly one character (ST_Char)', () => {
+  it('a character property holds at most one character (ST_Char)', () => {
     expect(d(`<m:sepChr m:val="abc"/>`)).toBe('invalid-property')
-    expect(d(`<m:begChr m:val=""/>`)).toBe('invalid-property')
+    expect(d(`<m:sepChr m:val="ab"/>`)).toBe('invalid-property')
     expect(d(`<m:sepChr m:val="𝑥"/>`)).toBe('ok')
     expect(d(`<m:sepChr/>`)).toBe('ok')
   })
@@ -104,5 +104,32 @@ describe('parseMathSettings: margins present without val', () => {
     expect(settings('<m:lMargin/><m:rMargin/>')).toMatchObject({ lMargin: 1440, rMargin: 1440 })
     expect(settings('')).toMatchObject({ lMargin: 0, rMargin: 0 })
     expect(settings('<m:lMargin m:val="720"/>')).toMatchObject({ lMargin: 720, rMargin: 0 })
+  })
+})
+
+describe('parse: ST_Char has a maximum length of 1, so an empty value is allowed (§22.1.3.3)', () => {
+  it('a one-sided delimiter as Word writes it (cases brace, evaluated-at bar) parses with an empty character', () => {
+    const tree = parse(`<m:oMath ${NS}><m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/></m:dPr><m:e>${r('x')}</m:e></m:d></m:oMath>`)
+    if ('refused' in tree) throw new Error(`refused: ${tree.reason} ${tree.detail}`)
+    expect(tree.equations[0][0]).toMatchObject({ kind: 'd', begChr: '{', endChr: '' })
+    expect(math(`<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val="|"/></m:dPr><m:e>${r('f')}</m:e></m:d>`)).toBe('ok')
+  })
+})
+
+describe('parseMathSettings: node input never throws', () => {
+  const defaults = parseMathSettings(undefined)
+
+  it('non-node entries are skipped; the valid ones still apply', () => {
+    const lMargin: OmmlNodeLike = { nodeType: 1, namespaceURI: M, localName: 'lMargin', childNodes: [], getAttributeNS: (_ns, name) => (name === 'val' ? '360' : null) }
+    expect(parseMathSettings({ nodeType: 1, childNodes: [null as unknown as OmmlNodeLike, lMargin] })).toMatchObject({ lMargin: 360 })
+    expect(parseMathSettings({ nodeType: 1, childNodes: { length: 2 } as unknown as OmmlNodeLike[] })).toEqual(defaults)
+  })
+
+  it('a child list longer than any document could hold, or a throwing adapter, gives the defaults', () => {
+    const start = performance.now()
+    expect(parseMathSettings({ nodeType: 1, childNodes: { length: 1e9 } as unknown as OmmlNodeLike[] })).toEqual(defaults)
+    expect(performance.now() - start).toBeLessThan(1_000)
+    const throwing = { nodeType: 1, get childNodes(): OmmlNodeLike[] { throw new Error('adapter broke') } }
+    expect(parseMathSettings(throwing)).toEqual(defaults)
   })
 })
