@@ -16,7 +16,8 @@ const pressFilled = 'ov:coarse:active:opacity-80'
 
 const disabled = 'ov:disabled:opacity-50 ov:disabled:cursor-default'
 const coarseTarget = 'ov:coarse:min-h-11 ov:coarse:min-w-11'
-const control = `ov:rounded-control ov:text-base ${disabled} ${coarseTarget} ${focusRing}`
+/** No font size: each builder's size piece sets exactly one (one class per CSS property). */
+const control = `ov:rounded-control ${disabled} ${coarseTarget} ${focusRing}`
 
 const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-medium ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ${control}`
 
@@ -28,24 +29,28 @@ const buttonVariants: Record<ButtonVariant, string> = {
 }
 
 const buttonSizes: Record<ButtonSize, string> = {
-  default: 'ov:h-(--ov-control-height) ov:px-3 ov:py-0',
+  default: 'ov:h-(--ov-control-height) ov:px-3 ov:py-0 ov:text-base',
   sm: 'ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:text-sm',
-  icon: 'ov:size-(--ov-control-height) ov:p-0',
+  icon: 'ov:size-(--ov-control-height) ov:p-0 ov:text-base',
 }
 
 export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize = 'default'): string {
   return `${buttonBase} ${buttonVariants[variant]} ${buttonSizes[size]}`
 }
 
-/** A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). */
-export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:hover:bg-hover ${pressQuiet} ${buttonSizes.icon}`
+/**
+ * A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). Disabled,
+ * its glyph turns muted like a disabled primary's label, and it takes no hover fill.
+ */
+export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:enabled:hover:bg-hover ov:disabled:text-muted ${pressQuiet} ${buttonSizes.icon}`
 
 /** A text input without a width, for a caller that sets its own (`inputCls` is this at full width). */
-export const inputBaseCls = `ov:h-(--ov-control-height) ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
+export const inputBaseCls = `ov:h-(--ov-control-height) ov:border ov:border-input ov:bg-field ov:text-text ov:text-base ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
 
 export const inputCls = `${inputBaseCls} ov:w-full`
 
-export const selectCls = `${inputCls} ov:pr-7 ov:select-chevron`
+/** The input with room on the right for the drawn chevron: its horizontal padding split into left and right. */
+export const selectCls = `${inputCls.replace('ov:px-2', 'ov:pl-2 ov:pr-7')} ov:select-chevron`
 
 /** A 16 px native check or radio; its 30 px (coarse 44 px) target is the wrapping row label (`menuItemCls`). */
 const nativeChoice = `ov:size-4 ov:shrink-0 ov:p-0 ov:border-0 ov:bg-transparent ov:text-accent ov:accent-accent ov:cursor-pointer ${disabled} ${focusRing}`

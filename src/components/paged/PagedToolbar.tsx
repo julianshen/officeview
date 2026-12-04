@@ -56,7 +56,7 @@ export interface PagedToolbarProps {
 const BLOCKED = 'Copy blocked — press ⌘C'
 const COPY_STATE = { idle: 'idle', done: 'copied', failed: 'blocked' } as const
 /** Kit ghost icon buttons. Regular: 30px in a 40px bar (44px on a coarse pointer); compact: 44px on any pointer. */
-const button = (compact: boolean) => `${iconButtonCls} ov:shrink-0 ov:aria-pressed:bg-hover ov:aria-pressed:text-text ov:disabled:text-muted${compact ? ' ov:min-h-11 ov:min-w-11' : ''}`
+const button = (compact: boolean) => `${iconButtonCls}${compact ? ' ov:min-h-11 ov:min-w-11' : ''} ov:shrink-0 ov:aria-pressed:bg-hover ov:aria-pressed:text-text`
 const READOUT = 'ov:shrink-0 ov:min-w-11 ov:tabular-nums'
 /** The zoom readout: a small ghost button; compact keeps px-1 so it is no wider at 375px. */
 const readout = (compact: boolean) => compact

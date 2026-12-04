@@ -262,7 +262,9 @@ describe('control utility rule for sheet chrome (spec §6.8)', () => {
     const missing = controls.flatMap(el => {
       const classes = [...el.classList]
       const label = el.getAttribute('aria-label') ?? el.getAttribute('data-testid') ?? el.tagName
-      const padded = classes.some(c => /^ov:p-/.test(c)) || (classes.some(c => /^ov:px-/.test(c)) && classes.some(c => /^ov:py-/.test(c)))
+      // a select splits its inline padding into ov:pl-* and ov:pr-* (room for the chevron)
+      const inline = classes.some(c => /^ov:px-/.test(c)) || (classes.some(c => /^ov:pl-/.test(c)) && classes.some(c => /^ov:pr-/.test(c)))
+      const padded = classes.some(c => /^ov:p-/.test(c)) || (inline && classes.some(c => /^ov:py-/.test(c)))
       return ([['colour', COLOUR], ['background', BACKGROUND], ['padding', PADDING], ['border', BORDER]] as const)
         .filter(([what, re]) => what === 'padding' ? !padded : !classes.some(c => re.test(c)))
         .map(([what]) => `${label}: ${what}`)

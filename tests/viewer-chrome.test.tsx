@@ -205,6 +205,15 @@ describe('floating zoom controls on the kit (restyle stage 5)', () => {
     for (const c of [...kitReadout, ...SURFACE, 'ov:tabular-nums', 'ov:w-9', 'ov:h-7', 'ov:px-0']) expect([...reset.classList], c).toContain(c)
     for (const c of replaced) expect([...reset.classList], c).not.toContain(c)
     expect(reset.textContent).toBe('125%')
+  })
+  it('a disabled Zoom out (at fit) has muted text and no hover fill (fix round 1)', () => {
+    const ui = render(<ZoomControls zoom={1} onIn={() => {}} onOut={() => {}} onReset={() => {}} atFit />)
+    const out = ui.getByRole('button', { name: 'Zoom out' }) as HTMLButtonElement
+    expect(out.disabled).toBe(true)
+    const classes = [...out.classList]
+    expect(classes).toContain('ov:disabled:text-muted')
+    expect(classes).toContain('ov:enabled:hover:bg-hover')
+    expect(classes.filter(c => /^ov:hover:bg-/.test(c))).toEqual([])
     for (const el of ui.getByTestId('officeview-zoom-controls').querySelectorAll('button')) {
       expect(el.classList.contains('ov:font-[600]'), el.getAttribute('aria-label')!).toBe(false)
       expect(el.classList.contains('ov:focus-visible:outline-offset-1'), el.getAttribute('aria-label')!).toBe(false)

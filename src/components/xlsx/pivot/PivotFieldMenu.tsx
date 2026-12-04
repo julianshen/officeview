@@ -89,7 +89,7 @@ export const MENU_ERROR_CLS = `${errorAlertCls} ov:m-0`
 /** A menu button: `ghost` for list actions (left, at its own width), `outline` for Cancel and section actions,
  * `default` for the primary. A long label truncates inside the panel. */
 export const MenuButton = ({ children, onClick, variant = 'ghost', disabled, label }: { children: ReactNode; onClick(): void; variant?: ButtonVariant; disabled?: boolean; label?: string }) =>
-  <button type="button" className={`${buttonCls(variant)} ov:max-w-full${variant === 'ghost' ? ' ov:self-start' : ''}`} disabled={disabled} aria-label={label} onClick={onClick}>
+  <button type="button" className={`${buttonCls(variant)}${variant === 'ghost' ? ' ov:self-start' : ''} ov:max-w-full`} disabled={disabled} aria-label={label} onClick={onClick}>
     <span className="ov:truncate ov:min-w-0">{children}</span>
   </button>
 

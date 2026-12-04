@@ -39,6 +39,8 @@ test('a 390 px phone: kit Print and Present; the range dialog fits over the scri
     await expect(b).toBeVisible()
     expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(30)
     expect(await b.evaluate((el) => [getComputedStyle(el).borderTopWidth, getComputedStyle(el).borderTopStyle])).toEqual(['1px', 'solid'])
+    // The small kit button's one font-size class (fix round 1).
+    expect(await b.evaluate((el) => getComputedStyle(el).fontSize)).toBe('12px')
   }
 
   await printButton(page).click()
@@ -51,6 +53,7 @@ test('a 390 px phone: kit Print and Present; the range dialog fits over the scri
   expect(box.x + box.width).toBeLessThanOrEqual(390)
   expect(box.y + box.height).toBeLessThanOrEqual(844)
   for (const name of ['Cancel', 'Print']) await expect(d.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  for (const name of ['Cancel', 'Print']) expect(await d.getByRole('button', { name, exact: true }).evaluate((el) => getComputedStyle(el).fontSize), name).toBe('13px')
   const backdrop = d.locator('xpath=..')
   expect(await backdrop.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await tokenColour(page, '--ov-color-scrim'))
   expect(await backdrop.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })).toEqual([0, 0, 390, 844])

@@ -155,10 +155,10 @@ test.describe('one-row toolbar, dark', () => {
 test.describe('inline Find arrows', () => {
   test.use({ viewport: { width: 1280, height: 800 } })
   for (const scheme of ['light', 'dark'] as const) {
-    test(`Previous and Next match draw in the icon colour, not the text colour (${scheme})`, async ({ page }) => {
+    test(`Previous and Next match draw in the icon colour, not the text colour; disabled, the muted colour (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme })
       await openViewer(page, 'f2-1k.xlsx')
-      const facts = await page.evaluate(() => {
+      const facts = () => page.evaluate(() => {
         const root = document.querySelector('[data-officeview-sheet-instance]') as HTMLElement
         const resolve = (token: string) => {
           const probe = document.createElement('span')
@@ -169,11 +169,18 @@ test.describe('inline Find arrows', () => {
           return color
         }
         const arrow = (name: string) => getComputedStyle(document.querySelector(`[aria-label="${name}"]`)!).color
-        return { icon: resolve('--ov-color-icon'), text: resolve('--ov-color-text'), prev: arrow('Previous match'), next: arrow('Next match') }
+        return { icon: resolve('--ov-color-icon'), text: resolve('--ov-color-text'), muted: resolve('--ov-color-muted'), prev: arrow('Previous match'), next: arrow('Next match') }
       })
-      expect(facts.icon).not.toBe(facts.text)
-      expect(facts.prev).toBe(facts.icon)
-      expect(facts.next).toBe(facts.icon)
+      // No query: the arrows are disabled and take the kit icon button's muted colour (fix round 1).
+      await expect(page.getByRole('button', { name: 'Previous match' })).toBeDisabled()
+      const idle = await facts()
+      expect([idle.prev, idle.next]).toEqual([idle.muted, idle.muted])
+      // With matches, the enabled arrows draw in the icon colour, not the text colour.
+      await page.getByRole('searchbox', { name: 'Search document' }).fill('1')
+      await expect(page.getByRole('button', { name: 'Previous match' })).toBeEnabled()
+      // The kit colour transition (150 ms) runs from muted to the icon colour.
+      await expect.poll(async () => { const f = await facts(); return [f.prev, f.next] }).toEqual([idle.icon, idle.icon])
+      expect(idle.icon).not.toBe(idle.text)
     })
   }
 })
