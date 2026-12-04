@@ -25,6 +25,7 @@ import {
 } from '../src/slideshow/presenter/screens'
 import { preparedPlacement, type ScreenDetails, type ScreenLike } from '../src/components/present'
 import { createDiagnosticSink } from '../src/slideshow/diagnostics'
+import { buttonCls } from '../src/components/ui/kit'
 
 const screen = (s: Partial<ScreenLike> & { availLeft: number; availWidth: number }): ScreenLike => ({ availTop: 0, availHeight: 1040, ...s })
 const PRIMARY = screen({ isPrimary: true, isInternal: true, availLeft: 0, availWidth: 1920, label: 'primary' })
@@ -249,6 +250,13 @@ describe('Slideshow Screen Placement (Task S2-3)', () => {
     expect(storage.getItem(DRAG_HINT_STORAGE_KEY)).toBe('1')
     expect(shouldShowDragHint(storage)).toBe(false)
     expect(showDragHint(doc.createElement('div'), { storage })).toBeUndefined()
+  })
+
+  it('the drag hint\'s Dismiss is a small outline kit button (restyle stage 4, S4-R8)', () => {
+    const hint = createDragHint(document.implementation.createHTMLDocument('Presenter'), { storage: fakeStorage() })!
+    const dismiss = hint.querySelector('button')!
+    expect(dismiss.textContent).toBe('Dismiss')
+    expect(buttonCls('outline', 'sm').split(' ').filter((c) => !dismiss.classList.contains(c))).toEqual([])
   })
 
   it('the drag hint works on a popup (other-realm) document and stays dismissed', () => {

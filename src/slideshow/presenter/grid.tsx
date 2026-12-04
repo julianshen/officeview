@@ -14,6 +14,7 @@
  * (the bitmap is not there yet) is retried on the next `version` change.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { buttonCls, focusRing } from '../../components/ui/kit'
 
 /** One grid cell in CSS px: a 160 × 90 thumbnail with its label and gaps. */
 export const GRID_CELL = { w: 176, h: 128 }
@@ -57,6 +58,9 @@ export interface SlideGridProps {
   onClose?(): void
 }
 
+/** A thumbnail button: its geometry, current-slide border and hidden fade stay in officeview.css. */
+const THUMB = `ov:border ov:border-border ov:bg-surface ov:text-text ov:p-1 ov:rounded-control ov:cursor-pointer ov:hover:bg-hover ${focusRing}`
+const CLOSE = buttonCls('outline', 'sm')
 const label = (i: number, hidden: boolean) => `Slide ${i + 1}${hidden ? ' (hidden)' : ''}`
 
 /** The deck indices the grid lists, in order: every slide, or the shown ones with `omitHidden`. */
@@ -149,6 +153,7 @@ export function SlideGrid(p: SlideGridProps): ReactElement {
       <li key={i}>
         <button
           type="button"
+          className={THUMB}
           data-slide={i}
           data-hidden={hidden ? '' : undefined}
           aria-label={label(i, hidden)}
@@ -174,7 +179,7 @@ export function SlideGrid(p: SlideGridProps): ReactElement {
   }
   return (
     <div data-officeview-presenter-grid="" ref={scroller} role="region" aria-label="All slides">
-      {p.onClose && <button type="button" data-officeview-presenter-grid-close="" aria-label="Close all slides" onClick={p.onClose}>Close</button>}
+      {p.onClose && <button type="button" className={CLOSE} data-officeview-presenter-grid-close="" aria-label="Close all slides" onClick={p.onClose}>Close</button>}
       <ul>{items}</ul>
     </div>
   )

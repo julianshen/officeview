@@ -34,6 +34,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
+import { buttonCls, inputBaseCls } from '../../components/ui/kit'
 import type { WatermarkOptions } from '../../core/watermark'
 import type { PptxDocument } from '../../pptx/types'
 import type { SlideCursor, SlideTimeline } from '../engine/steps'
@@ -123,6 +124,12 @@ export interface PresenterViewProps {
 }
 
 const sr = 'data-officeview-presenter-sr'
+/** Kit controls (S4-R8): Next is the primary action, the timer's buttons are small ghosts, the rest outline. */
+const PRIMARY = buttonCls('default')
+const OUTLINE = buttonCls('outline')
+const TIMER = buttonCls('ghost', 'sm')
+const BLACK = `${OUTLINE} ov:aria-pressed:bg-accent ov:aria-pressed:text-on-accent`
+const GO_TO = `${inputBaseCls} ov:w-20`
 
 /** Decoded pictures in a slide's (sparse, filled-as-decoded) image list. */
 const countReady = (images: ReadonlyArray<unknown>) => { let n = 0; for (const i of images) if (i) n++; return n }
@@ -345,17 +352,17 @@ export function PresenterView({ session, host, doc }: PresenterViewProps): React
   }
 
   return (
-    <section data-officeview-presenter-view="" data-host={host} aria-label="Presenter View" tabIndex={-1} ref={section}>
+    <section data-officeview-presenter-view="" data-ov-theme-root="" data-ov-theme="dark" data-host={host} aria-label="Presenter View" tabIndex={-1} ref={section}>
       <header data-officeview-presenter-bar="">
         <p data-officeview-presenter-status="" role="status" aria-live="polite">{status}</p>
         <div data-officeview-presenter-timer="" role="group" aria-label="Timer">
           <span id={`${ids}-elapsed`} {...{ [sr]: '' }}>Elapsed time</span>
           <span data-officeview-presenter-elapsed="" role="timer" aria-labelledby={`${ids}-elapsed`}>{formatElapsed(timer.elapsed(t))}</span>
-          <button type="button" aria-label={timer.paused ? 'Resume timer' : 'Pause timer'} onClick={() => {
+          <button type="button" className={TIMER} aria-label={timer.paused ? 'Resume timer' : 'Pause timer'} onClick={() => {
             if (timer.paused) { timer.resume(src.now()); setTimerStatus('Timer running') } else { timer.pause(src.now()); setTimerStatus('Timer paused') }
             src.touch()
           }}>{timer.paused ? 'Resume' : 'Pause'}</button>
-          <button type="button" aria-label="Reset timer" onClick={() => { timer.reset(src.now()); setTimerStatus('Timer reset'); src.touch() }}>Reset</button>
+          <button type="button" className={TIMER} aria-label="Reset timer" onClick={() => { timer.reset(src.now()); setTimerStatus('Timer reset'); src.touch() }}>Reset</button>
           <span data-officeview-presenter-timer-status="" aria-live="polite" {...{ [sr]: '' }}>{timerStatus}</span>
         </div>
         <span id={`${ids}-clock`} {...{ [sr]: '' }}>Current time</span>
@@ -375,15 +382,15 @@ export function PresenterView({ session, host, doc }: PresenterViewProps): React
         <NotesPane notes={src.notes()} selectable={src.protection.copy} />
       </div>
       <div data-officeview-presenter-controls="" role="toolbar" aria-label="Slide controls">
-        <button type="button" aria-label="Previous slide" onClick={() => session.previous()}>Previous</button>
-        <button type="button" aria-label="Next slide" onClick={() => session.next()}>Next</button>
-        <button type="button" aria-label="Black screen" aria-pressed={st.screen === 'black'} onClick={() => src.input({ kind: 'black' })}>Black screen</button>
-        <button type="button" ref={allButton} aria-label="See all slides" aria-expanded={gridOpen} onClick={() => setGridOpen((o) => !o)}>See all slides</button>
-        <input type="text" inputMode="numeric" aria-label="Go to slide" placeholder="Slide #" size={5} onKeyDown={goField} />
-        {placement?.canSwap && <button type="button" aria-label="Swap displays" aria-busy={placement.busy || undefined} onClick={() => placement.swap()}>Swap displays</button>}
-        {placement?.canUseBoth && <button type="button" aria-label="Use both screens" aria-busy={placement.busy || undefined} onClick={() => placement.useBoth()}>Use both screens</button>}
-        {host === 'swap' && <button type="button" aria-label="Show audience view" onClick={() => src.toggleView()}>Audience view</button>}
-        <button type="button" aria-label="End show" onClick={() => session.exit()}>End show</button>
+        <button type="button" className={OUTLINE} aria-label="Previous slide" onClick={() => session.previous()}>Previous</button>
+        <button type="button" className={PRIMARY} aria-label="Next slide" onClick={() => session.next()}>Next</button>
+        <button type="button" className={BLACK} aria-label="Black screen" aria-pressed={st.screen === 'black'} onClick={() => src.input({ kind: 'black' })}>Black screen</button>
+        <button type="button" className={OUTLINE} ref={allButton} aria-label="See all slides" aria-expanded={gridOpen} onClick={() => setGridOpen((o) => !o)}>See all slides</button>
+        <input type="text" className={GO_TO} inputMode="numeric" aria-label="Go to slide" placeholder="Slide #" size={5} onKeyDown={goField} />
+        {placement?.canSwap && <button type="button" className={OUTLINE} aria-label="Swap displays" aria-busy={placement.busy || undefined} onClick={() => placement.swap()}>Swap displays</button>}
+        {placement?.canUseBoth && <button type="button" className={OUTLINE} aria-label="Use both screens" aria-busy={placement.busy || undefined} onClick={() => placement.useBoth()}>Use both screens</button>}
+        {host === 'swap' && <button type="button" className={OUTLINE} aria-label="Show audience view" onClick={() => src.toggleView()}>Audience view</button>}
+        <button type="button" className={OUTLINE} aria-label="End show" onClick={() => session.exit()}>End show</button>
       </div>
       {gridOpen && surfaces && (
         <SlideGrid
