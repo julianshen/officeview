@@ -1026,7 +1026,9 @@ describe('Presenter View on the kit (restyle stage 4, S4-R7, S4-R8)', () => {
     // The view's chrome reads the (forced dark) tokens.
     expect(block).toMatch(/\[data-officeview-presenter-view\] \{[^}]*background: var\(--ov-color-chrome\);[^}]*color: var\(--ov-color-text\);[^}]*font: 14px\/1\.4 var\(--ov-font-family\);/)
     // The focus rule only covers what has no kit focus ring.
-    expect(block).toContain('[data-ov-theme-root] [data-officeview-presenter-view] [tabindex]:not(button):focus-visible,\n[data-ov-theme-root] [data-officeview-presenter-view]:focus-visible {\n  outline: 2px solid var(--ov-color-ring);\n  outline-offset: 2px;\n}')
+    expect(block).toContain('[data-ov-theme-root] [data-officeview-presenter-view] [tabindex]:not(button):focus-visible {\n  outline: 2px solid var(--ov-color-ring);\n  outline-offset: 2px;\n}')
+    // The view fills the popup window: its own ring is inset, or the window edge clips it.
+    expect(block).toContain('[data-ov-theme-root] [data-officeview-presenter-view]:focus-visible {\n  outline: 2px solid var(--ov-color-ring);\n  outline-offset: -2px;\n}')
     // The grid's thumbnail rule keeps only geometry.
     const thumb = /\[data-officeview-presenter-grid\] li button \{([^}]*)\}/.exec(block)![1]!
     expect(thumb).not.toMatch(/padding|background|color|border/)

@@ -567,12 +567,15 @@
   align-items: center;
   gap: 8px;
 }
-/* The controls carry kit classes (their own focus ring); this ring is for the
- * focusable regions (notes, the view itself). */
-[data-ov-theme-root] [data-officeview-presenter-view] [tabindex]:not(button):focus-visible,
-[data-ov-theme-root] [data-officeview-presenter-view]:focus-visible {
+/* The controls carry kit classes (their own focus ring); these rings are for
+ * the focusable regions. The view fills the popup, so its ring is inset. */
+[data-ov-theme-root] [data-officeview-presenter-view] [tabindex]:not(button):focus-visible {
   outline: 2px solid var(--ov-color-ring);
   outline-offset: 2px;
+}
+[data-ov-theme-root] [data-officeview-presenter-view]:focus-visible {
+  outline: 2px solid var(--ov-color-ring);
+  outline-offset: -2px;
 }
 [data-ov-theme-root] [data-officeview-presenter-grid] {
   position: absolute;

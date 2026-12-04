@@ -163,6 +163,12 @@ A `theme="system"` viewer switches its dark set inside
 override it there. Two viewers on one page resolve their own tokens, so each can
 have its own theme and overrides.
 
+Presenter View is its own theme root, always dark: it re-declares the dark
+tokens, so a rule aimed only at the viewer's theme root (by class or
+`data-ov-instance`) doesn't reach the in-page (single-screen) Presenter View.
+To restyle it, set `--ov-color-*` on `[data-officeview-presenter-view]`; your
+stylesheets are copied into the presenter window, so the rule reaches it there too.
+
 Colour tokens (`--ov-color-<name>`):
 
 | Token | Light | Dark | Used for |
