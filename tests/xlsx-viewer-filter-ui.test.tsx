@@ -61,6 +61,7 @@ import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { workbookOf } from './helpers/xlsx-find'
 import { vi } from 'vitest'
 import { FilterDropdown } from '../src/components/xlsx/FilterDropdown'
+import { sheetScrimCls } from '../src/components/ui/kit'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
 import type { ControlsClient, ControlSnapshot } from '../src/components/xlsx/controlsClient'
 
@@ -646,5 +647,80 @@ describe('restyle stage 1: the filter menu on the compact kit', () => {
     expect(cancel.parentElement).toBe(ok.parentElement)
     expect(cancel.compareDocumentPosition(ok) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(ok.getAttribute('type')).toBe('submit')
+  })
+})
+
+// Restyle stage 5 (S5-R2, S5-P2): the phone filter sheet sits over a scrim, its previous sibling; a press on the scrim
+// reaches nothing beneath it, and its click cancels the sheet (edits discarded, as Escape) and returns focus to the
+// column's filter button.
+describe('restyle stage 5: the phone filter sheet scrim', () => {
+  const media = (phone: boolean) => {
+    const previous = window.matchMedia
+    window.matchMedia = vi.fn(query => ({ matches: phone && /coarse|max-width/.test(query), media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true }))
+    return () => { window.matchMedia = previous }
+  }
+  const cells = [{ row: 0, col: 2, value: 'Region' }, ...[1, 2, 3, 4].map(row => ({ row, col: 2, value: row * 10 }))]
+  // Column C is wide enough for its touch actions to sit inline in the header (no disclosure), so the filter button
+  // stays mounted while the sheet is open and is the invoker focus returns to.
+  const doc = () => { const book = workbookOf([{ sheetId: 'A', cells }]); book.sheets[0]!.cols = [{ min: 2, max: 2, widthChars: 30 }]; return book }
+  const open = async (ui: ReturnType<typeof render>) => {
+    fireEvent.click(await waitFor(() => ui.getByRole('button', { name: /^Filter column C/ })))
+    const sheet = ui.container.querySelector<HTMLElement>('[data-officeview-ui="filter-dropdown"]')!
+    await waitFor(() => expect(within(sheet).getByRole('checkbox', { name: '10' })).toBeTruthy())
+    return sheet
+  }
+
+  it('the phone filter sheet has a scrim before the sheet; a click on it cancels and focuses the invoker', async () => {
+    const restore = media(true)
+    try {
+      const ui = render(<InteractiveSheetDoc doc={doc()} />)
+      const sheet = await open(ui)
+      const backdrop = sheet.previousElementSibling as HTMLElement
+      expect(backdrop?.getAttribute('data-officeview-ui')).toBe('filter-backdrop')
+      expect(backdrop.getAttribute('aria-hidden')).toBe('true')
+      expect(backdrop.className.split(' ')).toEqual(expect.arrayContaining(sheetScrimCls.split(' ')))
+      fireEvent.click(within(sheet).getByRole('checkbox', { name: '10' }))
+      let reached = false
+      const listen = () => { reached = true }
+      document.addEventListener('pointerdown', listen)
+      const proceeded = fireEvent.pointerDown(backdrop)
+      document.removeEventListener('pointerdown', listen)
+      expect(proceeded, 'the press is default-prevented').toBe(false)
+      expect(reached, 'the press does not propagate').toBe(false)
+      expect(ui.container.querySelector('[data-officeview-ui="filter-dropdown"]')).not.toBeNull()
+      fireEvent.click(backdrop)
+      await waitFor(() => expect(ui.container.querySelector('[data-officeview-ui="filter-dropdown"]')).toBeNull())
+      const invoker = ui.getByRole('button', { name: /^Filter column C/ })
+      expect(document.activeElement).toBe(invoker)
+      // The unchecked value was not applied.
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(invoker.getAttribute('aria-pressed')).toBe('false')
+    } finally { restore() }
+  })
+
+  it('the standalone phone sheet cancels through the scrim as through Escape', async () => {
+    const restore = media(true)
+    const f = controlsFixture(10), invoker = document.createElement('button'), close = vi.fn()
+    document.body.append(invoker)
+    try {
+      const ui = render(<FilterDropdown owner={f.snapshot.owner} client={f.client} col={0} applied={null} invoker={invoker} onClose={close} onApplied={vi.fn()} onNotice={vi.fn()} />)
+      await waitFor(() => expect(ui.getByRole('checkbox', { name: 'item-3' })).toBeTruthy())
+      fireEvent.click(ui.getByRole('checkbox', { name: 'item-3' }))
+      fireEvent.click(ui.container.querySelector('[data-officeview-ui="filter-backdrop"]')!)
+      expect(close).toHaveBeenCalledOnce()
+      expect(document.activeElement).toBe(invoker)
+      expect(f.publications).toBe(0)
+      ui.unmount()
+    } finally { restore(); invoker.remove() }
+  })
+
+  it('the desktop dropdown renders no scrim', async () => {
+    const restore = media(false)
+    try {
+      const ui = render(<InteractiveSheetDoc doc={doc()} />)
+      await open(ui)
+      expect(document.querySelector('[data-officeview-ui="filter-backdrop"]')).toBeNull()
+    } finally { restore() }
   })
 })

@@ -177,5 +177,43 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
         expect(box.y + box.height, `${name} bottom`).toBeLessThanOrEqual(844 + 0.5)
       }
     })
+
+    // Restyle stage 5 (S5-R2, S5-P2): the sheet sits over a scrim; a tap on it over the toolbar's More sheet actions
+    // button cancels the sheet as Cancel does, and the button does not activate.
+    test(`a tap on the scrim above the sheet cancels it; the control beneath does not activate (${theme})`, async ({ page }) => {
+      await open(page, theme)
+      test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      const { menu, ok, cancel } = await openFilter(page, 'B')
+      const backdrop = page.locator('[data-officeview-ui=filter-backdrop]')
+      expect(await menu.evaluate(node => node.previousElementSibling?.getAttribute('data-officeview-ui'))).toBe('filter-backdrop')
+      expect(await style(backdrop, 'background-color')).toBe(await page.evaluate(() => {
+        const probe = document.createElement('div')
+        probe.style.background = 'var(--ov-color-scrim)'
+        document.querySelector('[data-ov-theme-root]')!.appendChild(probe)
+        const value = getComputedStyle(probe).backgroundColor
+        probe.remove()
+        return value
+      }))
+      const cover = (await backdrop.boundingBox())!
+      expect([cover.x, cover.y, cover.width, cover.height]).toEqual([0, 0, 390, 844])
+      // The 44 px OK and Cancel pins stay.
+      for (const button of [ok, cancel]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(TARGET - 0.5)
+      const more = page.getByRole('button', { name: 'More sheet actions' })
+      const target = (await more.boundingBox())!, sheetTop = (await menu.boundingBox())!.y
+      expect(target.y + target.height, 'More sheet actions is above the sheet').toBeLessThan(sheetTop)
+      await page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2)
+      await expect(menu).toHaveCount(0)
+      await expect(backdrop).toHaveCount(0)
+      expect(await more.getAttribute('aria-expanded')).not.toBe('true')
+      await expect(page.locator('[role=menu]'), 'the More sheet actions menu is not open').toHaveCount(0)
+      // At 390 px column B's filter button sits in the header's disclosure panel, which closes when the filter opens,
+      // so focus returns where Cancel and Escape return it: the grid.
+      const grid = page.getByRole('grid')
+      await expect(grid).toBeFocused()
+      const again = await openFilter(page, 'B')
+      await again.cancel.click()
+      await expect(again.menu).toHaveCount(0)
+      await expect(grid, 'Cancel returns focus to the same place').toBeFocused()
+    })
   })
 })

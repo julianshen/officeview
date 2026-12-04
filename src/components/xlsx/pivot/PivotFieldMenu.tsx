@@ -16,7 +16,7 @@ import type { ColumnClassification } from '../../../xlsx/view/filter'
 import { encodeCivil } from '../../../xlsx/formula/serial'
 import { ConditionEditor, conditionInput, fieldLabelCls, typedCondition, type ConditionInput } from '../ConditionEditor'
 import { useControlMedia } from '../controlMedia'
-import { alertCls, buttonCls, checkboxCls, dialogFooterCls, dialogTitleCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, type ButtonVariant } from '../../ui/kit'
+import { alertCls, buttonCls, checkboxCls, dialogFooterCls, dialogTitleCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, sheetScrimCls, type ButtonVariant } from '../../ui/kit'
 import { dateFilter, labelFilter, top10Filter, valueFilter, type DateOp, type LabelOp, type PivotDelta, type PivotDeltaKind, type PivotMenuField, type PivotMenuModel, type ValueOp } from './pivotClient'
 import { PivotGroupDialog } from './PivotGroupDialog'
 import { PivotValueSettingsDialog } from './PivotValueSettingsDialog'
@@ -60,7 +60,7 @@ export function PivotMenuShell({ title, onClose, children }: { title: string; on
   const style: CSSProperties = bottomSheet
     ? { position: 'fixed', bottom: 0, left: 0, zIndex: 4, width: '100%', maxHeight: '85dvh', overflowY: 'auto', boxSizing: 'border-box' }
     : { position: 'relative', width: 'min(420px, calc(100vw - 16px))', boxSizing: 'border-box' }
-  return <div ref={root} data-pivot-menu={bottomSheet ? 'bottom-sheet' : 'dropdown'} data-officeview-ui="pivot-menu" onKeyDown={onKeyDown}
+  const menu = <div ref={root} data-pivot-menu={bottomSheet ? 'bottom-sheet' : 'dropdown'} data-officeview-ui="pivot-menu" onKeyDown={onKeyDown}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     className={bottomSheet ? panelCls('sheet') : 'ov:p-2'} style={style}>
     {/* The root scrolls; the column is an inner box, so a tall menu scrolls instead of shrinking its rows. */}
@@ -69,6 +69,13 @@ export function PivotMenuShell({ title, onClose, children }: { title: string; on
       {children}
     </div>
   </div>
+  // The bottom sheet sits over a scrim (S5-R2): a press on it reaches nothing beneath, and its click cancels the menu
+  // (S5-P2: on click, so the release cannot land on a cell once the scrim is gone).
+  return bottomSheet ? <>
+    <div aria-hidden="true" data-officeview-ui="pivot-menu-backdrop" className={sheetScrimCls}
+      onPointerDown={event => { event.stopPropagation(); event.preventDefault() }} onClick={onClose} />
+    {menu}
+  </> : menu
 }
 
 /** Pivot menu fieldsets and groups: a column of controls, with no native fieldset frame. */

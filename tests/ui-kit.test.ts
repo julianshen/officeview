@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
   alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, focusRing, footnoteCls, iconButtonCls, inputBaseCls, inputCls,
-  menuItemCls, menuItemTouchCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, tabCls,
+  menuItemCls, menuItemTouchCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls, tabCls,
 } from '../src/components/ui/kit'
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 
@@ -72,6 +72,11 @@ describe('ui kit', () => {
     expect(panelCls('sheet').split(' ')).toContain('ov:[--ov-footer-bleed:6px]')
   })
 
+  it('the phone sheet scrim: covers the page with the scrim, under the sheet (z 4) and inside the grid popup (restyle stage 5)', () => {
+    const scrim = sheetScrimCls.split(' ')
+    for (const cls of ['ov:fixed', 'ov:inset-0', 'ov:z-3', 'ov:bg-scrim']) expect(scrim).toContain(cls)
+  })
+
   it('a tab is a ghost control; only the active tab has the accent underline (restyle stage 3)', () => {
     const active = tabCls(true).split(' '), idle = tabCls(false).split(' ')
     for (const cls of [active, idle]) {
@@ -88,7 +93,7 @@ describe('ui kit', () => {
     const all = [
       buttonCls('default'), buttonCls('outline', 'sm'), buttonCls('ghost', 'icon'), buttonCls('destructive'), inputCls, selectCls, checkboxCls,
       menuItemCls, panelCls('popover'), panelCls('sheet'), separatorCls, sectionLabelCls, footnoteCls, alertCls, focusRing,
-      radioCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, dialogFooterCls, tabCls(true), tabCls(false),
+      radioCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, dialogFooterCls, tabCls(true), tabCls(false), sheetScrimCls,
     ]
     for (const cls of all) {
       for (const token of cls.split(/\s+/).filter(Boolean)) expect(token, token).toMatch(/^ov:/)

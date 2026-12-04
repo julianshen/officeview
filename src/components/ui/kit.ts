@@ -67,6 +67,12 @@ export const panelCls = (kind: 'popover' | 'sheet'): string => kind === 'popover
 /** The modal backdrop: covers the page with the scrim, above the viewer chrome, and centres its panel. */
 export const dialogBackdropCls = 'ov:fixed ov:inset-0 ov:z-20 ov:flex ov:items-center ov:justify-center ov:bg-scrim'
 
+/**
+ * A phone sheet's scrim: covers the page under the sheet (z 4), inside the grid popup's stacking context. It is the
+ * sheet's previous sibling; a tap on it cancels the sheet.
+ */
+export const sheetScrimCls = 'ov:fixed ov:inset-0 ov:z-3 ov:bg-scrim'
+
 /** A modal dialog's panel: the popover surface with dialog padding, scrolling within 85% of the viewport. */
 export const dialogPanelCls = `${popoverSurface} ov:p-4 ${DIALOG_FOOTER_BLEED} ov:box-border ov:w-[min(480px,calc(100vw-16px))] ov:max-h-[85dvh] ov:overflow-y-auto`
 

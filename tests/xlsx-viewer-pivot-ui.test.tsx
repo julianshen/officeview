@@ -18,7 +18,7 @@ import InteractiveSheetDoc, { pivotCellMatch } from '../src/components/xlsx/Inte
 import { PivotFieldList } from '../src/components/xlsx/pivot/PivotFieldList'
 import { PivotFieldMenu } from '../src/components/xlsx/pivot/PivotFieldMenu'
 import { PivotPageMenu } from '../src/components/xlsx/pivot/PivotPageMenu'
-import { radioCls } from '../src/components/ui/kit'
+import { radioCls, sheetScrimCls } from '../src/components/ui/kit'
 import type { PivotMenuModel } from '../src/components/xlsx/pivot/pivotClient'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -386,6 +386,84 @@ describe('the interactive viewer', () => {
     await waitFor(() => expect(ui.queryByRole('dialog', { name: 'Product' })).toBeNull())
     await waitFor(() => expect(cellText(ui.container, 0, 1)).toContain('Cherries'))
   })
+
+  // Restyle stage 5 (S5-R2, S5-P2): a phone sheet sits over a scrim, its previous sibling; a press on the scrim reaches
+  // nothing beneath it, and its click cancels the menu (edits discarded) and returns focus to the invoker.
+  const coarse = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: /coarse|max-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+  const scrimOf = (sheet: Element) => {
+    const backdrop = sheet.previousElementSibling as HTMLElement
+    expect(backdrop?.getAttribute('data-officeview-ui')).toBe('pivot-menu-backdrop')
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true')
+    expect(backdrop.className.split(' ')).toEqual(expect.arrayContaining(sheetScrimCls.split(' ')))
+    return backdrop
+  }
+  const pressScrim = (backdrop: HTMLElement) => {
+    let reached = false
+    const listen = () => { reached = true }
+    document.addEventListener('pointerdown', listen)
+    const proceeded = fireEvent.pointerDown(backdrop)
+    document.removeEventListener('pointerdown', listen)
+    expect(proceeded, 'the press is default-prevented').toBe(false)
+    expect(reached, 'the press does not propagate').toBe(false)
+  }
+
+  it('the phone field menu has a scrim before the sheet; a click on it cancels and focuses the invoker', async () => {
+    coarse()
+    const ui = render(<InteractiveSheetDoc doc={await load(BASELINE)} />)
+    await ui.findByRole('button', { name: 'Collapse East (Region)' }, { timeout: 10_000 })
+    const columnA = () => Array.from({ length: 16 }, (_, row) => cellText(ui.container, row, 0)).join('|')
+    await waitFor(() => expect(cellText(ui.container, 5, 0)).toContain('East'))
+    const before = columnA()
+    const invoker = ui.getByRole('button', { name: 'Filter and sort Region' })
+    fireEvent.click(invoker)
+    const menu = await ui.findByRole('dialog', { name: 'Region' })
+    const sheet = menu.querySelector('[data-pivot-menu=bottom-sheet]')!
+    const backdrop = scrimOf(sheet)
+    fireEvent.click(within(menu).getByRole('checkbox', { name: 'West' }))
+    pressScrim(backdrop)
+    expect(ui.queryByRole('dialog', { name: 'Region' })).not.toBeNull()
+    fireEvent.click(backdrop)
+    await waitFor(() => expect(ui.queryByRole('dialog', { name: 'Region' })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(ui.getByRole('button', { name: 'Filter and sort Region' })))
+    // Discarded: the pivot is unchanged.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(columnA()).toBe(before)
+  }, 20_000)
+
+  it('the phone page menu has the same scrim and cancel', async () => {
+    coarse()
+    const ui = render(<InteractiveSheetDoc doc={await load(`${FIXTURES}pivot-page-field.xlsx`)} />)
+    const invoker = await ui.findByRole('button', { name: /^Report filter/ }, FIRST_PAINT_WAIT)
+    await waitFor(() => expect(cellText(ui.container, 0, 1)).not.toBe(''))
+    const before = cellText(ui.container, 0, 1)
+    fireEvent.click(invoker)
+    const menu = await ui.findByRole('dialog', {}, FIRST_PAINT_WAIT)
+    const sheet = menu.querySelector('[data-pivot-menu=bottom-sheet]')!
+    const backdrop = scrimOf(sheet)
+    const choice = within(menu).getAllByRole('radio').find(radio => !(radio as HTMLInputElement).checked)!
+    fireEvent.click(choice)
+    pressScrim(backdrop)
+    expect(ui.queryByRole('dialog')).not.toBeNull()
+    fireEvent.click(backdrop)
+    await waitFor(() => expect(ui.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(ui.getByRole('button', { name: /^Report filter/ })))
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(cellText(ui.container, 0, 1)).toBe(before)
+  }, 20_000)
+
+  it('the desktop dropdown renders no scrim', async () => {
+    const ui = render(<InteractiveSheetDoc doc={await load(BASELINE)} />)
+    fireEvent.click(await ui.findByRole('button', { name: 'Filter and sort Region' }, { timeout: 10_000 }))
+    const menu = await ui.findByRole('dialog', { name: 'Region' })
+    expect(menu.querySelector('[data-pivot-menu]')?.getAttribute('data-pivot-menu')).toBe('dropdown')
+    expect(document.querySelector('[data-officeview-ui="pivot-menu-backdrop"]')).toBeNull()
+    cleanup()
+    const pageUi = render(<InteractiveSheetDoc doc={await load(`${FIXTURES}pivot-page-field.xlsx`)} />)
+    fireEvent.click(await pageUi.findByRole('button', { name: /^Report filter/ }, FIRST_PAINT_WAIT))
+    const pageMenu = await pageUi.findByRole('dialog', {}, FIRST_PAINT_WAIT)
+    expect(pageMenu.querySelector('[data-pivot-menu]')?.getAttribute('data-pivot-menu')).toBe('dropdown')
+    expect(document.querySelector('[data-officeview-ui="pivot-menu-backdrop"]')).toBeNull()
+  }, 20_000)
 
   it('a refused pivot names its reason on every button and shows one notice', async () => {
     const doc = await lineChartDoc()

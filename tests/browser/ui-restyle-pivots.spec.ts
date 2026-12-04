@@ -48,6 +48,7 @@ const DARK_SURFACE = 'rgb(24, 24, 27)'
 /** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
 const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
 
+const PAGE_FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/pivot-page-field.xlsx', import.meta.url)))
 const GROUP_FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/interaction/s4-group-date-single-months.xlsx', import.meta.url)))
 
 async function openFieldList(page: Page, theme: Theme, body: Buffer = FIXTURE): Promise<Locator> {
@@ -306,6 +307,60 @@ test.describe('restyled PivotTable Fields list', () => {
       const ok = sheet.getByRole('button', { name: 'OK', exact: true }), cancel = sheet.getByRole('button', { name: 'Cancel', exact: true })
       await expect(ok).toBeVisible()
       await footerFlushMidScroll(sheet, ok.locator('xpath=..'), [cancel, ok])
+    })
+  })
+
+  // Restyle stage 5 (S5-R2, S5-P2): the phone menus sit over a scrim; a tap on it above the sheet cancels the menu,
+  // focus returns to the invoker, and the control under the tap (a grid cell, else the toolbar) does not activate.
+  test.describe('phone sheet scrim (S5-R2)', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+
+    async function scrimTapCancels(page: Page, invokerName: RegExp, body: Buffer): Promise<void> {
+      await page.route(url => url.pathname === '/__fixtures/restyle-pivots.xlsx', route => route.fulfill({ body, contentType: 'application/octet-stream' }))
+      await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/restyle-pivots.xlsx', theme: 'light' })}`)
+      await expect(page.getByRole('grid')).toBeVisible({ timeout: 60_000 })
+      test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
+      const invoker = page.getByRole('button', { name: invokerName }).first()
+      await invoker.click({ timeout: 30_000 })
+      const sheet = page.locator('[data-pivot-menu=bottom-sheet]')
+      await expect(sheet).toBeVisible()
+      // The scrim paints the scrim token over the whole viewport, as the sheet's previous sibling.
+      const backdrop = page.locator('[data-officeview-ui=pivot-menu-backdrop]')
+      expect(await sheet.evaluate(node => node.previousElementSibling?.getAttribute('data-officeview-ui'))).toBe('pivot-menu-backdrop')
+      expect(await style(backdrop, 'background-color')).toBe(await tokenColour(page, '--ov-color-scrim'))
+      const cover = (await backdrop.boundingBox())!
+      expect([cover.x, cover.y, cover.width, cover.height]).toEqual([0, 0, 390, 844])
+      // A tap point above the sheet: the centre of a grid cell wholly above it, else the toolbar's More sheet actions.
+      const sheetTop = (await sheet.boundingBox())!.y
+      const cellPoint = await page.evaluate(top => {
+        for (const cell of document.querySelectorAll('[role=gridcell]')) {
+          const r = cell.getBoundingClientRect()
+          if (r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom < top) return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        }
+        return null
+      }, sheetTop)
+      const more = page.getByRole('button', { name: 'More sheet actions' })
+      const moreBox = (await more.boundingBox())!
+      const point: { x: number; y: number } = cellPoint ?? { x: moreBox.x + moreBox.width / 2, y: moreBox.y + moreBox.height / 2 }
+      expect(point.y, 'the tap point is above the sheet').toBeLessThan(sheetTop)
+      const nameBox = page.getByRole('textbox', { name: 'Go To cell' })
+      const before = await nameBox.inputValue()
+      await page.touchscreen.tap(point.x, point.y)
+      await expect(sheet).toHaveCount(0)
+      await expect(backdrop).toHaveCount(0)
+      await expect(invoker).toBeFocused()
+      expect(await nameBox.inputValue(), 'the selection is unchanged').toBe(before)
+      await expect(page.locator('[role=menu]'), 'no other menu opened').toHaveCount(0)
+      await expect(page.locator('[data-officeview-ui=grid-popup]')).toHaveCount(0)
+      expect(await more.getAttribute('aria-expanded')).not.toBe('true')
+    }
+
+    test('the field menu sheet: a tap on the scrim above it cancels, focus returns, nothing beneath activates', async ({ page }) => {
+      await scrimTapCancels(page, /^Filter and sort /, FIXTURE)
+    })
+
+    test('the page menu sheet: a tap on the scrim above it cancels, focus returns, nothing beneath activates', async ({ page }) => {
+      await scrimTapCancels(page, /^Report filter/, PAGE_FIXTURE)
     })
   })
 
