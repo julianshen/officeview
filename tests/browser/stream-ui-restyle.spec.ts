@@ -3,7 +3,7 @@
  * kit, in a real browser against server/test/app.ts (`print=cap2` caps a job at 2 pages, so Print opens the
  * dialog; lo-tdf104788.pptx has 6 units). jsdom twin: tests/stream/remote-print-ui.test.tsx.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const P = Number(process.env.OV_STREAM_PORT ?? 4181)
 const open = async (page: Page) => {
@@ -13,6 +13,10 @@ const open = async (page: Page) => {
 const printButton = (page: Page) => page.locator('[data-ov-print-button]')
 const presentButton = (page: Page) => page.locator('[data-ov-present-button]')
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Print pages' })
+const box = async (l: Locator) => (await l.boundingBox())!
+/** Two boxes share some area (touching edges do not count). */
+const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+type Box = { x: number; y: number; width: number; height: number }
 const style = (page: Page, sel: string, prop: string) => page.locator(sel).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop)
 /** A token's computed colour, resolved through a probe inside the theme root. */
 const tokenColour = (page: Page, token: string) => page.evaluate((name) => {
@@ -110,6 +114,9 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       await expect(page.locator('[data-unit-wrap]')).toHaveCount(6)
       const notice = page.getByText("Text selection and search aren't available in this view.")
       await expect(notice).toHaveCount(1)
+      await expect(page.locator('[role="status"][data-officeview-notice]')).toHaveText("Text selection and search aren't available in this view.")
+      const unit0 = page.locator('[data-unit-wrap="0"]')
+      const unitY = (await box(unit0)).y
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
         await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
@@ -117,6 +124,10 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
         await expect(presentButton(page)).toBeVisible()
         await expect(notice).toBeVisible()
         await shot(`stream-bar-notice-${theme}-${vp.width}`)
+        // The notice is a real box holding its text, and neither floating control covers it.
+        const noticeBox = await box(notice)
+        expect(noticeBox.width * noticeBox.height).toBeGreaterThan(0)
+        for (const b of [printButton(page), presentButton(page)]) expect(overlap(await box(b), noticeBox), `${theme} ${vp.width}`).toBe(false)
 
         await printButton(page).click()
         await expect(dialog(page)).toBeVisible()
@@ -130,7 +141,16 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
         await expect(input).toBeFocused()
         await input.fill('Slide')
         await shot(`stream-find-${theme}-${vp.width}`)
+        // The open Find panel covers neither the notice nor, on a phone, the Print and Present buttons, and opening it
+        // does not move the pages.
+        const find = await box(page.getByTestId('officeview-search'))
+        expect(overlap(find, await box(notice)), `${theme} ${vp.width}`).toBe(false)
+        for (const b of [printButton(page), presentButton(page)]) expect(overlap(find, await box(b)), `${theme} ${vp.width}`).toBe(false)
+        expect((await box(unit0)).y).toBe(unitY)
         await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('officeview-search')).toHaveCount(0)
+        expect((await box(unit0)).y).toBe(unitY)
       }
       console.log(`[s4-console] stream ${vp.width}: ${errors.length} errors, ${warnings.length} warnings${warnings.length ? ` (${warnings.join(' | ')})` : ''}`)
       expect(errors).toEqual([])
