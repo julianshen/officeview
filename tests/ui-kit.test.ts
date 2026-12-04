@@ -282,16 +282,26 @@ function properties(cls: string): string[] {
   if (/^w-/.test(u)) return ['width']
   const pad = /^p([trblxy]?)-/.exec(u)
   if (pad) return SIDES[pad[1] as keyof typeof SIDES].map(side => `padding-${side}`)
-  // Border widths are not checked: a tab's side underline (`border-b-2`) sits on the full `border-0` reset that the §6.8
-  // host-isolation rule requires of every control.
-  if (BORDER_WIDTH.test(u)) return []
+  const border = BORDER_WIDTH.exec(u)
+  if (border) return SIDES[(border[1] ?? '') as keyof typeof SIDES].map(side => `border-${side}-width`)
   if (/^border-/.test(u)) return ['border-color']
   if (/^rounded/.test(u)) return ['border-radius']
   return []
 }
-function duplicateProperties(cls: string): string[] {
+/**
+ * The one sanctioned overlap (ruling S5-C3): a tab's underline. The §6.8 host-isolation rule requires a full
+ * `ov:border-0` reset on every control, and the tab draws one side over it. Only that reset, followed by a single
+ * one-side width, and only in `tabCls`.
+ */
+const ALL_SIDES_RESET = 'ov:border-0'
+const ONE_SIDE_WIDTH = /^ov:border-[trbl]-(\d+|\[.+\])$/
+function duplicateProperties(cls: string, { tabUnderline = false } = {}): string[] {
   const seen = new Map<string, string>(), out: string[] = []
+  let underline: string | undefined
   for (const c of new Set(cls.split(/\s+/).filter(Boolean))) {
+    const sanctioned = tabUnderline && underline === undefined && ONE_SIDE_WIDTH.test(c)
+      && properties(c).every(p => seen.get(p) === ALL_SIDES_RESET)
+    if (sanctioned) { underline = c; continue }
     for (const p of properties(c)) {
       const prior = seen.get(p)
       if (prior !== undefined) out.push(`${p}: ${prior} + ${c}`)
@@ -299,6 +309,16 @@ function duplicateProperties(cls: string): string[] {
     }
   }
   return out
+}
+/** Every duplicate in a kit module's outputs; a function export needs its argument combinations listed here. */
+function kitProblems(kit: Record<string, unknown>, calls: Record<string, () => string[]>): string[] {
+  const problems: string[] = []
+  for (const [name, value] of Object.entries(kit)) {
+    const outputs = typeof value === 'string' ? [value] : typeof value === 'function' ? calls[name]?.() : undefined
+    if (outputs === undefined) { problems.push(`${name}: a new kit export needs its argument combinations listed here`); continue }
+    for (const [i, cls] of outputs.entries()) for (const d of duplicateProperties(cls, { tabUnderline: name === 'tabCls' })) problems.push(`${name}#${i} ${d}`)
+  }
+  return problems
 }
 
 describe('one class per CSS property in every kit output (restyle stage 5, fix round 1)', () => {
@@ -310,6 +330,23 @@ describe('one class per CSS property in every kit output (restyle stage 5, fix r
     expect(duplicateProperties('ov:text-sm ov:text-text ov:text-left ov:hover:bg-hover ov:bg-surface ov:disabled:text-muted')).toEqual([])
   })
 
+  it('border widths are checked per side; only a tab\'s full reset plus one side passes (ruling S5-C3, fix round 2)', () => {
+    const tab = { tabUnderline: true }
+    expect(duplicateProperties('ov:border-0 ov:border-b-2', tab)).toEqual([])
+    // Overlaps that fail even in a tab
+    expect(duplicateProperties('ov:border-0 ov:border-2', tab)).toEqual(['border-top-width: ov:border-0 + ov:border-2', 'border-right-width: ov:border-0 + ov:border-2', 'border-bottom-width: ov:border-0 + ov:border-2', 'border-left-width: ov:border-0 + ov:border-2'])
+    expect(duplicateProperties('ov:border-t-0 ov:border-t-2', tab)).toEqual(['border-top-width: ov:border-t-0 + ov:border-t-2'])
+    expect(duplicateProperties('ov:border-b-2 ov:border-b-0', tab)).toEqual(['border-bottom-width: ov:border-b-2 + ov:border-b-0'])
+    expect(duplicateProperties('ov:border-b-2 ov:border-0', tab)).toHaveLength(1)
+    expect(duplicateProperties('ov:border-0 ov:border-b-2 ov:border-t-2', tab)).toEqual(['border-top-width: ov:border-0 + ov:border-t-2'])
+    expect(duplicateProperties('ov:border-0 ov:border-x-2', tab)).toHaveLength(2)
+    // The same pair outside a tab fails
+    expect(duplicateProperties('ov:border-0 ov:border-b-2')).toEqual(['border-bottom-width: ov:border-0 + ov:border-b-2'])
+    expect(kitProblems({ alertCls: 'ov:border-0 ov:border-b-2', tabCls: () => 'ov:border-0 ov:border-b-2' }, { tabCls: () => ['ov:border-0 ov:border-b-2'] }))
+      .toEqual(['alertCls#0 border-bottom-width: ov:border-0 + ov:border-b-2'])
+    expect(kitProblems({ unlisted: () => '' }, {})).toEqual(['unlisted: a new kit export needs its argument combinations listed here'])
+  })
+
   it('every builder, variant and size emits at most one class per property', async () => {
     const kit = await import('../src/components/ui/kit')
     const variants = ['default', 'outline', 'ghost', 'destructive'] as const, sizes = ['default', 'sm', 'icon'] as const
@@ -318,13 +355,7 @@ describe('one class per CSS property in every kit output (restyle stage 5, fix r
       panelCls: () => (['popover', 'sheet'] as const).map(kind => kit.panelCls(kind)),
       tabCls: () => [true, false].map(active => kit.tabCls(active)),
     }
-    const problems: string[] = []
-    for (const [name, value] of Object.entries(kit)) {
-      const outputs = typeof value === 'string' ? [value] : typeof value === 'function' ? calls[name]?.() : undefined
-      expect(outputs, `${name}: a new kit export needs its argument combinations listed here`).toBeDefined()
-      for (const [i, cls] of outputs!.entries()) for (const d of duplicateProperties(cls)) problems.push(`${name}#${i} ${d}`)
-    }
-    expect(problems).toEqual([])
+    expect(kitProblems(kit, calls)).toEqual([])
   })
 })
 
