@@ -183,3 +183,54 @@ for (const scheme of ['light', 'dark'] as const) {
     })
   })
 }
+
+// Restyle stage 5 (S5-P3, Review Focus 3): on a coarse pointer an outline button presses to the hover fill, but a
+// pressed toggle keeps its accent under its dark text: Black screen, when on and held again, stays legible.
+test.describe('coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1280, height: 800 } })
+
+  test('the swap host: a held Previous takes the hover fill; a held Black screen that is on keeps the accent', async ({ page }) => {
+    await page.goto(`${PAGE}?deck=nav`)
+    await page.waitForFunction(() => window.__slideshowStart?.ready === true)
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'coarse pointer').toBe(true)
+    await page.click('#present-a')
+    await expect.poll(() => log(page)).toContain('a:started')
+    await page.keyboard.press('Alt+F5')
+    const view = page.locator('[data-viewer="a"] [data-officeview-show] [data-officeview-presenter-view]')
+    await expect(view).toHaveAttribute('data-host', 'swap')
+    const hover = await view.evaluate((root) => {
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--ov-color-hover)'
+      root.append(probe)
+      const value = getComputedStyle(probe).color
+      probe.remove()
+      return value
+    })
+    const hold = async (button: Locator) => {
+      await button.scrollIntoViewIfNeeded()
+      const box = (await button.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+    }
+    const release = async () => { await page.mouse.move(1, 1); await page.mouse.up() }
+
+    // Positive control: the press state is live in this context.
+    const previous = view.locator('button[aria-label="Previous slide"]')
+    await hold(previous)
+    await expect(previous).toHaveCSS('background-color', hover)
+    await release()
+
+    const black = view.locator('button[aria-label="Black screen"]')
+    await black.click()
+    await expect(black).toHaveAttribute('aria-pressed', 'true')
+    await hold(black)
+    expect(await black.evaluate((el) => el.matches(':active'))).toBe(true)
+    // Any colour transition the press started has run out before the colours are read.
+    await expect.poll(() => black.evaluate((el) => el.getAnimations().length)).toBe(0)
+    await expect(black).toHaveCSS('background-color', 'rgb(250, 250, 250)')
+    await expect(black).toHaveCSS('color', 'rgb(24, 24, 27)')
+    await release()
+    await page.evaluate(() => window.__slideshowStart!.sessions.a!.exit())
+    await expect.poll(() => log(page)).toContain('a:ended')
+  })
+})

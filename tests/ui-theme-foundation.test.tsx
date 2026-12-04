@@ -230,6 +230,14 @@ describe('theme tokens (spec §6.8)', () => {
     expect(base['font-size']).toBe('var(--ov-text-base)')
   })
 
+  it('the theme root base rule turns off the native tap flash; touch feedback comes from the kit press states (restyle stage 5)', () => {
+    const base: Record<string, string> = {}
+    postcss.parse(css).walkRules((rule) => {
+      if (rule.selector === '[data-ov-theme-root]' && rule.parent?.type === 'root') rule.walkDecls((d) => { base[d.prop] = d.value })
+    })
+    expect(base['-webkit-tap-highlight-color']).toBe('transparent')
+  })
+
   it('form-field borders have their own input token at 3:1 against the field and chrome (final review, R8)', () => {
     const light = tokenBlock(':where([data-ov-theme-root])')
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')

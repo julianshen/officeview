@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { insetFocusRing } from '../src/components/ui/kit'
 import { SortDialog } from '../src/components/xlsx/SortDialog'
 import { controlsFixture } from './helpers/xlsx-controls-fixture'
 import { createControlsClient } from '../src/components/xlsx/controlsClient'
@@ -133,9 +134,32 @@ it('provides separate named select/sort/funnel targets and reports committed rul
   fireEvent.click(ui.getByRole('button', { name: /Filter column A.*Greater than 0/ }))
   expect(filter).toHaveBeenCalledWith(0, expect.any(HTMLButtonElement))
   expect(notice).toHaveBeenCalledWith(expect.stringContaining('Greater than 0'))
-  // Every target on the page has a 44 px floor: header geometry inline, kit controls (the sort dialogs earlier tests left
-  // in the document) through the kit's coarse-pointer classes (restyle stage 1 rule; stage 2 moved SortDialog onto the kit).
-  expect(ui.getAllByRole('button').every(button => button.style.minHeight === '44px' || button.style.height === '44px' || button.className.includes('ov:coarse:min-h-11'))).toBe(true)
+  // Every target this render owns has an inline 44 px floor (the kit's coarse classes are pinned by the kit tests).
+  const buttons = within(ui.container).getAllByRole('button')
+  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Select worksheet', 'Select Column A', 'Cycle sort column A', expect.stringMatching(/^Filter column A — /)])
+  for (const button of buttons) expect(parseFloat(button.style.minHeight || button.style.height), button.getAttribute('aria-label')!).toBeGreaterThanOrEqual(44)
+})
+
+// Restyle stage 5 (S5-P4): the header cell clips its overflow, so header buttons draw the ring inside their box; each
+// desktop action is 16 px wide around its 14 px glyph.
+it('header buttons use the inset ring; desktop action targets are 16 px wide', () => {
+  const p = gridFixture(), range = { r0: 0, r1: 3, c0: 0, c1: 1, headerRows: 1 as const, totalsRows: 0 as const }
+  const ui = render(<div role="grid"><GridHeaders projection={p.projection} window={p.window} viewport={p.viewport} columns={[0, 1]} selection={p.selection} controlMode
+    sort={{ range, keys: [{ col: 0, order: 'asc' }], caseSensitive: false }} filter={null} touchControls={false}
+    onSelect={vi.fn()} onSortCycle={vi.fn()} onFilter={vi.fn()} onSortDialog={vi.fn()} /></div>)
+  const labels = [...ui.container.querySelectorAll<HTMLButtonElement>('button[data-header-column]')]
+  const actions = [...ui.container.querySelectorAll<HTMLButtonElement>('button[data-action-column]')]
+  expect(labels).toHaveLength(2)
+  expect(actions).toHaveLength(6)
+  // Column B is too narrow for its cluster (compact: visually hidden until focused); column A shows its actions.
+  const shown = actions.filter(button => button.dataset.actionColumn === '0')
+  expect(shown).toHaveLength(3)
+  for (const button of [...labels, ...actions]) {
+    const cls = button.className.split(/\s+/), name = button.getAttribute('aria-label')!
+    for (const token of insetFocusRing.split(/\s+/)) expect(cls, name).toContain(token)
+    expect(cls, name).not.toContain('ov:focus-visible:outline-offset-2')
+  }
+  for (const button of shown) expect(button.style.width, button.getAttribute('aria-label')!).toBe('16px')
 })
 
 // Restyle stage 2 (Task 4): the neutral accent reads as plain text, so an applied sort or filter is text colour plus a

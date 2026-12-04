@@ -223,6 +223,63 @@ function contrasts(page: Page, selectors: { sel: string; disabled: boolean }[]):
   }, selectors)
 }
 
+// Restyle stage 5 (S5-R9, S5-P3, Review Focus 3): no native tap flash under a hostile host sheet; on a coarse pointer
+// a quiet button presses to the hover fill and a filled one keeps its accent at 0.8 opacity.
+test.describe('touch feedback under a hostile host sheet (isMobile)', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  /** A theme token resolved on the sheet viewer's theme root, as a computed rgb() colour. */
+  const token = (page: Page, name: string) => page.locator('[data-viewer=sheet] [data-ov-theme-root]').first().evaluate((root, n) => {
+    const probe = document.createElement('span')
+    probe.style.color = `var(${n})`
+    root.append(probe)
+    const value = getComputedStyle(probe).color
+    probe.remove()
+    return value
+  }, name)
+  const css = (page: Page, selector: string, prop: string) => page.locator(selector).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop)
+  const pressOn = async (page: Page, selector: string) => {
+    await page.locator(selector).first().scrollIntoViewIfNeeded()
+    const box = (await page.locator(selector).first().boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    return { down: () => page.mouse.down(), up: async () => { await page.mouse.move(2, 2); await page.mouse.up() } }
+  }
+
+  test('no tap flash; a pressed ghost button takes the hover fill, a pressed primary keeps the accent at 0.8 opacity (browser)', async ({ page }) => {
+    await open(page, '?host=last')
+    // ready() without its two Find bars: on a coarse pointer the paged toolbar collapses its Find to a button.
+    await page.locator('[data-viewer=sheet] [data-officeview-sheet-instance] canvas').first().waitFor()
+    await page.locator('[data-viewer=paged] canvas').first().waitFor()
+    expect(await hostileOrder(page)).toBe('last')
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'coarse pointer').toBe(true)
+    const ghost = '[data-viewer=sheet] button[aria-label="More sheet actions"]'
+    expect(await css(page, ghost, '-webkit-tap-highlight-color')).toBe('rgba(0, 0, 0, 0)')
+    expect(await css(page, '[data-viewer=paged] button[aria-label="Zoom in"]', '-webkit-tap-highlight-color')).toBe('rgba(0, 0, 0, 0)')
+
+    const hover = await token(page, '--ov-color-hover')
+    const ghostPress = await pressOn(page, ghost)
+    await expect.poll(() => css(page, ghost, 'background-color')).toBe('rgba(0, 0, 0, 0)')
+    await ghostPress.down()
+    await expect.poll(() => css(page, ghost, 'background-color')).toBe(hover)
+    await ghostPress.up()
+    await page.keyboard.press('Escape')
+
+    const sheet = page.locator('[data-viewer=sheet]')
+    const filterA = sheet.getByRole('button', { name: /^Filter column A/ })
+    if (!(await filterA.isVisible())) await sheet.getByRole('button', { name: 'Actions for column A' }).click()
+    await filterA.click()
+    const ok = '[data-viewer=sheet] [data-officeview-ui=grid-popup] button[type=submit]'
+    await expect(page.locator(ok)).toBeEnabled()
+    const accent = await token(page, '--ov-color-accent')
+    const okPress = await pressOn(page, ok)
+    expect(await css(page, ok, 'opacity')).toBe('1')
+    await okPress.down()
+    await expect.poll(() => css(page, ok, 'opacity')).toBe('0.8')
+    expect(await css(page, ok, 'background-color')).toBe(accent)
+    await okPress.up()
+  })
+})
+
 test.describe('dark theme legibility before the chrome migration (review R1)', () => {
   for (const variant of ['dark', 'system'] as const) {
     test(`sheet toolbar and action buttons keep >= 4.5:1 text contrast (theme=${variant}, dark scheme)`, async ({ page }) => {

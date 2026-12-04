@@ -11,7 +11,7 @@ import { ArrowUpDown, ArrowUp, ArrowDown, Loader2, Filter, Ellipsis, ArrowUpLeft
 import { Icon } from '../Icon'
 import { m } from 'motion/react'
 import { popover, useMotionProps } from '../motion/presets'
-import { buttonCls, menuItemCls, panelCls } from '../ui/kit'
+import { buttonCls, focusRing, insetFocusRing, menuItemCls, panelCls } from '../ui/kit'
 
 export const GRID_HEADER_SIZE = 44
 /** Header strip token names (WCAG AA on `header`: text/action/active >= 4.5:1). An applied sort or filter is
@@ -22,8 +22,8 @@ export const HEADER_COLORS = Object.freeze({
   action: 'icon',
   active: 'text',
 } as const)
-/** Desktop header layout: label font, per-letter estimate and one action glyph's width (CSS px). */
-const LABEL_FONT_PX = 12, LABEL_LETTER_PX = 7, LABEL_PAD_PX = 4, ACTION_PX = 14
+/** Desktop header layout: label font, per-letter estimate and one action target's width (CSS px; its 14 px glyph is centred). */
+const LABEL_FONT_PX = 12, LABEL_LETTER_PX = 7, LABEL_PAD_PX = 4, ACTION_PX = 16
 /** Row-number label font and per-digit width (tabular figures). */
 const ROW_FONT_PX = 12, ROW_DIGIT_PX = 7.2, ROW_PAD_PX = 10
 /** Row-header gutter wide enough for the largest visible row number (seven digits at row 1048576). */
@@ -272,7 +272,7 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
         <button type="button" aria-label={`Select ${label}`} data-header-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
           aria-description={actions ? description : undefined} title={`${label}; ${description}`}
           onClick={event => { props.onNotice?.(`${label}; ${description}`); props.onSelect?.('column', col, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey }, event) }}
-          className="ov:bg-transparent ov:text-header-text ov:border-0 ov:p-0 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover"
+          className={HEADER_LABEL}
           style={cellTarget}><span style={{ ...iconClip, whiteSpace: 'nowrap', fontSize: labelFont }}>{letters}</span></button>
         {actions && !narrowTouch(col) && (!touch ? columnActions(props, col, () => actionTarget, iconClip, quiet)
           : <div style={{ display: 'flex', width: box.width, height: GRID_HEADER_SIZE, flex: 'none' }}>{inline
@@ -295,6 +295,10 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
     })}
   </div>
 }
+/** Header buttons: the ghost icon button with the ring drawn inside, since the header cell clips its overflow. */
+const HEADER_BUTTON = buttonCls('ghost', 'icon').replace(focusRing, insetFocusRing)
+/** The column label button: the header button in the header text colour. */
+const HEADER_LABEL = HEADER_BUTTON.replace('ov:text-text', 'ov:text-header-text')
 /** Hidden until the header is hovered or focused (or the button itself has keyboard focus). */
 const QUIET = 'ov:opacity-0 ov:group-hover:opacity-100 ov:group-focus-within:opacity-100 ov:focus-visible:opacity-100 ov:transition-opacity ov:motion-reduce:transition-none'
 /** The disclosure panels are exactly the 44 px lane their targets fill (§9.3 ownership), so the kit popover's
@@ -316,7 +320,7 @@ function columnActions(props: GridHeadersProps, col: number, style: (index: numb
   const direction = priority < 0 ? undefined : props.sort!.keys[priority].order === 'asc' ? 'ascending' : 'descending'
   const label = `Column ${columnToLetters(col)}${direction ? `; sort priority ${priority + 1}, ${direction}` : ''}`
   const rule = props.filter?.columns.get(col), description = rule ? columnRuleDescription(rule) : 'No viewer filter'
-  const base = menu ? PANEL_ITEM : `${buttonCls('ghost', 'icon')} ov:relative`
+  const base = menu ? PANEL_ITEM : `${HEADER_BUTTON} ov:relative`
   return <>
     <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
       style={style(0)} disabled={!props.onSortCycle} aria-label={`Cycle sort column ${columnToLetters(col)}`}

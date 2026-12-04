@@ -50,6 +50,18 @@ async function boxes(page: Page, viewer: string, labels: readonly string[] = LAB
   })), { labels: [...labels], v: viewer })
 }
 
+/** The sheet viewer's header targets (label, actions, disclosure) of the columns fully inside the pane and at least
+ * 44 px wide; a narrower column clamps its targets and hands its actions to the corner lane (spec §9.3). */
+function headerTargets(page: Page): Promise<Array<{ name: string; width: number; height: number }>> {
+  return page.evaluate(() => {
+    const pane = document.querySelector('[data-viewer=sheet] [role=grid]')!.getBoundingClientRect()
+    return [...document.querySelectorAll<HTMLElement>('[data-viewer=sheet] [data-officeview-ui=grid-headers] [role=columnheader] button')].flatMap((el) => {
+      const cell = el.closest('[role=columnheader]')!.getBoundingClientRect(), b = el.getBoundingClientRect()
+      return cell.left >= pane.left && cell.right <= pane.right && cell.width >= 44 && b.width > 1 ? [{ name: el.getAttribute('aria-label')!, width: b.width, height: b.height }] : []
+    })
+  })
+}
+
 test.describe('shared viewer controls: geometry (spec §513, AC-A11Y-02)', () => {
   test.describe('coarse pointer', () => {
     test.use({ viewport: { width: 1280, height: 900 }, hasTouch: true, isMobile: true })
@@ -70,7 +82,31 @@ test.describe('shared viewer controls: geometry (spec §513, AC-A11Y-02)', () =>
         expect(paged[name].height, `paged ${name}`).toBeGreaterThanOrEqual(44)
         expect(paged[name].width, `paged ${name}`).toBeGreaterThanOrEqual(44)
       }
+      // Restyle stage 5 (S5-P4): the 16 px desktop action width leaves the coarse header targets at 44 px.
+      const header = await headerTargets(page)
+      expect(header.length).toBeGreaterThanOrEqual(3)
+      for (const target of header) {
+        expect(target.height, `header ${target.name}`).toBeGreaterThanOrEqual(44)
+        expect(target.width, `header ${target.name}`).toBeGreaterThanOrEqual(44)
+      }
     })
+  })
+
+  test('fine pointer: the three header actions are 16 px wide, adjacent, each glyph centred (S5-P4) (browser)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await open(page)
+    const actions = await page.locator('[data-viewer=sheet] [role=columnheader]').filter({ has: page.getByRole('button', { name: /^More sort options for A$/ }) })
+      .locator('button[data-action-column]').evaluateAll((els) => els.map((el) => {
+        const b = el.getBoundingClientRect(), g = el.querySelector('svg')!.getBoundingClientRect()
+        return { name: el.getAttribute('aria-label')!, left: b.left, right: b.right, width: b.width, centre: b.left + b.width / 2, glyph: g.left + g.width / 2, glyphWidth: g.width }
+      }))
+    expect(actions.map((a) => a.name)).toEqual(['Cycle sort column A', expect.stringMatching(/^Filter column A/), 'More sort options for A'])
+    for (const [i, a] of actions.entries()) {
+      expect(a.width, a.name).toBeCloseTo(16, 1)
+      expect(a.glyphWidth, a.name).toBeCloseTo(14, 1)
+      expect(Math.abs(a.glyph - a.centre), `${a.name} glyph centre`).toBeLessThanOrEqual(0.5)
+      if (i > 0) expect(Math.abs(a.left - actions[i - 1].right), `${a.name} gap`).toBeLessThanOrEqual(0.01)
+    }
   })
 
   test('fine pointer: desktop sizes are unchanged (browser)', async ({ page }) => {

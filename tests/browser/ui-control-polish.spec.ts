@@ -112,3 +112,59 @@ test.describe('desktop column header actions (browser)', () => {
     await expect.poll(() => opacity(/^Filter column D/)).toBe('1')
   })
 })
+
+// Restyle stage 5 (S5-R7, recon §3): the header cell clips its overflow, so header buttons and the grid draw the kit
+// ring 2 px inside their box. The recon measured sales-ledger.xlsx on the site; column B of f2-1k.xlsx has the same
+// shape (three 16 px actions beside the letter) and is a viewer fixture.
+test.describe('inset focus rings (browser)', () => {
+  test.beforeAll(async () => { await ensureFixtures() })
+
+  const ringBox = (el: Locator) => el.evaluate((node) => {
+    const cs = getComputedStyle(node), grow = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset), b = node.getBoundingClientRect()
+    return { left: b.left - grow, top: b.top - grow, right: b.right + grow, bottom: b.bottom + grow }
+  })
+
+  test('the header "…" ring is drawn inside its header cell on the ring token, light and dark (browser)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openViewer(page, 'f2-1k.xlsx')
+    const more = page.getByRole('button', { name: 'More sort options for B' })
+    await page.getByRole('columnheader', { name: /^Column B/ }).hover()
+    await more.click()
+    await expect(page.getByRole('dialog', { name: 'Sort worksheet' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(more).toBeFocused()
+    expect(await more.evaluate((el) => el.matches(':focus-visible'))).toBe(true)
+    await expect(more).toHaveCSS('outline-style', 'solid')
+    await expect(more).toHaveCSS('outline-width', '2px')
+    await expect(more).toHaveCSS('outline-offset', '-2px')
+    const ring = await ringBox(more)
+    const cell = await page.getByRole('columnheader', { name: /^Column B/ }).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    expect(ring.left).toBeGreaterThanOrEqual(cell.left - 0.5)
+    expect(ring.top).toBeGreaterThanOrEqual(cell.top - 0.5)
+    expect(ring.right).toBeLessThanOrEqual(cell.right + 0.5)
+    expect(ring.bottom).toBeLessThanOrEqual(cell.bottom + 0.5)
+    expect(await token(page, '--ov-color-ring')).toBe('rgb(113, 113, 122)')
+    await expect(more).toHaveCSS('outline-color', 'rgb(113, 113, 122)')
+    await page.locator('[data-ov-theme-root]').first().evaluate((root) => root.setAttribute('data-ov-theme', 'dark'))
+    await expect(more).toBeFocused()
+    expect(await token(page, '--ov-color-ring')).toBe('rgb(161, 161, 170)')
+    await expect(more).toHaveCSS('outline-color', 'rgb(161, 161, 170)')
+    await page.screenshot({ path: test.info().outputPath('header-more-ring.png'), clip: { x: cell.left - 20, y: cell.top - 10, width: cell.width + 40, height: cell.height + 20 } })
+  })
+
+  test('the keyboard-focused grid draws the kit ring inset on the ring token, not the browser ring (browser)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openViewer(page, 'f2-1k.xlsx')
+    const grid = page.getByRole('grid')
+    for (let i = 0; i < 40 && !(await grid.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
+    await expect(grid).toBeFocused()
+    expect(await grid.evaluate((el) => el.matches(':focus-visible'))).toBe(true)
+    await expect(grid).toHaveCSS('outline-style', 'solid')
+    await expect(grid).toHaveCSS('outline-width', '2px')
+    await expect(grid).toHaveCSS('outline-offset', '-2px')
+    const ring = await token(page, '--ov-color-ring')
+    expect(ring).toBe('rgb(113, 113, 122)')
+    await expect(grid).toHaveCSS('outline-color', ring)
+    await page.screenshot({ path: test.info().outputPath('grid-ring.png') })
+  })
+})

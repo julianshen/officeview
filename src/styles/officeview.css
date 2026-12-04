@@ -184,11 +184,13 @@
 
 /* Scoped base: unlayered and before the utilities. It restores what a host
  * reset such as `button { all: unset }` removes. The host's className/style
- * region ([data-officeview-root]) is left out of box-sizing. */
+ * region ([data-officeview-root]) is left out of box-sizing. The native tap
+ * flash is off: the kit draws its own coarse-pointer press states. */
 [data-ov-theme-root] {
   font-family: var(--ov-font-family);
   font-size: var(--ov-text-base);
   color: var(--ov-color-text);
+  -webkit-tap-highlight-color: transparent;
 }
 [data-ov-theme-root] :where(*:not([data-officeview-root])) {
   box-sizing: border-box;

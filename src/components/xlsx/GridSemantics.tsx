@@ -15,6 +15,7 @@ import { useControlMedia } from './controlMedia'
 import { ResizeHandles, type ResizeRequest } from './sheetResize'
 import { RESIZE_KEY_STEP } from '../../xlsx/view/axisSizes'
 import { fade, Pop, Presence } from '../motion/presets'
+import { insetFocusRing } from '../ui/kit'
 
 /** `expanded`: the cell carries a pivot ± button (spec §8: expanded/collapsed state on row headers). `control`: the
  * cell's control and its key, announced in the cell's description (a pivot button, Ruling S3-J). `stale`: the cell's
@@ -390,7 +391,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
     <div ref={gridRef} role="grid" aria-label={props.label ?? 'Worksheet'} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
       aria-multiselectable={selectable ? 'true' : undefined} aria-activedescendant={active ? `${prefix}-cell-${cellId(active.row, active.col)}` : undefined}
       aria-description={`Worksheet capacity ${MAX_ROWS} rows by ${MAX_COLS} columns.${coarse ? ' Coarse view. Zoom in or inspect a cell for detail.' : ''}`}
-      tabIndex={controlMode ? -1 : 0} data-officeview-grid=""
+      tabIndex={controlMode ? -1 : 0} data-officeview-grid="" className={insetFocusRing}
       onFocusCapture={event => {
         // Only F2 or a restored header invoker enters control mode; incidental
         // focus (mousedown, screen-reader cursor) returns to the single grid stop.

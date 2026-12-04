@@ -9,6 +9,8 @@ import { render } from '@testing-library/react'
 import { CHECKBOX_CLS, CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
 import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
 import { GridHeaders } from '../src/components/xlsx/GridHeaders'
+import { GridSemantics } from '../src/components/xlsx/GridSemantics'
+import { insetFocusRing } from '../src/components/ui/kit'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 
 const has = (cls: string, ...want: string[]) => want.filter(w => !cls.split(/\s+/).includes(w))
@@ -48,5 +50,12 @@ describe('sheet control polish classes', () => {
     }
     // Column A has an applied filter: its funnel is never quiet.
     expect(cls(/^Filter column A/)).not.toContain('ov:opacity-0')
+  })
+  it('the grid uses the inset ring on the ring token', () => {
+    const ui = render(<GridSemantics {...gridFixture()} />)
+    const grid = ui.container.querySelector<HTMLElement>('[role="grid"]')!
+    expect(has(grid.className, ...insetFocusRing.split(/\s+/))).toEqual([])
+    expect(has(grid.className, 'ov:focus-visible:outline-ring', 'ov:focus-visible:outline-solid', 'ov:focus-visible:-outline-offset-2')).toEqual([])
+    expect(grid.className.split(/\s+/)).not.toContain('ov:focus-visible:outline-offset-2')
   })
 })

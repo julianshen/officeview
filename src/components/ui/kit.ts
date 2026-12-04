@@ -3,6 +3,17 @@ export type ButtonSize = 'default' | 'sm' | 'icon'
 
 export const focusRing = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-2 ov:focus-visible:outline-ring'
 
+/** The kit ring drawn 2 px inside the box, for a control whose container clips an outer ring. */
+export const insetFocusRing = focusRing.replace('ov:focus-visible:outline-offset-2', 'ov:focus-visible:-outline-offset-2')
+
+/**
+ * Touch press feedback (the theme root turns the native tap flash off). A quiet control presses to the hover fill,
+ * except a pressed toggle, whose `aria-pressed` fill stays under its text; a filled control fades instead, since the
+ * hover fill under its light text would be illegible.
+ */
+const pressQuiet = 'ov:coarse:active:not-aria-pressed:bg-hover'
+const pressFilled = 'ov:coarse:active:opacity-80'
+
 const disabled = 'ov:disabled:opacity-50 ov:disabled:cursor-default'
 const coarseTarget = 'ov:coarse:min-h-11 ov:coarse:min-w-11'
 const control = `ov:rounded-control ov:text-base ${disabled} ${coarseTarget} ${focusRing}`
@@ -10,10 +21,10 @@ const control = `ov:rounded-control ov:text-base ${disabled} ${coarseTarget} ${f
 const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-medium ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ${control}`
 
 const buttonVariants: Record<ButtonVariant, string> = {
-  default: 'ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted',
-  outline: 'ov:border ov:border-border ov:bg-field ov:text-text ov:hover:bg-hover ov:shadow-rest',
-  ghost: 'ov:border-0 ov:bg-transparent ov:text-text ov:hover:bg-hover',
-  destructive: 'ov:border-0 ov:bg-destructive ov:text-on-destructive ov:hover:opacity-90',
+  default: `ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted ${pressFilled}`,
+  outline: `ov:border ov:border-border ov:bg-field ov:text-text ov:hover:bg-hover ov:shadow-rest ${pressQuiet}`,
+  ghost: `ov:border-0 ov:bg-transparent ov:text-text ov:hover:bg-hover ${pressQuiet}`,
+  destructive: `ov:border-0 ov:bg-destructive ov:text-on-destructive ov:hover:opacity-90 ${pressFilled}`,
 }
 
 const buttonSizes: Record<ButtonSize, string> = {
@@ -27,7 +38,7 @@ export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize =
 }
 
 /** A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). */
-export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:hover:bg-hover ${buttonSizes.icon}`
+export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:hover:bg-hover ${pressQuiet} ${buttonSizes.icon}`
 
 /** A text input without a width, for a caller that sets its own (`inputCls` is this at full width). */
 export const inputBaseCls = `ov:h-(--ov-control-height) ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
@@ -44,7 +55,7 @@ export const checkboxCls = nativeChoice
 export const radioCls = nativeChoice
 
 /** A menu row; an `aria-disabled` row (one kept in the arrow order) looks like a `disabled` one. */
-const menuItemBase = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-item ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ov:disabled:text-muted ${disabled} ov:aria-disabled:text-muted ov:aria-disabled:opacity-50 ov:aria-disabled:cursor-default ${focusRing}`
+const menuItemBase = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-item ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ${pressQuiet} ov:disabled:text-muted ${disabled} ov:aria-disabled:text-muted ov:aria-disabled:opacity-50 ov:aria-disabled:cursor-default ${focusRing}`
 
 export const menuItemCls = `${menuItemBase} ${coarseTarget}`
 

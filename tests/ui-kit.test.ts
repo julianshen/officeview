@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { eagerModules, type ModuleMap } from './helpers/eager-graph'
 import {
-  alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, focusRing, footnoteCls, iconButtonCls, inputBaseCls, inputCls,
+  alertCls, buttonCls, checkboxCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, focusRing, footnoteCls, iconButtonCls, inputBaseCls, inputCls, insetFocusRing,
   menuItemCls, menuItemTouchCls, panelCls, radioCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls, tabCls,
 } from '../src/components/ui/kit'
 import { CONTROL_BTN_CLS, CONTROL_CLS, CONTROL_PRIMARY_BTN_CLS, SELECT_CLS } from '../src/components/xlsx/controlUi'
@@ -203,6 +203,26 @@ describe('ui kit', () => {
   it('a disabled primary drops the accent fill instead of only fading it', () => {
     expect(buttonCls('default')).toContain('ov:disabled:bg-hover')
     expect(buttonCls('default')).toContain('ov:disabled:text-muted')
+  })
+
+  it('the inset ring is the kit ring drawn 2 px inside the box, for controls whose outer ring would be clipped (restyle stage 5)', () => {
+    const cls = insetFocusRing.split(/\s+/)
+    expect(cls).toContain('ov:focus-visible:-outline-offset-2')
+    expect(cls).not.toContain('ov:focus-visible:outline-offset-2')
+    expect(insetFocusRing).toBe(focusRing.replace('ov:focus-visible:outline-offset-2', 'ov:focus-visible:-outline-offset-2'))
+  })
+
+  it('on a coarse pointer, quiet buttons and menu rows press to the hover fill (not over a pressed toggle); filled buttons fade (restyle stage 5)', () => {
+    for (const cls of [buttonCls('ghost'), buttonCls('outline'), iconButtonCls, menuItemCls, menuItemTouchCls]) {
+      expect(cls.split(/\s+/)).toContain('ov:coarse:active:not-aria-pressed:bg-hover')
+    }
+    for (const cls of [buttonCls('default'), buttonCls('destructive')]) {
+      const tokens = cls.split(/\s+/)
+      expect(tokens).toContain('ov:coarse:active:opacity-80')
+      expect(tokens.filter(token => /^ov:coarse:active:(.*:)?bg-/.test(token))).toEqual([])
+    }
+    // The press state belongs to each variant, not the shared base.
+    expect(buttonCls('default').split(/\s+/)).not.toContain('ov:coarse:active:not-aria-pressed:bg-hover')
   })
 
   it('the kit is not in the eager graph', () => {
