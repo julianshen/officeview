@@ -290,16 +290,16 @@ function properties(cls: string): string[] {
 }
 /**
  * The one sanctioned overlap (ruling S5-C3): a tab's underline. The §6.8 host-isolation rule requires a full
- * `ov:border-0` reset on every control, and the tab draws one side over it. Only that reset, followed by a single
- * one-side width, and only in `tabCls`.
+ * `ov:border-0` reset on every control, and the tab draws its 2 px underline over it. Only that exact pair, in that
+ * order, and only in `tabCls`.
  */
 const ALL_SIDES_RESET = 'ov:border-0'
-const ONE_SIDE_WIDTH = /^ov:border-[trbl]-(\d+|\[.+\])$/
+const TAB_UNDERLINE = 'ov:border-b-2'
 function duplicateProperties(cls: string, { tabUnderline = false } = {}): string[] {
   const seen = new Map<string, string>(), out: string[] = []
   let underline: string | undefined
   for (const c of new Set(cls.split(/\s+/).filter(Boolean))) {
-    const sanctioned = tabUnderline && underline === undefined && ONE_SIDE_WIDTH.test(c)
+    const sanctioned = tabUnderline && underline === undefined && c === TAB_UNDERLINE
       && properties(c).every(p => seen.get(p) === ALL_SIDES_RESET)
     if (sanctioned) { underline = c; continue }
     for (const p of properties(c)) {
@@ -330,7 +330,7 @@ describe('one class per CSS property in every kit output (restyle stage 5, fix r
     expect(duplicateProperties('ov:text-sm ov:text-text ov:text-left ov:hover:bg-hover ov:bg-surface ov:disabled:text-muted')).toEqual([])
   })
 
-  it('border widths are checked per side; only a tab\'s full reset plus one side passes (ruling S5-C3, fix round 2)', () => {
+  it('border widths are checked per side; only a tab\'s ov:border-0 then ov:border-b-2 passes (ruling S5-C3, fix rounds 2-3)', () => {
     const tab = { tabUnderline: true }
     expect(duplicateProperties('ov:border-0 ov:border-b-2', tab)).toEqual([])
     // Overlaps that fail even in a tab
@@ -345,6 +345,9 @@ describe('one class per CSS property in every kit output (restyle stage 5, fix r
     expect(kitProblems({ alertCls: 'ov:border-0 ov:border-b-2', tabCls: () => 'ov:border-0 ov:border-b-2' }, { tabCls: () => ['ov:border-0 ov:border-b-2'] }))
       .toEqual(['alertCls#0 border-bottom-width: ov:border-0 + ov:border-b-2'])
     expect(kitProblems({ unlisted: () => '' }, {})).toEqual(['unlisted: a new kit export needs its argument combinations listed here'])
+    // Only the exact underline is sanctioned in a tab: another side or another width fails (fix round 3)
+    expect(kitProblems({ tabCls: () => '' }, { tabCls: () => ['ov:border-0 ov:border-t-2', 'ov:border-0 ov:border-b-4'] }))
+      .toEqual(['tabCls#0 border-top-width: ov:border-0 + ov:border-t-2', 'tabCls#1 border-bottom-width: ov:border-0 + ov:border-b-4'])
   })
 
   it('every builder, variant and size emits at most one class per property', async () => {
