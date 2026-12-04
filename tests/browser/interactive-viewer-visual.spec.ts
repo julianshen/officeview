@@ -79,17 +79,15 @@ test.describe('visual review: interactive viewer layout', () => {
   })
 
   test.describe('390px phone viewport (restyle stage 5)', () => {
-    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
-    test('the status line is one 24px row under the tabs, and the filter sheet covers it', async ({ page }) => {
+    // DPR 1: the smallest row the viewer allows (8 px) at the 25 % minimum zoom is 2 device px, below the 4 px
+    // detail rule, so the status shows its longest notice. At DPR 2 no row can get below detail.
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+    test('the status line is one 24px row under the tabs that truncates its detail notice, and the filter sheet covers it', async ({ page }) => {
       await openViewer(page, 'f2-1k.xlsx')
       const status = page.locator('[data-officeview-ui=viewer-status]')
-      // f2-1k at 390 px is neither coarse nor below detail, so the status carries the body count, on one line.
-      await expect(status).toContainText('Visible body 1000')
-      // A 24 px border box: its 1 px top border leaves a 23 px client box, and the one 24 px line never adds a second.
-      const line = await status.evaluate(el => ({ height: (el as HTMLElement).offsetHeight, whiteSpace: getComputedStyle(el).whiteSpace, wraps: el.scrollHeight > (el as HTMLElement).offsetHeight }))
-      expect(line).toEqual({ height: 24, whiteSpace: 'nowrap', wraps: false })
       await goTo(page, 'D2')
-      await page.getByRole('grid').focus()
+      const grid = page.getByRole('grid')
+      await grid.focus()
       await page.keyboard.press('Alt+ArrowDown')
       await expect(page.locator('[data-officeview-ui=filter-dropdown]')).toBeVisible()
       const covered = await page.evaluate(() => {
@@ -98,6 +96,31 @@ test.describe('visual review: interactive viewer layout', () => {
         return hit ? !!hit.closest('[data-officeview-ui=filter-dropdown], [data-officeview-ui=filter-backdrop]') : false
       })
       expect(covered, 'the status line centre is under the filter sheet or its scrim').toBe(true)
+      await page.keyboard.press('Escape')
+      await expect(page.locator('[data-officeview-ui=filter-dropdown]')).toHaveCount(0)
+      // Row 2 down to the 8 px minimum, then the 25 % minimum zoom: that row is below detail.
+      await grid.focus()
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Alt+Shift+ArrowUp')
+      for (let i = 0; i < 6; i++) await page.keyboard.press('-')
+      await expect(status).toContainText('Zoom in or inspect a cell for detail.')
+      const line = await status.evaluate(el => {
+        const box = el as HTMLElement, style = getComputedStyle(box)
+        return {
+          outer: box.getBoundingClientRect().height, client: box.clientHeight, borderTop: style.borderTopWidth,
+          whiteSpace: style.whiteSpace, textOverflow: style.textOverflow, overflowX: style.overflowX, overflowY: style.overflowY,
+          lineBox: box.scrollHeight, truncated: box.scrollWidth > box.clientWidth,
+        }
+      })
+      // 24 px border box; its 1 px top border leaves a 23 px client box (so clientHeight is 23, not 24).
+      expect(line.outer).toBe(24)
+      expect(line.client).toBe(23)
+      expect(line.borderTop).toBe('1px')
+      // One line: the 24 px line box is the only line, and the notice is clipped with an ellipsis inside the row.
+      expect(line.lineBox).toBe(24)
+      expect(line).toMatchObject({ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflowX: 'hidden', overflowY: 'hidden', truncated: true })
+      const [row, root] = await Promise.all([rect(page, '[data-officeview-ui=viewer-status]'), rect(page, '[data-officeview-sheet-instance]')])
+      expect(row.right).toBeLessThanOrEqual(root.right + 0.5)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     })
   })
 
