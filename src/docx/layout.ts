@@ -179,6 +179,8 @@ export interface TableBox {
 }
 
 const LINE_HEIGHT_FACTOR = 1.35
+/** What an equation line leaves between its equations' ink and the neighbouring lines, in em of the text size. */
+const MATH_LINE_CLEARANCE_EM = 0.1
 const TAB_STOP_PX = twipsToPx(720) // 0.5 inch
 
 /** Build a measure function on any 2D context, memoized by style key. */
@@ -466,22 +468,35 @@ function layoutParagraph(
     let h = exact
       ? twipsToPx(para.lineSpacing!.value)
       : Math.max(lineHeight, inlineImages.length && !segs.length ? 0 : paragraphLineHeight() * 0.9)
-    // A line holding an equation sits on one baseline: its descent is the deepest of the text's and the equations',
-    // and the line grows to hold the tallest ascent above it. Lines without equations are untouched.
+    // A line holding an equation sits on one baseline shared with its text. The line keeps the text line's height
+    // (its leading included) and grows only by what the equations and pictures stand proud of the text metrics, above
+    // and below, plus the clearance that text metrics carry beyond their ink (MATH_LINE_CLEARANCE_EM of the size) so
+    // tall equations on consecutive lines do not touch. Lines without equations are untouched, and exact spacing
+    // keeps its height.
     const holdsMath = segs.some(seg => seg.math)
     if (holdsMath) {
-      let ascent = 0
+      let boxAscent = 0
+      let boxDescent = 0
+      let textAscent = 0
+      let textDescent = 0
+      let sizePx = 0
       for (const seg of segs) {
+        textAscent = Math.max(textAscent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * 0.8)
+        textDescent = Math.max(textDescent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72 - 0.8))
+        sizePx = Math.max(sizePx, seg.style.fontSizePt * (96 / 72))
         if (seg.math) {
-          ascent = Math.max(ascent, seg.math.ascent)
-          descent = Math.max(descent, seg.math.descent)
-        } else {
-          ascent = Math.max(ascent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * 0.8)
-          descent = Math.max(descent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72 - 0.8))
+          boxAscent = Math.max(boxAscent, seg.math.ascent)
+          boxDescent = Math.max(boxDescent, seg.math.descent)
         }
       }
-      for (const i of inlineImages) ascent = Math.max(ascent, i.top + i.height + i.bottom)
-      if (!exact) h = Math.max(h, ascent + descent)
+      for (const i of inlineImages) boxAscent = Math.max(boxAscent, i.top + i.height + i.bottom)
+      if (exact) descent = Math.max(descent, boxDescent)
+      else {
+        const clearance = sizePx * MATH_LINE_CLEARANCE_EM
+        const ascentExcess = Math.max(0, boxAscent + clearance - textAscent)
+        h += ascentExcess + Math.max(0, Math.max(boxDescent + clearance, descent) - textDescent)
+        descent = h - (textAscent + ascentExcess)
+      }
     }
     // A placed display equation line starts where the package measured from: the usable width it was given leaves
     // no room for a first-line or hanging indent, so that indent does not apply to it.

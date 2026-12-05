@@ -99,9 +99,9 @@ describe('an inline equation in a Word line', () => {
     expect(line.heightPx).toBeGreaterThan(textOnly[0].lines[0].heightPx)
     const box = mathSegs([line])[0].math!
     expect(box.descent).toBeGreaterThan(0)
-    // The text's descent mirrors the painter's ascent (size × 1.35 × 0.8 of a line 1.35 × 96/72 tall).
+    // The line keeps room below the shared baseline for the equation's descent and for the text's own descent.
     const textDescent = line.segs[0].style.fontSizePt * 1.35 * (96 / 72 - 0.8)
-    expect(line.baselinePx).toBeCloseTo(line.yPx + line.heightPx - Math.max(box.descent, textDescent), 6)
+    expect(line.yPx + line.heightPx - line.baselinePx!).toBeGreaterThanOrEqual(Math.max(box.descent, textDescent))
     expect(line.heightPx).toBeGreaterThanOrEqual(box.ascent + box.descent)
 
     const { ctx, calls } = loggingContext()

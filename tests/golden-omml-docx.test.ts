@@ -1,7 +1,9 @@
 // @vitest-environment node
 /**
- * Native Word equations: the real Word fixture and three golden pages (tests/goldens/omml-docx/). Goldens follow
- * tests/golden.test.ts: a missing one is recorded on the first run, OFFICEVIEW_STRICT_GOLDEN=1 fails instead.
+ * Native Word equations: three golden pages (tests/goldens/omml-docx/). The name starts with `golden` so CI's Linux
+ * run excludes it with the other Mac-recorded goldens (tests/golden*.test.ts). Goldens follow tests/golden.test.ts:
+ * a missing one is recorded on the first run, OFFICEVIEW_STRICT_GOLDEN=1 fails instead. The real Word fixture lives in
+ * tests/docx-omml-word-fixture.test.ts, which runs everywhere.
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -10,7 +12,7 @@ import JSZip from 'jszip'
 import { createCanvas } from 'canvas'
 import { describe, expect, it } from 'vitest'
 import { OfficePackage } from '../src/core/zip'
-import { createMeasurer, layoutDocx, type Segment } from '../src/docx/layout'
+import { createMeasurer, layoutDocx } from '../src/docx/layout'
 import { loadMathFont, mathContextOf } from '../src/docx/math-font'
 import { parseDocx } from '../src/docx/parse'
 import { getPaintables } from '../src/render/paint'
@@ -43,47 +45,39 @@ async function docxOf(documentXml: string) {
 const bodyDoc = (body: string) => docxOf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}</w:body></w:document>`)
 const fontBytes = () => new Uint8Array(readFileSync(join(ROOT, 'packages/omml/fonts/STIXTwoMath-Regular.otf')))
 
-describe('the real Word equations fixture', () => {
-  it('lays out with officeMath: no linear fallback, and every equation is a math segment', async () => {
-    const doc = await docxOf(readFileSync(join(ROOT, 'packages/omml/tests/fixtures/word-equations.document.xml'), 'utf8'))
-    const measure = createMeasurer(createCanvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D)
-    const pages = layoutDocx(doc, measure, { math: mathContextOf(doc, await loadMathFont(async () => fontBytes())) })
-    expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('math-linear-fallback')
-    expect(pages.flatMap(page => page.diagnostics ?? [])).toEqual([])
-    const segs = pages.flatMap(page => page.lines.flatMap(line => line.segs))
-    const math = segs.filter((seg): seg is Segment => seg.math !== undefined)
-    // Seven inline equations (each after its label) and the display sin θ.
-    expect(math.length).toBe(8)
-    expect(math.every(seg => seg.math!.width > 0 && seg.text.length > 0)).toBe(true)
-    // Every equation of the file is drawn: none is left as a text segment carrying its linear text.
-    const linear = ['E=mc^2', '∑_(i=1)^n i', '∫_0^1 f(x)dx', '√(3&x)']
-    for (const text of linear) expect(math.some(seg => seg.text === text), text).toBe(true)
-    expect(segs.filter(seg => seg.math === undefined).map(seg => seg.text).join('')).not.toMatch(/E=mc/)
-  })
-})
-
-interface Golden { name: string; body: string }
+interface Golden { name: string; body: string; equations: number }
 const goldens: Golden[] = [
   {
     name: 'inline-in-a-sentence',
     body: `<w:p>${wr('The energy ')}<m:oMath>${mr('E=m')}${sup('c', '2')}</m:oMath>${wr(' and the root ')}<m:oMath>${mr('x=')}<m:f><m:num>${mr('-b±')}<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${sup('b', '2')}${mr('-4ac')}</m:e></m:rad></m:num><m:den>${mr('2a')}</m:den></m:f></m:oMath>${wr(' sit inside one sentence, followed by a sum ')}<m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub>${mr('i=1')}</m:sub><m:sup>${mr('n')}</m:sup><m:e>${mr('i')}</m:e></m:nary></m:oMath>${wr(' that stays on the line.')}</w:p>${section(480, 200)}`,
+    equations: 3,
   },
   {
     name: 'display-centred',
     body: `<w:p>${wr('Centred, then a group of two:')}</w:p>` +
       `<w:p><m:oMathPara>${jcPr('center')}<m:oMath>${mr('x+y=z')}</m:oMath></m:oMathPara></w:p>` +
       `<w:p><m:oMathPara>${jcPr('centerGroup')}<m:oMath>${mr('a=1')}</m:oMath><m:oMath>${mr('b+c+d+e=')}${frac('p', 'q')}</m:oMath></m:oMathPara></w:p>${section(480, 280)}`,
+    equations: 3,
   },
   {
     name: 'display-broken-across-lines',
     body: `<w:p>${wr('A long sum wraps at its operators:')}</w:p><w:p><m:oMathPara><m:oMath>${mr('abcdefghijklmnopqrstuvwxyz'.split('').join('+'))}</m:oMath></m:oMathPara></w:p>${section(360, 260)}`,
+    equations: 1,
   },
 ]
 
 describe('golden pages for native Word equations', () => {
-  for (const { name, body } of goldens) {
+  for (const { name, body, equations } of goldens) {
     it(`${name} matches golden`, async () => {
       const doc = await bodyDoc(body)
+      // The page must really draw its equations: a font fallback or a refusal can never be recorded as a golden.
+      const measure = createMeasurer(createCanvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D)
+      const pages = layoutDocx(doc, measure, { math: mathContextOf(doc, await loadMathFont(async () => fontBytes())) })
+      expect(pages.length).toBe(1)
+      expect(pages[0].diagnostics ?? []).toEqual([])
+      const segs = pages[0].lines.flatMap(line => line.segs)
+      expect(segs.filter(seg => seg.run.math !== undefined && seg.math === undefined)).toEqual([])
+      expect(segs.filter(seg => seg.math !== undefined && seg.text.length > 0).length).toBe(equations)
       const paintables = await getPaintables(doc, { officeMath: true, mathFont: async () => fontBytes() })
       expect(paintables.length).toBe(1)
       const [actual] = await renderPaintables(paintables as never)
