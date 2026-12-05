@@ -1,7 +1,7 @@
 /** Display line breaking: plan ruling 14. */
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_MATH_SETTINGS, type MathBox, type MathSettings } from '../src/index'
-import { box, glyphOf, lay, NS, oMath, r } from './helpers/layout'
+import { box, glyphOf, lay, NS, oMath, r, stix } from './helpers/layout'
 
 const para = (...eqs: string[]) => `<m:oMathPara ${NS}>${eqs.map(e => `<m:oMath>${e}</m:oMath>`).join('')}</m:oMathPara>`
 const settings = (over: Partial<MathSettings>) => ({ ...DEFAULT_MATH_SETTINGS, wrapIndent: 0, ...over })
@@ -91,5 +91,14 @@ describe('display line breaking', () => {
   it('without width, or inline, nothing changes', () => {
     expect(lay(para(r('a+b+c+d+e+f'))).lines).toHaveLength(1)
     expect(lay(oMath(r('a+b+c+d+e+f')), { width: 1 }).lines).toHaveLength(1)
+  })
+})
+
+describe('an operator that starts a continuation line keeps its binary spacing after it', () => {
+  it('+ at the start of a line is followed by a medium space (Word), not set as ordinary', () => {
+    const [, second] = broken(r('a+b'))
+    const [plus, b] = second.items.filter(i => i.kind === 'glyph')
+    const gap = b.x - (plus.x + stix().advance(PLUS) * (plus as { scale: number }).scale)
+    expect(gap).toBeCloseTo((4 * 1000) / 18, 6)
   })
 })

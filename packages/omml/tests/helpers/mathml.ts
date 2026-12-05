@@ -61,7 +61,45 @@ function node(n: MathNode, upright: boolean): string {
     case 'bar': return n.pos === 'top' ? `<mover>${row(n.base, upright)}<mo>‾</mo></mover>` : `<munder>${row(n.base, upright)}<mo>_</mo></munder>`
     case 'limLow': return `<munder>${row(n.base, upright)}${row(n.lim)}</munder>`
     case 'limUpp': return `<mover>${row(n.base, upright)}${row(n.lim)}</mover>`
-    default: throw new Error(`toMathML: ${n.kind} is not in stage 2`)
+    case 'sPre': return `<mmultiscripts>${row(n.base, upright)}<mprescripts/>${row(n.sub)}${row(n.sup)}</mmultiscripts>`
+    case 'groupChr': {
+      const chr = n.chr ? `<mo stretchy="true">${esc(n.chr)}</mo>` : '<mrow/>'
+      return n.pos === 'top' ? `<mover>${row(n.base, upright)}${chr}</mover>` : `<munder>${row(n.base, upright)}${chr}</munder>`
+    }
+    case 'phant': {
+      // mphantom hides; mpadded zeroes the flagged extents (MathML Core has no "transparent" spacing flag).
+      const body = n.show ? row(n.base, upright) : `<mphantom>${row(n.base, upright)}</mphantom>`
+      const pads = [n.zeroWid ? 'width="0"' : '', n.zeroAsc ? 'height="0"' : '', n.zeroDesc ? 'depth="0"' : ''].filter(Boolean).join(' ')
+      return pads ? `<mpadded ${pads}>${body}</mpadded>` : body
+    }
+    case 'box': return row(n.base, upright)
+    case 'borderBox': {
+      // menclose is not in MathML Core: a CSS border with our padding stands in; strikes are not shown on this side.
+      const t = '0.068em', sides = (['top', 'bottom', 'left', 'right'] as const)
+      const hidden = { top: n.hideTop, bottom: n.hideBot, left: n.hideLeft, right: n.hideRight }
+      const border = sides.map(side => `border-${side}:${hidden[side] ? `${t} solid transparent` : `${t} solid`}`).join(';')
+      return `<mrow style="${border};padding:0.204em">${row(n.base, upright)}</mrow>`
+    }
+    case 'm': {
+      const align: string[] = []
+      for (const c of n.columns) for (let i = 0; i < c.count; i++) align.push(c.mcJc)
+      const attr = align.length ? ` columnalign="${align.join(' ')}"` : ''
+      return `<mtable${attr}>${n.rows.map(cells => `<mtr>${cells.map(cell => `<mtd>${row(cell)}</mtd>`).join('')}</mtr>`).join('')}</mtable>`
+    }
+    case 'eqArr': {
+      // Each row cut at runs that start an alignment point; columns alternate right and left (amsmath align).
+      const rows = n.rows.map(nodes => {
+        const segs: MathRow[] = [[]]
+        nodes.forEach((x, i) => {
+          if (i > 0 && ((x.kind === 'run' && x.style.aln) || (x.kind === 'box' && x.aln))) segs.push([])
+          segs[segs.length - 1].push(x)
+        })
+        return segs
+      })
+      const columns = Math.max(...rows.map(r => r.length))
+      const align = Array.from({ length: columns }, (_, k) => (k % 2 === 0 ? 'right' : 'left')).join(' ')
+      return `<mtable columnalign="${align}">${rows.map(segs => `<mtr>${segs.map(seg => `<mtd>${row(seg)}</mtd>`).join('')}</mtr>`).join('')}</mtable>`
+    }
   }
 }
 

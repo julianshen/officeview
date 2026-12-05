@@ -57,3 +57,25 @@ describe('group character', () => {
     expect(box(group(r('a'), val('chr', ''))).width).toBeCloseTo(box(r('a')).width, 9)
   })
 })
+
+describe('group character gaps are measured between inks', () => {
+  /** Ink top and bottom of the glyphs on a part's baseline within its horizontal span, from their outline bounds. */
+  const inkY = (b: MathBox, path: string) => {
+    const p = part(b, path), font = stix()
+    const ys = b.items.flatMap(i => {
+      if (i.kind !== 'glyph' || Math.abs(i.y - p.y) > 1e-6 || i.x < p.x - 1e-6 || i.x > p.x + p.width + 1e-6) return []
+      const bd = font.glyphBounds(i.glyphId)
+      return bd ? [i.y - bd.yMax * i.scale, i.y - bd.yMin * i.scale] : []
+    })
+    return { top: Math.min(...ys), bottom: Math.max(...ys) }
+  }
+
+  it('an over-brace assembled for a wide base sits StretchStackGapAboveMin above the base ink', () => {
+    const b = box(group(r('a+b+c+d+e'), val('chr', '⏞') + val('pos', 'top') + val('vertJc', 'bot')))
+    const chr = part(b, '0:groupChr.chr'), base = part(b, '0:groupChr.base')
+    const chrInk = b.items.filter(i => i.kind === 'glyph' && Math.abs(i.y - chr.y) < 1e-6 && i.y !== base.y)
+    const font = stix()
+    const chrBottom = Math.max(...chrInk.map(i => i.y - font.glyphBounds((i as { glyphId: number }).glyphId)!.yMin * (i as { scale: number }).scale))
+    expect(inkY(b, '0:groupChr.base').top - chrBottom).toBeCloseTo(k('StretchStackGapAboveMin'), 6)
+  })
+})

@@ -7,18 +7,18 @@
  *
  * Set OMML_CHROMIUM to a Chromium or headless-shell executable when Playwright's own build is not installed.
  */
-import { createCanvas } from 'canvas'
+import { loadImage } from 'canvas'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
-import { draw, layout, parse, toLinearText, type MathCanvas } from '../src/index'
+import { parse, toLinearText } from '../src/index'
 import { LAYOUT_CASES } from '../tests/fixtures/layout-cases'
-import { stix } from '../tests/helpers/layout'
+import { GOLDEN, renderCase } from '../tests/helpers/png'
 import { escapeHtml as esc } from '../tests/helpers/html'
 import { toMathML } from '../tests/helpers/mathml'
 
-const SIZE = 48, PAD = 8
+const SIZE = GOLDEN.size, PAD = GOLDEN.pad
 const outDir = process.argv[2]
 if (!outDir) {
   console.error('usage: bun packages/omml/scripts/review-sheet.ts <outDir>')
@@ -31,21 +31,15 @@ const rows: string[] = []
 for (const c of LAYOUT_CASES) {
   const tree = parse(c.omml)
   if ('refused' in tree) throw new Error(`${c.name}: parse refused ${tree.reason}`)
-  const out = layout(tree, { font: stix(), fontSize: SIZE, display: c.display })
-  if ('refused' in out) throw new Error(`${c.name}: layout refused ${out.reason} ${out.detail}`)
-  const box = out.lines[0]
-  const canvas = createCanvas(Math.ceil(box.width + 2 * PAD), Math.ceil(box.ascent + box.descent + 2 * PAD))
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  draw(ctx as unknown as MathCanvas, box, PAD, PAD + box.ascent)
-  writeFileSync(join(outDir, `${c.name}.png`), canvas.toBuffer('image/png'))
-  rows.push(`<tr><td class="name">${esc(c.name)}<br><code>${esc(toLinearText(tree))}</code>${c.display ? '<br><i>display</i>' : ''}</td>` +
-    `<td><img src="${esc(c.name)}.png" width="${canvas.width}" height="${canvas.height}"></td>` +
+  const png = renderCase(c)
+  const size = await loadImage(png)
+  writeFileSync(join(outDir, `${c.name}.png`), png)
+  rows.push(`<tr><td class="name">${esc(c.name)}<br><code>${esc(toLinearText(tree))}</code>${c.display ? '<br><i>display</i>' : ''}${c.widthEm ? `<br><i>width ${c.widthEm} em</i>` : ''}</td>` +
+    `<td><img src="${esc(c.name)}.png" width="${size.width}" height="${size.height}"></td>` +
     `<td class="mml">${toMathML(tree, c.display ?? false)}</td></tr>`)
 }
 
-const html = `<!doctype html><meta charset="utf-8"><title>omml stage 2 review sheet</title>
+const html = `<!doctype html><meta charset="utf-8"><title>omml review sheet</title>
 <style>
 @font-face { font-family: STIXLocal; src: url("${fontUrl}"); }
 body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #000; }
@@ -54,7 +48,7 @@ table { border-collapse: collapse; }
 td, th { border: 1px solid #ccc; padding: 6px 12px; vertical-align: middle; }
 td.name { width: 220px; } td.mml { padding: ${PAD}px; }
 </style>
-<h1>@officeview/omml stage 2: ours (left) vs Chromium MathML Core (right), STIX Two Math ${SIZE}px</h1>
+<h1>@officeview/omml: ours (left) vs Chromium MathML Core (right), STIX Two Math ${SIZE}px</h1>
 <table><tr><th>case</th><th>@officeview/omml</th><th>Chromium MathML</th></tr>
 ${rows.join('\n')}
 </table>`

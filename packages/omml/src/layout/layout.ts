@@ -335,10 +335,15 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
   }
   const specs = fillLines(atoms.length, opportunities, i => row.kids[i].x, i => row.kids[i].x + row.kids[i].box.width, o => operator(o, false).width, avail)
   if (specs.length === 1) return whole()
-  const placed = specs.map(spec => {
+  const rowClasses = resolveBins(atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
+  const placed = specs.map((spec, n) => {
     const lineAtoms = atoms.slice(spec.from, spec.to)
     if (spec.brokenBy && spec.brokenBy.kind !== 'before') lineAtoms[lineAtoms.length - 1] = { ...lineAtoms[lineAtoms.length - 1], box: operator(spec.brokenBy, true) }
     if (spec.lead) lineAtoms.unshift({ ...atoms[spec.lead.index], box: operator(spec.lead, false) })
+    // A binary operator that starts a continuation line stays binary on its right (Word), where TeX's Rule 5 would
+    // make it ordinary for lack of a left operand.
+    const leadIndex = spec.lead ? spec.lead.index : spec.from
+    if (n > 0 && rowClasses[leadIndex].left === 'bin') lineAtoms[0] = { ...lineAtoms[0], box: { ...lineAtoms[0].box, edges: { left: 'ord', right: 'bin' } } }
     const box = engine.place(lineAtoms, style)
     const line = finish(box, equation)
     line.breaks = breakXs(box, breakOpportunities(lineAtoms, s, minus))

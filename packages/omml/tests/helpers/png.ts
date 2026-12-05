@@ -6,17 +6,29 @@ import { stix } from './layout'
 
 export const GOLDEN = { size: 48, pad: 8, threshold: 8, maxRatio: 0.001 } as const
 
+/**
+ * A case drawn at the golden size. A case without `widthEm` is its first line (stage 2's rendering, unchanged); one
+ * with `widthEm` is every line at its `x` within that width, stacked with a quarter-em gap.
+ */
 export function renderCase(c: LayoutCase): Buffer {
   const tree = parse(c.omml)
   if ('refused' in tree) throw new Error(`${c.name}: parse refused ${tree.reason}`)
-  const out = layout(tree, { font: stix(), fontSize: GOLDEN.size, display: c.display })
+  const width = c.widthEm === undefined ? undefined : c.widthEm * GOLDEN.size
+  const out = layout(tree, { font: stix(), fontSize: GOLDEN.size, display: c.display, width })
   if ('refused' in out) throw new Error(`${c.name}: layout refused ${out.reason} ${out.detail}`)
-  const box = out.lines[0]
-  const canvas = createCanvas(Math.ceil(box.width + 2 * GOLDEN.pad), Math.ceil(box.ascent + box.descent + 2 * GOLDEN.pad))
+  const lines = width === undefined ? out.lines.slice(0, 1) : out.lines
+  const gap = width === undefined ? 0 : GOLDEN.size / 4
+  const height = lines.reduce((h, l) => h + l.ascent + l.descent, 0) + gap * (lines.length - 1)
+  const canvasWidth = width ?? Math.max(...lines.map(l => l.width))
+  const canvas = createCanvas(Math.ceil(canvasWidth + 2 * GOLDEN.pad), Math.ceil(height + 2 * GOLDEN.pad))
   const ctx = canvas.getContext('2d')
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  draw(ctx as unknown as MathCanvas, box, GOLDEN.pad, GOLDEN.pad + box.ascent, { color: '#000' })
+  let top = GOLDEN.pad
+  for (const line of lines) {
+    draw(ctx as unknown as MathCanvas, line, GOLDEN.pad + (line.x ?? 0), top + line.ascent, { color: '#000' })
+    top += line.ascent + line.descent + gap
+  }
   return canvas.toBuffer('image/png')
 }
 

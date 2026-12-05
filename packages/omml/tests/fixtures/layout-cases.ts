@@ -1,5 +1,5 @@
 /**
- * The stage 2 layout cases: each construct at least twice, plus combinations. Used by the draw-list snapshots, the
+ * The stage 2 and 3 layout cases: each construct at least twice, plus combinations. Used by the draw-list snapshots, the
  * PNG goldens and the MathML review sheet, so all three show the same equations.
  */
 const NS = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
@@ -17,8 +17,17 @@ const acc = (b: string, chr?: string) => `<m:acc>${chr ? `<m:accPr><m:chr m:val=
 const bar = (b: string, pos: string) => `<m:bar><m:barPr><m:pos m:val="${pos}"/></m:barPr><m:e>${b}</m:e></m:bar>`
 const limLow = (b: string, lim: string) => `<m:limLow><m:e>${b}</m:e><m:lim>${lim}</m:lim></m:limLow>`
 const limUpp = (b: string, lim: string) => `<m:limUpp><m:e>${b}</m:e><m:lim>${lim}</m:lim></m:limUpp>`
+const phant = (b: string, pr = '') => `<m:phant>${pr ? `<m:phantPr>${pr}</m:phantPr>` : ''}<m:e>${b}</m:e></m:phant>`
+const box = (b: string, pr = '') => `<m:box>${pr ? `<m:boxPr>${pr}</m:boxPr>` : ''}<m:e>${b}</m:e></m:box>`
+const border = (b: string, pr = '') => `<m:borderBox>${pr ? `<m:borderBoxPr>${pr}</m:borderBoxPr>` : ''}<m:e>${b}</m:e></m:borderBox>`
+const groupChr = (b: string, pr = '') => `<m:groupChr>${pr ? `<m:groupChrPr>${pr}</m:groupChrPr>` : ''}<m:e>${b}</m:e></m:groupChr>`
+const sPre = (lo: string, hi: string, b: string) => `<m:sPre><m:sub>${lo}</m:sub><m:sup>${hi}</m:sup><m:e>${b}</m:e></m:sPre>`
+const mat = (rows: string[][], pr = '') => `<m:m>${pr ? `<m:mPr>${pr}</m:mPr>` : ''}${rows.map(row => `<m:mr>${row.map(c => `<m:e>${c}</m:e>`).join('')}</m:mr>`).join('')}</m:m>`
+const eqArr = (rows: string[]) => `<m:eqArr>${rows.map(row => `<m:e>${row}</m:e>`).join('')}</m:eqArr>`
+const alnRun = (t: string) => `<m:r><m:rPr><m:aln/></m:rPr><m:t>${t}</m:t></m:r>`
 
-export type LayoutCase = { name: string; omml: string; display?: boolean }
+/** `widthEm`: lay out with `options.width` = widthEm × the runner's font size, so long display equations break. */
+export type LayoutCase = { name: string; omml: string; display?: boolean; widthEm?: number }
 
 const math = (body: string) => `<m:oMath ${NS}>${body}</m:oMath>`
 
@@ -67,4 +76,20 @@ export const LAYOUT_CASES: LayoutCase[] = [
   { name: 'run-literal', omml: math(`${r('a+b')}<m:r><m:rPr><m:lit/></m:rPr><m:t>a+b</m:t></m:r>`) },
   { name: 'kern-sub-tuck', omml: math(sub(r('P'), r('j'))) },
   { name: 'kern-sup-descender', omml: math(sup(r('A', 'p'), r('y'))) },
+  // Stage 3.
+  { name: 'phant-hidden', omml: math(`${r('a')}${phant(r('xyz'), '<m:show m:val="0"/>')}${r('b')}`) },
+  { name: 'phant-zero-wid', omml: math(`${r('a')}${phant(r('Q'), '<m:zeroWid/>')}${r('b')}`) },
+  { name: 'box-opemu', omml: math(`${r('a')}${box(r('=='), '<m:opEmu/>')}${r('b')}`) },
+  { name: 'box-diff', omml: math(`${r('f')}${box(r('dx'), '<m:diff/>')}`) },
+  { name: 'border-box', omml: math(border(r('E=mc'))) },
+  { name: 'border-box-strikes', omml: math(border(r('x+y'), '<m:strikeBLTR/><m:strikeH/>')) },
+  { name: 'groupchr-under', omml: math(groupChr(r('a+b+c'))), display: true },
+  { name: 'groupchr-over-top', omml: math(groupChr(r('a+b+c'), '<m:chr m:val="⏞"/><m:pos m:val="top"/><m:vertJc m:val="bot"/>')), display: true },
+  { name: 'spre', omml: math(sPre(r('1'), r('14'), r('C', 'p'))) },
+  { name: 'matrix-2x2', omml: math(mat([[r('a'), r('b')], [r('c'), r('d')]])) },
+  { name: 'matrix-3x3-left', omml: math(mat([[r('1'), r('0'), r('0')], [r('0'), r('100'), r('0')], [r('0'), r('0'), r('1')]], '<m:mcs><m:mc><m:mcPr><m:count m:val="3"/><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs>')) },
+  { name: 'matrix-paren', omml: math(d([mat([[r('a'), r('b')], [r('c'), r('d')]])])), display: true },
+  { name: 'matrix-cases', omml: math(`${r('f=')}${d([mat([[r('1'), r('x>0')], [r('0'), r('x≤0')]], '<m:mcs><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs>')], '<m:begChr m:val="{"/><m:endChr m:val=""/>')}`), display: true },
+  { name: 'eqarr-aligned', omml: math(eqArr([`${r('x')}${alnRun('=1+2')}`, `${r('xyz')}${alnRun('=3')}`])), display: true },
+  { name: 'break-display', omml: math(r('a+b+c+d+e+f+g+h+i+j')), display: true, widthEm: 5 },
 ]
