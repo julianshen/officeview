@@ -1,0 +1,106 @@
+/** The layout context: font, size, styles and scaled constants, glyph boxes, and box assembly helpers. */
+import type { MathFont } from '../font/font'
+import type { MathSettings } from '../settings'
+import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './types'
+
+export class Ctx {
+  private items = 0
+  constructor(readonly font: MathFont, readonly fontSize: number, readonly settings: MathSettings, readonly wantParts: boolean) {}
+
+  /** Font units → caller units at a style's script level. */
+  scale(style: Style): number {
+    const c = this.font.constants
+    const pct = style.level === 0 ? 100 : style.level === 1 ? c.ScriptPercentScaleDown : c.ScriptScriptPercentScaleDown
+    return (this.fontSize * (pct || 100)) / 100 / this.font.unitsPerEm
+  }
+
+  /** A MATH constant in caller units at a style. */
+  k(name: string, style: Style): number {
+    return (this.font.constants[name] ?? 0) * this.scale(style)
+  }
+
+  /** Counts draw items as they are created. */
+  count(n = 1): void {
+    this.items += n
+    if (this.items > LAYOUT_LIMITS.drawItems) throw new LayoutError('layout-too-large', `more than ${LAYOUT_LIMITS.drawItems} draw items`)
+  }
+
+  /** Checks a glyph's outline once, so draw never meets a refused one. */
+  checked(glyphId: number): number {
+    const outline = this.font.outline(glyphId)
+    if ('refused' in outline) throw new LayoutError('font-glyph', outline.detail)
+    return glyphId
+  }
+
+  glyphId(cp: number): number {
+    const g = this.font.glyphForCodePoint(cp)
+    if (g === 0) throw new LayoutError('missing-glyph', `U+${cp.toString(16)} is not in the font`)
+    return g
+  }
+
+  /** A box holding one glyph (already mapped, before script variants) at a style. */
+  glyphBox(glyphId: number, style: Style): Box {
+    const id = this.checked(style.level > 0 ? this.font.scriptVariant(glyphId, style.level as 1 | 2) : glyphId)
+    return this.rawGlyph(id, this.scale(style))
+  }
+
+  /** A box holding one glyph id exactly as given, at a scale. */
+  rawGlyph(id: number, scale: number): Box {
+    this.checked(id)
+    const bounds = this.font.glyphBounds(id)
+    const box = emptyBox()
+    box.width = this.font.advance(id) * scale
+    box.italic = this.font.italicCorrection(id) * scale
+    box.glyph = { id, scale }
+    if (bounds) {
+      this.count()
+      box.ascent = bounds.yMax * scale
+      box.descent = -bounds.yMin * scale
+      box.draws.push({ kind: 'glyph', glyphId: id, x: 0, y: 0, scale })
+    }
+    return box
+  }
+
+  rule(x: number, y: number, w: number, h: number) {
+    this.count()
+    return { kind: 'rule' as const, x, y, w, h }
+  }
+}
+
+/** Places `child` in `parent` at (x, y) (y down, child baseline), carrying its parts. Does not change metrics. */
+export function place(parent: Box, child: Box, x: number, y: number, ctx: Ctx): void {
+  parent.kids.push({ box: child, x, y })
+  if (ctx.wantParts) for (const p of child.parts) parent.parts.push({ ...p, x: p.x + x, y: p.y + y })
+}
+
+/** Places a drawn decoration (fence, rule box, radical sign…) and records it as a part named `name`. */
+export function decorate(parent: Box, name: string, child: Box, x: number, y: number, ctx: Ctx): void {
+  place(parent, child, x, y, ctx)
+  if (ctx.wantParts) parent.parts.push({ path: name, x, y, width: child.width, ascent: child.ascent, descent: child.descent })
+}
+
+/** Names a laid-out row as a slot: adds a part for the slot and prefixes its inner parts with `name/`. */
+export function asSlot(name: string, row: Box, ctx: Ctx): Box {
+  if (ctx.wantParts) {
+    row.parts = [{ path: name, x: 0, y: 0, width: row.width, ascent: row.ascent, descent: row.descent }, ...row.parts.map(p => ({ ...p, path: `${name}/${p.path}` }))]
+  }
+  return row
+}
+
+/** Sets a box's extents from its children (baseline at 0) and own draws, keeping width as given. */
+export function fitVertical(box: Box): void {
+  let ascent = 0, descent = 0
+  for (const kid of box.kids) {
+    ascent = Math.max(ascent, kid.box.ascent - kid.y)
+    descent = Math.max(descent, kid.box.descent + kid.y)
+  }
+  for (const d of box.draws) if (d.kind === 'rule') {
+    ascent = Math.max(ascent, -d.y)
+    descent = Math.max(descent, d.y + d.h)
+  }
+  box.ascent = ascent
+  box.descent = descent
+}
+
+export const child = (style: Style, change: Partial<Style>): Style => ({ ...style, ...change })
+export const smaller = (style: Style, by = 1): Style['level'] => Math.min(2, style.level + by) as Style['level']
