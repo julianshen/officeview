@@ -16,7 +16,7 @@ import { boxed, phantom } from './group'
 import { groupChar } from './group-char'
 import { limit, naryHead } from './nary'
 import { radical } from './radical'
-import { scripts } from './scripts'
+import { preScripts, scripts } from './scripts'
 import { asSlot, Ctx, place } from './style'
 import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
 
@@ -155,6 +155,7 @@ export class Layout {
       case 'box': return boxed(this, node, style)
       case 'borderBox': return borderBox(this, node, style)
       case 'groupChr': return groupChar(this, node, style)
+      case 'sPre': return preScripts(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }

@@ -62,7 +62,6 @@ describe('layout: lines and options', () => {
   })
 
   const unsupported: Record<string, string> = {
-    sPre: `<m:sPre><m:sub>${r('a')}</m:sub><m:sup>${r('b')}</m:sup><m:e>${r('c')}</m:e></m:sPre>`,
     m: `<m:m><m:mr><m:e>${r('a')}</m:e></m:mr></m:m>`,
     eqArr: `<m:eqArr><m:e>${r('a')}</m:e></m:eqArr>`,
   }
