@@ -4,7 +4,7 @@
  * TeX. Anything that cannot be laid out faithfully refuses; nothing here throws on a bad tree, option or font.
  */
 import { isLoadedFont, type MathFont } from '../font/font'
-import { DEFAULT_MATH_SETTINGS, type MathSettings } from '../settings'
+import { DEFAULT_MATH_SETTINGS, settingsError, type MathSettings } from '../settings'
 import type { MathNode, MathRow, MathTree } from '../tree'
 import { defaultItalic, styledCodePoint } from './alphanumeric'
 import { charClass, interAtomSpace, resolveBins } from './classes'
@@ -210,30 +210,54 @@ function flatten(root: Box): DrawItem[] {
   return items
 }
 
-const LIM = ['subSup', 'undOvr']
+type Read = { font: MathFont; fontSize: number; display?: boolean; settings: MathSettings; parts: boolean; unitsPerPoint: number; width?: number }
 
-type Read = { font: MathFont; fontSize: number; display?: boolean; settings: MathSettings; parts: boolean }
+const positive = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
 
 /** Reads and checks every option once, into plain values. Throws only from a caller's accessor. */
 function readOptions(options: LayoutOptions): Read | LayoutRefusal {
   const refuse = (detail: string): LayoutRefusal => ({ refused: true, reason: 'invalid-option', detail })
   if (options === null || typeof options !== 'object') return refuse('options must be an object')
-  const { font, fontSize, display, settings, parts } = options
+  const { font, fontSize, display, settings, parts, unitsPerPoint, width } = options
   if (!isLoadedFont(font)) return refuse('font is not a MathFont returned by loadFont')
   if (typeof fontSize !== 'number' || !Number.isFinite(fontSize) || fontSize <= 0) return refuse(`fontSize ${String(fontSize)}`)
   if (display !== undefined && typeof display !== 'boolean') return refuse('display must be a boolean')
   if (parts !== undefined && typeof parts !== 'boolean') return refuse('parts must be a boolean')
+  if (unitsPerPoint !== undefined && !positive(unitsPerPoint)) return refuse(`unitsPerPoint ${String(unitsPerPoint)}`)
+  if (width !== undefined && !positive(width)) return refuse(`width ${String(width)}`)
   let checked: MathSettings = DEFAULT_MATH_SETTINGS
   if (settings !== undefined) {
-    if (settings === null || typeof settings !== 'object') return refuse('settings must be an object')
-    const { intLim, naryLim } = settings
-    if (!LIM.includes(intLim) || !LIM.includes(naryLim)) return refuse('settings.intLim and settings.naryLim must be subSup or undOvr')
-    checked = { ...DEFAULT_MATH_SETTINGS, intLim, naryLim }
+    const error = settingsError(settings)
+    if (error) return refuse(error)
+    checked = { ...settings }
   }
   const c = font.constants
   const smallest = (fontSize * Math.min(100, c.ScriptPercentScaleDown || 100, c.ScriptScriptPercentScaleDown || 100)) / 100 / font.unitsPerEm
   if (!(smallest > 0) || !Number.isFinite((fontSize * 100) / font.unitsPerEm)) return refuse(`fontSize ${fontSize} gives no usable scale`)
-  return { font, fontSize, display, settings: checked, parts: parts === true }
+  return { font, fontSize, display, settings: checked, parts: parts === true, unitsPerPoint: unitsPerPoint ?? 1, width }
+}
+
+/**
+ * Places unbroken display lines within the width by jc (plan ruling 13). With dispDef off, jc is undefined and the
+ * margins are ignored: those lines start at 0 and the paragraph decides.
+ */
+function placeLines(lines: MathBox[], jc: MathTree['jc'], width: number, ctx: Ctx): void {
+  const s = ctx.settings
+  const use = s.dispDef && jc !== undefined
+  let left = use ? ctx.twips(s.lMargin) : 0
+  const right = use ? ctx.twips(s.rMargin) : 0
+  if (width - left - right <= 0) left = 0
+  const avail = Math.max(0, width - left - right)
+  const widest = Math.max(0, ...lines.map(l => l.width))
+  for (const line of lines) {
+    switch (jc) {
+      case 'left': line.x = left; break
+      case 'right': line.x = width - right - line.width; break
+      case 'center': line.x = left + (avail - line.width) / 2; break
+      case 'centerGroup': line.x = left + (avail - widest) / 2; break
+      default: line.x = 0
+    }
+  }
 }
 
 /** True when every number a caller will draw with is finite (a huge fontSize can overflow sums). */
@@ -255,18 +279,21 @@ export function layout(tree: MathTree, options: LayoutOptions): MathLayout | Lay
   if ('refused' in read) return read
   const { font, fontSize } = read
   const display = read.display ?? tree.kind === 'oMathPara'
-  const ctx = new Ctx(font, fontSize, read.settings, read.parts)
+  const ctx = new Ctx(font, fontSize, read.settings, read.parts, read.unitsPerPoint)
   const engine = new Layout(ctx)
   const style: Style = { level: 0, display, cramped: false }
   try {
-    const lines = tree.equations.map(eq => {
+    const lines = tree.equations.map((eq, equation) => {
       const box = engine.row(eq, style)
-      const out: MathBox = { width: box.width, ascent: box.ascent, descent: box.descent, items: flatten(box), font }
+      const out: MathBox = { width: box.width, ascent: box.ascent, descent: box.descent, items: flatten(box), font, equation }
       if (ctx.wantParts) out.parts = box.parts
       if (!finiteBox(out)) throw new LayoutError('invalid-option', `fontSize ${fontSize} gives non-finite geometry`)
       return out
     })
-    return { display, jc: tree.jc, lines }
+    // Justification is a display notion: an inline equation keeps the tree's jc as parsed (normally absent).
+    const jc = display ? tree.jc ?? (read.settings.dispDef ? read.settings.defJc : undefined) : tree.jc
+    if (display && read.width !== undefined) placeLines(lines, jc, read.width, ctx)
+    return { display, jc, lines }
   } catch (error) {
     if (error instanceof LayoutError) return { refused: true, reason: error.reason, detail: error.detail }
     throw error

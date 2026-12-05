@@ -7,7 +7,12 @@ import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './ty
 export class Ctx {
   private items = 0
   private work = 0
-  constructor(readonly font: MathFont, readonly fontSize: number, readonly settings: MathSettings, readonly wantParts: boolean) {}
+  constructor(readonly font: MathFont, readonly fontSize: number, readonly settings: MathSettings, readonly wantParts: boolean, readonly unitsPerPoint = 1) {}
+
+  /** Twips (1/20 point) → caller units. */
+  twips(n: number): number {
+    return (n * this.unitsPerPoint) / 20
+  }
 
   /** Font units → caller units at a style's script level. */
   scale(style: Style): number {

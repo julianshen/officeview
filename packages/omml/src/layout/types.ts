@@ -13,9 +13,22 @@ export type DrawItem =
 /** A named rectangle for tests and tooling. `y` is its baseline; paths look like `0:frac.num/1:run`. */
 export type LayoutPart = { path: string; x: number; y: number; width: number; ascent: number; descent: number }
 
-export type MathBox = { width: number; ascent: number; descent: number; items: DrawItem[]; font: MathFont; parts?: LayoutPart[] }
+export type MathBox = {
+  width: number
+  ascent: number
+  descent: number
+  items: DrawItem[]
+  font: MathFont
+  parts?: LayoutPart[]
+  /** The index of the equation this line belongs to. */
+  equation: number
+  /** The line's left edge within `options.width`; set only for display lines when a width was given. */
+  x?: number
+  /** Where a display line may break: the x of each break opportunity. */
+  breaks?: number[]
+}
 
-/** One line per equation (`oMath` has one; `oMathPara` one per `m:oMath`). */
+/** One or more lines per equation (`oMath` has one equation; `oMathPara` one per `m:oMath`). */
 export type MathLayout = { display: boolean; jc?: MathTree['jc']; lines: MathBox[] }
 
 export type LayoutOptions = {
@@ -24,8 +37,12 @@ export type LayoutOptions = {
   fontSize: number
   /** Display style; defaults to `tree.kind === 'oMathPara'`. */
   display?: boolean
-  /** Document math settings; stage 2 reads `intLim` and `naryLim`. */
+  /** Document math settings (every field is checked). */
   settings?: MathSettings
+  /** Caller units per typographic point, for settings measured in twips or points. Default 1. */
+  unitsPerPoint?: number
+  /** The available line width for display equations, in caller units: lines are placed (and broken) within it. */
+  width?: number
   /** Include `parts` on every box. */
   parts?: boolean
 }
