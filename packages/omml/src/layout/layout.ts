@@ -8,6 +8,7 @@ import { DEFAULT_MATH_SETTINGS } from '../settings'
 import type { MathNode, MathRow, MathTree } from '../tree'
 import { defaultItalic, styledCodePoint } from './alphanumeric'
 import { charClass, interAtomSpace, resolveBins } from './classes'
+import { delimiter } from './delimiter'
 import { fraction } from './fraction'
 import { radical } from './radical'
 import { scripts } from './scripts'
@@ -73,6 +74,7 @@ export class Layout {
       case 'frac': return fraction(this, node, style)
       case 'sSub': case 'sSup': case 'sSubSup': return scripts(this, node, style)
       case 'rad': return radical(this, node, style)
+      case 'd': return delimiter(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }
