@@ -302,6 +302,15 @@ export function sheetIdOf(sheet: XlsxSheet, index: number): string { return shee
 
 /** The failed-load notice with its recovery path: a storage failure ended the
  * import and removed its pages, so only reopening after freeing space helps. */
+/**
+ * The source's query notice in the status line (ruling S5-C7): one its producer typed a warning (a query timeout,
+ * which says to retry or narrow the range) leads the line; any other stays a plain announcement. A notice the grid
+ * already announces is not repeated.
+ */
+export function statusQueryNotice(source: { queryNotice?: string; queryNoticeLevel?: 'warning' } | null | undefined, announcement: string): { warnings: string[]; announcement: string } {
+  const notice = source?.queryNotice && source.queryNotice !== announcement ? source.queryNotice : ''
+  return source?.queryNoticeLevel === 'warning' ? { warnings: notice ? [notice] : [], announcement: '' } : { warnings: [], announcement: notice }
+}
 function loadFailureNotice(message: string, code?: string): string {
   const recovery = code === 'quota' || code === 'storage-error'
     ? ' Free some browser storage for this site (or use a smaller file), then reopen the file.'
@@ -1121,10 +1130,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }, [live])
   const touchControls = useControlMedia('(pointer: coarse)')
   const [addressSpace, setAddressSpace] = useState<'display' | 'source'>('display')
-  const headerHeight = columnHeaderHeight(touchControls, true, true)
+  const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
+  // The column headers grow a touch action lane only where GridSemantics draws one (it gets the sort and filter
+  // menus): a local sheet, or a stream that sorts and filters. Otherwise the pane would keep a blank lane's height.
+  const headerActions = !stream || Boolean(streamText && stream.sortOps)
+  const headerHeight = columnHeaderHeight(touchControls, headerActions, headerActions)
   // The row gutter fits the largest row number shown (it widens past row 9999),
   // measured on the window this sheet last presented.
-  const viewportHeight = Math.max(1, pane.height - headerHeight - STATUS_BAR_HEIGHT)
+  const viewportHeight = Math.max(1, pane.height - headerHeight)
   const gutterOf = (sheetEntry: SheetEntry, win: ScrollWindow | undefined) => win ? rowGutterWidth(lastVisibleRowLabel(sheetEntry.metrics, win, viewportHeight)) : GRID_HEADER_SIZE
   const presented = entry ? windows.get(activeSheetId) : undefined
   const gutter = entry ? gutterOf(entry, presented) : GRID_HEADER_SIZE
@@ -3608,8 +3621,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div data-officeview-sheet-body="" style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minHeight: 0, minWidth: 0 }}>
         <div ref={paneRef} data-testid="officeview-sheet-pane" style={{ position: 'relative', flex: `1 1 ${FALLBACK_PANE.height}px`, minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
           {entry && scroll && (
-            <GridSemantics fill gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
-              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(activeCharts), ...(loadState?.failure ? [loadFailureNotice(loadState.failure, loadState.code)] : [])] } }}
+            <GridSemantics fill statusSlot={statusSlot} gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
+              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(activeCharts)], ...(loadState?.failure ? { errors: [loadFailureNotice(loadState.failure, loadState.code)] } : {}) } }}
               {...(stream ? streamText ? { positionsOnly: !streamCells, onResize: resizeLine, ...(stream.sortOps ? sortFilterMenus : {}) } : { positionsOnly: true, selectable: false } : {
                 onResize: resizeLine, ...sortFilterMenus,
               })} pendingSortColumn={sortPending?.col ?? null} onNotice={setAnnouncement}
@@ -3676,7 +3689,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
                 const anchor = rootRef.current?.querySelector<HTMLElement>(`[data-pivot-key="${target.pivot}:${at.row}:${at.col}"]`) ?? undefined
                 void pivotController.activate(activeIndex, target.pivot, target.button, grid, anchor)
                 return true
-              } : undefined} announcement={[page && truncatedHits.has(page.hits) ? STREAM_FIND_TRUNCATED : '', sortPending ? `Sorting column ${columnToLetters(sortPending.col)}…` : '', resourceNotice, overflowNotice, findOverflowNotice === overflowNotice ? '' : findOverflowNotice, assets?.sheetId !== activeSheetId ? 'Loading sheet…' : '', assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? `${assets.lease.refusedImages} picture${assets.lease.refusedImages === 1 ? ' is' : 's are'} not shown (image memory budget).` : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? 'Charts are shown as placeholders: the chart engine could not be loaded.' : '', selectionIncomplete ? 'Selection highlight is incomplete at this zoom; zoom in for detail.' : '', remote?.queryNotice === announcement ? '' : remote?.queryNotice, announcement].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={`Worksheet ${entry.sheet.name}`}
+              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? STREAM_FIND_TRUNCATED : '', resourceNotice, overflowNotice, findOverflowNotice === overflowNotice ? '' : findOverflowNotice, assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? `${assets.lease.refusedImages} picture${assets.lease.refusedImages === 1 ? ' is' : 's are'} not shown (image memory budget).` : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? 'Charts are shown as placeholders: the chart engine could not be loaded.' : '', selectionIncomplete ? 'Selection highlight is incomplete at this zoom; zoom in for detail.' : '', ...statusQueryNotice(remote, announcement).warnings].filter(Boolean)}
+                announcement={[sortPending ? `Sorting column ${columnToLetters(sortPending.col)}…` : '', assets?.sheetId !== activeSheetId ? 'Loading sheet…' : '', statusQueryNotice(remote, announcement).announcement, announcement].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={`Worksheet ${entry.sheet.name}`}
               cellPresentation={stream ? streamCells ? at => {
                 // P10: the server's text, cached under the sheet's viewGen; 'Loading…' while it is asked (the paged string).
                 const text = streamCells.textAt(activeSheetId, streamViewGen, at)
@@ -3742,6 +3756,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div className="ov:shrink-0">
           <SheetTabs sheets={sheetTabs} activeSheetId={activeSheetId} onSheetChange={onSheetChange} disabled={!entry} />
         </div>
+        {/* The status line's row under the tabs, reserved from the first frame so the grid never moves when it fills. */}
+        <div ref={setStatusSlot} data-officeview-ui="status-slot" className="ov:shrink-0 ov:bg-chrome" style={{ minHeight: STATUS_BAR_HEIGHT }} />
         </div>
         {allowPrint && (
           <div data-officeview-sheet-print="" aria-hidden="true">

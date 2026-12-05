@@ -8,7 +8,7 @@ import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { DetectedRange } from '../../xlsx/view/rangeDetection'
 import { filterWithColumn, sameFilterRange, type DraftPage, type DraftQuery, type ValueDraftAction, type ValuesDraftPort } from './controlsClient'
 import { failureText, useControlLifetime, type ControlProps } from './controlUi'
-import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls } from '../ui/kit'
+import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls } from '../ui/kit'
 import { Icon } from '../Icon'
 import { useControlMedia } from './controlMedia'
 import { m } from 'motion/react'
@@ -130,7 +130,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
   const letters = columnToLetters(props.col)
   const header = range && range.range.headerRows >= 1 ? props.headerText?.(range.range.r0, props.col) : undefined
   const replacing = Boolean(range && props.applied && !sameFilterRange(props.applied.range, range.range))
-  return <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label={`Filter column ${letters}`} data-officeview-ui="filter-dropdown"
+  const menu = <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label={`Filter column ${letters}`} data-officeview-ui="filter-dropdown"
     className={panelCls(bottomSheet ? 'sheet' : 'popover')}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
@@ -209,4 +209,11 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
       </div>
     </form>
   </m.div>
+  // The bottom sheet sits over a scrim (S5-R2): a press on it reaches nothing beneath, and its click cancels the sheet
+  // as Escape does (S5-P2: on click, so the release cannot land on a cell once the scrim is gone).
+  return bottomSheet ? <>
+    <div aria-hidden="true" data-officeview-ui="filter-backdrop" className={sheetScrimCls}
+      onPointerDown={event => { event.stopPropagation(); event.preventDefault() }} onClick={() => life.cancel()} />
+    {menu}
+  </> : menu
 }

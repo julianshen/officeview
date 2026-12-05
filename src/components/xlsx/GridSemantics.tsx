@@ -1,4 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { CacheIdentity, GridSelection, SheetView, ScrollWindow, SourceRowInterval, ProfileId } from '../../xlsx/view/contracts'
 import type { ProjectedSheetMetrics } from '../../xlsx/view/projection'
 import type { SourceCell } from '../../xlsx/view/coordinates'
@@ -14,6 +15,13 @@ import { useControlMedia } from './controlMedia'
 import { ResizeHandles, type ResizeRequest } from './sheetResize'
 import { RESIZE_KEY_STEP } from '../../xlsx/view/axisSizes'
 import { fade, Pop, Presence } from '../motion/presets'
+
+/**
+ * The grid's keyboard focus ring (Ruling S5-C1): the kit ring's token, width and style, drawn by a pseudo-element
+ * above the grid's own layers (headers z 2, resize handles z 3). An outline would sit under those layers inside the
+ * grid, and outside it the pane's `overflow: hidden` clips it. The ring never takes a pointer event.
+ */
+const GRID_FOCUS_RING = "ov:focus-visible:outline-none ov:focus-visible:after:content-[''] ov:focus-visible:after:absolute ov:focus-visible:after:inset-0 ov:focus-visible:after:z-4 ov:focus-visible:after:pointer-events-none ov:focus-visible:after:border-2 ov:focus-visible:after:border-solid ov:focus-visible:after:border-ring"
 
 /** `expanded`: the cell carries a pivot ± button (spec §8: expanded/collapsed state on row headers). `control`: the
  * cell's control and its key, announced in the cell's description (a pivot button, Ruling S3-J). `stale`: the cell's
@@ -41,6 +49,8 @@ export interface GridSemanticsProps {
   onChange: (transition: GridTransition) => void
   cellPresentation?: (at: SourceCell) => GridCellPresentation
   announcement?: string
+  /** Status warnings, typed at their source; they lead the status line (ViewerStatus `warnings`). */
+  warnings?: readonly string[]
   popup?: GridPopup
   onFilter?: (col: number, invoker: HTMLElement) => void
   children?: ReactNode
@@ -63,6 +73,9 @@ export interface GridSemanticsProps {
   /** Fill the positioned parent (the viewer pane), so the status line follows the
    * pane's size at once instead of a render later. */
   fill?: boolean
+  /** The viewer's status row under the worksheet tabs: the status line is portalled there (S5-P1). Absent
+   * (standalone), the line sits at the bottom of the grid wrapper; null, the row is not attached yet and no line shows. */
+  statusSlot?: HTMLElement | null
   /** Controls over the cell area that are not grid content (pivot buttons): outside the grid's ARIA tree and its
    * pointer selection, positioned over the cells (left: gutter, top: header). */
   cellControls?: ReactNode
@@ -381,11 +394,12 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
   // Stale-value marks of the rendered cells (Ruling S3-AM), collected while the rows render and drawn above them.
   const staleMarks: ReactNode[] = []
   const status = [props.announcement, current.announcement, notice, coarse || subDetail ? 'Zoom in or inspect a cell for detail.' : ''].filter(Boolean).join(' ')
-  return <div ref={wrapperRef} onKeyDown={keyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setControlMode(false) }} style={props.fill ? { position: 'absolute', inset: 0 } : { position: 'relative', width: viewport.width + gutter, height: viewport.height + headerHeight + STATUS_BAR_HEIGHT }}>
+  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, warnings: props.warnings, inspection: props.inspection ?? props.status?.inspection }
+  return <div ref={wrapperRef} onKeyDown={keyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setControlMode(false) }} style={props.fill ? { position: 'absolute', inset: 0 } : { position: 'relative', width: viewport.width + gutter, height: viewport.height + headerHeight + (props.statusSlot === undefined ? STATUS_BAR_HEIGHT : 0) }}>
     <div ref={gridRef} role="grid" aria-label={props.label ?? 'Worksheet'} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
       aria-multiselectable={selectable ? 'true' : undefined} aria-activedescendant={active ? `${prefix}-cell-${cellId(active.row, active.col)}` : undefined}
       aria-description={`Worksheet capacity ${MAX_ROWS} rows by ${MAX_COLS} columns.${coarse ? ' Coarse view. Zoom in or inspect a cell for detail.' : ''}`}
-      tabIndex={controlMode ? -1 : 0} data-officeview-grid=""
+      tabIndex={controlMode ? -1 : 0} data-officeview-grid="" className={GRID_FOCUS_RING}
       onFocusCapture={event => {
         // Only F2 or a restored header invoker enters control mode; incidental
         // focus (mousedown, screen-reader cursor) returns to the single grid stop.
@@ -467,7 +481,10 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
       className="ov:rounded-panel ov:shadow-popover ov:bg-surface ov:border ov:border-border"
       onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
       style={{ position: 'absolute', zIndex: 7, top: popupTop ?? headerHeight, left: popupLeft, maxWidth: '100%', maxHeight: viewport.height + headerHeight - (popupTop ?? headerHeight), overflowY: 'auto', boxSizing: 'border-box', paddingBottom: 'env(safe-area-inset-bottom)' }}>{props.popup.content}</Pop>}</Presence>
-    <ViewerStatus {...props.status} motionKey={sheetId} records={props.status?.records ?? recordCounts(projection, props.body)} announcement={status} inspection={props.inspection ?? props.status?.inspection}
-      style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: STATUS_BAR_HEIGHT, lineHeight: `${STATUS_BAR_HEIGHT}px`, boxSizing: 'border-box', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} />
+    {props.statusSlot === undefined
+      ? <ViewerStatus {...statusProps}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: STATUS_BAR_HEIGHT, lineHeight: `${STATUS_BAR_HEIGHT}px`, boxSizing: 'border-box', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} />
+      : props.statusSlot && createPortal(<ViewerStatus {...statusProps}
+        style={{ height: STATUS_BAR_HEIGHT, lineHeight: '24px', boxSizing: 'border-box', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} />, props.statusSlot)}
   </div>
 }

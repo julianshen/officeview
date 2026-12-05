@@ -3,38 +3,54 @@ export type ButtonSize = 'default' | 'sm' | 'icon'
 
 export const focusRing = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-2 ov:focus-visible:outline-ring'
 
+/** The kit ring drawn 2 px inside the box, for a control whose container clips an outer ring. */
+export const insetFocusRing = focusRing.replace('ov:focus-visible:outline-offset-2', 'ov:focus-visible:-outline-offset-2')
+
+/**
+ * Touch press feedback (the theme root turns the native tap flash off). A quiet control presses to the hover fill,
+ * except a pressed toggle, whose `aria-pressed` fill stays under its text; a filled control fades instead, since the
+ * hover fill under its light text would be illegible.
+ */
+const pressQuiet = 'ov:coarse:active:not-aria-pressed:bg-hover'
+const pressFilled = 'ov:coarse:active:opacity-80'
+
 const disabled = 'ov:disabled:opacity-50 ov:disabled:cursor-default'
 const coarseTarget = 'ov:coarse:min-h-11 ov:coarse:min-w-11'
-const control = `ov:rounded-control ov:text-base ${disabled} ${coarseTarget} ${focusRing}`
+/** No font size: each builder's size piece sets exactly one (one class per CSS property). */
+const control = `ov:rounded-control ${disabled} ${coarseTarget} ${focusRing}`
 
 const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-medium ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ${control}`
 
 const buttonVariants: Record<ButtonVariant, string> = {
-  default: 'ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted',
-  outline: 'ov:border ov:border-border ov:bg-field ov:text-text ov:hover:bg-hover ov:shadow-rest',
-  ghost: 'ov:border-0 ov:bg-transparent ov:text-text ov:hover:bg-hover',
-  destructive: 'ov:border-0 ov:bg-destructive ov:text-on-destructive ov:hover:opacity-90',
+  default: `ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted ${pressFilled}`,
+  outline: `ov:border ov:border-border ov:bg-field ov:text-text ov:hover:bg-hover ov:shadow-rest ${pressQuiet}`,
+  ghost: `ov:border-0 ov:bg-transparent ov:text-text ov:hover:bg-hover ${pressQuiet}`,
+  destructive: `ov:border-0 ov:bg-destructive ov:text-on-destructive ov:hover:opacity-90 ${pressFilled}`,
 }
 
 const buttonSizes: Record<ButtonSize, string> = {
-  default: 'ov:h-(--ov-control-height) ov:px-3 ov:py-0',
+  default: 'ov:h-(--ov-control-height) ov:px-3 ov:py-0 ov:text-base',
   sm: 'ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:text-sm',
-  icon: 'ov:size-(--ov-control-height) ov:p-0',
+  icon: 'ov:size-(--ov-control-height) ov:p-0 ov:text-base',
 }
 
 export function buttonCls(variant: ButtonVariant = 'outline', size: ButtonSize = 'default'): string {
   return `${buttonBase} ${buttonVariants[variant]} ${buttonSizes[size]}`
 }
 
-/** A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). */
-export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:hover:bg-hover ${buttonSizes.icon}`
+/**
+ * A ghost icon button whose glyph takes the icon colour (`ov:text-icon` in place of the ghost's `ov:text-text`). Disabled,
+ * its glyph turns muted like a disabled primary's label, and it takes no hover fill.
+ */
+export const iconButtonCls = `${buttonBase} ov:border-0 ov:bg-transparent ov:text-icon ov:enabled:hover:bg-hover ov:disabled:text-muted ${pressQuiet} ${buttonSizes.icon}`
 
 /** A text input without a width, for a caller that sets its own (`inputCls` is this at full width). */
-export const inputBaseCls = `ov:h-(--ov-control-height) ov:border ov:border-input ov:bg-field ov:text-text ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
+export const inputBaseCls = `ov:h-(--ov-control-height) ov:border ov:border-input ov:bg-field ov:text-text ov:text-base ov:px-2 ov:py-0 ov:placeholder:text-muted ${control}`
 
 export const inputCls = `${inputBaseCls} ov:w-full`
 
-export const selectCls = `${inputCls} ov:pr-7 ov:select-chevron`
+/** The input with room on the right for the drawn chevron: its horizontal padding split into left and right. */
+export const selectCls = `${inputCls.replace('ov:px-2', 'ov:pl-2 ov:pr-7')} ov:select-chevron`
 
 /** A 16 px native check or radio; its 30 px (coarse 44 px) target is the wrapping row label (`menuItemCls`). */
 const nativeChoice = `ov:size-4 ov:shrink-0 ov:p-0 ov:border-0 ov:bg-transparent ov:text-accent ov:accent-accent ov:cursor-pointer ${disabled} ${focusRing}`
@@ -44,7 +60,7 @@ export const checkboxCls = nativeChoice
 export const radioCls = nativeChoice
 
 /** A menu row; an `aria-disabled` row (one kept in the arrow order) looks like a `disabled` one. */
-const menuItemBase = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-item ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ov:disabled:text-muted ${disabled} ov:aria-disabled:text-muted ov:aria-disabled:opacity-50 ov:aria-disabled:cursor-default ${focusRing}`
+const menuItemBase = `ov:flex ov:w-full ov:items-center ov:gap-2 ov:h-(--ov-control-height) ov:px-2 ov:py-0 ov:border-0 ov:bg-transparent ov:rounded-item ov:text-base ov:text-text ov:text-left ov:cursor-pointer ov:hover:bg-hover ov:focus-visible:bg-hover ${pressQuiet} ov:disabled:text-muted ${disabled} ov:aria-disabled:text-muted ov:aria-disabled:opacity-50 ov:aria-disabled:cursor-default ${focusRing}`
 
 export const menuItemCls = `${menuItemBase} ${coarseTarget}`
 
@@ -66,6 +82,12 @@ export const panelCls = (kind: 'popover' | 'sheet'): string => kind === 'popover
 
 /** The modal backdrop: covers the page with the scrim, above the viewer chrome, and centres its panel. */
 export const dialogBackdropCls = 'ov:fixed ov:inset-0 ov:z-20 ov:flex ov:items-center ov:justify-center ov:bg-scrim'
+
+/**
+ * A phone sheet's scrim: covers the page under the sheet (z 4), inside the grid popup's stacking context. It is the
+ * sheet's previous sibling; a tap on it cancels the sheet.
+ */
+export const sheetScrimCls = 'ov:fixed ov:inset-0 ov:z-3 ov:bg-scrim'
 
 /** A modal dialog's panel: the popover surface with dialog padding, scrolling within 85% of the viewport. */
 export const dialogPanelCls = `${popoverSurface} ov:p-4 ${DIALOG_FOOTER_BLEED} ov:box-border ov:w-[min(480px,calc(100vw-16px))] ov:max-h-[85dvh] ov:overflow-y-auto`

@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
+import InteractiveSheetDoc, { statusQueryNotice } from '../src/components/xlsx/InteractiveSheetDoc'
 import { GridHeaders, GridRowHeader, HEADER_COLORS, rowGutterWidth, GRID_HEADER_SIZE } from '../src/components/xlsx/GridHeaders'
 import { GridSemantics, STATUS_BAR_HEIGHT } from '../src/components/xlsx/GridSemantics'
 import { paintFindOverlay } from '../src/components/xlsx/selectionOverlay'
@@ -110,6 +110,18 @@ describe('#9 header actions and labels', () => {
   })
 })
 
+describe('header labels on a theme change', () => {
+  // The header strip's background changes at once with the theme; a label that faded its colour over 150 ms would
+  // spend those frames in the old theme's text colour on the new strip (1.7:1 in dark, Task 6 fix round 2). Column
+  // labels, like the row labels, take no colour transition.
+  it('column and row header labels carry no colour transition', () => {
+    const ui = render(<GridSemantics {...gridFixture()} />)
+    const labels = [...ui.container.querySelectorAll<HTMLElement>('[data-header-column], [data-header-row]')]
+    expect(labels.length).toBeGreaterThan(1)
+    for (const label of labels) expect(label.className.split(/\s+/).filter(c => /transition|duration|ease/.test(c)), label.getAttribute('aria-label') ?? '').toEqual([])
+  })
+})
+
 describe('#18 status line', () => {
   it('is a visible fixed-height bar inside the grid wrapper', () => {
     const ui = render(<GridSemantics {...gridFixture()} />)
@@ -129,12 +141,85 @@ describe('#18 status line', () => {
     expect(run.childNodes[0].nodeType).toBe(Node.TEXT_NODE)
     expect(status.title).toBe(status.textContent)
   })
+  // Ruling S5-C4: an error leads the line, before the counts, and the line may wrap (24 px minimum, not fixed).
+  it('an error status puts the message first and may wrap: at least 24 px tall, not fixed, in the slot and standalone', () => {
+    const quota = 'This sheet could not be fully loaded: browser storage quota exceeded while writing a source page.'
+    const status = { records: { visible: 0, total: 0, completeness: 'incomplete' as const }, countMode: 'body' as const, loadReport: { status: 'ready' as const, notices: ['Showing saved values'], errors: [quota] } }
+    const slot = document.createElement('div')
+    document.body.append(slot)
+    for (const statusSlot of [undefined, slot]) {
+      cleanup()
+      render(<GridSemantics {...gridFixture()} status={status} {...(statusSlot ? { statusSlot } : {})} />)
+      const line = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+      expect(line.textContent!.startsWith(quota), line.textContent!).toBe(true)
+      expect(line.textContent).toContain('Visible body 0')
+      expect(line.textContent).toContain('Showing saved values')
+      expect(line.style.height).toBe('auto')
+      expect(line.style.minHeight).toBe(`${STATUS_BAR_HEIGHT}px`)
+      expect(line.style.whiteSpace).toBe('normal')
+      expect(line.style.overflow).toBe('visible')
+    }
+    slot.remove()
+    // Counts only (no error, warning or notice): the line stays one fixed 24 px row with its ellipsis.
+    cleanup()
+    render(<GridSemantics {...gridFixture()} status={{ ...status, loadReport: { status: 'ready' } }} />)
+    const plain = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(plain.textContent!.startsWith('Visible body')).toBe(true)
+    expect([plain.style.height, plain.style.whiteSpace, plain.style.textOverflow]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap', 'ellipsis'])
+  })
+  // Final review (S5-C4 covers warnings): a warning, passed as one (`warnings`), and a load notice lead the line and
+  // let it wrap; a plain announcement (a selection or copy message) stays after the counts in the fixed row.
+  it('a long warning and a notice lead the line and wrap; a plain announcement keeps the fixed one-line row', () => {
+    const warning = 'This view is too large for the display memory budget. Make the viewer smaller.'
+    const records = { visible: 10, total: 10, completeness: 'complete' as const }
+    render(<GridSemantics {...gridFixture()} warnings={[warning]} announcement="A1, value 1." status={{ records, countMode: 'body', loadReport: { status: 'ready', notices: ['Large file — opened in compatibility mode'] } }} />)
+    const line = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(line.textContent!.startsWith(`${warning} — Large file — opened in compatibility mode — Visible body`), line.textContent!).toBe(true)
+    expect(line.textContent!.endsWith('A1, value 1.')).toBe(true)
+    expect([line.style.height, line.style.minHeight, line.style.whiteSpace]).toEqual(['auto', `${STATUS_BAR_HEIGHT}px`, 'normal'])
+    cleanup()
+    render(<GridSemantics {...gridFixture()} announcement="Copied 3 cells." status={{ records, countMode: 'body' }} />)
+    const plain = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(plain.textContent).toBe('Visible body 10 / complete body 10 — Copied 3 cells.')
+    expect([plain.style.height, plain.style.whiteSpace]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap'])
+  })
+  // Ruling S5-C7: a stream query-timeout notice (typed a warning by its producer) leads the line and wraps; any other
+  // query notice stays a plain announcement after the counts in the fixed row.
+  it('a query-timeout notice leads and wraps; another query notice stays a plain announcement', () => {
+    const records = { visible: 10, total: 10, completeness: 'complete' as const }
+    const timeout = 'Query timed out after 120 seconds. Retry or choose a smaller range.'
+    const asWarning = statusQueryNotice({ queryNotice: timeout, queryNoticeLevel: 'warning' }, '')
+    render(<GridSemantics {...gridFixture()} warnings={asWarning.warnings} announcement={asWarning.announcement} status={{ records, countMode: 'body' }} />)
+    const line = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(line.textContent).toBe(`${timeout} — Visible body 10 / complete body 10`)
+    expect([line.style.height, line.style.minHeight, line.style.whiteSpace]).toEqual(['auto', `${STATUS_BAR_HEIGHT}px`, 'normal'])
+    cleanup()
+    const plain = statusQueryNotice({ queryNotice: 'stream-no-cell-data: queryStructural has no cell data on a streamed sheet' }, '')
+    render(<GridSemantics {...gridFixture()} warnings={plain.warnings} announcement={plain.announcement} status={{ records, countMode: 'body' }} />)
+    const other = document.querySelector('[data-officeview-ui=viewer-status]') as HTMLElement
+    expect(other.textContent).toBe('Visible body 10 / complete body 10 — stream-no-cell-data: queryStructural has no cell data on a streamed sheet')
+    expect([other.style.height, other.style.whiteSpace]).toEqual([`${STATUS_BAR_HEIGHT}px`, 'nowrap'])
+    // The same notice as the grid's own announcement is not repeated.
+    expect(statusQueryNotice({ queryNotice: timeout, queryNoticeLevel: 'warning' }, timeout)).toEqual({ warnings: [], announcement: '' })
+  })
   it('in the viewer pane it fills its positioned parent, so the status line follows the pane at once', () => {
     const ui = render(<GridSemantics {...gridFixture()} fill />)
     const wrapper = ui.container.firstElementChild as HTMLElement
     expect(wrapper.style.position).toBe('absolute')
     expect(wrapper.style.inset).toBe('0px')
   })
+  it('#18 in the sheet viewer the status line is portalled into the slot after the worksheet tabs', async () => {
+    const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells: [{ row: 0, col: 0, value: 'x' }] }, { sheetId: 'B', cells: [] }])} />)
+    await waitFor(() => expect(ui.getByRole('grid')).toBeTruthy(), FIRST_PAINT_WAIT)
+    const slot = ui.container.querySelector('[data-officeview-ui="status-slot"]') as HTMLElement
+    expect(slot).not.toBeNull()
+    expect(slot.previousElementSibling?.querySelector('[role="tablist"]')).not.toBeNull()
+    const status = await waitFor(() => { const found = slot.querySelector('[data-officeview-ui="viewer-status"][role="status"]') as HTMLElement | null; expect(found).not.toBeNull(); return found! })
+    expect(status.style.position).not.toBe('absolute')
+    expect(status.style.height).toBe('24px')
+    const wrapper = ui.getByRole('grid').parentElement as HTMLElement
+    expect(wrapper.querySelector('[data-officeview-ui="viewer-status"]')).toBeNull()
+  }, FIRST_PAINT_TEST.timeout)
   it('a cached document with no affected formulas states the saved-values policy without "0 formulas ... (file too large)"', async () => {
     const { createObjectWorkbookSource } = await import('../src/xlsx/view/source')
     const { valueStatus } = await import('../src/xlsx/view/values')
@@ -250,7 +335,9 @@ describe('control utility rule for sheet chrome (spec §6.8)', () => {
     const missing = controls.flatMap(el => {
       const classes = [...el.classList]
       const label = el.getAttribute('aria-label') ?? el.getAttribute('data-testid') ?? el.tagName
-      const padded = classes.some(c => /^ov:p-/.test(c)) || (classes.some(c => /^ov:px-/.test(c)) && classes.some(c => /^ov:py-/.test(c)))
+      // a select splits its inline padding into ov:pl-* and ov:pr-* (room for the chevron)
+      const inline = classes.some(c => /^ov:px-/.test(c)) || (classes.some(c => /^ov:pl-/.test(c)) && classes.some(c => /^ov:pr-/.test(c)))
+      const padded = classes.some(c => /^ov:p-/.test(c)) || (inline && classes.some(c => /^ov:py-/.test(c)))
       return ([['colour', COLOUR], ['background', BACKGROUND], ['padding', PADDING], ['border', BORDER]] as const)
         .filter(([what, re]) => what === 'padding' ? !padded : !classes.some(c => re.test(c)))
         .map(([what]) => `${label}: ${what}`)
@@ -275,7 +362,7 @@ describe('#13 popup and toolbar layout', () => {
   it('the floating zoom cluster clears the status bar without overlapping it', () => {
     const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells: [{ row: 0, col: 0, value: 'x' }] }])} />)
     const zoom = ui.getByTestId('officeview-zoom-controls')
-    expect(getComputedStyle(zoom).bottom).toMatch(/36px/)
+    expect(getComputedStyle(zoom).bottom).toMatch(/12px/)
   })
   it('header action buttons do not carry inline background or padding that overrides utilities', () => {
     const props = gridFixture()
@@ -375,8 +462,8 @@ describe('cosmetics: desktop floating zoom pill clearance and whole-row find scr
     const ui = render(<InteractiveSheetDoc doc={doc} />)
     await waitFor(() => expect(ui.getByRole('gridcell', { name: /^A1, value start/ })).toBeTruthy(), FIRST_PAINT_WAIT)
     expect(ui.getByTestId('officeview-zoom-controls')).toBeTruthy()
-    // Fallback pane is 640x400; floating zoom controls sit at right 12..56, bottom 36..152 from pane bottom-right.
-    const zoomRect = { left: 640 - 56, right: 640 - 12, top: 400 - STATUS_BAR_HEIGHT - 128, bottom: 400 - STATUS_BAR_HEIGHT - 12 }
+    // Fallback pane is 640x400; floating zoom controls sit at right 12..56, bottom 12..128 from pane bottom-right.
+    const zoomRect = { left: 640 - 56, right: 640 - 12, top: 400 - 128, bottom: 400 - 12 }
 
     // 1. Go To XFD1048576
     fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: 'XFD1048576' } })

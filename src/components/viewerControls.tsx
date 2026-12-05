@@ -6,17 +6,14 @@ import type { ReactElement } from 'react'
 import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react'
 import { Icon } from './Icon'
 import { Tick } from './motion/presets'
-import { iconButtonCls, inputBaseCls, inputCls } from './ui/kit'
+import { buttonCls, iconButtonCls, inputBaseCls, inputCls } from './ui/kit'
 
-/** Shared control styling (spec §6.1, §6.8). Every control declares colour,
- * background, padding and border as ov: utilities, which beat host rules such
- * as `.app button` (control-utility rule). Coarse pointers get 44px targets
- * (spec §513); desktop sizes are main's. */
-const TARGET = 'ov:coarse:min-h-11 ov:coarse:min-w-11'
-const MOTION = 'ov:transition-colors ov:duration-150 ov:motion-reduce:transition-none'
-const FOCUS = 'ov:focus-visible:outline-2 ov:focus-visible:outline-solid ov:focus-visible:outline-offset-1 ov:focus-visible:outline-ring'
-const SURFACE = 'ov:bg-surface ov:border ov:border-border ov:rounded-control ov:shadow-popover'
-const ICON_BUTTON = `ov:inline-flex ov:items-center ov:justify-center ov:shrink-0 ov:p-0 ov:text-icon ov:cursor-pointer ov:enabled:hover:bg-hover ov:disabled:text-muted ov:disabled:cursor-default ${MOTION} ${FOCUS} ${TARGET}`
+/** The floating zoom cluster's surface, in place of the kit icon button's transparent, borderless fill (§6.8: every
+ * control declares its own colour, background, padding and border utilities). */
+const FLOATING_SURFACE = 'ov:bg-surface ov:border ov:border-border ov:shadow-popover'
+const ZOOM_BUTTON = iconButtonCls.replace('ov:border-0 ov:bg-transparent', FLOATING_SURFACE).replace('ov:size-(--ov-control-height)', 'ov:w-9 ov:h-9')
+/** The readout keeps its 36 x 28 px box, the cluster's width. */
+const ZOOM_READOUT = `${buttonCls('ghost', 'sm').replace('ov:border-0 ov:bg-transparent', FLOATING_SURFACE).replace('ov:h-(--ov-control-height) ov:px-2', 'ov:w-9 ov:h-7 ov:px-0')} ov:tabular-nums`
 
 export function SearchBar({
   inputRef,
@@ -111,20 +108,19 @@ export function ZoomControls({
   onReset: () => void
   atFit: boolean
 }): ReactElement {
-  const btn = `ov:w-9 ov:h-9 ${SURFACE} ${ICON_BUTTON} ov:disabled:opacity-50`
   return (
     <div
       data-testid="officeview-zoom-controls"
       data-officeview-chrome=""
       className="ov:absolute ov:right-3 ov:bottom-[calc(env(safe-area-inset-bottom)+12px)] ov:z-5 ov:flex ov:flex-col ov:gap-2"
     >
-      <button type="button" onClick={onIn} aria-label="Zoom in" className={btn}><Icon icon={Plus} name="plus" size={20} /></button>
-      <button type="button" onClick={onOut} aria-label="Zoom out" disabled={atFit} className={btn}><Icon icon={Minus} name="minus" size={20} /></button>
+      <button type="button" onClick={onIn} aria-label="Zoom in" className={ZOOM_BUTTON}><Icon icon={Plus} name="plus" size={20} /></button>
+      <button type="button" onClick={onOut} aria-label="Zoom out" disabled={atFit} className={ZOOM_BUTTON}><Icon icon={Minus} name="minus" size={20} /></button>
       <button
         type="button"
         onClick={onReset}
         aria-label="Reset zoom"
-        className={`ov:w-9 ov:h-7 ov:text-xs ov:font-[600] ov:tabular-nums ov:text-text ${SURFACE} ov:inline-flex ov:items-center ov:justify-center ov:p-0 ov:cursor-pointer ov:hover:bg-hover ${MOTION} ${FOCUS} ${TARGET}`}
+        className={ZOOM_READOUT}
       >
         <Tick k={Math.round(zoom * 100)}>{Math.round(zoom * 100)}%</Tick>
       </button>

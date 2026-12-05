@@ -112,6 +112,27 @@ describe('RemoteSheetView (tiles mode)', { timeout: 30_000 }, () => {
     expect(doc.copy).not.toHaveBeenCalled()
   })
 
+  it('a remote sheet renders its status in the slot under the tabs', async () => {
+    const { doc } = fakeDoc()
+    const v = view(doc)
+    await grid(v)
+    const slot = v.container.querySelector('[data-officeview-ui="status-slot"]') as HTMLElement
+    expect(slot).not.toBeNull()
+    expect(slot.previousElementSibling?.querySelector('[role="tablist"]')).not.toBeNull()
+    await waitFor(() => expect(slot.querySelector('[data-officeview-ui="viewer-status"][role="status"]')).not.toBeNull())
+    expect(v.getByRole('grid').parentElement!.querySelector('[data-officeview-ui="viewer-status"]')).toBeNull()
+  })
+
+  it('the status slot is reserved before the workbook loads', async () => {
+    const { doc, sheets } = fakeDoc({ layout: () => new Promise(() => {}) })
+    const v = view(doc)
+    // The sheet's layout is requested and never arrives: the workbook is still opening.
+    await waitFor(() => expect(sheets!.layout).toHaveBeenCalled(), { timeout: 20_000 })
+    const slot = v.container.querySelector('[data-officeview-ui="status-slot"]') as HTMLElement
+    expect(slot).not.toBeNull()
+    expect(slot.style.minHeight).toBe('24px')
+  })
+
   it('a11y grid has positions, no text', async () => {
     const { doc } = fakeDoc()
     const v = view(doc)

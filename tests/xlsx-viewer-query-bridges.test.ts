@@ -270,6 +270,20 @@ it.each(['overview', 'viewport', 'search'] as const)('aborts %s reads and withho
   } finally { release(); releaseCleanup(); vi.restoreAllMocks(); await h.remote.release() }
 })
 
+// Ruling S5-C7: the producer types the timeout notice as a warning (it tells the user to retry or narrow the range).
+it('types the query-timeout notice as a warning at its source', async () => {
+  vi.useFakeTimers()
+  const h = await harness()
+  vi.spyOn(h.source.store('s'), 'queryOverview').mockImplementation(() => new Promise(() => {}))
+  try {
+    expect(h.remote.queryNoticeLevel).toBeUndefined()
+    const pending = h.remote.store('s').queryOverview({ groups: [{ groupId: 'g', rows: { kind: 'intervals', intervals: [{ r0: 0, r1: 4 }] }, cols: [{ c0: 0, c1: 0 }] }], maxGroups: 1 }, { signal: new AbortController().signal, stamp: h.source.store('s').stamp })
+    await vi.advanceTimersByTimeAsync(120_001)
+    await pending
+    expect(h.remote).toMatchObject({ queryNotice: expect.stringMatching(/timed out after 120 seconds/), queryNoticeLevel: 'warning' })
+  } finally { vi.restoreAllMocks(); await h.remote.release(); vi.useRealTimers() }
+})
+
 it('surfaces a timed-out remote query as a visible retry notice without marking the import failed', async () => {
   vi.useFakeTimers()
   const h = await harness()

@@ -14,6 +14,7 @@
  * viewer over server tiles); no unit, text or a11y request is sent for it.
  */
 import { Presentation } from 'lucide-react'
+import { flushSync } from 'react-dom'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement } from 'react'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import { presentRemote } from '../../stream/remote/present-start'
@@ -109,6 +110,7 @@ function RemoteUnitsView({
     )
     : null
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, lead: presentButton, ...(title !== undefined ? { title } : {}) })
+  const findTop = useFindBelowBar(!!(text.bar && print.ui))
   // The observer below is created per document; it reaches the latest a11y handler through this ref.
   const a11yVisible = useRef(text.a11yVisible)
   a11yVisible.current = text.a11yVisible
@@ -177,18 +179,21 @@ function RemoteUnitsView({
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. It comes first, so no floating control covers it. */}
         <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? (textOff ? TEXT_UNAVAILABLE : '')}</div>
+        {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
+            mid-print chip and Find, all placed under that row, then cover none of them. */}
+        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}
+        {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
         {/* The floating controls stay at the top of the scroller (zero height: opening Find moves nothing). Under the
-            Print/Present row, the search bar floats one row lower, so on a narrow view it never covers those buttons. */}
+            Print/Present row, the search bar floats one row lower (under the whole bar once it wraps), so on a narrow view
+            it never covers those buttons. */}
         {text.bar || print.ui ? (
-          <div data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, height: 0, zIndex: 6 }}>
+          <div ref={findTop.float} data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, height: 0, zIndex: 6 }}>
             {print.ui}
-            {text.bar && print.ui ? <div className={`ov:absolute ov:inset-x-0 ${CONTROL_ROW_TOP}`}>{text.bar}</div> : text.bar}
+            {text.bar && print.ui ? <div className={`ov:absolute ov:inset-x-0 ${CONTROL_ROW_TOP}`} style={findTop.top === undefined ? undefined : { top: findTop.top }}>{text.bar}</div> : text.bar}
           </div>
         ) : null}
         {/* The Print/Present row's own space, so it covers neither the notice nor the first unit at rest. */}
-        {print.ui ? <div aria-hidden="true" data-ov-remote-chrome="" className={CONTROL_ROW_HEIGHT} /> : null}
-        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}
-        {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
+        {print.ui ? <div ref={findTop.spacer} aria-hidden="true" data-ov-remote-chrome="" className={CONTROL_ROW_HEIGHT} /> : null}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: pageGapPx, padding: pageGapPx }}>
           {units.map((u, i) => (
             <UnitWrap key={i} index={i} w={u.w} h={u.h} boxes={text.boxes(i)} layer={text.layer(i)} {...(text.onPointerDown ? { onPointerDown: text.onPointerDown } : {})}>
@@ -202,6 +207,32 @@ function RemoteUnitsView({
       <div ref={present.host} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />
     </div>
   )
+}
+
+/**
+ * Find under the Print/Present bar (restyle stage 5, S5-R4): while both show, the bar (the floating strip's first
+ * child) is watched; once it wraps past the one row the spacer holds (a mid-print chip, a notice), Find's wrapper gets
+ * an inline `top` at the bar's bottom (its 8 px offset plus its height), as CONTROL_ROW_TOP does for one row. At one
+ * row those classes place it.
+ */
+function useFindBelowBar(active: boolean) {
+  const float = useRef<HTMLDivElement | null>(null)
+  const spacer = useRef<HTMLDivElement | null>(null)
+  const [top, setTop] = useState<number>()
+  useLayoutEffect(() => {
+    const bar = float.current?.firstElementChild
+    if (!active || !(bar instanceof HTMLElement) || typeof ResizeObserver === 'undefined') { setTop(undefined); return }
+    const measure = () => {
+      const bottom = bar.offsetTop + bar.offsetHeight
+      // Committed before the frame paints, so Find never shows over the grown bar.
+      flushSync(() => setTop(bottom > (spacer.current?.offsetHeight ?? 0) ? bottom : undefined))
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(bar)
+    if (spacer.current) ro.observe(spacer.current)
+    return () => ro.disconnect()
+  }, [active])
+  return { float, spacer, top }
 }
 
 /**

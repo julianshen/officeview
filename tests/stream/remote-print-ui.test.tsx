@@ -491,7 +491,9 @@ describe('remote print: the kit (restyle stage 4)', () => {
     expect(missing).toEqual([])
     // The bar, the progress chip and the dialog shell are classes too.
     const bar = printBtn(b)!.parentElement!
-    hasAll(bar, 'ov:absolute ov:top-2 ov:left-3 ov:flex ov:flex-wrap ov:items-center ov:gap-2 ov:max-w-[calc(50%-12px)]')
+    hasAll(bar, 'ov:absolute ov:top-2 ov:left-3 ov:flex ov:flex-wrap ov:items-center ov:gap-2 ov:max-w-[calc(100%-24px)]')
+    // Restyle stage 5 (S5-R3): the bar spans the view, less its 12 px insets, not half of it.
+    expect(bar.classList.contains('ov:max-w-[calc(50%-12px)]')).toBe(false)
     const chip = b.getByText('Preparing pages 0 of 3', { exact: false }).parentElement!
     hasAll(chip, 'ov:inline-flex ov:items-center ov:gap-2 ov:rounded-control ov:border ov:border-border ov:bg-surface ov:px-2 ov:py-0.5 ov:text-sm ov:text-muted')
     hasAll(within(chip).getByRole('button', { name: 'Cancel' }), buttonCls('ghost', 'sm'))
@@ -536,5 +538,60 @@ describe('remote print: the kit (restyle stage 4)', () => {
     expect(btn.querySelector('span')?.className).toBe('ov:coarse:sr-only')
     hasAll(btn.parentElement, 'ov:relative ov:flex ov:flex-wrap ov:items-center ov:gap-1')
     expect(btn.parentElement!.hasAttribute('style')).toBe(false)
+  })
+})
+
+// Restyle stage 5 (S5-R3, S5-R4): mid-print, the chip holds one line and Find sits under the whole bar.
+describe('remote print: the mid-print row (restyle stage 5)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('the mid-print chip never wraps and holds one announced progress string', async () => {
+    const doc = fakeDoc()
+    doc.print.mockImplementation(() => new Promise<PrintedPage[]>(() => {}))
+    const v = view(doc)
+    fireEvent.click(printBtn(v)!)
+    await waitFor(() => expect(v.container.textContent).toContain('Preparing pages 0 of 3'))
+    const live = v.container.querySelectorAll('[aria-live]')
+    expect(live).toHaveLength(1)
+    expect(live[0]!.tagName).toBe('SPAN')
+    expect(live[0]!.textContent).toMatch(/^Preparing pages \d+ of \d+…$/)
+    const chip = live[0]!.parentElement!
+    expect(chip.classList.contains('ov:whitespace-nowrap')).toBe(true)
+  })
+
+  it('Find moves below a bar taller than one row', async () => {
+    const observers: Array<{ cb: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal('ResizeObserver', class {
+      private o: { cb: ResizeObserverCallback; targets: Element[] }
+      constructor(cb: ResizeObserverCallback) { this.o = { cb, targets: [] }; observers.push(this.o) }
+      observe(el: Element) { this.o.targets.push(el) }
+      unobserve() {}
+      disconnect() { this.o.targets = [] }
+    })
+    const doc = fakeDoc()
+    const v = view(doc)
+    await waitFor(() => expect(printBtn(v)).toBeTruthy())
+    fireEvent.keyDown(themeRoot(v), { key: 'f', ctrlKey: true })
+    const search = await waitFor(() => { const s = v.container.querySelector('[data-testid="officeview-search"]'); expect(s).toBeTruthy(); return s! })
+    const wrapper = search.parentElement as HTMLElement
+    const bar = printBtn(v)!.parentElement as HTMLElement
+    // The bar is the floating strip's first child; the in-flow spacer holds one coarse row (8 px offset + 44 px).
+    expect(bar.parentElement!.firstElementChild).toBe(bar)
+    const spacer = v.container.querySelector('[aria-hidden="true"][data-ov-remote-chrome]') as HTMLElement
+    const fire = () => act(() => { for (const o of observers) if (o.targets.includes(bar)) o.cb([], {} as ResizeObserver) })
+    const layout = (el: HTMLElement, top: number, height: number) => {
+      Object.defineProperty(el, 'offsetTop', { configurable: true, get: () => top })
+      Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height })
+    }
+    layout(spacer, 0, 52)
+    expect(observers.some((o) => o.targets.includes(bar))).toBe(true)
+    // Two wrapped rows: Find sits at the bar's bottom (its 8 px offset + 102 px), as the row classes do for one row.
+    layout(bar, 8, 102)
+    fire()
+    expect(wrapper.style.top).toBe('110px')
+    // One coarse row: no inline top, the row classes place Find.
+    layout(bar, 8, 44)
+    fire()
+    expect(wrapper.style.top).toBe('')
   })
 })

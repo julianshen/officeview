@@ -14,18 +14,18 @@ const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right 
 test.describe('visual review: interactive viewer layout', () => {
   test.beforeAll(async () => { await ensureFixtures() })
 
-  test('#6/#18 fills a sized flex host and shows the status line inside it', async ({ page }) => {
+  test('#6/#18 fills a sized flex host and shows the status line below the worksheet tabs', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await openViewer(page, 'f2-1k.xlsx')
     const wrapper = await rect(page, '[data-officeview-sheet-instance]'), pane = await rect(page, '[data-testid=officeview-sheet-pane]')
     expect(wrapper.bottom).toBeGreaterThan(800 - 1)
     const tabs = await rect(page, '[data-officeview-ui=sheet-tabs]')
-    expect(tabs.bottom).toBeGreaterThan(800 - 1)
-    expect(Math.abs(pane.bottom - tabs.top)).toBeLessThanOrEqual(1)
+    expect(Math.abs(pane.bottom - tabs.top)).toBeLessThanOrEqual(0.5)
     const status = await rect(page, '[data-officeview-ui=viewer-status]')
-    expect(status.height).toBeGreaterThan(10)
-    expect(status.top).toBeGreaterThanOrEqual(pane.top)
-    expect(status.bottom).toBeLessThanOrEqual(pane.bottom + 0.5)
+    // Restyle stage 5: the status line is its own row under the tabs, at the bottom of the viewer.
+    expect(Math.abs(status.top - tabs.bottom)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(status.bottom - wrapper.bottom)).toBeLessThanOrEqual(0.5)
+    expect(status.height).toBe(24)
     await expect(page.locator('[data-officeview-ui=viewer-status]')).toBeVisible()
   })
 
@@ -43,10 +43,10 @@ test.describe('visual review: interactive viewer layout', () => {
     const dialog = page.getByRole('dialog', { name: 'Column filter' })
     await expect(dialog.getByRole('checkbox', { name: 'alpha', exact: true })).toBeVisible()
     const popup = await rect(page, '[data-officeview-ui=grid-popup]'), header = await page.getByRole('columnheader', { name: /^Column D/ }).boundingBox()
-    const headers = await rect(page, '[data-officeview-ui=grid-headers]'), status = await rect(page, '[data-officeview-ui=viewer-status]')
+    const headers = await rect(page, '[data-officeview-ui=grid-headers]'), pane = await rect(page, '[data-testid=officeview-sheet-pane]')
     expect(Math.abs(popup.left - header!.x)).toBeLessThan(1)
     expect(popup.top).toBeGreaterThanOrEqual(headers.bottom - 0.5)
-    expect(popup.bottom).toBeLessThanOrEqual(status.top + 0.5)
+    expect(popup.bottom).toBeLessThanOrEqual(pane.bottom + 0.5)
     for (const name of ['OK', 'Cancel']) {
       const button = await dialog.getByRole('button', { name, exact: true }).boundingBox()
       expect(button!.y + button!.height).toBeLessThanOrEqual(popup.bottom + 0.5)
@@ -75,6 +75,52 @@ test.describe('visual review: interactive viewer layout', () => {
       await expect(sheet).toBeVisible()
       await expect(sheet.getByRole('button', { name: 'OK', exact: true })).toBeInViewport()
       await expect(page.getByTestId('officeview-zoom-controls')).toHaveCount(0)
+    })
+  })
+
+  test.describe('390px phone viewport (restyle stage 5)', () => {
+    // DPR 1: the smallest row the viewer allows (8 px) at the 25 % minimum zoom is 2 device px, below the 4 px
+    // detail rule, so the status shows its longest notice. At DPR 2 no row can get below detail.
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+    test('the status line is one 24px row under the tabs that truncates its detail notice, and the filter sheet covers it', async ({ page }) => {
+      await openViewer(page, 'f2-1k.xlsx')
+      const status = page.locator('[data-officeview-ui=viewer-status]')
+      await goTo(page, 'D2')
+      const grid = page.getByRole('grid')
+      await grid.focus()
+      await page.keyboard.press('Alt+ArrowDown')
+      await expect(page.locator('[data-officeview-ui=filter-dropdown]')).toBeVisible()
+      const covered = await page.evaluate(() => {
+        const box = document.querySelector('[data-officeview-ui=viewer-status]')!.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        return hit ? !!hit.closest('[data-officeview-ui=filter-dropdown], [data-officeview-ui=filter-backdrop]') : false
+      })
+      expect(covered, 'the status line centre is under the filter sheet or its scrim').toBe(true)
+      await page.keyboard.press('Escape')
+      await expect(page.locator('[data-officeview-ui=filter-dropdown]')).toHaveCount(0)
+      // Row 2 down to the 8 px minimum, then the 25 % minimum zoom: that row is below detail.
+      await grid.focus()
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Alt+Shift+ArrowUp')
+      for (let i = 0; i < 6; i++) await page.keyboard.press('-')
+      await expect(status).toContainText('Zoom in or inspect a cell for detail.')
+      const line = await status.evaluate(el => {
+        const box = el as HTMLElement, style = getComputedStyle(box)
+        return {
+          outer: box.getBoundingClientRect().height, client: box.clientHeight, borderTop: style.borderTopWidth,
+          whiteSpace: style.whiteSpace, textOverflow: style.textOverflow, overflowX: style.overflowX, overflowY: style.overflowY,
+          lineBox: box.scrollHeight, truncated: box.scrollWidth > box.clientWidth,
+        }
+      })
+      // 24 px border box; its 1 px top border leaves a 23 px client box (so clientHeight is 23, not 24).
+      expect(line.outer).toBe(24)
+      expect(line.client).toBe(23)
+      expect(line.borderTop).toBe('1px')
+      // One line: the 24 px line box is the only line, and the notice is clipped with an ellipsis inside the row.
+      expect(line.lineBox).toBe(24)
+      expect(line).toMatchObject({ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflowX: 'hidden', overflowY: 'hidden', truncated: true })
+      const [row, root] = await Promise.all([rect(page, '[data-officeview-ui=viewer-status]'), rect(page, '[data-officeview-sheet-instance]')])
+      expect(row.right).toBeLessThanOrEqual(root.right + 0.5)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     })
   })
 
@@ -119,7 +165,8 @@ test.describe('visual review: interactive viewer layout', () => {
     expect(farCell.right).toBeLessThanOrEqual(zoom.left + 0.5)
     const status = await rect(page, '[data-officeview-ui=viewer-status]')
     expect(overlaps(status, zoom)).toBe(false)
-    expect(zoom.bottom).toBeLessThanOrEqual(status.top + 0.5)
+    const pane = await rect(page, '[data-testid=officeview-sheet-pane]')
+    expect(Math.abs(zoom.bottom - (pane.bottom - 12))).toBeLessThanOrEqual(1)
     await page.getByRole('grid').focus()
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ArrowRight')

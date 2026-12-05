@@ -19,7 +19,8 @@ import { expect, test, type Page } from '@playwright/test'
 import { ensureFixtures, fixturePath } from './viewer-e2e'
 import type { ViewerPerf } from '../../src/debug/viewer-perf'
 
-type W = Window & { __viewerPerf: ViewerPerf; __shifts: { value: number; recent: boolean; phase: string; sources: string[] }[]; __phase: string }
+type Rect = { left: number; top: number; width: number; height: number }
+type W = Window & { __viewerPerf: ViewerPerf; __shifts: { value: number; recent: boolean; phase: string; sources: string[] }[]; __phase: string; __firstSlot: Rect | null }
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -31,6 +32,15 @@ async function boot(page: Page): Promise<void> {
         w.__shifts.push({ value: entry.value, recent: entry.hadRecentInput, phase: w.__phase, sources: (entry.sources ?? []).map(s => { const n = s.node, el = n && n.nodeType === 1 ? n as Element : n?.parentElement; return el ? `${el.tagName.toLowerCase()}${el.getAttribute('role') ? `[role=${el.getAttribute('role')}]` : ''}` : String(n) }) })
       }
     }).observe({ type: 'layout-shift', buffered: true })
+    // Restyle stage 5: the status row's box in the first frame it exists (it is reserved before the grid is ready).
+    w.__firstSlot = null
+    const sample = () => {
+      const slot = document.querySelector('[data-officeview-ui="status-slot"]')
+      if (!slot) { requestAnimationFrame(sample); return }
+      const { left, top, width, height } = slot.getBoundingClientRect()
+      w.__firstSlot = { left, top, width, height }
+    }
+    requestAnimationFrame(sample)
   })
   await page.goto('/src/debug/viewer-perf.html')
   await page.waitForFunction(() => (window as unknown as W).__viewerPerf?.booted === true)
@@ -64,6 +74,13 @@ for (const theme of ['light', 'dark'] as const) test.describe(`S10.2 viewer layo
     await phase('open')
     await page.setInputFiles('#perf-file', fixturePath('f2-paged.xlsx'))
     await page.waitForFunction(() => (window as unknown as W).__viewerPerf.marks.completeAt !== null, undefined, { timeout: 90_000 })
+    await expect(page.getByRole('grid')).toBeVisible()
+    const slot = await page.evaluate(() => {
+      const box = document.querySelector('[data-officeview-ui="status-slot"]')!.getBoundingClientRect()
+      return { first: (window as unknown as W).__firstSlot, ready: { left: box.left, top: box.top, width: box.width, height: box.height } }
+    })
+    expect(slot.first, 'the status row was sampled in its first frame').not.toBeNull()
+    for (const key of ['left', 'top', 'width', 'height'] as const) expect(Math.abs(slot.first![key] - slot.ready[key]), `status row ${key}: first ${JSON.stringify(slot.first)} vs ready ${JSON.stringify(slot.ready)}`).toBeLessThanOrEqual(0.5)
     await phase('scroll-vertical')
     await page.evaluate(() => (window as unknown as W).__viewerPerf.scrollRun({ warmup: 0, frames: 30, dx: 0, dy: 60 }))
     await phase('sort')

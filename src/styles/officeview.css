@@ -69,7 +69,7 @@
   --ov-color-border: #e4e4e7;
   --ov-color-input: #8b8b93;
   --ov-color-text: #09090b;
-  --ov-color-muted: #71717a;
+  --ov-color-muted: #6b6b74;
   --ov-color-icon: #3f3f46;
   --ov-color-hover: #f4f4f5;
   --ov-color-accent: #18181b;
@@ -184,11 +184,13 @@
 
 /* Scoped base: unlayered and before the utilities. It restores what a host
  * reset such as `button { all: unset }` removes. The host's className/style
- * region ([data-officeview-root]) is left out of box-sizing. */
+ * region ([data-officeview-root]) is left out of box-sizing. The native tap
+ * flash is off: the kit draws its own coarse-pointer press states. */
 [data-ov-theme-root] {
   font-family: var(--ov-font-family);
   font-size: var(--ov-text-base);
   color: var(--ov-color-text);
+  -webkit-tap-highlight-color: transparent;
 }
 [data-ov-theme-root] :where(*:not([data-officeview-root])) {
   box-sizing: border-box;
@@ -216,7 +218,7 @@
 
 /* stream E: the base above sets appearance: none on selects (it restores what
  * host resets remove), which also drops the native dropdown arrow. ov:select-chevron
- * draws one from two gradients in the icon colour (pair it with ov:pr-6 for room
+ * draws one from two gradients in the icon colour (pair it with ov:pr-7, as the kit selectCls does, for room
  * on the right; Tailwind orders pr after px); the control stays a native <select> (keyboard, picker and ARIA unchanged). */
 @utility select-chevron {
   background-image: linear-gradient(45deg, transparent 50%, var(--ov-color-icon) 50%), linear-gradient(135deg, var(--ov-color-icon) 50%, transparent 50%);
@@ -300,9 +302,9 @@
   box-shadow: none !important;
   padding: 0 !important;
 }
-/* 36px = STATUS_BAR_HEIGHT (24px) + 12px floating margin, over the grid pane (beside a docked field list, above the worksheet tabs) */
+/* 12px floating margin over the grid pane */
 [data-ov-theme-root] [data-testid=officeview-sheet-pane] > [data-testid=officeview-zoom-controls] {
-  bottom: calc(env(safe-area-inset-bottom) + 36px) !important;
+  bottom: calc(env(safe-area-inset-bottom) + 12px) !important;
 }
 
 /* Slideshow host (slideshow spec 4.1): always mounted, hidden until a show
@@ -503,6 +505,19 @@
 }
 [data-ov-theme-root] [data-officeview-presenter-current] {
   grid-row: 1 / span 2;
+}
+/* A phone-width window (restyle stage 5): one column, the current slide on top, the next one at half width. */
+@media (max-width: 640px) {
+  [data-ov-theme-root] [data-officeview-presenter-panes] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  [data-ov-theme-root] [data-officeview-presenter-current] {
+    grid-row: auto;
+  }
+  [data-ov-theme-root] [data-officeview-presenter-next] {
+    max-width: 50%;
+  }
 }
 [data-ov-theme-root] [data-officeview-presenter-panes] figure {
   margin: 0;

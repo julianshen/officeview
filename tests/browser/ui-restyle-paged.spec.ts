@@ -126,6 +126,9 @@ test.describe('desktop 1280, fine pointer', () => {
     const buttons = await iconButtons(page)
     expect(buttons.map((b) => b.key)).toEqual(['prev', 'next', 'zoom-out', 'zoom-in', 'fit', 'copy', 'print'])
     for (const b of buttons) expect([b.key, b.width, b.height]).toEqual([b.key, 30, 30])
+    // One font-size class per kit output (fix round 1): icon buttons stay at the base 13 px, the small readout at 12 px.
+    const fontSize = (key: string) => toolbar(page).locator(`button[data-ov-control="${key}"]`).evaluate((el) => getComputedStyle(el).fontSize)
+    expect([await fontSize('zoom-in'), await fontSize('zoom-reset')]).toEqual(['13px', '12px'])
 
     const status = await statusLine(page).evaluate((el) => { const s = getComputedStyle(el); return { fontSize: s.fontSize, color: s.color, background: s.backgroundColor } })
     expect(status).toEqual({ fontSize: '12px', color: await tokenColour(page, '--ov-color-muted'), background: await tokenColour(page, '--ov-color-chrome') })

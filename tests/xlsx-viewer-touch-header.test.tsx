@@ -80,7 +80,8 @@ describe('touch column headers: one label row plus one actions row', () => {
     }
     // An action closes the group.
     fireEvent.click(actions[1])
-    expect(handlers.onFilter).toHaveBeenCalledWith(1, actions[1])
+    // The invoker focus returns to is the disclosure: the panel's own button unmounts as the group closes.
+    expect(handlers.onFilter).toHaveBeenCalledWith(1, disclosure)
     expect(ui.queryByRole('group', { name: 'Column B actions' })).toBeNull()
     // A tap outside closes it too.
     fireEvent.click(disclosure)

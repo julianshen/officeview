@@ -46,7 +46,7 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'border': '#e4e4e7',
     'input': '#8b8b93',
     'text': '#09090b',
-    'muted': '#71717a',
+    'muted': '#6b6b74',
     'icon': '#3f3f46',
     'hover': '#f4f4f5',
     'accent': '#18181b',

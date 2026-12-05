@@ -196,7 +196,7 @@ describe('paged toolbar and status line', () => {
     expect(controls.map((b) => b.dataset.ovControl)).toEqual(['prev', 'next', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit', 'copy', 'print'])
     for (const b of controls.filter((c) => c.dataset.ovControl !== 'copy' && c.dataset.ovControl !== 'zoom-reset')) {
       const cls = b.className.split(' ')
-      for (const token of ['ov:size-(--ov-control-height)', 'ov:p-0', 'ov:border-0', 'ov:bg-transparent', 'ov:text-icon', 'ov:hover:bg-hover', 'ov:shrink-0']) expect(cls, `${b.dataset.ovControl} ${token}`).toContain(token)
+      for (const token of ['ov:size-(--ov-control-height)', 'ov:p-0', 'ov:border-0', 'ov:bg-transparent', 'ov:text-icon', 'ov:enabled:hover:bg-hover', 'ov:disabled:text-muted', 'ov:shrink-0']) expect(cls, `${b.dataset.ovControl} ${token}`).toContain(token)
     }
     // the inline Find bar's buttons too
     for (const b of within(bar).getAllByRole('button').filter((c) => !['copy', 'zoom-reset'].includes(c.dataset.ovControl ?? ''))) expect(b.className.split(' '), b.getAttribute('aria-label') ?? '').toContain('ov:size-(--ov-control-height)')

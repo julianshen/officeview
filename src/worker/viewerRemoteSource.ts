@@ -183,6 +183,8 @@ export class RemoteWorkbook implements WorkbookSource {
   /** Stage 4a (S4 §6.1): the viewer's source discriminant (`sheetSourceOf`, components/xlsx/viewerSource.ts). */
   readonly kind = 'paged' as const
   queryNotice?: string
+  /** Ruling S5-C7: set with a query-timeout notice, which tells the user what to do; the status line leads with it. */
+  queryNoticeLevel?: 'warning'
   private noticeScope?: string
   private readonly latestQueries = new Map<string, string>()
   readonly valuePolicy: ValuePolicy
@@ -812,7 +814,7 @@ export class RemoteWorkbook implements WorkbookSource {
     const key = head.kind === 'read' ? `read:${head.query?.op}` : head.kind
     const scope = JSON.stringify([head.owner.docId, 'sheetId' in head.owner ? head.owner.sheetId : null, key])
     this.latestQueries.set(scope, head.requestId)
-    if ((head.kind === 'search' || head.kind === 'sort' || head.kind === 'filter') && this.queryNotice) { this.queryNotice = undefined; this.notify() }
+    if ((head.kind === 'search' || head.kind === 'sort' || head.kind === 'filter') && this.queryNotice) { this.queryNotice = undefined; this.queryNoticeLevel = undefined; this.notify() }
     this.stats.commands[key] = (this.stats.commands[key] ?? 0) + 1
     // FC-T2: a drawings reply is admitted BEFORE it exists. The grant is
     // reserved synchronously (concurrent reads see each other's credit) and the
@@ -941,8 +943,8 @@ export class RemoteWorkbook implements WorkbookSource {
     const matches = 'sheetId' in reply.owner && 'sheetId' in current
       ? reply.owner.docId === current.docId && reply.owner.sheetId === current.sheetId && reply.owner.viewGen === current.viewGen && reply.owner.valueGen === current.valueGen && reply.owner.fontGen === current.fontGen
       : 'sheetVector' in reply.owner && workbookFindKey(reply.owner) === workbookFindKey(this.owner)
-    if (matches && timeout) { this.noticeScope = scope; this.queryNotice = timeout.message; this.notify() }
-    else if (matches && reply.kind === 'complete' && this.noticeScope === scope && this.queryNotice) { this.queryNotice = undefined; this.noticeScope = undefined; this.notify() }
+    if (matches && timeout) { this.noticeScope = scope; this.queryNotice = timeout.message; this.queryNoticeLevel = 'warning'; this.notify() }
+    else if (matches && reply.kind === 'complete' && this.noticeScope === scope && this.queryNotice) { this.queryNotice = undefined; this.queryNoticeLevel = undefined; this.noticeScope = undefined; this.notify() }
   }
 
   async viewport(owner: CacheIdentity, window: LogicalViewport, signal: AbortSignal, scope?: 'frame' | 'tile'): Promise<Settled<'viewport'>> {

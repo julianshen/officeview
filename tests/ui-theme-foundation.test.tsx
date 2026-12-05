@@ -230,6 +230,14 @@ describe('theme tokens (spec §6.8)', () => {
     expect(base['font-size']).toBe('var(--ov-text-base)')
   })
 
+  it('the theme root base rule turns off the native tap flash; touch feedback comes from the kit press states (restyle stage 5)', () => {
+    const base: Record<string, string> = {}
+    postcss.parse(css).walkRules((rule) => {
+      if (rule.selector === '[data-ov-theme-root]' && rule.parent?.type === 'root') rule.walkDecls((d) => { base[d.prop] = d.value })
+    })
+    expect(base['-webkit-tap-highlight-color']).toBe('transparent')
+  })
+
   it('form-field borders have their own input token at 3:1 against the field and chrome (final review, R8)', () => {
     const light = tokenBlock(':where([data-ov-theme-root])')
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
@@ -247,6 +255,20 @@ describe('theme tokens (spec §6.8)', () => {
       }
     }
     expect(readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')).toContain('--color-input: var(--ov-color-input);')
+  })
+
+  it('light muted text reaches 4.5:1 on every chrome background (restyle stage 5, S5-R5)', () => {
+    const light = tokenBlock(':where([data-ov-theme-root])')
+    expect(light['--ov-color-muted']).toBe(THEME_DEFAULTS.light.muted)
+    const luminance = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+    const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    for (const [name, theme] of Object.entries(THEME_DEFAULTS)) {
+      for (const bg of ['surface', 'chrome', 'field', 'header', 'hover', 'backdrop'] as const) {
+        expect(contrast(theme.muted, theme[bg]), `${name} muted on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 
   it('canvas tokens keep their 0.11.0 values', () => {

@@ -178,24 +178,24 @@ Colour tokens (`--ov-color-<name>`):
 |---|---|---|---|
 | `--ov-color-surface` | `#ffffff` | `#18181b` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
 | `--ov-color-chrome` | `#fafafa` | `#09090b` | Toolbar and status line background. |
-| `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs (Find, Go To). |
+| `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs and selects. |
 | `--ov-color-border` | `#e4e4e7` | `#27272a` | Panel, toolbar, divider and outline-button borders (decorative). |
 | `--ov-color-input` | `#8b8b93` | `#71717a` | Borders of text inputs and selects (3:1). |
 | `--ov-color-text` | `#09090b` | `#fafafa` | Primary chrome text. |
-| `--ov-color-muted` | `#71717a` | `#a1a1aa` | Secondary text (status line, hints). |
+| `--ov-color-muted` | `#6b6b74` | `#a1a1aa` | Secondary text (status line, hints). |
 | `--ov-color-icon` | `#3f3f46` | `#d4d4d8` | Toolbar and header icons. |
 | `--ov-color-hover` | `#f4f4f5` | `#27272a` | Hover and pressed background. |
 | `--ov-color-accent` | `#18181b` | `#fafafa` | Active and selected controls, primary buttons. |
 | `--ov-color-on-accent` | `#fafafa` | `#18181b` | Text and icons on `accent`. |
 | `--ov-color-header` | `#fafafa` | `#18181b` | Spreadsheet row/column header background. |
 | `--ov-color-header-text` | `#3f3f46` | `#d4d4d8` | Spreadsheet header labels. |
-| `--ov-color-header-active` | `#e4e4e7` | `#3f3f46` | Pressed toggle buttons (`aria-pressed`). |
+| `--ov-color-header-active` | `#e4e4e7` | `#3f3f46` | No longer read by the viewer (kept for compatibility). |
 | `--ov-color-gridline` | `#e4e4e7` | `#27272a` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
 | `--ov-color-ring` | `#71717a` | `#a1a1aa` | Keyboard focus outline. |
 | `--ov-color-destructive` | `#dc2626` | `#dc2626` | Destructive buttons. |
 | `--ov-color-on-destructive` | `#ffffff` | `#ffffff` | Text on `destructive` (4.83:1). |
-| `--ov-color-scrim` | `rgba(9,9,11,.4)` | `rgba(0,0,0,.6)` | Backdrop behind modal dialogs and the mobile field list. |
-| `--ov-color-error` | `#dc2626` | `#f87171` | Error text (4.83:1 on white, 6.3:1 on the dark surface). |
+| `--ov-color-scrim` | `rgba(9,9,11,.4)` | `rgba(0,0,0,.6)` | Modal dialogs, the mobile field list, and the phone pivot-menu and filter sheets. |
+| `--ov-color-error` | `#dc2626` | `#f87171` | Error text (4.83:1 on white, 6.4:1 on the dark surface). |
 | `--ov-color-backdrop` | `#f4f4f5` | `#09090b` | Area around the pages or sheet. The `background` prop overrides it. |
 | `--ov-color-selection` | `#107c41` | `#107c41` | Cell selection border (drawn on paper). |
 | `--ov-color-selection-fill` | `rgba(16,124,65,.12)` | `rgba(16,124,65,.12)` | Cell selection fill (on paper). |
@@ -209,6 +209,8 @@ Colour tokens (`--ov-color-<name>`):
 The last eight are drawn on the document's white paper in both themes, so their
 dark defaults are chosen to read on `#ffffff`. If you override them, keep
 strokes at 3:1 or more against white.
+
+Slicer and timeline controls set their own `--ov-color-ring` inline, so a host's ring override does not reach them.
 
 Radii and shadows: `--ov-radius-control` (`6px`), `--ov-radius-panel` (`10px`),
 `--ov-radius-item` (`4px`) for menu rows, `--ov-radius-sheet` (`12px`) for the
@@ -257,7 +259,9 @@ are unlayered and scoped to the theme root at specificity (0,2,0), so common hos
 `* { box-sizing: content-box }`, `html { font-size: 10px }`, `.app button`)
 do not reach the viewer chrome. Host rules with specificity (0,2,0) or higher
 that target viewer elements, or rules with `!important`, can still override the
-chrome. Re-brand through the tokens instead.
+chrome. Re-brand through the tokens instead. Viewer dialogs are z-20, and phone
+sheets z-3/z-4 inside the grid popup's z-7, so a host's sticky header must sit
+below z-20.
 
 ### Interactive spreadsheet viewer
 
@@ -272,7 +276,7 @@ the legacy renderer has no resident rows for a worker-backed workbook.
 **Sizing.** The interactive viewer is a flex item: in a sized flex-column host
 (for example `display: flex; flex-direction: column; height: 100vh`) it fills the
 host's height; in an unsized host its grid pane defaults to 400px tall. A visible
-status line under the grid reports record counts, the saved-values policy and other
+status line under the grid and its worksheet tabs reports record counts, the saved-values policy and other
 notices. The viewer chrome uses its own system font stack, not the host page's.
 
 For large files, supply `OfficeFile` with a **module worker factory**. For example,
