@@ -7,7 +7,8 @@ import type { FontDiagnostic } from '../core/fonts/types'
  * Shared "document → canvas paintables" extraction. Single source of truth
  * used by <OfficeDoc> (React) and the pixel-diff/golden harness.
  */
-import { collectDocImages, createMeasurer, layoutDocx, pageChartBound, pageChartBoxes, renderPages } from '../docx/layout'
+import { collectDocImages, createMeasurer, layoutDocx, pageChartBound, pageChartBoxes, renderPages, type DocxLayoutOptions } from '../docx/layout'
+import { docHasMath, loadMathFont, mathContextOf } from '../docx/math-font'
 import { fontFamilyCss as fontFamilyCssDocx } from '../docx/styles'
 import { decodeImageAsset, releaseDecodedImage, type ImageCandidates, type ImageDecodeFn } from '../core/images'
 import { inheritedCanvasLang } from '../core/text-metrics'
@@ -245,6 +246,13 @@ export interface PaintOptions {
   chartClock?: import('../charts/paintables').ChartClock
   /** @internal */
   chartDeadlineMs?: number
+  /**
+   * Word equations drawn as math (the bundled STIX Two Math, fetched on the first document that holds an equation);
+   * off by default, which keeps each equation's linear text as it has always been.
+   */
+  officeMath?: boolean
+  /** @internal Where the math font's bytes come from (the server reads the file; tests count and fail the read). */
+  mathFont?: () => Promise<ArrayBuffer | Uint8Array>
   /** @internal The slide appearance chunk's loader (tests inject a failure). */
   __appearanceLoader?: () => Promise<{ enrichSlideAppearance: (doc: PptxDocument) => Promise<void> }>
 }
@@ -357,6 +365,15 @@ export function collectCachedPictures(nodes: ContentCarrier[]): ContentImageAsse
 
 /** The receiving document for its transferred chart models (spec 6.4). */
 export const chartReceiver = (doc: object, options?: PaintOptions) => ({ owner: doc, ...(options?.chartProfile ? { profile: options.chartProfile } : {}), ...(options?.chartContext ? { context: options.chartContext } : {}), ...(options?.chartParent ? { parent: options.chartParent } : {}) })
+/** The math context for layout: loaded only with `officeMath` and an equation, and a failed load becomes a diagnostic. */
+async function mathLayoutOptions(doc: DocxDocument, options?: PaintOptions): Promise<DocxLayoutOptions | undefined> {
+  if (!options?.officeMath || !docHasMath(doc)) return undefined
+  try {
+    return { math: mathContextOf(doc, await loadMathFont(options.mathFont)) }
+  } catch (error) {
+    return { mathUnavailable: error instanceof Error ? error.message : String(error) }
+  }
+}
 /** Prepare embedded fonts before measurement/painting. Low-level renderSlide stays synchronous. */
 export function getPaintables(
   doc: DocxDocument | XlsxDocument | PptxDocument,
@@ -373,7 +390,7 @@ export function getPaintables(
       try {
         const baseFamilyCss = (family: string) => fontFamilyCssDocx(lease.resolve(family))
         const measure = await measurerFromDoc(withFallbackFonts(baseFamilyCss, options?.fallbackFonts))
-        const pages = layoutDocx(doc, measure)
+        const pages = layoutDocx(doc, measure, await mathLayoutOptions(doc, options))
         // One decode per unique candidate pair; failures degrade to a blank slot.
         const docImages = collectDocImages(doc)
         charts = await ensureChartEngine(docImages.map(image => ({ content: image.drawing })), chartReceiver(doc, options))

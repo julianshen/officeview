@@ -4,6 +4,7 @@
  * function) so widths match what we paint.
  */
 import { paintChartPlaceholder } from '../drawing/content-paint'
+import type { DocxMathContext } from './math-font'
 import type { DocxBlock, DocxDocument, DocxImage, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
@@ -107,7 +108,7 @@ export interface PageLayout {
     separator?: { xPx: number; yPx: number; widthPx: number }
   }
   /** Repeating-content overflow or bounded field convergence limitations. */
-  diagnostics?: Array<'repeated-content-overflow' | 'field-layout-nonconvergence' | 'footnote-overflow' | 'endnote-overflow'>
+  diagnostics?: Array<'repeated-content-overflow' | 'field-layout-nonconvergence' | 'footnote-overflow' | 'endnote-overflow' | 'math-linear-fallback'>
 }
 
 /** Page header or footer content, positioned in page-relative px. */
@@ -622,7 +623,33 @@ export function collectDocImages(document: DocxDocument): CollectedDocImage[] {
 }
 
 /** NUMPAGES may change wrapping. Keep conservative bounds across at most eight passes. */
-export function layoutDocx(document: DocxDocument, measure: MeasureFn): PageLayout[] {
+export function layoutDocx(document: DocxDocument, measure: MeasureFn, options?: DocxLayoutOptions): PageLayout[] {
+  const pages = layoutDocxPasses(document, measure)
+  if (options?.mathUnavailable !== undefined) markMathLinearFallback(pages)
+  return pages
+}
+
+/** What layout is given beyond the document: the math context (set once the math font is loaded) or why there is none. */
+export interface DocxLayoutOptions {
+  math?: DocxMathContext
+  /** The math font could not be loaded: equations keep their linear text and each page holding one says so. */
+  mathUnavailable?: string
+}
+
+const lineHasMath = (line: LineBox): boolean => line.segs.some(seg => seg.run.math !== undefined)
+const blocksHaveMath = (blocks: DocxBlock[] | undefined): boolean => (blocks ?? []).some(block => (block.kind === 'p' ? [block.paragraph] : block.table.rows.flatMap(row => row.cells.flatMap(cell => cell.paragraphs))).some(paragraph => paragraph.runs.some(run => run.math !== undefined)))
+
+function markMathLinearFallback(pages: PageLayout[]): void {
+  for (const page of pages) {
+    const holdsMath = page.lines.some(lineHasMath) || page.footnotes?.lines.some(lineHasMath) || page.endnotes?.lines.some(lineHasMath)
+      || blocksHaveMath(page.header?.blocks ?? page.header?.paragraphs.map(paragraph => ({ kind: 'p', paragraph }))) || blocksHaveMath(page.footer?.blocks ?? page.footer?.paragraphs.map(paragraph => ({ kind: 'p', paragraph })))
+    if (!holdsMath) continue
+    page.diagnostics ??= []
+    if (!page.diagnostics.includes('math-linear-fallback')) page.diagnostics.push('math-linear-fallback')
+  }
+}
+
+function layoutDocxPasses(document: DocxDocument, measure: MeasureFn): PageLayout[] {
   const reservations = new Map<string, { top: number; bottom: number }>()
   let total = 1, previous = '', pages: PageLayout[] = []
   for (let pass = 0; pass < 8; pass++) {
