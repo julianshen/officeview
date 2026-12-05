@@ -322,7 +322,9 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
   const right = s.dispDef ? ctx.twips(s.rMargin) : 0
   if (width - left - right <= 0) left = 0
   const indent = s.dispDef ? ctx.twips(s.wrapIndent) : 0
-  const avail = (line: number) => Math.max(0, width - left - right - (line > 0 && !s.wrapRight ? indent : 0))
+  // With dispDef off the paragraph places continuations (Word): no indent and no right alignment.
+  const wrapRight = s.dispDef && s.wrapRight
+  const avail = (line: number) => Math.max(0, width - left - right - (line > 0 && !wrapRight ? indent : 0))
   // Under brkBin=repeat a minus is written by brkBinSub: its first character ends the line, the second starts the next.
   const operator = (o: Opportunity, end: boolean): Box => {
     const atom = atoms[o.index].box
@@ -333,7 +335,12 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
     box.cls = 'bin'
     return box
   }
-  const specs = fillLines(atoms.length, opportunities, i => row.kids[i].x, i => row.kids[i].x + row.kids[i].box.width, o => operator(o, false).width, avail)
+  // The fill measures each line as it will be placed: a repeated operator adds its width and the space after it; a
+  // rewritten end operator changes by its width difference; edge operators keep their binary spacing (below).
+  const kid = (i: number) => row.kids[i]
+  const after = (i: number) => (i + 1 < atoms.length ? kid(i + 1).x - (kid(i).x + kid(i).box.width) : 0)
+  const specs = fillLines(atoms.length, opportunities, i => kid(i).x, i => kid(i).x + kid(i).box.width,
+    o => operator(o, false).width + after(o.index), avail, units => ctx.spend(units), o => (o.kind === 'before' ? 0 : operator(o, true).width - atoms[o.index].box.width))
   if (specs.length === 1) return whole()
   const rowClasses = resolveBins(atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
   const placed = specs.map((spec, n) => {
@@ -344,20 +351,26 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
     // make it ordinary for lack of a left operand.
     const leadIndex = spec.lead ? spec.lead.index : spec.from
     if (n > 0 && rowClasses[leadIndex].left === 'bin') lineAtoms[0] = { ...lineAtoms[0], box: { ...lineAtoms[0].box, edges: { left: 'ord', right: 'bin' } } }
+    // Likewise one that ends a line keeps its binary space on its left.
+    const last = lineAtoms.length - 1
+    if (spec.brokenBy && spec.brokenBy.kind !== 'before' && rowClasses[spec.brokenBy.index].left === 'bin') lineAtoms[last] = { ...lineAtoms[last], box: { ...lineAtoms[last].box, edges: { left: 'bin', right: 'ord' } } }
     const box = engine.place(lineAtoms, style)
     const line = finish(box, equation)
     line.breaks = breakXs(box, breakOpportunities(lineAtoms, s, minus))
     return { line, box, atoms: lineAtoms }
   })
   // Operators of the first line, for alnAt (1-based, relations and binary operators of the row itself).
+  // Classified on the whole row: an operator that ends the first line is still an operator there.
   const first = placed[0]
-  const classes = resolveBins(first.atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
-  const operatorXs = first.atoms.flatMap((a, i) => (a.top && (classes[i].left === 'rel' || classes[i].left === 'bin') ? [first.box.kids[i].x] : []))
+  const operatorXs = first.atoms.flatMap((a, i) => {
+    const k = specs[0].from + i
+    return a.top && (rowClasses[k].left === 'rel' || rowClasses[k].left === 'bin') ? [first.box.kids[i].x] : []
+  })
   placed.forEach(({ line }, i) => {
     const alnAt = specs[i - 1]?.brokenBy?.forced ? specs[i - 1].brokenBy!.alnAt : undefined
     if (i === 0) line.x = left
     else if (alnAt !== undefined && operatorXs[alnAt - 1] !== undefined) line.x = left + operatorXs[alnAt - 1]
-    else if (s.wrapRight) line.x = width - right - line.width
+    else if (wrapRight) line.x = width - right - line.width
     else line.x = left + indent
   })
   return placed.map(p => p.line)
@@ -371,6 +384,7 @@ export function layout(tree: MathTree, options: LayoutOptions): MathLayout | Lay
     return { refused: true, reason: 'invalid-option', detail: `options could not be read: ${error instanceof Error ? error.message : String(error)}` }
   }
   if ('refused' in read) return read
+  if (tree === null || typeof tree !== 'object' || !Array.isArray(tree.equations)) return { refused: true, reason: 'invalid-option', detail: 'tree is not a MathTree' }
   const { font, fontSize } = read
   const display = read.display ?? tree.kind === 'oMathPara'
   const ctx = new Ctx(font, fontSize, read.settings, read.parts, read.unitsPerPoint)
@@ -397,6 +411,8 @@ export function layout(tree: MathTree, options: LayoutOptions): MathLayout | Lay
       lines.push(...broken)
     })
     if (display && read.width !== undefined) placeLines(unbroken, jc, read.width, ctx)
+    // A unit conversion can overflow (a huge unitsPerPoint times a margin): never hand back a non-finite position.
+    if (lines.some(l => l.x !== undefined && !Number.isFinite(l.x))) throw new LayoutError('invalid-option', `unitsPerPoint ${read.unitsPerPoint} gives non-finite placement`)
     return { display, jc, lines }
   } catch (error) {
     if (error instanceof LayoutError) return { refused: true, reason: error.reason, detail: error.detail }

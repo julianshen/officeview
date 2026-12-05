@@ -42,7 +42,12 @@ export function alignBase(ctx: Ctx, rows: Extent[], baselines: number[], baseJc:
   const last = rows.length - 1
   if (baseJc === 'top') return -baselines[0]
   if (baseJc === 'bottom') return -baselines[last]
-  const top = baselines[0] - rows[0].ascent, bottom = baselines[last] + rows[last].descent
+  // Every row counts: with an exact pitch a tall middle row can reach past the first and last rows.
+  let top = Infinity, bottom = -Infinity
+  rows.forEach((row, i) => {
+    top = Math.min(top, baselines[i] - row.ascent)
+    bottom = Math.max(bottom, baselines[i] + row.descent)
+  })
   return -ctx.k('AxisHeight', style) - (top + bottom) / 2
 }
 
@@ -107,10 +112,13 @@ export function equationArray(engine: Layout, node: EqArr, style: Style): Box {
       const from = bounds[k], to = bounds[k + 1]
       segs.push({ from, to, start: endOf(from), end: k + 2 === bounds.length ? box.width : endOf(to) })
     }
+    ctx.spend(segs.length)
     return { box, aligned, segs }
   })
-  const columns = Math.max(0, ...rows.filter(r => r.aligned).map(r => r.segs.length))
-  const colWidth = Array.from({ length: columns }, (_, k) => Math.max(0, ...rows.filter(r => r.aligned).map(r => (r.segs[k] ? r.segs[k].end - r.segs[k].start : 0))))
+  // Column widths from each aligned row's own segments: one pass over all segments.
+  const colWidth: number[] = []
+  for (const row of rows) if (row.aligned) row.segs.forEach((seg, k) => { colWidth[k] = Math.max(colWidth[k] ?? 0, seg.end - seg.start) })
+  const columns = colWidth.length
   const colX: number[] = []
   for (let k = 0; k < columns; k++) colX.push(k === 0 ? 0 : colX[k - 1] + colWidth[k - 1])
   const alignedWidth = columns === 0 ? 0 : colX[columns - 1] + colWidth[columns - 1]
@@ -126,16 +134,23 @@ export function equationArray(engine: Layout, node: EqArr, style: Style): Box {
     const shifts = row.aligned
       ? row.segs.map((seg, k) => pad + (k % 2 === 0 ? colX[k] + colWidth[k] - (seg.end - seg.start) : colX[k]) - seg.start)
       : [(width - row.box.width) / 2]
+    // The segment whose start is the last at or before x (binary search; segment starts ascend).
     const segOf = (x: number) => {
-      let k = 0
-      while (k + 1 < row.segs.length && x >= row.segs[k + 1].start) k++
-      return k
+      let lo = 0, hi = row.segs.length - 1
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if (row.segs[mid].start <= x) lo = mid
+        else hi = mid - 1
+      }
+      return lo
     }
     ctx.spend(row.box.kids.length)
     let left = Infinity, right = -Infinity
+    // Kids are in atom order, so the segment holding each one only moves forward.
+    let k = 0
     row.box.kids.forEach((kid, a) => {
-      const k = row.aligned ? row.segs.findIndex(seg => a >= seg.from && a < seg.to) : 0
-      const x = kid.x + shifts[Math.max(0, k)]
+      while (row.aligned && k + 1 < row.segs.length && a >= row.segs[k].to) k++
+      const x = kid.x + shifts[row.aligned ? k : 0]
       out.kids.push({ box: kid.box, x, y: kid.y + y })
       left = Math.min(left, x)
       right = Math.max(right, x + kid.box.width)
