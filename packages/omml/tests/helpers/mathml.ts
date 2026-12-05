@@ -6,8 +6,7 @@
 import { styledCodePoint, defaultItalic } from '../../src/layout/alphanumeric'
 import { charClass } from '../../src/layout/classes'
 import type { MathNode, MathRow, MathTree } from '../../src/tree'
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+import { escapeHtml as esc } from './html'
 /** Combining accents → the spacing characters MathML expects in an accent `mo`. */
 const SPACING: Record<string, string> = { '̀': '`', '́': '´', '̂': 'ˆ', '̃': '˜', '̄': '¯', '̅': '‾', '̆': '˘', '̇': '˙', '̈': '¨', '̌': 'ˇ', '⃗': '→' }
 

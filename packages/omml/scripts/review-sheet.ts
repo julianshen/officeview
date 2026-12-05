@@ -15,6 +15,7 @@ import { chromium } from '@playwright/test'
 import { draw, layout, parse, toLinearText, type MathCanvas } from '../src/index'
 import { LAYOUT_CASES } from '../tests/fixtures/layout-cases'
 import { stix } from '../tests/helpers/layout'
+import { escapeHtml as esc } from '../tests/helpers/html'
 import { toMathML } from '../tests/helpers/mathml'
 
 const SIZE = 48, PAD = 8
@@ -26,7 +27,6 @@ if (!outDir) {
 mkdirSync(outDir, { recursive: true })
 const fontUrl = new URL('../fonts/STIXTwoMath-Regular.otf', import.meta.url).href
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const rows: string[] = []
 for (const c of LAYOUT_CASES) {
   const tree = parse(c.omml)
