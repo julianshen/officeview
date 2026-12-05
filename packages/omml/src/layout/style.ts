@@ -7,7 +7,12 @@ import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './ty
 export class Ctx {
   private items = 0
   private work = 0
-  constructor(readonly font: MathFont, readonly fontSize: number, readonly settings: MathSettings, readonly wantParts: boolean) {}
+  constructor(readonly font: MathFont, readonly fontSize: number, readonly settings: MathSettings, readonly wantParts: boolean, readonly unitsPerPoint = 1) {}
+
+  /** Twips (1/20 point) → caller units. */
+  twips(n: number): number {
+    return (n * this.unitsPerPoint) / 20
+  }
 
   /** Font units → caller units at a style's script level. */
   scale(style: Style): number {
@@ -106,6 +111,12 @@ export class Ctx {
   rule(x: number, y: number, w: number, h: number) {
     this.count()
     return { kind: 'rule' as const, x, y, w, h }
+  }
+
+  /** A straight stroke from (x1, y1) to (x2, y2), `thickness` thick, centred on that segment. */
+  line(x1: number, y1: number, x2: number, y2: number, thickness: number) {
+    this.count()
+    return { kind: 'line' as const, x: x1, y: y1, w: x2 - x1, h: y2 - y1, thickness }
   }
 }
 

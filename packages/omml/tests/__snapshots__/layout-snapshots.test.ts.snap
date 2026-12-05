@@ -141,6 +141,357 @@ exports[`layout cases > bar-top lays out and matches its draw-list snapshot 1`] 
 }
 `;
 
+exports[`layout cases > border-box lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 929,
+  "descent": 284,
+  "items": [
+    [
+      "r",
+      0,
+      -929,
+      3677.556,
+      68,
+    ],
+    [
+      "r",
+      0,
+      216,
+      3677.556,
+      68,
+    ],
+    [
+      "r",
+      0,
+      -929,
+      68,
+      1213,
+    ],
+    [
+      "r",
+      3609.556,
+      -929,
+      68,
+      1213,
+    ],
+    [
+      "g",
+      3304,
+      272,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1202,
+      1163.778,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3340,
+      2161.556,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3328,
+      2991.556,
+      0,
+      1,
+    ],
+  ],
+  "width": 3677.556,
+}
+`;
+
+exports[`layout cases > border-box-strikes lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 830,
+  "descent": 492,
+  "items": [
+    [
+      "r",
+      0,
+      -830,
+      2777.444,
+      68,
+    ],
+    [
+      "r",
+      0,
+      424,
+      2777.444,
+      68,
+    ],
+    [
+      "r",
+      0,
+      -830,
+      68,
+      1322,
+    ],
+    [
+      "r",
+      2709.444,
+      -830,
+      68,
+      1322,
+    ],
+    [
+      "r",
+      68,
+      -203,
+      2641.444,
+      68,
+    ],
+    [
+      "r",
+      68,
+      424,
+      2641.444,
+      -1186,
+    ],
+    [
+      "g",
+      3354,
+      272,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      1053.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3355,
+      1995.444,
+      0,
+      1,
+    ],
+  ],
+  "width": 2777.444,
+}
+`;
+
+exports[`layout cases > box-diff lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 711,
+  "descent": 225,
+  "items": [
+    [
+      "g",
+      3331,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3329,
+      743.667,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3354,
+      1299.667,
+      0,
+      1,
+    ],
+  ],
+  "width": 1858.667,
+}
+`;
+
+exports[`layout cases > box-opemu lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 705,
+  "descent": 12,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1202,
+      777.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1202,
+      1497.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      2439.444,
+      0,
+      1,
+    ],
+  ],
+  "width": 2957.444,
+}
+`;
+
+exports[`layout cases > break-display lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 711,
+  "descent": 225,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      777.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      1719.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      2459.667,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3328,
+      3401.889,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      4038.111,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3329,
+      4980.333,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      5758.556,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3330,
+      6700.778,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      7347,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3331,
+      8289.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      9088.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3332,
+      10030.667,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      10755.889,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1224,
+      11698.111,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      12489.333,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3334,
+      13431.556,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      13927.778,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3336,
+      14870,
+      0,
+      1,
+    ],
+  ],
+  "width": 15301,
+}
+`;
+
 exports[`layout cases > combo-accent-on-script lays out and matches its draw-list snapshot 1`] = `
 {
   "ascent": 754,
@@ -696,6 +1047,86 @@ exports[`layout cases > delim-tall lays out and matches its draw-list snapshot 1
 }
 `;
 
+exports[`layout cases > eqarr-aligned lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1107,
+  "descent": 591,
+  "items": [
+    [
+      "g",
+      3354,
+      1003,
+      -463,
+      1,
+    ],
+    [
+      "g",
+      1202,
+      1839.778,
+      -463,
+      1,
+    ],
+    [
+      "g",
+      1138,
+      2837.556,
+      -463,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      3554.778,
+      -463,
+      1,
+    ],
+    [
+      "g",
+      1139,
+      4497,
+      -463,
+      1,
+    ],
+    [
+      "g",
+      3354,
+      0,
+      371,
+      1,
+    ],
+    [
+      "g",
+      3355,
+      559,
+      371,
+      1,
+    ],
+    [
+      "g",
+      3356,
+      1069,
+      371,
+      1,
+    ],
+    [
+      "g",
+      1202,
+      1839.778,
+      371,
+      1,
+    ],
+    [
+      "g",
+      1140,
+      2837.556,
+      371,
+      1,
+    ],
+  ],
+  "width": 4992,
+}
+`;
+
 exports[`layout cases > frac-bar-display lays out and matches its draw-list snapshot 1`] = `
 {
   "ascent": 1345,
@@ -1073,6 +1504,166 @@ exports[`layout cases > func-sin lays out and matches its draw-list snapshot 1`]
 }
 `;
 
+exports[`layout cases > groupchr-over-top lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1201,
+  "descent": 40,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      777.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      1719.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      2459.667,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3328,
+      3401.889,
+      0,
+      1,
+    ],
+    [
+      "g",
+      2106,
+      0,
+      -231,
+      1,
+    ],
+    [
+      "g",
+      2073,
+      821.222,
+      -231,
+      1,
+    ],
+    [
+      "g",
+      2107,
+      1436.444,
+      -231,
+      1,
+    ],
+    [
+      "g",
+      2073,
+      2243.667,
+      -231,
+      1,
+    ],
+    [
+      "g",
+      2108,
+      2858.889,
+      -231,
+      1,
+    ],
+  ],
+  "width": 3815.889,
+}
+`;
+
+exports[`layout cases > groupchr-under lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 705,
+  "descent": 536,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      777.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      1719.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      2459.667,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3328,
+      3401.889,
+      0,
+      1,
+    ],
+    [
+      "g",
+      2115,
+      0,
+      96,
+      1,
+    ],
+    [
+      "g",
+      2082,
+      821.222,
+      96,
+      1,
+    ],
+    [
+      "g",
+      2116,
+      1436.444,
+      96,
+      1,
+    ],
+    [
+      "g",
+      2082,
+      2243.667,
+      96,
+      1,
+    ],
+    [
+      "g",
+      2117,
+      2858.889,
+      96,
+      1,
+    ],
+  ],
+  "width": 3815.889,
+}
+`;
+
 exports[`layout cases > kern-sub-tuck lays out and matches its draw-list snapshot 1`] = `
 {
   "ascent": 657,
@@ -1156,6 +1747,270 @@ exports[`layout cases > limupp lays out and matches its draw-list snapshot 1`] =
     ],
   ],
   "width": 1242.5,
+}
+`;
+
+exports[`layout cases > matrix-2x2 lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1050,
+  "descent": 534,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      -345,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      1574,
+      -345,
+      1,
+    ],
+    [
+      "g",
+      3328,
+      70.5,
+      522,
+      1,
+    ],
+    [
+      "g",
+      3329,
+      1555,
+      522,
+      1,
+    ],
+  ],
+  "width": 2111,
+}
+`;
+
+exports[`layout cases > matrix-3x3-left lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1387.5,
+  "descent": 871.5,
+  "items": [
+    [
+      "g",
+      1138,
+      0,
+      -745.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      1495,
+      -745.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      3980,
+      -745.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      0,
+      57.5,
+      1,
+    ],
+    [
+      "g",
+      1138,
+      1495,
+      57.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      1990,
+      57.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      2485,
+      57.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      3980,
+      57.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      0,
+      860.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      1495,
+      860.5,
+      1,
+    ],
+    [
+      "g",
+      1138,
+      3980,
+      860.5,
+      1,
+    ],
+  ],
+  "width": 4475,
+}
+`;
+
+exports[`layout cases > matrix-cases lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1091.5,
+  "descent": 575.5,
+  "items": [
+    [
+      "g",
+      3331,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1202,
+      854.778,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1351,
+      1852.556,
+      11.5,
+      1,
+    ],
+    [
+      "g",
+      1138,
+      2245.556,
+      -398.5,
+      1,
+    ],
+    [
+      "g",
+      3354,
+      3740.556,
+      -398.5,
+      1,
+    ],
+    [
+      "g",
+      1204,
+      4577.333,
+      -398.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      5575.111,
+      -398.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      2245.556,
+      418.5,
+      1,
+    ],
+    [
+      "g",
+      3354,
+      3740.556,
+      418.5,
+      1,
+    ],
+    [
+      "g",
+      1811,
+      4577.333,
+      418.5,
+      1,
+    ],
+    [
+      "g",
+      1137,
+      5575.111,
+      418.5,
+      1,
+    ],
+  ],
+  "width": 6070.111,
+}
+`;
+
+exports[`layout cases > matrix-paren lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1091,
+  "descent": 575,
+  "items": [
+    [
+      "g",
+      1303,
+      0,
+      12,
+      1,
+    ],
+    [
+      "g",
+      3326,
+      427,
+      -345,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      2001,
+      -345,
+      1,
+    ],
+    [
+      "g",
+      3328,
+      497.5,
+      522,
+      1,
+    ],
+    [
+      "g",
+      3329,
+      1982,
+      522,
+      1,
+    ],
+    [
+      "g",
+      1315,
+      2538,
+      12,
+      1,
+    ],
+  ],
+  "width": 2965,
 }
 `;
 
@@ -1423,6 +2278,61 @@ exports[`layout cases > nary-sum-inline lays out and matches its draw-list snaps
     ],
   ],
   "width": 1565.567,
+}
+`;
+
+exports[`layout cases > phant-hidden lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 705,
+  "descent": 220,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      2117,
+      0,
+      1,
+    ],
+  ],
+  "width": 2635,
+}
+`;
+
+exports[`layout cases > phant-zero-wid lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 705,
+  "descent": 173,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3316,
+      555,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      555,
+      0,
+      1,
+    ],
+  ],
+  "width": 1073,
 }
 `;
 
@@ -1745,6 +2655,44 @@ exports[`layout cases > run-unary-minus-and-comma lays out and matches its draw-
     ],
   ],
   "width": 3491.667,
+}
+`;
+
+exports[`layout cases > spre lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 908,
+  "descent": 210,
+  "items": [
+    [
+      "g",
+      4274,
+      40,
+      -439,
+      0.7,
+    ],
+    [
+      "g",
+      4277,
+      396.3,
+      -439,
+      0.7,
+    ],
+    [
+      "g",
+      4274,
+      434.8,
+      210,
+      0.7,
+    ],
+    [
+      "g",
+      5,
+      791.1,
+      0,
+      1,
+    ],
+  ],
+  "width": 1461.1,
 }
 `;
 

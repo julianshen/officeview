@@ -26,6 +26,21 @@ export function draw(ctx: MathCanvas, box: MathBox, x: number, baselineY: number
       ctx.fillRect(x + item.x, baselineY + item.y, item.w, item.h)
       continue
     }
+    if (item.kind === 'line') {
+      // The stroke as a filled quadrilateral: the segment offset by half the thickness along its normal.
+      const dx = item.w, dy = item.h, len = Math.hypot(dx, dy)
+      if (!(len > 0)) continue
+      const nx = (-dy / len) * (item.thickness / 2), ny = (dx / len) * (item.thickness / 2)
+      const x1 = x + item.x, y1 = baselineY + item.y, x2 = x1 + dx, y2 = y1 + dy
+      ctx.beginPath()
+      ctx.moveTo(x1 + nx, y1 + ny)
+      ctx.lineTo(x2 + nx, y2 + ny)
+      ctx.lineTo(x2 - nx, y2 - ny)
+      ctx.lineTo(x1 - nx, y1 - ny)
+      ctx.closePath()
+      ctx.fill()
+      continue
+    }
     const outline = box.font.outline(item.glyphId)
     if ('refused' in outline) continue
     const ox = x + item.x, oy = baselineY + item.y, s = item.scale

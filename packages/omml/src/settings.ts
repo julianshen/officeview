@@ -85,3 +85,17 @@ function read(mathPr: OmmlNodeLike | undefined): MathSettings {
   }
   return out as MathSettings
 }
+
+/** Why a caller-supplied settings object is out of domain, or undefined when every field is valid. */
+export function settingsError(settings: unknown): string | undefined {
+  if (settings === null || typeof settings !== 'object') return 'settings must be an object'
+  const given = settings as Record<string, unknown>
+  for (const name of Object.keys(DEFAULT_MATH_SETTINGS) as (keyof MathSettings)[]) {
+    const value = given[name], fallback = DEFAULT_MATH_SETTINGS[name], allowed = ENUMS[name]
+    const ok = allowed ? typeof value === 'string' && allowed.includes(value)
+      : typeof fallback === 'number' ? typeof value === 'number' && Number.isFinite(value)
+        : typeof value === typeof fallback
+    if (!ok) return `settings.${name} is ${String(value)}`
+  }
+  return undefined
+}

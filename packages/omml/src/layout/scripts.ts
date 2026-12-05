@@ -24,10 +24,8 @@ function cutIn(ctx: Ctx, base: Box, baseCorner: Corner, script: Box, scriptCorne
   return Math.min(...heights.map(h => kern(ctx, base, baseCorner, h) + kern(ctx, script, scriptCorner, h - shift)))
 }
 
-/** Places a base with an optional subscript and superscript. `base` is placed at the origin. */
-export function placeScripts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box | undefined, style: Style, options: ScriptOptions): Box {
-  const out = emptyBox()
-  place(out, base, 0, 0, ctx)
+/** MathML Core `msub` / `msup` / `msubsup` shifts for scripts on `base` (shared by post- and pre-scripts). */
+export function scriptShifts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box | undefined, style: Style): { subShift: number; supShift: number } {
   const k = (name: string) => ctx.k(name, style)
   // MathML Core msub / msup / msubsup: the base-ink terms apply to every base, a single glyph included.
   let subShift = 0, supShift = 0
@@ -45,6 +43,15 @@ export function placeScripts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box
       }
     }
   }
+  return { subShift, supShift }
+}
+
+/** Places a base with an optional subscript and superscript. `base` is placed at the origin. */
+export function placeScripts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box | undefined, style: Style, options: ScriptOptions): Box {
+  const out = emptyBox()
+  place(out, base, 0, 0, ctx)
+  const { subShift, supShift } = scriptShifts(ctx, base, sub, sup, style)
+  const k = (name: string) => ctx.k(name, style)
   const italic = base.italic
   let right = base.width
   if (sup) {
@@ -72,4 +79,38 @@ export function scripts(engine: Layout, node: Scripted, style: Style): Box {
   const sub = node.kind === 'sSup' ? undefined : engine.slot('sub', node.sub, { level, display: false, cramped: true })
   const sup = node.kind === 'sSub' ? undefined : engine.slot('sup', node.sup, { level, display: false, cramped: style.cramped })
   return placeScripts(engine.ctx, base, sub, sup, style, { alnScr: node.kind === 'sSubSup' && node.alnScr, largeOp: false })
+}
+
+type Pre = Extract<MathNode, { kind: 'sPre' }>
+
+/**
+ * Pre-scripts (`m:sPre`, plan ruling 12; MathML Core `mmultiscripts` with `mprescripts`): the same shifts as
+ * `sSubSup` on the base, the scripts right-aligned against the base after `SpaceAfterScript`, and cut-in kerning
+ * mirrored from post-scripts (the base's left corners with the scripts' right corners). No italic correction.
+ */
+export function preScripts(engine: Layout, node: Pre, style: Style): Box {
+  const ctx = engine.ctx
+  const level = smaller(style)
+  const base = engine.slot('base', node.base, style)
+  const sub = engine.slot('sub', node.sub, { level, display: false, cramped: true })
+  const sup = engine.slot('sup', node.sup, { level, display: false, cramped: style.cramped })
+  const { subShift, supShift } = scriptShifts(ctx, base, sub, sup, style)
+  const space = ctx.k('SpaceAfterScript', style)
+  const column = Math.max(sub.width, sup.width)
+  const baseX = space + column
+  const supCut = cutIn(ctx, base, 'topLeft', sup, 'bottomRight', supShift, [supShift - sup.descent, base.ascent])
+  const subCut = cutIn(ctx, base, 'bottomLeft', sub, 'topRight', -subShift, [sub.ascent - subShift, -base.descent])
+  const supX = baseX + supCut - sup.width
+  const subX = baseX + subCut - sub.width
+  // A positive kern could push a script past the left edge: shift everything right instead.
+  const offset = Math.max(0, -Math.min(supX, subX))
+  const out = emptyBox()
+  place(out, sup, supX + offset, -supShift, ctx)
+  place(out, sub, subX + offset, subShift, ctx)
+  place(out, base, baseX + offset, 0, ctx)
+  out.width = baseX + offset + base.width
+  out.italic = base.italic
+  out.ascent = Math.max(base.ascent, supShift + sup.ascent, sub.ascent - subShift)
+  out.descent = Math.max(base.descent, subShift + sub.descent, sup.descent - supShift)
+  return out
 }
