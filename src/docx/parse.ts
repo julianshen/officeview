@@ -419,11 +419,13 @@ export function parseParagraph(
   }
   // Office Math: shown as linear text in the paragraph's font until equations are drawn (OMML design, stage 0).
   const addMath = (node: XmlNode, display: boolean) => {
-    const texts = (display ? getChildren(node, 'oMath') : [node]).map(ommlLinearText).filter(text => text.length > 0)
-    if (!texts.length) return
-    texts.forEach((text, i) => {
+    const equations = (display ? getChildren(node, 'oMath') : [node])
+      .map((equation, index) => ({ text: ommlLinearText(equation), index }))
+      .filter(({ text }) => text.length > 0)
+    if (!equations.length) return
+    equations.forEach(({ text, index }, i) => {
       if (i > 0) addRun({ ...inherited, text: '\n', mathLinear: true })
-      addRun({ ...inherited, text, mathLinear: true })
+      addRun({ ...inherited, text, mathLinear: true, math: { node, name: display ? 'oMathPara' : 'oMath', display, equation: index } })
     })
     paragraph.diagnostics ??= []
     if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
@@ -1451,7 +1453,7 @@ async function loadCommentsPart(
   }
 }
 
-async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean }> {
+async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode }> {
   try {
     const rel = [...docRels.values()].find(r => r.type.endsWith('/settings'))
     const defaultPath = 'word/settings.xml'
@@ -1462,11 +1464,12 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     const part = await pkg.xml(path)
     if (!part) return {}
     const autoHyphen = getChildren(part, 'autoHyphenation')[0]
-    if (autoHyphen) {
-      const val = attrs(autoHyphen).val
-      return { autoHyphenation: !['0', 'false', 'off'].includes(val as string) }
-    }
-    return {}
+    const out: { autoHyphenation?: boolean; mathPr?: XmlNode } = {}
+    if (autoHyphen) out.autoHyphenation = !['0', 'false', 'off'].includes(attrs(autoHyphen).val as string)
+    // The ordered reader records namespaces on every element, which the OMML package needs to recognise m:mathPr's children.
+    const mathPr = getChildren(await pkg.xmlOrdered(path), 'mathPr')[0]
+    if (mathPr) out.mathPr = mathPr
+    return out
   } catch {
     return {}
   }
@@ -1662,6 +1665,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     comments,
     commentDiagnostics,
     autoHyphenation: settings.autoHyphenation,
+    mathPr: settings.mathPr,
   }
 }
 
