@@ -17,3 +17,14 @@ export async function equationDocx(): Promise<Uint8Array> {
   return zip.generateAsync({ type: 'uint8array' })
 }
 
+
+/** The same document with an equation the math package refuses (a matrix one row past its 100-row limit). */
+export async function refusedEquationDocx(): Promise<Uint8Array> {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', TYPES)
+  zip.file('_rels/.rels', ROOT_RELS)
+  const matrix = `<m:oMath><m:m>${`<m:mr><m:e>${mr('x')}</m:e></m:mr>`.repeat(101)}</m:m></m:oMath>`
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body><w:p><w:r><w:t xml:space="preserve">Matrix </w:t></w:r>${matrix}</w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`)
+  zip.file('word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>')
+  return zip.generateAsync({ type: 'uint8array' })
+}

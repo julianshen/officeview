@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { loadConfig } from '../src/config'
 import { layoutFingerprint } from '../src/render'
 import { Pool } from '../src/pool'
-import { equationDocx } from './fixtures/equation-docx'
+import { equationDocx, refusedEquationDocx } from './fixtures/equation-docx'
 
 const pools: Pool[] = []
 const mk = (o: ConstructorParameters<typeof Pool>[0]) => { const p = new Pool(o); pools.push(p); return p }
@@ -19,6 +19,15 @@ describe('officeMath through the pool', () => {
     const open = await mk({ workers: 1, officeMath: true }).open('eq', await equationDocx(), 'visible-only')
     expect(open.layoutFingerprint).toBe(layoutFingerprint('visible-only@1', { officeMath: true }))
     expect(open.layoutFingerprint).not.toBe(layoutFingerprint('visible-only@1'))
+  }, 60_000)
+})
+
+describe('equation diagnostics through the pool', () => {
+  it('an officeMath pool\'s open carries the page whose equation fell back; a default pool\'s carries none', async () => {
+    const on = await mk({ workers: 1, officeMath: true }).open('refused', await refusedEquationDocx(), 'visible-only')
+    expect(on.mathDiagnostics).toEqual([{ unit: 0, kind: 'math-linear-fallback', message: expect.any(String) }])
+    const off = await mk({ workers: 1 }).open('refused', await refusedEquationDocx(), 'visible-only')
+    expect('mathDiagnostics' in off).toBe(false)
   }, 60_000)
 })
 

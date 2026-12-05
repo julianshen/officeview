@@ -8,8 +8,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
+import { parseXmlOrdered } from '../src/core/xml'
 import { OfficePackage } from '../src/core/zip'
-import { parseDocx } from '../src/docx/parse'
+import { parseDocx, parseParagraph } from '../src/docx/parse'
 import type { DocxDocument, DocxParagraph } from '../src/docx/types'
 import { getPaintables } from '../src/render/paint'
 
@@ -80,5 +81,18 @@ describe('stage 0\'s "shown as linear text" diagnostic', () => {
     const refused = await load(`<w:p>${wr('M ')}${HOSTILE}<m:oMath>${mr('y')}</m:oMath></w:p>`)
     ;(await getPaintables(refused, { officeMath: true, mathFont: readFont })).dispose()
     expect(stage0(paragraphs(refused)[0])).toHaveLength(1)
+  })
+
+  it('is gone from a header paragraph holding a PAGE field and an equation drawn as math', async () => {
+    const doc = await load(`<w:p>${wr('Body')}</w:p>`)
+    const field = `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${wr('1')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+    const header = parseParagraph(parseXmlOrdered(`<w:p ${NS}>${wr('Page ')}${field}${wr(' ')}<m:oMath>${mr('x+1')}</m:oMath></w:p>`))
+    expect(header.runs.some(run => run.field === 'PAGE')).toBe(true)
+    doc.sections[0].headerBlocks = [{ kind: 'p', paragraph: header }]
+    expect(stage0(header)).toHaveLength(1)
+    const on = await getPaintables(doc, { officeMath: true, mathFont: readFont })
+    expect(stage0(header)).toEqual([])
+    expect('mathDiagnostics' in on).toBe(false)
+    on.dispose()
   })
 })
