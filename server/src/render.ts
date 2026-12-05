@@ -8,6 +8,9 @@
 import { ObserverBudgetExceeded, occlusionObserver, type OcclusionEvidence } from './occlusion'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
 import { resolve } from 'node:path'
 import { installCanvasBackend, type CanvasBackend } from '../../src/core/canvas-backend'
 import { OfficePackage } from '../../src/core/zip'
@@ -34,7 +37,7 @@ import { tileLogicalBox } from '../../src/xlsx/view/tileCache'
 import { LayoutCache } from '../../src/xlsx/view/textLayout'
 import { buildSheetGeometry, frameBudgetFor, planViewport, type SheetGeometryResult } from '../../src/xlsx/view/viewport'
 import type { LogicalViewport } from '../../src/xlsx/view/contracts'
-import { getPaintables, staticSheetSpec, type PaintableArray } from '../../src/render/paint'
+import { getPaintables, staticSheetSpec, type PaintableArray, type PaintOptions } from '../../src/render/paint'
 import type { XlsxDocument } from '../../src/xlsx/types'
 import { createRecorder, type ImageSnapshot } from '../../src/stream/record/recorder'
 import type { Asset } from '../../src/stream/ops'
@@ -120,8 +123,24 @@ function observe(ctx: CanvasRenderingContext2D, w: number, h: number, scale: num
 const root = resolve(import.meta.dir, '../..')
 const versionOf = (p: string) => (JSON.parse(readFileSync(p, 'utf8')) as { version: string }).version
 
-/** §9.3 layoutFingerprint inputs: officeview + backend versions, the font set, locale, policy. */
-export function layoutFingerprint(contentPolicyId: string): string {
+/**
+ * The math font read from disk, for `officeMath`. One function for the whole process: the painter remembers the
+ * loaded font by this function's identity, so a fresh function per request would parse the font every time.
+ */
+const mathFontPath = () => fileURLToPath(stixTwoMathUrl().href)
+const readMathFont = () => readFile(mathFontPath())
+let mathFontPrefix: string | undefined
+/** The first 12 hex digits of the math font file's SHA-256: the layout depends on its metrics. */
+const mathFontId = () => mathFontPrefix ??= createHash('sha256').update(readFileSync(mathFontPath())).digest('hex').slice(0, 12)
+
+/** Server render options. */
+export interface HostOptions {
+  /** Draw Word equations as math, in the bundled STIX Two Math read from disk (default false: equations stay linear text). */
+  officeMath?: boolean
+}
+
+/** §9.3 layoutFingerprint inputs: officeview + backend versions, the font set, locale, policy, and (only with `officeMath`) the math font. */
+export function layoutFingerprint(contentPolicyId: string, options: HostOptions = {}): string {
   const pack = loadPack()
   const h = createHash('sha256')
   h.update(`officeview@${versionOf(resolve(root, 'package.json'))}\n`)
@@ -130,6 +149,7 @@ export function layoutFingerprint(contentPolicyId: string): string {
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
   h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/1\n`)
   h.update(`locale=en-US\npolicy=${contentPolicyId}\n`)
+  if (options.officeMath) h.update(`omml:${mathFontId()}\n`)
   return h.digest('hex')
 }
 
@@ -259,12 +279,19 @@ export class DocumentHost {
   engineParseHangMsForTests?: number
   /** Reads a 'full' deck's hidden units after its paintables exist (TEST-ONLY override: fault injection). */
   hiddenReader: (doc: PptxDocument, paintables: PaintableArray) => Promise<number[]> = (doc, paintables) => hiddenUnits(doc, paintables.length)
-  constructor(backend = serverBackend(), servedCacheBytes?: number) { this.backend = backend; installCanvasBackend(gateBackend(backend)); this.served = new ServedCache(servedCacheBytes) }
+  /** What every paint of this host's documents is asked for besides fonts: equations as math, when the host opted in. */
+  private readonly paintOptions: Pick<PaintOptions, 'registerFont' | 'officeMath' | 'mathFont'>
+  private readonly hostOptions: HostOptions
+  constructor(backend = serverBackend(), servedCacheBytes?: number, options: HostOptions = {}) {
+    this.backend = backend; installCanvasBackend(gateBackend(backend)); this.served = new ServedCache(servedCacheBytes)
+    this.hostOptions = options
+    this.paintOptions = options.officeMath ? { registerFont, officeMath: true, mathFont: readMathFont } : { registerFont }
+  }
 
   async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode } = {}): Promise<OpenResult> {
     const sheetMode = o.sheetMode ?? 'units'
     const contentPolicyId = contentPolicy === 'full' ? 'full@1' : 'visible-only@1'
-    const fingerprint = layoutFingerprint(contentPolicyId)
+    const fingerprint = layoutFingerprint(contentPolicyId, this.hostOptions)
     const key = `${docRef}|${contentPolicyId}|${fingerprint}`
     let doc = this.docs.get(key)
     if (!doc) {
@@ -282,7 +309,7 @@ export class DocumentHost {
       if (!lazy) this.engineParses++
       const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
-      const paintables = lazy ? undefined : await getPaintables(parsed, { registerFont })
+      const paintables = lazy ? undefined : await getPaintables(parsed, this.paintOptions)
       this.parses++
       if (paintables) this.paintablesBuilt++
       const raw = paintables ? paintables.map((p) => ({ widthPx: p.spec.widthPx, heightPx: p.spec.heightPx })) : xlsx!.sheets.map(staticSheetSpec)
@@ -353,7 +380,7 @@ export class DocumentHost {
    * A build that settles after its entry was dropped disposes what it built. */
   private buildPaintables(doc: OpenDoc): Promise<PaintableArray> {
     if (doc.paintables) return Promise.resolve(doc.paintables)
-    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => getPaintables(parsed, { registerFont })).then((p) => {
+    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => getPaintables(parsed, this.paintOptions)).then((p) => {
       this.paintablesBuilt++
       doc.paintablesBuild = undefined
       if (this.docs.get(doc.key) !== doc) { p.dispose(); throw new RenderRefusal('unknown-doc') }
