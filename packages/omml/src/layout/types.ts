@@ -45,7 +45,13 @@ export const LAYOUT_LIMITS = Object.freeze({
 
 export type AtomClass = 'ord' | 'op' | 'bin' | 'rel' | 'open' | 'close' | 'punct' | 'inner'
 
-export type Style = { level: 0 | 1 | 2; display: boolean; cramped: boolean }
+export type Style = {
+  level: 0 | 1 | 2
+  display: boolean
+  cramped: boolean
+  /** Inside a function name: runs without `m:sty` are upright. */
+  upright?: boolean
+}
 
 /** An internal box: own draws plus placed children (flattened once at the end), and parts already relative to it. */
 export type Box = {
@@ -53,6 +59,8 @@ export type Box = {
   ascent: number
   descent: number
   cls: AtomClass
+  /** Spacing class at the left and right edges when they differ from `cls` (a delimiter spaces like its fences). */
+  edges?: { left: AtomClass; right: AtomClass }
   /** Italic correction of the last glyph, caller units. */
   italic: number
   /** Set when the box is exactly one glyph: for kerning and accent attachment. */

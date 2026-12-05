@@ -8,6 +8,7 @@ import { DEFAULT_MATH_SETTINGS } from '../settings'
 import type { MathNode, MathRow, MathTree } from '../tree'
 import { defaultItalic, styledCodePoint } from './alphanumeric'
 import { charClass, interAtomSpace, resolveBins } from './classes'
+import { accent, bar } from './decorations'
 import { delimiter } from './delimiter'
 import { fraction } from './fraction'
 import { limit, naryHead } from './nary'
@@ -37,6 +38,14 @@ export class Layout {
         for (const box of this.run(node, style)) out.push({ box, chain: [path], prefix: path, spacing: true })
         return
       }
+      if (node.kind === 'func') {
+        const name = this.slot('name', node.name, { ...style, upright: true })
+        name.cls = 'op'
+        name.edges = undefined
+        out.push({ box: name, chain: [path], prefix: `${path}.`, spacing: true })
+        out.push(...this.inline(path, 'base', this.atoms(node.base, style)))
+        return
+      }
       if (node.kind === 'nary') {
         const base = this.atoms(node.base, style)
         const extent = this.place(base, style)
@@ -60,7 +69,7 @@ export class Layout {
    * A run's atoms: one per code point, styled and classed. Normal text (`m:nor`) and embedded Word runs are one
    * ordinary atom, drawn upright from the math font with no spacing inside (stage 2 ruling 2).
    */
-  run(node: Extract<MathNode, { kind: 'run' }>, style: Style, upright = false): Box[] {
+  run(node: Extract<MathNode, { kind: 'run' }>, style: Style): Box[] {
     if (node.style.nor || node.word) {
       const glyphs: Box[] = []
       for (const ch of node.text) glyphs.push(this.ctx.glyphBox(this.ctx.glyphId(ch.codePointAt(0)!), style))
@@ -70,7 +79,7 @@ export class Layout {
     for (const ch of node.text) {
       const source = ch.codePointAt(0)!
       const cp = source === 0x2d ? MINUS : source
-      const sty = node.style.sty ?? (!upright && defaultItalic(cp) ? 'i' : 'p')
+      const sty = node.style.sty ?? (!style.upright && defaultItalic(cp) ? 'i' : 'p')
       const box = this.ctx.glyphBox(this.ctx.glyphId(styledCodePoint(cp, node.style.scr, sty)), style)
       box.cls = charClass(source)
       boxes.push(box)
@@ -90,6 +99,8 @@ export class Layout {
       case 'rad': return radical(this, node, style)
       case 'd': return delimiter(this, node, style)
       case 'limLow': case 'limUpp': return limit(this, node, style)
+      case 'acc': return accent(this, node, style)
+      case 'bar': return bar(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }
@@ -99,12 +110,12 @@ export class Layout {
   place(atoms: Atom[], style: Style, names?: string[]): Box {
     const row = emptyBox()
     const rects = new Map<string, { left: number; right: number; ascent: number; descent: number }>()
-    const classes = resolveBins(atoms.map(a => a.box.cls))
+    const classes = resolveBins(atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
     const mu = (this.ctx.scale(style) * this.ctx.font.unitsPerEm) / 18
     let x = 0
     for (const [i, atom] of atoms.entries()) {
       const b = atom.box
-      if (i > 0 && atom.spacing && atoms[i - 1].spacing) x += interAtomSpace(classes[i - 1], classes[i], style.level > 0) * mu
+      if (i > 0 && atom.spacing && atoms[i - 1].spacing) x += interAtomSpace(classes[i - 1].right, classes[i].left, style.level > 0) * mu
       row.kids.push({ box: b, x, y: 0 })
       row.ascent = Math.max(row.ascent, b.ascent)
       row.descent = Math.max(row.descent, b.descent)

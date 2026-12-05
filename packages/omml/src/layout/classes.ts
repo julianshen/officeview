@@ -41,18 +41,21 @@ export function interAtomSpace(left: AtomClass, right: AtomClass, script: boolea
   return v as 0 | 3
 }
 
-/** TeX Rules 5 and 6: a bin with nothing binary to do is an ord. */
-export function resolveBins(classes: AtomClass[]): AtomClass[] {
-  const out = [...classes]
+export type Edges = { left: AtomClass; right: AtomClass }
+
+/** TeX Rules 5 and 6: a bin with nothing binary to do is an ord. Neighbours are judged by their facing edge. */
+export function resolveBins(atoms: Edges[]): Edges[] {
+  const out = atoms.map(a => ({ ...a }))
+  const ord = (i: number) => { out[i] = { left: 'ord', right: 'ord' } }
   for (let i = 0; i < out.length; i++) {
-    if (out[i] !== 'bin') continue
-    const prev = i === 0 ? undefined : out[i - 1]
-    if (prev === undefined || prev === 'op' || prev === 'bin' || prev === 'rel' || prev === 'open' || prev === 'punct') out[i] = 'ord'
+    if (out[i].left !== 'bin') continue
+    const prev = i === 0 ? undefined : out[i - 1].right
+    if (prev === undefined || prev === 'op' || prev === 'bin' || prev === 'rel' || prev === 'open' || prev === 'punct') ord(i)
   }
   for (let i = 0; i < out.length; i++) {
-    if (out[i] !== 'bin') continue
-    const next = out[i + 1]
-    if (next === undefined || next === 'rel' || next === 'close' || next === 'punct') out[i] = 'ord'
+    if (out[i].right !== 'bin') continue
+    const next = out[i + 1]?.left
+    if (next === undefined || next === 'rel' || next === 'close' || next === 'punct') ord(i)
   }
   return out
 }

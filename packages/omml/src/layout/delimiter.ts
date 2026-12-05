@@ -31,6 +31,7 @@ export function delimiter(engine: Layout, node: Delim, style: Style): Box {
   }
 
   const out = emptyBox('inner')
+  out.edges = { left: 'open', right: 'close' }
   let x = 0
   const put = (name: string, b: Box | undefined) => {
     if (!b) return
