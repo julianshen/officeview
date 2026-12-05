@@ -40,15 +40,16 @@ describe('radical', () => {
     expect(bottom(part(big, '0:rad.radical'))).toBeGreaterThanOrEqual(bottom(part(big, '0:rad.base')) - 1e-9)
   })
 
-  it('degree: MathML Core mroot kerns (after-kern clamped at minus the degree width) and raise over the whole root', () => {
+  it('degree: MathML Core mroot kerns (before-kern ≥ 0, after-kern ≥ minus the degree width) and bottom raised over the whole root', () => {
     const b = box(rad(r('x'), r('3')))
     const plain = box(rad(r('x')))
     const deg = part(b, '0:rad.deg'), sign = part(b, '0:rad.radical')
     expect(k('RadicalKernAfterDegree')).toBeLessThan(-deg.width)
-    expect(deg.x).toBeCloseTo(k('RadicalKernBeforeDegree'), 9)
-    expect(sign.x).toBeCloseTo(k('RadicalKernBeforeDegree') + deg.width + Math.max(k('RadicalKernAfterDegree'), -deg.width), 9)
-    const raise = (k('RadicalDegreeBottomRaisePercent') / 100) * (plain.ascent + plain.descent) - plain.descent
-    expect(deg.y).toBeCloseTo(-raise, 9)
+    expect(deg.x).toBeCloseTo(Math.max(0, k('RadicalKernBeforeDegree')), 9)
+    expect(sign.x).toBeCloseTo(Math.max(0, k('RadicalKernBeforeDegree')) + deg.width + Math.max(k('RadicalKernAfterDegree'), -deg.width), 9)
+    // The degree's bottom (baseline plus its descent) sits the raise percentage of the whole root above its bottom.
+    const raise = (k('RadicalDegreeBottomRaisePercent') / 100) * (plain.ascent + plain.descent)
+    expect(deg.y + deg.descent).toBeCloseTo(plain.descent - raise, 9)
     const scales = b.items.flatMap(i => (i.kind === 'glyph' ? [i.scale] : []))
     expect(Math.min(...scales)).toBeCloseTo(k('ScriptScriptPercentScaleDown') / 100, 9)
   })

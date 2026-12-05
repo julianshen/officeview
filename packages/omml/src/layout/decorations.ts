@@ -16,6 +16,7 @@ export function accent(engine: Layout, node: Acc, style: Style): Box {
   const ctx = engine.ctx
   const font = ctx.font
   const base = engine.slot('base', node.base, { ...style, cramped: true })
+  if (node.chr === '') return base
   const glyph = ctx.glyphId(node.chr.codePointAt(0)!)
   const mark = accentMark(engine, glyph, base.width, style)
   const attach = (b: Box) => {

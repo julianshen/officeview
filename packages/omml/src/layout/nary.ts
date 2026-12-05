@@ -48,18 +48,18 @@ function underOver(ctx: Ctx, base: Box, baseY: number, under: Box | undefined, o
 /** The n-ary's head: the operator glyph with its limits. Its base is laid out by the row after it. */
 export function naryHead(engine: Layout, node: Nary, style: Style, baseExtent: { ascent: number; descent: number }): Box {
   const ctx = engine.ctx
-  const cp = node.chr.codePointAt(0)!
-  const glyph = ctx.glyphId(cp)
+  // An explicitly empty m:chr has no operator glyph; its limits and base still lay out.
+  const cp = node.chr === '' ? undefined : node.chr.codePointAt(0)!
   const axis = ctx.k('AxisHeight', style)
   let target = style.display ? ctx.k('DisplayOperatorMinHeight', style) : 0
   if (node.grow) target = Math.max(target, 2 * Math.max(baseExtent.ascent - axis, baseExtent.descent + axis))
-  const op = target > 0 ? ctx.stretched(glyph, 'vertical', target, style) : ctx.glyphBox(glyph, style)
-  const opY = -axis + (op.ascent - op.descent) / 2
+  const op = cp === undefined ? emptyBox() : target > 0 ? ctx.stretched(ctx.glyphId(cp), 'vertical', target, style) : ctx.glyphBox(ctx.glyphId(cp), style)
+  const opY = cp === undefined ? 0 : -axis + (op.ascent - op.descent) / 2
 
   const limits: Style = { level: smaller(style), display: false, cramped: style.cramped }
   const sub = node.subHide ? undefined : engine.slot('sub', node.sub, { ...limits, cramped: true })
   const sup = node.supHide ? undefined : engine.slot('sup', node.sup, limits)
-  const loc = node.limLoc ?? (isIntegral(cp) ? ctx.settings.intLim : ctx.settings.naryLim)
+  const loc = node.limLoc ?? (cp !== undefined && isIntegral(cp) ? ctx.settings.intLim : ctx.settings.naryLim)
 
   let head: Box
   if (loc === 'undOvr') head = underOver(ctx, op, opY, sub, sup, style, op.italic, 'op')

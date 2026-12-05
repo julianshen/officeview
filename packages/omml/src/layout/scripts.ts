@@ -18,17 +18,20 @@ export function placeScripts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box
   const out = emptyBox()
   place(out, base, 0, 0, ctx)
   const k = (name: string) => ctx.k(name, style)
-  const glyphBase = base.glyph !== undefined
+  // MathML Core msub / msup / msubsup: the base-ink terms apply to every base, a single glyph included.
   let subShift = 0, supShift = 0
-  if (sub) subShift = Math.max(k('SubscriptShiftDown'), glyphBase ? 0 : base.descent + k('SubscriptBaselineDropMin'), sub.ascent - k('SubscriptTopMax'))
-  if (sup) supShift = Math.max(k(style.cramped ? 'SuperscriptShiftUpCramped' : 'SuperscriptShiftUp'), glyphBase ? 0 : base.ascent - k('SuperscriptBaselineDropMax'), sup.descent + k('SuperscriptBottomMin'))
+  if (sub) subShift = Math.max(k('SubscriptShiftDown'), base.descent + k('SubscriptBaselineDropMin'), sub.ascent - k('SubscriptTopMax'))
+  if (sup) supShift = Math.max(k(style.cramped ? 'SuperscriptShiftUpCramped' : 'SuperscriptShiftUp'), base.ascent - k('SuperscriptBaselineDropMax'), sup.descent + k('SuperscriptBottomMin'))
   if (sub && sup) {
     const gap = (supShift - sup.descent) - (sub.ascent - subShift)
-    if (gap < k('SubSuperscriptGapMin')) subShift += k('SubSuperscriptGapMin') - gap
-    const lift = k('SuperscriptBottomMaxWithSubscript') - (supShift - sup.descent)
-    if (lift > 0) {
-      supShift += lift
-      subShift -= lift
+    if (gap < k('SubSuperscriptGapMin')) {
+      subShift += k('SubSuperscriptGapMin') - gap
+      // Only a pair that needed the gap fix trades sub depth for superscript height.
+      const lift = Math.min(k('SuperscriptBottomMaxWithSubscript') - (supShift - sup.descent), subShift - Math.max(k('SubscriptShiftDown'), base.descent + k('SubscriptBaselineDropMin'), sub.ascent - k('SubscriptTopMax')))
+      if (lift > 0) {
+        supShift += lift
+        subShift -= lift
+      }
     }
   }
   const italic = base.italic

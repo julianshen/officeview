@@ -41,6 +41,8 @@ export const LAYOUT_LIMITS = Object.freeze({
   drawItems: 100_000,
   /** Parts in one stretched glyph assembly. */
   assemblyParts: 1_000,
+  /** Layout work units across one call: atoms placed, part paths built and part records copied. */
+  work: 1_000_000,
 } as const)
 
 export type AtomClass = 'ord' | 'op' | 'bin' | 'rel' | 'open' | 'close' | 'punct' | 'inner'

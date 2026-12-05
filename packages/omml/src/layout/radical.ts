@@ -23,11 +23,11 @@ export function radical(engine: Layout, node: Rad, style: Style): Box {
   let signX = 0
   const deg = node.degHide || node.deg.length === 0 ? undefined : engine.slot('deg', node.deg, { level: smaller(style, 2), display: false, cramped: false })
   if (deg) {
-    // MathML Core mroot: the after-kern is clamped at minus the degree's width; the degree's baseline is raised by
-    // RadicalDegreeBottomRaisePercent of the whole square root's height, measured from its bottom.
-    const before = k('RadicalKernBeforeDegree'), after = Math.max(k('RadicalKernAfterDegree'), -deg.width)
-    const raise = (ctx.font.constants.RadicalDegreeBottomRaisePercent / 100) * (rootAscent + rootDescent) - rootDescent
-    place(out, deg, before, -raise, ctx)
+    // MathML Core mroot: the before-kern is clamped at 0 and the after-kern at minus the degree's width; the degree's
+    // bottom is raised RadicalDegreeBottomRaisePercent of the whole square root's height above the root's bottom.
+    const before = Math.max(0, k('RadicalKernBeforeDegree')), after = Math.max(k('RadicalKernAfterDegree'), -deg.width)
+    const raise = (ctx.font.constants.RadicalDegreeBottomRaisePercent / 100) * (rootAscent + rootDescent)
+    place(out, deg, before, rootDescent - raise - deg.descent, ctx)
     signX = Math.max(0, before + deg.width + after)
   }
   decorate(out, 'radical', sign, signX, signY, ctx)

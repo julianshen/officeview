@@ -174,7 +174,7 @@ exports[`layout cases > combo-accent-on-script lays out and matches its draw-lis
 
 exports[`layout cases > combo-quadratic lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 1707,
+  "ascent": 1815.7,
   "descent": 652,
   "items": [
     [
@@ -202,76 +202,76 @@ exports[`layout cases > combo-quadratic lays out and matches its draw-list snaps
       "g",
       1197,
       1834.556,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       3327,
       2554.556,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       1199,
       3294.778,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       1657,
       4237,
-      -707,
+      -815.7,
       1,
     ],
     [
       "g",
       3327,
       5031,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       4275,
       5554,
-      -1006.3,
+      -1115,
       0.7,
     ],
     [
       "g",
       1197,
       6183.022,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       1141,
       7125.244,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       3326,
       7620.244,
-      -754.3,
+      -640,
       1,
     ],
     [
       "g",
       3328,
       8175.244,
-      -754.3,
+      -640,
       1,
     ],
     [
       "r",
       5031,
-      -1629,
+      -1737.7,
       3558.244,
       68,
     ],
@@ -1349,7 +1349,7 @@ exports[`layout cases > rad-degree lays out and matches its draw-list snapshot 1
       "g",
       4525,
       65,
-      -140.75,
+      -147.9,
       0.55,
     ],
     [
@@ -1691,7 +1691,7 @@ exports[`layout cases > sup lays out and matches its draw-list snapshot 1`] = `
 
 exports[`layout cases > sup-italic-base lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 721.9,
+  "ascent": 842.9,
   "descent": 225,
   "items": [
     [
@@ -1705,7 +1705,7 @@ exports[`layout cases > sup-italic-base lays out and matches its draw-list snaps
       "g",
       4437,
       597,
-      -360,
+      -481,
       0.7,
     ],
   ],

@@ -47,6 +47,10 @@ export function stretchGlyph(font: MathFont, glyphId: number, axis: 'vertical' |
     if (!p.extender) sequence.push(p)
     else for (let i = 0; i < repeats; i++) sequence.push(p)
   }
+  for (let i = 1; i < sequence.length; i++) {
+    const cap = Math.min(sequence[i - 1].endConnector, sequence[i].startConnector)
+    if (cap < overlapMin) return { refused: true, reason: 'bad-assembly', detail: `a joint's connectors (${cap}) are shorter than minConnectorOverlap ${overlapMin}` }
+  }
   const total = sequence.reduce((sum, p) => sum + p.fullAdvance, 0)
   const overlaps = spreadOverlaps(sequence, overlapMin, total - target)
   const out: StretchedGlyph['parts'] = []
@@ -62,10 +66,11 @@ export function stretchGlyph(font: MathFont, glyphId: number, axis: 'vertical' |
 
 /**
  * Overlaps for each joint summing to `wanted` where the connectors allow: every joint gets at least `overlapMin`, at most
- * the shorter of its two connectors (but never below `overlapMin`), and otherwise one common level (water-filling).
+ * the shorter of its two connectors (checked by the caller to be at least `overlapMin`), and otherwise one common
+ * level (water-filling).
  */
 function spreadOverlaps(sequence: { startConnector: number; endConnector: number }[], overlapMin: number, wanted: number): number[] {
-  const caps = sequence.slice(1).map((p, i) => Math.max(overlapMin, Math.min(sequence[i].endConnector, p.startConnector)))
+  const caps = sequence.slice(1).map((p, i) => Math.min(sequence[i].endConnector, p.startConnector))
   if (caps.length === 0) return []
   const at = (level: number) => caps.reduce((sum, cap) => sum + Math.min(cap, Math.max(overlapMin, level)), 0)
   if (at(overlapMin) >= wanted) return caps.map(() => overlapMin)

@@ -6,6 +6,7 @@ import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './ty
 
 export class Ctx {
   private items = 0
+  private work = 0
   constructor(readonly font: MathFont, readonly fontSize: number, readonly settings: MathSettings, readonly wantParts: boolean) {}
 
   /** Font units → caller units at a style's script level. */
@@ -24,6 +25,12 @@ export class Ctx {
   count(n = 1): void {
     this.items += n
     if (this.items > LAYOUT_LIMITS.drawItems) throw new LayoutError('layout-too-large', `more than ${LAYOUT_LIMITS.drawItems} draw items`)
+  }
+
+  /** Counts layout work (atoms placed, part paths built, part records copied), checked before the work is done. */
+  spend(n: number): void {
+    this.work += n
+    if (this.work > LAYOUT_LIMITS.work) throw new LayoutError('layout-too-large', `more than ${LAYOUT_LIMITS.work} units of layout work`)
   }
 
   /** Checks a glyph's outline once, so draw never meets a refused one. */
@@ -105,7 +112,10 @@ export class Ctx {
 /** Places `child` in `parent` at (x, y) (y down, child baseline), carrying its parts. Does not change metrics. */
 export function place(parent: Box, child: Box, x: number, y: number, ctx: Ctx): void {
   parent.kids.push({ box: child, x, y })
-  if (ctx.wantParts) for (const p of child.parts) parent.parts.push({ ...p, x: p.x + x, y: p.y + y })
+  if (ctx.wantParts) {
+    ctx.spend(child.parts.length)
+    for (const p of child.parts) parent.parts.push({ ...p, x: p.x + x, y: p.y + y })
+  }
 }
 
 /** Places a drawn decoration (fence, rule box, radical sign…) and records it as a part named `name`. */
@@ -117,6 +127,7 @@ export function decorate(parent: Box, name: string, child: Box, x: number, y: nu
 /** Names a laid-out row as a slot: adds a part for the slot and prefixes its inner parts with `name/`. */
 export function asSlot(name: string, row: Box, ctx: Ctx): Box {
   if (ctx.wantParts) {
+    ctx.spend(row.parts.length)
     row.parts = [{ path: name, x: 0, y: 0, width: row.width, ascent: row.ascent, descent: row.descent }, ...row.parts.map(p => ({ ...p, path: `${name}/${p.path}` }))]
   }
   return row
