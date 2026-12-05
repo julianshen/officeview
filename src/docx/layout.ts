@@ -279,6 +279,7 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
   }
   const out = new Map<DocxTextRun, { lines: MathBox[]; placed: boolean }>()
   for (const runs of byNode.values()) {
+    // The whole oMathPara is laid out at its first run's size: Word writes one size for all of an oMathPara's runs.
     const laid = laidOutMath(math, runs[0].math!, runStyleOf(runs[0], defaults).fontSizePt, width)
     if (!laid) continue
     const linesOf = runs.map(run => laid.lines.filter(line => line.equation === run.math!.equation))
@@ -482,7 +483,9 @@ function layoutParagraph(
       for (const i of inlineImages) ascent = Math.max(ascent, i.top + i.height + i.bottom)
       if (!exact) h = Math.max(h, ascent + descent)
     }
-    const lineIndent = indentLeft + (firstLine ? firstLineIndent : 0) + markerGutter
+    // A placed display equation line starts where the package measured from: the usable width it was given leaves
+    // no room for a first-line or hanging indent, so that indent does not apply to it.
+    const lineIndent = indentLeft + (firstLine && !displayPlaced ? firstLineIndent : 0) + markerGutter
     const marker = firstLine && para.listMarker ? { text: para.listMarker, widthPx: markerGutter } : undefined
     const alignOffset =
       para.align === 'center' ? (lineUsable - width) / 2 : para.align === 'right' ? lineUsable - width : 0

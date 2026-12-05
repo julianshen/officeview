@@ -88,6 +88,30 @@ describe('a display equation', () => {
     expect(xs[1] + boxes[1].width / 2).toBeCloseTo(CONTENT_X + 624 / 2, 6)
   })
 
+  // The package places lines within the paragraph's usable width, which no first-line indent narrows: a first-line or
+  // hanging indent must not shift the first line of a placed display equation.
+  for (const [name, ind] of [['first-line', '<w:ind w:firstLine="720"/>'], ['hanging', '<w:ind w:left="720" w:hanging="720"/>']] as const) {
+    const indentLeft = name === 'hanging' ? 48 : 0
+    it(`a ${name} indent does not shift centerGroup lines apart`, async () => {
+      const doc = await load(`<w:p><w:pPr>${ind}</w:pPr><m:oMathPara>${jcPr('centerGroup')}<m:oMath>${mr('a=1')}</m:oMath><m:oMath>${mr('b+c+d+e=2')}</m:oMath></m:oMathPara></w:p>${section(9360)}`)
+      const m = measure()
+      const lines = layoutDocx(doc, m, { math: context(doc) })[0].lines
+      const segs = mathSegs(lines)
+      expect(segs.length).toBe(2)
+      expect(lines[0].xPx + segs[0].penOffset!).toBeCloseTo(lines[1].xPx + segs[1].penOffset!, 6)
+      const { xs, boxes } = paintedXs(doc, m)
+      expect(xs[0]).toBeCloseTo(xs[1], 6)
+      expect(xs[1] + boxes[1].width / 2).toBeCloseTo(CONTENT_X + indentLeft + (624 - indentLeft) / 2, 6)
+    })
+    it(`a ${name} indent leaves a centred equation centred`, async () => {
+      const doc = await load(`<w:p><w:pPr>${ind}</w:pPr><m:oMathPara>${jcPr('center')}<m:oMath>${mr('x+y=z')}</m:oMath></m:oMathPara></w:p>${section(9360)}`)
+      const m = measure()
+      const { xs, boxes } = paintedXs(doc, m)
+      expect(xs.length).toBe(1)
+      expect(Math.abs(xs[0] + boxes[0].width / 2 - (CONTENT_X + indentLeft + (624 - indentLeft) / 2))).toBeLessThanOrEqual(1e-6)
+    })
+  }
+
   it('breaks a long equation into lines that fit the content width, recording its linear text once', async () => {
     const contentTwips = 4500 // 300 px
     const contentWidth = contentTwips / 15
