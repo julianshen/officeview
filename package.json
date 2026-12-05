@@ -90,6 +90,7 @@
     "react": ">=18"
   },
   "dependencies": {
+    "@officeview/omml": "workspace:*",
     "fast-xml-parser": "^5.11.1",
     "jszip": "^3.10.2",
     "lucide-react": "^1.59.0",
