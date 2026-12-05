@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { LAYOUT_CASES } from './fixtures/layout-cases'
-import { diffRatio, GOLDEN, renderCase } from './helpers/png'
+import { diffImage, diffRatio, GOLDEN, renderCase } from './helpers/png'
 
 const dir = fileURLToPath(new URL('./goldens/', import.meta.url))
 const record = process.env.OMML_GOLDEN === 'record'
@@ -30,6 +30,8 @@ describe('PNG goldens', () => {
       const out = join(tmpdir(), 'omml-golden-diff')
       mkdirSync(out, { recursive: true })
       writeFileSync(join(out, `${name}.actual.png`), png)
+      writeFileSync(join(out, `${name}.diff.png`), await diffImage(png, readFileSync(path)))
+      console.error(`${name}: ${(ratio * 100).toFixed(3)}% of pixels changed; actual and diff images in ${out}`)
     }
     expect(ratio).toBeLessThanOrEqual(GOLDEN.maxRatio)
   })
