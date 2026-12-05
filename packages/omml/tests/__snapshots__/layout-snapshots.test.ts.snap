@@ -172,6 +172,44 @@ exports[`layout cases > combo-accent-on-script lays out and matches its draw-lis
 }
 `;
 
+exports[`layout cases > combo-frac-in-script lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 1324.55,
+  "descent": 12,
+  "items": [
+    [
+      "g",
+      3330,
+      0,
+      0,
+      1,
+    ],
+    [
+      "r",
+      424,
+      -740.5,
+      369.6,
+      47.6,
+    ],
+    [
+      "g",
+      4523,
+      454.525,
+      -945.6,
+      0.55,
+    ],
+    [
+      "g",
+      4699,
+      424,
+      -126.6,
+      0.55,
+    ],
+  ],
+  "width": 833.6,
+}
+`;
+
 exports[`layout cases > combo-quadratic lays out and matches its draw-list snapshot 1`] = `
 {
   "ascent": 1815.7,
@@ -1035,6 +1073,54 @@ exports[`layout cases > func-sin lays out and matches its draw-list snapshot 1`]
 }
 `;
 
+exports[`layout cases > kern-sub-tuck lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 657,
+  "descent": 368.2,
+  "items": [
+    [
+      "g",
+      3315,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      4432,
+      294,
+      210,
+      0.7,
+    ],
+  ],
+  "width": 658.1,
+}
+`;
+
+exports[`layout cases > kern-sup-descender lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 795.3,
+  "descent": 0,
+  "items": [
+    [
+      "g",
+      3,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      4451,
+      652,
+      -432,
+      0.7,
+    ],
+  ],
+  "width": 1104.3,
+}
+`;
+
 exports[`layout cases > limupp lays out and matches its draw-list snapshot 1`] = `
 {
   "ascent": 1307.5,
@@ -1510,6 +1596,58 @@ exports[`layout cases > run-italic-and-operators lays out and matches its draw-l
     ],
   ],
   "width": 5647.444,
+}
+`;
+
+exports[`layout cases > run-literal lays out and matches its draw-list snapshot 1`] = `
+{
+  "ascent": 705,
+  "descent": 40,
+  "items": [
+    [
+      "g",
+      3326,
+      0,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      777.222,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      1719.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3326,
+      2237.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      1196,
+      2792.444,
+      0,
+      1,
+    ],
+    [
+      "g",
+      3327,
+      3512.444,
+      0,
+      1,
+    ],
+  ],
+  "width": 4030.444,
 }
 `;
 

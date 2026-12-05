@@ -127,7 +127,8 @@ export class Layout {
       }
       const sty = node.style.sty ?? (!style.upright && defaultItalic(cp) ? 'i' : 'p')
       const box = this.ctx.glyphBox(this.ctx.glyphId(styledCodePoint(cp, node.style.scr, sty)), style)
-      box.cls = charClass(source)
+      // A literal run (m:lit, ECMA-376 §22.1.2.58) is plain characters, not operators.
+      box.cls = node.style.lit ? 'ord' : charClass(source)
       boxes.push(box)
     }
     return boxes

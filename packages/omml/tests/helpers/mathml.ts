@@ -17,7 +17,8 @@ function run(node: Extract<MathNode, { kind: 'run' }>, upright: boolean): string
   for (const ch of node.text) {
     const cp = ch.codePointAt(0)!
     const cls = charClass(cp)
-    if (cls !== 'ord') { out += `<mo>${esc(cp === 0x2d ? '−' : ch)}</mo>`; continue }
+    // A literal run's operators are plain characters (layout spaces them as ordinary atoms).
+    if (cls !== 'ord') { out += `<mo${node.style.lit ? ' lspace="0" rspace="0"' : ''}>${esc(cp === 0x2d ? '−' : ch)}</mo>`; continue }
     const sty = node.style.sty ?? (defaultItalic(cp) ? 'i' : 'p')
     const mapped = String.fromCodePoint(styledCodePoint(cp, node.style.scr, sty))
     out += cp >= 0x30 && cp <= 0x39 ? `<mn>${mapped}</mn>` : `<mi mathvariant="normal">${esc(mapped)}</mi>`

@@ -6,11 +6,22 @@ import { emptyBox, type Box, type Style } from './types'
 
 export type ScriptOptions = { alnScr: boolean; largeOp: boolean }
 
-/** Kerning at a base glyph's corner, at a height given in caller units (y up from the baseline). */
-function kern(ctx: Ctx, base: Box, corner: 'topRight' | 'bottomRight', height: number): number {
-  if (!base.glyph) return 0
-  const { id, scale } = base.glyph
+type Corner = 'topRight' | 'bottomRight' | 'topLeft' | 'bottomLeft'
+
+/** Kerning at a glyph box's corner, at a height in caller units measured up from that glyph's baseline. */
+function kern(ctx: Ctx, box: Box, corner: Corner, height: number): number {
+  if (!box.glyph) return 0
+  const { id, scale } = box.glyph
   return ctx.font.mathKern(id, corner, height / scale) * scale
+}
+
+/**
+ * OpenType MATH cut-in kerning: the base's corner kern plus the script's facing corner kern, summed at two correction
+ * heights (given from the base baseline), and the smaller sum is used. `shift` moves a height into the script's own
+ * coordinates (y up), so the script's kern is read at `height - shift`.
+ */
+function cutIn(ctx: Ctx, base: Box, baseCorner: Corner, script: Box, scriptCorner: Corner, shift: number, heights: [number, number]): number {
+  return Math.min(...heights.map(h => kern(ctx, base, baseCorner, h) + kern(ctx, script, scriptCorner, h - shift)))
 }
 
 /** Places a base with an optional subscript and superscript. `base` is placed at the origin. */
@@ -38,12 +49,12 @@ export function placeScripts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box
   let right = base.width
   if (sup) {
     // A large operator's advance already covers its overhang (OpenType MATH): only the subscript uses the correction.
-    const x = options.largeOp ? base.width : base.width + italic + (options.alnScr ? 0 : kern(ctx, base, 'topRight', supShift - sup.descent))
+    const x = options.largeOp ? base.width : base.width + italic + (options.alnScr ? 0 : cutIn(ctx, base, 'topRight', sup, 'bottomLeft', supShift, [supShift - sup.descent, base.ascent]))
     place(out, sup, x, -supShift, ctx)
     right = Math.max(right, x + sup.width)
   }
   if (sub) {
-    const x = options.alnScr ? base.width + italic : base.width - (options.largeOp ? italic : 0) + kern(ctx, base, 'bottomRight', sub.ascent - subShift)
+    const x = options.alnScr ? base.width + italic : base.width - (options.largeOp ? italic : 0) + cutIn(ctx, base, 'bottomRight', sub, 'topLeft', -subShift, [sub.ascent - subShift, -base.descent])
     place(out, sub, x, subShift, ctx)
     right = Math.max(right, x + sub.width)
   }

@@ -39,3 +39,31 @@ export async function diffRatio(actual: Buffer, golden: Buffer): Promise<number>
   }
   return changed / (a.width * a.height)
 }
+
+/**
+ * A diff image over both sizes: pixels over the threshold, or present in only one image, are red; the rest is the
+ * golden faded to a light grey, so the changed ink reads against its context.
+ */
+export async function diffImage(actual: Buffer, golden: Buffer): Promise<Buffer> {
+  const [a, b] = await Promise.all([pixels(actual), pixels(golden)])
+  const width = Math.max(a.width, b.width), height = Math.max(a.height, b.height)
+  const canvas = createCanvas(width, height)
+  const ctx = canvas.getContext('2d')
+  const out = ctx.createImageData(width, height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4
+      const inA = x < a.width && y < a.height, inB = x < b.width && y < b.height
+      const i = (y * a.width + x) * 4, j = (y * b.width + x) * 4
+      const changed = !inA || !inB ||
+        Math.max(Math.abs(a.data[i] - b.data[j]), Math.abs(a.data[i + 1] - b.data[j + 1]), Math.abs(a.data[i + 2] - b.data[j + 2])) > GOLDEN.threshold
+      if (changed) out.data.set([255, 0, 0, 255], o)
+      else {
+        const grey = 255 - Math.round((255 - (b.data[j] + b.data[j + 1] + b.data[j + 2]) / 3) * 0.2)
+        out.data.set([grey, grey, grey, 255], o)
+      }
+    }
+  }
+  ctx.putImageData(out, 0, 0)
+  return canvas.toBuffer('image/png')
+}
