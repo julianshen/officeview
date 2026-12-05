@@ -12,6 +12,7 @@ import { accent, bar } from './decorations'
 import { delimiter } from './delimiter'
 import { fraction } from './fraction'
 import { borderBox } from './border'
+import { breakOpportunities, fillLines, type Opportunity } from './breaking'
 import { boxed, phantom } from './group'
 import { groupChar } from './group-char'
 import { limit, naryHead } from './nary'
@@ -22,7 +23,8 @@ import { asSlot, Ctx, place } from './style'
 import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
 
 /** One atom of a row: a box, plus the part paths (relative to the row) whose rectangles include it. */
-export type Atom = { box: Box; chain: string[]; prefix: string; spacing: boolean; aln?: boolean }
+/** `top`: an atom of the row itself, not of an n-ary or function argument carried into it (a break candidate). */
+export type Atom = { box: Box; chain: string[]; prefix: string; spacing: boolean; aln?: boolean; top?: boolean; brk?: { alnAt?: number } }
 /** Where a run of atoms sits when it is carried into an enclosing row (n-ary and function bases). */
 type Scope = { prefix: string; chain: string[] }
 
@@ -46,12 +48,12 @@ export class Layout {
    * A row's atoms, appended to `out`. Function and n-ary bases append their atoms to the same list (they share the
    * row's spacing), so nothing is copied per nesting level; part paths are built only when parts were asked for.
    */
-  atoms(nodes: MathRow, style: Style, out: Atom[] = [], scope: Scope = NO_SCOPE): Atom[] {
+  atoms(nodes: MathRow, style: Style, out: Atom[] = [], scope: Scope = NO_SCOPE, nested = false): Atom[] {
     const parts = this.ctx.wantParts
     const atom = (box: Box, path: string, prefix: string): Atom => {
-      if (!parts) return { box, chain: NO_CHAIN, prefix: '', spacing: true }
+      if (!parts) return { box, chain: NO_CHAIN, prefix: '', spacing: true, top: !nested }
       this.ctx.spend(scope.chain.length + 1)
-      return { box, chain: [...scope.chain, scope.prefix + path], prefix: scope.prefix + prefix, spacing: true }
+      return { box, chain: [...scope.chain, scope.prefix + path], prefix: scope.prefix + prefix, spacing: true, top: !nested }
     }
     const inner = (path: string, slot: string): Scope => {
       if (!parts) return NO_SCOPE
@@ -66,6 +68,7 @@ export class Layout {
           const a = atom(box, path, path)
           // An alignment point (m:aln) starts at the run's first atom.
           if (k === 0 && node.style.aln) a.aln = true
+          if (k === 0 && node.style.brk) a.brk = node.style.brk
           out.push(a)
         })
         return
@@ -75,13 +78,13 @@ export class Layout {
         name.cls = 'op'
         name.edges = undefined
         out.push(atom(name, path, `${path}.`))
-        this.atoms(node.base, style, out, inner(path, 'base'))
+        this.atoms(node.base, style, out, inner(path, 'base'), true)
         return
       }
       if (node.kind === 'nary') {
         const at = out.length
         out.push(atom(emptyBox(), path, `${path}.`))
-        this.atoms(node.base, style, out, inner(path, 'base'))
+        this.atoms(node.base, style, out, inner(path, 'base'), true)
         let ascent = 0, descent = 0
         for (let j = at + 1; j < out.length; j++) {
           ascent = Math.max(ascent, out[j].box.ascent)
@@ -92,6 +95,7 @@ export class Layout {
       }
       const a = atom(this.node(node, style), path, `${path}.`)
       if (node.kind === 'box' && node.aln) a.aln = true
+      if (node.kind === 'box' && node.brk) a.brk = node.brk
       out.push(a)
     })
     return out
@@ -290,6 +294,70 @@ function finiteBox(box: MathBox): boolean {
   return (box.parts ?? []).every(p => [p.x, p.y, p.width, p.ascent, p.descent].every(Number.isFinite))
 }
 
+/** The x of each break opportunity on a placed row (kids are one per atom). */
+function breakXs(row: Box, opportunities: Opportunity[]): number[] {
+  return opportunities.map(o => (o.kind === 'before' ? row.kids[o.index].x : row.kids[o.index].x + row.kids[o.index].box.width))
+}
+
+/**
+ * A display equation as one or more lines (plan ruling 14). Without a width it is one line with its break
+ * opportunities; with one, lines are filled greedily between the margins and placed: the first at lMargin,
+ * continuations at lMargin + wrapIndent (or right-aligned with wrapRight, or under the alnAt-th operator of the first
+ * line after a manual break). A single line is left for jc placement.
+ */
+function displayLines(engine: Layout, eq: MathRow, style: Style, equation: number, width: number | undefined, finish: (box: Box, equation: number) => MathBox): MathBox[] {
+  const ctx = engine.ctx
+  const s = ctx.settings
+  const minus = ctx.font.glyphForCodePoint(MINUS)
+  const atoms = engine.atoms(eq, style)
+  const row = engine.place(atoms, style)
+  const opportunities = breakOpportunities(atoms, s, minus)
+  const whole = (): MathBox[] => {
+    const line = finish(row, equation)
+    line.breaks = breakXs(row, opportunities)
+    return [line]
+  }
+  if (width === undefined || atoms.length === 0) return whole()
+  let left = s.dispDef ? ctx.twips(s.lMargin) : 0
+  const right = s.dispDef ? ctx.twips(s.rMargin) : 0
+  if (width - left - right <= 0) left = 0
+  const indent = s.dispDef ? ctx.twips(s.wrapIndent) : 0
+  const avail = (line: number) => Math.max(0, width - left - right - (line > 0 && !s.wrapRight ? indent : 0))
+  // Under brkBin=repeat a minus is written by brkBinSub: its first character ends the line, the second starts the next.
+  const operator = (o: Opportunity, end: boolean): Box => {
+    const atom = atoms[o.index].box
+    if (!o.minus || o.kind !== 'repeat') return atom
+    const ch = s.brkBinSub[end ? 0 : 1] === '+' ? 0x2b : MINUS
+    if (ch === MINUS) return atom
+    const box = ctx.glyphBox(ctx.glyphId(ch), style)
+    box.cls = 'bin'
+    return box
+  }
+  const specs = fillLines(atoms.length, opportunities, i => row.kids[i].x, i => row.kids[i].x + row.kids[i].box.width, o => operator(o, false).width, avail)
+  if (specs.length === 1) return whole()
+  const placed = specs.map(spec => {
+    const lineAtoms = atoms.slice(spec.from, spec.to)
+    if (spec.brokenBy && spec.brokenBy.kind !== 'before') lineAtoms[lineAtoms.length - 1] = { ...lineAtoms[lineAtoms.length - 1], box: operator(spec.brokenBy, true) }
+    if (spec.lead) lineAtoms.unshift({ ...atoms[spec.lead.index], box: operator(spec.lead, false) })
+    const box = engine.place(lineAtoms, style)
+    const line = finish(box, equation)
+    line.breaks = breakXs(box, breakOpportunities(lineAtoms, s, minus))
+    return { line, box, atoms: lineAtoms }
+  })
+  // Operators of the first line, for alnAt (1-based, relations and binary operators of the row itself).
+  const first = placed[0]
+  const classes = resolveBins(first.atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
+  const operatorXs = first.atoms.flatMap((a, i) => (a.top && (classes[i].left === 'rel' || classes[i].left === 'bin') ? [first.box.kids[i].x] : []))
+  placed.forEach(({ line }, i) => {
+    const alnAt = specs[i - 1]?.brokenBy?.forced ? specs[i - 1].brokenBy!.alnAt : undefined
+    if (i === 0) line.x = left
+    else if (alnAt !== undefined && operatorXs[alnAt - 1] !== undefined) line.x = left + operatorXs[alnAt - 1]
+    else if (s.wrapRight) line.x = width - right - line.width
+    else line.x = left + indent
+  })
+  return placed.map(p => p.line)
+}
+
 export function layout(tree: MathTree, options: LayoutOptions): MathLayout | LayoutRefusal {
   let read: Read | LayoutRefusal
   try {
@@ -304,16 +372,26 @@ export function layout(tree: MathTree, options: LayoutOptions): MathLayout | Lay
   const engine = new Layout(ctx)
   const style: Style = { level: 0, display, cramped: false }
   try {
-    const lines = tree.equations.map((eq, equation) => {
-      const box = engine.row(eq, style)
+    // Justification is a display notion: an inline equation keeps the tree's jc as parsed (normally absent).
+    const jc = display ? tree.jc ?? (read.settings.dispDef ? read.settings.defJc : undefined) : tree.jc
+    const finish = (box: Box, equation: number): MathBox => {
       const out: MathBox = { width: box.width, ascent: box.ascent, descent: box.descent, items: flatten(box), font, equation }
       if (ctx.wantParts) out.parts = box.parts
       if (!finiteBox(out)) throw new LayoutError('invalid-option', `fontSize ${fontSize} gives non-finite geometry`)
       return out
+    }
+    const lines: MathBox[] = []
+    const unbroken: MathBox[] = []
+    tree.equations.forEach((eq, equation) => {
+      if (!display) {
+        lines.push(finish(engine.row(eq, style), equation))
+        return
+      }
+      const broken = displayLines(engine, eq, style, equation, read.width, finish)
+      if (broken.length === 1) unbroken.push(broken[0])
+      lines.push(...broken)
     })
-    // Justification is a display notion: an inline equation keeps the tree's jc as parsed (normally absent).
-    const jc = display ? tree.jc ?? (read.settings.dispDef ? read.settings.defJc : undefined) : tree.jc
-    if (display && read.width !== undefined) placeLines(lines, jc, read.width, ctx)
+    if (display && read.width !== undefined) placeLines(unbroken, jc, read.width, ctx)
     return { display, jc, lines }
   } catch (error) {
     if (error instanceof LayoutError) return { refused: true, reason: error.reason, detail: error.detail }

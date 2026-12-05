@@ -40,16 +40,17 @@ describe('stage 3 options', () => {
 
   it('with a width, an unbroken display line is placed by jc between the margins', () => {
     const margins = { lMargin: 1440, rMargin: 1440 }
-    const at = (jc: string, ...eqs: string[]) => lay(paraJc(jc, ...eqs), { width: 1000, settings: settings(margins) }).lines
+    // Wide enough that nothing breaks (Task 8): placement by jc applies to unbroken lines.
+    const at = (jc: string, ...eqs: string[]) => lay(paraJc(jc, ...eqs), { width: 10000, settings: settings(margins) }).lines
     const [left] = at('left', r('a'))
     expect(left.x).toBeCloseTo(72, 9)
     const [right] = at('right', r('a'))
-    expect(right.x! + right.width).toBeCloseTo(1000 - 72, 9)
+    expect(right.x! + right.width).toBeCloseTo(10000 - 72, 9)
     const [center] = at('center', r('a'))
-    expect(center.x! + center.width / 2).toBeCloseTo(500, 9)
+    expect(center.x! + center.width / 2).toBeCloseTo(5000, 9)
     const group = at('centerGroup', r('a'), r('a+b+c'))
     expect(group[0].x).toBeCloseTo(group[1].x!, 9)
-    expect(group[1].x! + group[1].width / 2).toBeCloseTo(500, 9)
+    expect(group[1].x! + group[1].width / 2).toBeCloseTo(5000, 9)
     const centered = at('center', r('a'), r('a+b+c'))
     expect(centered[0].x).not.toBeCloseTo(centered[1].x!, 3)
   })
