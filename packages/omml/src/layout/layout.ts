@@ -13,6 +13,7 @@ import { delimiter } from './delimiter'
 import { fraction } from './fraction'
 import { borderBox } from './border'
 import { boxed, phantom } from './group'
+import { groupChar } from './group-char'
 import { limit, naryHead } from './nary'
 import { radical } from './radical'
 import { scripts } from './scripts'
@@ -153,6 +154,7 @@ export class Layout {
       case 'phant': return phantom(this, node, style)
       case 'box': return boxed(this, node, style)
       case 'borderBox': return borderBox(this, node, style)
+      case 'groupChr': return groupChar(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }
