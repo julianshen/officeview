@@ -63,12 +63,10 @@ describe('layout: lines and options', () => {
 
   const unsupported: Record<string, string> = {
     sPre: `<m:sPre><m:sub>${r('a')}</m:sub><m:sup>${r('b')}</m:sup><m:e>${r('c')}</m:e></m:sPre>`,
-    box: `<m:box><m:e>${r('a')}</m:e></m:box>`,
     borderBox: `<m:borderBox><m:e>${r('a')}</m:e></m:borderBox>`,
     groupChr: `<m:groupChr><m:e>${r('a')}</m:e></m:groupChr>`,
     m: `<m:m><m:mr><m:e>${r('a')}</m:e></m:mr></m:m>`,
     eqArr: `<m:eqArr><m:e>${r('a')}</m:e></m:eqArr>`,
-    phant: `<m:phant><m:e>${r('a')}</m:e></m:phant>`,
   }
   it.each(Object.keys(unsupported))('%s refuses with layout-unsupported', kind => {
     const out = tryLayout(oMath(unsupported[kind]))

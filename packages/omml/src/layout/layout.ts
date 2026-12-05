@@ -11,6 +11,7 @@ import { charClass, interAtomSpace, resolveBins } from './classes'
 import { accent, bar } from './decorations'
 import { delimiter } from './delimiter'
 import { fraction } from './fraction'
+import { boxed, phantom } from './group'
 import { limit, naryHead } from './nary'
 import { radical } from './radical'
 import { scripts } from './scripts'
@@ -148,6 +149,8 @@ export class Layout {
       case 'limLow': case 'limUpp': return limit(this, node, style)
       case 'acc': return accent(this, node, style)
       case 'bar': return bar(this, node, style)
+      case 'phant': return phantom(this, node, style)
+      case 'box': return boxed(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }
