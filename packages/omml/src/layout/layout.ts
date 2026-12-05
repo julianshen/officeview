@@ -20,7 +20,7 @@ import { radical } from './radical'
 import { preScripts, scripts } from './scripts'
 import { equationArray, matrix } from './table'
 import { asSlot, Ctx, place } from './style'
-import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
+import { emptyBox, LAYOUT_LIMITS, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
 
 /** One atom of a row: a box, plus the part paths (relative to the row) whose rectangles include it. */
 /** `top`: an atom of the row itself, not of an n-ary or function argument carried into it (a break candidate). */
@@ -217,12 +217,17 @@ export class Layout {
   }
 }
 
-/** Flattens a box tree into absolute draw items, iteratively. */
-function flatten(root: Box): DrawItem[] {
+/**
+ * Flattens a box tree into absolute draw items, iteratively. `emitted` is the count already emitted by earlier lines:
+ * the draw-item limit holds for the whole output, which can exceed what was counted at creation when a box is drawn
+ * twice (an operator repeated across a line break).
+ */
+function flatten(root: Box, emitted: number): DrawItem[] {
   const items: DrawItem[] = []
   const stack: { box: Box; x: number; y: number }[] = [{ box: root, x: 0, y: 0 }]
   while (stack.length > 0) {
     const { box, x, y } = stack.pop()!
+    if (emitted + items.length + box.draws.length > LAYOUT_LIMITS.drawItems) throw new LayoutError('layout-too-large', `more than ${LAYOUT_LIMITS.drawItems} draw items`)
     for (const d of box.draws) items.push({ ...d, x: d.x + x, y: d.y + y })
     for (let i = box.kids.length - 1; i >= 0; i--) {
       const kid = box.kids[i]
@@ -413,8 +418,10 @@ export function layout(tree: MathTree, options: LayoutOptions): MathLayout | Lay
   try {
     // Justification is a display notion: an inline equation keeps the tree's jc as parsed (normally absent).
     const jc = display ? tree.jc ?? (read.settings.dispDef ? read.settings.defJc : undefined) : tree.jc
+    let emitted = 0
     const finish = (box: Box, equation: number): MathBox => {
-      const out: MathBox = { width: box.width, ascent: box.ascent, descent: box.descent, items: flatten(box), font, equation }
+      const out: MathBox = { width: box.width, ascent: box.ascent, descent: box.descent, items: flatten(box, emitted), font, equation }
+      emitted += out.items.length
       if (ctx.wantParts) out.parts = box.parts
       if (!finiteBox(out)) throw new LayoutError('invalid-option', `fontSize ${fontSize} gives non-finite geometry`)
       return out

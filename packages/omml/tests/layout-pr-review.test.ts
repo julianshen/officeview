@@ -1,7 +1,7 @@
-/** PR #142 review: alnAt continuations fill against the width left after alignment; eqArr rows align at the marked atom. */
+/** PR #142 review: alnAt continuation fill, eqArr alignment at the marked atom, and the draw-item limit on emitted output. */
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_MATH_SETTINGS, type MathBox, type MathSettings } from '../src/index'
-import { box, glyphOf, lay, NS, r } from './helpers/layout'
+import { DEFAULT_MATH_SETTINGS, LAYOUT_LIMITS, type MathBox, type MathSettings } from '../src/index'
+import { box, glyphOf, lay, NS, r, reason } from './helpers/layout'
 
 const para = (...eqs: string[]) => `<m:oMathPara ${NS}>${eqs.map(e => `<m:oMath>${e}</m:oMath>`).join('')}</m:oMathPara>`
 const settings = (over: Partial<MathSettings>) => ({ ...DEFAULT_MATH_SETTINGS, wrapIndent: 0, ...over })
@@ -34,5 +34,21 @@ describe('PR review: equation-array rows align at the marked atom itself', () =>
     const b = box(eqArr([r('x') + aln('=1'), aln('=2')]))
     const [first, second] = b.items.filter(i => i.kind === 'glyph' && i.glyphId === EQ).sort((p, q) => p.y - q.y).map(i => i.x)
     expect(second).toBeCloseTo(first, 9)
+  })
+})
+
+describe('PR review: the draw-item limit counts what is emitted', () => {
+  const body = r('a+'.repeat(49_999) + 'a')
+  const opts = (brkBin: 'before' | 'repeat') => ({ width: 1, parts: false, settings: settings({ brkBin }) })
+
+  it('repeated operators count against LAYOUT_LIMITS.drawItems: over the limit refuses layout-too-large', () => {
+    expect(reason(para(body), opts('repeat'))).toBe('layout-too-large')
+  })
+
+  it('the same equation broken without repeats stays within the limit and lays out', () => {
+    const out = lay(para(body), opts('before'))
+    const total = out.lines.reduce((n, l) => n + l.items.length, 0)
+    expect(total).toBe(99_999)
+    expect(total).toBeLessThanOrEqual(LAYOUT_LIMITS.drawItems)
   })
 })
