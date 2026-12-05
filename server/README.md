@@ -844,3 +844,14 @@ Per stage, in `docs/validation/`: `streaming.md` (overview),
 - **Fonts.** The font pack is **not** in the npm package. Protected sessions need no fonts (every unit is a raster). For relaxed sessions, serve `fontpack/` (`pack.json` + TTFs) and pass `streamFonts.baseUrl`; each face is hash-checked against the manifest before it is registered, and any face that is missing, unverifiable or not hashed within 1.5 s is reported missing, so its units arrive as rasters.
 - **Drops.** An abnormal drop (1001/1006) resumes the same session for up to 30 s (`detachGraceMs`, capped by the token's `exp`); the scroll position is untouched and pending units are re-requested. A terminal close (revoked, expired, oversized frame, …) shows "Viewing session ended (<code>)" and calls `onStreamNotice` with that code; recovery is a host re-open.
 - **Test harness.** `bun run test:browser:stream` runs `tests/browser/stream-viewer.spec.ts` against `server/test/app.ts`, which adds test-only controls (drop / revoke / oversize) on a separate port.
+
+## Word equations (`OV_OFFICE_MATH`)
+
+`OV_OFFICE_MATH` (`0` or `1`, default `0`; any other value is a startup
+error) draws Word equations (`m:oMath`, `m:oMathPara`) as math instead of
+their linear text: the pool's workers lay them out natively in STIX Two Math,
+which they read from disk. Search, copy and screen readers still use the
+linear text. An equation that cannot be laid out, or a font that cannot load,
+keeps the linear text and reports `math-linear-fallback`. The value is part of
+every document's layout fingerprint, so changing it never reuses a layout
+made with the other setting.
