@@ -6,6 +6,8 @@
 import type { MathFont } from '../font/font'
 import { DEFAULT_MATH_SETTINGS } from '../settings'
 import type { MathNode, MathRow, MathTree } from '../tree'
+import { defaultItalic, styledCodePoint } from './alphanumeric'
+import { charClass, interAtomSpace, resolveBins } from './classes'
 import { Ctx } from './style'
 import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
 
@@ -36,13 +38,24 @@ export class Layout {
     return out
   }
 
-  /** A run's atoms: one per code point. */
-  run(node: Extract<MathNode, { kind: 'run' }>, style: Style): Box[] {
+  /**
+   * A run's atoms: one per code point, styled and classed. Normal text (`m:nor`) and embedded Word runs are one
+   * ordinary atom, drawn upright from the math font with no spacing inside (stage 2 ruling 2).
+   */
+  run(node: Extract<MathNode, { kind: 'run' }>, style: Style, upright = false): Box[] {
+    if (node.style.nor || node.word) {
+      const glyphs: Box[] = []
+      for (const ch of node.text) glyphs.push(this.ctx.glyphBox(this.ctx.glyphId(ch.codePointAt(0)!), style))
+      return [this.place(glyphs.map(box => ({ box, chain: [], prefix: '', spacing: false })), style)]
+    }
     const boxes: Box[] = []
     for (const ch of node.text) {
-      let cp = ch.codePointAt(0)!
-      if (cp === 0x2d) cp = MINUS
-      boxes.push(this.ctx.glyphBox(this.ctx.glyphId(cp), style))
+      const source = ch.codePointAt(0)!
+      const cp = source === 0x2d ? MINUS : source
+      const sty = node.style.sty ?? (!upright && defaultItalic(cp) ? 'i' : 'p')
+      const box = this.ctx.glyphBox(this.ctx.glyphId(styledCodePoint(cp, node.style.scr, sty)), style)
+      box.cls = charClass(source)
+      boxes.push(box)
     }
     return boxes
   }
@@ -52,12 +65,15 @@ export class Layout {
   }
 
   /** Places atoms left to right on one baseline, adding inter-atom space, and builds the row's parts. */
-  place(atoms: Atom[], _style: Style): Box {
+  place(atoms: Atom[], style: Style): Box {
     const row = emptyBox()
     const rects = new Map<string, { left: number; right: number; ascent: number; descent: number }>()
+    const classes = resolveBins(atoms.map(a => a.box.cls))
+    const mu = (this.ctx.scale(style) * this.ctx.font.unitsPerEm) / 18
     let x = 0
-    for (const atom of atoms) {
+    for (const [i, atom] of atoms.entries()) {
       const b = atom.box
+      if (i > 0 && atom.spacing && atoms[i - 1].spacing) x += interAtomSpace(classes[i - 1], classes[i], style.level > 0) * mu
       row.kids.push({ box: b, x, y: 0 })
       row.ascent = Math.max(row.ascent, b.ascent)
       row.descent = Math.max(row.descent, b.descent)
