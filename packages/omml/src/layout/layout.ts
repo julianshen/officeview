@@ -9,6 +9,7 @@ import type { MathNode, MathRow, MathTree } from '../tree'
 import { defaultItalic, styledCodePoint } from './alphanumeric'
 import { charClass, interAtomSpace, resolveBins } from './classes'
 import { fraction } from './fraction'
+import { radical } from './radical'
 import { scripts } from './scripts'
 import { asSlot, Ctx } from './style'
 import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
@@ -71,6 +72,7 @@ export class Layout {
     switch (node.kind) {
       case 'frac': return fraction(this, node, style)
       case 'sSub': case 'sSup': case 'sSubSup': return scripts(this, node, style)
+      case 'rad': return radical(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }

@@ -1,6 +1,7 @@
 /** The layout context: font, size, styles and scaled constants, glyph boxes, and box assembly helpers. */
 import type { MathFont } from '../font/font'
 import type { MathSettings } from '../settings'
+import { stretchGlyph } from './stretch'
 import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './types'
 
 export class Ctx {
@@ -58,6 +59,40 @@ export class Ctx {
       box.descent = -bounds.yMin * scale
       box.draws.push({ kind: 'glyph', glyphId: id, x: 0, y: 0, scale })
     }
+    return box
+  }
+
+  /**
+   * A glyph stretched along an axis to `target` caller units at a style's scale. A single variant is an ordinary glyph
+   * box. A vertical assembly stacks its parts with each part's ink bottom at its offset, from the baseline up; a
+   * horizontal assembly lines its parts' origins up along the baseline.
+   */
+  stretched(glyphId: number, axis: 'vertical' | 'horizontal', target: number, style: Style): Box {
+    const scale = this.scale(style)
+    const out = stretchGlyph(this.font, glyphId, axis, target / scale)
+    if ('refused' in out) throw new LayoutError(out.reason, out.detail)
+    if (out.parts.length === 1) {
+      const box = this.rawGlyph(out.parts[0].glyphId, scale)
+      box.italic = out.italicCorrection * scale
+      return box
+    }
+    const box = emptyBox()
+    for (const part of out.parts) {
+      const id = this.checked(part.glyphId)
+      const bounds = this.font.glyphBounds(id)
+      if (!bounds) continue
+      this.count()
+      if (axis === 'vertical') {
+        box.draws.push({ kind: 'glyph', glyphId: id, x: 0, y: -(part.offset - bounds.yMin) * scale, scale })
+      } else {
+        box.draws.push({ kind: 'glyph', glyphId: id, x: part.offset * scale, y: 0, scale })
+        box.ascent = Math.max(box.ascent, bounds.yMax * scale)
+        box.descent = Math.max(box.descent, -bounds.yMin * scale)
+      }
+    }
+    box.width = out.width * scale
+    if (axis === 'vertical') box.ascent = out.size * scale
+    box.italic = out.italicCorrection * scale
     return box
   }
 
