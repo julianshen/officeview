@@ -103,7 +103,11 @@ export interface DocxImage {
 export type DocxDrawingShape = DrawingContentShape<ParsedDrawingTextBody>
 export type DocxDrawing = DrawingContent<DocxParagraph, ParsedDrawingTextBody>
 
-export type DocxInline = { kind: 'text'; run: DocxTextRun } | { kind: 'image'; image: DocxImage }
+/**
+ * `math`: an equation whose linear text is empty (nothing to show as text) but which may still draw, e.g. an empty
+ * `m:borderBox`. Its `run` (text '', never in `runs`) carries the equation in `run.math` and the inherited style.
+ */
+export type DocxInline = { kind: 'text'; run: DocxTextRun } | { kind: 'image'; image: DocxImage } | { kind: 'math'; run: DocxTextRun }
 
 export interface DocxParagraph {
   /** Formatting of the paragraph mark, used for an empty line. */

@@ -4,7 +4,7 @@
  */
 import type { DocxBlock, DocxDocument, DocxParagraph } from './types'
 
-const paragraphHasMath = (paragraph: DocxParagraph): boolean => paragraph.runs.some(run => run.math !== undefined)
+const paragraphHasMath = (paragraph: DocxParagraph): boolean => paragraph.runs.some(run => run.math !== undefined) || !!paragraph.inline?.some(item => item.kind === 'math')
 
 /** True when a paragraph or a table-cell paragraph among `blocks` has a run carrying an equation. */
 export function blocksHaveMath(blocks: DocxBlock[] | undefined): boolean {

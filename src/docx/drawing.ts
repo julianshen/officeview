@@ -174,6 +174,8 @@ function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: C
       let sourceOffset = 0
       const items = p.inline ?? [...p.runs.map(run => ({ kind: 'text' as const, run })), ...(p.images ?? []).map(image => ({ kind: 'image' as const, image }))]
       for (const item of items) {
+        // A text-less equation shows nothing in a text box (equations there stay linear text).
+        if (item.kind === 'math') continue
         if (item.kind === 'image') {
           if (item.image.floating) continue
           const width = emuToPx(item.image.widthEmu), height = emuToPx(item.image.heightEmu)

@@ -286,8 +286,8 @@ function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: nu
  */
 function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: MathBox[]; placed: boolean }> {
   const byNode = new Map<XmlNode, DocxTextRun[]>()
-  for (const run of para.runs) {
-    if (!run.math?.display || run.text.length === 0) continue
+  for (const run of para.inline?.flatMap(item => item.kind === 'image' ? [] : [item.run]) ?? para.runs) {
+    if (!run.math?.display) continue
     const runs = byNode.get(run.math.node)
     if (runs) runs.push(run)
     else byNode.set(run.math.node, [run])
@@ -298,16 +298,22 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
     const laid = laidOutMath(math, runs[0].math!, mathStyleOf(runs[0], defaults).style.fontSizePt, width)
     if (!laid) continue
     const linesOf = runs.map(run => laid.lines.filter(line => line.equation === run.math!.equation))
-    if (linesOf.some(lines => lines.length === 0)) continue
+    // A text-less equation may lay out to no line (nothing to draw); one with text must have its lines.
+    if (linesOf.some((lines, i) => lines.length === 0 && runs[i].text.length > 0)) continue
     // Without a jc (m:dispDef off and none authored) the package leaves the placement to the paragraph.
     runs.forEach((run, i) => out.set(run, { lines: linesOf[i], placed: laid.jc !== undefined }))
   }
   return out
 }
 
+/** Text-less equations (`DocxInline` math items) the package refused, by math context: nothing marks them on a line. */
+const refusedTextless = new WeakMap<DocxMathContext, WeakSet<DocxTextRun>>()
+/** The paragraph behind a line's `paragraph` token, kept only for paragraphs holding a text-less equation. */
+const textlessParagraphs = new WeakMap<object, DocxParagraph>()
+
 function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
   const tokens: Token[] = []
-  const display = math && displayWidth !== undefined && para.runs.some(run => run.math?.display) ? displayMathLines(para, defaults, math, displayWidth) : undefined
+  const display = math && displayWidth !== undefined && (para.runs.some(run => run.math?.display) || para.inline?.some(item => item.kind === 'math' && item.run.math?.display)) ? displayMathLines(para, defaults, math, displayWidth) : undefined
   const inline = para.inline ?? [
     ...para.runs.map((run) => ({ kind: 'text' as const, run })),
     ...para.images.map((image) => ({ kind: 'image' as const, image }))
@@ -327,7 +333,7 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     const run = item.run
     const style = runStyleOf(run, defaults)
     if (run.breakBefore) tokens.push({ kind: 'break', text: '', run, style })
-    if (run.text.length === 0) continue
+    if (run.text.length === 0 && item.kind !== 'math') continue
     // An inline equation is one unbreakable token; a refused one falls through to the stage 0 linear text below.
     const drawn = math && run.math ? mathStyleOf(run, defaults) : undefined
     const box = math && drawn && run.math && !run.math.display ? inlineMathBox(math, run.math, drawn.style.fontSizePt) : undefined
@@ -343,6 +349,15 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
         if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
         tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed } })
       })
+      continue
+    }
+    // A text-less equation that is not drawn shows nothing; remembered so its page can say it fell back.
+    if (item.kind === 'math') {
+      if (math) {
+        let refused = refusedTextless.get(math)
+        if (!refused) refusedTextless.set(math, refused = new WeakSet())
+        refused.add(run)
+      }
       continue
     }
     const chunks = run.text.split(/([\t\n])/)
@@ -378,6 +393,7 @@ function layoutParagraph(
 ): { lines: LineBox[]; endY: number } {
   const lines: LineBox[] = []
   const paragraph = {}
+  if (para.inline?.some(item => item.kind === 'math')) textlessParagraphs.set(paragraph, para)
   const { contentX, contentWidth, startY, defaults } = opts
   const indentLeft = twipsToPx(para.indentLeftTwips ?? 0)
   const indentRight = twipsToPx(para.indentRightTwips ?? 0)
@@ -803,7 +819,7 @@ export function layoutDocx(document: DocxDocument, measure: MeasureFn, options?:
   restoreLinearTextDiagnostics(document)
   const pages = layoutDocxPasses(document, measure, options?.math)
   if (options?.mathUnavailable !== undefined) markMathLinearFallback(pages)
-  else if (options?.math) reconcileEquations(document, pages, measure)
+  else if (options?.math) reconcileEquations(document, pages, measure, options.math)
   return pages
 }
 
@@ -821,9 +837,13 @@ function markPage(page: PageLayout): void {
   if (!page.diagnostics.includes('math-linear-fallback')) page.diagnostics.push('math-linear-fallback')
 }
 
+/** Whether `line` belongs to a paragraph holding a text-less equation (which leaves no segment on it). */
+const lineHasTextlessMath = (line: LineBox): boolean => line.paragraph !== undefined && textlessParagraphs.has(line.paragraph)
+
 function markMathLinearFallback(pages: PageLayout[]): void {
   for (const page of pages) {
-    const holdsMath = page.lines.some(lineHasMath) || page.footnotes?.lines.some(lineHasMath) || page.endnotes?.lines.some(lineHasMath)
+    const flowed = [...page.lines, ...(page.footnotes?.lines ?? []), ...(page.endnotes?.lines ?? [])]
+    const holdsMath = flowed.some(line => lineHasMath(line) || lineHasTextlessMath(line))
       || blocksHaveMath(page.header?.blocks ?? page.header?.paragraphs.map(paragraph => ({ kind: 'p', paragraph }))) || blocksHaveMath(page.footer?.blocks ?? page.footer?.paragraphs.map(paragraph => ({ kind: 'p', paragraph })))
     if (holdsMath) markPage(page)
   }
@@ -846,14 +866,15 @@ function restoreLinearTextDiagnostics(document: DocxDocument): void {
  * stage 0's "shown as linear text" diagnostic off each paragraph whose equations were all drawn as math (remembered,
  * and put back by the next layout).
  */
-function reconcileEquations(document: DocxDocument, pages: PageLayout[], measure: MeasureFn): void {
+function reconcileEquations(document: DocxDocument, pages: PageLayout[], measure: MeasureFn, math: DocxMathContext): void {
   const drawn = new Set<DocxTextRun>()
   const refused = new Set<DocxTextRun>()
   for (const [index, page] of pages.entries()) {
     const lines = [...page.lines, ...(page.footnotes?.lines ?? []), ...(page.endnotes?.lines ?? [])]
     // Headers and footers are laid out again when painted; only blocks holding an equation carry the math context.
     for (const hf of [page.header, page.footer]) if (hf?.math) lines.push(...layoutRepeated(hf, measure, index + 1, pages.length, page).lines)
-    let pageRefused = false
+    const refusedHere = refusedTextless.get(math)
+    let pageRefused = !!refusedHere && lines.some(line => line.paragraph !== undefined && !!textlessParagraphs.get(line.paragraph)?.inline?.some(item => item.kind === 'math' && refusedHere.has(item.run)))
     for (const seg of lines.flatMap(line => line.segs)) {
       if (seg.run.math === undefined) continue
       if (seg.math) drawn.add(seg.run)
