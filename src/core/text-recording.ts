@@ -50,7 +50,8 @@ export interface LogicalTextRange {
     bands?: ReadonlyArray<readonly [number, number, number, number]>
   }
 }
-export type RecordText = (text: string, x: number, y: number, width: number, logical: LogicalTextRange) => void
+/** `logical` absent records source-less text, exactly as an intercepted `fillText` would but with a known width. */
+export type RecordText = (text: string, x: number, y: number, width: number, logical?: LogicalTextRange) => void
 /** Optional grouping hook: a painter about to paint one paragraph (DOCX) or
  * one cell (XLSX) calls `ctx[RECORD_GROUP]?.(key)`; `key` is the same object
  * for every line/segment of that paragraph or cell within one paint and
