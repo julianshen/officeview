@@ -52,7 +52,9 @@ export default defineConfig({
       // bundle. A bare 'react' string does not match 'react/jsx-runtime', which
       // used to inline React's CJS JSX runtime (production AND development
       // builds, picked at run time by process.env.NODE_ENV).
-      external: [/^react(?:-dom)?(?:\/.*)?$/],
+      // @officeview/omml (Word equations) is a runtime dependency, not bundled: it and its subpath entries
+      // (@officeview/omml/stix-two-math, which locates the bundled font) resolve in the consumer's install.
+      external: [/^react(?:-dom)?(?:\/.*)?$/, /^@officeview\/omml(?:\/.*)?$/],
       // The lazy large-source chunk imports shared code from the index entry;
       // allowing the entry to gain internal exports keeps it one eager file
       // instead of a facade plus a shared chunk.
