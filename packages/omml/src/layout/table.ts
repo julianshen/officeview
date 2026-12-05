@@ -9,6 +9,7 @@ import { place, type Ctx } from './style'
 import { emptyBox, type Box, type Style } from './types'
 
 type Matrix = Extract<MathNode, { kind: 'm' }>
+type EqArr = Extract<MathNode, { kind: 'eqArr' }>
 type Extent = { ascent: number; descent: number }
 
 /** One em at a style, in caller units. */
@@ -79,5 +80,77 @@ export function matrix(engine: Layout, node: Matrix, style: Style): Box {
   }))
   out.width = columns === 0 ? 0 : xs[columns - 1] + widths[columns - 1]
   stack(out, rows, baselines, dy)
+  return out
+}
+
+/**
+ * Equation arrays (`m:eqArr`, plan ruling 7). Each row is placed whole (so spacing across an alignment point is the
+ * row's own), then cut at its alignment points into segments; the space before an alignment point belongs to the
+ * segment it starts. Segment columns alternate right- and left-aligned, starting right-aligned (amsmath `align`); a
+ * row with no alignment point is centred over the array.
+ */
+export function equationArray(engine: Layout, node: EqArr, style: Style): Box {
+  const ctx = engine.ctx
+  const rowStyle: Style = { level: style.level, display: false, cramped: style.cramped }
+  type Seg = { from: number; to: number; start: number; end: number }
+  const rows = node.rows.map(nodes => {
+    const atoms = engine.atoms(nodes, rowStyle)
+    const box = engine.place(atoms, rowStyle)
+    const cuts = atoms.flatMap((a, i) => (a.aln ? [i] : []))
+    const aligned = cuts.length > 0
+    const bounds = [0, ...cuts.filter(i => i > 0), atoms.length]
+    if (aligned && cuts[0] === 0) bounds.splice(1, 0, 0)
+    // Kids are one per atom, in order; a segment spans from the end of the atom before it to the end of its last.
+    const endOf = (i: number) => (i <= 0 ? 0 : box.kids[i - 1].x + box.kids[i - 1].box.width)
+    const segs: Seg[] = []
+    for (let k = 0; k + 1 < bounds.length; k++) {
+      const from = bounds[k], to = bounds[k + 1]
+      segs.push({ from, to, start: endOf(from), end: k + 2 === bounds.length ? box.width : endOf(to) })
+    }
+    return { box, aligned, segs }
+  })
+  const columns = Math.max(0, ...rows.filter(r => r.aligned).map(r => r.segs.length))
+  const colWidth = Array.from({ length: columns }, (_, k) => Math.max(0, ...rows.filter(r => r.aligned).map(r => (r.segs[k] ? r.segs[k].end - r.segs[k].start : 0))))
+  const colX: number[] = []
+  for (let k = 0; k < columns; k++) colX.push(k === 0 ? 0 : colX[k - 1] + colWidth[k - 1])
+  const alignedWidth = columns === 0 ? 0 : colX[columns - 1] + colWidth[columns - 1]
+  const width = Math.max(alignedWidth, ...rows.filter(r => !r.aligned).map(r => r.box.width))
+  const pad = (width - alignedWidth) / 2
+  const extents = rows.map(r => ({ ascent: r.box.ascent, descent: r.box.descent }))
+  const baselines = rowBaselines(ctx, extents, node.rSpRule, node.rSp, style)
+  const dy = alignBase(ctx, extents, baselines, node.baseJc, style)
+  const out = emptyBox()
+  rows.forEach((row, i) => {
+    const y = baselines[i] + dy
+    // Each segment's horizontal shift; an unaligned row is one segment, centred.
+    const shifts = row.aligned
+      ? row.segs.map((seg, k) => pad + (k % 2 === 0 ? colX[k] + colWidth[k] - (seg.end - seg.start) : colX[k]) - seg.start)
+      : [(width - row.box.width) / 2]
+    const segOf = (x: number) => {
+      let k = 0
+      while (k + 1 < row.segs.length && x >= row.segs[k + 1].start) k++
+      return k
+    }
+    ctx.spend(row.box.kids.length)
+    let left = Infinity, right = -Infinity
+    row.box.kids.forEach((kid, a) => {
+      const k = row.aligned ? row.segs.findIndex(seg => a >= seg.from && a < seg.to) : 0
+      const x = kid.x + shifts[Math.max(0, k)]
+      out.kids.push({ box: kid.box, x, y: kid.y + y })
+      left = Math.min(left, x)
+      right = Math.max(right, x + kid.box.width)
+    })
+    if (!Number.isFinite(left)) left = right = shifts[0]
+    if (ctx.wantParts) {
+      ctx.spend(row.box.parts.length + 1)
+      out.parts.push({ path: `r${i}`, x: left, y, width: right - left, ascent: row.box.ascent, descent: row.box.descent })
+      for (const p of row.box.parts) {
+        const shift = row.aligned ? shifts[segOf(p.x)] : shifts[0]
+        out.parts.push({ ...p, path: `r${i}/${p.path}`, x: p.x + shift, y: p.y + y })
+      }
+    }
+  })
+  out.width = width
+  stack(out, extents, baselines, dy)
   return out
 }

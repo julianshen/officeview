@@ -17,12 +17,12 @@ import { groupChar } from './group-char'
 import { limit, naryHead } from './nary'
 import { radical } from './radical'
 import { preScripts, scripts } from './scripts'
-import { matrix } from './table'
+import { equationArray, matrix } from './table'
 import { asSlot, Ctx, place } from './style'
 import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
 
 /** One atom of a row: a box, plus the part paths (relative to the row) whose rectangles include it. */
-type Atom = { box: Box; chain: string[]; prefix: string; spacing: boolean }
+export type Atom = { box: Box; chain: string[]; prefix: string; spacing: boolean; aln?: boolean }
 /** Where a run of atoms sits when it is carried into an enclosing row (n-ary and function bases). */
 type Scope = { prefix: string; chain: string[] }
 
@@ -62,7 +62,12 @@ export class Layout {
     nodes.forEach((node, i) => {
       const path = `${i}:${node.kind}`
       if (node.kind === 'run') {
-        for (const box of this.run(node, style)) out.push(atom(box, path, path))
+        this.run(node, style).forEach((box, k) => {
+          const a = atom(box, path, path)
+          // An alignment point (m:aln) starts at the run's first atom.
+          if (k === 0 && node.style.aln) a.aln = true
+          out.push(a)
+        })
         return
       }
       if (node.kind === 'func') {
@@ -85,7 +90,9 @@ export class Layout {
         out[at].box = naryHead(this, node, style, { ascent, descent })
         return
       }
-      out.push(atom(this.node(node, style), path, `${path}.`))
+      const a = atom(this.node(node, style), path, `${path}.`)
+      if (node.kind === 'box' && node.aln) a.aln = true
+      out.push(a)
     })
     return out
   }
@@ -158,6 +165,7 @@ export class Layout {
       case 'groupChr': return groupChar(this, node, style)
       case 'sPre': return preScripts(this, node, style)
       case 'm': return matrix(this, node, style)
+      case 'eqArr': return equationArray(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }

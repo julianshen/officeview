@@ -61,15 +61,6 @@ describe('layout: lines and options', () => {
     expect(layout(tree, undefined as never)).toMatchObject({ reason: 'invalid-option' })
   })
 
-  const unsupported: Record<string, string> = {
-    eqArr: `<m:eqArr><m:e>${r('a')}</m:e></m:eqArr>`,
-  }
-  it.each(Object.keys(unsupported))('%s refuses with layout-unsupported', kind => {
-    const out = tryLayout(oMath(unsupported[kind]))
-    expect(out).toMatchObject({ refused: true, reason: 'layout-unsupported' })
-    expect('refused' in out && out.detail).toContain(kind)
-  })
-
   it('parts are present only when asked for', () => {
     expect(box(r('a'), { parts: false }).parts).toBeUndefined()
     expect(box(r('a')).parts?.map(p => p.path)).toEqual(['0:run'])
