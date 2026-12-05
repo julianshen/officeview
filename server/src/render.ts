@@ -36,7 +36,7 @@ import { tileLogicalBox } from '../../src/xlsx/view/tileCache'
 import { LayoutCache } from '../../src/xlsx/view/textLayout'
 import { buildSheetGeometry, frameBudgetFor, planViewport, type SheetGeometryResult } from '../../src/xlsx/view/viewport'
 import type { LogicalViewport } from '../../src/xlsx/view/contracts'
-import { getPaintables, staticSheetSpec, type PaintableArray, type PaintOptions } from '../../src/render/paint'
+import { getPaintables, staticSheetSpec, type MathDiagnostic, type PaintableArray, type PaintOptions } from '../../src/render/paint'
 import type { XlsxDocument } from '../../src/xlsx/types'
 import { createRecorder, type ImageSnapshot } from '../../src/stream/record/recorder'
 import type { Asset } from '../../src/stream/ops'
@@ -194,7 +194,7 @@ export type NotesRaster = RenderedUnit & { kind: 'raster'; truncated: boolean; c
  * `morph` (Task 7): the shown units entered by a Morph transition (a `show-morph` names one as its `to`). */
 /** `media` (piece 5, D19): the shown units whose plan ships an audio record or a transition sound (structural: from
  * the slide's metadata and package, no probe), so the manifest marks them `media` and a show asks for their plan. */
-export interface OpenResult { docKey: string; units: UnitSize[]; hidden: number[]; anim: number[]; morph: number[]; media: number[]; layoutFingerprint: string; contentPolicyId: string; format: 'docx' | 'xlsx' | 'pptx'; diagnostics: PolicyDiagnostic[]; /** 0 until the paintables exist (a tiles-mode XLSX open builds none). */ fontDiagnostics: number; /** XLSX: the projected (visible) sheet names in tab order. */ sheets?: readonly string[] }
+export interface OpenResult { docKey: string; units: UnitSize[]; hidden: number[]; anim: number[]; morph: number[]; media: number[]; layoutFingerprint: string; contentPolicyId: string; format: 'docx' | 'xlsx' | 'pptx'; diagnostics: PolicyDiagnostic[]; /** 0 until the paintables exist (a tiles-mode XLSX open builds none). */ fontDiagnostics: number; /** With `officeMath`: the pages whose equations stayed linear text (font unreadable, or an equation refused); absent when none. */ mathDiagnostics?: MathDiagnostic[]; /** XLSX: the projected (visible) sheet names in tab order. */ sheets?: readonly string[] }
 /** Stage 4a (R5): how an XLSX open treats its static per-sheet units. `units` builds them at open (today);
  * `tiles` builds none, sizing the units from `staticSheetSpec`, and the first units use builds them. */
 export type SheetMode = 'units' | 'tiles'
@@ -391,7 +391,7 @@ export class DocumentHost {
     if (sheetMode === 'units') await this.buildPaintables(doc)
     // A tiles open joining a units-created entry: the entry kept no projected package, so re-project these bytes (F1).
     else if (doc.format === 'xlsx' && !doc.savedParse) await this.buildSavedParse(doc, bytes, contentPolicy)
-    return { docKey: key, units: sheetMode === 'tiles' && doc.format === 'xlsx' ? tilesUnits(doc.units) : doc.units, hidden: doc.hidden, anim: [...doc.anim], morph: [...doc.morph], media: [...doc.mediaUnits], layoutFingerprint: doc.fingerprint, contentPolicyId: doc.contentPolicyId, format: doc.format, diagnostics: doc.diagnostics, fontDiagnostics: doc.paintables?.fontDiagnostics?.length ?? 0, ...(doc.sheets ? { sheets: [...doc.sheets] } : {}) }
+    return { docKey: key, units: sheetMode === 'tiles' && doc.format === 'xlsx' ? tilesUnits(doc.units) : doc.units, hidden: doc.hidden, anim: [...doc.anim], morph: [...doc.morph], media: [...doc.mediaUnits], layoutFingerprint: doc.fingerprint, contentPolicyId: doc.contentPolicyId, format: doc.format, diagnostics: doc.diagnostics, fontDiagnostics: doc.paintables?.fontDiagnostics?.length ?? 0, ...(doc.paintables?.mathDiagnostics ? { mathDiagnostics: doc.paintables.mathDiagnostics.map((d) => ({ ...d })) } : {}), ...(doc.sheets ? { sheets: [...doc.sheets] } : {}) }
   }
 
   /** Builds the entry's static paintables if a tiles-mode open left them out (R5); every units path awaits this first. */

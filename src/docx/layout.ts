@@ -6,7 +6,7 @@
 import { paintChartPlaceholder } from '../drawing/content-paint'
 import type { MathBox, MathLayout } from '@officeview/omml'
 import type { DocxMathContext } from './math-font'
-import { blocksHaveMath } from './math-blocks'
+import { blocksHaveMath, documentParagraphs } from './math-blocks'
 import type { XmlNode } from '../core/xml'
 import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
@@ -291,9 +291,6 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
   }
   return out
 }
-
-/** An equation run that was left as linear text although equations are being drawn. */
-const isRefusedEquation = (seg: Segment): boolean => seg.run.math !== undefined && seg.math === undefined
 
 function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
   const tokens: Token[] = []
@@ -788,9 +785,11 @@ export function collectDocImages(document: DocxDocument): CollectedDocImage[] {
 
 /** NUMPAGES may change wrapping. Keep conservative bounds across at most eight passes. */
 export function layoutDocx(document: DocxDocument, measure: MeasureFn, options?: DocxLayoutOptions): PageLayout[] {
+  // Stage 0's diagnostic comes back before anything else: the latest layout decides it.
+  restoreLinearTextDiagnostics(document)
   const pages = layoutDocxPasses(document, measure, options?.math)
   if (options?.mathUnavailable !== undefined) markMathLinearFallback(pages)
-  else if (options?.math) markRefusedEquations(pages, measure)
+  else if (options?.math) reconcileEquations(document, pages, measure)
   return pages
 }
 
@@ -803,26 +802,62 @@ export interface DocxLayoutOptions {
 
 const lineHasMath = (line: LineBox): boolean => line.segs.some(seg => seg.run.math !== undefined)
 
+function markPage(page: PageLayout): void {
+  page.diagnostics ??= []
+  if (!page.diagnostics.includes('math-linear-fallback')) page.diagnostics.push('math-linear-fallback')
+}
+
 function markMathLinearFallback(pages: PageLayout[]): void {
   for (const page of pages) {
     const holdsMath = page.lines.some(lineHasMath) || page.footnotes?.lines.some(lineHasMath) || page.endnotes?.lines.some(lineHasMath)
       || blocksHaveMath(page.header?.blocks ?? page.header?.paragraphs.map(paragraph => ({ kind: 'p', paragraph }))) || blocksHaveMath(page.footer?.blocks ?? page.footer?.paragraphs.map(paragraph => ({ kind: 'p', paragraph })))
-    if (!holdsMath) continue
-    page.diagnostics ??= []
-    if (!page.diagnostics.includes('math-linear-fallback')) page.diagnostics.push('math-linear-fallback')
+    if (holdsMath) markPage(page)
   }
 }
 
-/** Marks each page where the package refused an inline equation, which therefore shows its linear text. */
-function markRefusedEquations(pages: PageLayout[], measure: MeasureFn): void {
-  const refused = (lines: LineBox[] | undefined): boolean => !!lines?.some(line => line.segs.some(isRefusedEquation))
+/** Stage 0's "Equation shown as linear text" entries taken off paragraphs whose equations were all drawn, by document. */
+const drawnStage0 = new WeakMap<DocxDocument, Array<{ paragraph: DocxParagraph; entry: NonNullable<DocxParagraph['diagnostics']>[number]; index: number }>>()
+const isStage0 = (d: NonNullable<DocxParagraph['diagnostics']>[number]): boolean => d.kind === 'unsupported-math' && d.feature === 'OMML'
+
+/** Puts back what the last layout with equations drawn took off, so the model reads as parsed again. */
+function restoreLinearTextDiagnostics(document: DocxDocument): void {
+  const removed = drawnStage0.get(document)
+  if (!removed) return
+  drawnStage0.delete(document)
+  for (const { paragraph, entry, index } of removed) (paragraph.diagnostics ??= []).splice(index, 0, entry)
+}
+
+/**
+ * With equations drawn: marks each page where an equation stayed linear text (the package refused it), and takes
+ * stage 0's "shown as linear text" diagnostic off each paragraph whose equations were all drawn as math (remembered,
+ * and put back by the next layout).
+ */
+function reconcileEquations(document: DocxDocument, pages: PageLayout[], measure: MeasureFn): void {
+  const drawn = new Set<DocxTextRun>()
+  const refused = new Set<DocxTextRun>()
   for (const [index, page] of pages.entries()) {
+    const lines = [...page.lines, ...(page.footnotes?.lines ?? []), ...(page.endnotes?.lines ?? [])]
     // Headers and footers are laid out again when painted; only blocks holding an equation carry the math context.
-    const repeated = [page.header, page.footer].some(hf => hf?.math && refused(layoutRepeated(hf, measure, index + 1, pages.length, page).lines))
-    if (!repeated && !refused(page.lines) && !refused(page.footnotes?.lines) && !refused(page.endnotes?.lines)) continue
-    page.diagnostics ??= []
-    if (!page.diagnostics.includes('math-linear-fallback')) page.diagnostics.push('math-linear-fallback')
+    for (const hf of [page.header, page.footer]) if (hf?.math) lines.push(...layoutRepeated(hf, measure, index + 1, pages.length, page).lines)
+    let pageRefused = false
+    for (const seg of lines.flatMap(line => line.segs)) {
+      if (seg.run.math === undefined) continue
+      if (seg.math) drawn.add(seg.run)
+      else { refused.add(seg.run); pageRefused = true }
+    }
+    if (pageRefused) markPage(page)
   }
+  const removed: Array<{ paragraph: DocxParagraph; entry: NonNullable<DocxParagraph['diagnostics']>[number]; index: number }> = []
+  for (const paragraph of documentParagraphs(document)) {
+    const index = paragraph.diagnostics?.findIndex(isStage0) ?? -1
+    if (index < 0) continue
+    const equations = paragraph.runs.filter(run => run.math !== undefined && run.text.length > 0)
+    if (!equations.length || !equations.every(run => drawn.has(run) && !refused.has(run))) continue
+    const [entry] = paragraph.diagnostics!.splice(index, 1)
+    if (!paragraph.diagnostics!.length) delete paragraph.diagnostics
+    removed.push({ paragraph, entry, index })
+  }
+  if (removed.length) drawnStage0.set(document, removed)
 }
 
 function layoutDocxPasses(document: DocxDocument, measure: MeasureFn, math: DocxMathContext | undefined): PageLayout[] {

@@ -54,4 +54,17 @@ describe('officeMath with the math font unavailable', () => {
   it('the off fingerprint ignores the font path', () => {
     expect(layoutFingerprint('visible-only@1', { mathFontPath: MISSING })).toBe(layoutFingerprint('visible-only@1'))
   })
+
+  it('the open reports the page whose equations fell back; with the font, or the option off, it reports none', async () => {
+    const missing = new DocumentHost(undefined, undefined, { officeMath: true, mathFontPath: MISSING })
+    const fell = await missing.open('eq', await equationDocx(), 'visible-only')
+    expect(fell.mathDiagnostics).toEqual([{ unit: 0, kind: 'math-linear-fallback', message: expect.stringContaining('could not be read') }])
+    missing.drop(fell.docKey)
+    for (const options of [{ officeMath: true }, {}]) {
+      const host = new DocumentHost(undefined, undefined, options)
+      const open = await host.open('eq', await equationDocx(), 'visible-only')
+      expect('mathDiagnostics' in open).toBe(false)
+      host.drop(open.docKey)
+    }
+  }, 30_000)
 })

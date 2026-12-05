@@ -37,10 +37,17 @@ export interface PaintableArray extends Array<Paintable> {
   fontDiagnostics: FontDiagnostic[]
   /** Chart preparation diagnostics by unit (spec 6.6): missed picture deadlines, description limits/refusals. */
   chartDiagnostics?: ChartPaintables['diagnostics']
+  /**
+   * Word pages (with `officeMath`) where an equation is shown as linear text instead of math: the math font could not
+   * load, or the equation could not be drawn. Present only when there is one.
+   */
+  mathDiagnostics?: MathDiagnostic[]
 }
-function withLease(pages: Paintable[], dispose: () => void = () => {}, fontDiagnostics: FontDiagnostic[] = [], decoded: Array<CanvasImageSource | undefined> = [], charts?: Pick<ChartPaintables, 'diagnostics'>): PaintableArray {
+/** A page whose equations, or some of them, stayed linear text although `officeMath` asked for math. */
+export interface MathDiagnostic { unit: number; kind: 'math-linear-fallback'; message: string }
+function withLease(pages: Paintable[], dispose: () => void = () => {}, fontDiagnostics: FontDiagnostic[] = [], decoded: Array<CanvasImageSource | undefined> = [], charts?: Pick<ChartPaintables, 'diagnostics'>, mathDiagnostics: MathDiagnostic[] = []): PaintableArray {
   let released = false
-  return Object.assign(pages, { fontDiagnostics, ...(charts?.diagnostics.length ? { chartDiagnostics: charts.diagnostics } : {}), dispose: () => {
+  return Object.assign(pages, { fontDiagnostics, ...(charts?.diagnostics.length ? { chartDiagnostics: charts.diagnostics } : {}), ...(mathDiagnostics.length ? { mathDiagnostics } : {}), dispose: () => {
     if (released) return
     released = true
     dispose()
@@ -396,7 +403,10 @@ export function getPaintables(
       try {
         const baseFamilyCss = (family: string) => fontFamilyCssDocx(lease.resolve(family))
         const measure = await measurerFromDoc(withFallbackFonts(baseFamilyCss, options?.fallbackFonts))
-        const pages = layoutDocx(doc, measure, await mathLayoutOptions(doc, options))
+        const layoutOptions = await mathLayoutOptions(doc, options)
+        const pages = layoutDocx(doc, measure, layoutOptions)
+        const mathMessage = layoutOptions?.mathUnavailable !== undefined ? `Equations shown as linear text: ${layoutOptions.mathUnavailable}` : 'An equation could not be drawn as math and is shown as linear text'
+        const mathDiagnostics = pages.flatMap((page, unit): MathDiagnostic[] => page.diagnostics?.includes('math-linear-fallback') ? [{ unit, kind: 'math-linear-fallback', message: mathMessage }] : [])
         // One decode per unique candidate pair; failures degrade to a blank slot.
         const docImages = collectDocImages(doc)
         charts = await ensureChartEngine(docImages.map(image => ({ content: image.drawing })), chartReceiver(doc, options))
@@ -432,7 +442,7 @@ export function getPaintables(
               },
             })
           },
-        })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata)
+        })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathDiagnostics)
       } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
     })
   }

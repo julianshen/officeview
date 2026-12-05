@@ -21,3 +21,24 @@ export function docHasMath(doc: DocxDocument): boolean {
   }
   return [...(doc.footnotes ?? []), ...(doc.endnotes ?? [])].some(note => blocksHaveMath(note.blocks))
 }
+
+const blockParagraphs = function* (blocks: DocxBlock[] | undefined): Generator<DocxParagraph> {
+  for (const block of blocks ?? []) {
+    if (block.kind === 'p') yield block.paragraph
+    else for (const row of block.table.rows) for (const cell of row.cells) yield* cell.paragraphs
+  }
+}
+
+/** Every paragraph of the body, its tables, the headers and footers and the notes (each once). */
+export function* documentParagraphs(doc: DocxDocument): Generator<DocxParagraph> {
+  const seen = new Set<DocxParagraph>()
+  const once = function* (paragraphs: Iterable<DocxParagraph>): Generator<DocxParagraph> {
+    for (const paragraph of paragraphs) if (!seen.has(paragraph)) { seen.add(paragraph); yield paragraph }
+  }
+  const asBlocks = (paragraphs: DocxParagraph[] | undefined): DocxBlock[] | undefined => paragraphs?.map(paragraph => ({ kind: 'p', paragraph }))
+  for (const section of doc.sections) {
+    yield* once(blockParagraphs(section.blocks ?? asBlocks(section.paragraphs)))
+    for (const kind of ['header', 'footer', 'firstHeader', 'firstFooter'] as const) yield* once(blockParagraphs(section[`${kind}Blocks`] ?? asBlocks(section[kind])))
+  }
+  for (const note of [...(doc.footnotes ?? []), ...(doc.endnotes ?? [])]) yield* once(blockParagraphs(note.blocks))
+}
