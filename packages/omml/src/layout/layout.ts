@@ -10,6 +10,7 @@ import { defaultItalic, styledCodePoint } from './alphanumeric'
 import { charClass, interAtomSpace, resolveBins } from './classes'
 import { delimiter } from './delimiter'
 import { fraction } from './fraction'
+import { limit, naryHead } from './nary'
 import { radical } from './radical'
 import { scripts } from './scripts'
 import { asSlot, Ctx } from './style'
@@ -36,10 +37,23 @@ export class Layout {
         for (const box of this.run(node, style)) out.push({ box, chain: [path], prefix: path, spacing: true })
         return
       }
+      if (node.kind === 'nary') {
+        const base = this.atoms(node.base, style)
+        const extent = this.place(base, style)
+        out.push({ box: naryHead(this, node, style, extent), chain: [path], prefix: `${path}.`, spacing: true })
+        out.push(...this.inline(path, 'base', base))
+        return
+      }
       const box = this.node(node, style)
       out.push({ box, chain: [path], prefix: `${path}.`, spacing: true })
     })
     return out
+  }
+
+  /** A slot's atoms carried into the enclosing row (n-ary and function bases), keeping their part paths. */
+  inline(path: string, slot: string, atoms: Atom[]): Atom[] {
+    const prefix = `${path}.${slot}`
+    return atoms.map(a => ({ ...a, chain: [path, prefix, ...a.chain.map(c => `${prefix}/${c}`)], prefix: `${prefix}/${a.prefix}` }))
   }
 
   /**
@@ -75,6 +89,7 @@ export class Layout {
       case 'sSub': case 'sSup': case 'sSubSup': return scripts(this, node, style)
       case 'rad': return radical(this, node, style)
       case 'd': return delimiter(this, node, style)
+      case 'limLow': case 'limUpp': return limit(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }
