@@ -16,27 +16,28 @@ export function delimiter(engine: Layout, node: Delim, style: Style): Box {
   const descent = Math.max(0, ...items.map(b => b.descent))
   const axis = ctx.k('AxisHeight', style)
 
-  const fence = (chr: string): Box | undefined => {
+  /** A fence or separator, and whether it stretches (a glyph with no vertical construction, like a comma, does not). */
+  const fence = (chr: string): { box: Box; stretchy: boolean } | undefined => {
     if (chr === '') return undefined
     const glyph = ctx.glyphId(chr.codePointAt(0)!)
-    if (!node.grow) return ctx.glyphBox(glyph, style)
+    if (!node.grow || !ctx.font.verticalConstruction(glyph)) return { box: ctx.glyphBox(glyph, style), stretchy: false }
     const target = node.shp === 'match' ? ascent + descent : 2 * Math.max(ascent - axis, descent + axis)
-    return ctx.stretched(glyph, 'vertical', target, style)
+    return { box: ctx.stretched(glyph, 'vertical', target, style), stretchy: true }
   }
   /** Baseline offset (y down) that centres a stretched fence on the axis, or on the content for `match`. */
-  const fenceY = (b: Box) => {
-    if (!node.grow) return 0
+  const fenceY = (f: { box: Box; stretchy: boolean }) => {
+    if (!f.stretchy) return 0
     const centre = node.shp === 'match' ? (descent - ascent) / 2 : -axis
-    return centre + (b.ascent - b.descent) / 2
+    return centre + (f.box.ascent - f.box.descent) / 2
   }
 
   const out = emptyBox('inner')
   out.edges = { left: 'open', right: 'close' }
   let x = 0
-  const put = (name: string, b: Box | undefined) => {
-    if (!b) return
-    decorate(out, name, b, x, fenceY(b), ctx)
-    x += b.width
+  const put = (name: string, f: { box: Box; stretchy: boolean } | undefined) => {
+    if (!f) return
+    decorate(out, name, f.box, x, fenceY(f), ctx)
+    x += f.box.width
   }
   put('open', fence(node.begChr))
   items.forEach((item, i) => {

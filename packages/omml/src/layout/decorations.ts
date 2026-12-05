@@ -17,7 +17,7 @@ export function accent(engine: Layout, node: Acc, style: Style): Box {
   const font = ctx.font
   const base = engine.slot('base', node.base, { ...style, cramped: true })
   const glyph = ctx.glyphId(node.chr.codePointAt(0)!)
-  const mark = font.horizontalConstruction(glyph) ? ctx.stretched(glyph, 'horizontal', base.width, style) : ctx.glyphBox(glyph, style)
+  const mark = accentMark(engine, glyph, base.width, style)
   const attach = (b: Box) => {
     if (b.glyph) {
       const value = font.topAccentAttachment(b.glyph.id)
@@ -38,6 +38,22 @@ export function accent(engine: Layout, node: Acc, style: Style): Box {
   out.ascent = Math.max(base.ascent, mark.ascent + rise)
   out.descent = Math.max(base.descent, mark.descent - rise)
   return out
+}
+
+/**
+ * The accent glyph for a base width: the widest size variant that still fits the base (so x̂ keeps the small hat), an
+ * assembly when the base is wider than every variant, or the glyph itself when it has no horizontal construction.
+ */
+function accentMark(engine: Layout, glyph: number, width: number, style: Style): Box {
+  const ctx = engine.ctx
+  const construction = ctx.font.horizontalConstruction(glyph)
+  if (!construction || construction.variants.length === 0) return ctx.glyphBox(glyph, style)
+  const scale = ctx.scale(style)
+  const variants = construction.variants
+  const last = variants[variants.length - 1]
+  if (width / scale > last.advance && construction.assembly) return ctx.stretched(glyph, 'horizontal', width, style)
+  const fits = variants.filter(v => v.advance <= width / scale)
+  return ctx.rawGlyph((fits.length > 0 ? fits[fits.length - 1] : variants[0]).glyphId, scale)
 }
 
 export function bar(engine: Layout, node: Bar, style: Style): Box {

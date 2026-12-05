@@ -68,6 +68,12 @@ describe('delimiter', () => {
     expect(glyphs.slice(1).every(g => bar.has(g.glyphId) && g.x > 0)).toBe(true)
   })
 
+  it('a separator with no vertical construction (a comma) stays on the baseline', () => {
+    const b = box(d([r('a'), r('b')], '<m:begChr m:val="["/><m:sepChr m:val=","/><m:endChr m:val="]"/>'))
+    expect(stix().verticalConstruction(glyphOf(0x2c))).toBeUndefined()
+    expect(part(b, '0:d.sep.0').y).toBe(0)
+  })
+
   it('a delimiter with an empty item is finite', () => {
     const b = box(d(['']))
     expect([b.width, b.ascent, b.descent, ...b.items.flatMap(i => [i.x, i.y])].every(Number.isFinite)).toBe(true)

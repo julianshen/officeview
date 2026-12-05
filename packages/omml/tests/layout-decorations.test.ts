@@ -66,6 +66,23 @@ describe('accent', () => {
   })
 })
 
+describe('accent width', () => {
+  it('a narrow base keeps the small accent; a wider one takes the widest variant that fits', () => {
+    const hat = glyphOf(0x302)
+    const variants = stix().horizontalConstruction(hat)!.variants
+    const accentGlyph = (b: ReturnType<typeof box>) => {
+      const a = part(b, '0:acc.accent')
+      const item = b.items.find(i => i.kind === 'glyph' && i.y === a.y && i.x >= a.x - 1e-6 && i.x <= a.x + a.width)
+      return item?.kind === 'glyph' ? item.glyphId : -1
+    }
+    expect(accentGlyph(box(acc(r('x'))))).toBe(hat)
+    const wide = box(acc(r('abc')))
+    const width = part(wide, '0:acc.base').width
+    const fits = variants.filter(v => v.advance <= width)
+    expect(accentGlyph(wide)).toBe(fits[fits.length - 1].glyphId)
+  })
+})
+
 describe('bar', () => {
   it('bar top is above the base, bot below; each rule spans the base', () => {
     const over = box(bar(r('x'), 'top'))

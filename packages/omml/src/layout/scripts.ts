@@ -34,7 +34,8 @@ export function placeScripts(ctx: Ctx, base: Box, sub: Box | undefined, sup: Box
   const italic = base.italic
   let right = base.width
   if (sup) {
-    const x = base.width + italic + (options.alnScr ? 0 : kern(ctx, base, 'topRight', supShift - sup.descent))
+    // A large operator's advance already covers its overhang (OpenType MATH): only the subscript uses the correction.
+    const x = options.largeOp ? base.width : base.width + italic + (options.alnScr ? 0 : kern(ctx, base, 'topRight', supShift - sup.descent))
     place(out, sup, x, -supShift, ctx)
     right = Math.max(right, x + sup.width)
   }

@@ -65,6 +65,16 @@ describe('n-ary', () => {
     expect(centre(part(b, '0:nary.sup')) - centre(part(b, '0:nary.sub'))).toBeCloseTo(italic, 6)
   })
 
+  it('large-operator scripts: sup at the operator advance, sub left of it by the italic correction', () => {
+    const b = box(nary('∫'), { display: true })
+    const op = part(b, '0:nary.op')
+    const glyph = b.items.find(i => i.kind === 'glyph' && i.x === op.x)!
+    const italic = stix().italicCorrection(glyph.kind === 'glyph' ? glyph.glyphId : 0)
+    expect(italic).toBeGreaterThan(0)
+    expect(part(b, '0:nary.sup').x).toBeCloseTo(op.x + op.width, 6)
+    expect(part(b, '0:nary.sub').x).toBeCloseTo(op.x + op.width - italic, 6)
+  })
+
   it('subHide and supHide remove the limit and its part', () => {
     const b = box(nary('∑', { subHide: true }), { display: true })
     expect(b.parts?.some(p => p.path === '0:nary.sub')).toBe(false)
