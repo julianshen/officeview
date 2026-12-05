@@ -245,7 +245,7 @@ interface Token {
   /** The colour `math` is drawn in (the equation's own, else the run's). */
   mathColor?: string
   /** A display equation line, on a line of its own; `placed` when the package's jc placed it (its `x` holds). */
-  display?: { placed: boolean }
+  display?: { placed: boolean; jc?: MathLayout['jc'] }
 }
 
 const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, MathLayout | null>>>()
@@ -284,7 +284,7 @@ function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: nu
  * the package refuses, or one where a run finds no line for its equation, is left out: all its runs keep their
  * linear text.
  */
-function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: MathBox[]; placed: boolean }> {
+function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: MathBox[]; placed: boolean; jc?: MathLayout['jc'] }> {
   const byNode = new Map<XmlNode, DocxTextRun[]>()
   for (const run of para.inline?.flatMap(item => item.kind === 'image' ? [] : [item.run]) ?? para.runs) {
     if (!run.math?.display) continue
@@ -292,7 +292,7 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
     if (runs) runs.push(run)
     else byNode.set(run.math.node, [run])
   }
-  const out = new Map<DocxTextRun, { lines: MathBox[]; placed: boolean }>()
+  const out = new Map<DocxTextRun, { lines: MathBox[]; placed: boolean; jc?: MathLayout['jc'] }>()
   for (const runs of byNode.values()) {
     // The whole oMathPara is laid out at its first run's size: Word writes one size for all of an oMathPara's runs.
     const laid = laidOutMath(math, runs[0].math!, mathStyleOf(runs[0], defaults).style.fontSizePt, width)
@@ -301,7 +301,7 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
     // A text-less equation may lay out to no line (nothing to draw); one with text must have its lines.
     if (linesOf.some((lines, i) => lines.length === 0 && runs[i].text.length > 0)) continue
     // Without a jc (m:dispDef off and none authored) the package leaves the placement to the paragraph.
-    runs.forEach((run, i) => out.set(run, { lines: linesOf[i], placed: laid.jc !== undefined }))
+    runs.forEach((run, i) => out.set(run, { lines: linesOf[i], placed: laid.jc !== undefined, jc: laid.jc }))
   }
   return out
 }
@@ -347,7 +347,7 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     if (lines && drawn) {
       lines.lines.forEach((line, i) => {
         if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
-        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed } })
+        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc } })
       })
       continue
     }
@@ -656,10 +656,23 @@ function layoutParagraph(
         firstLine = false
       }
       refreshBand()
+      // The package laid the equation out across the full column. Beside a float the band is narrower: a line that
+      // does not fit there goes below the float (bounded: the bands end with the float).
+      const banded = () => lineX !== contentX || lineUsable !== fullUsable
+      for (let guard = 0; banded() && token.math.width > lineUsable && guard < 10_000; guard++) {
+        y += Math.max(1, lineHeightEstimate())
+        refreshBand()
+      }
       pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
       // The package's jc placement (margins, wrapIndent, centerGroup) positions it within the line, not the paragraph.
       if (token.display.placed) {
-        const x = token.math.x ?? 0
+        let x = token.math.x ?? 0
+        // In a band, the same placement within the band: right and centred lines move by the width the float takes
+        // (all of it, or half), and the line stays within the band.
+        if (banded()) {
+          const share = token.display.jc === 'right' ? 1 : token.display.jc === 'left' ? 0 : 0.5
+          x = Math.min(Math.max(0, x - (fullUsable - lineUsable) * share), Math.max(0, lineUsable - token.math.width))
+        }
         segs[0].penOffset = x
         width += x
         displayPlaced = true
