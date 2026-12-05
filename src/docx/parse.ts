@@ -15,7 +15,7 @@ import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, par
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
 import { ommlLinearText, symbolText } from './math-text'
 
-import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
+import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxMath, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
 
 const OFFICE_MATH_NS = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
 /** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
@@ -23,6 +23,35 @@ function isOfficeMath(name: string, node: XmlNode): boolean {
   if (name !== 'oMath' && name !== 'oMathPara') return false
   const uri = orderedElementNamespaceUri(node)
   return uri === undefined || OFFICE_MATH_NS.has(uri)
+}
+/**
+ * The equation's own run properties, for drawing it as math: Word keeps them in a `w:rPr` inside each `m:r` (and a
+ * control's in `m:ctrlPr/w:rPr`), never on the paragraph. "Equation-level" is the first such `w:rPr` in document order
+ * (Word writes the same properties on every run and control of an equation it styles as a whole); its colour, size and
+ * super/subscript are taken. A `m:rPr` (math properties, same local name) is not one.
+ */
+function equationRunProperties(equation: XmlNode, theme: DocxStyleContext['theme'] | undefined): DocxMath['runProps'] {
+  const wordRPr = (holder: XmlNode): XmlNode | undefined => getChildren(holder, 'rPr').find(rPr => {
+    const uri = orderedElementNamespaceUri(rPr)
+    return uri === undefined ? !getChildren(rPr, 'sty').length && !getChildren(rPr, 'scr').length : !OFFICE_MATH_NS.has(uri)
+  })
+  const first = (node: XmlNode, depth: number): XmlNode | undefined => {
+    if (depth >= 128) return undefined
+    for (const [name, child] of orderedChildren(node)) {
+      if (name === '#text') continue
+      const rPr = name === 'r' || name === 'ctrlPr' ? wordRPr(child) : undefined
+      if (rPr) return rPr
+      if (name === 'r') continue
+      const found = first(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  const rPr = first(equation, 0)
+  if (!rPr) return undefined
+  const { color, fontSizePt, vertAlign } = readRunProperties(rPr, theme)
+  const props = { ...(color !== undefined ? { color } : {}), ...(fontSizePt !== undefined ? { fontSizePt } : {}), ...(vertAlign !== undefined ? { vertAlign } : {}) }
+  return Object.keys(props).length ? props : undefined
 }
 /** Content mathWithin does not enter: hidden text, field instructions, and drawings or text boxes, whose own
  * paragraphs show their equations or record that they are not shown. */
@@ -420,12 +449,13 @@ export function parseParagraph(
   // Office Math: shown as linear text in the paragraph's font until equations are drawn (OMML design, stage 0).
   const addMath = (node: XmlNode, display: boolean) => {
     const equations = (display ? getChildren(node, 'oMath') : [node])
-      .map((equation, index) => ({ text: ommlLinearText(equation), index }))
+      .map((equation, index) => ({ text: ommlLinearText(equation), index, equation }))
       .filter(({ text }) => text.length > 0)
     if (!equations.length) return
-    equations.forEach(({ text, index }, i) => {
+    equations.forEach(({ text, index, equation }, i) => {
       if (i > 0) addRun({ ...inherited, text: '\n', mathLinear: true })
-      addRun({ ...inherited, text, mathLinear: true, math: { node, name: display ? 'oMathPara' : 'oMath', display, equation: index } })
+      const runProps = equationRunProperties(equation, context?.styles.theme)
+      addRun({ ...inherited, text, mathLinear: true, math: { node, name: display ? 'oMathPara' : 'oMath', display, equation: index, ...(runProps ? { runProps } : {}) } })
     })
     paragraph.diagnostics ??= []
     if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {

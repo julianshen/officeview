@@ -195,6 +195,11 @@ export interface DocxMath {
   display: boolean
   /** Index among the `m:oMath` children of its `m:oMathPara` (0 when inline); matches `MathBox.equation` from layout. */
   equation: number
+  /**
+   * The equation's own colour, size and super/subscript (its first `w:rPr` inside `m:r` or `m:ctrlPr`), over the run's
+   * when it is drawn as math. Its linear text (the run) keeps the paragraph's properties, as stage 0 showed it.
+   */
+  runProps?: Pick<DocxTextRun, 'color' | 'fontSizePt' | 'vertAlign'>
 }
 
 export interface DocxDocument {

@@ -52,6 +52,8 @@ export interface Segment {
   math?: MathBox
   /** Paints `math`: the package's `draw`, carried from the math context so this module imports no math code. */
   drawMath?: DocxMathContext['draw']
+  /** The colour `math` is drawn in: the equation's own (`DocxMath.runProps`), else the run's. */
+  mathColor?: string
 }
 
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
@@ -224,6 +226,15 @@ function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt
   }
 }
 
+/**
+ * The style and colour an equation is drawn in: the run's, under the equation's own properties (`DocxMath.runProps`).
+ * Super/subscript scale it like text (×0.7, 6 pt floor), through `runStyleOf`.
+ */
+function mathStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt: number }): { style: RunStyle; color?: string } {
+  const props = run.math?.runProps
+  return { style: runStyleOf(props ? { ...run, ...props } : run, defaults), color: props?.color ?? run.color }
+}
+
 interface Token {
   kind: 'text' | 'break' | 'tab' | 'image' | 'math'
   text: string
@@ -231,6 +242,8 @@ interface Token {
   style: RunStyle
   image?: DocxImage
   math?: MathBox
+  /** The colour `math` is drawn in (the equation's own, else the run's). */
+  mathColor?: string
   /** A display equation line, on a line of its own; `placed` when the package's jc placed it (its `x` holds). */
   display?: { placed: boolean }
 }
@@ -282,7 +295,7 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
   const out = new Map<DocxTextRun, { lines: MathBox[]; placed: boolean }>()
   for (const runs of byNode.values()) {
     // The whole oMathPara is laid out at its first run's size: Word writes one size for all of an oMathPara's runs.
-    const laid = laidOutMath(math, runs[0].math!, runStyleOf(runs[0], defaults).fontSizePt, width)
+    const laid = laidOutMath(math, runs[0].math!, mathStyleOf(runs[0], defaults).style.fontSizePt, width)
     if (!laid) continue
     const linesOf = runs.map(run => laid.lines.filter(line => line.equation === run.math!.equation))
     if (linesOf.some(lines => lines.length === 0)) continue
@@ -316,18 +329,19 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     if (run.breakBefore) tokens.push({ kind: 'break', text: '', run, style })
     if (run.text.length === 0) continue
     // An inline equation is one unbreakable token; a refused one falls through to the stage 0 linear text below.
-    const box = math && run.math && !run.math.display ? inlineMathBox(math, run.math, style.fontSizePt) : undefined
-    if (box) {
-      tokens.push({ kind: 'math', text: run.text, run, style, math: box })
+    const drawn = math && run.math ? mathStyleOf(run, defaults) : undefined
+    const box = math && drawn && run.math && !run.math.display ? inlineMathBox(math, run.math, drawn.style.fontSizePt) : undefined
+    if (box && drawn) {
+      tokens.push({ kind: 'math', text: run.text, run, style: drawn.style, math: box, mathColor: drawn.color })
       continue
     }
     // A display equation: one token per line, each on a line of its own. Only the first carries the linear text, so
     // search and copy find it once.
     const lines = display?.get(run)
-    if (lines) {
+    if (lines && drawn) {
       lines.lines.forEach((line, i) => {
         if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
-        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style, math: line, display: { placed: lines.placed } })
+        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed } })
       })
       continue
     }
@@ -565,7 +579,7 @@ function layoutParagraph(
     lineUsable = fullUsable
   }
 
-  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath'>) => {
+  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor'>) => {
     segs.push({ text, run, style, widthPx: w, penOffset: width, ...equation })
     width += w
     lineHeight = Math.max(lineHeight, style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72))
@@ -626,7 +640,7 @@ function layoutParagraph(
         firstLine = false
       }
       refreshBand()
-      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw })
+      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
       // The package's jc placement (margins, wrapIndent, centerGroup) positions it within the line, not the paragraph.
       if (token.display.placed) {
         const x = token.math.x ?? 0
@@ -645,7 +659,7 @@ function layoutParagraph(
         firstLine = false
         refreshBand()
       }
-      pushSeg(token.text, token.run, token.style, w, { math: token.math, drawMath: opts.math?.draw })
+      pushSeg(token.text, token.run, token.style, w, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
       continue
     }
     if (token.kind === 'image' && token.image) {
@@ -1411,7 +1425,8 @@ export function renderPages(
               ctx.fillStyle = hl
               ctx.fillRect(segX, line.yPx, seg.widthPx, line.heightPx)
             }
-            const color = seg.run.color ? resolveColor(seg.run.color) : '#000000'
+            const runColor = seg.math ? seg.mathColor : seg.run.color
+            const color = runColor ? resolveColor(runColor) : '#000000'
             ctx.fillStyle = color
             // Superscript rises and subscript lowers relative to the shared
             // baseline; the shrunken size alone would leave markers sitting
