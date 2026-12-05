@@ -1,5 +1,7 @@
 /** Radicals (MathML Core msqrt / mroot with the MATH radical constants). */
+import { createCanvas } from 'canvas'
 import { describe, expect, it } from 'vitest'
+import { draw, type DrawItem, type MathBox, type MathCanvas } from '../src/index'
 import { box, k, part, r } from './helpers/layout'
 
 const rad = (base: string, deg = '', degHide = false) =>
@@ -18,7 +20,8 @@ describe('radical', () => {
       const b = box(rad(r('x')), { display })
       const base = part(b, '0:rad.base'), sign = part(b, '0:rad.radical'), rule = part(b, '0:rad.rule')
       const gap = k(display ? 'RadicalDisplayStyleVerticalGap' : 'RadicalVerticalGap')
-      expect(top(sign)).toBeLessThanOrEqual(top(base) - gap - k('RadicalRuleThickness') + 1e-9)
+      // MathML Core msqrt: the bar sits exactly gap + thickness above the radicand; a taller sign extends below.
+      expect(top(sign)).toBeCloseTo(top(base) - gap - k('RadicalRuleThickness'), 9)
       expect(bottom(sign)).toBeGreaterThanOrEqual(bottom(base) - 1e-9)
       expect(rule.ascent + rule.descent).toBeCloseTo(k('RadicalRuleThickness'), 9)
       expect(top(rule)).toBeCloseTo(top(sign), 9)
@@ -37,17 +40,33 @@ describe('radical', () => {
     expect(bottom(part(big, '0:rad.radical'))).toBeGreaterThanOrEqual(bottom(part(big, '0:rad.base')) - 1e-9)
   })
 
-  it('degree sits left of and above the radical, raised by RadicalDegreeBottomRaisePercent', () => {
+  it('degree: MathML Core mroot kerns (after-kern clamped at minus the degree width) and raise over the whole root', () => {
     const b = box(rad(r('x'), r('3')))
+    const plain = box(rad(r('x')))
     const deg = part(b, '0:rad.deg'), sign = part(b, '0:rad.radical')
-    // RadicalKernAfterDegree is negative in STIX (and larger than a digit), so the degree tucks over the sign's hook.
+    expect(k('RadicalKernAfterDegree')).toBeLessThan(-deg.width)
     expect(deg.x).toBeCloseTo(k('RadicalKernBeforeDegree'), 9)
-    expect(sign.x).toBeCloseTo(Math.max(0, k('RadicalKernBeforeDegree') + deg.width + k('RadicalKernAfterDegree')), 9)
-    expect(bottom(deg)).toBeLessThan(bottom(sign))
-    const h = sign.ascent + sign.descent
-    expect(bottom(deg)).toBeCloseTo(bottom(sign) - (k('RadicalDegreeBottomRaisePercent') / 100) * h, 9)
+    expect(sign.x).toBeCloseTo(k('RadicalKernBeforeDegree') + deg.width + Math.max(k('RadicalKernAfterDegree'), -deg.width), 9)
+    const raise = (k('RadicalDegreeBottomRaisePercent') / 100) * (plain.ascent + plain.descent) - plain.descent
+    expect(deg.y).toBeCloseTo(-raise, 9)
     const scales = b.items.flatMap(i => (i.kind === 'glyph' ? [i.scale] : []))
     expect(Math.min(...scales)).toBeCloseTo(k('ScriptScriptPercentScaleDown') / 100, 9)
+  })
+
+  it('the degree ink does not touch the radical sign ink (48 px raster)', () => {
+    const b = box(rad(r('x'), r('3')), { fontSize: 48 })
+    const deg = part(b, '0:rad.deg'), sign = part(b, '0:rad.radical')
+    const inside = (i: DrawItem, p: { x: number; width: number }) => i.kind === 'glyph' && i.x >= p.x - 1e-6 && i.x < p.x + Math.max(p.width, 1e-6)
+    const mask = (items: DrawItem[]) => {
+      const canvas = createCanvas(Math.ceil(b.width) + 4, Math.ceil(b.ascent + b.descent) + 4)
+      draw(canvas.getContext('2d') as unknown as MathCanvas, { ...b, items } as MathBox, 2, 2 + b.ascent)
+      return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+    }
+    const degInk = mask(b.items.filter(i => inside(i, deg) && i.kind === 'glyph' && i.scale < 48 / 1000 - 1e-9))
+    const signInk = mask(b.items.filter(i => i.kind === 'glyph' && i.x === sign.x))
+    let touching = 0
+    for (let a = 3; a < degInk.length; a += 4) if (degInk[a] > 32 && signInk[a] > 32) touching++
+    expect(touching).toBe(0)
   })
 
   it('degHide and an empty degree give the square root', () => {

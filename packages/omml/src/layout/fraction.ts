@@ -24,7 +24,8 @@ export function fraction(engine: Layout, node: Frac, style: Style): Box {
     const slash = ctx.glyphBox(ctx.glyphId(0x2215), style)
     const gap = ctx.k('SkewedFractionHorizontalGap', style)
     const centre = Math.max(num.width + gap / 2, slash.width / 2)
-    place(out, num, centre - gap / 2 - num.width, -ctx.k('SkewedFractionVerticalGap', style), ctx)
+    // SkewedFractionVerticalGap separates the numerator's ink bottom from the denominator's ink top.
+    place(out, num, centre - gap / 2 - num.width, -(den.ascent + ctx.k('SkewedFractionVerticalGap', style) + num.descent), ctx)
     decorate(out, 'slash', slash, centre - slash.width / 2, 0, ctx)
     place(out, den, centre + gap / 2, 0, ctx)
     out.width = Math.max(centre + gap / 2 + den.width, centre + slash.width / 2)

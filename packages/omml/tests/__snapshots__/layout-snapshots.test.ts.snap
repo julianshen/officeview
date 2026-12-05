@@ -174,7 +174,7 @@ exports[`layout cases > combo-accent-on-script lays out and matches its draw-lis
 
 exports[`layout cases > combo-quadratic lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 1742.85,
+  "ascent": 1707,
   "descent": 652,
   "items": [
     [
@@ -202,76 +202,76 @@ exports[`layout cases > combo-quadratic lays out and matches its draw-list snaps
       "g",
       1197,
       1834.556,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       3327,
       2554.556,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       1199,
       3294.778,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       1657,
       4237,
-      -742.85,
+      -707,
       1,
     ],
     [
       "g",
       3327,
       5031,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       4275,
       5554,
-      -892,
+      -1006.3,
       0.7,
     ],
     [
       "g",
       1197,
       6183.022,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       1141,
       7125.244,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       3326,
       7620.244,
-      -640,
+      -754.3,
       1,
     ],
     [
       "g",
       3328,
       8175.244,
-      -640,
+      -754.3,
       1,
     ],
     [
       "r",
       5031,
-      -1664.85,
+      -1629,
       3558.244,
       68,
     ],
@@ -850,14 +850,14 @@ exports[`layout cases > frac-nobar lays out and matches its draw-list snapshot 1
 
 exports[`layout cases > frac-skewed lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 727,
+  "ascent": 1004.6,
   "descent": 228,
   "items": [
     [
       "g",
       4274,
       0,
-      -68,
+      -537.7,
       0.7,
     ],
     [
@@ -1342,52 +1342,52 @@ exports[`layout cases > nary-sum-inline lays out and matches its draw-list snaps
 
 exports[`layout cases > rad-degree lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 982.5,
-  "descent": 282.5,
+  "ascent": 710,
+  "descent": 555,
   "items": [
     [
       "g",
       4525,
       65,
-      -377.5,
+      -140.75,
       0.55,
     ],
     [
       "g",
       1657,
-      38.55,
-      17.5,
+      65,
+      290,
       1,
     ],
     [
       "g",
       3354,
-      832.55,
+      859,
       0,
       1,
     ],
     [
       "r",
-      832.55,
-      -904.5,
+      859,
+      -632,
       559,
       68,
     ],
   ],
-  "width": 1391.55,
+  "width": 1418,
 }
 `;
 
 exports[`layout cases > rad-square lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 982.5,
-  "descent": 282.5,
+  "ascent": 710,
+  "descent": 555,
   "items": [
     [
       "g",
       1657,
       0,
-      17.5,
+      290,
       1,
     ],
     [
@@ -1400,7 +1400,7 @@ exports[`layout cases > rad-square lays out and matches its draw-list snapshot 1
     [
       "r",
       794,
-      -904.5,
+      -632,
       559,
       68,
     ],
@@ -1411,14 +1411,14 @@ exports[`layout cases > rad-square lays out and matches its draw-list snapshot 1
 
 exports[`layout cases > rad-tall lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 1615.5,
-  "descent": 832.5,
+  "ascent": 1435,
+  "descent": 1013,
   "items": [
     [
       "g",
       1659,
       0,
-      567.5,
+      748,
       1,
     ],
     [
@@ -1445,7 +1445,7 @@ exports[`layout cases > rad-tall lays out and matches its draw-list snapshot 1`]
     [
       "r",
       1177,
-      -1537.5,
+      -1357,
       555,
       68,
     ],

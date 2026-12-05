@@ -51,7 +51,8 @@ describe('fraction', () => {
     expect(num.x + num.width).toBeLessThanOrEqual(centre)
     expect(den.x).toBeGreaterThanOrEqual(centre)
     expect(den.x - (num.x + num.width)).toBeCloseTo(k('SkewedFractionHorizontalGap'), 9)
-    expect(den.y - num.y).toBeCloseTo(k('SkewedFractionVerticalGap'), 9)
+    // SkewedFractionVerticalGap is between the ink of the numerator's bottom and the denominator's top.
+    expect(top(den) - bottom(num)).toBeCloseTo(k('SkewedFractionVerticalGap'), 9)
   })
 
   it('lin is one baseline: num, slash, den left to right at full size', () => {
