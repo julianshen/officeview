@@ -6,6 +6,7 @@ import { createCanvas } from 'canvas'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MathBox, MathFont } from '@officeview/omml'
 import { buildTextIndex, createRecordingContext, type TextSpan } from '../src/core/search'
+import { RECORD_TEXT } from '../src/core/text-recording'
 import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, renderPages, type LineBox, type Segment } from '../src/docx/layout'
 import { loadMathFont, mathContextOf, type DocxMathContext } from '../src/docx/math-font'
@@ -97,6 +98,8 @@ describe('a display equation', () => {
     const segs = mathSegs(lines)
     expect(segs.length).toBeGreaterThanOrEqual(2)
     expect(lines.length).toBe(segs.length)
+    // At least one line has break opportunities, so the fit check below is not vacuous.
+    expect(segs.filter(seg => seg.math!.breaks!.length > 0).length).toBeGreaterThan(0)
     for (const [i, seg] of segs.entries()) {
       expect(lines[i].segs).toEqual([seg])
       const box = seg.math!
@@ -112,6 +115,12 @@ describe('a display equation', () => {
     const { xs, boxes } = paintedXs(doc, m)
     expect(xs.length).toBe(segs.length)
     xs.forEach((x, i) => expect(x).toBeCloseTo(CONTENT_X + boxes[i].x!, 6))
+
+    // The painter records the linear text once, on the first line, whatever recorder is listening.
+    const recordText = vi.fn()
+    const recording = Object.assign(createCanvas(600, 1200).getContext('2d') as unknown as CanvasRenderingContext2D, { [RECORD_TEXT]: recordText })
+    renderPages(pages, recording)
+    expect(recordText.mock.calls.map(call => call[0])).toEqual([LONG])
 
     const spans: TextSpan[] = []
     renderPages(pages, createRecordingContext(createCanvas(600, 1200).getContext('2d') as unknown as CanvasRenderingContext2D, spans))
@@ -138,6 +147,19 @@ describe('a display equation', () => {
     expect(glyphs(b[0]).at(-1)).not.toBe(plus)
     expect(glyphs(a[0]).at(-1)).toBe(plus)
     expect(glyphs(a[1])[0]).not.toBe(plus)
+  })
+
+  it('with m:dispDef off and no m:jc the package leaves placement to the paragraph, which stays centred', async () => {
+    const doc = await load(`<w:p><m:oMathPara><m:oMath>${mr('x+y=z')}</m:oMath></m:oMathPara></w:p>${section(9360)}`, `<m:mathPr><m:dispDef m:val="0"/></m:mathPr>`)
+    const m = measure()
+    const pages = layoutDocx(doc, m, { math: context(doc) })
+    const line = pages[0].lines[0]
+    const seg = mathSegs([line])[0]
+    expect(seg.text).toBe('x+y=z')
+    expect(line.align).toBe('center')
+    const { xs, boxes } = paintedXs(doc, m)
+    expect(xs.length).toBe(1)
+    expect(xs[0] + boxes[0].width / 2).toBeCloseTo(CONTENT_X + 624 / 2, 6)
   })
 
   it('a refused oMathPara keeps stage 0: linear text, centred, and the page says so', async () => {
