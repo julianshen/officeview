@@ -112,6 +112,12 @@ export class Ctx {
     this.count()
     return { kind: 'rule' as const, x, y, w, h }
   }
+
+  /** A straight stroke from (x1, y1) to (x2, y2), `thickness` thick, centred on that segment. */
+  line(x1: number, y1: number, x2: number, y2: number, thickness: number) {
+    this.count()
+    return { kind: 'line' as const, x: x1, y: y1, w: x2 - x1, h: y2 - y1, thickness }
+  }
 }
 
 /** Places `child` in `parent` at (x, y) (y down, child baseline), carrying its parts. Does not change metrics. */

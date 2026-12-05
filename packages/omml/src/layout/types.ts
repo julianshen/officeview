@@ -9,6 +9,11 @@ export type DrawItem =
   | { kind: 'glyph'; glyphId: number; x: number; y: number; scale: number }
   /** `x`, `y`: the top-left corner. */
   | { kind: 'rule'; x: number; y: number; w: number; h: number }
+  /**
+   * A straight stroke `thickness` thick, centred on the segment from (x, y) to (x + w, y + h). `w` and `h` are signed;
+   * the fields match `rule`'s so code that offsets or checks rules handles lines unchanged.
+   */
+  | { kind: 'line'; x: number; y: number; w: number; h: number; thickness: number }
 
 /** A named rectangle for tests and tooling. `y` is its baseline; paths look like `0:frac.num/1:run`. */
 export type LayoutPart = { path: string; x: number; y: number; width: number; ascent: number; descent: number }

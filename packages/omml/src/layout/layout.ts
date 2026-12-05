@@ -11,6 +11,7 @@ import { charClass, interAtomSpace, resolveBins } from './classes'
 import { accent, bar } from './decorations'
 import { delimiter } from './delimiter'
 import { fraction } from './fraction'
+import { borderBox } from './border'
 import { boxed, phantom } from './group'
 import { limit, naryHead } from './nary'
 import { radical } from './radical'
@@ -151,6 +152,7 @@ export class Layout {
       case 'bar': return bar(this, node, style)
       case 'phant': return phantom(this, node, style)
       case 'box': return boxed(this, node, style)
+      case 'borderBox': return borderBox(this, node, style)
       default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
     }
   }
@@ -267,7 +269,10 @@ function placeLines(lines: MathBox[], jc: MathTree['jc'], width: number, ctx: Ct
 function finiteBox(box: MathBox): boolean {
   if (![box.width, box.ascent, box.descent].every(Number.isFinite)) return false
   for (const i of box.items) {
-    if (i.kind === 'glyph' ? !(Number.isFinite(i.x) && Number.isFinite(i.y) && i.scale > 0 && Number.isFinite(i.scale)) : ![i.x, i.y, i.w, i.h].every(Number.isFinite)) return false
+    const ok = i.kind === 'glyph' ? Number.isFinite(i.x) && Number.isFinite(i.y) && i.scale > 0 && Number.isFinite(i.scale)
+      : i.kind === 'line' ? [i.x, i.y, i.w, i.h, i.thickness].every(Number.isFinite)
+        : [i.x, i.y, i.w, i.h].every(Number.isFinite)
+    if (!ok) return false
   }
   return (box.parts ?? []).every(p => [p.x, p.y, p.width, p.ascent, p.descent].every(Number.isFinite))
 }
