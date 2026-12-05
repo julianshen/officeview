@@ -122,27 +122,44 @@ function observe(ctx: CanvasRenderingContext2D, w: number, h: number, scale: num
 const root = resolve(import.meta.dir, '../..')
 const versionOf = (p: string) => (JSON.parse(readFileSync(p, 'utf8')) as { version: string }).version
 
+/** Where the bundled math font lives on disk. */
+const bundledMathFontPath = () => fileURLToPath(stixTwoMathUrl().href)
+
 /**
- * The math font read from disk, for `officeMath`. One function for the whole process: the painter remembers the
- * loaded font by this function's identity, so a fresh function per request would parse the font every time.
+ * The math font at a path, for `officeMath`: one outcome drives both the layout fingerprint (`id`) and what the painter
+ * reads (`read`), so a document's key always says which font its equations were laid out with.
+ * - Read: `id` is the first 12 hex digits of the file's SHA-256 (the layout depends on its metrics) and `read` hands
+ *   the bytes over. Remembered for the process, and `read` is one function per path: the painter remembers the loaded
+ *   font by that function's identity, so a fresh function per request would parse the font every time.
+ * - Unreadable (missing, unreadable): `id` is `unavailable` and `read` rejects, so the painter keeps every equation's
+ *   linear text with a diagnostic and the document still opens. Not remembered: a later open reads the file again.
  */
-const mathFontPath = () => fileURLToPath(stixTwoMathUrl().href)
-/** The font file, read once per process: the fingerprint hashes it and the painter parses it. */
-let mathFontBytes: Buffer | undefined
-const mathFontFile = () => mathFontBytes ??= readFileSync(mathFontPath())
-const readMathFont = async () => mathFontFile()
-let mathFontPrefix: string | undefined
-/** The first 12 hex digits of the math font file's SHA-256: the layout depends on its metrics. */
-const mathFontId = () => mathFontPrefix ??= createHash('sha256').update(mathFontFile()).digest('hex').slice(0, 12)
+export interface MathFontOutcome { id: string; read: () => Promise<Uint8Array> }
+const mathFonts = new Map<string, MathFontOutcome>()
+function mathFontAt(path: string): MathFontOutcome {
+  const known = mathFonts.get(path)
+  if (known) return known
+  let bytes: Buffer
+  try { bytes = readFileSync(path) } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return { id: 'unavailable', read: () => Promise.reject(new Error(`the math font could not be read: ${reason}`)) }
+  }
+  const outcome = { id: createHash('sha256').update(bytes).digest('hex').slice(0, 12), read: async () => bytes }
+  mathFonts.set(path, outcome)
+  return outcome
+}
 
 /** Server render options. */
 export interface HostOptions {
   /** Draw Word equations as math, in the bundled STIX Two Math read from disk (default false: equations stay linear text). */
   officeMath?: boolean
+  /** @internal TEST-ONLY: where the math font is read from (default: the bundled file). */
+  mathFontPath?: string
 }
 
-/** §9.3 layoutFingerprint inputs: officeview + backend versions, the font set, locale, policy, and (only with `officeMath`) the math font. */
-export function layoutFingerprint(contentPolicyId: string, options: HostOptions = {}): string {
+/** §9.3 layoutFingerprint inputs: officeview + backend versions, the font set, locale, policy, and (only with `officeMath`)
+ * the math font (`omml:unavailable` when it cannot be read). `math`: the outcome the caller paints with, when it has one. */
+export function layoutFingerprint(contentPolicyId: string, options: HostOptions = {}, math?: MathFontOutcome): string {
   const pack = loadPack()
   const h = createHash('sha256')
   h.update(`officeview@${versionOf(resolve(root, 'package.json'))}\n`)
@@ -151,7 +168,7 @@ export function layoutFingerprint(contentPolicyId: string, options: HostOptions 
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
   h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/1\n`)
   h.update(`locale=en-US\npolicy=${contentPolicyId}\n`)
-  if (options.officeMath) h.update(`omml:${mathFontId()}\n`)
+  if (options.officeMath) h.update(`omml:${(math ?? mathFontAt(options.mathFontPath ?? bundledMathFontPath())).id}\n`)
   return h.digest('hex')
 }
 
@@ -291,13 +308,15 @@ export class DocumentHost {
   /** Sets the host's render options (a pool worker's init sets them before its first open: the fingerprint is part of every document's key). */
   configure(options: HostOptions): void {
     this.hostOptions = options
-    this.paintOptions = options.officeMath ? { registerFont, officeMath: true, mathFont: readMathFont } : { registerFont }
+    this.paintOptions = options.officeMath ? { registerFont, officeMath: true } : { registerFont }
   }
 
   async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode } = {}): Promise<OpenResult> {
     const sheetMode = o.sheetMode ?? 'units'
     const contentPolicyId = contentPolicy === 'full' ? 'full@1' : 'visible-only@1'
-    const fingerprint = layoutFingerprint(contentPolicyId, this.hostOptions)
+    // One read of the math font decides both the key and what this open's equations are painted with.
+    const math = this.hostOptions.officeMath ? mathFontAt(this.hostOptions.mathFontPath ?? bundledMathFontPath()) : undefined
+    const fingerprint = layoutFingerprint(contentPolicyId, this.hostOptions, math)
     const key = `${docRef}|${contentPolicyId}|${fingerprint}`
     let doc = this.docs.get(key)
     if (!doc) {
@@ -315,7 +334,7 @@ export class DocumentHost {
       if (!lazy) this.engineParses++
       const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
-      const paintables = lazy ? undefined : await getPaintables(parsed, this.paintOptions)
+      const paintables = lazy ? undefined : await getPaintables(parsed, math ? { ...this.paintOptions, mathFont: math.read } : this.paintOptions)
       this.parses++
       if (paintables) this.paintablesBuilt++
       const raw = paintables ? paintables.map((p) => ({ widthPx: p.spec.widthPx, heightPx: p.spec.heightPx })) : xlsx!.sheets.map(staticSheetSpec)
