@@ -112,6 +112,27 @@ describe('a display equation', () => {
     })
   }
 
+  // A paragraph's own w:jc must not move a placed display equation: the package's jc placement wins.
+  for (const wjc of ['center', 'right', 'both'] as const) {
+    it(`w:jc=${wjc} on the paragraph leaves centred and centerGroup equations where they are without it`, async () => {
+      const m = measure()
+      const painted = async (pPr: string, oMathPara: string) => paintedXs(await load(`<w:p>${pPr}${oMathPara}</w:p>${section(9360)}`), m).xs
+      const centred = `<m:oMathPara>${jcPr('center')}<m:oMath>${mr('x+y=z')}</m:oMath></m:oMathPara>`
+      const group = `<m:oMathPara>${jcPr('centerGroup')}<m:oMath>${mr('a=1')}</m:oMath><m:oMath>${mr('b+c+d+e=2')}</m:oMath></m:oMathPara>`
+      const withJc = `<w:pPr><w:jc w:val="${wjc}"/></w:pPr>`
+      // Without m:jc the paragraph's w:jc reaches the stage 0 alignment (the package still places by defJc centerGroup).
+      const defaulted = `<m:oMathPara><m:oMath>${mr('a=1')}</m:oMath><m:oMath>${mr('b+c+d+e=2')}</m:oMath></m:oMathPara>`
+      const stage0 = layoutDocx(await load(`<w:p>${withJc}${defaulted}</w:p>${section(9360)}`), m)[0].lines
+      expect(stage0[0].align).toBe(wjc === 'both' ? 'justify' : wjc)
+      for (const oMathPara of [centred, group, defaulted]) {
+        const expected = await painted('', oMathPara)
+        const actual = await painted(withJc, oMathPara)
+        expect(actual.length).toBe(expected.length)
+        actual.forEach((x, i) => expect(Math.abs(x - expected[i])).toBeLessThanOrEqual(1e-6))
+      }
+    })
+  }
+
   it('breaks a long equation into lines that fit the content width, recording its linear text once', async () => {
     const contentTwips = 4500 // 300 px
     const contentWidth = contentTwips / 15
