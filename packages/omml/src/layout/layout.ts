@@ -8,7 +8,8 @@ import { DEFAULT_MATH_SETTINGS } from '../settings'
 import type { MathNode, MathRow, MathTree } from '../tree'
 import { defaultItalic, styledCodePoint } from './alphanumeric'
 import { charClass, interAtomSpace, resolveBins } from './classes'
-import { Ctx } from './style'
+import { fraction } from './fraction'
+import { asSlot, Ctx } from './style'
 import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
 
 /** One atom of a row: a box, plus the part paths (relative to the row) whose rectangles include it. */
@@ -60,12 +61,21 @@ export class Layout {
     return boxes
   }
 
-  node(node: Exclude<MathNode, { kind: 'run' }>, _style: Style): Box {
-    throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
+  /** A row laid out as a named slot of its structure. */
+  slot(name: string, nodes: MathRow, style: Style): Box {
+    return asSlot(name, this.row(nodes, style), this.ctx)
+  }
+
+  node(node: Exclude<MathNode, { kind: 'run' }>, style: Style): Box {
+    switch (node.kind) {
+      case 'frac': return fraction(this, node, style)
+      default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
+    }
   }
 
   /** Places atoms left to right on one baseline, adding inter-atom space, and builds the row's parts. */
-  place(atoms: Atom[], style: Style): Box {
+  /** `names`: when given, each atom's internal parts keep their own paths and the atom gets that part name (if non-slot). */
+  place(atoms: Atom[], style: Style, names?: string[]): Box {
     const row = emptyBox()
     const rects = new Map<string, { left: number; right: number; ascent: number; descent: number }>()
     const classes = resolveBins(atoms.map(a => a.box.cls))
@@ -86,6 +96,8 @@ export class Layout {
           } else rects.set(path, { left: x, right: x + b.width, ascent: b.ascent, descent: b.descent })
         }
         for (const p of b.parts) row.parts.push({ ...p, path: atom.prefix + p.path, x: p.x + x })
+        const name = names?.[i]
+        if (name && !b.parts.some(p => p.path === name)) row.parts.push({ path: name, x, y: 0, width: b.width, ascent: b.ascent, descent: b.descent })
       }
       x += b.width
     }
