@@ -5,6 +5,7 @@
  */
 import { paintChartPlaceholder } from '../drawing/content-paint'
 import type { DocxMathContext } from './math-font'
+import { blocksHaveMath } from './math-blocks'
 import type { DocxBlock, DocxDocument, DocxImage, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
@@ -637,7 +638,6 @@ export interface DocxLayoutOptions {
 }
 
 const lineHasMath = (line: LineBox): boolean => line.segs.some(seg => seg.run.math !== undefined)
-const blocksHaveMath = (blocks: DocxBlock[] | undefined): boolean => (blocks ?? []).some(block => (block.kind === 'p' ? [block.paragraph] : block.table.rows.flatMap(row => row.cells.flatMap(cell => cell.paragraphs))).some(paragraph => paragraph.runs.some(run => run.math !== undefined)))
 
 function markMathLinearFallback(pages: PageLayout[]): void {
   for (const page of pages) {

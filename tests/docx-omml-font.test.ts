@@ -6,9 +6,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
 import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx } from '../src/docx/layout'
-import { docHasMath, loadMathFont } from '../src/docx/math-font'
+import { docHasMath } from '../src/docx/math-blocks'
+import { loadMathFont } from '../src/docx/math-font'
 import { parseDocx } from '../src/docx/parse'
-import { getPaintables } from '../src/render/paint'
+import { getPaintables, mathLayoutOptions } from '../src/render/paint'
 
 const NS = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 const TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
@@ -115,5 +116,35 @@ describe('a font that cannot load', () => {
     expect(paintables.length).toBe(1)
     const ctx = createCanvas(816, 1056).getContext('2d') as unknown as CanvasRenderingContext2D
     expect(() => paintables[0].paint(ctx)).not.toThrow()
+  })
+})
+
+describe('the paint path turns a failed font load into the page diagnostic', () => {
+  it('a rejected read becomes mathUnavailable with its reason, and layout marks the page', async () => {
+    const doc = await withEquation()
+    const options = await mathLayoutOptions(doc, { officeMath: true, mathFont: () => Promise.reject(new Error('offline')) })
+    expect(options).toEqual({ mathUnavailable: 'offline' })
+    expect(layoutDocx(doc, measure(), options)[0].diagnostics).toEqual(['math-linear-fallback'])
+  })
+
+  it('bytes that are not a font also become mathUnavailable', async () => {
+    const options = await mathLayoutOptions(await withEquation(), { officeMath: true, mathFont: async () => new Uint8Array(16) })
+    expect(options?.mathUnavailable).toMatch(/refused/)
+    expect(options?.math).toBeUndefined()
+  })
+
+  it('a loaded font gives the math context with the document settings, and no diagnostic', async () => {
+    const doc = await withEquation()
+    const read = async () => fontBytes()
+    const options = await mathLayoutOptions(doc, { officeMath: true, mathFont: read })
+    expect(options?.mathUnavailable).toBeUndefined()
+    expect(options?.math?.font).toBeTruthy()
+    expect(options?.math?.settings.mathFont).toBe('Cambria Math')
+    expect(layoutDocx(doc, measure(), options)[0].diagnostics).toBeUndefined()
+  })
+
+  it('the flag off, or no equation, gives no options', async () => {
+    expect(await mathLayoutOptions(await withEquation(), { mathFont: () => Promise.reject(new Error('x')) })).toBeUndefined()
+    expect(await mathLayoutOptions(await withoutEquation(), { officeMath: true, mathFont: () => Promise.reject(new Error('x')) })).toBeUndefined()
   })
 })

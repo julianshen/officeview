@@ -4,7 +4,7 @@
  */
 import { DEFAULT_MATH_SETTINGS, loadFont, parseMathSettings, type MathFont, type MathSettings } from '@officeview/omml'
 import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
-import type { DocxBlock, DocxDocument, DocxParagraph } from './types'
+import type { DocxDocument } from './types'
 import { ommlNode } from './omml'
 
 /** What layout needs to draw equations: the loaded font and the document's `m:mathPr`. */
@@ -33,20 +33,6 @@ export function loadMathFont(read: MathFontReader = readBundledFont): Promise<Ma
   loads.set(read, loading)
   loading.catch(() => { if (loads.get(read) === loading) loads.delete(read) })
   return loading
-}
-
-const hasMath = (paragraphs: DocxParagraph[]): boolean => paragraphs.some(paragraph => paragraph.runs.some(run => run.math !== undefined))
-const blocksHaveMath = (blocks: DocxBlock[] | undefined): boolean => (blocks ?? []).some(block => block.kind === 'p' ? hasMath([block.paragraph]) : block.table.rows.some(row => row.cells.some(cell => hasMath(cell.paragraphs))))
-
-/** True when a run in the body, a table, a header, a footer or a note carries an equation. */
-export function docHasMath(doc: DocxDocument): boolean {
-  for (const section of doc.sections) {
-    if (blocksHaveMath(section.blocks ?? section.paragraphs.map(paragraph => ({ kind: 'p', paragraph })))) return true
-    for (const kind of ['header', 'footer', 'firstHeader', 'firstFooter'] as const) {
-      if (blocksHaveMath(section[`${kind}Blocks`] ?? section[kind]?.map(paragraph => ({ kind: 'p', paragraph })))) return true
-    }
-  }
-  return [...(doc.footnotes ?? []), ...(doc.endnotes ?? [])].some(note => blocksHaveMath(note.blocks))
 }
 
 /** The math context for a document: its font plus its `m:mathPr` (the package's defaults when it has none). */

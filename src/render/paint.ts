@@ -8,7 +8,7 @@ import type { FontDiagnostic } from '../core/fonts/types'
  * used by <OfficeDoc> (React) and the pixel-diff/golden harness.
  */
 import { collectDocImages, createMeasurer, layoutDocx, pageChartBound, pageChartBoxes, renderPages, type DocxLayoutOptions } from '../docx/layout'
-import { docHasMath, loadMathFont, mathContextOf } from '../docx/math-font'
+import { docHasMath } from '../docx/math-blocks'
 import { fontFamilyCss as fontFamilyCssDocx } from '../docx/styles'
 import { decodeImageAsset, releaseDecodedImage, type ImageCandidates, type ImageDecodeFn } from '../core/images'
 import { inheritedCanvasLang } from '../core/text-metrics'
@@ -251,7 +251,10 @@ export interface PaintOptions {
    * off by default, which keeps each equation's linear text as it has always been.
    */
   officeMath?: boolean
-  /** @internal Where the math font's bytes come from (the server reads the file; tests count and fail the read). */
+  /**
+   * @internal Where the math font's bytes come from (the server reads the file; tests count and fail the read). Pass
+   * the same function every call: the loaded font is remembered by the function's identity.
+   */
   mathFont?: () => Promise<ArrayBuffer | Uint8Array>
   /** @internal The slide appearance chunk's loader (tests inject a failure). */
   __appearanceLoader?: () => Promise<{ enrichSlideAppearance: (doc: PptxDocument) => Promise<void> }>
@@ -366,9 +369,12 @@ export function collectCachedPictures(nodes: ContentCarrier[]): ContentImageAsse
 /** The receiving document for its transferred chart models (spec 6.4). */
 export const chartReceiver = (doc: object, options?: PaintOptions) => ({ owner: doc, ...(options?.chartProfile ? { profile: options.chartProfile } : {}), ...(options?.chartContext ? { context: options.chartContext } : {}), ...(options?.chartParent ? { parent: options.chartParent } : {}) })
 /** The math context for layout: loaded only with `officeMath` and an equation, and a failed load becomes a diagnostic. */
-async function mathLayoutOptions(doc: DocxDocument, options?: PaintOptions): Promise<DocxLayoutOptions | undefined> {
+/** @internal */
+export async function mathLayoutOptions(doc: DocxDocument, options?: PaintOptions): Promise<DocxLayoutOptions | undefined> {
   if (!options?.officeMath || !docHasMath(doc)) return undefined
   try {
+    // Loaded here, not at the top: the math package and its font reader stay out of the eager bundle.
+    const { loadMathFont, mathContextOf } = await import('../docx/math-font')
     return { math: mathContextOf(doc, await loadMathFont(options.mathFont)) }
   } catch (error) {
     return { mathUnavailable: error instanceof Error ? error.message : String(error) }
