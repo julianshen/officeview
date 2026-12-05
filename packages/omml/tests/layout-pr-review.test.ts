@@ -1,7 +1,7 @@
-/** PR #142 review: a continuation aligned by alnAt is filled against the width left after its alignment offset. */
+/** PR #142 review: alnAt continuations fill against the width left after alignment; eqArr rows align at the marked atom. */
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_MATH_SETTINGS, type MathBox, type MathSettings } from '../src/index'
-import { lay, NS, r } from './helpers/layout'
+import { box, glyphOf, lay, NS, r } from './helpers/layout'
 
 const para = (...eqs: string[]) => `<m:oMathPara ${NS}>${eqs.map(e => `<m:oMath>${e}</m:oMath>`).join('')}</m:oMathPara>`
 const settings = (over: Partial<MathSettings>) => ({ ...DEFAULT_MATH_SETTINGS, wrapIndent: 0, ...over })
@@ -22,5 +22,17 @@ describe('PR review: alnAt continuations break before overflowing', () => {
   it('every line after the aligned one keeps the ordinary continuation indent', () => {
     const lines = lay(para(r('aaaa=b') + brk('+c+d+e', 1)), { width: 5000, settings: settings({ wrapIndent: 1440 }) }).lines
     for (const line of lines.slice(2)) expect(line.x).toBeCloseTo(72, 9)
+  })
+})
+
+describe('PR review: equation-array rows align at the marked atom itself', () => {
+  const eqArr = (rows: string[]) => `<m:eqArr>${rows.map(row => `<m:e>${row}</m:e>`).join('')}</m:eqArr>`
+  const aln = (t: string) => `<m:r><m:rPr><m:aln/></m:rPr><m:t>${t}</m:t></m:r>`
+  const EQ = glyphOf(0x3d)
+
+  it('a continuation row with an empty left side puts its = under the first row’s =', () => {
+    const b = box(eqArr([r('x') + aln('=1'), aln('=2')]))
+    const [first, second] = b.items.filter(i => i.kind === 'glyph' && i.glyphId === EQ).sort((p, q) => p.y - q.y).map(i => i.x)
+    expect(second).toBeCloseTo(first, 9)
   })
 })

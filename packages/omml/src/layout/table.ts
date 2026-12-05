@@ -90,8 +90,10 @@ export function matrix(engine: Layout, node: Matrix, style: Style): Box {
 
 /**
  * Equation arrays (`m:eqArr`, plan ruling 7). Each row is placed whole (so spacing across an alignment point is the
- * row's own), then cut at its alignment points into segments; the space before an alignment point belongs to the
- * segment it starts. Segment columns alternate right- and left-aligned, starting right-aligned (amsmath `align`); a
+ * row's own), then cut at its alignment points into segments. A segment starts at its marked atom itself, so the
+ * space before an alignment point stays in the segment before it and every row aligns at the marked atom, including
+ * a row whose left side is empty (PR #142 review; this replaces the stage 3 ruling that gave that space to the new
+ * segment). Segment columns alternate right- and left-aligned, starting right-aligned (amsmath `align`); a
  * row with no alignment point is centred over the array.
  */
 export function equationArray(engine: Layout, node: EqArr, style: Style): Box {
@@ -105,12 +107,13 @@ export function equationArray(engine: Layout, node: EqArr, style: Style): Box {
     const aligned = cuts.length > 0
     const bounds = [0, ...cuts.filter(i => i > 0), atoms.length]
     if (aligned && cuts[0] === 0) bounds.splice(1, 0, 0)
-    // Kids are one per atom, in order; a segment spans from the end of the atom before it to the end of its last.
-    const endOf = (i: number) => (i <= 0 ? 0 : box.kids[i - 1].x + box.kids[i - 1].box.width)
+    // Kids are one per atom, in order; a segment spans from the start of its first atom to the start of the next
+    // segment's first atom (the row's end for the last).
+    const startOf = (i: number) => (i <= 0 ? 0 : i >= atoms.length ? box.width : box.kids[i].x)
     const segs: Seg[] = []
     for (let k = 0; k + 1 < bounds.length; k++) {
       const from = bounds[k], to = bounds[k + 1]
-      segs.push({ from, to, start: endOf(from), end: k + 2 === bounds.length ? box.width : endOf(to) })
+      segs.push({ from, to, start: startOf(from), end: startOf(to) })
     }
     ctx.spend(segs.length)
     return { box, aligned, segs }
