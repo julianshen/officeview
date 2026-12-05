@@ -12,7 +12,7 @@ import { accent, bar } from './decorations'
 import { delimiter } from './delimiter'
 import { fraction } from './fraction'
 import { borderBox } from './border'
-import { breakOpportunities, fillLines, type Opportunity } from './breaking'
+import { breakOpportunities, fillLines, type LineSpec, type Opportunity } from './breaking'
 import { boxed, phantom } from './group'
 import { groupChar } from './group-char'
 import { limit, naryHead } from './nary'
@@ -324,7 +324,7 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
   const indent = s.dispDef ? ctx.twips(s.wrapIndent) : 0
   // With dispDef off the paragraph places continuations (Word): no indent and no right alignment.
   const wrapRight = s.dispDef && s.wrapRight
-  const avail = (line: number) => Math.max(0, width - left - right - (line > 0 && !wrapRight ? indent : 0))
+  const rowClasses = resolveBins(atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
   // Under brkBin=repeat a minus is written by brkBinSub: its first character ends the line, the second starts the next.
   const operator = (o: Opportunity, end: boolean): Box => {
     const atom = atoms[o.index].box
@@ -335,15 +335,8 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
     box.cls = 'bin'
     return box
   }
-  // The fill measures each line as it will be placed: a repeated operator adds its width and the space after it; a
-  // rewritten end operator changes by its width difference; edge operators keep their binary spacing (below).
-  const kid = (i: number) => row.kids[i]
-  const after = (i: number) => (i + 1 < atoms.length ? kid(i + 1).x - (kid(i).x + kid(i).box.width) : 0)
-  const specs = fillLines(atoms.length, opportunities, i => kid(i).x, i => kid(i).x + kid(i).box.width,
-    o => operator(o, false).width + after(o.index), avail, units => ctx.spend(units), o => (o.kind === 'before' ? 0 : operator(o, true).width - atoms[o.index].box.width))
-  if (specs.length === 1) return whole()
-  const rowClasses = resolveBins(atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
-  const placed = specs.map((spec, n) => {
+  /** The atoms of line n as it is placed, with its substituted and edge operators. */
+  const lineAtomsOf = (spec: LineSpec, n: number): Atom[] => {
     const lineAtoms = atoms.slice(spec.from, spec.to)
     if (spec.brokenBy && spec.brokenBy.kind !== 'before') lineAtoms[lineAtoms.length - 1] = { ...lineAtoms[lineAtoms.length - 1], box: operator(spec.brokenBy, true) }
     if (spec.lead) lineAtoms.unshift({ ...atoms[spec.lead.index], box: operator(spec.lead, false) })
@@ -354,26 +347,53 @@ function displayLines(engine: Layout, eq: MathRow, style: Style, equation: numbe
     // Likewise one that ends a line keeps its binary space on its left.
     const last = lineAtoms.length - 1
     if (spec.brokenBy && spec.brokenBy.kind !== 'before' && rowClasses[spec.brokenBy.index].left === 'bin') lineAtoms[last] = { ...lineAtoms[last], box: { ...lineAtoms[last].box, edges: { left: 'bin', right: 'ord' } } }
-    const box = engine.place(lineAtoms, style)
-    const line = finish(box, equation)
-    line.breaks = breakXs(box, breakOpportunities(lineAtoms, s, minus))
-    return { line, box, atoms: lineAtoms }
+    return lineAtoms
+  }
+  // The first line, placed once as soon as the fill has chosen it: alnAt aligns under its operators (1-based,
+  // relations and binary operators of the row itself, classified on the whole row: an operator that ends the first
+  // line is still an operator there), and the fill needs those x to measure an aligned continuation.
+  let first: { spec: LineSpec; atoms: Atom[]; box: Box; operatorXs: number[] } | undefined
+  const firstLine = (spec: LineSpec) => {
+    if (first?.spec !== spec) {
+      const lineAtoms = lineAtomsOf(spec, 0)
+      const box = engine.place(lineAtoms, style)
+      const operatorXs = lineAtoms.flatMap((a, i) => {
+        const k = spec.from + i
+        return a.top && (rowClasses[k].left === 'rel' || rowClasses[k].left === 'bin') ? [box.kids[i].x] : []
+      })
+      first = { spec, atoms: lineAtoms, box, operatorXs }
+    }
+    return first
+  }
+  /** x (from left) of line n when it is placed under the alnAt-th operator of the first line, else undefined. */
+  const alignedX = (n: number, lines: readonly LineSpec[]) => {
+    const by = n > 0 ? lines[n - 1].brokenBy : undefined
+    return by?.forced && by.alnAt !== undefined ? firstLine(lines[0]).operatorXs[by.alnAt - 1] : undefined
+  }
+  // A continuation is filled against the width left after its offset: the alnAt alignment, else the indent.
+  const avail = (n: number, lines: readonly LineSpec[]) => Math.max(0, width - left - right - (alignedX(n, lines) ?? (n > 0 && !wrapRight ? indent : 0)))
+  // The fill measures each line as it will be placed: a repeated operator adds its width and the space after it; a
+  // rewritten end operator changes by its width difference; edge operators keep their binary spacing (above).
+  const kid = (i: number) => row.kids[i]
+  const after = (i: number) => (i + 1 < atoms.length ? kid(i + 1).x - (kid(i).x + kid(i).box.width) : 0)
+  const specs = fillLines(atoms.length, opportunities, i => kid(i).x, i => kid(i).x + kid(i).box.width,
+    o => operator(o, false).width + after(o.index), avail, units => ctx.spend(units), o => (o.kind === 'before' ? 0 : operator(o, true).width - atoms[o.index].box.width))
+  if (specs.length === 1) return whole()
+  const placed = specs.map((spec, n) => {
+    const { atoms: lineAtoms, box } = n === 0 ? firstLine(spec) : { atoms: lineAtomsOf(spec, n), box: undefined }
+    const placedBox = box ?? engine.place(lineAtoms, style)
+    const line = finish(placedBox, equation)
+    line.breaks = breakXs(placedBox, breakOpportunities(lineAtoms, s, minus))
+    return line
   })
-  // Operators of the first line, for alnAt (1-based, relations and binary operators of the row itself).
-  // Classified on the whole row: an operator that ends the first line is still an operator there.
-  const first = placed[0]
-  const operatorXs = first.atoms.flatMap((a, i) => {
-    const k = specs[0].from + i
-    return a.top && (rowClasses[k].left === 'rel' || rowClasses[k].left === 'bin') ? [first.box.kids[i].x] : []
-  })
-  placed.forEach(({ line }, i) => {
-    const alnAt = specs[i - 1]?.brokenBy?.forced ? specs[i - 1].brokenBy!.alnAt : undefined
+  placed.forEach((line, i) => {
+    const aligned = alignedX(i, specs)
     if (i === 0) line.x = left
-    else if (alnAt !== undefined && operatorXs[alnAt - 1] !== undefined) line.x = left + operatorXs[alnAt - 1]
+    else if (aligned !== undefined) line.x = left + aligned
     else if (wrapRight) line.x = width - right - line.width
     else line.x = left + indent
   })
-  return placed.map(p => p.line)
+  return placed
 }
 
 export function layout(tree: MathTree, options: LayoutOptions): MathLayout | LayoutRefusal {

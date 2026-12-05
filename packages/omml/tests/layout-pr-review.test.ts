@@ -1,0 +1,26 @@
+/** PR #142 review: a continuation aligned by alnAt is filled against the width left after its alignment offset. */
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_MATH_SETTINGS, type MathBox, type MathSettings } from '../src/index'
+import { lay, NS, r } from './helpers/layout'
+
+const para = (...eqs: string[]) => `<m:oMathPara ${NS}>${eqs.map(e => `<m:oMath>${e}</m:oMath>`).join('')}</m:oMathPara>`
+const settings = (over: Partial<MathSettings>) => ({ ...DEFAULT_MATH_SETTINGS, wrapIndent: 0, ...over })
+const brk = (t: string, alnAt?: number) => `<m:r><m:rPr><m:brk${alnAt ? ` m:alnAt="${alnAt}"` : ''}/></m:rPr><m:t>${t}</m:t></m:r>`
+const glyphs = (line: MathBox) => line.items.filter(i => i.kind === 'glyph').length
+
+describe('PR review: alnAt continuations break before overflowing', () => {
+  it('a continuation aligned under the first line’s = breaks so it ends within the width', () => {
+    const width = 5000
+    const lines = lay(para(r('aaaa=b') + brk('+c+d+e', 1)), { width, settings: settings({}) }).lines
+    expect(lines.length).toBeGreaterThan(2)
+    for (const line of lines) {
+      // The shortest line (an operator and one atom) may still overflow; every longer one fits.
+      if (glyphs(line) > 2) expect(line.x! + line.width).toBeLessThanOrEqual(width + 1e-9)
+    }
+  })
+
+  it('every line after the aligned one keeps the ordinary continuation indent', () => {
+    const lines = lay(para(r('aaaa=b') + brk('+c+d+e', 1)), { width: 5000, settings: settings({ wrapIndent: 1440 }) }).lines
+    for (const line of lines.slice(2)) expect(line.x).toBeCloseTo(72, 9)
+  })
+})

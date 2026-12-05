@@ -51,7 +51,7 @@ export type LineSpec = { from: number; to: number; lead?: Opportunity; brokenBy?
  * or rewritten there and the manual break keeps its alnAt.
  */
 export function fillLines(count: number, opportunities: Opportunity[], start: (i: number) => number, end: (i: number) => number,
-  leadWidth: (o: Opportunity) => number, avail: (line: number) => number, spend: (units: number) => void,
+  leadWidth: (o: Opportunity) => number, avail: (line: number, lines: readonly LineSpec[]) => number, spend: (units: number) => void,
   endAdjust: (o: Opportunity) => number = () => 0): LineSpec[] {
   spend(2 * opportunities.length)
   const forcedEnds = new Set(opportunities.filter(o => o.forced).map(lineEnd))
@@ -67,7 +67,7 @@ export function fillLines(count: number, opportunities: Opportunity[], start: (i
   while (from < count) {
     while (p < n && (lineEnd(opps[p]) <= from || nextStart(opps[p]) >= count)) { p++; spend(1) }
     const extra = lead ? leadWidth(lead) : 0
-    const room = avail(lines.length)
+    const room = avail(lines.length, lines)
     const width = (o?: Opportunity) => (o ? end(lineEnd(o) - 1) + endAdjust(o) : end(count - 1)) - start(from) + extra
     const forced = p < n ? nextForced[p] : -1
     if (p >= n || (forced < 0 && width() <= room)) {
