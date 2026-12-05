@@ -20,6 +20,8 @@ export type WorkerRequest =
     /** `prefix`: this worker's file-name prefix in `dir` (Task 13): every file it stages bears it, and the pool deletes
      * them when the worker goes. Its probes run on the pool's thread (fix round 2): asked for by `probe-run`. */
     media?: { info: FfmpegInfo; dir: string; prefix?: string }
+    /** Word equations drawn as math (`HostOptions.officeMath`); absent = off. Set before the worker's first open. */
+    officeMath?: boolean
     /** TEST-ONLY (the pool sends it only with `testHooks`): each probe's hold. */ mediaHoldMs?: number
     /** TEST-ONLY (the pool sends it only with `testHooks`): `mediaPart` never returns once it wrote its file. */
     testWedge?: 'after-part'
@@ -120,6 +122,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     if (host.replaysForTests) host.jobForTests = m.type
     if (m.type === 'init') {
       host.configureMedia(m.media, m.media ? poolProbe : undefined)
+      host.configure({ ...(m.officeMath ? { officeMath: true } : {}) })
       if (m.countReplays) host.replaysForTests = {}
       if (m.mediaHoldMs) host.mediaSeams = { hangMs: m.mediaHoldMs }
       if (m.engineParseHangMs) host.engineParseHangMsForTests = m.engineParseHangMs

@@ -29,6 +29,8 @@ export interface ServerConfig {
    * probe or `off` means `can.media: false`.
    */
   media: { OV_MEDIA: 'on' | 'off'; OV_FFMPEG?: string; OV_FFPROBE?: string }
+  /** Word equations drawn as math (`OV_OFFICE_MATH`, 0 or 1, default 0): passed to the pool, and part of every document's layout fingerprint. */
+  officeMath: boolean
 }
 
 /**
@@ -64,5 +66,7 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   const media: ServerConfig['media'] = { OV_MEDIA: mediaMode }
   if (env.OV_FFMPEG) media.OV_FFMPEG = env.OV_FFMPEG
   if (env.OV_FFPROBE) media.OV_FFPROBE = env.OV_FFPROBE
-  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media }
+  const math = env.OV_OFFICE_MATH
+  if (math !== undefined && math !== '0' && math !== '1') throw new ConfigError('bad-arg', 'OV_OFFICE_MATH must be 0 or 1')
+  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1' }
 }

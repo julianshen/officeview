@@ -8,7 +8,6 @@
 import { ObserverBudgetExceeded, occlusionObserver, type OcclusionEvidence } from './occlusion'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
 import { resolve } from 'node:path'
@@ -128,10 +127,13 @@ const versionOf = (p: string) => (JSON.parse(readFileSync(p, 'utf8')) as { versi
  * loaded font by this function's identity, so a fresh function per request would parse the font every time.
  */
 const mathFontPath = () => fileURLToPath(stixTwoMathUrl().href)
-const readMathFont = () => readFile(mathFontPath())
+/** The font file, read once per process: the fingerprint hashes it and the painter parses it. */
+let mathFontBytes: Buffer | undefined
+const mathFontFile = () => mathFontBytes ??= readFileSync(mathFontPath())
+const readMathFont = async () => mathFontFile()
 let mathFontPrefix: string | undefined
 /** The first 12 hex digits of the math font file's SHA-256: the layout depends on its metrics. */
-const mathFontId = () => mathFontPrefix ??= createHash('sha256').update(readFileSync(mathFontPath())).digest('hex').slice(0, 12)
+const mathFontId = () => mathFontPrefix ??= createHash('sha256').update(mathFontFile()).digest('hex').slice(0, 12)
 
 /** Server render options. */
 export interface HostOptions {
@@ -280,10 +282,14 @@ export class DocumentHost {
   /** Reads a 'full' deck's hidden units after its paintables exist (TEST-ONLY override: fault injection). */
   hiddenReader: (doc: PptxDocument, paintables: PaintableArray) => Promise<number[]> = (doc, paintables) => hiddenUnits(doc, paintables.length)
   /** What every paint of this host's documents is asked for besides fonts: equations as math, when the host opted in. */
-  private readonly paintOptions: Pick<PaintOptions, 'registerFont' | 'officeMath' | 'mathFont'>
-  private readonly hostOptions: HostOptions
+  private paintOptions: Pick<PaintOptions, 'registerFont' | 'officeMath' | 'mathFont'> = { registerFont }
+  private hostOptions: HostOptions = {}
   constructor(backend = serverBackend(), servedCacheBytes?: number, options: HostOptions = {}) {
     this.backend = backend; installCanvasBackend(gateBackend(backend)); this.served = new ServedCache(servedCacheBytes)
+    this.configure(options)
+  }
+  /** Sets the host's render options (a pool worker's init sets them before its first open: the fingerprint is part of every document's key). */
+  configure(options: HostOptions): void {
     this.hostOptions = options
     this.paintOptions = options.officeMath ? { registerFont, officeMath: true, mathFont: readMathFont } : { registerFont }
   }
