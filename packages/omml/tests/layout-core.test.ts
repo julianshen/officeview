@@ -62,7 +62,6 @@ describe('layout: lines and options', () => {
   })
 
   const unsupported: Record<string, string> = {
-    m: `<m:m><m:mr><m:e>${r('a')}</m:e></m:mr></m:m>`,
     eqArr: `<m:eqArr><m:e>${r('a')}</m:e></m:eqArr>`,
   }
   it.each(Object.keys(unsupported))('%s refuses with layout-unsupported', kind => {
