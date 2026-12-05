@@ -82,3 +82,13 @@ describe('MATH cut-in kerning uses both glyphs at two correction heights (OpenTy
     expect(part(b, '0:sSub.sub').x).toBeCloseTo(lo.x, 9)
   })
 })
+
+describe('the review sheet compares literal runs like for like', () => {
+  it('toMathML writes a literal operator with no operator spacing', async () => {
+    const { toMathML } = await import('./helpers/mathml')
+    const { parse } = await import('../src/index')
+    const tree = parse(`<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${lit('a+b')}</m:oMath>`)
+    if ('refused' in tree) throw new Error('refused')
+    expect(toMathML(tree, false)).toContain('<mo lspace="0" rspace="0">+</mo>')
+  })
+})

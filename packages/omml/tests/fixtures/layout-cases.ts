@@ -63,4 +63,8 @@ export const LAYOUT_CASES: LayoutCase[] = [
   { name: 'combo-sum-frac', omml: math(nary('∑', r('k=0'), r('∞'), f(sup(r('x'), r('k')), `${r('k')}${r('!')}`))), display: true },
   { name: 'combo-script-on-delim', omml: math(sup(d([r('a+b')]), r('2'))) },
   { name: 'combo-accent-on-script', omml: math(acc(sub(r('x'), r('i')))) },
+  { name: 'combo-frac-in-script', omml: math(sup(r('e'), f(r('1'), r('x')))) },
+  { name: 'run-literal', omml: math(`${r('a+b')}<m:r><m:rPr><m:lit/></m:rPr><m:t>a+b</m:t></m:r>`) },
+  { name: 'kern-sub-tuck', omml: math(sub(r('P'), r('j'))) },
+  { name: 'kern-sup-descender', omml: math(sup(r('A', 'p'), r('y'))) },
 ]
