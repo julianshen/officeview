@@ -180,10 +180,19 @@ function view(bytes: Uint8Array | ArrayBuffer): Uint8Array {
   }
 }
 
+const LOADED = new WeakSet<object>()
+
+/** True only for a font `loadFont` returned: layout trusts its geometry, so a look-alike object is refused. */
+export function isLoadedFont(font: unknown): font is MathFont {
+  return typeof font === 'object' && font !== null && LOADED.has(font)
+}
+
 /** Reads a math font. Returns a refusal for anything it cannot read faithfully; never throws. */
 export function loadFont(bytes: Uint8Array | ArrayBuffer): MathFont | FontRefusal {
   try {
-    return load(view(bytes))
+    const font = load(view(bytes))
+    LOADED.add(font)
+    return font
   } catch (error) {
     if (error instanceof Refusal) return { refused: true, reason: error.reason, detail: error.detail }
     if (error instanceof CffRefusal) return { refused: true, reason: error.reason, detail: error.message }

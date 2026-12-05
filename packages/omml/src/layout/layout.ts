@@ -1,0 +1,275 @@
+/**
+ * `layout`: a MathTree → one positioned box per equation, with a flat draw list. Geometry follows the OpenType MATH
+ * table and MathML Core's algorithms, with OMML properties winning where they differ; spacing between atoms follows
+ * TeX. Anything that cannot be laid out faithfully refuses; nothing here throws on a bad tree, option or font.
+ */
+import { isLoadedFont, type MathFont } from '../font/font'
+import { DEFAULT_MATH_SETTINGS, type MathSettings } from '../settings'
+import type { MathNode, MathRow, MathTree } from '../tree'
+import { defaultItalic, styledCodePoint } from './alphanumeric'
+import { charClass, interAtomSpace, resolveBins } from './classes'
+import { accent, bar } from './decorations'
+import { delimiter } from './delimiter'
+import { fraction } from './fraction'
+import { limit, naryHead } from './nary'
+import { radical } from './radical'
+import { scripts } from './scripts'
+import { asSlot, Ctx, place } from './style'
+import { emptyBox, LayoutError, type AtomClass, type Box, type DrawItem, type LayoutOptions, type LayoutPart, type LayoutRefusal, type MathBox, type MathLayout, type Style } from './types'
+
+/** One atom of a row: a box, plus the part paths (relative to the row) whose rectangles include it. */
+type Atom = { box: Box; chain: string[]; prefix: string; spacing: boolean }
+/** Where a run of atoms sits when it is carried into an enclosing row (n-ary and function bases). */
+type Scope = { prefix: string; chain: string[] }
+
+const MINUS = 0x2212
+const NO_CHAIN: string[] = []
+const NO_SCOPE: Scope = { prefix: '', chain: NO_CHAIN }
+
+/** Combining marks (Unicode combining diacritical blocks): drawn on the glyph before them, not after it. */
+const isCombining = (cp: number) =>
+  (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) || (cp >= 0x20d0 && cp <= 0x20ff) || (cp >= 0xfe20 && cp <= 0xfe2f)
+
+export class Layout {
+  constructor(readonly ctx: Ctx) {}
+
+  /** Lays out a row as one box. */
+  row(nodes: MathRow, style: Style): Box {
+    return this.place(this.atoms(nodes, style), style)
+  }
+
+  /**
+   * A row's atoms, appended to `out`. Function and n-ary bases append their atoms to the same list (they share the
+   * row's spacing), so nothing is copied per nesting level; part paths are built only when parts were asked for.
+   */
+  atoms(nodes: MathRow, style: Style, out: Atom[] = [], scope: Scope = NO_SCOPE): Atom[] {
+    const parts = this.ctx.wantParts
+    const atom = (box: Box, path: string, prefix: string): Atom => {
+      if (!parts) return { box, chain: NO_CHAIN, prefix: '', spacing: true }
+      this.ctx.spend(scope.chain.length + 1)
+      return { box, chain: [...scope.chain, scope.prefix + path], prefix: scope.prefix + prefix, spacing: true }
+    }
+    const inner = (path: string, slot: string): Scope => {
+      if (!parts) return NO_SCOPE
+      this.ctx.spend(scope.chain.length + 2)
+      const at = scope.prefix + path
+      return { prefix: `${at}.${slot}/`, chain: [...scope.chain, at, `${at}.${slot}`] }
+    }
+    nodes.forEach((node, i) => {
+      const path = `${i}:${node.kind}`
+      if (node.kind === 'run') {
+        for (const box of this.run(node, style)) out.push(atom(box, path, path))
+        return
+      }
+      if (node.kind === 'func') {
+        const name = this.slot('name', node.name, { ...style, upright: true })
+        name.cls = 'op'
+        name.edges = undefined
+        out.push(atom(name, path, `${path}.`))
+        this.atoms(node.base, style, out, inner(path, 'base'))
+        return
+      }
+      if (node.kind === 'nary') {
+        const at = out.length
+        out.push(atom(emptyBox(), path, `${path}.`))
+        this.atoms(node.base, style, out, inner(path, 'base'))
+        let ascent = 0, descent = 0
+        for (let j = at + 1; j < out.length; j++) {
+          ascent = Math.max(ascent, out[j].box.ascent)
+          descent = Math.max(descent, out[j].box.descent)
+        }
+        out[at].box = naryHead(this, node, style, { ascent, descent })
+        return
+      }
+      out.push(atom(this.node(node, style), path, `${path}.`))
+    })
+    return out
+  }
+
+  /** A combining mark drawn on `base`: attachment points meet, raised over a tall base like an accent. */
+  private attachMark(base: Box, cp: number, style: Style): Box {
+    const ctx = this.ctx, font = ctx.font
+    const mark = ctx.glyphBox(ctx.glyphId(cp), style)
+    const ink = mark.glyph ? font.glyphBounds(mark.glyph.id) : undefined
+    const baseAttach = base.glyph ? (font.topAccentAttachment(base.glyph.id) ?? font.advance(base.glyph.id) / 2) * base.glyph.scale : base.width / 2
+    const markScale = mark.glyph?.scale ?? 0
+    const markAttach = mark.glyph ? (font.topAccentAttachment(mark.glyph.id) ?? (ink ? (ink.xMin + ink.xMax) / 2 : 0)) * markScale : 0
+    const above = !ink || ink.yMin >= 0
+    const rise = above ? Math.max(0, base.ascent - ctx.k('AccentBaseHeight', style)) : 0
+    const cluster = emptyBox(base.cls)
+    place(cluster, base, 0, 0, ctx)
+    place(cluster, mark, baseAttach - markAttach, -rise, ctx)
+    cluster.width = base.width
+    cluster.italic = base.italic
+    cluster.glyph = base.glyph
+    cluster.ascent = Math.max(base.ascent, mark.ascent + rise)
+    cluster.descent = Math.max(base.descent, mark.descent - rise)
+    return cluster
+  }
+
+  /**
+   * A run's atoms: one per code point, styled and classed. Normal text (`m:nor`) and embedded Word runs are one
+   * ordinary atom, drawn upright from the math font with no spacing inside (stage 2 ruling 2).
+   */
+  run(node: Extract<MathNode, { kind: 'run' }>, style: Style): Box[] {
+    if (node.style.nor || node.word) {
+      const glyphs: Box[] = []
+      for (const ch of node.text) glyphs.push(this.ctx.glyphBox(this.ctx.glyphId(ch.codePointAt(0)!), style))
+      return [this.place(glyphs.map(box => ({ box, chain: [], prefix: '', spacing: false })), style)]
+    }
+    const boxes: Box[] = []
+    for (const ch of node.text) {
+      const source = ch.codePointAt(0)!
+      const cp = source === 0x2d ? MINUS : source
+      if (isCombining(cp) && boxes.length > 0) {
+        boxes[boxes.length - 1] = this.attachMark(boxes[boxes.length - 1], cp, style)
+        continue
+      }
+      const sty = node.style.sty ?? (!style.upright && defaultItalic(cp) ? 'i' : 'p')
+      const box = this.ctx.glyphBox(this.ctx.glyphId(styledCodePoint(cp, node.style.scr, sty)), style)
+      box.cls = charClass(source)
+      boxes.push(box)
+    }
+    return boxes
+  }
+
+  /** A row laid out as a named slot of its structure. */
+  slot(name: string, nodes: MathRow, style: Style): Box {
+    return asSlot(name, this.row(nodes, style), this.ctx)
+  }
+
+  node(node: Exclude<MathNode, { kind: 'run' }>, style: Style): Box {
+    switch (node.kind) {
+      case 'frac': return fraction(this, node, style)
+      case 'sSub': case 'sSup': case 'sSubSup': return scripts(this, node, style)
+      case 'rad': return radical(this, node, style)
+      case 'd': return delimiter(this, node, style)
+      case 'limLow': case 'limUpp': return limit(this, node, style)
+      case 'acc': return accent(this, node, style)
+      case 'bar': return bar(this, node, style)
+      default: throw new LayoutError('layout-unsupported', `${node.kind} is not laid out yet`)
+    }
+  }
+
+  /** Places atoms left to right on one baseline, adding inter-atom space, and builds the row's parts. */
+  /** `names`: when given, each atom's internal parts keep their own paths and the atom gets that part name (if non-slot). */
+  place(atoms: Atom[], style: Style, names?: string[]): Box {
+    this.ctx.spend(atoms.length)
+    const row = emptyBox()
+    const rects = new Map<string, { left: number; right: number; ascent: number; descent: number }>()
+    const classes = resolveBins(atoms.map(a => a.box.edges ?? { left: a.box.cls, right: a.box.cls }))
+    const mu = (this.ctx.scale(style) * this.ctx.font.unitsPerEm) / 18
+    let x = 0
+    for (const [i, atom] of atoms.entries()) {
+      const b = atom.box
+      if (i > 0 && atom.spacing && atoms[i - 1].spacing) x += interAtomSpace(classes[i - 1].right, classes[i].left, style.level > 0) * mu
+      row.kids.push({ box: b, x, y: 0 })
+      row.ascent = Math.max(row.ascent, b.ascent)
+      row.descent = Math.max(row.descent, b.descent)
+      if (this.ctx.wantParts) {
+        this.ctx.spend(atom.chain.length + b.parts.length)
+        for (const path of atom.chain) {
+          const r = rects.get(path)
+          if (r) {
+            r.left = Math.min(r.left, x); r.right = Math.max(r.right, x + b.width)
+            r.ascent = Math.max(r.ascent, b.ascent); r.descent = Math.max(r.descent, b.descent)
+          } else rects.set(path, { left: x, right: x + b.width, ascent: b.ascent, descent: b.descent })
+        }
+        for (const p of b.parts) row.parts.push({ ...p, path: atom.prefix + p.path, x: p.x + x })
+        const name = names?.[i]
+        if (name && !b.parts.some(p => p.path === name)) row.parts.push({ path: name, x, y: 0, width: b.width, ascent: b.ascent, descent: b.descent })
+      }
+      x += b.width
+    }
+    row.width = x
+    const last = atoms[atoms.length - 1]
+    row.italic = last ? last.box.italic : 0
+    if (atoms.length === 1 && atoms[0].box.glyph) row.glyph = atoms[0].box.glyph
+    if (this.ctx.wantParts) {
+      const own: LayoutPart[] = [...rects].map(([path, r]) => ({ path, x: r.left, y: 0, width: r.right - r.left, ascent: r.ascent, descent: r.descent }))
+      this.ctx.spend(own.length + row.parts.length)
+      row.parts = own.concat(row.parts)
+    }
+    return row
+  }
+}
+
+/** Flattens a box tree into absolute draw items, iteratively. */
+function flatten(root: Box): DrawItem[] {
+  const items: DrawItem[] = []
+  const stack: { box: Box; x: number; y: number }[] = [{ box: root, x: 0, y: 0 }]
+  while (stack.length > 0) {
+    const { box, x, y } = stack.pop()!
+    for (const d of box.draws) items.push({ ...d, x: d.x + x, y: d.y + y })
+    for (let i = box.kids.length - 1; i >= 0; i--) {
+      const kid = box.kids[i]
+      stack.push({ box: kid.box, x: x + kid.x, y: y + kid.y })
+    }
+  }
+  return items
+}
+
+const LIM = ['subSup', 'undOvr']
+
+type Read = { font: MathFont; fontSize: number; display?: boolean; settings: MathSettings; parts: boolean }
+
+/** Reads and checks every option once, into plain values. Throws only from a caller's accessor. */
+function readOptions(options: LayoutOptions): Read | LayoutRefusal {
+  const refuse = (detail: string): LayoutRefusal => ({ refused: true, reason: 'invalid-option', detail })
+  if (options === null || typeof options !== 'object') return refuse('options must be an object')
+  const { font, fontSize, display, settings, parts } = options
+  if (!isLoadedFont(font)) return refuse('font is not a MathFont returned by loadFont')
+  if (typeof fontSize !== 'number' || !Number.isFinite(fontSize) || fontSize <= 0) return refuse(`fontSize ${String(fontSize)}`)
+  if (display !== undefined && typeof display !== 'boolean') return refuse('display must be a boolean')
+  if (parts !== undefined && typeof parts !== 'boolean') return refuse('parts must be a boolean')
+  let checked: MathSettings = DEFAULT_MATH_SETTINGS
+  if (settings !== undefined) {
+    if (settings === null || typeof settings !== 'object') return refuse('settings must be an object')
+    const { intLim, naryLim } = settings
+    if (!LIM.includes(intLim) || !LIM.includes(naryLim)) return refuse('settings.intLim and settings.naryLim must be subSup or undOvr')
+    checked = { ...DEFAULT_MATH_SETTINGS, intLim, naryLim }
+  }
+  const c = font.constants
+  const smallest = (fontSize * Math.min(100, c.ScriptPercentScaleDown || 100, c.ScriptScriptPercentScaleDown || 100)) / 100 / font.unitsPerEm
+  if (!(smallest > 0) || !Number.isFinite((fontSize * 100) / font.unitsPerEm)) return refuse(`fontSize ${fontSize} gives no usable scale`)
+  return { font, fontSize, display, settings: checked, parts: parts === true }
+}
+
+/** True when every number a caller will draw with is finite (a huge fontSize can overflow sums). */
+function finiteBox(box: MathBox): boolean {
+  if (![box.width, box.ascent, box.descent].every(Number.isFinite)) return false
+  for (const i of box.items) {
+    if (i.kind === 'glyph' ? !(Number.isFinite(i.x) && Number.isFinite(i.y) && i.scale > 0 && Number.isFinite(i.scale)) : ![i.x, i.y, i.w, i.h].every(Number.isFinite)) return false
+  }
+  return (box.parts ?? []).every(p => [p.x, p.y, p.width, p.ascent, p.descent].every(Number.isFinite))
+}
+
+export function layout(tree: MathTree, options: LayoutOptions): MathLayout | LayoutRefusal {
+  let read: Read | LayoutRefusal
+  try {
+    read = readOptions(options)
+  } catch (error) {
+    return { refused: true, reason: 'invalid-option', detail: `options could not be read: ${error instanceof Error ? error.message : String(error)}` }
+  }
+  if ('refused' in read) return read
+  const { font, fontSize } = read
+  const display = read.display ?? tree.kind === 'oMathPara'
+  const ctx = new Ctx(font, fontSize, read.settings, read.parts)
+  const engine = new Layout(ctx)
+  const style: Style = { level: 0, display, cramped: false }
+  try {
+    const lines = tree.equations.map(eq => {
+      const box = engine.row(eq, style)
+      const out: MathBox = { width: box.width, ascent: box.ascent, descent: box.descent, items: flatten(box), font }
+      if (ctx.wantParts) out.parts = box.parts
+      if (!finiteBox(out)) throw new LayoutError('invalid-option', `fontSize ${fontSize} gives non-finite geometry`)
+      return out
+    })
+    return { display, jc: tree.jc, lines }
+  } catch (error) {
+    if (error instanceof LayoutError) return { refused: true, reason: error.reason, detail: error.detail }
+    throw error
+  }
+}
+
+export type { AtomClass }
