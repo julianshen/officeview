@@ -86,8 +86,6 @@ describe('TeX inter-atom spacing', () => {
     expect(glyphs(r('-')).map(g => g.glyphId)).toEqual([glyphOf(0x2212)])
   })
 
-  it.todo('spacing is dropped in script style')
-
   it('a Word run draws upright from the math font with no inner spacing', () => {
     const b = box(`<w:r ${W}><w:rPr><w:i/></w:rPr><w:t>a+b</w:t></w:r>`)
     const g = b.items.flatMap(i => (i.kind === 'glyph' ? [i] : []))
