@@ -4,7 +4,7 @@
  * function) so widths match what we paint.
  */
 import { paintChartPlaceholder } from '../drawing/content-paint'
-import type { MathBox } from '@officeview/omml'
+import type { MathBox, MathLayout } from '@officeview/omml'
 import type { DocxMathContext } from './math-font'
 import { blocksHaveMath } from './math-blocks'
 import type { XmlNode } from '../core/xml'
@@ -229,36 +229,72 @@ interface Token {
   style: RunStyle
   image?: DocxImage
   math?: MathBox
+  /** A display equation line, on a line of its own; `placed` when the package's jc placed it (its `x` holds). */
+  display?: { placed: boolean }
 }
 
-const inlineBoxes = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<number, MathBox | null>>>()
+const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, MathLayout | null>>>()
 
 /**
- * The laid-out box of an inline equation at `fontSizePt`, or undefined when the package refuses it (the run then keeps
- * its linear text). Remembered per math context, element and size: layout repeats for every pass and every page.
+ * The package's layout of an equation element at `fontSizePt`: inline, or display within `width` px. Undefined when
+ * the package refuses it (its runs then keep their linear text). Remembered per math context, element, size and width:
+ * layout repeats for every pass and every page.
  */
-function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: number): MathBox | undefined {
-  let byNode = inlineBoxes.get(math)
-  if (!byNode) inlineBoxes.set(math, byNode = new WeakMap())
-  let bySize = byNode.get(equation.node)
-  if (!bySize) byNode.set(equation.node, bySize = new Map())
-  const known = bySize.get(fontSizePt)
+function laidOutMath(math: DocxMathContext, equation: DocxMath, fontSizePt: number, width?: number): MathLayout | undefined {
+  let byNode = mathLayouts.get(math)
+  if (!byNode) mathLayouts.set(math, byNode = new WeakMap())
+  let byKey = byNode.get(equation.node)
+  if (!byKey) byNode.set(equation.node, byKey = new Map())
+  const key = width === undefined ? `inline ${fontSizePt}` : `display ${fontSizePt} ${width}`
+  const known = byKey.get(key)
   if (known !== undefined) return known ?? undefined
   const tree = math.parse(equation.node, equation.name)
-  let box: MathBox | undefined
+  let laid: MathLayout | undefined
   if (!('refused' in tree)) {
-    const laid = math.layout(tree, { font: math.font, fontSize: fontSizePt * (96 / 72), unitsPerPoint: 96 / 72, display: false, settings: math.settings })
-    if (!('refused' in laid) && laid.lines.length === 1) box = laid.lines[0]
+    const result = math.layout(tree, { font: math.font, fontSize: fontSizePt * (96 / 72), unitsPerPoint: 96 / 72, display: width !== undefined, settings: math.settings, ...(width === undefined ? {} : { width }) })
+    if (!('refused' in result)) laid = result
   }
-  bySize.set(fontSizePt, box ?? null)
-  return box
+  byKey.set(key, laid ?? null)
+  return laid
 }
 
-/** An inline equation run that was left as linear text although equations are being drawn. */
-const isRefusedInlineEquation = (seg: Segment): boolean => seg.run.math?.display === false && seg.math === undefined
+/** The laid-out box of an inline equation, or undefined when the package refuses it or it is not one line. */
+function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: number): MathBox | undefined {
+  const laid = laidOutMath(math, equation, fontSizePt)
+  return laid?.lines.length === 1 ? laid.lines[0] : undefined
+}
 
-function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext): Token[] {
+/**
+ * The lines of each display equation in `para`, by run, laid out once per `m:oMathPara` within `width` px. An element
+ * the package refuses, or one where a run finds no line for its equation, is left out: all its runs keep their
+ * linear text.
+ */
+function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: MathBox[]; placed: boolean }> {
+  const byNode = new Map<XmlNode, DocxTextRun[]>()
+  for (const run of para.runs) {
+    if (!run.math?.display || run.text.length === 0) continue
+    const runs = byNode.get(run.math.node)
+    if (runs) runs.push(run)
+    else byNode.set(run.math.node, [run])
+  }
+  const out = new Map<DocxTextRun, { lines: MathBox[]; placed: boolean }>()
+  for (const runs of byNode.values()) {
+    const laid = laidOutMath(math, runs[0].math!, runStyleOf(runs[0], defaults).fontSizePt, width)
+    if (!laid) continue
+    const linesOf = runs.map(run => laid.lines.filter(line => line.equation === run.math!.equation))
+    if (linesOf.some(lines => lines.length === 0)) continue
+    // Without a jc (m:dispDef off and none authored) the package leaves the placement to the paragraph.
+    runs.forEach((run, i) => out.set(run, { lines: linesOf[i], placed: laid.jc !== undefined }))
+  }
+  return out
+}
+
+/** An equation run that was left as linear text although equations are being drawn. */
+const isRefusedEquation = (seg: Segment): boolean => seg.run.math !== undefined && seg.math === undefined
+
+function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
   const tokens: Token[] = []
+  const display = math && displayWidth !== undefined && para.runs.some(run => run.math?.display) ? displayMathLines(para, defaults, math, displayWidth) : undefined
   const inline = para.inline ?? [
     ...para.runs.map((run) => ({ kind: 'text' as const, run })),
     ...para.images.map((image) => ({ kind: 'image' as const, image }))
@@ -283,6 +319,16 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     const box = math && run.math && !run.math.display ? inlineMathBox(math, run.math, style.fontSizePt) : undefined
     if (box) {
       tokens.push({ kind: 'math', text: run.text, run, style, math: box })
+      continue
+    }
+    // A display equation: one token per line, each on a line of its own. Only the first carries the linear text, so
+    // search and copy find it once.
+    const lines = display?.get(run)
+    if (lines) {
+      lines.lines.forEach((line, i) => {
+        if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
+        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style, math: line, display: { placed: lines.placed } })
+      })
       continue
     }
     const chunks = run.text.split(/([\t\n])/)
@@ -381,6 +427,9 @@ function layoutParagraph(
 
   let y = startY
   let segs: Segment[] = []
+  /** The current line holds a display equation line; `displayPlaced` when the package placed it. */
+  let displayOnLine = false
+  let displayPlaced = false
   let width = 0
   let lineHeight = 0
   let inlineImages: Array<{
@@ -465,7 +514,7 @@ function layoutParagraph(
     // the ordered line box unchanged. Gating on alignment would silently
     // render explicit-left RTL paragraphs in LTR order.
     const isBidiRtl = !!para.bidi
-    if (isBidiRtl) {
+    if (isBidiRtl && !displayPlaced) {
       let rightOffset = width
       for (const seg of segs) {
         rightOffset -= seg.widthPx
@@ -477,7 +526,7 @@ function layoutParagraph(
       xPx: lineX + lineIndent,
       widthPx: extra > 0 ? lineUsable : width,
       segs,
-      align: para.align,
+      align: displayPlaced ? 'left' : para.align,
       isParagraphEnd,
       heightPx: h,
       contentWidthPx: lineUsable,
@@ -495,6 +544,8 @@ function layoutParagraph(
     width = 0
     lineHeight = 0
     inlineImages = []
+    displayOnLine = false
+    displayPlaced = false
     lineX = contentX
     lineUsable = fullUsable
   }
@@ -544,11 +595,33 @@ function layoutParagraph(
     return true
   }
 
-  const tokens = tokenize(para, defaults, opts.math)
+  const tokens = tokenize(para, defaults, opts.math, fullUsable)
   let firstLine = true
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]
+    // A display equation line stands alone: whatever follows it (other than the break that ends it) starts a new line.
+    if (displayOnLine && token.kind !== 'break') {
+      flush(false)
+      firstLine = false
+    }
+    if (token.kind === 'math' && token.math && token.display) {
+      if (segs.length > 0 || inlineImages.length > 0) {
+        flush(false)
+        firstLine = false
+      }
+      refreshBand()
+      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw })
+      // The package's jc placement (margins, wrapIndent, centerGroup) positions it within the line, not the paragraph.
+      if (token.display.placed) {
+        const x = token.math.x ?? 0
+        segs[0].penOffset = x
+        width += x
+        displayPlaced = true
+      }
+      displayOnLine = true
+      continue
+    }
     if (token.kind === 'math' && token.math) {
       const w = token.math.width
       refreshBand()
@@ -724,7 +797,7 @@ function markMathLinearFallback(pages: PageLayout[]): void {
 
 /** Marks each page where the package refused an inline equation, which therefore shows its linear text. */
 function markRefusedEquations(pages: PageLayout[], measure: MeasureFn): void {
-  const refused = (lines: LineBox[] | undefined): boolean => !!lines?.some(line => line.segs.some(isRefusedInlineEquation))
+  const refused = (lines: LineBox[] | undefined): boolean => !!lines?.some(line => line.segs.some(isRefusedEquation))
   for (const [index, page] of pages.entries()) {
     // Headers and footers are laid out again when painted; only blocks holding an equation carry the math context.
     const repeated = [page.header, page.footer].some(hf => hf?.math && refused(layoutRepeated(hf, measure, index + 1, pages.length, page).lines))
@@ -1296,7 +1369,8 @@ export function renderPages(
               : seg.run.vertAlign === 'subscript' ? seg.style.fontSizePt * 0.25 : 0
             if (seg.math && seg.drawMath) {
               // The equation is drawn as paths on the shared baseline; search and copy record its linear text there.
-              if (record) record(seg.text, segX, baseline, seg.widthPx, seg.logical)
+              // A broken display equation's continuation lines carry no text: its first line recorded all of it.
+              if (record && seg.text) record(seg.text, segX, baseline, seg.widthPx, seg.logical)
               seg.drawMath(ctx, seg.math, segX, baseline, { color })
             } else ctx.fillText(seg.text, segX, baseline + vertDy)
             if (decorated) {
