@@ -119,6 +119,15 @@ export interface OfficeDocProps {
    */
   interactiveSheets?: boolean
   /**
+   * Draw Word equations as math (default false), in the bundled STIX Two Math, which is fetched on the first
+   * document that holds an equation and never for one without. Off, each equation shows as its linear text, as it
+   * always has. On, an equation still keeps its linear text for search, copy and screen readers, and if the font
+   * cannot load it stays linear text with a diagnostic. Other formats ignore the flag.
+   *
+   * Experimental: this flag stays opt-in until the equations' release review.
+   */
+  officeMath?: boolean
+  /**
    * Colour theme (default 'system', which follows prefers-color-scheme). Set on
    * the viewer's theme root as data-ov-theme; hosts re-brand by overriding the
    * --ov-* tokens from any rule that targets [data-ov-theme-root].
@@ -282,6 +291,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   allowPrint = true,
   watermark,
   fallbackFonts,
+  officeMath = false,
   theme,
   showToolbar = true,
   title,
@@ -329,7 +339,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // identity every render (and from looping).
   const markKey = watermark ? JSON.stringify(watermark) : ''
   const fontKey = fallbackFonts ? JSON.stringify(fallbackFonts) : ''
-  const owner = useMemo(() => ({ document, markKey, fontKey }), [document, markKey, fontKey])
+  const owner = useMemo(() => ({ document, markKey, fontKey, officeMath }), [document, markKey, fontKey, officeMath])
   const [printRequest, requestPrint] = useState<{ owner: typeof owner }>()
   const ownerRef = useRef<typeof owner | null>(owner)
   ownerRef.current = owner
@@ -343,7 +353,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setPages([])
     commit(IDENTITY)
     pending.current = 0
-    getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}) }).then(p => {
+    getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}) }).then(p => {
       if (cancelled) { p.dispose(); return }
       lease = p
       setPages(p)
@@ -671,7 +681,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       try {
         // Own a consumer even when pages already exist: recording awaits its
         // canvas and may outlive the viewer that owns those page closures.
-        const paintables = fallback = await getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}) })
+        const paintables = fallback = await getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}) })
         const built = await buildTextIndex(paintables)
         if (ownerRef.current === owner) { indexRef.current = built; indexOwnerRef.current = owner }
         return built

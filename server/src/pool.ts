@@ -129,7 +129,7 @@ export const sheetViewJobBytes = (job: SheetViewJob) => orderBytes(sheetViewNext
  * 0 for no view or the identity view. */
 const viewOrderBytes = (view: CanonicalView | undefined) => view ? orderBytes(view) : 0
 /** `servedCacheBytes`: the worker's served-index bound per document (R6 default 32 MiB). */
-export interface PoolOptions { /** Piece 4 (tests shorten it): the show-plan job deadline, default `SHOW_PLAN_DEADLINE_MS`. */ showDeadlineMs?: number; workers?: number; caps?: Caps; recyclePages?: number; now?: () => number; testHooks?: boolean; openDeadlineMs?: number; servedCacheBytes?: number; /** Piece 5 (D21): ffmpeg and the media temp dir, forwarded in each worker's init. */ media?: { info: FfmpegInfo; dir: string }; /** TEST-ONLY (honoured with `testHooks`): every media probe is held this long (`MediaTableSeams.hangMs`). */ mediaHoldMs?: number; /** TEST-ONLY (honoured with `testHooks`): the media warm-up and media job deadline, default `MEDIA_JOB_DEADLINE_MS`. */ mediaDeadlineMs?: number; /** TEST-ONLY (honoured with `testHooks`): `after-part`, `mediaPart` never answers once it wrote its file. */ mediaWedge?: 'after-part'; /** TEST-ONLY (honoured with `testHooks`): builds each worker in place of `new Worker` (`worker-start.ts` seam). */ workerFactoryForTests?: (url: string, options: WorkerOptions) => Worker; /** TEST-ONLY (honoured with `testHooks`): the start bound, default `WORKER_LOAD_BOUND_MS`. */ workerLoadBoundMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): the prep deadline's cap, default `PREP_DEADLINE_CAP_MS`. */ prepDeadlineCapMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each cold port build waits this long first. */ prepHangMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each lazy engine-values parse (a units prepare's, or a units job's fallback) waits this long first. */ engineParseHangMsForTests?: number }
+export interface PoolOptions { /** Draw Word equations as math in every worker (default off); changes the layout fingerprint of the documents it opens. */ officeMath?: boolean; /** Piece 4 (tests shorten it): the show-plan job deadline, default `SHOW_PLAN_DEADLINE_MS`. */ showDeadlineMs?: number; workers?: number; caps?: Caps; recyclePages?: number; now?: () => number; testHooks?: boolean; openDeadlineMs?: number; servedCacheBytes?: number; /** Piece 5 (D21): ffmpeg and the media temp dir, forwarded in each worker's init. */ media?: { info: FfmpegInfo; dir: string }; /** TEST-ONLY (honoured with `testHooks`): every media probe is held this long (`MediaTableSeams.hangMs`). */ mediaHoldMs?: number; /** TEST-ONLY (honoured with `testHooks`): the media warm-up and media job deadline, default `MEDIA_JOB_DEADLINE_MS`. */ mediaDeadlineMs?: number; /** TEST-ONLY (honoured with `testHooks`): `after-part`, `mediaPart` never answers once it wrote its file. */ mediaWedge?: 'after-part'; /** TEST-ONLY (honoured with `testHooks`): builds each worker in place of `new Worker` (`worker-start.ts` seam). */ workerFactoryForTests?: (url: string, options: WorkerOptions) => Worker; /** TEST-ONLY (honoured with `testHooks`): the start bound, default `WORKER_LOAD_BOUND_MS`. */ workerLoadBoundMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): the prep deadline's cap, default `PREP_DEADLINE_CAP_MS`. */ prepDeadlineCapMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each cold port build waits this long first. */ prepHangMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each lazy engine-values parse (a units prepare's, or a units job's fallback) waits this long first. */ engineParseHangMsForTests?: number }
 
 const WORKER_URL = resolve(import.meta.dir, 'worker/render-worker.ts')
 const PRELOAD = resolve(import.meta.dir, '../../scripts/stream-s0/napi-preload.ts')
@@ -179,6 +179,7 @@ export class Pool {
   private readonly now: () => number
   private readonly testHooks: boolean
   private readonly servedCacheBytes?: number
+  private readonly officeMath: boolean
   private readonly showDeadlineMs: number
   private readonly media?: { info: FfmpegInfo; dir: string }
   private readonly mediaHoldMs?: number
@@ -248,6 +249,7 @@ export class Pool {
     this.now = opts.now ?? (() => performance.now())
     this.testHooks = opts.testHooks ?? false
     this.servedCacheBytes = opts.servedCacheBytes
+    this.officeMath = opts.officeMath === true
     this.showDeadlineMs = opts.showDeadlineMs ?? SHOW_PLAN_DEADLINE_MS
     this.media = opts.media
     this.mediaHoldMs = this.testHooks ? opts.mediaHoldMs : undefined
@@ -307,7 +309,7 @@ export class Pool {
     // The init goes first (messages are ordered), so every later job sees the media config. Its reply is unawaited here
     // (the start gate takes it as the load signal); a worker whose init fails has media off (every entry
     // `media-unavailable`).
-    worker.post({ type: 'init', id: this.nextId++, ...(this.media && prefix ? { media: { ...this.media, prefix } } : {}), ...(this.mediaHoldMs ? { mediaHoldMs: this.mediaHoldMs } : {}), ...(this.mediaWedge ? { testWedge: this.mediaWedge } : {}), ...(this.testHooks ? { countReplays: true as const } : {}), ...(this.engineParseHangMs ? { engineParseHangMs: this.engineParseHangMs } : {}) } satisfies WorkerRequest)
+    worker.post({ type: 'init', id: this.nextId++, ...(this.officeMath ? { officeMath: true as const } : {}), ...(this.media && prefix ? { media: { ...this.media, prefix } } : {}), ...(this.mediaHoldMs ? { mediaHoldMs: this.mediaHoldMs } : {}), ...(this.mediaWedge ? { testWedge: this.mediaWedge } : {}), ...(this.testHooks ? { countReplays: true as const } : {}), ...(this.engineParseHangMs ? { engineParseHangMs: this.engineParseHangMs } : {}) } satisfies WorkerRequest)
     on.close = () => {
       // First, before anything awaiting the close (`replace`, a dying job's refund) resumes: its probes are killed
       // (their exits are reaped on this thread) and its staged files deleted.

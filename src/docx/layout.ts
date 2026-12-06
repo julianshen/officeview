@@ -4,7 +4,10 @@
  * function) so widths match what we paint.
  */
 import { paintChartPlaceholder } from '../drawing/content-paint'
-import type { DocxBlock, DocxDocument, DocxImage, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
+import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
+import { blocksHaveMath, documentParagraphs } from './math-blocks'
+import type { XmlNode } from '../core/xml'
+import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
@@ -16,7 +19,7 @@ import { resolveColor } from '../core/color'
 import { paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../core/watermark'
 import { layoutTextBody } from '../drawing/text-layout'
 import { clusterOrientation } from '../drawing/vertical-orientation'
-import { graphemes, PAINT_DECORATION, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type TextRecordingContext } from '../core/text-recording'
+import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
 
 export interface RunStyle {
@@ -44,6 +47,14 @@ export interface Segment {
   /** Absolute page-space affine for direction-rotated glyphs. Absent means ordinary horizontal flow paint at the accumulated pen. */
   transform?: LocalAffine
   logical?: LogicalTextRange
+  /** An inline equation drawn in place of `text`, which stays its linear text for search, copy and screen readers. */
+  math?: DocxMathBox
+  /** Paints `math`: the package's `draw`, carried from the math context so this module imports no math code. */
+  drawMath?: DocxMathContext['draw']
+  /** The colour `math` is drawn in: the equation's own (`DocxMath.runProps`), else the run's. */
+  mathColor?: string
+  /** One line of a broken display equation: `equation` is shared by all its lines (line 0 carries the text). */
+  mathLine?: { equation: object; line: number; lines: number }
 }
 
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
@@ -107,7 +118,7 @@ export interface PageLayout {
     separator?: { xPx: number; yPx: number; widthPx: number }
   }
   /** Repeating-content overflow or bounded field convergence limitations. */
-  diagnostics?: Array<'repeated-content-overflow' | 'field-layout-nonconvergence' | 'footnote-overflow' | 'endnote-overflow'>
+  diagnostics?: Array<'repeated-content-overflow' | 'field-layout-nonconvergence' | 'footnote-overflow' | 'endnote-overflow' | 'math-linear-fallback'>
 }
 
 /** Page header or footer content, positioned in page-relative px. */
@@ -124,6 +135,8 @@ export interface HFBlock {
   xPx: number
   widthPx: number
   defaults: { fontFamily: string; fontSizePt: number }
+  /** Set only when these blocks hold an equation, so that layout at paint time draws it like the body. */
+  math?: DocxMathContext
 }
 
 /** Image placed on a page. Coordinates are page-relative px. */
@@ -169,6 +182,8 @@ export interface TableBox {
 }
 
 const LINE_HEIGHT_FACTOR = 1.35
+/** What an equation line leaves between its equations' ink and the neighbouring lines, in em of the text size. */
+const MATH_LINE_CLEARANCE_EM = 0.1
 const TAB_STOP_PX = twipsToPx(720) // 0.5 inch
 
 /** Build a measure function on any 2D context, memoized by style key. */
@@ -212,16 +227,91 @@ function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt
   }
 }
 
+/**
+ * The style and colour an equation is drawn in: the run's, under the equation's own properties (`DocxMath.runProps`).
+ * Super/subscript scale it like text (×0.7, 6 pt floor), through `runStyleOf`.
+ */
+function mathStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt: number }): { style: RunStyle; color?: string } {
+  const props = run.math?.runProps
+  return { style: runStyleOf(props ? { ...run, ...props } : run, defaults), color: props?.color ?? run.color }
+}
+
 interface Token {
-  kind: 'text' | 'break' | 'tab' | 'image'
+  kind: 'text' | 'break' | 'tab' | 'image' | 'math'
   text: string
   run: DocxTextRun
   style: RunStyle
   image?: DocxImage
+  math?: DocxMathBox
+  /** The colour `math` is drawn in (the equation's own, else the run's). */
+  mathColor?: string
+  /** A display equation line, on a line of its own; `placed` when the package's jc placed it (its `x` holds). */
+  display?: { placed: boolean; jc?: DocxMathLayout['jc'] }
+  /** Which line of its display equation this is (`Segment.mathLine`). */
+  mathLine?: Segment['mathLine']
 }
 
-function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }): Token[] {
+const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, DocxMathLayout | null>>>()
+
+/**
+ * The package's layout of an equation element at `fontSizePt`: inline, or display within `width` px. Undefined when
+ * the package refuses it (its runs then keep their linear text). Remembered per math context, element, size and width:
+ * layout repeats for every pass and every page.
+ */
+function laidOutMath(math: DocxMathContext, equation: DocxMath, fontSizePt: number, width?: number): DocxMathLayout | undefined {
+  let byNode = mathLayouts.get(math)
+  if (!byNode) mathLayouts.set(math, byNode = new WeakMap())
+  let byKey = byNode.get(equation.node)
+  if (!byKey) byNode.set(equation.node, byKey = new Map())
+  const key = width === undefined ? `inline ${fontSizePt}` : `display ${fontSizePt} ${width}`
+  const known = byKey.get(key)
+  if (known !== undefined) return known ?? undefined
+  const laid = math.layoutEquation(equation.node, equation.name, { fontSize: fontSizePt * (96 / 72), unitsPerPoint: 96 / 72, display: width !== undefined, ...(width === undefined ? {} : { width }) })
+  byKey.set(key, laid ?? null)
+  return laid
+}
+
+/** The laid-out box of an inline equation, or undefined when the package refuses it or it is not one line. */
+function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: number): DocxMathBox | undefined {
+  const laid = laidOutMath(math, equation, fontSizePt)
+  return laid?.lines.length === 1 ? laid.lines[0] : undefined
+}
+
+/**
+ * The lines of each display equation in `para`, by run, laid out once per `m:oMathPara` within `width` px. An element
+ * the package refuses, or one where a run finds no line for its equation, is left out: all its runs keep their
+ * linear text.
+ */
+function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: DocxMathBox[]; placed: boolean; jc?: DocxMathLayout['jc'] }> {
+  const byNode = new Map<XmlNode, DocxTextRun[]>()
+  for (const run of para.inline?.flatMap(item => item.kind === 'image' ? [] : [item.run]) ?? para.runs) {
+    if (!run.math?.display) continue
+    const runs = byNode.get(run.math.node)
+    if (runs) runs.push(run)
+    else byNode.set(run.math.node, [run])
+  }
+  const out = new Map<DocxTextRun, { lines: DocxMathBox[]; placed: boolean; jc?: DocxMathLayout['jc'] }>()
+  for (const runs of byNode.values()) {
+    // The whole oMathPara is laid out at its first run's size: Word writes one size for all of an oMathPara's runs.
+    const laid = laidOutMath(math, runs[0].math!, mathStyleOf(runs[0], defaults).style.fontSizePt, width)
+    if (!laid) continue
+    const linesOf = runs.map(run => laid.lines.filter(line => line.equation === run.math!.equation))
+    // A text-less equation may lay out to no line (nothing to draw); one with text must have its lines.
+    if (linesOf.some((lines, i) => lines.length === 0 && runs[i].text.length > 0)) continue
+    // Without a jc (m:dispDef off and none authored) the package leaves the placement to the paragraph.
+    runs.forEach((run, i) => out.set(run, { lines: linesOf[i], placed: laid.jc !== undefined, jc: laid.jc }))
+  }
+  return out
+}
+
+/** Text-less equations (`DocxInline` math items) the package refused, by math context: nothing marks them on a line. */
+const refusedTextless = new WeakMap<DocxMathContext, WeakSet<DocxTextRun>>()
+/** The paragraph behind a line's `paragraph` token, kept only for paragraphs holding a text-less equation. */
+const textlessParagraphs = new WeakMap<object, DocxParagraph>()
+
+function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
   const tokens: Token[] = []
+  const display = math && displayWidth !== undefined && (para.runs.some(run => run.math?.display) || para.inline?.some(item => item.kind === 'math' && item.run.math?.display)) ? displayMathLines(para, defaults, math, displayWidth) : undefined
   const inline = para.inline ?? [
     ...para.runs.map((run) => ({ kind: 'text' as const, run })),
     ...para.images.map((image) => ({ kind: 'image' as const, image }))
@@ -241,7 +331,33 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     const run = item.run
     const style = runStyleOf(run, defaults)
     if (run.breakBefore) tokens.push({ kind: 'break', text: '', run, style })
-    if (run.text.length === 0) continue
+    if (run.text.length === 0 && item.kind !== 'math') continue
+    // An inline equation is one unbreakable token; a refused one falls through to the stage 0 linear text below.
+    const drawn = math && run.math ? mathStyleOf(run, defaults) : undefined
+    const box = math && drawn && run.math && !run.math.display ? inlineMathBox(math, run.math, drawn.style.fontSizePt) : undefined
+    if (box && drawn) {
+      tokens.push({ kind: 'math', text: run.text, run, style: drawn.style, math: box, mathColor: drawn.color })
+      continue
+    }
+    // A display equation: one token per line, each on a line of its own. Only the first carries the linear text, so
+    // search and copy find it once.
+    const lines = display?.get(run)
+    if (lines && drawn) {
+      lines.lines.forEach((line, i) => {
+        if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
+        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc }, mathLine: { equation: lines, line: i, lines: lines.lines.length } })
+      })
+      continue
+    }
+    // A text-less equation that is not drawn shows nothing; remembered so its page can say it fell back.
+    if (item.kind === 'math') {
+      if (math) {
+        let refused = refusedTextless.get(math)
+        if (!refused) refusedTextless.set(math, refused = new WeakSet())
+        refused.add(run)
+      }
+      continue
+    }
     const chunks = run.text.split(/([\t\n])/)
     for (const chunk of chunks) {
       if (chunk === '\t') tokens.push({ kind: 'tab', text: '', run, style })
@@ -269,10 +385,13 @@ function layoutParagraph(
      * objects. Undefined/empty means "no float here, use the full column".
      */
     floatBands?: (yTop: number, yBottom: number) => Array<{ x: number; width: number }> | undefined
+    /** Draw inline equations (set once the math font is loaded); without it they stay linear text. */
+    math?: DocxMathContext
   }
 ): { lines: LineBox[]; endY: number } {
   const lines: LineBox[] = []
   const paragraph = {}
+  if (para.inline?.some(item => item.kind === 'math')) textlessParagraphs.set(paragraph, para)
   const { contentX, contentWidth, startY, defaults } = opts
   const indentLeft = twipsToPx(para.indentLeftTwips ?? 0)
   const indentRight = twipsToPx(para.indentRightTwips ?? 0)
@@ -336,6 +455,9 @@ function layoutParagraph(
 
   let y = startY
   let segs: Segment[] = []
+  /** The current line holds a display equation line; `displayPlaced` when the package placed it. */
+  let displayOnLine = false
+  let displayPlaced = false
   let width = 0
   let lineHeight = 0
   let inlineImages: Array<{
@@ -368,10 +490,42 @@ function layoutParagraph(
       descent = size * LINE_HEIGHT_FACTOR * (96 / 72 - 0.8)
       for (const i of inlineImages) lineHeight = Math.max(lineHeight, i.top + i.height + i.bottom + descent)
     }
-    const h = exact
+    let h = exact
       ? twipsToPx(para.lineSpacing!.value)
       : Math.max(lineHeight, inlineImages.length && !segs.length ? 0 : paragraphLineHeight() * 0.9)
-    const lineIndent = indentLeft + (firstLine ? firstLineIndent : 0) + markerGutter
+    // A line holding an equation sits on one baseline shared with its text. The line keeps the text line's height
+    // (its leading included) and grows only by what the equations and pictures stand proud of the text metrics, above
+    // and below, plus the clearance that text metrics carry beyond their ink (MATH_LINE_CLEARANCE_EM of the size) so
+    // tall equations on consecutive lines do not touch. Lines without equations are untouched, and exact spacing
+    // keeps its height.
+    const holdsMath = segs.some(seg => seg.math)
+    if (holdsMath) {
+      let boxAscent = 0
+      let boxDescent = 0
+      let textAscent = 0
+      let textDescent = 0
+      let sizePx = 0
+      for (const seg of segs) {
+        textAscent = Math.max(textAscent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * 0.8)
+        textDescent = Math.max(textDescent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72 - 0.8))
+        sizePx = Math.max(sizePx, seg.style.fontSizePt * (96 / 72))
+        if (seg.math) {
+          boxAscent = Math.max(boxAscent, seg.math.ascent)
+          boxDescent = Math.max(boxDescent, seg.math.descent)
+        }
+      }
+      for (const i of inlineImages) boxAscent = Math.max(boxAscent, i.top + i.height + i.bottom)
+      if (exact) descent = Math.max(descent, boxDescent)
+      else {
+        const clearance = sizePx * MATH_LINE_CLEARANCE_EM
+        const ascentExcess = Math.max(0, boxAscent + clearance - textAscent)
+        h += ascentExcess + Math.max(0, Math.max(boxDescent + clearance, descent) - textDescent)
+        descent = h - (textAscent + ascentExcess)
+      }
+    }
+    // A placed display equation line starts where the package measured from: the usable width it was given leaves
+    // no room for a first-line or hanging indent, so that indent does not apply to it.
+    const lineIndent = indentLeft + (firstLine && !displayPlaced ? firstLineIndent : 0) + markerGutter
     const marker = firstLine && para.listMarker ? { text: para.listMarker, widthPx: markerGutter } : undefined
     const alignOffset =
       para.align === 'center' ? (lineUsable - width) / 2 : para.align === 'right' ? lineUsable - width : 0
@@ -403,7 +557,7 @@ function layoutParagraph(
     // the ordered line box unchanged. Gating on alignment would silently
     // render explicit-left RTL paragraphs in LTR order.
     const isBidiRtl = !!para.bidi
-    if (isBidiRtl) {
+    if (isBidiRtl && !displayPlaced) {
       let rightOffset = width
       for (const seg of segs) {
         rightOffset -= seg.widthPx
@@ -415,14 +569,15 @@ function layoutParagraph(
       xPx: lineX + lineIndent,
       widthPx: extra > 0 ? lineUsable : width,
       segs,
-      align: para.align,
+      align: displayPlaced ? 'left' : para.align,
       isParagraphEnd,
       heightPx: h,
       contentWidthPx: lineUsable,
       marker,
       bidi: isBidiRtl,
       paragraph,
-      ...(boxes.length ? { inlineImages: boxes, baselinePx: y + h - descent } : {})
+      ...(boxes.length ? { inlineImages: boxes } : {}),
+      ...(boxes.length || holdsMath ? { baselinePx: y + h - descent } : {})
     })
     y += h
     if (para.lineSpacing?.rule === 'atLeast') {
@@ -432,12 +587,14 @@ function layoutParagraph(
     width = 0
     lineHeight = 0
     inlineImages = []
+    displayOnLine = false
+    displayPlaced = false
     lineX = contentX
     lineUsable = fullUsable
   }
 
-  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number) => {
-    segs.push({ text, run, style, widthPx: w, penOffset: width })
+  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor' | 'mathLine'>) => {
+    segs.push({ text, run, style, widthPx: w, penOffset: width, ...equation })
     width += w
     lineHeight = Math.max(lineHeight, style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72))
   }
@@ -481,11 +638,57 @@ function layoutParagraph(
     return true
   }
 
-  const tokens = tokenize(para, defaults)
+  const tokens = tokenize(para, defaults, opts.math, fullUsable)
   let firstLine = true
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]
+    // A display equation line stands alone: whatever follows it (other than the break that ends it) starts a new line.
+    if (displayOnLine && token.kind !== 'break') {
+      flush(false)
+      firstLine = false
+    }
+    if (token.kind === 'math' && token.math && token.display) {
+      if (segs.length > 0 || inlineImages.length > 0) {
+        flush(false)
+        firstLine = false
+      }
+      refreshBand()
+      // The package laid the equation out across the full column. Beside a float the band is narrower: a line that
+      // does not fit there goes below the float (bounded: the bands end with the float).
+      const banded = () => lineX !== contentX || lineUsable !== fullUsable
+      for (let guard = 0; banded() && token.math.width > lineUsable && guard < 10_000; guard++) {
+        y += Math.max(1, lineHeightEstimate())
+        refreshBand()
+      }
+      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor, ...(token.mathLine ? { mathLine: token.mathLine } : {}) })
+      // The package's jc placement (margins, wrapIndent, centerGroup) positions it within the line, not the paragraph.
+      if (token.display.placed) {
+        let x = token.math.x ?? 0
+        // In a band, the same placement within the band: right and centred lines move by the width the float takes
+        // (all of it, or half), and the line stays within the band.
+        if (banded()) {
+          const share = token.display.jc === 'right' ? 1 : token.display.jc === 'left' ? 0 : 0.5
+          x = Math.min(Math.max(0, x - (fullUsable - lineUsable) * share), Math.max(0, lineUsable - token.math.width))
+        }
+        segs[0].penOffset = x
+        width += x
+        displayPlaced = true
+      }
+      displayOnLine = true
+      continue
+    }
+    if (token.kind === 'math' && token.math) {
+      const w = token.math.width
+      refreshBand()
+      if (width > 0 && width + w > lineUsable) {
+        flush(false)
+        firstLine = false
+        refreshBand()
+      }
+      pushSeg(token.text, token.run, token.style, w, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
+      continue
+    }
     if (token.kind === 'image' && token.image) {
       const image = token.image,
         w = emuToPx(image.widthEmu),
@@ -622,11 +825,92 @@ export function collectDocImages(document: DocxDocument): CollectedDocImage[] {
 }
 
 /** NUMPAGES may change wrapping. Keep conservative bounds across at most eight passes. */
-export function layoutDocx(document: DocxDocument, measure: MeasureFn): PageLayout[] {
+export function layoutDocx(document: DocxDocument, measure: MeasureFn, options?: DocxLayoutOptions): PageLayout[] {
+  // Stage 0's diagnostic comes back before anything else: the latest layout decides it.
+  restoreLinearTextDiagnostics(document)
+  const pages = layoutDocxPasses(document, measure, options?.math)
+  if (options?.mathUnavailable !== undefined) markMathLinearFallback(pages)
+  else if (options?.math) reconcileEquations(document, pages, measure, options.math)
+  return pages
+}
+
+/** What layout is given beyond the document: the math context (set once the math font is loaded) or why there is none. */
+export interface DocxLayoutOptions {
+  math?: DocxMathContext
+  /** The math font could not be loaded: equations keep their linear text and each page holding one says so. */
+  mathUnavailable?: string
+}
+
+const lineHasMath = (line: LineBox): boolean => line.segs.some(seg => seg.run.math !== undefined)
+
+function markPage(page: PageLayout): void {
+  page.diagnostics ??= []
+  if (!page.diagnostics.includes('math-linear-fallback')) page.diagnostics.push('math-linear-fallback')
+}
+
+/** Whether `line` belongs to a paragraph holding a text-less equation (which leaves no segment on it). */
+const lineHasTextlessMath = (line: LineBox): boolean => line.paragraph !== undefined && textlessParagraphs.has(line.paragraph)
+
+function markMathLinearFallback(pages: PageLayout[]): void {
+  for (const page of pages) {
+    const flowed = [...page.lines, ...(page.footnotes?.lines ?? []), ...(page.endnotes?.lines ?? [])]
+    const holdsMath = flowed.some(line => lineHasMath(line) || lineHasTextlessMath(line))
+      || blocksHaveMath(page.header?.blocks ?? page.header?.paragraphs.map(paragraph => ({ kind: 'p', paragraph }))) || blocksHaveMath(page.footer?.blocks ?? page.footer?.paragraphs.map(paragraph => ({ kind: 'p', paragraph })))
+    if (holdsMath) markPage(page)
+  }
+}
+
+/** Stage 0's "Equation shown as linear text" entries taken off paragraphs whose equations were all drawn, by document. */
+const drawnStage0 = new WeakMap<DocxDocument, Array<{ paragraph: DocxParagraph; entry: NonNullable<DocxParagraph['diagnostics']>[number]; index: number }>>()
+const isStage0 = (d: NonNullable<DocxParagraph['diagnostics']>[number]): boolean => d.kind === 'unsupported-math' && d.feature === 'OMML'
+
+/** Puts back what the last layout with equations drawn took off, so the model reads as parsed again. */
+function restoreLinearTextDiagnostics(document: DocxDocument): void {
+  const removed = drawnStage0.get(document)
+  if (!removed) return
+  drawnStage0.delete(document)
+  for (const { paragraph, entry, index } of removed) (paragraph.diagnostics ??= []).splice(index, 0, entry)
+}
+
+/**
+ * With equations drawn: marks each page where an equation stayed linear text (the package refused it), and takes
+ * stage 0's "shown as linear text" diagnostic off each paragraph whose equations were all drawn as math (remembered,
+ * and put back by the next layout).
+ */
+function reconcileEquations(document: DocxDocument, pages: PageLayout[], measure: MeasureFn, math: DocxMathContext): void {
+  const drawn = new Set<DocxTextRun>()
+  const refused = new Set<DocxTextRun>()
+  for (const [index, page] of pages.entries()) {
+    const lines = [...page.lines, ...(page.footnotes?.lines ?? []), ...(page.endnotes?.lines ?? [])]
+    // Headers and footers are laid out again when painted; only blocks holding an equation carry the math context.
+    for (const hf of [page.header, page.footer]) if (hf?.math) lines.push(...layoutRepeated(hf, measure, index + 1, pages.length, page).lines)
+    const refusedHere = refusedTextless.get(math)
+    let pageRefused = !!refusedHere && lines.some(line => line.paragraph !== undefined && !!textlessParagraphs.get(line.paragraph)?.inline?.some(item => item.kind === 'math' && refusedHere.has(item.run)))
+    for (const seg of lines.flatMap(line => line.segs)) {
+      if (seg.run.math === undefined) continue
+      if (seg.math) drawn.add(seg.run)
+      else { refused.add(seg.run); pageRefused = true }
+    }
+    if (pageRefused) markPage(page)
+  }
+  const removed: Array<{ paragraph: DocxParagraph; entry: NonNullable<DocxParagraph['diagnostics']>[number]; index: number }> = []
+  for (const paragraph of documentParagraphs(document)) {
+    const index = paragraph.diagnostics?.findIndex(isStage0) ?? -1
+    if (index < 0) continue
+    const equations = paragraph.runs.filter(run => run.math !== undefined && run.text.length > 0)
+    if (!equations.length || !equations.every(run => drawn.has(run) && !refused.has(run))) continue
+    const [entry] = paragraph.diagnostics!.splice(index, 1)
+    if (!paragraph.diagnostics!.length) delete paragraph.diagnostics
+    removed.push({ paragraph, entry, index })
+  }
+  if (removed.length) drawnStage0.set(document, removed)
+}
+
+function layoutDocxPasses(document: DocxDocument, measure: MeasureFn, math: DocxMathContext | undefined): PageLayout[] {
   const reservations = new Map<string, { top: number; bottom: number }>()
   let total = 1, previous = '', pages: PageLayout[] = []
   for (let pass = 0; pass < 8; pass++) {
-    pages = layoutDocxPass(document, measure, total, reservations)
+    pages = layoutDocxPass(document, measure, total, reservations, math)
     const signature = JSON.stringify([pages.length, [...reservations]])
     if (pages.length === total && signature === previous) return pages
     previous = signature
@@ -638,7 +922,7 @@ export function layoutDocx(document: DocxDocument, measure: MeasureFn): PageLayo
   return pages
 }
 
-function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>): PageLayout[] {
+function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>, math: DocxMathContext | undefined): PageLayout[] {
   const pages: PageLayout[] = []
   const defaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt }
   const docImages = collectDocImages(document)
@@ -664,7 +948,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       const makeHF = (kind: 'header' | 'footer'): HFBlock | undefined => {
         const variant = kind === 'header' ? 'firstHeader' : 'firstFooter'
         const blocks = (first ? repeatedBlocks(section, variant) : undefined) ?? repeatedBlocks(section, kind)
-        return blocks === undefined ? undefined : { blocks, paragraphs: blocks.flatMap(block => block.kind === 'p' ? [block.paragraph] : []), footer: kind === 'footer', yPx: kind === 'header' ? twipsToPx(section.margins.headerTwips) : heightPx - twipsToPx(section.margins.footerTwips), xPx: m.left, widthPx: contentWidth, defaults, imageIndex, margins: m }
+        return blocks === undefined ? undefined : { blocks, paragraphs: blocks.flatMap(block => block.kind === 'p' ? [block.paragraph] : []), footer: kind === 'footer', yPx: kind === 'header' ? twipsToPx(section.margins.headerTwips) : heightPx - twipsToPx(section.margins.footerTwips), xPx: m.left, widthPx: contentWidth, defaults, imageIndex, margins: m, ...(math && blocksHaveMath(blocks) ? { math } : {}) }
       }
       // A continuous section retains the current page's repeating stories;
       // its own references become applicable when it produces a new page.
@@ -729,7 +1013,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           startY: y,
           defaults,
           // body text flows beside floating objects that wrap square/tight
-          floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth)
+          floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
+          math
         })
         // Lines carry absolute y measured from the section start. Any line
         // past contentBottom rolls onto a fresh page, rebased to the top
@@ -776,7 +1061,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           fromRow,
           repeatHeader: !firstChunk && hasHeader,
           maxHeightPx: contentBottom - y,
-          allowFirstRowOverflow: !pageHasContent()
+          allowFirstRowOverflow: !pageHasContent(),
+          math
         })
         if (chunk.consumedRows === 0 && pageHasContent()) {
           // not even one row fits in the remaining space — start a new page
@@ -785,7 +1071,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             fromRow,
             repeatHeader: !firstChunk && hasHeader,
             maxHeightPx: contentBottom - y,
-            allowFirstRowOverflow: true
+            allowFirstRowOverflow: true,
+            math
           })
         }
         for (const line of chunk.lines) {
@@ -822,8 +1109,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     previousEndY = y
 
   }
-  attachFootnotesToPages(pages, document, measure, defaults, imageIndex)
-  attachEndnotesToPages(pages, document, measure, defaults, imageIndex)
+  attachFootnotesToPages(pages, document, measure, defaults, imageIndex, math)
+  attachEndnotesToPages(pages, document, measure, defaults, imageIndex, math)
   refreshRepeatedImages(pages, measure, totalPages)
   return pages
 }
@@ -865,6 +1152,7 @@ function layoutNoteBlocks(
   measure: MeasureFn,
   noteDefaults: { fontFamily: string; fontSizePt: number },
   imageIndex: Map<CollectedDocImage, number>,
+  math: DocxMathContext | undefined,
 ): { entries: Array<{ line: LineBox; images: ImageBox[] }>; endY: number; tableOverflow: boolean } {
   const entries: Array<{ line: LineBox; images: ImageBox[] }> = []
   let curY = startY
@@ -892,6 +1180,7 @@ function layoutNoteBlocks(
         contentWidth,
         startY: curY,
         defaults: noteDefaults,
+        math,
       })
       for (const line of laid.lines) entries.push({ line, images: collectImages([line], 0, 0) })
       curY += laid.lines.reduce((h, l) => h + l.heightPx, 0)
@@ -902,6 +1191,7 @@ function layoutNoteBlocks(
         repeatHeader: false,
         maxHeightPx: Math.max(0, bottomY - curY),
         allowFirstRowOverflow: false,
+        math,
       })
       if (chunk.consumedRows < sized.rows.length) tableOverflow = true
       if (chunk.consumedRows === 0) continue
@@ -931,7 +1221,8 @@ function attachFootnotesToPages(
   document: DocxDocument,
   measure: MeasureFn,
   defaults: { fontFamily: string; fontSizePt: number },
-  imageIndex: Map<CollectedDocImage, number>
+  imageIndex: Map<CollectedDocImage, number>,
+  math: DocxMathContext | undefined
 ): void {
   if (!document.footnotes || document.footnotes.length === 0) return
   const noteMap = new Map(document.footnotes.map((n) => [n.id, n]))
@@ -963,7 +1254,7 @@ function attachFootnotesToPages(
     const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : margin
     const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
     const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
-    const laid = layoutNoteBlocks(noteBlocks, page, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex)
+    const laid = layoutNoteBlocks(noteBlocks, page, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
     for (const e of laid.entries) fnLines.push(e.line)
     const { kept, truncated } = clampNoteLines(fnLines, bottomY)
     const keptSet = new Set(kept)
@@ -983,7 +1274,8 @@ function attachEndnotesToPages(
   document: DocxDocument,
   measure: MeasureFn,
   defaults: { fontFamily: string; fontSizePt: number },
-  imageIndex: Map<CollectedDocImage, number>
+  imageIndex: Map<CollectedDocImage, number>,
+  math: DocxMathContext | undefined
 ): void {
   if (!document.endnotes || document.endnotes.length === 0 || pages.length === 0) return
   const noteMap = new Map(document.endnotes.map((n) => [n.id, n]))
@@ -1022,7 +1314,7 @@ function attachEndnotesToPages(
   const lowestBodyY = lastPage.lines.length > 0 ? Math.max(...lastPage.lines.map((l) => l.yPx + l.heightPx)) : margin
   const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
   const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
-  const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex)
+  const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
   for (const e of laid.entries) enLines.push(e.line)
   const { kept, truncated } = clampNoteLines(enLines, bottomY)
   const keptSet = new Set(kept)
@@ -1165,14 +1457,26 @@ export function renderPages(
               ctx.fillStyle = hl
               ctx.fillRect(segX, line.yPx, seg.widthPx, line.heightPx)
             }
-            ctx.fillStyle = seg.run.color ? resolveColor(seg.run.color) : '#000000'
+            const runColor = seg.math ? seg.mathColor : seg.run.color
+            const color = runColor ? resolveColor(runColor) : '#000000'
+            ctx.fillStyle = color
             // Superscript rises and subscript lowers relative to the shared
             // baseline; the shrunken size alone would leave markers sitting
             // on the baseline. Rotated-glyph segments keep their resolved
             // placement (handled in the transform branch above).
-            const vertDy = seg.run.vertAlign === 'superscript' ? -seg.style.fontSizePt * 0.35
+            // An equation is drawn on the shared baseline: its line was sized around its box there.
+            const vertDy = seg.math ? 0 : seg.run.vertAlign === 'superscript' ? -seg.style.fontSizePt * 0.35
               : seg.run.vertAlign === 'subscript' ? seg.style.fontSizePt * 0.25 : 0
-            ctx.fillText(seg.text, segX, baseline + vertDy)
+            if (seg.math && seg.drawMath) {
+              // The equation is drawn as paths on the shared baseline; search and copy record its linear text there.
+              // A broken display equation's continuation lines carry no text: its first line recorded all of it.
+              if (record && seg.text) record(seg.text, segX, baseline, seg.widthPx, seg.logical)
+              // No fillText carries its glyphs: a paint observer is told which text each drawn line's box holds.
+              const box = seg.math, drawMath = seg.drawMath, paintMath = (ctx as TextRecordingContext)[PAINT_MATH]
+              const draw = () => drawMath(ctx, box, segX, baseline, { color })
+              if (paintMath) paintMath({ text: seg.text, x: segX, y: baseline - box.ascent, width: box.width, height: box.ascent + box.descent, paint: color, ...(seg.mathLine ?? { line: 0, lines: 1 }) }, draw)
+              else draw()
+            } else ctx.fillText(seg.text, segX, baseline + vertDy)
             if (decorated) {
               decorate?.('line')
               ctx.strokeStyle = ctx.fillStyle
@@ -1304,14 +1608,14 @@ function layoutRepeated(hf: HFBlock, measure: MeasureFn, pageNumber: number, tot
     if (block.kind === 'p') {
       const para = substituteFields([block.paragraph], pageNumber, totalPages)[0]
       y += twipsToPx(para.spacingBeforeTwips ?? 0)
-      const laid = layoutParagraph(para, measure, { contentX: hf.xPx, contentWidth: hf.widthPx, startY: y, defaults: hf.defaults })
+      const laid = layoutParagraph(para, measure, { contentX: hf.xPx, contentWidth: hf.widthPx, startY: y, defaults: hf.defaults, math: hf.math })
       addLines(laid.lines)
       for (const image of para.images ?? []) if (image.floating) floating.push({ image, contentX: hf.xPx, contentWidth: hf.widthPx, flowY: y })
       y = laid.endY + twipsToPx(para.spacingAfterTwips ?? 0)
     } else {
       const substituted: DocxTable = { ...block.table, rows: block.table.rows.map(row => ({ ...row, cells: row.cells.map(cell => ({ ...cell, paragraphs: substituteFields(cell.paragraphs, pageNumber, totalPages) })) })) }
       const table = autoWidthTable(substituted, measure, hf.defaults, hf.widthPx)
-      const laid = layoutTableRows(table, measure, hf.defaults, { fromRow: 0, repeatHeader: false, maxHeightPx: Infinity, allowFirstRowOverflow: true })
+      const laid = layoutTableRows(table, measure, hf.defaults, { fromRow: 0, repeatHeader: false, maxHeightPx: Infinity, allowFirstRowOverflow: true, math: hf.math })
       const tableX = hf.xPx + twipsToPx(table.indentTwips ?? 0)
       out.tables.push({ xPx: tableX, yPx: y, widthPx: laid.widthPx, rows: laid.rows })
       addLines(laid.lines, tableX, y)
@@ -2170,7 +2474,7 @@ function layoutTableRows(
   table: DocxTable,
   measure: MeasureFn,
   defaults: { fontFamily: string; fontSizePt: number },
-  opts: { fromRow: number; repeatHeader: boolean; maxHeightPx: number; allowFirstRowOverflow: boolean }
+  opts: { fromRow: number; repeatHeader: boolean; maxHeightPx: number; allowFirstRowOverflow: boolean; math?: DocxMathContext }
 ): { lines: LineBox[]; rows: TableRowBox[]; floatingAnchors: FloatingCellAnchor[]; widthPx: number; heightPx: number; consumedRows: number } {
   const lines: LineBox[] = []
   const floatingAnchors: FloatingCellAnchor[] = []
@@ -2263,7 +2567,8 @@ function layoutTableRows(
           contentX: cellXPx + margins.left,
           contentWidth: innerW,
           startY: cy,
-          defaults
+          defaults,
+          math: opts.math
         })
         cellLines = cellLines.concat(laid.lines)
         cy = laid.endY + twipsToPx(para.spacingAfterTwips ?? 0)

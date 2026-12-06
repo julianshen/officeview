@@ -8,6 +8,7 @@ import type { ImageSelection, SvgCandidate, SvgVerdict } from '../core/svg'
 import type { DrawingCoverageEntry } from '../drawing/coverage'
 import type { TextWarp } from '../drawing/text'
 import type { EmbeddedFontFace, FontDiagnostic } from '../core/fonts/types'
+import type { XmlNode } from '../core/xml'
 
 export interface DocxTextRun {
   text: string
@@ -39,6 +40,8 @@ export interface DocxTextRun {
   textShadow?: { color: string; blurPx: number; offsetX: number; offsetY: number }
   /** Linear text standing in for an Office Math equation (src/docx/math-text.ts); equations are not drawn yet. */
   mathLinear?: boolean
+  /** The equation this linear-text run stands for, kept so it can be drawn instead. */
+  math?: DocxMath
   /** Footnote reference pointer */
   footnoteReference?: { id: number }
   /** Endnote reference pointer */
@@ -100,7 +103,11 @@ export interface DocxImage {
 export type DocxDrawingShape = DrawingContentShape<ParsedDrawingTextBody>
 export type DocxDrawing = DrawingContent<DocxParagraph, ParsedDrawingTextBody>
 
-export type DocxInline = { kind: 'text'; run: DocxTextRun } | { kind: 'image'; image: DocxImage }
+/**
+ * `math`: an equation whose linear text is empty (nothing to show as text) but which may still draw, e.g. an empty
+ * `m:borderBox`. Its `run` (text '', never in `runs`) carries the equation in `run.math` and the inherited style.
+ */
+export type DocxInline = { kind: 'text'; run: DocxTextRun } | { kind: 'image'; image: DocxImage } | { kind: 'math'; run: DocxTextRun }
 
 export interface DocxParagraph {
   /** Formatting of the paragraph mark, used for an empty line. */
@@ -184,6 +191,21 @@ export interface DocxComment {
   paragraphs: DocxParagraph[]
 }
 
+/** The Office Math element behind a linear-text run. `node` is the `m:oMath`, or the `m:oMathPara` holding it. */
+export interface DocxMath {
+  node: XmlNode
+  name: 'oMath' | 'oMathPara'
+  /** Whether it sits in an `m:oMathPara` (display), not inline. */
+  display: boolean
+  /** Index among the `m:oMath` children of its `m:oMathPara` (0 when inline); matches `MathBox.equation` from layout. */
+  equation: number
+  /**
+   * The equation's own colour, size and super/subscript (its first `w:rPr` inside `m:r` or `m:ctrlPr`), over the run's
+   * when it is drawn as math. Its linear text (the run) keeps the paragraph's properties, as stage 0 showed it.
+   */
+  runProps?: Pick<DocxTextRun, 'color' | 'fontSizePt' | 'vertAlign'>
+}
+
 export interface DocxDocument {
   drawingCoverage?: DrawingCoverageEntry[]
   sections: DocxSection[]
@@ -202,6 +224,8 @@ export interface DocxDocument {
   commentDiagnostics?: Array<{ id: number; author?: string; text: string }>
   /** Document-level automatic hyphenation setting */
   autoHyphenation?: boolean
+  /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
+  mathPr?: XmlNode
 }
 
 export type TableCellBorder = { style?: string; color?: string; widthPt?: number }

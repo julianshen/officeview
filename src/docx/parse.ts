@@ -15,7 +15,7 @@ import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, par
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
 import { ommlLinearText, symbolText } from './math-text'
 
-import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
+import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxInline, DocxMath, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
 
 const OFFICE_MATH_NS = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
 /** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
@@ -23,6 +23,35 @@ function isOfficeMath(name: string, node: XmlNode): boolean {
   if (name !== 'oMath' && name !== 'oMathPara') return false
   const uri = orderedElementNamespaceUri(node)
   return uri === undefined || OFFICE_MATH_NS.has(uri)
+}
+/**
+ * The equation's own run properties, for drawing it as math: Word keeps them in a `w:rPr` inside each `m:r` (and a
+ * control's in `m:ctrlPr/w:rPr`), never on the paragraph. "Equation-level" is the first such `w:rPr` in document order
+ * (Word writes the same properties on every run and control of an equation it styles as a whole); its colour, size and
+ * super/subscript are taken. A `m:rPr` (math properties, same local name) is not one.
+ */
+function equationRunProperties(equation: XmlNode, theme: DocxStyleContext['theme'] | undefined): DocxMath['runProps'] {
+  const wordRPr = (holder: XmlNode): XmlNode | undefined => getChildren(holder, 'rPr').find(rPr => {
+    const uri = orderedElementNamespaceUri(rPr)
+    return uri === undefined ? !getChildren(rPr, 'sty').length && !getChildren(rPr, 'scr').length : !OFFICE_MATH_NS.has(uri)
+  })
+  const first = (node: XmlNode, depth: number): XmlNode | undefined => {
+    if (depth >= 128) return undefined
+    for (const [name, child] of orderedChildren(node)) {
+      if (name === '#text') continue
+      const rPr = name === 'r' || name === 'ctrlPr' ? wordRPr(child) : undefined
+      if (rPr) return rPr
+      if (name === 'r') continue
+      const found = first(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  const rPr = first(equation, 0)
+  if (!rPr) return undefined
+  const { color, fontSizePt, vertAlign } = readRunProperties(rPr, theme)
+  const props = { ...(color !== undefined ? { color } : {}), ...(fontSizePt !== undefined ? { fontSizePt } : {}), ...(vertAlign !== undefined ? { vertAlign } : {}) }
+  return Object.keys(props).length ? props : undefined
 }
 /** Content mathWithin does not enter: hidden text, field instructions, and drawings or text boxes, whose own
  * paragraphs show their equations or record that they are not shown. */
@@ -419,12 +448,23 @@ export function parseParagraph(
   }
   // Office Math: shown as linear text in the paragraph's font until equations are drawn (OMML design, stage 0).
   const addMath = (node: XmlNode, display: boolean) => {
-    const texts = (display ? getChildren(node, 'oMath') : [node]).map(ommlLinearText).filter(text => text.length > 0)
-    if (!texts.length) return
-    texts.forEach((text, i) => {
-      if (i > 0) addRun({ ...inherited, text: '\n', mathLinear: true })
-      addRun({ ...inherited, text, mathLinear: true })
-    })
+    const all = (display ? getChildren(node, 'oMath') : [node]).map((equation, index) => ({ text: ommlLinearText(equation), index, equation }))
+    const mathOf = (index: number, equation: XmlNode): DocxMath => {
+      const runProps = equationRunProperties(equation, context?.styles.theme)
+      return { node, name: display ? 'oMathPara' : 'oMath', display, equation: index, ...(runProps ? { runProps } : {}) }
+    }
+    // An equation with no linear text has nothing to show as text, but it may draw (an empty m:borderBox): it is kept
+    // as a text-less run, taken out of `runs` once fields are resolved (see `textlessEquations`).
+    let shown = 0
+    for (const { text, index, equation } of all) {
+      if (!text.length) {
+        addRun({ ...inherited, text: '', mathLinear: true, math: mathOf(index, equation) })
+        continue
+      }
+      if (shown++ > 0) addRun({ ...inherited, text: '\n', mathLinear: true })
+      addRun({ ...inherited, text, mathLinear: true, math: mathOf(index, equation) })
+    }
+    if (!shown) return
     paragraph.diagnostics ??= []
     if (!paragraph.diagnostics.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
       paragraph.diagnostics.push({ kind: 'unsupported-math', feature: 'OMML', message: 'Equation shown as linear text' })
@@ -681,9 +721,13 @@ export function parseParagraph(
   }
   walk(p)
   resolveFields(paragraph)
-  if (paragraph.images.length > 0) {
+  // Text-less equations that survived the fields (not in an instruction) leave `runs`, which hold text, and stay in
+  // `inline` as math items in their place.
+  const textless = new Set(paragraph.runs.filter(run => run.math && run.text.length === 0))
+  if (textless.size) paragraph.runs = paragraph.runs.filter(run => !textless.has(run))
+  if (paragraph.images.length > 0 || textless.size) {
     const retained = new Set(paragraph.runs)
-    paragraph.inline = inline.filter((item) => item.kind === 'image' || retained.has(item.run))
+    paragraph.inline = inline.flatMap((item): DocxInline[] => item.kind === 'image' || retained.has(item.run) ? [item] : textless.has(item.run) ? [{ kind: 'math', run: item.run }] : [])
   }
   applyParagraphDefaults(paragraph, p, context?.styles, context?.tableLayers)
   // A paragraph holding only a display equation is aligned by m:oMathParaPr/m:jc, else by a direct w:jc, else
@@ -783,7 +827,7 @@ function resolveFields(paragraph: DocxParagraph): void {
   }
   paragraph.runs = out
   // An equation that only sat in a field instruction is not shown, so it leaves no "shown as linear text" diagnostic.
-  if (!out.some(run => run.mathLinear) && paragraph.diagnostics?.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
+  if (!out.some(run => run.mathLinear && run.text.length > 0) && paragraph.diagnostics?.some(d => d.kind === 'unsupported-math' && d.feature === 'OMML')) {
     paragraph.diagnostics = paragraph.diagnostics.filter(d => !(d.kind === 'unsupported-math' && d.feature === 'OMML'))
     if (!paragraph.diagnostics.length) delete paragraph.diagnostics
   }
@@ -1451,7 +1495,7 @@ async function loadCommentsPart(
   }
 }
 
-async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean }> {
+async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode }> {
   try {
     const rel = [...docRels.values()].find(r => r.type.endsWith('/settings'))
     const defaultPath = 'word/settings.xml'
@@ -1462,11 +1506,12 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     const part = await pkg.xml(path)
     if (!part) return {}
     const autoHyphen = getChildren(part, 'autoHyphenation')[0]
-    if (autoHyphen) {
-      const val = attrs(autoHyphen).val
-      return { autoHyphenation: !['0', 'false', 'off'].includes(val as string) }
-    }
-    return {}
+    const out: { autoHyphenation?: boolean; mathPr?: XmlNode } = {}
+    if (autoHyphen) out.autoHyphenation = !['0', 'false', 'off'].includes(attrs(autoHyphen).val as string)
+    // The ordered reader records namespaces on every element, which the OMML package needs to recognise m:mathPr's children.
+    const mathPr = getChildren(await pkg.xmlOrdered(path), 'mathPr')[0]
+    if (mathPr) out.mathPr = mathPr
+    return out
   } catch {
     return {}
   }
@@ -1662,6 +1707,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     comments,
     commentDiagnostics,
     autoHyphenation: settings.autoHyphenation,
+    mathPr: settings.mathPr,
   }
 }
 
@@ -1747,7 +1793,7 @@ function parseTableCell(tc: XmlNode, cellNumbering?: NumberingState, context?: P
   if (cell.fill && /^[\da-f]{6}$/i.test(cell.fill)) {
     const rgb = [0, 2, 4].map(i => parseInt(cell.fill!.slice(i, i + 2), 16))
     if (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 < 128)
-      for (const paragraph of cell.paragraphs) for (const run of paragraph.runs) run.color ??= 'FFFFFF'
+      for (const paragraph of cell.paragraphs) for (const run of [...paragraph.runs, ...(paragraph.inline ?? []).flatMap(item => item.kind === 'math' ? [item.run] : [])]) run.color ??= 'FFFFFF'
   }
   return cell
 }

@@ -20,6 +20,8 @@ export type WorkerRenderFormat = 'docx' | 'xlsx' | 'pptx'
 export interface WorkerRenderOptions {
   fallbackFonts?: FallbackFontsOptions
   watermark?: WatermarkOptions
+  /** Draw Word equations as math (`PaintOptions.officeMath`); the worker reads the bundled font itself. */
+  officeMath?: boolean
 }
 export interface WorkerRenderRequest {
   id: number

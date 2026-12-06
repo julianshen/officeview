@@ -7,7 +7,8 @@ import type { FontDiagnostic } from '../core/fonts/types'
  * Shared "document → canvas paintables" extraction. Single source of truth
  * used by <OfficeDoc> (React) and the pixel-diff/golden harness.
  */
-import { collectDocImages, createMeasurer, layoutDocx, pageChartBound, pageChartBoxes, renderPages } from '../docx/layout'
+import { collectDocImages, createMeasurer, layoutDocx, pageChartBound, pageChartBoxes, renderPages, type DocxLayoutOptions } from '../docx/layout'
+import { docHasMath } from '../docx/math-blocks'
 import { fontFamilyCss as fontFamilyCssDocx } from '../docx/styles'
 import { decodeImageAsset, releaseDecodedImage, type ImageCandidates, type ImageDecodeFn } from '../core/images'
 import { inheritedCanvasLang } from '../core/text-metrics'
@@ -36,10 +37,17 @@ export interface PaintableArray extends Array<Paintable> {
   fontDiagnostics: FontDiagnostic[]
   /** Chart preparation diagnostics by unit (spec 6.6): missed picture deadlines, description limits/refusals. */
   chartDiagnostics?: ChartPaintables['diagnostics']
+  /**
+   * Word pages (with `officeMath`) where an equation is shown as linear text instead of math: the math font could not
+   * load, or the equation could not be drawn. Present only when there is one.
+   */
+  mathDiagnostics?: MathDiagnostic[]
 }
-function withLease(pages: Paintable[], dispose: () => void = () => {}, fontDiagnostics: FontDiagnostic[] = [], decoded: Array<CanvasImageSource | undefined> = [], charts?: Pick<ChartPaintables, 'diagnostics'>): PaintableArray {
+/** A page whose equations, or some of them, stayed linear text although `officeMath` asked for math. */
+export interface MathDiagnostic { unit: number; kind: 'math-linear-fallback'; message: string }
+function withLease(pages: Paintable[], dispose: () => void = () => {}, fontDiagnostics: FontDiagnostic[] = [], decoded: Array<CanvasImageSource | undefined> = [], charts?: Pick<ChartPaintables, 'diagnostics'>, mathDiagnostics: MathDiagnostic[] = []): PaintableArray {
   let released = false
-  return Object.assign(pages, { fontDiagnostics, ...(charts?.diagnostics.length ? { chartDiagnostics: charts.diagnostics } : {}), dispose: () => {
+  return Object.assign(pages, { fontDiagnostics, ...(charts?.diagnostics.length ? { chartDiagnostics: charts.diagnostics } : {}), ...(mathDiagnostics.length ? { mathDiagnostics } : {}), dispose: () => {
     if (released) return
     released = true
     dispose()
@@ -245,6 +253,16 @@ export interface PaintOptions {
   chartClock?: import('../charts/paintables').ChartClock
   /** @internal */
   chartDeadlineMs?: number
+  /**
+   * Word equations drawn as math (the bundled STIX Two Math, fetched on the first document that holds an equation);
+   * off by default, which keeps each equation's linear text as it has always been.
+   */
+  officeMath?: boolean
+  /**
+   * @internal Where the math font's bytes come from (the server reads the file; tests count and fail the read). Pass
+   * the same function every call: the loaded font is remembered by the function's identity.
+   */
+  mathFont?: () => Promise<ArrayBuffer | Uint8Array>
   /** @internal The slide appearance chunk's loader (tests inject a failure). */
   __appearanceLoader?: () => Promise<{ enrichSlideAppearance: (doc: PptxDocument) => Promise<void> }>
 }
@@ -357,6 +375,18 @@ export function collectCachedPictures(nodes: ContentCarrier[]): ContentImageAsse
 
 /** The receiving document for its transferred chart models (spec 6.4). */
 export const chartReceiver = (doc: object, options?: PaintOptions) => ({ owner: doc, ...(options?.chartProfile ? { profile: options.chartProfile } : {}), ...(options?.chartContext ? { context: options.chartContext } : {}), ...(options?.chartParent ? { parent: options.chartParent } : {}) })
+/** The math context for layout: loaded only with `officeMath` and an equation, and a failed load becomes a diagnostic. */
+/** @internal */
+export async function mathLayoutOptions(doc: DocxDocument, options?: PaintOptions): Promise<DocxLayoutOptions | undefined> {
+  if (!options?.officeMath || !docHasMath(doc)) return undefined
+  try {
+    // Loaded here, not at the top: the math package and its font reader stay out of the eager bundle.
+    const { loadMathFont, mathContextOf } = await import('../docx/math-font')
+    return { math: mathContextOf(doc, await loadMathFont(options.mathFont)) }
+  } catch (error) {
+    return { mathUnavailable: error instanceof Error ? error.message : String(error) }
+  }
+}
 /** Prepare embedded fonts before measurement/painting. Low-level renderSlide stays synchronous. */
 export function getPaintables(
   doc: DocxDocument | XlsxDocument | PptxDocument,
@@ -373,7 +403,10 @@ export function getPaintables(
       try {
         const baseFamilyCss = (family: string) => fontFamilyCssDocx(lease.resolve(family))
         const measure = await measurerFromDoc(withFallbackFonts(baseFamilyCss, options?.fallbackFonts))
-        const pages = layoutDocx(doc, measure)
+        const layoutOptions = await mathLayoutOptions(doc, options)
+        const pages = layoutDocx(doc, measure, layoutOptions)
+        const mathMessage = layoutOptions?.mathUnavailable !== undefined ? `Equations shown as linear text: ${layoutOptions.mathUnavailable}` : 'An equation could not be drawn as math and is shown as linear text'
+        const mathDiagnostics = pages.flatMap((page, unit): MathDiagnostic[] => page.diagnostics?.includes('math-linear-fallback') ? [{ unit, kind: 'math-linear-fallback', message: mathMessage }] : [])
         // One decode per unique candidate pair; failures degrade to a blank slot.
         const docImages = collectDocImages(doc)
         charts = await ensureChartEngine(docImages.map(image => ({ content: image.drawing })), chartReceiver(doc, options))
@@ -409,7 +442,7 @@ export function getPaintables(
               },
             })
           },
-        })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata)
+        })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathDiagnostics)
       } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
     })
   }
