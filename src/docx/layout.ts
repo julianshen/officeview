@@ -4,8 +4,7 @@
  * function) so widths match what we paint.
  */
 import { paintChartPlaceholder } from '../drawing/content-paint'
-import type { MathBox, MathLayout } from '@officeview/omml'
-import type { DocxMathContext } from './math-font'
+import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
 import { blocksHaveMath, documentParagraphs } from './math-blocks'
 import type { XmlNode } from '../core/xml'
 import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
@@ -49,7 +48,7 @@ export interface Segment {
   transform?: LocalAffine
   logical?: LogicalTextRange
   /** An inline equation drawn in place of `text`, which stays its linear text for search, copy and screen readers. */
-  math?: MathBox
+  math?: DocxMathBox
   /** Paints `math`: the package's `draw`, carried from the math context so this module imports no math code. */
   drawMath?: DocxMathContext['draw']
   /** The colour `math` is drawn in: the equation's own (`DocxMath.runProps`), else the run's. */
@@ -241,21 +240,21 @@ interface Token {
   run: DocxTextRun
   style: RunStyle
   image?: DocxImage
-  math?: MathBox
+  math?: DocxMathBox
   /** The colour `math` is drawn in (the equation's own, else the run's). */
   mathColor?: string
   /** A display equation line, on a line of its own; `placed` when the package's jc placed it (its `x` holds). */
-  display?: { placed: boolean; jc?: MathLayout['jc'] }
+  display?: { placed: boolean; jc?: DocxMathLayout['jc'] }
 }
 
-const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, MathLayout | null>>>()
+const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, DocxMathLayout | null>>>()
 
 /**
  * The package's layout of an equation element at `fontSizePt`: inline, or display within `width` px. Undefined when
  * the package refuses it (its runs then keep their linear text). Remembered per math context, element, size and width:
  * layout repeats for every pass and every page.
  */
-function laidOutMath(math: DocxMathContext, equation: DocxMath, fontSizePt: number, width?: number): MathLayout | undefined {
+function laidOutMath(math: DocxMathContext, equation: DocxMath, fontSizePt: number, width?: number): DocxMathLayout | undefined {
   let byNode = mathLayouts.get(math)
   if (!byNode) mathLayouts.set(math, byNode = new WeakMap())
   let byKey = byNode.get(equation.node)
@@ -263,18 +262,13 @@ function laidOutMath(math: DocxMathContext, equation: DocxMath, fontSizePt: numb
   const key = width === undefined ? `inline ${fontSizePt}` : `display ${fontSizePt} ${width}`
   const known = byKey.get(key)
   if (known !== undefined) return known ?? undefined
-  const tree = math.parse(equation.node, equation.name)
-  let laid: MathLayout | undefined
-  if (!('refused' in tree)) {
-    const result = math.layout(tree, { font: math.font, fontSize: fontSizePt * (96 / 72), unitsPerPoint: 96 / 72, display: width !== undefined, settings: math.settings, ...(width === undefined ? {} : { width }) })
-    if (!('refused' in result)) laid = result
-  }
+  const laid = math.layoutEquation(equation.node, equation.name, { fontSize: fontSizePt * (96 / 72), unitsPerPoint: 96 / 72, display: width !== undefined, ...(width === undefined ? {} : { width }) })
   byKey.set(key, laid ?? null)
   return laid
 }
 
 /** The laid-out box of an inline equation, or undefined when the package refuses it or it is not one line. */
-function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: number): MathBox | undefined {
+function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: number): DocxMathBox | undefined {
   const laid = laidOutMath(math, equation, fontSizePt)
   return laid?.lines.length === 1 ? laid.lines[0] : undefined
 }
@@ -284,7 +278,7 @@ function inlineMathBox(math: DocxMathContext, equation: DocxMath, fontSizePt: nu
  * the package refuses, or one where a run finds no line for its equation, is left out: all its runs keep their
  * linear text.
  */
-function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: MathBox[]; placed: boolean; jc?: MathLayout['jc'] }> {
+function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math: DocxMathContext, width: number): Map<DocxTextRun, { lines: DocxMathBox[]; placed: boolean; jc?: DocxMathLayout['jc'] }> {
   const byNode = new Map<XmlNode, DocxTextRun[]>()
   for (const run of para.inline?.flatMap(item => item.kind === 'image' ? [] : [item.run]) ?? para.runs) {
     if (!run.math?.display) continue
@@ -292,7 +286,7 @@ function displayMathLines(para: DocxParagraph, defaults: { fontFamily: string; f
     if (runs) runs.push(run)
     else byNode.set(run.math.node, [run])
   }
-  const out = new Map<DocxTextRun, { lines: MathBox[]; placed: boolean; jc?: MathLayout['jc'] }>()
+  const out = new Map<DocxTextRun, { lines: DocxMathBox[]; placed: boolean; jc?: DocxMathLayout['jc'] }>()
   for (const runs of byNode.values()) {
     // The whole oMathPara is laid out at its first run's size: Word writes one size for all of an oMathPara's runs.
     const laid = laidOutMath(math, runs[0].math!, mathStyleOf(runs[0], defaults).style.fontSizePt, width)

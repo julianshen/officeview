@@ -9,7 +9,7 @@ import { buildTextIndex, createRecordingContext, findMatches, type TextSpan } fr
 import { parseXmlOrdered } from '../src/core/xml'
 import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, renderPages, type LineBox, type PageLayout, type Segment } from '../src/docx/layout'
-import { loadMathFont, mathContextOf, type DocxMathContext } from '../src/docx/math-font'
+import { loadMathFont, mathContextOf, type OmmlMathContext } from '../src/docx/math-font'
 import { parseDocx, parseParagraph } from '../src/docx/parse'
 import type { DocxDocument, DocxParagraph } from '../src/docx/types'
 
@@ -48,7 +48,7 @@ const mathSegs = (lines: LineBox[]): Segment[] => allSegs(lines).filter(seg => s
 const mathRunOf = (doc: DocxDocument) => doc.sections[0].blocks!.flatMap(b => (b.kind === 'p' ? b.paragraph.runs : [])).find(run => run.math)!
 
 let font: MathFont
-const context = (doc: DocxDocument): DocxMathContext => mathContextOf(doc, font)
+const context = (doc: DocxDocument): OmmlMathContext => mathContextOf(doc, font)
 beforeAll(async () => { font = await loadMathFont(async () => fontBytes()) })
 
 type Call = { name: string; args: unknown[]; fillStyle: unknown }

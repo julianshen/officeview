@@ -9,7 +9,8 @@ import { buildTextIndex, createRecordingContext, type TextSpan } from '../src/co
 import { RECORD_TEXT } from '../src/core/text-recording'
 import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, renderPages, type LineBox, type Segment } from '../src/docx/layout'
-import { loadMathFont, mathContextOf, type DocxMathContext } from '../src/docx/math-font'
+import { loadMathFont, mathContextOf, type OmmlMathContext } from '../src/docx/math-font'
+import type { DocxMathBox } from '../src/docx/math-types'
 import { parseDocx } from '../src/docx/parse'
 import type { DocxDocument } from '../src/docx/types'
 
@@ -37,9 +38,15 @@ async function load(body: string, settingsXml?: string): Promise<DocxDocument> {
 const fontBytes = () => new Uint8Array(readFileSync(join(process.cwd(), 'packages/omml/fonts/STIXTwoMath-Regular.otf')))
 const measure = () => createMeasurer(createCanvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D)
 const mathSegs = (lines: LineBox[]): Segment[] => lines.flatMap(line => line.segs).filter(seg => seg.math !== undefined)
+/** Layout types a segment's box by what it reads; the box is the package's own (items, breaks), drawn as it is. */
+const isPackageBox = (box: DocxMathBox): box is MathBox => 'items' in box && 'font' in box
+function packageBox(box: DocxMathBox | undefined): MathBox {
+  if (!box || !isPackageBox(box)) throw new Error('the segment carries no package box')
+  return box
+}
 
 let font: MathFont
-const context = (doc: DocxDocument): DocxMathContext => mathContextOf(doc, font)
+const context = (doc: DocxDocument): OmmlMathContext => mathContextOf(doc, font)
 beforeAll(async () => { font = await loadMathFont(async () => fontBytes()) })
 
 /** Paints the pages with a counted `draw`, returning the x each equation line was drawn at. */
@@ -144,10 +151,10 @@ describe('a display equation', () => {
     expect(segs.length).toBeGreaterThanOrEqual(2)
     expect(lines.length).toBe(segs.length)
     // At least one line has break opportunities, so the fit check below is not vacuous.
-    expect(segs.filter(seg => seg.math!.breaks!.length > 0).length).toBeGreaterThan(0)
+    expect(segs.filter(seg => packageBox(seg.math).breaks!.length > 0).length).toBeGreaterThan(0)
     for (const [i, seg] of segs.entries()) {
       expect(lines[i].segs).toEqual([seg])
-      const box = seg.math!
+      const box = packageBox(seg.math)
       // A line with no break opportunity holds a single atom, which may overflow.
       if (box.breaks!.length > 0) expect(box.x! + box.width).toBeLessThanOrEqual(contentWidth + 1e-6)
       expect(lines[i].xPx + seg.penOffset!).toBeCloseTo(CONTENT_X + box.x!, 6)
@@ -183,7 +190,7 @@ describe('a display equation', () => {
     expect(before.mathPr).toBeUndefined()
     expect(after.mathPr).toBeDefined()
     const m = measure()
-    const boxesOf = (doc: DocxDocument) => mathSegs(layoutDocx(doc, m, { math: context(doc) })[0].lines).map(seg => seg.math!)
+    const boxesOf = (doc: DocxDocument) => mathSegs(layoutDocx(doc, m, { math: context(doc) })[0].lines).map(seg => packageBox(seg.math))
     const b = boxesOf(before), a = boxesOf(after)
     expect(b.length).toBeGreaterThanOrEqual(2)
     expect(a.length).toBeGreaterThanOrEqual(2)

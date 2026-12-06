@@ -2,20 +2,23 @@
  * The math font and what decides it is needed: the bundled STIX Two Math is fetched on the first document that holds
  * an equation (never for one without), and shared by every document after.
  */
-import { DEFAULT_MATH_SETTINGS, draw, layout, loadFont, parseMathSettings, type MathFont, type MathSettings } from '@officeview/omml'
+import { DEFAULT_MATH_SETTINGS, draw, layout, loadFont, parseMathSettings, type MathFont, type MathLayout, type MathSettings } from '@officeview/omml'
 import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
 import type { DocxDocument } from './types'
+import type { DocxMathContext, DocxMathLayoutOptions } from './math-types'
+import type { XmlNode } from '../core/xml'
 import { ommlNode, parseEquation } from './omml'
 
 /**
- * What layout needs to draw equations: the loaded font, the document's `m:mathPr`, and the package's functions. The
- * functions travel here, not as imports of layout, so the math package stays out of the eagerly loaded viewer code.
+ * What layout needs to draw equations (`DocxMathContext`), made from the loaded font, the document's `m:mathPr` and
+ * the package's functions. The functions travel here, not as imports of layout, so the math package stays out of the
+ * eagerly loaded viewer code and out of the published declarations. Its own types are kept: a `draw` caller sees the
+ * package's boxes.
  */
-export type DocxMathContext = {
+export type OmmlMathContext = DocxMathContext & {
   font: MathFont
   settings: MathSettings
-  parse: typeof parseEquation
-  layout: typeof layout
+  layoutEquation(node: XmlNode, name: 'oMath' | 'oMathPara', options: DocxMathLayoutOptions): MathLayout | undefined
   draw: typeof draw
 }
 
@@ -45,7 +48,13 @@ export function loadMathFont(read: MathFontReader = readBundledFont): Promise<Ma
 }
 
 /** The math context for a document: its font plus its `m:mathPr` (the package's defaults when it has none). */
-export function mathContextOf(doc: DocxDocument, font: MathFont): DocxMathContext {
+export function mathContextOf(doc: DocxDocument, font: MathFont): OmmlMathContext {
   const settings = doc.mathPr ? parseMathSettings(ommlNode(doc.mathPr, 'mathPr')) : DEFAULT_MATH_SETTINGS
-  return { font, settings, parse: parseEquation, layout, draw }
+  const layoutEquation = (node: XmlNode, name: 'oMath' | 'oMathPara', options: DocxMathLayoutOptions): MathLayout | undefined => {
+    const tree = parseEquation(node, name)
+    if ('refused' in tree) return undefined
+    const result = layout(tree, { font, settings, ...options })
+    return 'refused' in result ? undefined : result
+  }
+  return { font, settings, layoutEquation, draw }
 }
