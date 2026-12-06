@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { OfficePackage } from '../src/core/zip'
@@ -127,5 +129,33 @@ describe('the equation Choice kept beside the saved picture', () => {
     expect(shapes.map(shape => shape.mathAlternate?.fallbackCount)).toEqual([2, undefined, 1])
     expect(shapes[0].mathAlternate!.choice[0].source?.name).toBe('first')
     expect(shapes[2].mathAlternate!.choice[0].source?.name).toBe('second')
+  })
+})
+
+describe('the Office-authored files', () => {
+  const load = (name: string) => OfficePackage.load(new Uint8Array(readFileSync(join(process.cwd(), 'tests/fixtures/omml-office', name))))
+
+  it('reads the Office-authored files', async () => {
+    const slide = (await parsePptx(await load('slide-equations.pptx'))).slides[0].shapes
+    const pictures = slide.filter(shape => shape.mathAlternate)
+    expect(pictures).toHaveLength(3)
+    for (const picture of pictures) {
+      expect(picture.source).toMatchObject({ representation: 'fallback', feature: 'OMML' })
+      expect(picture.mathAlternate!.choice).toHaveLength(1)
+      expect(picture.mathAlternate!.choice[0].source).toMatchObject({ element: 'sp', representation: 'choice' })
+    }
+    expect(pictures.map(p => p.mathAlternate!.choice[0].source?.name)).toEqual(['boxA', 'boxB', 'boxC'])
+
+    // Excel saves the linear text, not a picture, as the Fallback: the Choice is kept on each of those text shapes.
+    const drawings = (await parseXlsx(await load('drawing-equations.xlsx'))).sheets[0].drawings ?? []
+    const fallbacks = drawings.filter(shape => shape.mathAlternate)
+    expect(fallbacks).toHaveLength(3)
+    for (const shape of fallbacks) {
+      expect(shape.source).toMatchObject({ representation: 'fallback' })
+      expect(shape.textBody?.paragraphs.flatMap(p => p.runs).some(r => r.text.length > 0)).toBe(true)
+      expect(shape.mathAlternate!.choice).toHaveLength(1)
+      expect(shape.mathAlternate!.choice[0].textBody!.paragraphs.flatMap(p => p.runs).some(r => r.math)).toBe(true)
+    }
+    expect(fallbacks.map(s => s.mathAlternate!.choice[0].source?.name)).toEqual(['boxA', 'boxB', 'boxC'])
   })
 })

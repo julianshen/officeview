@@ -1,7 +1,10 @@
 // @vitest-environment node
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import { parseXmlOrdered, type XmlNode } from '../src/core/xml'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { orderedChildren, parseXmlOrdered, type XmlNode } from '../src/core/xml'
+import { parseEquation } from '../src/docx/omml'
 import { parseTextBody } from '../src/drawing/text-parse'
 import { ommlLinearText } from '../src/docx/math-text'
 import { buildChartDocument } from '../src/testdata/chart-gallery'
@@ -70,5 +73,32 @@ describe('math runs in the DrawingML text model', () => {
   it('ignores an m element outside the a14 namespace', () => {
     const body = parseXmlOrdered(`<p:txBody xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ${NS} xmlns:x="urn:other"><a:bodyPr/><a:p><x:m><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></x:m></a:p></p:txBody>`)
     expect(parseTextBody(body, undefined, undefined, {}, [], { math: true }).paragraphs[0].runs).toEqual([])
+  })
+})
+
+describe('the Office-authored files', () => {
+  /** Every txBody (p:txBody or xdr:txBody) in an ordered XML tree, in document order. */
+  function textBodies(node: XmlNode, out: XmlNode[] = []): XmlNode[] {
+    for (const [name, child] of orderedChildren(node)) {
+      if (name === '#text') continue
+      if (name === 'txBody') out.push(child)
+      else textBodies(child, out)
+    }
+    return out
+  }
+
+  it('reads the Office-authored slide equations', () => {
+    for (const file of ['slide-equations.xml', 'drawing-equations.xml']) {
+      const xml = readFileSync(join(process.cwd(), 'tests/fixtures/omml-office', file), 'utf8')
+      const authored = xml.match(/<a14:m>/g)?.length ?? 0
+      expect(authored, file).toBe(3)
+      const runs = textBodies(parseXmlOrdered(xml)).flatMap(body => parseTextBody(body, undefined, undefined, {}, [], { math: true }).paragraphs.flatMap(p => p.runs.filter(r => r.math)))
+      expect(runs, file).toHaveLength(authored)
+      for (const run of runs) {
+        const tree = parseEquation(run.math!.node, run.math!.name)
+        expect('refused' in tree ? tree : 'parsed', `${file}: ${run.text}`).toBe('parsed')
+        expect(run.text.length).toBeGreaterThan(0)
+      }
+    }
   })
 })

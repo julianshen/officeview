@@ -1,4 +1,5 @@
 /** The equation alternates of drawing shapes (`mathAlternate`, kept beside the saved picture by the parsers). */
+import { emuToPx } from '../core/geometry'
 import type { MathContextLike } from '../core/math-types'
 import type { MathAlternate } from './scene'
 import type { DrawingTextBody } from './text'
@@ -20,7 +21,7 @@ export function hasMathAlternates(shapes: Iterable<MathAlternateHolder>): boolea
 }
 
 /** A shape of an equation Choice: its text and, for a group, its children. */
-interface ChoiceShape { textBody?: DrawingTextBody; children?: readonly ChoiceShape[] }
+interface ChoiceShape { textBody?: DrawingTextBody; widthEmu?: number; children?: readonly ChoiceShape[] }
 
 /**
  * Which representation a shape with an equation alternate paints: the Choice's shapes, or the saved picture. The
@@ -32,7 +33,9 @@ const resolutions = new WeakMap<MathContextLike, WeakMap<object, MathAlternateRe
 
 /** Why a Choice shape, or any shape in it, can't draw its equations with `math`; undefined when all can. */
 function choiceRefusal(shape: ChoiceShape, math: MathContextLike): string | undefined {
-  const own = shape.textBody ? mathRefusal(shape.textBody, math) : undefined
+  // The shape's own width bounds its text lines (a group child's width is in its group's child space, unscaled).
+  const width = shape.widthEmu !== undefined && Number.isFinite(shape.widthEmu) ? emuToPx(shape.widthEmu) : undefined
+  const own = shape.textBody ? mathRefusal(shape.textBody, math, width) : undefined
   if (own !== undefined) return own
   for (const child of shape.children ?? []) {
     const refusal = choiceRefusal(child, math)

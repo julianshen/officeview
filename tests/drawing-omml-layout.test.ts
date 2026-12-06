@@ -11,6 +11,10 @@ import { parseTextBody } from '../src/drawing/text-parse'
 import { layoutTextBody, mathRefusal, type PlacedTextSegment, type TextLayout } from '../src/drawing/text-layout'
 import { createTextBodyMeasurer, paintTextBody } from '../src/drawing/text-paint'
 import type { DrawingTextBody } from '../src/drawing/text'
+import { OfficePackage } from '../src/core/zip'
+import { parsePptx } from '../src/pptx/parse'
+import { parseXlsx } from '../src/xlsx/parse'
+import { resolveMathAlternate } from '../src/drawing/math-alternates'
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
 const run = (text: string) => `<a:r><a:rPr lang="en-US" sz="1800"/><a:t>${text}</a:t></a:r>`
@@ -176,5 +180,118 @@ describe('equations whose run paint a flat colour cannot carry', () => {
     const solid = styled('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>')
     expect(solid.paragraphs[0].runs[1].color).toBe('#FF0000')
     expect(mathRefusal(solid, math)).toBeUndefined()
+  })
+})
+
+describe('alignment and width rules from the Office-authored files', () => {
+  const display = (pPr: string, paraPr = '') => body(`<a:p>${pPr}${equation(`<m:oMathPara>${paraPr}${FRACTION}</m:oMathPara>`)}<a:endParaRPr sz="1800"/></a:p>`)
+  /** The item's centre minus the line's centre (insets are 0 and the box is 600 px wide). */
+  const offCentre = (b: DrawingTextBody, width = 600) => {
+    const [item] = mathSegments(layoutTextBody(b, width, 400, measure, undefined, { math }))
+    return item.x + item.width / 2 - width / 2
+  }
+
+  it('centres a display equation with no m:jc, even in a left-aligned paragraph', () => {
+    expect(Math.abs(offCentre(display('')))).toBeLessThanOrEqual(1)
+    expect(Math.abs(offCentre(display('<a:pPr algn="l"/>')))).toBeLessThanOrEqual(1)
+    expect(Math.abs(offCentre(display('<a:pPr algn="r"/>')))).toBeLessThanOrEqual(1)
+    expect(Math.abs(offCentre(display('<a:pPr algn="l"/>', '<m:oMathParaPr><m:jc m:val="centerGroup"/></m:oMathParaPr>')))).toBeLessThanOrEqual(1)
+  })
+
+  it('follows m:jc left and right on a display equation', () => {
+    const left = mathSegments(layoutTextBody(display('<a:pPr algn="ctr"/>', '<m:oMathParaPr><m:jc m:val="left"/></m:oMathParaPr>'), 600, 400, measure, undefined, { math }))[0]
+    expect(left.x).toBeCloseTo(0, 6)
+    const right = mathSegments(layoutTextBody(display('<a:pPr algn="l"/>', '<m:oMathParaPr><m:jc m:val="right"/></m:oMathParaPr>'), 600, 400, measure, undefined, { math }))[0]
+    expect(right.x + right.width).toBeCloseTo(600, 6)
+  })
+
+  it('keeps the paragraph alignment for an inline equation', () => {
+    const inline = (pPr: string) => mathSegments(layoutTextBody(body(`<a:p>${pPr}${equation(FRACTION)}<a:endParaRPr sz="1800"/></a:p>`), 600, 400, measure, undefined, { math }))[0]
+    expect(inline('').x).toBeCloseTo(0, 6)
+    const right = inline('<a:pPr algn="r"/>')
+    expect(right.x + right.width).toBeCloseTo(600, 6)
+  })
+
+  it('refuses an equation wider than its box, and accepts one that just fits', () => {
+    const b = body(`<a:p>${run('Area = ')}${equation(FRACTION)}<a:endParaRPr sz="1800"/></a:p>`, '<a:bodyPr lIns="91440" rIns="91440" tIns="0" bIns="0"/>')
+    const [item] = mathSegments(layoutTextBody(b, 600, 400, measure, undefined, { math }))
+    const fitting = item.width + 2 * 9.6
+    expect(mathRefusal(b, math, fitting)).toBeUndefined()
+    expect(mathRefusal(b, math, fitting - 0.5)).toMatch(/wider than its text box/)
+    // A paragraph indent narrows the line the equation can start.
+    const indented = body(`<a:p><a:pPr marL="95250"/>${equation(FRACTION)}<a:endParaRPr sz="1800"/></a:p>`, '<a:bodyPr lIns="91440" rIns="91440" tIns="0" bIns="0"/>')
+    expect(mathRefusal(indented, math, fitting)).toMatch(/wider/)
+    expect(mathRefusal(indented, math, fitting + 10)).toBeUndefined()
+    // Under normAutofit the width is judged at the authored fontScale, the scale Office laid the box out at.
+    const scaled = body(`<a:p>${equation(FRACTION)}<a:endParaRPr sz="1800"/></a:p>`, '<a:bodyPr lIns="91440" rIns="91440" tIns="0" bIns="0"><a:normAutofit fontScale="50000"/></a:bodyPr>')
+    const [half] = mathSegments(layoutTextBody(scaled, 600, 400, measure, undefined, { math }))
+    expect(mathRefusal(scaled, math, 2 * 9.6 + half.width)).toBeUndefined()
+    expect(mathRefusal(scaled, math, 2 * 9.6 + half.width - 0.5)).toMatch(/wider/)
+    const unscaled = body(`<a:p>${equation(FRACTION)}<a:endParaRPr sz="1800"/></a:p>`, '<a:bodyPr lIns="91440" rIns="91440" tIns="0" bIns="0"><a:normAutofit/></a:bodyPr>')
+    expect(mathRefusal(unscaled, math, 2 * 9.6 + half.width)).toMatch(/wider/)
+    // A body that doesn't wrap lets its text run past the box, in Office too: no width refusal.
+    const unwrapped = body(`<a:p>${equation(FRACTION)}<a:endParaRPr sz="1800"/></a:p>`, '<a:bodyPr wrap="none" lIns="91440" rIns="91440" tIns="0" bIns="0"/>')
+    expect(mathRefusal(unwrapped, math, 10)).toBeUndefined()
+  })
+})
+
+describe('the Office-authored files', () => {
+  const fixture = (name: string) => new Uint8Array(readFileSync(join(process.cwd(), 'tests/fixtures/omml-office', name)))
+  type Choice = { source?: { name?: string }; widthEmu: number; heightEmu: number; textBody?: DrawingTextBody }
+  const choices = (shapes: readonly { mathAlternate?: { choice: unknown[] } }[]) => shapes.flatMap(shape => (shape.mathAlternate?.choice ?? []) as Choice[])
+  const px = (emu: number) => emu / 9525
+
+  it('lays out the Office-authored PowerPoint boxes', async () => {
+    const doc = await parsePptx(await OfficePackage.load(fixture('slide-equations.pptx')))
+    const boxes: Record<string, Choice> = Object.fromEntries(choices(doc.slides[0].shapes).map(shape => [shape.source?.name, shape]))
+    expect(Object.keys(boxes).sort()).toEqual(['boxA', 'boxB', 'boxC'])
+    const lay = (box: Choice) => layoutTextBody(box.textBody!, px(box.widthEmu), px(box.heightEmu), measure, undefined, { math })
+    for (const name of ['boxA', 'boxB']) expect(mathRefusal(boxes[name].textBody!, math, px(boxes[name].widthEmu))).toBeUndefined()
+
+    const a = lay(boxes.boxA)
+    expect(a.lines).toHaveLength(1)
+    expect(a.lines[0].segments.map(s => !!s.math)).toEqual([false, true])
+    expect(a.lines[0].segments[0].text).toBe('Area = ')
+
+    const b = lay(boxes.boxB), [bItem] = mathSegments(b)
+    const bInsets = px(boxes.boxB.textBody!.insetLeftEmu), bRight = px(boxes.boxB.widthEmu) - px(boxes.boxB.textBody!.insetRightEmu)
+    expect(Math.abs(bItem.x + bItem.width / 2 - (bInsets + bRight) / 2)).toBeLessThanOrEqual(1)
+
+    // boxC: at PowerPoint's fontScale 0.55 the equation is wider than the box, and PowerPoint broke it over three lines
+    // (fallback-slide-c.png). Text boxes never break equations, so the box keeps its picture.
+    const c = boxes.boxC
+    expect(c.textBody!.autofit).toMatchObject({ kind: 'normal', fontScale: 0.55 })
+    const noShrink = { ...c.textBody!, autofit: undefined, paragraphs: c.textBody!.paragraphs.map(p => ({ ...p, runs: p.runs.map(r => ({ ...r, fontSizePt: (r.fontSizePt ?? 12) * 0.55 })) })) }
+    const [cItem] = mathSegments(layoutTextBody(noShrink, px(c.widthEmu), px(c.heightEmu), measure, undefined, { math }))
+    expect(cItem.style.fontSizePt).toBeCloseTo(28 * 0.55, 6)
+    expect(cItem.width).toBeGreaterThan(px(c.widthEmu) - px(c.textBody!.insetLeftEmu) - px(c.textBody!.insetRightEmu))
+    expect(mathRefusal(c.textBody!, math, px(c.widthEmu))).toMatch(/wider than its text box/)
+  })
+
+  it('refuses the Office-authored Excel long equation', async () => {
+    const doc = await parseXlsx(await OfficePackage.load(fixture('drawing-equations.xlsx')))
+    const boxes: Record<string, Choice> = Object.fromEntries(choices(doc.sheets[0].drawings ?? []).map(shape => [shape.source?.name, shape]))
+    expect(Object.keys(boxes).sort()).toEqual(['boxA', 'boxB', 'boxC'])
+    const c = boxes.boxC
+    const [item] = mathSegments(layoutTextBody(c.textBody!, px(c.widthEmu), px(c.heightEmu), measure, undefined, { math }))
+    expect(item.style.fontSizePt).toBe(11)
+    const available = px(c.widthEmu) - px(c.textBody!.insetLeftEmu) - px(c.textBody!.insetRightEmu)
+    expect(item.width).toBeGreaterThan(available)
+    expect(mathRefusal(c.textBody!, math, px(c.widthEmu))).toMatch(/wider than its text box/)
+    for (const name of ['boxA', 'boxB']) expect(mathRefusal(boxes[name].textBody!, math, px(boxes[name].widthEmu))).toBeUndefined()
+  })
+})
+
+describe('the shape decision uses the box width', () => {
+  const fixture = (name: string) => new Uint8Array(readFileSync(join(process.cwd(), 'tests/fixtures/omml-office', name)))
+  const nameOf = (shape: { mathAlternate?: { choice: unknown[] } }) => (shape.mathAlternate!.choice[0] as { source?: { name?: string } }).source?.name
+
+  it('keeps the picture for the Office-authored boxes too wide to draw, and draws the rest', async () => {
+    const slide = (await parsePptx(await OfficePackage.load(fixture('slide-equations.pptx')))).slides[0].shapes.filter(s => s.mathAlternate)
+    expect(Object.fromEntries(slide.map(shape => [nameOf(shape), resolveMathAlternate(shape, math).use]))).toEqual({ boxA: 'choice', boxB: 'choice', boxC: 'fallback' })
+    const sheet = ((await parseXlsx(await OfficePackage.load(fixture('drawing-equations.xlsx')))).sheets[0].drawings ?? []).filter(s => s.mathAlternate)
+    const resolved: Record<string, { use: string; reason?: string }> = Object.fromEntries(sheet.map(shape => [nameOf(shape), resolveMathAlternate(shape, math)]))
+    expect(Object.fromEntries(Object.entries(resolved).map(([name, r]) => [name, r.use]))).toEqual({ boxA: 'choice', boxB: 'choice', boxC: 'fallback' })
+    expect(resolved.boxC).toMatchObject({ reason: 'an equation is wider than its text box' })
   })
 })

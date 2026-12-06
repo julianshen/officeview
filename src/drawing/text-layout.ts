@@ -95,8 +95,11 @@ export function effectiveTextWarp(body: PptxTextBody): PptxTextBody['textWarp'] 
   return body.textWarp && body.textWarp.preset !== 'textNoShape' && body.textWarp.preset !== 'textPlain' ? body.textWarp : undefined
 }
 
-/** One equation of a math run: its box and its linear text, which starts `start` code units into the run's text. */
-interface MathItem { box: MathBoxLike; text: string; start: number }
+/**
+ * One equation of a math run: its box and its linear text, which starts `start` code units into the run's text. An
+ * equation of an `m:oMathPara` carries the alignment of the line holding it (`align`): its `m:jc`, centred without one.
+ */
+interface MathItem { box: MathBoxLike; text: string; start: number; align?: 'left' | 'right' | 'center' }
 
 const mathLayouts = new WeakMap<MathContextLike, WeakMap<XmlNode, Map<number, MathLayoutLike | null>>>()
 
@@ -129,22 +132,38 @@ function mathRunItems(run: PptxTextRun, math: MathContextLike): MathItem[] | str
   const texts = parts.map(ommlLinearText)
   if (texts.join('\n') !== run.text) return 'an equation\'s linear text does not match its run'
   if (laid.lines.length !== parts.length) return 'an equation does not lay out to one line'
+  // Office centres a display equation that has no m:jc, whatever its paragraph's alignment (the Office-authored
+  // fixtures in tests/fixtures/omml-office write neither a:pPr nor m:jc and are centred).
+  const align = equation.name === 'oMathPara' ? laid.jc === 'left' ? 'left' : laid.jc === 'right' ? 'right' : 'center' : undefined
   const items: MathItem[] = []
   let start = 0
   for (const [index, text] of texts.entries()) {
     const lines = laid.lines.filter(line => line.equation === index)
     if (lines.length !== 1) return 'an equation does not lay out to one line'
-    items.push({ box: lines[0], text, start })
+    items.push({ box: lines[0], text, start, ...(align ? { align } : {}) })
     start += text.length + 1
   }
   return items
 }
 
 /**
- * Why `body` can't draw its equations with `math`, or undefined when it can: vertical text, a warp, or an equation
- * the package refuses or that would take more than one line. The caller then keeps the saved picture for the shape.
+ * The font scale Office laid the body out at: normAutofit's authored `fontScale` (Office writes the scale it shrank
+ * to), else 1. An equation too wide at that scale is one Office broke across lines (tests/fixtures/omml-office
+ * boxC), so shrinking it further to fit one line would not look like Office either.
  */
-export function mathRefusal(body: PptxTextBody, math: MathContextLike): string | undefined {
+function officeFontScale(body: PptxTextBody): number {
+  if (body.autofit?.kind !== 'normal') return 1
+  const authored = body.autofit.fontScale
+  return typeof authored === 'number' && Number.isFinite(authored) ? Math.max(0.01, Math.min(1.0, authored)) : 1
+}
+
+/**
+ * Why `body` can't draw its equations with `math`, or undefined when it can: vertical text, a warp, an equation the
+ * package refuses or that would take more than one line, or, given the box `width` in px, an equation wider than the
+ * line it would sit on at the font scale Office laid the body out at. Office breaks such an equation across lines and
+ * text boxes here never do. The caller then keeps the saved picture for the shape.
+ */
+export function mathRefusal(body: PptxTextBody, math: MathContextLike, width?: number): string | undefined {
   if (body.direction && body.direction !== 'horz') return `vertical text (${body.direction}) is not drawn with equations`
   const warp = effectiveTextWarp(body)
   if (warp) return `warped text (${warp.preset}) is not drawn with equations`
@@ -156,6 +175,15 @@ export function mathRefusal(body: PptxTextBody, math: MathContextLike): string |
       if (run.textFill) return `an equation has a ${run.textFill.kind} text fill`
       const items = mathRunItems(run, math)
       if (typeof items === 'string') return items
+      // A body that doesn't wrap never breaks a line at the box edge, in Office either: its text may run past it.
+      if (width === undefined || !body.wrap) continue
+      // The widest line an equation can start: the box less its insets and the paragraph's margins and indent.
+      const available = width - emuToPx(body.insetLeftEmu) - emuToPx(body.insetRightEmu)
+        - emuToPx(paragraph.marginLeftEmu ?? 0) - emuToPx(paragraph.marginRightEmu ?? 0) - Math.max(0, emuToPx(paragraph.indentEmu ?? 0))
+      const scale = officeFontScale(body)
+      const scaled = scale === 1 ? items : mathRunItems({ ...run, fontSizePt: (run.fontSizePt ?? 12) * scale }, math)
+      if (typeof scaled === 'string') return scaled
+      if (scaled.some(item => item.box.width > available + 1e-4)) return 'an equation is wider than its text box'
     }
   }
   return undefined
@@ -211,6 +239,8 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
     let segments: PlacedTextSegment[] = [], lineSize = 0, ascent = 0, descent = 0, normalHeight = 0
     // Equation items on the line: whether there are any, and their largest extents about the baseline.
     let items = false, itemAscent = 0, itemDescent = 0
+    // A display equation's alignment, which governs the line holding it in place of the paragraph's.
+    let lineAlign: MathItem['align']
     let slots: NonNullable<PlacedTextLine['inlineSlots']> = []
     let previousStyle: PptxTextStyle = paragraph.defaultProperties ?? {}, previousRun = -1
     const fallback: PptxTextStyle = { ...paragraph.defaultProperties, ...paragraph.endProperties }
@@ -261,7 +291,8 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         if (tail !== undefined) tail = Math.max(tail, itemDescent)
         if (centeredTail !== undefined) centeredTail = Math.max(centeredTail, itemDescent)
       }
-      if (paragraph.align === 'justify' && automaticallyWrapped && advance < pRight - lineStart) {
+      const align = lineAlign ?? paragraph.align
+      if (align === 'justify' && automaticallyWrapped && advance < pRight - lineStart) {
         const word = (s: PlacedTextSegment) => /[^\s]/u.test(s.text)
         const lastTab = segments.reduce((at, s, i) => s.text === '\t' ? i : at, -1)
         const gaps = segments.filter((s, i) => i > lastTab && /^[ ]+$/u.test(s.text)
@@ -278,15 +309,15 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         }
       }
       let offset = 0
-      if (paragraph.align === 'center') offset = (pRight - lineStart - advance) / 2
-      else if (paragraph.align === 'right') offset = pRight - lineStart - advance
+      if (align === 'center') offset = (pRight - lineStart - advance) / 2
+      else if (align === 'right') offset = pRight - lineStart - advance
       for (const s of segments) s.x += offset
       for (const slot of slots) { slot.x += offset; slot.y = y + ascent + extra - slot.height }
       lines.push({ segments, paragraphIndex, x: lineStart + offset, y, baseline: y + baselineOffset, height: lineHeight,
         ...(slots.length ? { inlineSlots: slots } : {}),
         ...(first && paragraph.bullet ? { bullet: paragraph.bulletCharacter ?? '•' } : {}) })
       y += lineHeight; first = false; lineStart = pLeft; advance = 0; segments = []; lineSize = 0; ascent = 0; descent = 0; normalHeight = 0; previousRun = -1
-      slots = []; items = false; itemAscent = 0; itemDescent = 0
+      slots = []; items = false; itemAscent = 0; itemDescent = 0; lineAlign = undefined
     }
     const append = (text: string, style: PptxTextStyle, start: number, runIndex: number, fixedWidth?: number) => {
       const last = segments[segments.length - 1]
@@ -352,7 +383,7 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
     }
     // Tokenize source order across style/font pieces before choosing ordinary
     // wrap opportunities. A run boundary inside a word is not a word boundary.
-    type Token = { text: string; start: number; style: PptxTextStyle; runIndex: number; slot?: DrawingInlineSlot; math?: MathBoxLike }
+    type Token = { text: string; start: number; style: PptxTextStyle; runIndex: number; slot?: DrawingInlineSlot; math?: MathBoxLike; align?: MathItem['align'] }
     let tokens: Token[] = []
     let sourceOffset = 0
     for (const [runIndex, run] of paragraph.runs.entries()) {
@@ -363,7 +394,7 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         const style: PptxTextStyle = { ...run, fontFamily: resolveTextFamily(run, theme) }
         for (const [index, item] of equations.entries()) {
           if (index) tokens.push({ text: '\n', start: sourceOffset + item.start - 1, style, runIndex })
-          tokens.push({ text: item.text, start: sourceOffset + item.start, style, runIndex, math: item.box })
+          tokens.push({ text: item.text, start: sourceOffset + item.start, style, runIndex, math: item.box, ...(item.align ? { align: item.align } : {}) })
         }
         sourceOffset += run.text.length
         continue
@@ -421,6 +452,7 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         advance += box.width
         metrics(style)
         items = true; itemAscent = Math.max(itemAscent, box.ascent); itemDescent = Math.max(itemDescent, box.descent)
+        if (tokens[i].align) lineAlign = tokens[i].align
         previousStyle = style; previousRun = -1
         continue
       }
