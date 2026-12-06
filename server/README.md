@@ -845,13 +845,25 @@ Per stage, in `docs/validation/`: `streaming.md` (overview),
 - **Drops.** An abnormal drop (1001/1006) resumes the same session for up to 30 s (`detachGraceMs`, capped by the token's `exp`); the scroll position is untouched and pending units are re-requested. A terminal close (revoked, expired, oversized frame, …) shows "Viewing session ended (<code>)" and calls `onStreamNotice` with that code; recovery is a host re-open.
 - **Test harness.** `bun run test:browser:stream` runs `tests/browser/stream-viewer.spec.ts` against `server/test/app.ts`, which adds test-only controls (drop / revoke / oversize) on a separate port.
 
-## Word equations (`OV_OFFICE_MATH`)
+## Office equations (`OV_OFFICE_MATH`)
 
 `OV_OFFICE_MATH` (`0` or `1`, default `0`; any other value is a startup
-error) draws Word equations (`m:oMath`, `m:oMathPara`) as math instead of
-their linear text: the pool's workers lay them out natively in STIX Two Math,
+error) draws Office equations as math instead of their linear text: Word
+equations (`m:oMath`, `m:oMathPara`), and the equations in PowerPoint and
+Excel text boxes. The pool's workers lay them out natively in STIX Two Math,
 which they read from disk. Search, copy and screen readers still use the
 linear text. An equation that cannot be laid out, or a font that cannot load,
-keeps the linear text and reports `math-linear-fallback`. The value is part of
-every document's layout fingerprint, so changing it never reuses a layout
-made with the other setting.
+keeps the linear text in Word and reports `math-linear-fallback`.
+
+PowerPoint and Excel decide per shape. A shape whose equations can all be
+drawn is drawn natively. Otherwise it keeps what Office saved for it: the
+fallback picture in PowerPoint and, in Excel, the linear text of its fallback
+shape (Excel writes no picture). Each slide or sheet with such a shape reports
+one `math-picture-fallback` diagnostic. Shapes with vertical or warped text
+and equations too wide for their box (Office wraps those) keep the fallback; an
+equation with no saved picture is skipped as before. The tiles path of the
+streaming sheet viewer, the interactive sheet viewer and the slideshow don't
+draw these equations natively yet: they keep the picture or the linear text.
+
+The value is part of every document's layout fingerprint, so changing it never
+reuses a layout made with the other setting.
