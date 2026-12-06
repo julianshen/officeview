@@ -79,8 +79,8 @@ describe('parseEquation', () => {
 })
 
 describe('dependency', () => {
-  it('officeview depends on the workspace package', () => {
-    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
-    expect(pkg.dependencies['@officeview/omml']).toBe('workspace:*')
+  it('officeview builds with the workspace package (a dev dependency: the library bundles it)', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { devDependencies: Record<string, string> }
+    expect(pkg.devDependencies['@officeview/omml']).toBe('workspace:*')
   })
 })

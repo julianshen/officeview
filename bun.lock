@@ -5,7 +5,6 @@
     "": {
       "name": "officeview",
       "dependencies": {
-        "@officeview/omml": "workspace:*",
         "fast-xml-parser": "^5.11.1",
         "jszip": "^3.10.2",
         "lucide-react": "^1.59.0",
@@ -14,6 +13,7 @@
       },
       "devDependencies": {
         "@napi-rs/canvas": "^1.1.0",
+        "@officeview/omml": "workspace:*",
         "@playwright/test": "^1.64.0",
         "@tailwindcss/vite": "^4.3.3",
         "@testing-library/react": "^16.3.3",

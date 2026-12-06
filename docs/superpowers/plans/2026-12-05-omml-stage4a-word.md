@@ -21,7 +21,7 @@
 - **Font:** STIX Two Math via `@officeview/omml/stix-two-math` (`stixTwoMathUrl()`), fetched lazily on the first equation, and never for a document without one. The package never fetches; officeview does.
 - **Server:** loads the font from disk. The painter uses only plain path calls (already true of `draw`).
 - **Search, copy and screen readers** use the linear text (stage 0's `ommlLinearText`, already the run's `text`).
-- `@officeview/omml` is a normal runtime dependency (`"workspace:*"`), not bundled into officeview's `dist`.
+- `@officeview/omml` is a normal runtime dependency (`"workspace:*"`), not bundled into officeview's `dist`. **Superseded (owner ruling on PR #143, 2026-12-06):** the package is unpublished, so officeview bundles it (a `devDependency`; the lazy math-font chunk carries it and its font).
 - Existing test files are append-only. No existing goldens or limits change. Bun 1.4.5, and the repo's lint and stop-gate rules apply.
 - **Units:** docx layout is CSS px at 96 dpi, so `layout` gets `fontSize = pt × 96/72` and `unitsPerPoint = 96/72`.
 

@@ -55,6 +55,11 @@ export const EAGER_FORBIDDEN: readonly RegExp[] = [
   // The slideshow and the slide appearance enrichment are lazy (slideshow spec 8).
   /src\/slideshow\//,
   /src\/pptx\/appearance\//,
+  // Word equations (officeMath) are lazy: the bundled math package, its font and the modules that load them.
+  /packages\/omml\//,
+  /node_modules\/@officeview\/omml\//,
+  /src\/docx\/math-font\.ts(?:$|\?)/,
+  /src\/docx\/omml\.ts(?:$|\?)/,
 ]
 
 // The paged worker's chunks (spec §1.5, §6.2): a large workbook loads the table-style
