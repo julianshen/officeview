@@ -1,8 +1,9 @@
 import type { FontResolver } from '../core/fonts/register'
+import type { MathContextLike } from '../core/math-types'
 import { createLocalTextMeasurer } from '../core/text-metrics'
-import { graphemes, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
+import { graphemes, PAINT_MATH, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { ThemeContext } from './style'
-import { layoutTextBody, resolveTextFamily, type MeasureText, type TextLayout } from './text-layout'
+import { effectiveTextWarp, layoutTextBody, resolveTextFamily, type MeasureText, type TextLayout } from './text-layout'
 import type { DrawingTextBody as PptxTextBody, DrawingTextStyle as PptxTextStyle } from './text'
 import { buildWarpMapping, buildWarpLattice, type WarpMapping } from './text-warp'
 import { scratchSurface, type PaintSurface } from './paint'
@@ -972,7 +973,7 @@ function paintWarpedRunGroup(input: WarpedRunGroupInput): void {
 }
 
 export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, resolveFont: FontResolver, theme?: ThemeContext,
-  options?: { layout?: TextLayout; clip?: LogicalTextRange['clip']; clipToLineBox?: boolean }): void {
+  options?: { layout?: TextLayout; clip?: LogicalTextRange['clip']; clipToLineBox?: boolean; math?: MathContextLike }): void {
   if (w - (body.insetLeftEmu + body.insetRightEmu) / 9525 <= 0 || h - (body.insetTopEmu + body.insetBottomEmu) / 9525 <= 0) return
   ctx.save()
   try {
@@ -985,14 +986,16 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
     const measureLocal = createLocalTextMeasurer(ctx)
     const measure = createTextBodyMeasurer(ctx, resolveFont)
     const patternCache = new Map<string, CanvasPattern | null>()
-    const layout = options?.layout ?? layoutTextBody(body, w, h, measure, theme)
+    const warp = effectiveTextWarp(body)
+    // Equations are drawn only in unwarped text (mathRefusal); otherwise, or without a context, they are their linear text.
+    const math = warp ? undefined : options?.math
+    const layout = options?.layout ?? layoutTextBody(body, w, h, measure, theme, math ? { math } : undefined)
     // A fresh identity for each invocation prevents reused legacy paragraphs or
     // equal-height table cells from merging into one source text scope.
     const scope = {}
     const sources: LogicalTextSource[] = body.paragraphs.map((p, order) => ({ text: p.runs.map(r => r.text).join(''), scope, order }))
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
     const record = (ctx as TextRecordingContext)[RECORD_TEXT]
-    const warp = body.textWarp && body.textWarp.preset !== 'textNoShape' && body.textWarp.preset !== 'textPlain' ? body.textWarp : undefined
 
     // Warp: one mapping per body box (resolved once, not per glyph). Identity
     // mappings fall through to the ordinary painter so P1 zero-warp shaping,
@@ -1061,6 +1064,18 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
           prefix = through
         }
       }
+    }
+
+    /** An equation item, drawn as paths on the line's baseline. Its linear text was recorded like any segment's. */
+    function paintMathItem(box: NonNullable<SegmentT['math']>, segment: SegmentT, sx: number, sy: number, context: MathContextLike): void {
+      if (segment.style.noFill) return
+      const color = segment.style.color ?? '#000000'
+      applyTextShadow(ctx, {})
+      // No fillText carries its glyphs: a paint observer is told which text the drawn box holds.
+      const paintMath = (ctx as TextRecordingContext)[PAINT_MATH]
+      const draw = () => context.draw(ctx, box, sx, sy, { color })
+      if (paintMath) paintMath({ text: segment.text, x: sx, y: sy - box.ascent, width: box.width, height: box.ascent + box.descent, paint: color, line: 0, lines: 1 }, draw)
+      else draw()
     }
 
     for (const line of layout.lines) {
@@ -1246,7 +1261,8 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
               ctx.fillStyle = segment.style.highlight
               ctx.fillRect(sx, y + line.y, segment.width, line.height)
             }
-            paintSegmentInk(segment, line, nativeTracking)
+            if (segment.math && math) paintMathItem(segment.math, segment, sx, sy, math)
+            else paintSegmentInk(segment, line, nativeTracking)
           } finally { if (applyOuterFrame) ctx.restore() }
         }
       } finally {
