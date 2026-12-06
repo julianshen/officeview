@@ -102,3 +102,41 @@ describe('worker officeMath', () => {
     expect(structuredClone(options)).toEqual(options)
   })
 })
+
+describe('OfficeFile officeMath for a presentation', () => {
+  it('forwards officeMath to getPaintables for a .pptx, and omits it when unset', async () => {
+    const restore = mockViewerLayout({ width: 800, height: 600 })
+    const spy = vi.spyOn(paint, 'getPaintables').mockImplementation(async () => fakePaintables([{ w: 800, h: 600, text: 'x' }]))
+    try {
+      const bytes = await buildChartDocument('pptx', [{ name: 'eq', choice: 'omml' }])
+      const on = render(<OfficeFile data={bytes} officeMath />)
+      await waitFor(() => expect(callsOf(spy).some(o => o?.officeMath === true)).toBe(true))
+      expect(callsOf(spy).every(o => o?.officeMath === true)).toBe(true)
+      on.unmount()
+      spy.mockClear()
+      render(<OfficeFile data={bytes} />)
+      await waitFor(() => expect(spy).toHaveBeenCalled())
+      expect(callsOf(spy).every(o => o !== undefined && !('officeMath' in o))).toBe(true)
+    } finally { restore() }
+  })
+})
+
+import { buildChartDocument } from '../src/testdata/chart-gallery'
+import { parsePptx } from '../src/pptx/parse'
+
+describe('worker officeMath for a presentation', () => {
+  it('handleWorkerRequest hands options.officeMath to getPaintables for a .pptx', async () => {
+    const seen: Array<paint.PaintOptions | undefined> = []
+    const source = await buildChartDocument('pptx', [{ name: 'eq', choice: 'omml' }])
+    const env = {
+      async createCanvas(w: number, h: number) { return createCanvas(Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(h))) },
+      async toBitmap(c: unknown) { return c as ImageBitmap },
+      async parse(_f: 'pptx', bytes: Uint8Array) { return parsePptx(await OfficePackage.load(bytes)) },
+      async paintables(_doc: never, options: never) { seen.push(options); return fakePaintables([{ w: 10, h: 10 }]) },
+    }
+    const req: WorkerRenderRequest = { id: 1, kind: 'render-page', format: 'pptx', source: source.buffer as ArrayBuffer, index: 0, options: { officeMath: true } }
+    const res = await handleWorkerRequest(req, env as never)
+    expect(res.ok).toBe(true)
+    expect(seen[0]?.officeMath).toBe(true)
+  })
+})

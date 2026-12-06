@@ -29,7 +29,7 @@ export interface ServerConfig {
    * probe or `off` means `can.media: false`.
    */
   media: { OV_MEDIA: 'on' | 'off'; OV_FFMPEG?: string; OV_FFPROBE?: string }
-  /** Word equations drawn as math (`OV_OFFICE_MATH`, 0 or 1, default 0): passed to the pool, and part of every document's layout fingerprint. */
+  /** Equations drawn as math, in Word, PowerPoint and Excel pages (`OV_OFFICE_MATH`, 0 or 1, default 0): passed to the pool, and part of every document's layout fingerprint. */
   officeMath: boolean
 }
 

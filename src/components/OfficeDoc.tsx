@@ -119,10 +119,12 @@ export interface OfficeDocProps {
    */
   interactiveSheets?: boolean
   /**
-   * Draw Word equations as math (default false), in the bundled STIX Two Math, which is fetched on the first
-   * document that holds an equation and never for one without. Off, each equation shows as its linear text, as it
-   * always has. On, an equation still keeps its linear text for search, copy and screen readers, and if the font
-   * cannot load it stays linear text with a diagnostic. Other formats ignore the flag.
+   * Draw equations as math (default false), in the bundled STIX Two Math, which is fetched on the first
+   * document that holds an equation and never for one without. Off, a Word equation shows as its linear text and a
+   * PowerPoint or Excel equation as Office's saved picture, as they always have. On, an equation still keeps its linear
+   * text for search, copy and screen readers, and if the font cannot load a Word equation stays linear text and a
+   * PowerPoint or Excel one keeps its picture, with a diagnostic. The slides of a presentation and the sheets of a
+   * paged workbook draw equations; the interactive sheet view, the sheet tiles and the slideshow keep the saved picture.
    *
    * Experimental: this flag stays opt-in until the equations' release review.
    */

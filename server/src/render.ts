@@ -311,11 +311,20 @@ export class DocumentHost {
     this.paintOptions = options.officeMath ? { registerFont, officeMath: true } : { registerFont }
   }
 
+  /** This host's math font outcome (read once per path), or none with `officeMath` off. */
+  private mathFont(): MathFontOutcome | undefined {
+    return this.hostOptions.officeMath ? mathFontAt(this.hostOptions.mathFontPath ?? bundledMathFontPath()) : undefined
+  }
+  /** What a paint is asked for: the fonts, and with `officeMath` the one font outcome that is also in the document's key. */
+  private paintOptionsWith(math: MathFontOutcome | undefined): Pick<PaintOptions, 'registerFont' | 'officeMath' | 'mathFont'> {
+    return math ? { ...this.paintOptions, mathFont: math.read } : this.paintOptions
+  }
+
   async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode } = {}): Promise<OpenResult> {
     const sheetMode = o.sheetMode ?? 'units'
     const contentPolicyId = contentPolicy === 'full' ? 'full@1' : 'visible-only@1'
     // One read of the math font decides both the key and what this open's equations are painted with.
-    const math = this.hostOptions.officeMath ? mathFontAt(this.hostOptions.mathFontPath ?? bundledMathFontPath()) : undefined
+    const math = this.mathFont()
     const fingerprint = layoutFingerprint(contentPolicyId, this.hostOptions, math)
     const key = `${docRef}|${contentPolicyId}|${fingerprint}`
     let doc = this.docs.get(key)
@@ -334,7 +343,7 @@ export class DocumentHost {
       if (!lazy) this.engineParses++
       const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
-      const paintables = lazy ? undefined : await getPaintables(parsed, math ? { ...this.paintOptions, mathFont: math.read } : this.paintOptions)
+      const paintables = lazy ? undefined : await getPaintables(parsed, this.paintOptionsWith(math))
       this.parses++
       if (paintables) this.paintablesBuilt++
       const raw = paintables ? paintables.map((p) => ({ widthPx: p.spec.widthPx, heightPx: p.spec.heightPx })) : xlsx!.sheets.map(staticSheetSpec)
@@ -405,7 +414,7 @@ export class DocumentHost {
    * A build that settles after its entry was dropped disposes what it built. */
   private buildPaintables(doc: OpenDoc): Promise<PaintableArray> {
     if (doc.paintables) return Promise.resolve(doc.paintables)
-    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => getPaintables(parsed, this.paintOptions)).then((p) => {
+    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => getPaintables(parsed, this.paintOptionsWith(this.mathFont()))).then((p) => {
       this.paintablesBuilt++
       doc.paintablesBuild = undefined
       if (this.docs.get(doc.key) !== doc) { p.dispose(); throw new RenderRefusal('unknown-doc') }
