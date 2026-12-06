@@ -1,7 +1,8 @@
 /** DrawingML text metadata shared by slides, cached diagrams, and sheet drawings. */
-import { attrs, getChildren, orderedChildren, textOf, type XmlNode } from '../core/xml'
+import { attrs, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
+import { ommlLinearText } from '../docx/math-text'
 import { parseDrawingColor, resolveDrawingColor, type DrawingColor, type ThemeContext } from './style'
-import type { DrawingTextParagraph as PptxParagraph, DrawingTextBody as PptxTextBody, DrawingTextRun as PptxTextRun, DrawingTextSpacing as PptxTextSpacing, DrawingTextStyle as PptxTextStyle, DrawingTabStop as PptxTabStop, TextDirection, PatternPreset, TextWarpPreset, DrawingTextAutofit } from './text'
+import type { DrawingTextParagraph as PptxParagraph, DrawingTextBody as PptxTextBody, DrawingTextRun as PptxTextRun, DrawingMathRun, DrawingTextSpacing as PptxTextSpacing, DrawingTextStyle as PptxTextStyle, DrawingTabStop as PptxTabStop, TextDirection, PatternPreset, TextWarpPreset, DrawingTextAutofit } from './text'
 import { SUPPORTED_PATTERN_PRESETS, SUPPORTED_TEXT_WARP_PRESETS, DEFAULT_WARP_ADJUSTMENTS, parseAdjustGuides, parseTextPlainAdjustment } from './text'
 
 const number = (v: string | undefined, fallback = 0): number => v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fallback
@@ -263,7 +264,53 @@ export function parseAutofitNode(node: XmlNode | undefined): DrawingTextAutofit 
   return undefined
 }
 
-export function parseTextBody(txBody: XmlNode, theme?: ThemeContext, defaults?: XmlNode, fontDefaults: PptxTextStyle = {}, inheritedLayers: readonly InheritedTextLayer[] = []): ParsedDrawingTextBody {
+const A14_NS = 'http://schemas.microsoft.com/office/drawing/2010/main'
+const OFFICE_MATH_NS = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
+const MATH_DEPTH_LIMIT = 128
+
+/** The equations of an `a14:m` element: its top-level `m:oMath` / `m:oMathPara` children, in order. */
+function mathEquations(a14m: XmlNode): DrawingMathRun[] {
+  const uri = orderedElementNamespaceUri(a14m)
+  if (uri !== undefined && uri !== A14_NS) return []
+  const out: DrawingMathRun[] = []
+  for (const [name, node] of orderedChildren(a14m)) {
+    if (name !== 'oMath' && name !== 'oMathPara') continue
+    const equationUri = orderedElementNamespaceUri(node)
+    if (equationUri === undefined || OFFICE_MATH_NS.has(equationUri)) out.push({ node, name })
+  }
+  return out
+}
+
+/**
+ * The equation's own run properties: the first DrawingML `a:rPr` under one of its `m:r` runs or its `m:ctrlPr`, in
+ * document order. An `m:rPr` (math properties, same local name) is not one.
+ */
+function equationRPr(equation: XmlNode): XmlNode | undefined {
+  const drawingRPr = (holder: XmlNode): XmlNode | undefined => getChildren(holder, 'rPr').find(rPr => {
+    const uri = orderedElementNamespaceUri(rPr)
+    return uri === undefined ? !getChildren(rPr, 'sty').length && !getChildren(rPr, 'scr').length : !OFFICE_MATH_NS.has(uri)
+  })
+  const first = (node: XmlNode, depth: number): XmlNode | undefined => {
+    if (depth >= MATH_DEPTH_LIMIT) return undefined
+    for (const [name, child] of orderedChildren(node)) {
+      if (name === '#text') continue
+      const rPr = name === 'r' || name === 'ctrlPr' ? drawingRPr(child) : undefined
+      if (rPr) return rPr
+      if (name === 'r') continue
+      const found = first(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  return first(equation, 0)
+}
+
+/**
+ * Parses a DrawingML `txBody`. With `options.math`, each `a14:m` equation of a paragraph becomes a run carrying
+ * `math` (its node) and the equation's linear text, in source order among the paragraph's other runs; without it an
+ * `a14:m` is skipped, exactly as before.
+ */
+export function parseTextBody(txBody: XmlNode, theme?: ThemeContext, defaults?: XmlNode, fontDefaults: PptxTextStyle = {}, inheritedLayers: readonly InheritedTextLayer[] = [], options: { math?: boolean } = {}): ParsedDrawingTextBody {
   const a = Object.assign({}, ...inheritedLayers.map(layer => attrs(getChildren(layer.body, 'bodyPr')[0])), attrs(getChildren(txBody, 'bodyPr')[0]))
   const body: ParsedDrawingTextBody = { paragraphs: [], anchor: a.anchor === 'ctr' ? 'ctr' : a.anchor === 'b' ? 'b' : 't',
     insetLeftEmu: number(a.lIns, 91440), insetRightEmu: number(a.rIns, 91440), insetTopEmu: number(a.tIns, 45720), insetBottomEmu: number(a.bIns, 45720), wrap: a.wrap !== 'none',
@@ -367,9 +414,14 @@ export function parseTextBody(txBody: XmlNode, theme?: ThemeContext, defaults?: 
     let anyRunInheritedOutline = false
     let hasTextRuns = false
 
+    type RunSource = { name: 'r' | 'br' | 'fld' | 'math'; node: XmlNode; rPr: XmlNode | undefined; math?: DrawingMathRun }
+    const sources: RunSource[] = []
     for (const [name, node] of orderedChildren(p)) {
-      if (name !== 'r' && name !== 'br' && name !== 'fld') continue
-      const rPr = getChildren(node, 'rPr')[0]
+      if (name === 'r' || name === 'br' || name === 'fld') sources.push({ name, node, rPr: getChildren(node, 'rPr')[0] })
+      else if (name === 'm' && options.math) for (const math of mathEquations(node)) sources.push({ name: 'math', node: math.node, rPr: equationRPr(math.node), math })
+    }
+
+    for (const { name, node, rPr, math } of sources) {
       if (name !== 'br') {
         hasTextRuns = true
         const hasDirectFill = !!rPr && (
@@ -385,11 +437,12 @@ export function parseTextBody(txBody: XmlNode, theme?: ThemeContext, defaults?: 
       }
 
       const directProperties = style(rPr, theme, runIssues)
-      const end = name === 'br' ? para.endProperties : {}
+      const end = name === 'br' || name === 'math' ? para.endProperties : {}
       const origins = { ...propertySources }
       for (const key of Object.keys(end) as Array<keyof PptxTextStyle>) origins[key] = 'end'
       for (const key of Object.keys(directProperties) as Array<keyof PptxTextStyle>) origins[key] = 'run'
-      para.runs.push({ ...inherited, ...end, ...directProperties, text: name === 'br' ? '\n' : textOf(getChildren(node, 't')[0]), directProperties, propertySources: origins })
+      const text = name === 'br' ? '\n' : math ? ommlLinearText(math.node) : textOf(getChildren(node, 't')[0])
+      para.runs.push({ ...inherited, ...end, ...directProperties, text, ...(math ? { math } : {}), directProperties, propertySources: origins })
     }
 
     const effectiveAppearanceIssues: TextAppearanceIssue[] = [...runIssues]

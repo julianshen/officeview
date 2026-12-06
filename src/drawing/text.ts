@@ -32,8 +32,12 @@ export interface DrawingTextStyle {
   /** a:highlight: CSS colour painted behind the run's line band. */
   highlight?: string
 }
+/** An Office Math equation (`a14:m` content) read as a run: the equation's `m:oMath` or `m:oMathPara` element. */
+export interface DrawingMathRun { node: XmlNode; name: 'oMath' | 'oMathPara' }
 export interface DrawingTextRun extends DrawingTextStyle {
   text: string
+  /** Present on a run read from an equation (opt-in, see parseTextBody `math`); `text` is the equation's linear text. */
+  math?: DrawingMathRun
   directProperties?: DrawingTextStyle
   propertySources?: Partial<Record<keyof DrawingTextStyle, 'default' | 'master' | 'layout' | 'placeholder' | 'list' | 'paragraph' | 'end' | 'run'>>
 }
