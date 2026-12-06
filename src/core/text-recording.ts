@@ -68,7 +68,15 @@ export type RecordGroup = (key: object | undefined) => void
  * context does not define it. */
 export const PAINT_DECORATION = Symbol('officeview.paintDecoration')
 export type PaintDecoration = (phase: 'text' | 'line' | false) => void
-export type TextRecordingContext = CanvasRenderingContext2D & { [RECORD_TEXT]?: RecordText; [RECORD_GROUP]?: RecordGroup; [PAINT_DECORATION]?: PaintDecoration }
+/** Optional hook for text drawn as paths (Word equations under officeMath):
+ * right AFTER drawing it, the painter calls `ctx[PAINT_MATH]?.(text, x, y,
+ * width, height, paint)` with the drawn box in current user space and the
+ * paint it was drawn with. The server's occlusion observer records it as one
+ * text run over that box (fillText's evidence), so later paint over the box
+ * still withholds it; the library's own recording context does not define it. */
+export const PAINT_MATH = Symbol('officeview.paintMath')
+export type PaintMath = (text: string, x: number, y: number, width: number, height: number, paint: unknown) => void
+export type TextRecordingContext = CanvasRenderingContext2D & { [RECORD_TEXT]?: RecordText; [RECORD_GROUP]?: RecordGroup; [PAINT_DECORATION]?: PaintDecoration; [PAINT_MATH]?: PaintMath }
 
 /** UTF-16 boundaries, shared by layout and public selection carets. */
 type GraphemeSegmenter = { segment(text: string): Iterable<{ segment: string; index: number }> }

@@ -20,7 +20,7 @@ import { resolveColor } from '../core/color'
 import { paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../core/watermark'
 import { layoutTextBody } from '../drawing/text-layout'
 import { clusterOrientation } from '../drawing/vertical-orientation'
-import { graphemes, PAINT_DECORATION, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type TextRecordingContext } from '../core/text-recording'
+import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
 
 export interface RunStyle {
@@ -1474,6 +1474,8 @@ export function renderPages(
               // A broken display equation's continuation lines carry no text: its first line recorded all of it.
               if (record && seg.text) record(seg.text, segX, baseline, seg.widthPx, seg.logical)
               seg.drawMath(ctx, seg.math, segX, baseline, { color })
+              // No fillText carries its glyphs: tell a paint observer which text the drawn box holds.
+              if (seg.text) (ctx as TextRecordingContext)[PAINT_MATH]?.(seg.text, segX, baseline - seg.math.ascent, seg.math.width, seg.math.ascent + seg.math.descent, color)
             } else ctx.fillText(seg.text, segX, baseline + vertDy)
             if (decorated) {
               decorate?.('line')

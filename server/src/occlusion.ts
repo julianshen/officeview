@@ -5,6 +5,9 @@
  *
  * - Every `fillText`/`strokeText` run records device-space ink bounds (the
  *   transformed `measureText` actual bounding box, as an axis-aligned hull).
+ * - Text drawn as paths (Word equations, `ctx[PAINT_MATH]`, announced right
+ *   after the paths) records its drawn box, transformed, as its run's ink;
+ *   it is judged like a fillText run but gets no decoration exemption.
  * - An opaque-coverage record keeps every op that painted with effective
  *   alpha ≥ 0.95 under `source-over` (device box + sequence number) — the
  *   §7.7 grid at device precision. Bounds are conservative supersets (path points, stroke
@@ -53,7 +56,7 @@
  *   space, or whose font size cannot be read, gets no exemption (withheld).
  */
 import type { PaintObserver } from './render'
-import { PAINT_DECORATION } from '../../src/core/text-recording'
+import { PAINT_DECORATION, PAINT_MATH } from '../../src/core/text-recording'
 
 export type OcclusionReason = 'covered' | 'clipped' | 'off-surface' | 'composite' | 'filter' | 'nonrect-clip' | 'transparent'
 export interface OcclusionEvidence {
@@ -320,6 +323,26 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
     draw(ctx, ink, style)
   }
 
+  /** `ctx[PAINT_MATH]`: text the painter has just drawn as paths (an equation). Its
+   * evidence is a run whose ink is the drawn box (user space, through the current
+   * transform), checked against surface, clip and paint alpha like fillText's. The
+   * run takes the next sequence number, so its own glyph paths (drawn before it)
+   * never cover it and every later op is judged against it as usual. No
+   * decoration exemption (no baseline axis or font size is recorded). */
+  function mathRun(ctx: CanvasRenderingContext2D, s: unknown, x: unknown, y: unknown, w: unknown, h: unknown, paint: unknown) {
+    const str = String(s), [x0, y0, bw, bh] = [x, y, w, h].map(Number) as [number, number, number, number]
+    seq++
+    const ink = hull(ctx, x0, y0, x0 + bw, y0 + bh)
+    if (str.trim() === '' || !(ink[2] > ink[0] && ink[3] > ink[1])) return
+    const run: Run = { seq, ink, text: str }
+    if (ctx.globalAlpha * (colorAlpha(paint) ?? 1) <= 0.05) run.reason = 'transparent'
+    else if (!inside(ink, surface)) run.reason = 'off-surface'
+    else if (clip === 'nonrect') run.reason = 'nonrect-clip'
+    else if (clip && !inside(ink, clip)) run.reason = 'clipped'
+    charge(96 + 2 * str.length)
+    runs.push(run)
+  }
+
   /** A run's withholding reason, or undefined when it is servable (the one verdict for evidence() and runDetails()). */
   function verdict(r: Run): OcclusionReason | undefined {
     if (r.reason) return r.reason
@@ -417,6 +440,7 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
       return new Proxy(ctx, {
         get(target, key) {
           if (key === PAINT_DECORATION) return announce
+          if (key === PAINT_MATH) return (...a: unknown[]) => mathRun(target, a[0], a[1], a[2], a[3], a[4], a[5])
           const v = Reflect.get(target, key, target)
           if (typeof v !== 'function') return v
           const hook = typeof key === 'string' ? hooks[key] : undefined
