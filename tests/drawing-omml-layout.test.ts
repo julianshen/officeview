@@ -295,3 +295,18 @@ describe('the shape decision uses the box width', () => {
     expect(resolved.boxC).toMatchObject({ reason: 'an equation is wider than its text box' })
   })
 })
+
+describe('display style for m:oMathPara', () => {
+  it('lays an m:oMathPara out in display style and an inline m:oMath in text style', () => {
+    const item = (omml: string) => mathSegments(layoutTextBody(body(`<a:p>${equation(omml)}<a:endParaRPr sz="1800"/></a:p>`), 600, 400, measure, undefined, { math }))[0]
+    const inline = item(FRACTION), display = item(`<m:oMathPara>${FRACTION}</m:oMathPara>`)
+    // A display fraction keeps its numerator and denominator at full size; inline, they are script size.
+    expect(display.math!.ascent + display.math!.descent).toBeGreaterThan(inline.math!.ascent + inline.math!.descent + 2)
+    expect(display.text).toBe(inline.text)
+    // The context is asked for display layout only for the m:oMathPara.
+    const calls: Array<[string, boolean]> = []
+    const spy: MathContextLike = { layoutEquation: (node, name, options) => { calls.push([name, options.display]); return math.layoutEquation(node, name, options) }, draw: math.draw }
+    layoutTextBody(body(`<a:p>${equation(FRACTION)}</a:p><a:p>${equation(`<m:oMathPara>${FRACTION}</m:oMathPara>`)}</a:p>`), 600, 400, measure, undefined, { math: spy })
+    expect([...new Set(calls.map(c => c.join(':')))].sort()).toEqual(['oMath:false', 'oMathPara:true'])
+  })
+})

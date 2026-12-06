@@ -101,21 +101,25 @@ export function effectiveTextWarp(body: PptxTextBody): PptxTextBody['textWarp'] 
  */
 interface MathItem { box: MathBoxLike; text: string; start: number; align?: 'left' | 'right' | 'center' }
 
-const mathLayouts = new WeakMap<MathContextLike, WeakMap<XmlNode, Map<number, MathLayoutLike | null>>>()
+const mathLayouts = new WeakMap<MathContextLike, WeakMap<XmlNode, Map<string, MathLayoutLike | null>>>()
 
 /**
- * The package's inline layout of an equation element at `fontSizePt`, or undefined when it refuses it. Remembered per
- * math context, element and size: autofit lays a body out up to 26 times, and paint and recording lay it out again.
+ * The package's layout of an equation element at `fontSizePt`, or undefined when it refuses it. An `m:oMathPara` is
+ * laid out in display style (Office draws its fractions full size, fallback-slide-b.png) with no width, so it never
+ * breaks; an `m:oMath` in text style. Remembered per math context, element, style and size: autofit lays a body out
+ * up to 26 times, and paint and recording lay it out again.
  */
 function laidOutMath(math: MathContextLike, node: XmlNode, name: 'oMath' | 'oMathPara', fontSizePt: number): MathLayoutLike | undefined {
   let byNode = mathLayouts.get(math)
   if (!byNode) mathLayouts.set(math, byNode = new WeakMap())
-  let bySize = byNode.get(node)
-  if (!bySize) byNode.set(node, bySize = new Map())
-  const known = bySize.get(fontSizePt)
+  let byKey = byNode.get(node)
+  if (!byKey) byNode.set(node, byKey = new Map())
+  const display = name === 'oMathPara'
+  const key = `${display ? 'display' : 'inline'} ${fontSizePt}`
+  const known = byKey.get(key)
   if (known !== undefined) return known ?? undefined
-  const laid = math.layoutEquation(node, name, { fontSize: px(fontSizePt), unitsPerPoint: 96 / 72, display: false })
-  bySize.set(fontSizePt, laid ?? null)
+  const laid = math.layoutEquation(node, name, { fontSize: px(fontSizePt), unitsPerPoint: 96 / 72, display })
+  byKey.set(key, laid ?? null)
   return laid
 }
 
