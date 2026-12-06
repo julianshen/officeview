@@ -745,13 +745,17 @@ async function parseSheetDrawings(pkg: OfficePackage, sheet: XlsxSheet, workshee
           representation: blank?.mode ?? 'native', reason: blank ? 'Selected empty compatibility branch' : exhausted ? 'document-budget' : 'No selected drawing object',
           limit: exhausted ? DOCUMENT_DRAWING_NODE_LIMIT : undefined, scope: 'original', unit: 0 })
       }
-      for (const [objectIndex, object] of objects.entries()) {
+      // The anchor places each top-level object; a group's own frame becomes the anchor's.
+      const place = (object: XlsxDrawing): void => {
         Object.assign(object, placement)
-        // The equation Choice stands where its saved picture does.
-        for (const shape of object.mathAlternate?.choice ?? []) Object.assign(shape, placement)
-        for (let wrapper = innermostWrapper.get(object); wrapper; wrapper = wrapper.parent) wrapper.placement = placement
         if (object.source.element === 'contentPart') object.transformValid = true
         if (object.group) { object.group.off = { x: placement.xEmu, y: placement.yEmu }; object.group.ext = { width: placement.widthEmu, height: placement.heightEmu } }
+      }
+      for (const [objectIndex, object] of objects.entries()) {
+        place(object)
+        // The equation Choice stands where its saved picture does.
+        for (const shape of object.mathAlternate?.choice ?? []) place(shape)
+        for (let wrapper = innermostWrapper.get(object); wrapper; wrapper = wrapper.parent) wrapper.placement = placement
         ;(sheet.drawings ??= []).push(object)
         sheet.drawingCoverage.push(...xlsxNodeCoverage(object, 0, objectIndex === 0 ? 'original' : 'descendant'))
       }

@@ -10,6 +10,8 @@ import { layoutTextBody, type MeasureText, type TextLayout } from '../drawing/te
 import { resolveColor } from '../core/color'
 import { paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../core/watermark'
 import { paintScene } from '../drawing/scene-paint'
+import { resolveMathAlternate } from '../drawing/math-alternates'
+import type { MathContextLike } from '../core/math-types'
 import { paintDrawingContent } from '../drawing/content-paint'
 import type { ContentPaintAssets } from '../drawing/content'
 import { createTextBodyMeasurer, paintTextBody } from '../drawing/text-paint'
@@ -532,6 +534,8 @@ export interface RenderSheetAssets {
   imageFor?: ContentPaintAssets['imageFor']
   /** The receiving chart context this sheet's paints charge (spec 6.4). */
   chartContext?: ContentPaintAssets['chartContext']
+  /** With it, an equation a drawing keeps beside its saved picture is drawn natively when it can be (else the picture stays). */
+  math?: MathContextLike
 }
 
 export function renderPrintPage(
@@ -1586,6 +1590,7 @@ const BORDER_STYLES: Record<string, { width: number; dash?: number[]; double?: b
  * paint them in the same (translated) sheet space. */
 /** @internal */
 export function paintSheetDrawings(sheet: XlsxSheet, drawings: readonly XlsxDrawing[], ctx: CanvasRenderingContext2D, prepared?: RenderSheetAssets): void {
+  const math = prepared?.math
   if (drawings.length) paintScene(drawings, ctx, {
     images: prepared?.images,
     paintContent(node, context, w, h) {
@@ -1601,7 +1606,9 @@ export function paintSheetDrawings(sheet: XlsxSheet, drawings: readonly XlsxDraw
         paintTextbox(content, c, width, height) { paintTextBody({ paragraphs: content.paragraphs, anchor: 't', wrap: true, insetLeftEmu: content.insets.left, insetTopEmu: content.insets.top, insetRightEmu: content.insets.right, insetBottomEmu: content.insets.bottom }, c, 0, 0, width, height, prepared?.resolveFont ?? (f => f), sheet.drawingTheme) },
       })
     },
-    paintText(node, context, w, h) { if (node.textBody) paintTextBody(node.textBody, context, 0, 0, w, h, prepared?.resolveFont ?? (f => f), sheet.drawingTheme) },
+    // Only Choice shapes hold equation runs; any other text lays out as it would without the context.
+    paintText(node, context, w, h) { if (node.textBody) paintTextBody(node.textBody, context, 0, 0, w, h, prepared?.resolveFont ?? (f => f), sheet.drawingTheme, math ? { math } : undefined) },
+    ...(math ? { mathChoice: (node: XlsxDrawing) => { const resolved = resolveMathAlternate(node, math); return resolved.use === 'choice' ? resolved.shapes : undefined } } : {}),
   })
 }
 

@@ -1,4 +1,8 @@
 /** The equation alternates of drawing shapes (`mathAlternate`, kept beside the saved picture by the parsers). */
+import type { MathContextLike } from '../core/math-types'
+import type { MathAlternate } from './scene'
+import type { DrawingTextBody } from './text'
+import { mathRefusal } from './text-layout'
 
 /** The members of a PowerPoint or Excel shape this walk reads; group shapes carry their children. */
 export interface MathAlternateHolder {
@@ -13,4 +17,64 @@ export function hasMathAlternates(shapes: Iterable<MathAlternateHolder>): boolea
     if (shape.children && hasMathAlternates(shape.children)) return true
   }
   return false
+}
+
+/** A shape of an equation Choice: its text and, for a group, its children. */
+interface ChoiceShape { textBody?: DrawingTextBody; children?: readonly ChoiceShape[] }
+
+/**
+ * Which representation a shape with an equation alternate paints: the Choice's shapes, or the saved picture. The
+ * picture has a `reason` when the equations could have been drawn but one of them can't (no reason: no math context).
+ */
+export type MathAlternateResolution<S> = { use: 'choice'; shapes: S[] } | { use: 'fallback'; reason?: string }
+
+const resolutions = new WeakMap<MathContextLike, WeakMap<object, MathAlternateResolution<unknown>>>()
+
+/** Why a Choice shape, or any shape in it, can't draw its equations with `math`; undefined when all can. */
+function choiceRefusal(shape: ChoiceShape, math: MathContextLike): string | undefined {
+  const own = shape.textBody ? mathRefusal(shape.textBody, math) : undefined
+  if (own !== undefined) return own
+  for (const child of shape.children ?? []) {
+    const refusal = choiceRefusal(child, math)
+    if (refusal !== undefined) return refusal
+  }
+  return undefined
+}
+
+/**
+ * The representation of `shape` with the math context `math`: its equation Choice only when every equation of every
+ * text body in it can be drawn, else the whole shape keeps its picture. Remembered per context and shape, so the
+ * answer `getPaintables` diagnoses up front is the one painting uses.
+ */
+export function resolveMathAlternate<S>(shape: S & { mathAlternate?: MathAlternate<S> }, math: MathContextLike | undefined): MathAlternateResolution<S> {
+  const alternate = shape.mathAlternate
+  if (!alternate || !math) return { use: 'fallback' }
+  let byShape = resolutions.get(math)
+  if (!byShape) resolutions.set(math, byShape = new WeakMap())
+  const known = byShape.get(shape)
+  if (known) return known as MathAlternateResolution<S>
+  let resolved: MathAlternateResolution<S> = { use: 'choice', shapes: alternate.choice }
+  for (const choice of alternate.choice) {
+    const reason = choiceRefusal(choice as ChoiceShape, math)
+    if (reason !== undefined) { resolved = { use: 'fallback', reason }; break }
+  }
+  byShape.set(shape, resolved)
+  return resolved
+}
+
+/** The shapes a paint walks: top-level shapes and, inside groups, their children. */
+interface AlternateTree { mathAlternate?: MathAlternate<AlternateTree>; children?: readonly AlternateTree[] }
+
+/**
+ * Resolves every equation alternate among `shapes` (inside groups too) with `math`, and whether one of them keeps
+ * its picture with a reason: a unit to report in `mathDiagnostics`. Painting then reuses these resolutions.
+ */
+export function mathAlternatesRefused(shapes: readonly AlternateTree[], math: MathContextLike | undefined): boolean {
+  let refused = false
+  for (const shape of shapes) {
+    const resolved = shape.mathAlternate ? resolveMathAlternate(shape, math) : undefined
+    if (resolved?.use === 'fallback' && resolved.reason !== undefined) refused = true
+    if (shape.children && mathAlternatesRefused(shape.children, math)) refused = true
+  }
+  return refused
 }

@@ -10,7 +10,7 @@ import type { FontDiagnostic } from '../core/fonts/types'
 import { collectDocImages, createMeasurer, layoutDocx, pageChartBound, pageChartBoxes, renderPages, type DocxLayoutOptions } from '../docx/layout'
 import { docHasMath } from '../docx/math-blocks'
 import type { MathContextLike } from '../core/math-types'
-import { hasMathAlternates, type MathAlternateHolder } from '../drawing/math-alternates'
+import { hasMathAlternates, mathAlternatesRefused, type MathAlternateHolder } from '../drawing/math-alternates'
 import { fontFamilyCss as fontFamilyCssDocx } from '../docx/styles'
 import { decodeImageAsset, releaseDecodedImage, type ImageCandidates, type ImageDecodeFn } from '../core/images'
 import { inheritedCanvasLang } from '../core/text-metrics'
@@ -496,6 +496,9 @@ export function getPaintables(
         charts = await ensureChartPainter(drawings, chartReceiver(doc, options))
         const drawingMath = await drawingMathContext(drawings, options)
         const mathPictures = mathPictureDiagnostics(doc.sheets.map(sheet => hasMathAlternates(sheet.drawings ?? [])), drawingMath?.mathUnavailable)
+        // Resolved here, not at paint: the diagnostics are attached when the paintables are returned (paint reuses these).
+        const math = drawingMath?.math
+        doc.sheets.forEach((sheet, unit) => { if (mathAlternatesRefused(sheet.drawings ?? [], math)) mathPictures.add(unit) })
         await ensureSparklinePainter(doc.sheets)
         await ensureTableStyleEngine(doc.sheets)
         const cf = await ensureConditionalFormatting(doc.sheets)
@@ -508,7 +511,7 @@ export function getPaintables(
         metadata = await chartMetadata(charts, sceneSource(doc.sheets.map(sheet => sheet.drawings ?? []), () => 1 / 9525), options, false)
         metadata?.release()
         return withLease(doc.sheets.map((sheet, index): Paintable =>
-          sheetPaintable(sheet, { conditionalFormatting: cfBatches[index], images: decoded, imageFor: image => decodedByObject.get(image), resolveFont: withFallbackFonts(lease.resolve, options?.fallbackFonts), ...(charts ? { chartContext: charts.context } : {}) }, watermark),
+          sheetPaintable(sheet, { conditionalFormatting: cfBatches[index], images: decoded, imageFor: image => decodedByObject.get(image), resolveFont: withFallbackFonts(lease.resolve, options?.fallbackFonts), ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }, watermark),
         ), () => { for (const b of cfBatches) b?.dispose(); if (cf) for (const sheet of doc.sheets) cf.disposeSheetCfStatistics(sheet); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, charts || !hasXlsxCharts(drawings) ? metadata : { diagnostics: [CHART_ENGINE_UNAVAILABLE] }, mathPictures.list)
       } catch (error) { for (const cf of cfBatches) cf?.dispose(); releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
     })
@@ -527,6 +530,9 @@ export function getPaintables(
       const cached = collectCachedPictures(scenes)
       const drawingMath = await drawingMathContext(doc.slides.flatMap(slide => slide.shapes), options)
       const mathPictures = mathPictureDiagnostics(doc.slides.map(slide => hasMathAlternates(slide.shapes)), drawingMath?.mathUnavailable)
+      // Resolved here, not at paint: the diagnostics are attached when the paintables are returned (paint reuses these).
+      const math = drawingMath?.math
+      doc.slides.forEach((slide, unit) => { if (mathAlternatesRefused(slide.shapes, math)) mathPictures.add(unit) })
       charts = await ensureChartEngine(doc.slides.flatMap(slide => slide.shapes), chartReceiver(doc, options))
       decoded = await decodeImageAssets([...doc.images, ...cached], options?.decodeImage)
       const decodedByObject = new Map(cached.map((image, index) => [image, decoded[doc.images.length + index]]))
@@ -535,7 +541,7 @@ export function getPaintables(
       return withLease(doc.slides.map((slide, index) => ({
         spec: { widthPx: sm.widthPx, heightPx: sm.heightPx },
         ...chartFields(metadata, index),
-        paint: ctx => renderSlide(slide, ctx, sm, decoded, watermark, withFallbackFonts(lease.resolve, options?.fallbackFonts), { imageFor: image => decodedByObject.get(image), ...(charts ? { chartContext: charts.context } : {}) }),
+        paint: ctx => renderSlide(slide, ctx, sm, decoded, watermark, withFallbackFonts(lease.resolve, options?.fallbackFonts), { imageFor: image => decodedByObject.get(image), ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }),
       })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathPictures.list)
     } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
   })

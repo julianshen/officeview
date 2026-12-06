@@ -16,6 +16,8 @@ import { paintScene, type ScenePaintOptions } from '../drawing/scene-paint'
 import type { DrawingFill, DrawingLine, ThemeContext } from '../drawing/style'
 import { paintGeometry } from '../drawing/paint'
 import { RECORD_TEXT, type TextRecordingContext } from '../core/text-recording'
+import type { MathContextLike } from '../core/math-types'
+import { resolveMathAlternate } from '../drawing/math-alternates'
 
 export interface SlideMetrics {
   widthPx: number
@@ -29,6 +31,14 @@ export function slideMetrics(doc: PptxDocument): SlideMetrics {
   }
 }
 
+/**
+ * What a slide's drawn content draws with: content assets and, with `math`, the equations the slide's own shapes keep
+ * beside their saved pictures (each drawn natively when it can be, else the picture stays).
+ */
+export interface SlidePaintAssets extends ContentPaintAssets {
+  math?: MathContextLike
+}
+
 /** Render one slide. ctx: 1 unit = 1 px, slide fills the given size. */
 export function renderSlide(
   slide: PptxSlide,
@@ -37,7 +47,7 @@ export function renderSlide(
   images?: Array<CanvasImageSource | undefined>,
   watermark?: WatermarkOptions | ResolvedWatermark,
   resolveFont: FontResolver = family => family,
-  contentAssets?: ContentPaintAssets,
+  contentAssets?: SlidePaintAssets,
 ): void {
   ctx.save()
   try {
@@ -77,12 +87,22 @@ export function renderSlide(
         if (shape.textBody) paintTextBody(shape.textBody, context, 0, 0, w, h, resolveFont, slide.theme)
       },
     }
+    const math = contentAssets?.math
+    // Only the slide's own shapes draw their equations; master and layout artwork keeps its saved pictures.
+    const slideOptions: ScenePaintOptions<PptxShape> = math ? {
+      ...options,
+      mathChoice(shape) { const resolved = resolveMathAlternate(shape, math); return resolved.use === 'choice' ? resolved.shapes : undefined },
+      // Only Choice shapes hold equation runs; any other text lays out as it would without the context.
+      paintText(shape, context, w, h) {
+        if (shape.textBody) paintTextBody(shape.textBody, context, 0, 0, w, h, resolveFont, slide.theme, { math })
+      },
+    } : options
     // Inherited background and master/layout artwork (set by the lazy enrichment). The text index's recording
     // context skips it: that text belongs to the master, not the slide (search and copy cover slide content).
     if (!(ctx as TextRecordingContext)[RECORD_TEXT]) paintScene(slide.underlay ?? [], ctx, options)
     // above inherited art, below the slide's own shapes
     if (watermark) paintWatermark(ctx, { widthPx: m.widthPx, heightPx: m.heightPx, background: slide.background }, watermark)
-    paintScene(slide.shapes, ctx, options)
+    paintScene(slide.shapes, ctx, slideOptions)
   } finally { ctx.restore() }
 }
 
