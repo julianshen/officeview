@@ -4,7 +4,7 @@ import type { ContentDiagnostic } from '../drawing/parts'
 import type { DrawingCoverageEntry } from '../drawing/coverage'
 import type { DrawingContent } from '../drawing/content'
 import type { GeometryIssue } from '../drawing/geometry'
-import type { SceneGroupTransform, SceneImage, SceneNode } from '../drawing/scene'
+import type { MathAlternate, SceneGroupTransform, SceneImage, SceneNode } from '../drawing/scene'
 import type { DrawingFill, DrawingIssue, DrawingLine, ThemeContext } from '../drawing/style'
 import type { DrawingTextBody, DrawingTextParagraph, DrawingTextRun, DrawingTextSpacing, DrawingTextStyle, DrawingTabStop } from '../drawing/text'
 
@@ -119,6 +119,8 @@ export interface PptxShape extends SceneNode<PptxTextBody, PptxImageRef> {
   presetName?: string
   /** Plain text from an unpainted compatibility Choice, retained for later audit/search. */
   sourceTextBody?: PptxTextBody
+  /** On the first shape of a saved picture selected over an equation Choice: that Choice, parsed beside it. */
+  mathAlternate?: MathAlternate<PptxShape>
   children?: PptxShape[]
   group?: PptxGroupTransform
   source?: PptxSource

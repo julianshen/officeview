@@ -1,6 +1,6 @@
 import type { XlsxFrozenPane } from './frozenPane'
 /** XLSX document model. */
-import type { SceneImage, SceneNode } from '../drawing/scene'
+import type { MathAlternate, SceneImage, SceneNode } from '../drawing/scene'
 import type { DrawingContent } from '../drawing/content'
 import type { ContentDiagnostic } from '../drawing/parts'
 import type { DrawingCoverageEntry } from '../drawing/coverage'
@@ -23,6 +23,8 @@ export interface XlsxDrawing extends SceneNode<PptxTextBody, SceneImage> {
   source: XlsxDrawingSource
   children?: XlsxDrawing[]
   content?: DrawingContent<PptxParagraph, PptxTextBody>
+  /** On the first shape of a saved picture selected over an equation Choice: that Choice, parsed beside it. */
+  mathAlternate?: MathAlternate<XlsxDrawing>
 }
 export interface XlsxImage extends SceneImage { data: Uint8Array }
 export interface XlsxCell {

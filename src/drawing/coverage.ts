@@ -45,6 +45,11 @@ export function chartChoiceFeature(node: XmlNode): 'chart' | 'ChartEx' | undefin
   }
   return undefined
 }
+/** The Choice of an AlternateContent that holds an equation (`a14:m`, `m:oMath` or `m:oMathPara` anywhere in it), if any. */
+export function ommlChoice(node: XmlNode): XmlNode | undefined {
+  const holds = (parent: XmlNode, depth: number): boolean => depth <= 128 && orderedChildren(parent).some(([name, descendant]) => name === 'm' || name === 'oMath' || name === 'oMathPara' || (name !== '#text' && holds(descendant, depth + 1)))
+  return getChildren(node, 'Choice').find(choice => holds(choice, 0))
+}
 /** The original feature of an AlternateContent whose Choice holds a slicer or timeline frame. */
 export function controlChoiceFeature(node: XmlNode): 'slicer' | 'timeline' | undefined {
   for (const choice of getChildren(node, 'Choice')) { const kind = controlKind(findGraphicData(choice)); if (kind) return kind }

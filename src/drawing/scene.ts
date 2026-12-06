@@ -38,6 +38,13 @@ export interface SceneGroupTransform {
   chExt: { width: number; height: number }
 }
 
+/**
+ * The equation branch of an `mc:AlternateContent` whose saved picture is the selected representation, kept on the first
+ * shape of that picture: `choice` is the Choice parsed as ordinary shapes (equations as math runs in their text), and
+ * `fallbackCount` is how many consecutive shapes the Fallback produced.
+ */
+export interface MathAlternate<S> { choice: S[]; fallbackCount: number }
+
 /** Source-ordered static drawing. All placement and group coordinates are EMU.
  * Adapters own text/content models, parsing, placement and source diagnostics.
  */

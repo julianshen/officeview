@@ -55,6 +55,26 @@ export function contentDiagnostic(context: DrawingPartContext, kind: ContentDiag
   // A chart diagnostic carries its human reason in the message (spec 6.6); others keep the generic text.
   context.diagnostics.push({ kind, partPath, feature, ...details, message: details.message ?? `Drawing content ${kind}${feature ? `: ${feature}` : ''}` })
 }
+/** Puts back what a parse charged to the document's drawing context: nodes, diagnostics, coverage counters, placements. */
+function restorePoint(pkg: OfficePackage): () => void {
+  const context = drawingPartContext(pkg)
+  const nodes = context.nodes, diagnostics = context.diagnostics.length, coverage = { ...context.coverage }, placements = new Set(context.placements)
+  return () => {
+    context.nodes = nodes
+    context.diagnostics.length = diagnostics
+    Object.assign(context.coverage, coverage)
+    for (const path of context.placements) if (!placements.has(path)) context.placements.delete(path)
+  }
+}
+/** Runs a parse whose result is kept on the side: it leaves no charge, diagnostic or counter in the document's drawing context. */
+export function shadowParse<T>(pkg: OfficePackage, parse: () => T): T {
+  const restore = restorePoint(pkg)
+  try { return parse() } finally { restore() }
+}
+export async function shadowParseAsync<T>(pkg: OfficePackage, parse: () => Promise<T>): Promise<T> {
+  const restore = restorePoint(pkg)
+  try { return await parse() } finally { restore() }
+}
 export function reserveDrawingNode(context: DrawingPartContext, partPath: string): boolean {
   if (context.nodes >= DOCUMENT_DRAWING_NODE_LIMIT) {
     if (!context.diagnostics.some(issue => issue.kind === 'node-budget' && issue.reason === 'document-budget')) contentDiagnostic(context, 'node-budget', partPath, undefined, { reason: 'document-budget', limit: DOCUMENT_DRAWING_NODE_LIMIT })

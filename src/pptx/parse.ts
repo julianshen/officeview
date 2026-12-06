@@ -1,6 +1,6 @@
 import type { XlsxChartModel } from '../xlsx/chartModel'
 import { attemptedMalformedRelationshipIssue, chartCard, isExhausted, markExhausted, malformedRelationshipAttempt, prepareCompatibleDrawingContent, prepareDrawingContent, reserveDrawingContent, type DrawingContent } from '../drawing/content'
-import { drawingPartContext, dropDrawingPartReads, partRelationshipNodes, reserveDrawingNode, DRAWING_GROUP_DEPTH, contentDiagnostic, type ContentDiagnostic } from '../drawing/parts'
+import { drawingPartContext, dropDrawingPartReads, partRelationshipNodes, reserveDrawingNode, shadowParse, DRAWING_GROUP_DEPTH, contentDiagnostic, type ContentDiagnostic } from '../drawing/parts'
 import { parseEmbeddedFonts } from '../core/fonts/parts'
 /** Parse PPTX parts (presentation.xml, slides/slideN.xml) into PptxDocument. */
 import type { OfficePackage } from '../core/zip'
@@ -123,7 +123,7 @@ function selectionFor(context: PptxImageContext | undefined, key: string): Image
   return selection
 }
 
-function parseShape(sp: XmlNode, slideImages: Map<string, PptxImageRef>, theme: ThemeContext, source: PptxSource, textDefaults?: XmlNode, inheritance?: SlideTextInheritance, imageContext?: PptxImageContext, groupStyle?: Partial<DrawingStyle>): PptxShape | undefined {
+function parseShape(sp: XmlNode, slideImages: Map<string, PptxImageRef>, theme: ThemeContext, source: PptxSource, textDefaults?: XmlNode, inheritance?: SlideTextInheritance, imageContext?: PptxImageContext, groupStyle?: Partial<DrawingStyle>, math = false): PptxShape | undefined {
   const spPr = getChildren(sp, 'spPr')[0]
   if (!spPr) return undefined
   const xfrm = getChildren(spPr, 'xfrm')[0]
@@ -150,7 +150,7 @@ function parseShape(sp: XmlNode, slideImages: Map<string, PptxImageRef>, theme: 
     const ph = getChildren(getChildren(getChildren(sp, 'nvSpPr')[0], 'nvPr')[0], 'ph')[0]
     const pa = attrs(ph)
     const inherited = inheritance?.layers(pa.type ?? 'body', pa.idx === undefined ? 0 : num(pa.idx), !!ph)
-    shape.textBody = { ...parseTextBody(txBody, theme, textDefaults, textFontDefaults(getChildren(sp, 'style')[0], theme), inherited), powerPoint: true }
+    shape.textBody = { ...parseTextBody(txBody, theme, textDefaults, textFontDefaults(getChildren(sp, 'style')[0], theme), inherited, math ? { math } : undefined), powerPoint: true }
     shape.diagnostics!.push(...(shape.textBody.diagnostics ?? []))
   }
   const nvSpPr = getChildren(sp, 'nvSpPr')[0]
@@ -797,7 +797,7 @@ function parseShapeTree(
   pkg: OfficePackage, contents: Map<XmlNode, DrawingContent<PptxParagraph, PptxTextBody>>, parent: XmlNode | undefined, partPath: string, slideImages: Map<string, PptxImageRef>, theme: ThemeContext,
   tableStyles: Map<string, TableStyleEntry>, diagnostics: PptxDiagnostic[], compatibility: DrawingCompatibility, treePath = 'spTree',
   representation?: Omit<Representation, 'node'>, depth = 0, textDefaults?: XmlNode, groupDepth = 0, inheritance?: SlideTextInheritance, imageContext?: PptxImageContext,
-  groupStyle?: Partial<DrawingStyle>,
+  groupStyle?: Partial<DrawingStyle>, math = false,
 ): PptxShape[] {
   const shapes: PptxShape[] = []
   if (depth >= MAX_DRAWING_DEPTH) {
@@ -810,8 +810,16 @@ function parseShapeTree(
       const selected = compatibility.selectRepresentation(original)
       if (selected) {
         const { node, chartFallback, ...selection } = selected
-        const selectedShapes = parseShapeTree(pkg, contents, node, partPath, slideImages, theme, tableStyles, diagnostics, compatibility, `${path}/${selected.representation}`, selection, depth + 1, textDefaults, groupDepth, inheritance, imageContext, groupStyle)
-        if (selected.representation === 'fallback') retainChoiceText(getChildren(original, 'Choice')[0], selectedShapes)
+        const selectedShapes = parseShapeTree(pkg, contents, node, partPath, slideImages, theme, tableStyles, diagnostics, compatibility, `${path}/${selected.representation}`, selection, depth + 1, textDefaults, groupDepth, inheritance, imageContext, groupStyle, math)
+        if (selected.representation === 'fallback') {
+          retainChoiceText(getChildren(original, 'Choice')[0], selectedShapes)
+          // The saved picture stands for an equation: keep the equation Choice beside it, read on the side (no diagnostics, charges or shared image state).
+          const equation = selection.feature === 'OMML' && selectedShapes.length ? getChildren(original, 'Choice').find(choice => compatibility.unsupportedFeature(choice, depth + 1) === 'OMML') : undefined
+          if (equation) {
+            const choice = shadowParse(pkg, () => parseShapeTree(pkg, contents, equation, partPath, slideImages, theme, tableStyles, [], compatibility, `${path}/choice`, { representation: 'choice' }, depth + 1, textDefaults, groupDepth, inheritance, imageContext && { ...imageContext, selections: new Map() }, groupStyle, true))
+            if (choice.length) selectedShapes[0].mathAlternate = { choice, fallbackCount: selectedShapes.length }
+          }
+        }
         if (chartFallback) walkShapes(selectedShapes, shape => { if (shape.image) shape.chartFallback = chartFallback })
         if (!selectedShapes.length) diagnostics.push({ kind: 'missing-representation', message: 'Selected AlternateContent representation contains no usable drawing', feature: selected.feature, source: sourceOf(original, name, partPath, path, selection) })
         shapes.push(...selectedShapes)
@@ -841,7 +849,7 @@ function parseShapeTree(
         fill: currentGroupStyle.fill?.kind === 'solid' ? cssColor(currentGroupStyle.fill.color) : undefined,
         line: currentGroupStyle.line?.fill?.kind === 'solid' ? { color: cssColor(currentGroupStyle.line.fill.color), widthEmu: (currentGroupStyle.line.width ?? 1) * 9525 } : undefined,
         group: { off: { x: transform.xEmu, y: transform.yEmu }, ext: { width: transform.widthEmu, height: transform.heightEmu }, chOff: { x: num(ca.x), y: num(ca.y) }, chExt: { width: num(ce.cx), height: num(ce.cy) } },
-        children: parseShapeTree(pkg, contents, original, partPath, slideImages, theme, tableStyles, diagnostics, compatibility, path, representation, depth + 1, textDefaults, groupDepth + 1, inheritance, imageContext, currentGroupStyle), diagnostics: [],
+        children: parseShapeTree(pkg, contents, original, partPath, slideImages, theme, tableStyles, diagnostics, compatibility, path, representation, depth + 1, textDefaults, groupDepth + 1, inheritance, imageContext, currentGroupStyle, math), diagnostics: [],
       }
     } else {
       const node = selectNestedAlternates(original, source, shapeIssues, compatibility)
@@ -850,7 +858,7 @@ function parseShapeTree(
       if (content && (name === 'graphicFrame' || name === 'contentPart')) {
         reserveDrawingContent(pkg, content, partPath, false)
         shape = { ...parseTransform(getChildren(node, 'xfrm')[0]), geometry: 'other', content }
-      } else shape = name === 'graphicFrame' ? parseGraphicFrame(node, tableStyles, theme, textDefaults) : parseShape(node, slideImages, theme, source, textDefaults, inheritance, imageContext, groupStyle)
+      } else shape = name === 'graphicFrame' ? parseGraphicFrame(node, tableStyles, theme, textDefaults) : parseShape(node, slideImages, theme, source, textDefaults, inheritance, imageContext, groupStyle, math)
     }
     if (!shape) {
       diagnostics.push({ kind: 'unsupported-object', message: `No static renderer for ${name}`, feature: compatibility.unsupportedFeature(original) ?? name, source })
