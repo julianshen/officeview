@@ -8,7 +8,7 @@
  * OMML_TEXT_DEPTH_LIMIT nested elements the rest of the subtree is read flat, without recursion, so hostile nesting
  * stays bounded and keeps its text.
  */
-import { attrs, getChild, getChildren, orderedChildren, textOf, type XmlNode } from '../core/xml'
+import { attrs, getChild, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
 
 export const OMML_TEXT_DEPTH_LIMIT = 64
 
@@ -130,4 +130,33 @@ export function ommlLinearText(node: XmlNode): string {
   const equations = getChildren(node, 'oMath')
   if (equations.length) return equations.map(equation => raw(equation, 0)).join('\n')
   return raw(node, 0)
+}
+
+/** The Office Math namespaces (ECMA-376 transitional and ISO strict). */
+export const OFFICE_MATH_NS: ReadonlySet<string> = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
+const EQUATION_RPR_DEPTH_LIMIT = 128
+
+/**
+ * The equation's own run properties element: the first `rPr` outside the math namespace (Word's `w:rPr`, DrawingML's
+ * `a:rPr`) under one of its `m:r` runs or its `m:ctrlPr`, in document order. A `m:rPr` (math properties, same local
+ * name) is not one. Where the reader records no namespaces, an `rPr` holding `sty` or `scr` is the math one.
+ */
+export function equationRPr(equation: XmlNode): XmlNode | undefined {
+  const ownRPr = (holder: XmlNode): XmlNode | undefined => getChildren(holder, 'rPr').find(rPr => {
+    const uri = orderedElementNamespaceUri(rPr)
+    return uri === undefined ? !getChildren(rPr, 'sty').length && !getChildren(rPr, 'scr').length : !OFFICE_MATH_NS.has(uri)
+  })
+  const first = (node: XmlNode, depth: number): XmlNode | undefined => {
+    if (depth >= EQUATION_RPR_DEPTH_LIMIT) return undefined
+    for (const [name, child] of orderedChildren(node)) {
+      if (name === '#text') continue
+      const rPr = name === 'r' || name === 'ctrlPr' ? ownRPr(child) : undefined
+      if (rPr) return rPr
+      if (name === 'r') continue
+      const found = first(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  return first(equation, 0)
 }

@@ -13,11 +13,10 @@ import { attemptedMalformedRelationshipIssue, isExhausted, malformedRelationship
 import { DOCX_REQUIREMENTS, contentRepresentation, coverageIssueMatchesEntry, featureOfKind, chartChoiceFeature, supportedChoiceRequirements, type DrawingCoverageEntry } from '../drawing/coverage'
 import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, partRelationshipNodes, reserveDrawingNode, resolvePartTarget } from '../drawing/parts'
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
-import { ommlLinearText, symbolText } from './math-text'
+import { OFFICE_MATH_NS, equationRPr, ommlLinearText, symbolText } from './math-text'
 
 import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxInline, DocxMath, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
 
-const OFFICE_MATH_NS = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
 /** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
 function isOfficeMath(name: string, node: XmlNode): boolean {
   if (name !== 'oMath' && name !== 'oMathPara') return false
@@ -31,23 +30,7 @@ function isOfficeMath(name: string, node: XmlNode): boolean {
  * super/subscript are taken. A `m:rPr` (math properties, same local name) is not one.
  */
 function equationRunProperties(equation: XmlNode, theme: DocxStyleContext['theme'] | undefined): DocxMath['runProps'] {
-  const wordRPr = (holder: XmlNode): XmlNode | undefined => getChildren(holder, 'rPr').find(rPr => {
-    const uri = orderedElementNamespaceUri(rPr)
-    return uri === undefined ? !getChildren(rPr, 'sty').length && !getChildren(rPr, 'scr').length : !OFFICE_MATH_NS.has(uri)
-  })
-  const first = (node: XmlNode, depth: number): XmlNode | undefined => {
-    if (depth >= 128) return undefined
-    for (const [name, child] of orderedChildren(node)) {
-      if (name === '#text') continue
-      const rPr = name === 'r' || name === 'ctrlPr' ? wordRPr(child) : undefined
-      if (rPr) return rPr
-      if (name === 'r') continue
-      const found = first(child, depth + 1)
-      if (found) return found
-    }
-    return undefined
-  }
-  const rPr = first(equation, 0)
+  const rPr = equationRPr(equation)
   if (!rPr) return undefined
   const { color, fontSizePt, vertAlign } = readRunProperties(rPr, theme)
   const props = { ...(color !== undefined ? { color } : {}), ...(fontSizePt !== undefined ? { fontSizePt } : {}), ...(vertAlign !== undefined ? { vertAlign } : {}) }
