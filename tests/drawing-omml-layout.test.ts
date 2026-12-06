@@ -119,6 +119,30 @@ describe('the DrawingML text layout hosts equations', () => {
     expect(calls[0].height).toBeCloseTo(item.math!.ascent + item.math!.descent, 6)
   })
 
+  it('draws the equation as ink in its box, in the run colour, with no fillText of its linear text', () => {
+    const red = '<m:oMath><m:f><m:num><m:r><a:rPr sz="3600"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>'
+    const b = body(`<a:p>${equation(red)}<a:endParaRPr sz="3600"/></a:p>`)
+    const canvas = createCanvas(400, 300)
+    const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+    const filled: string[] = []
+    const fillText = ctx.fillText.bind(ctx)
+    ctx.fillText = (text: string, x: number, y: number, maxWidth?: number) => { filled.push(text); fillText(text, x, y, maxWidth) }
+    paintTextBody(b, ctx, 10, 20, 380, 260, identityFont, undefined, { math })
+    expect(filled).not.toContain('1/2')
+    const layout = layoutTextBody(b, 380, 260, createTextBodyMeasurer(ctx, identityFont), undefined, { math })
+    const line = layout.lines[0], item = mathSegments(layout)[0]
+    const left = Math.floor(10 + item.x), top = Math.floor(20 + line.baseline - item.math!.ascent)
+    const data = ctx.getImageData(left, top, Math.ceil(item.math!.width) + 1, Math.ceil(item.math!.ascent + item.math!.descent) + 1).data
+    let red255 = 0, other = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 200) continue
+      if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) red255++
+      else other++
+    }
+    expect(red255).toBeGreaterThan(20)
+    expect(other).toBe(0)
+  })
+
   it('refuses vertical and warped bodies and refused equations', () => {
     const plain = body(`<a:p>${run('Area = ')}${equation(FRACTION)}</a:p>`)
     expect(mathRefusal(plain, math)).toBeUndefined()
