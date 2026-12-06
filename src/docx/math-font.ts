@@ -47,9 +47,12 @@ export function loadMathFont(read: MathFontReader = readBundledFont): Promise<Ma
   return loading
 }
 
-/** The math context for a document: its font plus its `m:mathPr` (the package's defaults when it has none). */
-export function mathContextOf(doc: DocxDocument, font: MathFont): OmmlMathContext {
-  const settings = doc.mathPr ? parseMathSettings(ommlNode(doc.mathPr, 'mathPr')) : DEFAULT_MATH_SETTINGS
+/**
+ * The math context for a font and an `m:mathPr` (the package's defaults when there is none, as in PowerPoint and Excel,
+ * which have no math settings).
+ */
+export function mathContextFor(font: MathFont, mathPr?: XmlNode): OmmlMathContext {
+  const settings = mathPr ? parseMathSettings(ommlNode(mathPr, 'mathPr')) : DEFAULT_MATH_SETTINGS
   const layoutEquation = (node: XmlNode, name: 'oMath' | 'oMathPara', options: DocxMathLayoutOptions): MathLayout | undefined => {
     const tree = parseEquation(node, name)
     if ('refused' in tree) return undefined
@@ -57,4 +60,9 @@ export function mathContextOf(doc: DocxDocument, font: MathFont): OmmlMathContex
     return 'refused' in result ? undefined : result
   }
   return { font, settings, layoutEquation, draw }
+}
+
+/** The math context for a document: its font plus its `m:mathPr`. */
+export function mathContextOf(doc: DocxDocument, font: MathFont): OmmlMathContext {
+  return mathContextFor(font, doc.mathPr)
 }
