@@ -53,6 +53,8 @@ export interface Segment {
   drawMath?: DocxMathContext['draw']
   /** The colour `math` is drawn in: the equation's own (`DocxMath.runProps`), else the run's. */
   mathColor?: string
+  /** One line of a broken display equation: `equation` is shared by all its lines (line 0 carries the text). */
+  mathLine?: { equation: object; line: number; lines: number }
 }
 
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
@@ -245,6 +247,8 @@ interface Token {
   mathColor?: string
   /** A display equation line, on a line of its own; `placed` when the package's jc placed it (its `x` holds). */
   display?: { placed: boolean; jc?: DocxMathLayout['jc'] }
+  /** Which line of its display equation this is (`Segment.mathLine`). */
+  mathLine?: Segment['mathLine']
 }
 
 const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, DocxMathLayout | null>>>()
@@ -341,7 +345,7 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     if (lines && drawn) {
       lines.lines.forEach((line, i) => {
         if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
-        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc } })
+        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc }, mathLine: { equation: lines, line: i, lines: lines.lines.length } })
       })
       continue
     }
@@ -589,7 +593,7 @@ function layoutParagraph(
     lineUsable = fullUsable
   }
 
-  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor'>) => {
+  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor' | 'mathLine'>) => {
     segs.push({ text, run, style, widthPx: w, penOffset: width, ...equation })
     width += w
     lineHeight = Math.max(lineHeight, style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72))
@@ -657,7 +661,7 @@ function layoutParagraph(
         y += Math.max(1, lineHeightEstimate())
         refreshBand()
       }
-      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
+      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor, ...(token.mathLine ? { mathLine: token.mathLine } : {}) })
       // The package's jc placement (margins, wrapIndent, centerGroup) positions it within the line, not the paragraph.
       if (token.display.placed) {
         let x = token.math.x ?? 0
@@ -1467,9 +1471,11 @@ export function renderPages(
               // The equation is drawn as paths on the shared baseline; search and copy record its linear text there.
               // A broken display equation's continuation lines carry no text: its first line recorded all of it.
               if (record && seg.text) record(seg.text, segX, baseline, seg.widthPx, seg.logical)
-              seg.drawMath(ctx, seg.math, segX, baseline, { color })
-              // No fillText carries its glyphs: tell a paint observer which text the drawn box holds.
-              if (seg.text) (ctx as TextRecordingContext)[PAINT_MATH]?.(seg.text, segX, baseline - seg.math.ascent, seg.math.width, seg.math.ascent + seg.math.descent, color)
+              // No fillText carries its glyphs: a paint observer is told which text each drawn line's box holds.
+              const box = seg.math, drawMath = seg.drawMath, paintMath = (ctx as TextRecordingContext)[PAINT_MATH]
+              const draw = () => drawMath(ctx, box, segX, baseline, { color })
+              if (paintMath) paintMath({ text: seg.text, x: segX, y: baseline - box.ascent, width: box.width, height: box.ascent + box.descent, paint: color, ...(seg.mathLine ?? { line: 0, lines: 1 }) }, draw)
+              else draw()
             } else ctx.fillText(seg.text, segX, baseline + vertDy)
             if (decorated) {
               decorate?.('line')

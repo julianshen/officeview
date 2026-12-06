@@ -68,14 +68,27 @@ export type RecordGroup = (key: object | undefined) => void
  * context does not define it. */
 export const PAINT_DECORATION = Symbol('officeview.paintDecoration')
 export type PaintDecoration = (phase: 'text' | 'line' | false) => void
-/** Optional hook for text drawn as paths (Word equations under officeMath):
- * right AFTER drawing it, the painter calls `ctx[PAINT_MATH]?.(text, x, y,
- * width, height, paint)` with the drawn box in current user space and the
- * paint it was drawn with. The server's occlusion observer records it as one
- * text run over that box (fillText's evidence), so later paint over the box
- * still withholds it; the library's own recording context does not define it. */
+/** Optional hook for text drawn as paths (Word equations under officeMath).
+ * For each drawn line the painter calls `ctx[PAINT_MATH](line, draw)` when
+ * the hook is defined, and `draw()` itself otherwise; the hook calls `draw`
+ * (which paints the line's glyphs) exactly once. `line` gives the drawn box
+ * in current user space and the paint it was drawn with. A broken display
+ * equation calls it once per line with one `equation` key: line 0 carries
+ * the text, the others `''`. The server's occlusion observer records the
+ * text as one run that is servable only when every line of the equation was
+ * drawn on the same surface and stays visible; the library's own recording
+ * context does not define it. */
 export const PAINT_MATH = Symbol('officeview.paintMath')
-export type PaintMath = (text: string, x: number, y: number, width: number, height: number, paint: unknown) => void
+export interface PaintMathLine {
+  text: string
+  x: number; y: number; width: number; height: number
+  paint: unknown
+  /** Shared by every line of one broken display equation; absent for a one-line equation. */
+  equation?: object
+  line: number
+  lines: number
+}
+export type PaintMath = (line: PaintMathLine, draw: () => void) => void
 export type TextRecordingContext = CanvasRenderingContext2D & { [RECORD_TEXT]?: RecordText; [RECORD_GROUP]?: RecordGroup; [PAINT_DECORATION]?: PaintDecoration; [PAINT_MATH]?: PaintMath }
 
 /** UTF-16 boundaries, shared by layout and public selection carets. */

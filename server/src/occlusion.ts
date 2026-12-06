@@ -5,9 +5,12 @@
  *
  * - Every `fillText`/`strokeText` run records device-space ink bounds (the
  *   transformed `measureText` actual bounding box, as an axis-aligned hull).
- * - Text drawn as paths (Word equations, `ctx[PAINT_MATH]`, announced right
- *   after the paths) records its drawn box, transformed, as its run's ink;
- *   it is judged like a fillText run but gets no decoration exemption.
+ * - Text drawn as paths (Word equations, `ctx[PAINT_MATH]`, one call per
+ *   drawn line wrapping its paths) records line 0's drawn box, transformed,
+ *   as its run's ink. It is servable only when every line of the equation
+ *   was drawn on this surface and each line's box passes fillText's checks
+ *   with no later cover other than the equation's own paths; no decoration
+ *   exemption.
  * - An opaque-coverage record keeps every op that painted with effective
  *   alpha ≥ 0.95 under `source-over` (device box + sequence number) — the
  *   §7.7 grid at device precision. Bounds are conservative supersets (path points, stroke
@@ -56,7 +59,7 @@
  *   space, or whose font size cannot be read, gets no exemption (withheld).
  */
 import type { PaintObserver } from './render'
-import { PAINT_DECORATION, PAINT_MATH } from '../../src/core/text-recording'
+import { PAINT_DECORATION, PAINT_MATH, type PaintMathLine } from '../../src/core/text-recording'
 
 export type OcclusionReason = 'covered' | 'clipped' | 'off-surface' | 'composite' | 'filter' | 'nonrect-clip' | 'transparent'
 export interface OcclusionEvidence {
@@ -87,7 +90,10 @@ type Clip = Rect | 'nonrect' | undefined
  * horizontal text, 0 = x for vertical); absent when the baseline is not
  * axis-aligned. `fontPx`: its font size in device px across the baseline;
  * absent when `ctx.font` yields no px size. */
-interface Run { seq: number; ink: Rect; text: string; reason?: OcclusionReason; scope?: number; piece?: number; across?: 0 | 1; fontPx?: number }
+interface Run { seq: number; ink: Rect; text: string; reason?: OcclusionReason; scope?: number; piece?: number; across?: 0 | 1; fontPx?: number; math?: MathRun }
+/** A run of text drawn as paths (PAINT_MATH): `key` names its equation (its own paint, never cover for it), `lines` how
+ * many lines it has, and `parts` each line drawn on this surface (line 0 is the run's own box). */
+interface MathRun { key: object; lines: number; parts: Map<number, { seq: number; ink: Rect; reason?: OcclusionReason }> }
 
 /** Canvas composite modes whose effect is not bounded by the source shape. */
 const UNBOUNDED_COMPOSITES = new Set(['copy', 'source-in', 'source-out', 'destination-in', 'destination-atop'])
@@ -166,7 +172,7 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
    * straight axis-aligned butt-capped stroke drawn under an unsheared, right-angle transform, and the device axis it lies along (0 = x);
    * absent for every other mark and for a box that is no longer the stroke's
    * own (cut by a clip or the surface, grown by a shadow). */
-  type Mark = { seq: number; box: Rect; grid: Grid; scope?: number; piece?: number; cap?: number; capAxis?: 0 | 1 }
+  type Mark = { seq: number; box: Rect; grid: Grid; scope?: number; piece?: number; cap?: number; capAxis?: 0 | 1; own?: object }
   const marks: Mark[] = []
   // PAINT_DECORATION scopes: 'text' opens one; it then alternates 'text'
   // (owned runs) and 'line' (owned decoration marks) any number of times
@@ -183,6 +189,9 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
   }
   const surface: Rect = [0, 0, width, height]
   const runs: Run[] = []
+  /** The equation whose glyphs are being drawn (inside a PAINT_MATH `draw`), and each equation's run by key. */
+  let drawingMath: object | undefined
+  const mathRuns = new Map<object, Run>()
   let seq = 0
   let clip: Clip
   const clipStack: Clip[] = []
@@ -200,6 +209,7 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
     charge(64)
     const m: Mark = grid === 'cover' && phase === 'line' ? { seq, box: b, grid, scope: scopeId, piece: pieceId } : { seq, box: b, grid }
     if (cap && m.scope !== undefined && same(b, r)) { m.cap = cap.px; m.capAxis = cap.axis }
+    if (drawingMath) m.own = drawingMath
     marks.push(m)
   }
   const overlaps = (a: Rect, b: Rect) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
@@ -323,28 +333,58 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
     draw(ctx, ink, style)
   }
 
-  /** `ctx[PAINT_MATH]`: text the painter has just drawn as paths (an equation). Its
-   * evidence is a run whose ink is the drawn box (user space, through the current
-   * transform), checked against surface, clip and paint alpha like fillText's. The
-   * run takes the next sequence number, so its own glyph paths (drawn before it)
-   * never cover it and every later op is judged against it as usual. No
-   * decoration exemption (no baseline axis or font size is recorded). */
-  function mathRun(ctx: CanvasRenderingContext2D, s: unknown, x: unknown, y: unknown, w: unknown, h: unknown, paint: unknown) {
-    const str = String(s), [x0, y0, bw, bh] = [x, y, w, h].map(Number) as [number, number, number, number]
+  /** `ctx[PAINT_MATH]`: one line of text the painter draws as paths (an equation). Its glyphs are painted inside
+   * `draw`; their marks belong to the equation (`own`) and never cover it. Then the line's box (user space, through
+   * the current transform) is checked against surface, clip and paint alpha like fillText's ink, at the next
+   * sequence number, so every later op is judged against it. Line 0 records the run (its ink is line 0's box);
+   * every other line of the same equation joins it as a part. The run is servable only when all `lines` parts
+   * were drawn here and each is visible (`mathVerdict`); continuation lines without their line 0 record nothing.
+   * No decoration exemption (no baseline axis or font size is recorded). */
+  function mathLine(ctx: CanvasRenderingContext2D, line: PaintMathLine, draw: () => void) {
+    const key = line.equation ?? {}
+    const outer = drawingMath
+    drawingMath = key
+    try { draw() } finally { drawingMath = outer }
     seq++
-    const ink = hull(ctx, x0, y0, x0 + bw, y0 + bh)
-    if (str.trim() === '' || !(ink[2] > ink[0] && ink[3] > ink[1])) return
-    const run: Run = { seq, ink, text: str }
-    if (ctx.globalAlpha * (colorAlpha(paint) ?? 1) <= 0.05) run.reason = 'transparent'
-    else if (!inside(ink, surface)) run.reason = 'off-surface'
-    else if (clip === 'nonrect') run.reason = 'nonrect-clip'
-    else if (clip && !inside(ink, clip)) run.reason = 'clipped'
-    charge(96 + 2 * str.length)
-    runs.push(run)
+    const ink = hull(ctx, line.x, line.y, line.x + line.width, line.y + line.height)
+    let reason: OcclusionReason | undefined
+    if (ctx.globalAlpha * (colorAlpha(line.paint) ?? 1) <= 0.05) reason = 'transparent'
+    else if (!(ink[2] > ink[0] && ink[3] > ink[1]) || !inside(ink, surface)) reason = 'off-surface'
+    else if (clip === 'nonrect') reason = 'nonrect-clip'
+    else if (clip && !inside(ink, clip)) reason = 'clipped'
+    const part = reason ? { seq, ink, reason } : { seq, ink }
+    if (line.line === 0) {
+      const str = String(line.text)
+      if (str.trim() === '' || !(ink[2] > ink[0] && ink[3] > ink[1])) return
+      charge(96 + 2 * str.length)
+      const run: Run = { seq, ink, text: str, math: { key, lines: line.lines, parts: new Map([[0, part]]) } }
+      runs.push(run)
+      mathRuns.set(key, run)
+      return
+    }
+    const run = mathRuns.get(key)
+    if (!run || run.math!.parts.has(line.line)) return
+    charge(64)
+    run.math!.parts.set(line.line, part)
+  }
+
+  /** A path-drawn run's verdict: withheld unless every line of its equation was drawn here, and each line's box is
+   * visible (its own reason) and covered by no later op other than the equation's own glyphs. */
+  function mathVerdict(m: MathRun): OcclusionReason | undefined {
+    if (m.parts.size !== m.lines) return 'off-surface'
+    for (const part of m.parts.values()) {
+      if (part.reason) return part.reason
+      const later = new Set<Grid>()
+      for (const mk of marks) if (mk.seq > part.seq && mk.own !== m.key && overlaps(mk.box, part.ink)) later.add(mk.grid)
+      const why = later.has('filter') ? 'filter' : later.has('erase') ? 'composite' : later.has('cover') ? 'covered' : undefined
+      if (why) return why
+    }
+    return undefined
   }
 
   /** A run's withholding reason, or undefined when it is servable (the one verdict for evidence() and runDetails()). */
   function verdict(r: Run): OcclusionReason | undefined {
+    if (r.math) return mathVerdict(r.math)
     if (r.reason) return r.reason
     const later = new Set<Grid>()
     // A decoration is judged on one axis: perpendicular to the run's baseline (a).
@@ -440,7 +480,7 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
       return new Proxy(ctx, {
         get(target, key) {
           if (key === PAINT_DECORATION) return announce
-          if (key === PAINT_MATH) return (...a: unknown[]) => mathRun(target, a[0], a[1], a[2], a[3], a[4], a[5])
+          if (key === PAINT_MATH) return (line: PaintMathLine, draw: () => void) => mathLine(target, line, draw)
           const v = Reflect.get(target, key, target)
           if (typeof v !== 'function') return v
           const hook = typeof key === 'string' ? hooks[key] : undefined

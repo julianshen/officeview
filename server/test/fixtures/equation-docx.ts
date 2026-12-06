@@ -28,3 +28,21 @@ export async function refusedEquationDocx(): Promise<Uint8Array> {
   zip.file('word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>')
   return zip.generateAsync({ type: 'uint8array' })
 }
+
+/** QXZ+a+b+…+z: one long row with a break opportunity at every operator. */
+export const WRAPPED_TEXT = `QXZ+${'abcdefghijklmnopqrstuvwxyz'.split('').join('+')}`
+/**
+ * A display equation (`m:oMathPara`) too wide for its 2-inch content width, so the math package breaks it onto
+ * several lines. `filler` one-line paragraphs come first, on a page `pageTwips` tall (1-inch margins), so a caller
+ * can push the equation's lines across a page break.
+ */
+export async function wrappedEquationDocx(o: { filler?: number; pageTwips?: number } = {}): Promise<Uint8Array> {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', TYPES)
+  zip.file('_rels/.rels', ROOT_RELS)
+  const filler = Array.from({ length: o.filler ?? 0 }, (_, i) => `<w:p><w:r><w:t>Line ${i + 1}</w:t></w:r></w:p>`).join('')
+  const sect = `<w:sectPr><w:pgSz w:w="${2880 + 2880}" w:h="${o.pageTwips ?? 15840}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>`
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${filler}<w:p><m:oMathPara><m:oMath>${mr(WRAPPED_TEXT)}</m:oMath></m:oMathPara></w:p>${sect}</w:body></w:document>`)
+  zip.file('word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>')
+  return zip.generateAsync({ type: 'uint8array' })
+}
