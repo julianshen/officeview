@@ -151,6 +151,9 @@ export function mathRefusal(body: PptxTextBody, math: MathContextLike): string |
   for (const paragraph of body.paragraphs) {
     for (const run of paragraph.runs) {
       if (!run.math) continue
+      // An equation is drawn in one flat colour: an outline or a gradient or pattern fill would be lost.
+      if (run.textOutline) return 'an equation has a text outline'
+      if (run.textFill) return `an equation has a ${run.textFill.kind} text fill`
       const items = mathRunItems(run, math)
       if (typeof items === 'string') return items
     }

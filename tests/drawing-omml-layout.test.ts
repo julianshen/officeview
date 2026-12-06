@@ -151,8 +151,30 @@ describe('the DrawingML text layout hosts equations', () => {
     expect(mathRefusal(body(`<a:p>${equation(FRACTION)}</a:p>`, '<a:bodyPr><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp></a:bodyPr>'), math)).toBeUndefined()
     const pastLimit = `<m:oMath><m:r><m:t>${'x'.repeat(100_001)}</m:t></m:r></m:oMath>`
     expect(mathRefusal(body(`<a:p>${run('a')}${equation(pastLimit)}</a:p>`), math)).toBeTypeOf('string')
-    // A refused equation keeps its linear text in the layout.
-    const layout = layoutTextBody(body(`<a:p>${equation(pastLimit)}</a:p>`, '<a:bodyPr wrap="none"/>'), 600, 400, measure, undefined, { math })
+    // A refused equation keeps its linear text in the layout (a line break inside an inline equation is refused).
+    const broken = `<m:oMath><m:r><m:t>x</m:t></m:r><m:r><m:br/><m:t>y</m:t></m:r></m:oMath>`
+    expect(mathRefusal(body(`<a:p>${equation(broken)}</a:p>`), math)).toBeTypeOf('string')
+    const layout = layoutTextBody(body(`<a:p>${equation(broken)}</a:p>`), 600, 400, measure, undefined, { math })
     expect(mathSegments(layout)).toEqual([])
+    expect(layout.lines.flatMap(line => line.segments.map(s => s.text)).join('')).toBe('x\ny')
+  })
+})
+
+describe('equations whose run paint a flat colour cannot carry', () => {
+  const styled = (rPr: string) => body(`<a:p>${run('x = ')}${equation(`<m:oMath><m:r><a:rPr sz="1800">${rPr}</a:rPr><m:t>y</m:t></m:r></m:oMath>`)}</a:p>`)
+
+  it('refuses an outlined, gradient-filled or pattern-filled equation and accepts a solid one', () => {
+    const outlined = styled('<a:ln w="12700"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln><a:noFill/>')
+    expect(outlined.paragraphs[0].runs[1].textOutline).toBeDefined()
+    expect(mathRefusal(outlined, math)).toMatch(/outline/)
+    const gradient = styled('<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>')
+    expect(gradient.paragraphs[0].runs[1].textFill?.kind).toBe('gradient')
+    expect(mathRefusal(gradient, math)).toMatch(/gradient/)
+    const pattern = styled('<a:pattFill prst="pct50"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>')
+    expect(pattern.paragraphs[0].runs[1].textFill?.kind).toBe('pattern')
+    expect(mathRefusal(pattern, math)).toMatch(/pattern/)
+    const solid = styled('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>')
+    expect(solid.paragraphs[0].runs[1].color).toBe('#FF0000')
+    expect(mathRefusal(solid, math)).toBeUndefined()
   })
 })
