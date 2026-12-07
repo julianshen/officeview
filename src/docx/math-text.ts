@@ -72,10 +72,10 @@ function hiddenPart(reading: Reading, name: string, parent: XmlNode, child: stri
   return false
 }
 
-/** The visible tokens below `node`, in document order, read with an explicit stack. */
-function flat(node: XmlNode, reading: Reading): string {
+/** The visible tokens below `node` (an element named `name`, or a container: `''`), in document order, read with an explicit stack. */
+function flat(node: XmlNode, reading: Reading, name = ''): string {
   let out = ''
-  const stack: Array<[string, XmlNode]> = [['', node]]
+  const stack: Array<[string, XmlNode]> = [[name, node]]
   while (stack.length) {
     const [name, current] = stack.pop()!
     const text = token(name, current)
@@ -103,7 +103,7 @@ function element(name: string, node: XmlNode, depth: number, reading: Reading): 
   const text = token(name, node)
   if (text !== undefined) return text
   if (hidden(name, node)) return ''
-  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node, reading)
+  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node, reading, name)
   const part = (child: string) => hiddenPart(reading, name, node, child) ? '' : raw(getChild(node, child), depth, reading)
   const arg = (child: string) => wrap(part(child))
   switch (name) {

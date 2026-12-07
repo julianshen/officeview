@@ -11,8 +11,8 @@ import { loadImage } from 'canvas'
 import { describe, expect, it } from 'vitest'
 import { buildTextIndex } from '../src/core/search'
 import { OfficePackage } from '../src/core/zip'
-import { parseXml } from '../src/core/xml'
-import { drawnEquationText, ommlLinearText } from '../src/docx/math-text'
+import { parseXml, parseXmlOrdered } from '../src/core/xml'
+import { OMML_TEXT_DEPTH_LIMIT, drawnEquationText, ommlLinearText } from '../src/docx/math-text'
 import { parsePptx } from '../src/pptx/parse'
 import { getPaintables, type PaintOptions } from '../src/render/paint'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -64,5 +64,23 @@ describe('drawnEquationText folding', () => {
   it("Word's linear text is unchanged by the fold", () => {
     const node = equation(run('𝑐𝑚') + run('4ac'))
     expect(ommlLinearText(node)).toBe('𝑐𝑚4ac')
+  })
+})
+
+describe('drawnEquationText past the nesting depth it reads structurally', () => {
+  it('drops a hidden n-ary limit and radical degree at every depth, the first flat-read element included', () => {
+    const nary = '<m:nary><m:naryPr><m:chr m:val="∑"/><m:subHide/></m:naryPr><m:sub><m:r><m:t>HIDDENLIM</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>k</m:t></m:r></m:e></m:nary>'
+    const rad = '<m:rad><m:radPr><m:degHide/></m:radPr><m:deg><m:r><m:t>HIDDENDEG</m:t></m:r></m:deg><m:e><m:r><m:t>q</m:t></m:r></m:e></m:rad>'
+    // box/e nesting counts one text level per tag: n pairs put the n-ary and radical at level 2n + 1, so n = 32 makes
+    // them the first elements read flat (OMML_TEXT_DEPTH_LIMIT 64). The XML parser accepts about 100 nested tags.
+    expect(2 * 32 + 1).toBe(OMML_TEXT_DEPTH_LIMIT + 1)
+    for (let levels = 28; levels <= 40; levels++) {
+      const nested = '<m:box><m:e>'.repeat(levels) + nary + rad + '</m:e></m:box>'.repeat(levels)
+      const text = drawnEquationText(parseXmlOrdered(`<m:oMath ${M}>${nested}</m:oMath>`))
+      expect(text, `${levels} levels`).toContain('k')
+      expect(text, `${levels} levels`).toContain('q')
+      expect(text, `${levels} levels`).not.toContain('HIDDENLIM')
+      expect(text, `${levels} levels`).not.toContain('HIDDENDEG')
+    }
   })
 })
