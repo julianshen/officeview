@@ -58,7 +58,20 @@ published through trusted publishing; after that, delete the `NPM_ORG_TOKEN` rep
 authentication, check the Trusted Publisher settings on the package's npm page (repository and workflow file name
 must match exactly) and re-run the workflow.
 
+## What the on-main checks do and don't protect against
+
+The on-main checks in both workflows stop mistakes: a release cut from the wrong branch, or a manual run on a feature
+branch. They are not a boundary against someone with write access. A release runs the workflow file from its own tagged
+commit, so whoever can push that commit can also edit the check away, or point a confusingly named ref such as a tag
+`origin/main` at their own commit. Enforcing "only main" against such a person takes repository settings, listed
+below.
+
 ## Follow-ups (owner-side hardening, not done yet)
+
+- Add tag rulesets so only maintainers can create `v*` and `omml-v*` tags (and no tag can shadow a branch name such as
+  `origin/main`).
+- Optionally, run the publish jobs in a protected GitHub environment that allows only `main` and those tags, with a
+  required reviewer, and bind npm's trusted publisher for `@officeview/omml` to that environment.
 
 - Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing, then drop the
   fallback line from `publish-omml.yml`.
