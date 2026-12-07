@@ -238,3 +238,28 @@ describe('an equation inside a Choice group the scene painter cannot place', () 
     }, PAINT_MS)
   }
 })
+
+describe('a Choice that holds a picture', () => {
+  // The image walks index only the shapes that are drawn without officeMath: a picture in the Choice would draw without its image.
+  /** A copy of the Fallback's picture placed in the Choice, after the equation box. */
+  const withPicture = (xml: string) => {
+    const picture = /<(p|xdr):pic>[\s\S]*?<\/\1:pic>/.exec(xml.replace(/<mc:Choice[^>]*>[\s\S]*?<\/mc:Choice>/, ''))![0].replace('id="2000"', 'id="60"')
+    return inChoice(choice => choice.replace(/(<\/(p|xdr):sp>)/, `$1${picture}`))(xml)
+  }
+  /** The equation box itself filled with the Fallback's picture. */
+  const pictureFilled = inChoice(choice => choice.replace('<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>', '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>'))
+  for (const format of ['pptx', 'xlsx'] as const) {
+    for (const [name, edit] of [['a picture beside the equation box', withPicture], ['a picture-filled equation box', pictureFilled]] as const) {
+      it(`${format}: ${name} keeps the saved fallback, with one diagnostic`, async () => {
+        const doc = await open(format, [equation('eq')], edit)
+        const [shape] = ('slides' in doc ? doc.slides[0].shapes : doc.sheets[0].drawings!) as { mathAlternate?: { choice: { image?: unknown }[] } }[]
+        expect(shape.mathAlternate!.choice.some(s => s.image)).toBe(true)
+        const off = await paint(await open(format, [equation('eq')], edit), OFF)
+        const on = await paint(doc, ON)
+        expect(off.green).toBeGreaterThan(1000)
+        expect(on.green).toBe(off.green)
+        expect(on.mathDiagnostics).toEqual([{ unit: 0, kind: 'math-picture-fallback', message: expect.any(String) }])
+      }, PAINT_MS)
+    }
+  }
+})

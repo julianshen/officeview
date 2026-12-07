@@ -24,10 +24,13 @@ export function hasMathAlternates(shapes: Iterable<MathAlternateHolder>): boolea
 interface ChoiceShape {
   textBody?: DrawingTextBody; xEmu?: number; yEmu?: number; widthEmu?: number; heightEmu?: number; rotationDeg?: number; transformValid?: boolean
   group?: SceneGroupTransform; children?: readonly ChoiceShape[]
+  /** A picture, or a picture fill: the image walks index only the shapes drawn without the Choice, so this one has no image. */
+  image?: unknown
 }
 
 const holdsEquation = (body: DrawingTextBody) => body.paragraphs.some(paragraph => paragraph.runs.some(run => run.math))
 const treeHoldsEquation = (shape: ChoiceShape): boolean => (!!shape.textBody && holdsEquation(shape.textBody)) || (shape.children ?? []).some(treeHoldsEquation)
+const treeHoldsImage = (shape: ChoiceShape): boolean => shape.image !== undefined || (shape.children ?? []).some(treeHoldsImage)
 
 /** Whether the scene painter returns before painting `shape` and its children (the checks of scene-paint `paintNode`). */
 function scenePainterSkips(shape: ChoiceShape): boolean {
@@ -92,6 +95,8 @@ export function resolveMathAlternate<S>(shape: S & { mathAlternate?: MathAlterna
   const read = parsedEquations(alternate.choice as ChoiceShape[])
   if (alternate.incomplete) resolved = { use: 'fallback', reason: 'the equation Choice could not be read in full (drawing budget or nesting limit)' }
   else if (read === 0 || read !== alternate.equations) resolved = { use: 'fallback', reason: `the Choice holds ${alternate.equations} equation(s) and ${read} could be read` }
+  // Pictures are indexed and decoded from the shapes drawn without the Choice only: one in the Choice would lose its image.
+  else if ((alternate.choice as ChoiceShape[]).some(treeHoldsImage)) resolved = { use: 'fallback', reason: 'the equation Choice holds a picture, which is not loaded' }
   else for (const choice of alternate.choice) {
     const reason = choiceRefusal(choice as ChoiceShape, math)
     if (reason !== undefined) { resolved = { use: 'fallback', reason }; break }
