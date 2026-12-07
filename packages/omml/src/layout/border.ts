@@ -3,10 +3,10 @@
  * times that on every side (Chromium's `menclose` box). Hidden sides keep their space, so hiding never moves the base.
  * Strikes cross the padded area: horizontal and vertical as rules, the diagonals as `line` items.
  */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { place } from './style'
-import { emptyBox, type Box, type DrawItem, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { place } from './style.js'
+import { emptyBox, type Box, type DrawItem, type Style } from './types.js'
 
 type Border = Extract<MathNode, { kind: 'borderBox' }>
 

@@ -2,10 +2,10 @@
  * Delimiters (OMML `m:d`): fences and separators around items. With `grow`, each is stretched vertically: `centered`
  * symmetric about the math axis, `match` to exactly the content's extent. An empty character draws nothing.
  */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { decorate, place } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { decorate, place } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Delim = Extract<MathNode, { kind: 'd' }>
 

@@ -3,10 +3,10 @@
  * base's size, with the MATH stretch-stack gaps between their inks. `vertJc` names the element whose baseline is the
  * group's baseline: the top element or the bottom one (ECMA-376 §22.1.2.119).
  */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { decorate, place, type Ctx } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { decorate, place, type Ctx } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Group = Extract<MathNode, { kind: 'groupChr' }>
 

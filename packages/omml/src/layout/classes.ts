@@ -2,7 +2,7 @@
  * Atom classes and TeX's inter-atom spacing (TeXbook ch. 18, Rule 20), the spacing authority for layout. The same
  * classification decides mi / mo / mn in the test aid toMathML, so the review sheet compares like with like.
  */
-import type { AtomClass } from './types'
+import type { AtomClass } from './types.js'
 
 export type { AtomClass }
 

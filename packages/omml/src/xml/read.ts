@@ -3,8 +3,8 @@
  * entity is ever expanded. Only the five predefined entities and character references decode. Size, depth and
  * element count are capped, and the scanner uses an explicit stack, so hostile input refuses in bounded time.
  */
-import { DEFAULT_PREFIXES } from './names'
-import type { OmmlNodeLike } from './node'
+import { DEFAULT_PREFIXES } from './names.js'
+import type { OmmlNodeLike } from './node.js'
 
 export type XmlRefusal = {
   refused: true

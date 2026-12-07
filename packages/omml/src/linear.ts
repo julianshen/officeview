@@ -3,7 +3,7 @@
  * stage 0 rules, so search, copy and screen-reader text stay the same when officeview switches to this package.
  * An argument is wrapped in parentheses unless its text is a single code point.
  */
-import type { MathNode, MathRow, MathTree } from './tree'
+import type { MathNode, MathRow, MathTree } from './tree.js'
 
 function wrap(text: string): string {
   return [...text].length <= 1 ? text : `(${text})`

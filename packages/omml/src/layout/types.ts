@@ -1,7 +1,7 @@
 /** Public layout types, limits, and the internal box every construct builds. */
-import type { MathFont } from '../font/font'
-import type { MathSettings } from '../settings'
-import type { MathTree } from '../tree'
+import type { MathFont } from '../font/font.js'
+import type { MathSettings } from '../settings.js'
+import type { MathTree } from '../tree.js'
 
 /** One thing to paint, in caller units relative to the box origin (left end of the baseline, y down). */
 export type DrawItem =

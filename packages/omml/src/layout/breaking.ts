@@ -5,9 +5,9 @@
  * break before its atom. Lines are filled greedily and every step moves forward, so a narrow width overflows
  * instead of looping.
  */
-import type { MathSettings } from '../settings'
-import { resolveBins } from './classes'
-import type { Atom } from './layout'
+import type { MathSettings } from '../settings.js'
+import { resolveBins } from './classes.js'
+import type { Atom } from './layout.js'
 
 export type Opportunity = {
   /** The operator's (or broken-before atom's) index in the row. */

@@ -33,3 +33,6 @@ site/public/samples/
 tests/fixtures/xlsx-pivots/engine/.work/
 tests/fixtures/xlsx-pivots/engine/.probes/
 .s0-cache/
+
+# @officeview/omml publish directory (bun run build:omml)
+packages/omml/pack/

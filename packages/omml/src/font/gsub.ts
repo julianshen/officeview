@@ -3,8 +3,8 @@
  * (alternate) and type 1 (single), with type 7 extensions unwrapped. Level 1 takes alternate 0 and level 2
  * alternate 1, clamped to what exists. The first lookup that maps a glyph wins.
  */
-import { readCoverage } from './coverage'
-import { FontReadError, type Reader } from './reader'
+import { readCoverage } from './coverage.js'
+import { FontReadError, type Reader } from './reader.js'
 
 export function readSsty(gsub: Reader | undefined): Map<number, [number, number]> {
   const out = new Map<number, [number, number]>()

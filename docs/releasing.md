@@ -1,0 +1,62 @@
+# Releasing
+
+Two packages are published from this repository, each by its own workflow. Both run when a GitHub release is
+published (or by hand from the Actions tab), and the release tag's prefix decides which one runs.
+
+| Package | Release tag | Workflow | npm token secret |
+| --- | --- | --- | --- |
+| `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | `NPM_TOKEN` |
+| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | `NPM_ORG_TOKEN` |
+
+An `omml-v*` release does not run the officeview `publish` job, and a `v*` release does not run `publish-omml`.
+Never commit a token; the secrets live in the repository settings.
+
+## officeview
+
+1. Bump `version` in `package.json` and merge that to `main`.
+2. Create a GitHub release from the UI with a new tag `v<version>`. The tag must match `package.json`: the workflow
+   fails with an error if it does not.
+3. Watch the `publish` workflow. It skips the publish if that version is already on npm, and otherwise runs
+   `npm publish --provenance --access public` (the `prepublishOnly` script runs `bun run build`).
+
+A `v*` release does not publish `@officeview/omml`. officeview keeps bundling omml into its own `dist`, so an
+officeview install never needs the omml package.
+
+## @officeview/omml
+
+The workspace folder `packages/omml` stays `private: true` and is never published. What is published is the
+directory that `bun run build:omml` generates, `packages/omml/pack`.
+
+1. In a PR, bump `version` in `packages/omml/package.json` and run `bun install`.
+2. Before tagging, re-run `bun run build:omml` and re-sync the size table in `packages/omml/README.md` with the
+   build's output (the table is updated by hand). Commit any README change in the same PR.
+3. Merge to `main`.
+4. Create a GitHub release on `main` with the tag `omml-v<version>`. The tag must match
+   `packages/omml/package.json`: the workflow fails with an error if it does not.
+5. Watch the `publish-omml` workflow. It typechecks and tests the package, builds `packages/omml/pack`, checks the
+   tag, skips the publish if that version is already on npm, then smoke-tests the packed package
+   (`bun run smoke:omml packages/omml/pack`) and only then runs
+   `npm publish packages/omml/pack --provenance --access public`.
+6. Check the result: `npm view @officeview/omml version`.
+
+Guards in `publish-omml`, all checked before anything is published:
+
+- A release must not be a GitHub pre-release (pre-releases are not supported yet, because they would publish to the
+  `latest` dist-tag), and its commit must be on `main`.
+- A manual run (Actions tab, "Run workflow") must be started on `main` and needs the required `version` input, which
+  must equal `version` in `packages/omml/package.json`. A run from any other branch, or with a different version,
+  fails with an error. A manual run skips the tag check, so the input is what states the intent.
+- Cut one omml release at a time. Runs queue behind each other (`concurrency`), but GitHub keeps only one waiting run,
+  so a third release published while one runs and one waits replaces the waiting one. Wait for the `publish-omml` run
+  to finish before publishing the next release.
+
+If the publish fails for authentication, fix the `NPM_ORG_TOKEN` repository secret and re-run the workflow.
+
+## Follow-ups (owner-side hardening, not done yet)
+
+- `NPM_ORG_TOKEN` is a repository-level secret by the owner's choice; a protected GitHub environment or npm trusted
+  publishing would narrow its reach later.
+- Move to npm trusted publishing (OIDC) so no long-lived token is needed.
+- Limit the token to the `@officeview/omml` package.
+- `publish.yml` has the same gap as `publish-omml` had: a manual run on any branch can publish that branch's version.
+  It has no ref or version guard yet.

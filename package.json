@@ -82,6 +82,8 @@
     "test:server": "cd server && bun test",
     "typecheck:server": "cd server && bun run typecheck",
     "stream:demo": "bun --preload ./scripts/stream-s0/napi-preload.ts server/src/main.ts --demo --doc-dir corpus",
+    "build:omml": "bun packages/omml/scripts/build-package.ts",
+    "smoke:omml": "bun packages/omml/scripts/smoke-pack.ts",
     "test:omml": "vitest run --config packages/omml/vitest.config.ts",
     "test:omml:golden": "OMML_GOLDEN=1 vitest run --config packages/omml/vitest.config.ts tests/golden.test.ts",
     "typecheck:omml": "tsc -p packages/omml/tsconfig.json && tsc -p packages/omml/tsconfig.test.json"

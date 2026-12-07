@@ -6,8 +6,8 @@
  * operator takes exactly the operand counts the Type 2 specification allows, a glyph must end with endchar, and a
  * subroutine must end with return or endchar: anything else refuses rather than drawing a partial or NaN path.
  */
-import type { CffFont, Index } from './cff'
-import { FontReadError, type Reader } from './reader'
+import type { CffFont, Index } from './cff.js'
+import { FontReadError, type Reader } from './reader.js'
 
 export type PathCommand = ['M', number, number] | ['L', number, number] | ['C', number, number, number, number, number, number] | ['Z']
 export type GlyphOutline = readonly PathCommand[]

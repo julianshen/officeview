@@ -1,8 +1,8 @@
 /** Accents (MathML Core `mover` with an accent; OMML `m:acc`) and bars (OMML `m:bar`, top or bottom). */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { decorate, place } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { decorate, place } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Acc = Extract<MathNode, { kind: 'acc' }>
 type Bar = Extract<MathNode, { kind: 'bar' }>

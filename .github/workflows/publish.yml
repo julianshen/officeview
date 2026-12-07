@@ -23,6 +23,7 @@ concurrency:
 jobs:
   publish:
     name: build and publish to npm
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

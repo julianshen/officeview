@@ -1,0 +1,115 @@
+// @vitest-environment node
+/**
+ * The two publish workflows share one release event. A `v*` release publishes officeview; an `omml-v*` release
+ * publishes @officeview/omml. Each workflow's job guard keeps it out of the other's releases. These tests read the
+ * workflow files as text (the repo has no YAML dependency).
+ */
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const read = (name: string): string => readFileSync(join(__dirname, '..', '.github', 'workflows', name), 'utf8')
+
+const GUARD = "    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')\n"
+// sha256 of .github/workflows/publish.yml at 18c1fc93, before the guard line was added:
+//   git show 18c1fc93:.github/workflows/publish.yml | shasum -a 256
+const PUBLISH_YML_AT_18C1FC93 = '8c1fbfc226256ea42f0f0fe73361ff139c710e97b2be8678e17a2ee5546832b3'
+
+const indentOf = (line: string): number => line.length - line.trimStart().length
+
+/** Trimmed lines nested under `on.workflow_dispatch.inputs.version`; empty when the input is absent. Linear scan. */
+const dispatchVersionInputLines = (text: string): string[] => {
+  const lines = text.split('\n')
+  const at = (key: string, from: number, parentIndent: number): number => {
+    for (let i = from; i < lines.length; i++) {
+      if (lines[i].trim() === '' || lines[i].trimStart().startsWith('#')) continue
+      if (indentOf(lines[i]) <= parentIndent) return -1
+      if (lines[i].trim() === key) return i
+    }
+    return -1
+  }
+  const dispatch = lines.findIndex(line => line === '  workflow_dispatch:')
+  if (dispatch < 0) return []
+  const inputs = at('inputs:', dispatch + 1, indentOf(lines[dispatch]))
+  if (inputs < 0) return []
+  const version = at('version:', inputs + 1, indentOf(lines[inputs]))
+  if (version < 0) return []
+  const body: string[] = []
+  for (let i = version + 1; i < lines.length; i++) {
+    if (lines[i].trim() === '') continue
+    if (indentOf(lines[i]) <= indentOf(lines[version])) break
+    body.push(lines[i].trim())
+  }
+  return body
+}
+
+describe('publish-omml', () => {
+  const text = read('publish-omml.yml')
+
+  it('runs only for omml-v releases or by hand', () => {
+    const jobIf = text.match(/^ {4}if: (.*)$/m)
+    expect(jobIf).not.toBeNull()
+    expect(jobIf![1]).toContain("startsWith(github.event.release.tag_name, 'omml-v')")
+    expect(jobIf![1]).toContain("github.event_name == 'workflow_dispatch'")
+  })
+
+  it('checks the tag, skips a published version, smoke-tests before publishing', () => {
+    expect(text).toContain('${TAG#omml-v}')
+    expect(text).toContain('npm view "@officeview/omml@')
+    expect(text).toContain('bun run smoke:omml')
+    const publish = 'npm publish packages/omml/pack --provenance --access public'
+    expect(text).toContain(publish)
+    expect(text.indexOf('bun run smoke:omml')).toBeLessThan(text.indexOf(publish))
+    expect(text).toContain('secrets.NPM_ORG_TOKEN')
+    expect(text).not.toContain('secrets.NPM_TOKEN')
+  })
+
+  // The guards that stop an unreviewed ref or version from being published with the token.
+  const publishAt = (): number => text.indexOf('npm publish packages/omml/pack')
+
+  it('a manual run must be on main and name the version it publishes', () => {
+    expect(dispatchVersionInputLines(text)).toContain('required: true')
+    expect(text).toMatch(/^\s+REF: \$\{\{ github\.ref \}\}$/m)
+    expect(text).toMatch(/^\s+INPUT_VERSION: \$\{\{ inputs\.version \}\}$/m)
+    expect(text).toContain('"$REF" != "refs/heads/main"')
+    expect(text).toContain('"$INPUT_VERSION" != "$version"')
+    // The input reaches the shell through env only, never interpolated into a run script.
+    const interpolated = text.split('\n').filter(line => line.includes('inputs.version') && !/^\s+INPUT_VERSION: /.test(line))
+    expect(interpolated.filter(line => !line.trimStart().startsWith('#'))).toEqual([])
+    expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(publishAt())
+    expect(text.indexOf('"$INPUT_VERSION" != "$version"')).toBeLessThan(publishAt())
+  })
+
+  it('the version-input check notices a missing `required: true`', () => {
+    const without = text.replace(/^ {8}required: true\n/m, '')
+    expect(without).not.toBe(text)
+    expect(dispatchVersionInputLines(without)).not.toContain('required: true')
+    expect(dispatchVersionInputLines(without)).toContain('type: string')
+  })
+
+  it('a release must be on main and must not be a pre-release', () => {
+    expect(text).toMatch(/fetch-depth: 0/)
+    expect(text).toContain('git fetch origin main')
+    expect(text).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main')
+    expect(text).toMatch(/^\s+PRERELEASE: \$\{\{ github\.event\.release\.prerelease \}\}$/m)
+    expect(text).toContain('"$PRERELEASE" = "true"')
+    expect(text).toContain('::error::')
+    expect(text.indexOf('git merge-base --is-ancestor')).toBeLessThan(publishAt())
+    expect(text.indexOf('"$PRERELEASE" = "true"')).toBeLessThan(publishAt())
+  })
+})
+
+describe('publish (officeview)', () => {
+  const text = read('publish.yml')
+
+  it("ignores omml releases", () => {
+    expect(text).toContain("!startsWith(github.event.release.tag_name, 'omml-v')")
+  })
+
+  it('is otherwise unchanged', () => {
+    expect(text.split(GUARD).length - 1).toBe(1)
+    const without = text.replace(GUARD, '')
+    expect(createHash('sha256').update(without).digest('hex')).toBe(PUBLISH_YML_AT_18C1FC93)
+  })
+})

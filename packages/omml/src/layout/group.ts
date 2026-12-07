@@ -1,8 +1,8 @@
 /** Phantom (`m:phant`) and box (`m:box`): a base laid out as one atom, with its extents, drawing or spacing changed. */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { asSlot, place } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { asSlot, place } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Phant = Extract<MathNode, { kind: 'phant' }>
 type BoxNode = Extract<MathNode, { kind: 'box' }>

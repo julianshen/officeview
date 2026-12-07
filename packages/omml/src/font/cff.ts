@@ -3,7 +3,7 @@
  * Subrs. CID-keyed fonts refuse. INDEX elements are bounds-checked when read, so one bad charstring offset refuses
  * only its glyph.
  */
-import { FontReadError, type Reader } from './reader'
+import { FontReadError, type Reader } from './reader.js'
 
 export class CffRefusal extends Error {
   constructor(readonly reason: 'cff-cid' | 'outline-format', detail: string) {

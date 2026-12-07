@@ -1,0 +1,132 @@
+# Publishes @officeview/omml to npm.
+#
+# Runs when a GitHub release whose tag starts with omml-v is published (for
+# example omml-v0.1.0), or by hand from the Actions tab. The tag must match
+# the version in packages/omml/package.json, so bump the version and merge
+# that to main before cutting the release. officeview's own releases (v*) are
+# handled by publish.yml and do not run this workflow.
+#
+# Guards, all before anything is published: a release must be a full release
+# (not a pre-release) whose commit is on main; a manual run must be on main and
+# must be given the version it intends to publish.
+#
+# What is published is the generated directory packages/omml/pack, never the
+# workspace folder (which stays private).
+#
+# Needs the repository secret NPM_ORG_TOKEN: an npm Automation (or granular
+# publish) token that can publish under the @officeview scope. Never commit
+# the token itself.
+
+name: publish-omml
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in packages/omml/package.json that this run publishes
+        required: true
+        type: string
+
+# One publish at a time; a second run waits rather than racing the first.
+concurrency:
+  group: publish-omml
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: build, smoke-test and publish @officeview/omml to npm
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'omml-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the ancestor-of-main check needs history
+
+      - name: Set up bun (pinned, do not float)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Set up Node for npm publish
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Check this run may publish
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version=$(node -p "require('./packages/omml/package.json').version")
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::A manual run must be on main, not $REF"
+              exit 1
+            fi
+            if [ "$INPUT_VERSION" != "$version" ]; then
+              echo "::error::Input version $INPUT_VERSION does not match packages/omml/package.json version $version"
+              exit 1
+            fi
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "::error::Pre-releases are not supported; publish a full release"
+              exit 1
+            fi
+            git fetch origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::The release commit $GITHUB_SHA is not on main"
+              exit 1
+            fi
+          fi
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck the package
+        run: bun run typecheck:omml
+
+      - name: Test the package
+        run: bun run test:omml
+
+      - name: Build the publish directory
+        run: bun run build:omml
+
+      - name: Check the release tag matches packages/omml/package.json
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./packages/omml/package.json').version")
+          if [ "${TAG#omml-v}" != "$version" ]; then
+            echo "::error::Release tag $TAG does not match packages/omml/package.json version $version"
+            exit 1
+          fi
+
+      - name: Skip if this version is already on npm
+        id: check
+        run: |
+          version=$(node -p "require('./packages/omml/package.json').version")
+          if npm view "@officeview/omml@$version" version >/dev/null 2>&1; then
+            echo "::notice::@officeview/omml@$version is already published; nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Smoke-test the packed package
+        if: steps.check.outputs.skip != 'true'
+        run: bun run smoke:omml packages/omml/pack
+
+      - name: Publish
+        if: steps.check.outputs.skip != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ORG_TOKEN }}
+        run: npm publish packages/omml/pack --provenance --access public

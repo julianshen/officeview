@@ -1,5 +1,5 @@
 /** The sfnt table directory. Every record is validated (offset + length within the file) before any table is read. */
-import { FontReadError, Reader } from './reader'
+import { FontReadError, Reader } from './reader.js'
 
 export type TableDirectory = Map<string, Reader>
 
