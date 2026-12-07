@@ -3,7 +3,8 @@
 # Runs when a GitHub release is published (create the release from the
 # GitHub UI with a new tag such as v0.9.1), or by hand from the Actions tab.
 # The tag must match the version in package.json, so bump the version and
-# merge that to main before cutting the release.
+# merge that to main before cutting the release. Only main is published: a
+# manual run must be on main, and a release's commit must be on main.
 #
 # Needs the repository secret NPM_TOKEN: an npm Automation (or granular
 # publish) token for the officeview package. Never commit the token itself.
@@ -32,6 +33,26 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the on-main check needs history
+
+      - name: Check this run publishes main
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::A manual run must be on main, not $REF"
+              exit 1
+            fi
+          else
+            git fetch origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::The release commit $GITHUB_SHA is not on main"
+              exit 1
+            fi
+          fi
 
       - name: Install system libraries for node-canvas
         run: |

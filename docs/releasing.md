@@ -16,7 +16,8 @@ Never commit a token; the secrets live in the repository settings.
 1. Bump `version` in `package.json` and merge that to `main`.
 2. Create a GitHub release from the UI with a new tag `v<version>`. The tag must match `package.json`: the workflow
    fails with an error if it does not.
-3. Watch the `publish` workflow. It skips the publish if that version is already on npm, and otherwise runs
+3. Watch the `publish` workflow. It publishes only `main`: a manual run must be on `main`, and a release's commit must
+   be on `main`, or it fails before installing anything. It skips the publish if that version is already on npm, and otherwise runs
    `npm publish --provenance --access public` (the `prepublishOnly` script runs `bun run build`).
 
 A `v*` release does not publish `@officeview/omml`. officeview keeps bundling omml into its own `dist`, so an
@@ -61,5 +62,4 @@ must match exactly) and re-run the workflow.
 
 - Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing, then drop the
   fallback line from `publish-omml.yml`.
-- `publish.yml` has the same gap as `publish-omml` had: a manual run on any branch can publish that branch's version.
-  It has no ref or version guard yet.
+- Consider npm trusted publishing for `officeview` too (`publish.yml` still uses `NPM_TOKEN`).

@@ -4,7 +4,6 @@
  * publishes @officeview/omml. Each workflow's job guard keeps it out of the other's releases. These tests read the
  * workflow files as text (the repo has no YAML dependency).
  */
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -12,9 +11,6 @@ import { describe, expect, it } from 'vitest'
 const read = (name: string): string => readFileSync(join(__dirname, '..', '.github', 'workflows', name), 'utf8')
 
 const GUARD = "    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')\n"
-// sha256 of .github/workflows/publish.yml at 18c1fc93, before the guard line was added:
-//   git show 18c1fc93:.github/workflows/publish.yml | shasum -a 256
-const PUBLISH_YML_AT_18C1FC93 = '8c1fbfc226256ea42f0f0fe73361ff139c710e97b2be8678e17a2ee5546832b3'
 
 const indentOf = (line: string): number => line.length - line.trimStart().length
 
@@ -107,10 +103,26 @@ describe('publish (officeview)', () => {
     expect(text).toContain("!startsWith(github.event.release.tag_name, 'omml-v')")
   })
 
-  it('is otherwise unchanged', () => {
+  // Owner-approved 2026-12-07: this test used to pin publish.yml byte for byte (apart from the omml guard line). It now
+  // pins what matters, so the release-ref guard below could be added.
+  it('keeps the tag check, the already-published skip and the NPM_TOKEN publish', () => {
     expect(text.split(GUARD).length - 1).toBe(1)
-    const without = text.replace(GUARD, '')
-    expect(createHash('sha256').update(without).digest('hex')).toBe(PUBLISH_YML_AT_18C1FC93)
+    expect(text).toContain('${TAG#v}')
+    expect(text).toContain('npm view "officeview@$version"')
+    expect(text).toContain('NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}')
+    expect(text).toContain('npm publish --provenance --access public')
+  })
+
+  it('publishes only from main: a manual run must be on main and a release commit must be on main', () => {
+    const publishAt = text.indexOf('npm publish --provenance')
+    expect(text).toMatch(/fetch-depth: 0/)
+    expect(text).toMatch(/^\s+REF: \$\{\{ github\.ref \}\}$/m)
+    expect(text).toContain('"$REF" != "refs/heads/main"')
+    expect(text).toContain('git fetch origin main')
+    expect(text).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main')
+    expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(publishAt)
+    expect(text.indexOf('git merge-base --is-ancestor')).toBeLessThan(publishAt)
+    expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(text.indexOf('bun install --frozen-lockfile'))
   })
 })
 
