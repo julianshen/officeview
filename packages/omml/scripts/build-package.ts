@@ -6,9 +6,9 @@
  *   bun packages/omml/scripts/build-package.ts [outDir]   (default: packages/omml/pack)
  */
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -41,6 +41,10 @@ function manifest(): Record<string, unknown> {
     type: 'module',
     sideEffects: false,
     engines: { node: '>=18' },
+    // Fallbacks for TypeScript consumers on moduleResolution node10, which ignores exports.
+    main: './dist/index.js',
+    types: './dist/index.d.ts',
+    typesVersions: { '*': { 'stix-two-math': ['./dist/stix.d.ts'] } },
     exports: {
       '.': { types: './dist/index.d.ts', import: './dist/index.js' },
       './stix-two-math': { types: './dist/stix.d.ts', import: './dist/stix.js' },
@@ -50,8 +54,41 @@ function manifest(): Record<string, unknown> {
   }
 }
 
+/** The real path of `path`, or of its nearest existing ancestor with the rest appended, so symlinks can't hide the repo. */
+function realPath(path: string): string {
+  if (existsSync(path)) return realpathSync(path)
+  const parent = dirname(path)
+  return parent === path ? path : join(realPath(parent), path.slice(parent.length).replace(/^[\\/]+/, ''))
+}
+
+const isSameOrAncestor = (candidate: string, of: string): boolean => of === candidate || of.startsWith(candidate.endsWith(sep) ? candidate : candidate + sep)
+
+function isEarlierBuild(dir: string): boolean {
+  if (existsSync(join(dir, 'src'))) return false
+  try {
+    return readJson(join(dir, 'package.json')).name === '@officeview/omml'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Throws, before anything is deleted, unless `outDir` is safe to clear: not the repo root, the package folder or an
+ * ancestor of either, and either missing, an empty directory or an earlier build (an @officeview/omml manifest, no src/).
+ */
+export function assertSafeOutDir(outDir: string): void {
+  const out = realPath(resolve(outDir))
+  for (const guarded of [realPath(repoRoot), realPath(packageDir)]) {
+    if (isSameOrAncestor(out, guarded)) throw new Error(`refusing to build into ${out}: it is or contains ${guarded}`)
+  }
+  if (!existsSync(out)) return
+  if (!statSync(out).isDirectory()) throw new Error(`refusing to build into ${out}: it is not a directory`)
+  if (readdirSync(out).length > 0 && !isEarlierBuild(out)) throw new Error(`refusing to build into ${out}: it is a non-empty directory that is not an earlier build`)
+}
+
 export async function buildPackage(outDir: string): Promise<{ files: string[]; bytes: number; fontBytes: number }> {
   const out = resolve(outDir)
+  assertSafeOutDir(out)
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
 

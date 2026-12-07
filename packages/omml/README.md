@@ -82,10 +82,20 @@ cannot give.
 
 ## Using another math font
 
-`layout` works with any OpenType font that has a MATH table and CFF outlines: load its bytes with `loadFont` and pass
-the result as `font`. Fonts with TrueType (`glyf`) or CFF2 outlines, font collections and fonts with no MATH table are
-refused with a reason. If you never import `@officeview/omml/stix-two-math`, your bundle never references the
-bundled font file.
+`layout` works with an OpenType font that has a MATH table and name-keyed CFF outlines (Type 2 charstrings): load its
+bytes with `loadFont` and pass the result as `font`. Anything else is refused with a reason:
+
+- `outline-format`: TrueType (`glyf`) or CFF2 outlines, or a CFF charstring type other than 2;
+- `cff-cid`: CID-keyed CFF (a `ROS`, `FDArray` or `FDSelect` in the Top DICT), common in CJK fonts;
+- `font-collection`: a TrueType/OpenType collection (`.ttc`/`.otc`); load a single font from it instead;
+- `no-math-table`: no `MATH` table;
+- `missing-table`: no `CFF `, `head`, `hhea`, `hmtx`, `maxp` or `cmap` table;
+- `font-too-large`: more than 32 MiB (33,554,432 bytes);
+- `font-malformed`: anything that cannot be read (an unknown sfnt version, a table past the end of the file, bad
+  metrics or CFF data).
+
+The `GSUB` table is optional; when present, its `ssty` feature supplies script-size glyph variants. If you never
+import `@officeview/omml/stix-two-math`, your bundle never references the bundled font file.
 
 ## Licence
 
@@ -96,6 +106,6 @@ License 1.1; its licence text is in `fonts/OFL.txt` and its source and checksum 
 
 | | Bytes |
 | --- | --- |
-| Package, unpacked (82 files) | 1,065,798 |
+| Package, unpacked (82 files) | 1,066,623 |
 | STIX Two Math font | 838,652 |
-| Everything else (code, types, docs) | 227,146 |
+| Everything else (code, types, docs) | 227,971 |

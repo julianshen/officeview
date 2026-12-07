@@ -1,9 +1,16 @@
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import * as build from '../scripts/build-package'
 import { buildPackage } from '../scripts/build-package'
+
+const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const repoRoot = resolve(packageDir, '../..')
 
 let tempDir: string
 let outDir: string
@@ -50,6 +57,10 @@ describe('the publish directory', () => {
     expect(manifest.version).toBe('0.1.0')
     expect(manifest.license).toBe('(MIT AND OFL-1.1)')
     expect(manifest.exports).toEqual(EXPORTS)
+    // Top-level fallbacks for TypeScript consumers on moduleResolution node10, which ignores exports.
+    expect(manifest.main).toBe('./dist/index.js')
+    expect(manifest.types).toBe('./dist/index.d.ts')
+    expect(manifest.typesVersions).toEqual({ '*': { 'stix-two-math': ['./dist/stix.d.ts'] } })
   })
 
   it('every exported file exists', () => {
@@ -100,5 +111,117 @@ describe('the publish directory', () => {
     const dts = filesUnder(join(outDir, 'dist')).filter(f => f.endsWith('.d.ts'))
     const offenders = dts.filter(f => /\bImportMeta\b|import\.meta|reference\s+(path|types)=/.test(readFileSync(f, 'utf8')))
     expect(offenders.map(f => relative(outDir, f))).toEqual([])
+  })
+})
+
+describe('the build refuses to delete what is not its own', () => {
+  it('refuses the repo root, the package folder and their ancestors, and deletes nothing', async () => {
+    // Fails here, before buildPackage ever sees a dangerous directory, while the guard does not exist.
+    expect(typeof (build as Record<string, unknown>).assertSafeOutDir).toBe('function')
+    for (const dangerous of [repoRoot, packageDir, dirname(repoRoot), resolve('/')]) {
+      expect(() => build.assertSafeOutDir(dangerous)).toThrow(/refus/i)
+    }
+    await expect(buildPackage(repoRoot)).rejects.toThrow(/refus/i)
+    await expect(buildPackage(packageDir)).rejects.toThrow(/refus/i)
+    expect(existsSync(join(repoRoot, '.git'))).toBe(true)
+    expect(existsSync(join(packageDir, 'src', 'index.ts'))).toBe(true)
+  })
+
+  it('refuses a non-empty directory that is not an earlier build, and leaves it alone', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'omml-foreign-'))
+    try {
+      const foreign = join(temp, 'stuff')
+      mkdirSync(foreign)
+      writeFileSync(join(foreign, 'keep.txt'), 'mine')
+      await expect(buildPackage(foreign)).rejects.toThrow(/refus/i)
+      expect(readFileSync(join(foreign, 'keep.txt'), 'utf8')).toBe('mine')
+
+      // A look-alike manifest with a src/ folder is a source tree, not a build.
+      const lookalike = join(temp, 'lookalike')
+      mkdirSync(join(lookalike, 'src'), { recursive: true })
+      writeFileSync(join(lookalike, 'package.json'), JSON.stringify({ name: '@officeview/omml' }))
+      await expect(buildPackage(lookalike)).rejects.toThrow(/refus/i)
+      expect(existsSync(join(lookalike, 'src'))).toBe(true)
+
+      const file = join(temp, 'a-file')
+      writeFileSync(file, 'x')
+      await expect(buildPackage(file)).rejects.toThrow(/refus/i)
+      expect(readFileSync(file, 'utf8')).toBe('x')
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('rebuilds over an earlier build and into an empty directory', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'omml-rebuild-'))
+    try {
+      const out = join(temp, 'pack')
+      mkdirSync(out)
+      await buildPackage(out)
+      writeFileSync(join(out, 'stale.txt'), 'old')
+      const { files } = await buildPackage(out)
+      expect(files).not.toContain('stale.txt')
+      expect(files).toContain('dist/index.js')
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }, 180_000)
+})
+
+describe('a TypeScript consumer resolves both entry points', () => {
+  let temp: string
+  let pack: string
+
+  beforeAll(async () => {
+    temp = mkdtempSync(join(tmpdir(), 'omml-consumer-'))
+    pack = join(temp, 'pack')
+    await buildPackage(pack)
+  }, 180_000)
+
+  afterAll(() => {
+    if (temp) rmSync(temp, { recursive: true, force: true })
+  })
+
+  // The repo's own TypeScript against the built directory, linked in as node_modules/@officeview/omml (no install).
+  function typecheck(name: string, options: string[], packageType: 'module' | 'commonjs'): string {
+    const consumer = join(temp, name)
+    mkdirSync(join(consumer, 'node_modules', '@officeview'), { recursive: true })
+    symlinkSync(pack, join(consumer, 'node_modules', '@officeview', 'omml'), 'dir')
+    writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name, private: true, type: packageType }))
+    writeFileSync(join(consumer, 'consumer.ts'), [
+      "import { draw, layout, loadFont, parse, type MathBox } from '@officeview/omml'",
+      "import { stixTwoMathUrl, type FontUrl } from '@officeview/omml/stix-two-math'",
+      'export const used = [draw, layout, loadFont, parse] as const',
+      'export const url: FontUrl = stixTwoMathUrl()',
+      'export type Box = MathBox',
+      '',
+    ].join('\n'))
+    const tsc = createRequire(join(repoRoot, 'package.json')).resolve('typescript/bin/tsc')
+    const result = spawnSync(process.execPath, [tsc, '--noEmit', '--strict', '--target', 'es2020', ...options, join(consumer, 'consumer.ts')], { cwd: consumer, encoding: 'utf8' })
+    return `${result.status}\n${result.stdout}${result.stderr}`.trim()
+  }
+
+  it('under moduleResolution node10', () => {
+    expect(typecheck('node10', ['--module', 'commonjs', '--moduleResolution', 'node10'], 'commonjs')).toBe('0')
+  }, 60_000)
+
+  it('under moduleResolution bundler', () => {
+    expect(typecheck('bundler', ['--module', 'esnext', '--moduleResolution', 'bundler'], 'module')).toBe('0')
+  }, 60_000)
+
+  it('under moduleResolution nodenext', () => {
+    expect(typecheck('nodenext', ['--module', 'nodenext', '--moduleResolution', 'nodenext'], 'module')).toBe('0')
+  }, 60_000)
+})
+
+describe('the README', () => {
+  it('names every reason loadFont refuses a font for', () => {
+    const readme = readFileSync(join(packageDir, 'README.md'), 'utf8')
+    const section = readme.slice(readme.indexOf('## Using another math font'), readme.indexOf('## Licence'))
+    expect(section.length).toBeGreaterThan(0)
+    const union = /reason:\s*([^\n]+)/.exec(readFileSync(join(packageDir, 'src/font/font.ts'), 'utf8').slice(readFileSync(join(packageDir, 'src/font/font.ts'), 'utf8').indexOf('export type FontRefusal')))
+    const reasons = [...(union?.[1] ?? '').matchAll(/'([a-z-]+)'/g)].map(m => m[1])
+    expect(reasons).toContain('cff-cid')
+    expect(reasons.filter(reason => !section.includes(`\`${reason}\``))).toEqual([])
   })
 })
