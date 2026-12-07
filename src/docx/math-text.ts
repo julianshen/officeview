@@ -169,13 +169,23 @@ function foldMathAlphanumerics(text: string): string {
 }
 
 /**
- * The text recorded for a DrawingML equation drawn as paths (search, copy, screen readers): its linear text with only
- * what is drawn, so a hidden n-ary limit or radical degree is not served, and with PowerPoint's and Excel's math
- * letters (𝑐𝑚, 𝑥) as plain letters and digits, so a search for "cm" finds them. The drawing reads the equation itself,
- * never this text. Word keeps `ommlLinearText`, the text it shows in place of an equation.
+ * The text recorded for an equation drawn as paths (search, copy, screen readers): its linear text with only what is
+ * drawn, so a hidden n-ary limit or radical degree is not served, and with PowerPoint's and Excel's math letters
+ * (𝑐𝑚, 𝑥) as plain letters and digits, so a search for "cm" finds them. The drawing reads the equation itself, never
+ * this text. A Word equation shown as linear text (no `officeMath`, or refused) keeps `ommlLinearText`, which is what
+ * is shown in its place.
  */
 export function drawnEquationText(node: XmlNode): string {
   return foldMathAlphanumerics(linearText(node, 'shown'))
+}
+
+/**
+ * `drawnEquationText` of a Word equation drawn as paths: its own `m:oMath`, the `equation`-th of its `m:oMathPara`
+ * when it is a display equation (the parser's `DocxMath`), so each equation of a paragraph records its own text.
+ */
+export function wordDrawnEquationText(math: { node: XmlNode; display: boolean; equation: number }): string {
+  const equation = math.display ? getChildren(math.node, 'oMath')[math.equation] : math.node
+  return equation ? drawnEquationText(equation) : ''
 }
 
 /** The Office Math namespaces (ECMA-376 transitional and ISO strict). */

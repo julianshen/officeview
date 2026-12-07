@@ -6,6 +6,7 @@
 import { paintChartPlaceholder } from '../drawing/content-paint'
 import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
 import { blocksHaveMath, documentParagraphs } from './math-blocks'
+import { wordDrawnEquationText } from './math-text'
 import type { XmlNode } from '../core/xml'
 import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
@@ -335,17 +336,20 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     // An inline equation is one unbreakable token; a refused one falls through to the stage 0 linear text below.
     const drawn = math && run.math ? mathStyleOf(run, defaults) : undefined
     const box = math && drawn && run.math && !run.math.display ? inlineMathBox(math, run.math, drawn.style.fontSizePt) : undefined
-    if (box && drawn) {
-      tokens.push({ kind: 'math', text: run.text, run, style: drawn.style, math: box, mathColor: drawn.color })
+    // An equation drawn as paths records only what is drawn (a hidden n-ary limit is not); its linear text is what a
+    // refused one shows in its place, below.
+    if (box && drawn && run.math) {
+      tokens.push({ kind: 'math', text: wordDrawnEquationText(run.math), run, style: drawn.style, math: box, mathColor: drawn.color })
       continue
     }
-    // A display equation: one token per line, each on a line of its own. Only the first carries the linear text, so
+    // A display equation: one token per line, each on a line of its own. Only the first carries the drawn text, so
     // search and copy find it once.
     const lines = display?.get(run)
-    if (lines && drawn) {
+    if (lines && drawn && run.math) {
+      const text = wordDrawnEquationText(run.math)
       lines.lines.forEach((line, i) => {
         if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
-        tokens.push({ kind: 'math', text: i === 0 ? run.text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc }, mathLine: { equation: lines, line: i, lines: lines.lines.length } })
+        tokens.push({ kind: 'math', text: i === 0 ? text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc }, mathLine: { equation: lines, line: i, lines: lines.lines.length } })
       })
       continue
     }
