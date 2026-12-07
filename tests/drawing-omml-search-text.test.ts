@@ -50,10 +50,10 @@ const equation = (inner: string) => parseXml(`<m:oMath ${M}>${inner}</m:oMath>`)
 const run = (text: string) => `<m:r><m:t>${text}</m:t></m:r>`
 
 describe('drawnEquationText folding', () => {
-  it('maps Mathematical Alphanumeric Symbols and their letterlike holes to plain letters and digits', () => {
-    // Italic, bold, script, fraktur, double-struck, monospace letters; bold digits; the holes ℎ ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ ℯ ℊ ℴ ℭ ℌ ℑ ℜ ℨ ℂ ℍ ℕ ℙ ℚ ℝ ℤ.
+  it('maps only the automatic math italic (and its ℎ hole) to plain letters, keeping other styles as written', () => {
+    // Italic 𝑎 and the hole ℎ fold; bold, script, fraktur, double-struck, monospace letters, bold digits and the other holes ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ ℯ ℊ ℴ ℭ ℌ ℑ ℜ ℨ ℂ ℍ ℕ ℙ ℚ ℝ ℤ stay.
     const node = equation(run('𝑎𝐛𝒸𝔡𝕖𝚏𝟒𝟗ℎℬℰℱℋℐℒℳℛℯℊℴℭℌℑℜℨℂℍℕℙℚℝℤ'))
-    expect(drawnEquationText(node)).toBe('abcdef49hBEFHILMRegoCHIRZCHNPQRZ')
+    expect(drawnEquationText(node)).toBe('a𝐛𝒸𝔡𝕖𝚏𝟒𝟗hℬℰℱℋℐℒℳℛℯℊℴℭℌℑℜℨℂℍℕℙℚℝℤ')
   })
 
   it('leaves everything else as written: other letterlike symbols, operators, superscripts, plain Greek', () => {
