@@ -54,7 +54,11 @@ describe('the publish directory', () => {
     expect(manifest.dependencies).toBeUndefined()
     expect(manifest.devDependencies).toBeUndefined()
     expect(manifest.scripts).toBeUndefined()
-    expect(manifest.version).toBe('0.1.0')
+    // The published version is the workspace version, whatever a release bumps it to.
+    const source = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as { version: unknown }
+    expect(typeof source.version).toBe('string')
+    expect(source.version).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(manifest.version).toBe(source.version)
     expect(manifest.license).toBe('(MIT AND OFL-1.1)')
     expect(manifest.exports).toEqual(EXPORTS)
     // Top-level fallbacks for TypeScript consumers on moduleResolution node10, which ignores exports.
