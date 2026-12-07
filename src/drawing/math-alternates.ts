@@ -78,7 +78,8 @@ export function resolveMathAlternate<S>(shape: S & { mathAlternate?: MathAlterna
   let resolved: MathAlternateResolution<S> = { use: 'choice', shapes: alternate.choice }
   // Every equation the Choice holds must have been read: one in a wrapper the text parser does not read would vanish.
   const read = parsedEquations(alternate.choice as ChoiceShape[])
-  if (read === 0 || read !== alternate.equations) resolved = { use: 'fallback', reason: `the Choice holds ${alternate.equations} equation(s) and ${read} could be read` }
+  if (alternate.incomplete) resolved = { use: 'fallback', reason: 'the equation Choice could not be read in full (drawing budget or nesting limit)' }
+  else if (read === 0 || read !== alternate.equations) resolved = { use: 'fallback', reason: `the Choice holds ${alternate.equations} equation(s) and ${read} could be read` }
   else for (const choice of alternate.choice) {
     const reason = choiceRefusal(choice as ChoiceShape, math)
     if (reason !== undefined) { resolved = { use: 'fallback', reason }; break }

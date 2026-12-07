@@ -660,7 +660,8 @@ async function parseObjects(pkg: OfficePackage, owner: string, container: XmlNod
       const equation = selected?.mode === 'fallback' && branch.length ? ommlChoice(node) : undefined
       if (equation) {
         const choice = await shadowParseAsync(pkg, () => parseObjects(pkg, owner, equation, theme, `${treePath}/choice`, depth, 'choice', carrier, anchorTopLevel, new Map(), groupStyle, true))
-        if (choice.length) branch[0].mathAlternate = { choice, fallbackCount: branch.length, equations: choiceEquationCount(equation) }
+        // A Choice cut short (drawing budget, nesting limit) is kept empty and incomplete: it never replaces the picture.
+        if (choice?.value.length) branch[0].mathAlternate = { choice: choice.complete ? choice.value : [], fallbackCount: branch.length, equations: choiceEquationCount(equation), ...(choice.complete ? {} : { incomplete: true as const }) }
       }
       out.push(...branch)
     } else if (name === 'graphic' || name === 'graphicData') {

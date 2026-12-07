@@ -48,6 +48,8 @@ export interface MathAlternate<S> {
   fallbackCount: number
   /** How many equations the raw Choice holds (math-choice `choiceEquationCount`): the parsed Choice must have read them all. */
   equations: number
+  /** The Choice was cut short (the document's shadow drawing budget or a nesting limit): `choice` is empty and never selected. */
+  incomplete?: true
 }
 
 /** Source-ordered static drawing. All placement and group coordinates are EMU.

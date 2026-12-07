@@ -9,6 +9,7 @@ import { createCanvas, loadImage } from 'canvas'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { OfficePackage } from '../src/core/zip'
+import { drawingPartContext } from '../src/drawing/parts'
 import { parsePptx } from '../src/pptx/parse'
 import type { PptxDocument } from '../src/pptx/types'
 import { getPaintables, type PaintOptions } from '../src/render/paint'
@@ -111,4 +112,82 @@ describe('a Choice text box with no room for its text', () => {
       }, PAINT_MS)
     }
   }
+})
+
+describe('equation Choices kept beside their pictures are bounded by the drawing node budget', () => {
+  /** `n` empty, invisible shapes after the Choice's equation box: they only cost drawing nodes. */
+  const filler = (format: ChartDocFormat, n: number) => {
+    let out = ''
+    for (let k = 0; k < n; k++) out += format === 'pptx'
+      ? `<p:sp><p:nvSpPr><p:cNvPr id="${10000 + k}" name="f"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm></p:spPr></p:sp>`
+      : `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="${10000 + k}" name="f"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm></xdr:spPr></xdr:sp>`
+    return out
+  }
+  /** Appends `n` filler shapes inside every equation Choice. */
+  const padChoices = (format: ChartDocFormat, n: number) => (xml: string) => xml.replace(/<\/mc:Choice>/g, `${filler(format, n)}</mc:Choice>`)
+  const retained = (shapes: readonly { children?: readonly unknown[] }[]): number =>
+    shapes.reduce((n, shape) => n + 1 + retained((shape.children ?? []) as { children?: readonly unknown[] }[]), 0)
+  const boxGreen = async (doc: PptxDocument | XlsxDocument, options: PaintOptions) => {
+    const pages = await getPaintables(doc, options)
+    try {
+      const { widthPx, heightPx } = pages[0].spec
+      const canvas = createCanvas(widthPx, heightPx)
+      const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+      pages[0].paint(ctx)
+      const shapes = 'slides' in doc ? doc.slides[0].shapes : doc.sheets[0].drawings!
+      const perBox = shapes.map(shape => {
+        const x0 = Math.round(shape.xEmu / 9525) + 2, y0 = Math.round(shape.yEmu / 9525) + 2
+        const x1 = Math.round((shape.xEmu + shape.widthEmu) / 9525) - 2, y1 = Math.round((shape.yEmu + shape.heightEmu) / 9525) - 2
+        const d = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data
+        let green = 0
+        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - GREEN[0]) < 8 && Math.abs(d[i + 1] - GREEN[1]) < 8 && Math.abs(d[i + 2] - GREEN[2]) < 8) green++
+        return { green, area: (x1 - x0) * (y1 - y0) }
+      })
+      return { perBox, mathDiagnostics: pages.mathDiagnostics }
+    } finally { pages.dispose() }
+  }
+
+  it('pptx: several alternates whose Choices together exceed the budget: the later ones keep their pictures', async () => {
+    const objects = [equation('a'), equation('b'), equation('c'), equation('d')]
+    const doc = await open('pptx', objects, padChoices('pptx', 4000)) as PptxDocument
+    const shapes = doc.slides[0].shapes
+    expect(shapes).toHaveLength(4)
+    // What the document keeps on the side stays within one drawing node budget.
+    const kept = shapes.reduce((n, shape) => n + retained(shape.mathAlternate?.choice ?? []), 0)
+    expect(kept).toBeLessThanOrEqual(10_000)
+    const on = await boxGreen(doc, ON)
+    // The first Choice is complete and drawn; the last could not be read in full and keeps its picture.
+    expect(on.perBox[0].green).toBe(0)
+    expect(on.perBox[3].green).toBe(on.perBox[3].area)
+    const off = await boxGreen(await open('pptx', objects, padChoices('pptx', 4000)), OFF)
+    expect(off.perBox.every(box => box.green === box.area)).toBe(true)
+  }, PAINT_MS)
+
+  for (const format of ['pptx', 'xlsx'] as const) {
+    it(`${format}: a Choice cut short by the budget is never selected, though its equation was read`, async () => {
+      const doc = await open(format, [equation('eq')], padChoices(format, 10_500))
+      const on = await boxGreen(doc, ON)
+      expect(on.perBox[0].green).toBe(on.perBox[0].area)
+      expect(on.mathDiagnostics).toEqual([{ unit: 0, kind: 'math-picture-fallback', message: expect.any(String) }])
+    }, PAINT_MS)
+  }
+
+  it('flag off: the document\'s own drawing budget and diagnostics are those of the same document without the filler', async () => {
+    for (const format of ['pptx', 'xlsx'] as const) {
+      const read = async (edit?: (xml: string) => string) => {
+        let bytes = await buildChartDocument(format, [equation('a'), equation('b')])
+        if (edit) {
+          const zip = await JSZip.loadAsync(bytes)
+          const part = format === 'pptx' ? 'ppt/slides/slide1.xml' : 'xl/drawings/drawing1.xml'
+          zip.file(part, edit(await zip.file(part)!.async('string')))
+          bytes = await zip.generateAsync({ type: 'uint8array' })
+        }
+        const pkg = await OfficePackage.load(bytes)
+        await (format === 'pptx' ? parsePptx(pkg) : parseXlsx(pkg))
+        const context = drawingPartContext(pkg)
+        return { nodes: context.nodes, diagnostics: context.diagnostics }
+      }
+      expect(await read(padChoices(format, 6000))).toEqual(await read())
+    }
+  }, PAINT_MS)
 })

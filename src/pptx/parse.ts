@@ -817,8 +817,11 @@ function parseShapeTree(
           // The saved picture stands for an equation: keep the equation Choice beside it, read on the side (no diagnostics, charges or shared image state).
           const equation = selection.feature === 'OMML' && selectedShapes.length ? getChildren(original, 'Choice').find(choice => compatibility.unsupportedFeature(choice, depth + 1) === 'OMML' && holdsDrawingEquation(choice)) : undefined
           if (equation) {
-            const choice = shadowParse(pkg, () => parseShapeTree(pkg, contents, equation, partPath, slideImages, theme, tableStyles, [], compatibility, `${path}/choice`, { representation: 'choice' }, depth + 1, textDefaults, groupDepth, inheritance, imageContext && { ...imageContext, selections: new Map() }, groupStyle, true))
-            if (choice.length) selectedShapes[0].mathAlternate = { choice, fallbackCount: selectedShapes.length, equations: choiceEquationCount(equation) }
+            const shadowDiagnostics: PptxDiagnostic[] = []
+            const choice = shadowParse(pkg, () => parseShapeTree(pkg, contents, equation, partPath, slideImages, theme, tableStyles, shadowDiagnostics, compatibility, `${path}/choice`, { representation: 'choice' }, depth + 1, textDefaults, groupDepth, inheritance, imageContext && { ...imageContext, selections: new Map() }, groupStyle, true))
+            // A Choice cut short (drawing budget, nesting limit) is kept empty and incomplete: it never replaces the picture.
+            const complete = !!choice?.complete && !shadowDiagnostics.some(issue => 'feature' in issue && issue.feature === 'drawing-depth')
+            if (choice?.value.length) selectedShapes[0].mathAlternate = { choice: complete ? choice.value : [], fallbackCount: selectedShapes.length, equations: choiceEquationCount(equation), ...(complete ? {} : { incomplete: true as const }) }
           }
         }
         if (chartFallback) walkShapes(selectedShapes, shape => { if (shape.image) shape.chartFallback = chartFallback })
