@@ -51,8 +51,8 @@ If the publish fails for authentication, fix the `NPM_ORG_TOKEN` repository secr
 
 ## Follow-ups (owner-side hardening, not done yet)
 
-- Put `NPM_ORG_TOKEN` in a protected GitHub environment (required reviewers, restricted to `main`) so a publish needs
-  an approval.
+- `NPM_ORG_TOKEN` is a repository-level secret by the owner's choice; a protected GitHub environment or npm trusted
+  publishing would narrow its reach later.
 - Move to npm trusted publishing (OIDC) so no long-lived token is needed.
 - Limit the token to the `@officeview/omml` package.
 - `publish.yml` has the same gap as `publish-omml` had: a manual run on any branch can publish that branch's version.
