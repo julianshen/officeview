@@ -43,7 +43,12 @@ export interface SceneGroupTransform {
  * shape of that picture: `choice` is the Choice parsed as ordinary shapes (equations as math runs in their text), and
  * `fallbackCount` is how many consecutive shapes the Fallback produced.
  */
-export interface MathAlternate<S> { choice: S[]; fallbackCount: number }
+export interface MathAlternate<S> {
+  choice: S[]
+  fallbackCount: number
+  /** How many equations the raw Choice holds (math-choice `choiceEquationCount`): the parsed Choice must have read them all. */
+  equations: number
+}
 
 /** Source-ordered static drawing. All placement and group coordinates are EMU.
  * Adapters own text/content models, parsing, placement and source diagnostics.

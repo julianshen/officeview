@@ -5,6 +5,7 @@ import { attrs, getChildren, orderedChildren, textOf, type XmlNode } from '../co
 import { sniffImageMime } from '../core/images'
 import { findSvgBlip, looksLikeSvg, scanSelfContainedSvg, svgCandidate, svgStateCandidate, type ImageSelection, type SvgCandidate, type SvgVerdict } from '../core/svg'
 import { parseGeometry } from '../drawing/geometry'
+import { choiceEquationCount } from '../drawing/math-choice'
 import { XLSX_REQUIREMENTS, chartChoiceFeature, controlChoiceFeature, controlKind, ommlChoice, coverageIssueMatchesEntry, supportedChoiceRequirements, xlsxNodeCoverage, xlsxRequirements, type DrawingCoverageEntry } from '../drawing/coverage'
 import { attemptedMalformedRelationshipIssue, cardChart, chartCard, markExhausted, malformedRelationshipAttempt, prepareCompatibleDrawingContent, prepareDrawingContent, reserveDrawingContent } from '../drawing/content'
 import { contentDiagnostic, drawingPartContext, DOCUMENT_DRAWING_NODE_LIMIT, DRAWING_GROUP_DEPTH, partRelationships, referencedPart, reserveDrawingNode, shadowParseAsync } from '../drawing/parts'
@@ -659,7 +660,7 @@ async function parseObjects(pkg: OfficePackage, owner: string, container: XmlNod
       const equation = selected?.mode === 'fallback' && branch.length ? ommlChoice(node) : undefined
       if (equation) {
         const choice = await shadowParseAsync(pkg, () => parseObjects(pkg, owner, equation, theme, `${treePath}/choice`, depth, 'choice', carrier, anchorTopLevel, new Map(), groupStyle, true))
-        if (choice.length) branch[0].mathAlternate = { choice, fallbackCount: branch.length }
+        if (choice.length) branch[0].mathAlternate = { choice, fallbackCount: branch.length, equations: choiceEquationCount(equation) }
       }
       out.push(...branch)
     } else if (name === 'graphic' || name === 'graphicData') {

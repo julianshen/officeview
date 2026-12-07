@@ -2,6 +2,7 @@ import type { XlsxChartModel } from '../xlsx/chartModel'
 import { attemptedMalformedRelationshipIssue, chartCard, isExhausted, markExhausted, malformedRelationshipAttempt, prepareCompatibleDrawingContent, prepareDrawingContent, reserveDrawingContent, type DrawingContent } from '../drawing/content'
 import { drawingPartContext, dropDrawingPartReads, partRelationshipNodes, reserveDrawingNode, shadowParse, DRAWING_GROUP_DEPTH, contentDiagnostic, type ContentDiagnostic } from '../drawing/parts'
 import { parseEmbeddedFonts } from '../core/fonts/parts'
+import { choiceEquationCount, holdsDrawingEquation } from '../drawing/math-choice'
 /** Parse PPTX parts (presentation.xml, slides/slideN.xml) into PptxDocument. */
 import type { OfficePackage } from '../core/zip'
 import type { ChartDocumentContext } from '../charts/context'
@@ -814,10 +815,10 @@ function parseShapeTree(
         if (selected.representation === 'fallback') {
           retainChoiceText(getChildren(original, 'Choice')[0], selectedShapes)
           // The saved picture stands for an equation: keep the equation Choice beside it, read on the side (no diagnostics, charges or shared image state).
-          const equation = selection.feature === 'OMML' && selectedShapes.length ? getChildren(original, 'Choice').find(choice => compatibility.unsupportedFeature(choice, depth + 1) === 'OMML') : undefined
+          const equation = selection.feature === 'OMML' && selectedShapes.length ? getChildren(original, 'Choice').find(choice => compatibility.unsupportedFeature(choice, depth + 1) === 'OMML' && holdsDrawingEquation(choice)) : undefined
           if (equation) {
             const choice = shadowParse(pkg, () => parseShapeTree(pkg, contents, equation, partPath, slideImages, theme, tableStyles, [], compatibility, `${path}/choice`, { representation: 'choice' }, depth + 1, textDefaults, groupDepth, inheritance, imageContext && { ...imageContext, selections: new Map() }, groupStyle, true))
-            if (choice.length) selectedShapes[0].mathAlternate = { choice, fallbackCount: selectedShapes.length }
+            if (choice.length) selectedShapes[0].mathAlternate = { choice, fallbackCount: selectedShapes.length, equations: choiceEquationCount(equation) }
           }
         }
         if (chartFallback) walkShapes(selectedShapes, shape => { if (shape.image) shape.chartFallback = chartFallback })

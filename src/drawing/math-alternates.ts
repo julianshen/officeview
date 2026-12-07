@@ -44,6 +44,16 @@ function choiceRefusal(shape: ChoiceShape, math: MathContextLike): string | unde
   return undefined
 }
 
+/** How many equations the parsed Choice shapes read (math runs), inside groups too. */
+function parsedEquations(shapes: readonly ChoiceShape[]): number {
+  let n = 0
+  for (const shape of shapes) {
+    for (const paragraph of shape.textBody?.paragraphs ?? []) for (const run of paragraph.runs) if (run.math) n++
+    n += parsedEquations(shape.children ?? [])
+  }
+  return n
+}
+
 /**
  * The representation of `shape` with the math context `math`: its equation Choice only when every equation of every
  * text body in it can be drawn, else the whole shape keeps its picture. Remembered per context and shape, so the
@@ -57,7 +67,10 @@ export function resolveMathAlternate<S>(shape: S & { mathAlternate?: MathAlterna
   const known = byShape.get(shape)
   if (known) return known as MathAlternateResolution<S>
   let resolved: MathAlternateResolution<S> = { use: 'choice', shapes: alternate.choice }
-  for (const choice of alternate.choice) {
+  // Every equation the Choice holds must have been read: one in a wrapper the text parser does not read would vanish.
+  const read = parsedEquations(alternate.choice as ChoiceShape[])
+  if (read === 0 || read !== alternate.equations) resolved = { use: 'fallback', reason: `the Choice holds ${alternate.equations} equation(s) and ${read} could be read` }
+  else for (const choice of alternate.choice) {
     const reason = choiceRefusal(choice as ChoiceShape, math)
     if (reason !== undefined) { resolved = { use: 'fallback', reason }; break }
   }

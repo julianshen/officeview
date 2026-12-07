@@ -1,6 +1,7 @@
 /** DrawingML text metadata shared by slides, cached diagrams, and sheet drawings. */
-import { attrs, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
-import { OFFICE_MATH_NS, drawnEquationText, equationRPr } from '../docx/math-text'
+import { attrs, getChildren, orderedChildren, textOf, type XmlNode } from '../core/xml'
+import { drawnEquationText, equationRPr } from '../docx/math-text'
+import { a14MathEquations } from './math-choice'
 import { parseDrawingColor, resolveDrawingColor, type DrawingColor, type ThemeContext } from './style'
 import type { DrawingTextParagraph as PptxParagraph, DrawingTextBody as PptxTextBody, DrawingTextRun as PptxTextRun, DrawingMathRun, DrawingTextSpacing as PptxTextSpacing, DrawingTextStyle as PptxTextStyle, DrawingTabStop as PptxTabStop, TextDirection, PatternPreset, TextWarpPreset, DrawingTextAutofit } from './text'
 import { SUPPORTED_PATTERN_PRESETS, SUPPORTED_TEXT_WARP_PRESETS, DEFAULT_WARP_ADJUSTMENTS, parseAdjustGuides, parseTextPlainAdjustment } from './text'
@@ -264,21 +265,6 @@ export function parseAutofitNode(node: XmlNode | undefined): DrawingTextAutofit 
   return undefined
 }
 
-const A14_NS = 'http://schemas.microsoft.com/office/drawing/2010/main'
-
-/** The equations of an `a14:m` element: its top-level `m:oMath` / `m:oMathPara` children, in order. */
-function mathEquations(a14m: XmlNode): DrawingMathRun[] {
-  const uri = orderedElementNamespaceUri(a14m)
-  if (uri !== undefined && uri !== A14_NS) return []
-  const out: DrawingMathRun[] = []
-  for (const [name, node] of orderedChildren(a14m)) {
-    if (name !== 'oMath' && name !== 'oMathPara') continue
-    const equationUri = orderedElementNamespaceUri(node)
-    if (equationUri === undefined || OFFICE_MATH_NS.has(equationUri)) out.push({ node, name })
-  }
-  return out
-}
-
 /**
  * Parses a DrawingML `txBody`. With `options.math`, each `a14:m` equation of a paragraph becomes a run carrying
  * `math` (its node) and the equation's linear text, in source order among the paragraph's other runs; without it an
@@ -392,7 +378,7 @@ export function parseTextBody(txBody: XmlNode, theme?: ThemeContext, defaults?: 
     const sources: RunSource[] = []
     for (const [name, node] of orderedChildren(p)) {
       if (name === 'r' || name === 'br' || name === 'fld') sources.push({ name, node, rPr: getChildren(node, 'rPr')[0] })
-      else if (name === 'm' && options.math) for (const math of mathEquations(node)) sources.push({ name: 'math', node: math.node, rPr: equationRPr(math.node), math })
+      else if (name === 'm' && options.math) for (const math of a14MathEquations(node)) sources.push({ name: 'math', node: math.node, rPr: equationRPr(math.node), math })
     }
 
     for (const { name, node, rPr, math } of sources) {

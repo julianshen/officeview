@@ -45,10 +45,9 @@ export function chartChoiceFeature(node: XmlNode): 'chart' | 'ChartEx' | undefin
   }
   return undefined
 }
-/** The Choice of an AlternateContent that holds an equation (`a14:m`, `m:oMath` or `m:oMathPara` anywhere in it), if any. */
+/** The Choice of an AlternateContent that holds an equation the text parser reads (an a14 `a14:m` with an Office Math equation), if any. */
 export function ommlChoice(node: XmlNode): XmlNode | undefined {
-  const holds = (parent: XmlNode, depth: number): boolean => depth <= 128 && orderedChildren(parent).some(([name, descendant]) => name === 'm' || name === 'oMath' || name === 'oMathPara' || (name !== '#text' && holds(descendant, depth + 1)))
-  return getChildren(node, 'Choice').find(choice => holds(choice, 0))
+  return getChildren(node, 'Choice').find(holdsDrawingEquation)
 }
 /** The original feature of an AlternateContent whose Choice holds a slicer or timeline frame. */
 export function controlChoiceFeature(node: XmlNode): 'slicer' | 'timeline' | undefined {
@@ -78,6 +77,7 @@ import type { PptxShape, PptxSlide } from '../pptx/types'
 import type { XlsxDrawing } from '../xlsx/types'
 import { resolveGeometry, type ResolvedPath } from './geometry'
 import { emuToPx } from '../core/geometry'
+import { holdsDrawingEquation } from './math-choice'
 import type { DrawingFill, DrawingLine } from './style'
 import type { ContentDiagnostic } from './parts'
 import type { DrawingContent } from './content'
