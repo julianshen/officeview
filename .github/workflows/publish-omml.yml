@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write # npm provenance
+      id-token: write # npm trusted publishing and provenance
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -59,6 +59,11 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+
+      # npm trusted publishing (configured on npmjs.com for this repo and workflow) needs npm 11.5.1 or later to trade
+      # the job's GitHub OIDC token for a publish credential; Node 22 ships npm 10.
+      - name: Upgrade npm for trusted publishing
+        run: npm install --global npm@^11.5.1
 
       - name: Check this run may publish
         env:
@@ -128,5 +133,7 @@ jobs:
       - name: Publish
         if: steps.check.outputs.skip != 'true'
         env:
+          # Transitional fallback only: npm uses trusted publishing (OIDC) when it can. Once a release has published
+          # through it, the owner deletes the NPM_ORG_TOKEN secret, and this then evaluates to an empty string.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_ORG_TOKEN }}
         run: npm publish packages/omml/pack --provenance --access public

@@ -3,10 +3,10 @@
 Two packages are published from this repository, each by its own workflow. Both run when a GitHub release is
 published (or by hand from the Actions tab), and the release tag's prefix decides which one runs.
 
-| Package | Release tag | Workflow | npm token secret |
+| Package | Release tag | Workflow | npm credential |
 | --- | --- | --- | --- |
 | `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | `NPM_TOKEN` |
-| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | `NPM_ORG_TOKEN` |
+| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | npm trusted publishing (OIDC); `NPM_ORG_TOKEN` as a transitional fallback |
 
 An `omml-v*` release does not run the officeview `publish` job, and a `v*` release does not run `publish-omml`.
 Never commit a token; the secrets live in the repository settings.
@@ -50,13 +50,16 @@ Guards in `publish-omml`, all checked before anything is published:
   so a third release published while one runs and one waits replaces the waiting one. Wait for the `publish-omml` run
   to finish before publishing the next release.
 
-If the publish fails for authentication, fix the `NPM_ORG_TOKEN` repository secret and re-run the workflow.
+`@officeview/omml` publishes through npm trusted publishing: npmjs.com trusts `julianshen/officeview`'s
+`publish-omml.yml`, and the job (with `id-token: write` and npm 11.5.1 or later) trades its GitHub OIDC token for the
+publish credential. No long-lived token is needed. `NPM_ORG_TOKEN` is still passed as a fallback until a release has
+published through trusted publishing; after that, delete the `NPM_ORG_TOKEN` repository secret. If a publish fails for
+authentication, check the Trusted Publisher settings on the package's npm page (repository and workflow file name
+must match exactly) and re-run the workflow.
 
 ## Follow-ups (owner-side hardening, not done yet)
 
-- `NPM_ORG_TOKEN` is a repository-level secret by the owner's choice; a protected GitHub environment or npm trusted
-  publishing would narrow its reach later.
-- Move to npm trusted publishing (OIDC) so no long-lived token is needed.
-- Limit the token to the `@officeview/omml` package.
+- Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing, then drop the
+  fallback line from `publish-omml.yml`.
 - `publish.yml` has the same gap as `publish-omml` had: a manual run on any branch can publish that branch's version.
   It has no ref or version guard yet.

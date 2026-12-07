@@ -113,3 +113,17 @@ describe('publish (officeview)', () => {
     expect(createHash('sha256').update(without).digest('hex')).toBe(PUBLISH_YML_AT_18C1FC93)
   })
 })
+
+describe('publish-omml publishes through npm trusted publishing', () => {
+  const text = read('publish-omml.yml')
+
+  it('gets an npm that can exchange the GitHub OIDC token (11.5.1 or later) before publishing', () => {
+    const upgrade = text.indexOf('npm install --global npm@^11.5.1')
+    expect(upgrade).toBeGreaterThan(text.indexOf('uses: actions/setup-node@'))
+    expect(upgrade).toBeLessThan(text.indexOf('npm publish packages/omml/pack'))
+  })
+
+  it('lets the job request an OIDC token', () => {
+    expect(text).toMatch(/^\s+id-token: write\b/m)
+  })
+})
