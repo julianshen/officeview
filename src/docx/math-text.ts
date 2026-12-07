@@ -152,11 +152,30 @@ function linearText(node: XmlNode, reading: Reading): string {
 }
 
 /**
+ * The letterlike symbols that stand in the holes of the Mathematical Alphanumeric Symbols block (script, fraktur and
+ * double-struck letters Unicode had encoded before it, and italic h).
+ */
+const MATH_LETTERLIKE = new Set([0x210E, 0x212C, 0x2130, 0x2131, 0x210B, 0x2110, 0x2112, 0x2133, 0x211B, 0x212F, 0x210A, 0x2134,
+  0x212D, 0x210C, 0x2111, 0x211C, 0x2128, 0x2102, 0x210D, 0x2115, 0x2119, 0x211A, 0x211D, 0x2124])
+
+/** `text` with each Mathematical Alphanumeric Symbol (U+1D400–U+1D7FF, and the holes' letterlike symbols) as its plain letter or digit. */
+function foldMathAlphanumerics(text: string): string {
+  let out = ''
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!
+    out += (cp >= 0x1D400 && cp <= 0x1D7FF) || MATH_LETTERLIKE.has(cp) ? ch.normalize('NFKC') : ch
+  }
+  return out
+}
+
+/**
  * The text recorded for a DrawingML equation drawn as paths (search, copy, screen readers): its linear text with only
- * what is drawn, so a hidden n-ary limit or radical degree is not served. Word keeps `ommlLinearText`.
+ * what is drawn, so a hidden n-ary limit or radical degree is not served, and with PowerPoint's and Excel's math
+ * letters (𝑐𝑚, 𝑥) as plain letters and digits, so a search for "cm" finds them. The drawing reads the equation itself,
+ * never this text. Word keeps `ommlLinearText`, the text it shows in place of an equation.
  */
 export function drawnEquationText(node: XmlNode): string {
-  return linearText(node, 'shown')
+  return foldMathAlphanumerics(linearText(node, 'shown'))
 }
 
 /** The Office Math namespaces (ECMA-376 transitional and ISO strict). */

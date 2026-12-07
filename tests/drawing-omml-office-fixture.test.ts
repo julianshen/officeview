@@ -36,9 +36,9 @@ describe('the real Office slide and sheet', () => {
     for (const file of [slide, sheet]) {
       // One diagnostic per file, from boxC (the equation Office wraps in its box).
       expect(file.diagnostics).toEqual([{ unit: 0, kind: 'math-picture-fallback', message: expect.any(String) }])
-      // boxA and boxB record the equations' own linear text.
-      expect(file.text).toContain('Area = 𝜋𝑟^2𝑐𝑚')
-      expect(file.text).toContain('𝑥=(−𝑏±√(𝑏^2−4𝑎𝑐))/(2𝑎)')
+      // boxA and boxB record the equations' own linear text, math letters folded to ASCII (drawing-omml-search-text).
+      expect(file.text).toContain('Area = πr^2cm')
+      expect(file.text).toContain('x=(−b±√(b^2−4ac))/(2a)')
     }
     // Excel's own fallback text writes these two differently ("𝜋𝑟^2 𝑐𝑚", "/2𝑎"): they were not read from it.
     expect(sheet.text).not.toContain('𝜋𝑟^2 𝑐𝑚')
