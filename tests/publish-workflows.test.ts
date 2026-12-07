@@ -36,6 +36,33 @@ describe('publish-omml', () => {
     expect(text).toContain('secrets.NPM_ORG_TOKEN')
     expect(text).not.toContain('secrets.NPM_TOKEN')
   })
+
+  // The guards that stop an unreviewed ref or version from being published with the token.
+  const publishAt = (): number => text.indexOf('npm publish packages/omml/pack')
+
+  it('a manual run must be on main and name the version it publishes', () => {
+    expect(text).toMatch(/workflow_dispatch:\n\s+inputs:\n\s+version:\n(?:\s+.*\n)*?\s+required: true/)
+    expect(text).toMatch(/^\s+REF: \$\{\{ github\.ref \}\}$/m)
+    expect(text).toMatch(/^\s+INPUT_VERSION: \$\{\{ inputs\.version \}\}$/m)
+    expect(text).toContain('"$REF" != "refs/heads/main"')
+    expect(text).toContain('"$INPUT_VERSION" != "$version"')
+    // The input reaches the shell through env only, never interpolated into a run script.
+    const interpolated = text.split('\n').filter(line => line.includes('inputs.version') && !/^\s+INPUT_VERSION: /.test(line))
+    expect(interpolated.filter(line => !line.trimStart().startsWith('#'))).toEqual([])
+    expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(publishAt())
+    expect(text.indexOf('"$INPUT_VERSION" != "$version"')).toBeLessThan(publishAt())
+  })
+
+  it('a release must be on main and must not be a pre-release', () => {
+    expect(text).toMatch(/fetch-depth: 0/)
+    expect(text).toContain('git fetch origin main')
+    expect(text).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main')
+    expect(text).toMatch(/^\s+PRERELEASE: \$\{\{ github\.event\.release\.prerelease \}\}$/m)
+    expect(text).toContain('"$PRERELEASE" = "true"')
+    expect(text).toContain('::error::')
+    expect(text.indexOf('git merge-base --is-ancestor')).toBeLessThan(publishAt())
+    expect(text.indexOf('"$PRERELEASE" = "true"')).toBeLessThan(publishAt())
+  })
 })
 
 describe('publish (officeview)', () => {

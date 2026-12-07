@@ -6,6 +6,10 @@
 # that to main before cutting the release. officeview's own releases (v*) are
 # handled by publish.yml and do not run this workflow.
 #
+# Guards, all before anything is published: a release must be a full release
+# (not a pre-release) whose commit is on main; a manual run must be on main and
+# must be given the version it intends to publish.
+#
 # What is published is the generated directory packages/omml/pack, never the
 # workspace folder (which stays private).
 #
@@ -19,6 +23,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      version:
+        description: The version in packages/omml/package.json that this run publishes
+        required: true
+        type: string
 
 # One publish at a time; a second run waits rather than racing the first.
 concurrency:
@@ -37,6 +46,8 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the ancestor-of-main check needs history
 
       - name: Set up bun (pinned, do not float)
         uses: oven-sh/setup-bun@v2
@@ -48,6 +59,35 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+
+      - name: Check this run may publish
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version=$(node -p "require('./packages/omml/package.json').version")
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::A manual run must be on main, not $REF"
+              exit 1
+            fi
+            if [ "$INPUT_VERSION" != "$version" ]; then
+              echo "::error::Input version $INPUT_VERSION does not match packages/omml/package.json version $version"
+              exit 1
+            fi
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "::error::Pre-releases are not supported; publish a full release"
+              exit 1
+            fi
+            git fetch origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::The release commit $GITHUB_SHA is not on main"
+              exit 1
+            fi
+          fi
 
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile

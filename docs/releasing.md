@@ -39,4 +39,21 @@ directory that `bun run build:omml` generates, `packages/omml/pack`.
    `npm publish packages/omml/pack --provenance --access public`.
 6. Check the result: `npm view @officeview/omml version`.
 
+Guards in `publish-omml`, all checked before anything is published:
+
+- A release must not be a GitHub pre-release (pre-releases are not supported yet, because they would publish to the
+  `latest` dist-tag), and its commit must be on `main`.
+- A manual run (Actions tab, "Run workflow") must be started on `main` and needs the required `version` input, which
+  must equal `version` in `packages/omml/package.json`. A run from any other branch, or with a different version,
+  fails with an error. A manual run skips the tag check, so the input is what states the intent.
+
 If the publish fails for authentication, fix the `NPM_ORG_TOKEN` repository secret and re-run the workflow.
+
+## Follow-ups (owner-side hardening, not done yet)
+
+- Put `NPM_ORG_TOKEN` in a protected GitHub environment (required reviewers, restricted to `main`) so a publish needs
+  an approval.
+- Move to npm trusted publishing (OIDC) so no long-lived token is needed.
+- Limit the token to the `@officeview/omml` package.
+- `publish.yml` has the same gap as `publish-omml` had: a manual run on any branch can publish that branch's version.
+  It has no ref or version guard yet.
