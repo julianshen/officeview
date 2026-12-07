@@ -2,7 +2,7 @@
  * OpenType Coverage tables (formats 1 and 2): glyph id → coverage index. Glyphs and ranges must be in increasing order
  * without overlap, as the specification requires, so one table decodes at most 65,536 entries.
  */
-import { FontReadError, type Reader } from './reader'
+import { FontReadError, type Reader } from './reader.js'
 
 export function readCoverage(table: Reader, at: number): Map<number, number> {
   const format = table.u16(at)

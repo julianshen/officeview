@@ -2,7 +2,7 @@
  * `draw`: paints a laid-out box with plain path calls (no Path2D, no fillText), so any 2D context works, including
  * node-canvas and OffscreenCanvas. Glyph outlines are in font units, y up; the box is in caller units, y down.
  */
-import type { MathBox } from './layout/types'
+import type { MathBox } from './layout/types.js'
 
 /** The part of a canvas 2D context `draw` uses. */
 export interface MathCanvas {

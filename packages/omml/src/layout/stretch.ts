@@ -3,8 +3,8 @@
  * assembly"): the first size variant that covers the target, else an assembly whose extenders repeat the fewest times
  * that reach it, with overlaps spread evenly so the assembly is exactly the target, else the largest variant.
  */
-import type { MathFont } from '../font/font'
-import { LAYOUT_LIMITS, type LayoutRefusal } from './types'
+import type { MathFont } from '../font/font.js'
+import { LAYOUT_LIMITS, type LayoutRefusal } from './types.js'
 
 /** Font units. `offset`: along the axis from the start (bottom for vertical, left for horizontal). */
 export type StretchedGlyph = { parts: { glyphId: number; offset: number }[]; size: number; width: number; italicCorrection: number }

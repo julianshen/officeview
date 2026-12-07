@@ -4,9 +4,9 @@
  * node (a non-node child is skipped; a child list longer than any document could hold, or an adapter that throws,
  * gives the defaults).
  */
-import { M_NS } from './xml/names'
-import type { OmmlNodeLike } from './xml/node'
-import { XML_LIMITS } from './xml/read'
+import { M_NS } from './xml/names.js'
+import type { OmmlNodeLike } from './xml/node.js'
+import { XML_LIMITS } from './xml/read.js'
 
 export type MathSettings = {
   brkBin: 'before' | 'after' | 'repeat'

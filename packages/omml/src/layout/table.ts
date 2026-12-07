@@ -3,10 +3,10 @@
  * spacing rules (plan rulings 3–5) and `baseJc` placing the whole against the surrounding baseline. Cells are laid out
  * in text style (`displaystyle=false`, as MathML `mtable` does).
  */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { place, type Ctx } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { place, type Ctx } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Matrix = Extract<MathNode, { kind: 'm' }>
 type EqArr = Extract<MathNode, { kind: 'eqArr' }>

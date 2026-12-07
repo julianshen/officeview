@@ -5,8 +5,8 @@
  * glyph constructions shared by several glyphs are decoded once, so load work follows the distinct data, not the
  * number of references to it.
  */
-import { readCoverage } from './coverage'
-import { FontReadError, type Reader } from './reader'
+import { readCoverage } from './coverage.js'
+import { FontReadError, type Reader } from './reader.js'
 
 export type GlyphConstruction = {
   variants: { glyphId: number; advance: number }[]

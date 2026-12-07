@@ -1,8 +1,8 @@
 /** The layout context: font, size, styles and scaled constants, glyph boxes, and box assembly helpers. */
-import type { MathFont } from '../font/font'
-import type { MathSettings } from '../settings'
-import { stretchGlyph } from './stretch'
-import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './types'
+import type { MathFont } from '../font/font.js'
+import type { MathSettings } from '../settings.js'
+import { stretchGlyph } from './stretch.js'
+import { emptyBox, LAYOUT_LIMITS, LayoutError, type Box, type Style } from './types.js'
 
 export class Ctx {
   private items = 0

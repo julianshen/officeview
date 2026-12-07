@@ -3,11 +3,11 @@
  * `m:grow`, `m:subHide`, `m:supHide`). OMML wins over "movable limits": `limLoc` applies inline and in display alike.
  * The n-ary's base is not part of its head box; the row lays it out after the head (an `op` atom) with TeX spacing.
  */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { placeScripts } from './scripts'
-import { decorate, place, smaller, type Ctx } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { placeScripts } from './scripts.js'
+import { decorate, place, smaller, type Ctx } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Nary = Extract<MathNode, { kind: 'nary' }>
 type Lim = Extract<MathNode, { kind: 'limLow' | 'limUpp' }>

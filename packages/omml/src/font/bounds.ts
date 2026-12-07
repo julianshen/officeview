@@ -2,7 +2,7 @@
  * Exact outline bounds, including cubic extrema, computed as fontTools' BoundsPen does (same formulas, same order),
  * so they agree with its oracle to the last bit in practice.
  */
-import type { GlyphOutline } from './charstring'
+import type { GlyphOutline } from './charstring.js'
 
 export type GlyphBounds = { xMin: number; yMin: number; xMax: number; yMax: number }
 

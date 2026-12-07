@@ -1,8 +1,8 @@
 /** Fractions (MathML Core `mfrac`; OMML `m:type` bar, noBar, skw, lin). */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { decorate, fitVertical, place, smaller } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { decorate, fitVertical, place, smaller } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Frac = Extract<MathNode, { kind: 'frac' }>
 

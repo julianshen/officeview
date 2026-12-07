@@ -2,14 +2,14 @@
  * `loadFont`: an OpenType font with a MATH table and CFF outlines, read into a `MathFont`. Bad bytes refuse with a
  * reason; nothing here or on a returned font throws.
  */
-import { outlineBounds, type GlyphBounds } from './bounds'
-import { CffRefusal, readCff, type CffFont } from './cff'
-import { drawGlyph, type GlyphOutline } from './charstring'
-import { readCmap, type CodePointMap } from './cmap'
-import { readSsty } from './gsub'
-import { readMathTable, type GlyphConstruction, type MathKernCorner, type MathTable } from './math-table'
-import { FontReadError, Reader } from './reader'
-import { readDirectory, type TableDirectory } from './sfnt'
+import { outlineBounds, type GlyphBounds } from './bounds.js'
+import { CffRefusal, readCff, type CffFont } from './cff.js'
+import { drawGlyph, type GlyphOutline } from './charstring.js'
+import { readCmap, type CodePointMap } from './cmap.js'
+import { readSsty } from './gsub.js'
+import { readMathTable, type GlyphConstruction, type MathKernCorner, type MathTable } from './math-table.js'
+import { FontReadError, Reader } from './reader.js'
+import { readDirectory, type TableDirectory } from './sfnt.js'
 
 export type FontRefusal = {
   refused: true

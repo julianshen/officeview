@@ -3,7 +3,7 @@
  * (0,3). Everything is read at load, so lookups never touch the font bytes and cannot fail. Each subtable is read only
  * within its declared length, and groups or segments must be in order without overlap, so load work is bounded.
  */
-import { FontReadError, type Reader } from './reader'
+import { FontReadError, type Reader } from './reader.js'
 
 export type CodePointMap = (cp: number) => number
 

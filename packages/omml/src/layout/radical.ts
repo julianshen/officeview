@@ -1,8 +1,8 @@
 /** Radicals (MathML Core `msqrt` / `mroot`; OMML `m:degHide`). */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { decorate, place, smaller } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { decorate, place, smaller } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 type Rad = Extract<MathNode, { kind: 'rad' }>
 

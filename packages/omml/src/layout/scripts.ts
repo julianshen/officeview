@@ -1,8 +1,8 @@
 /** Scripts (MathML Core `msub` / `msup` / `msubsup`, with italic correction and MATH kerning on a glyph base). */
-import type { MathNode } from '../tree'
-import type { Layout } from './layout'
-import { place, smaller, type Ctx } from './style'
-import { emptyBox, type Box, type Style } from './types'
+import type { MathNode } from '../tree.js'
+import type { Layout } from './layout.js'
+import { place, smaller, type Ctx } from './style.js'
+import { emptyBox, type Box, type Style } from './types.js'
 
 export type ScriptOptions = { alnScr: boolean; largeOp: boolean }
 

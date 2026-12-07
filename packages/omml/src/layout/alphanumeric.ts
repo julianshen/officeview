@@ -3,7 +3,7 @@
  * its Mathematical Alphanumeric Symbols code point (Unicode U+1D400–U+1D7FF), including the letters that live in
  * Letterlike Symbols instead. A pair the block lacks (script Greek, italic digits…) keeps the plain code point.
  */
-import type { RunStyle } from '../tree'
+import type { RunStyle } from '../tree.js'
 
 type Sty = 'p' | 'b' | 'i' | 'bi'
 type Scr = RunStyle['scr']

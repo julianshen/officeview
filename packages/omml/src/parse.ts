@@ -3,11 +3,11 @@
  * tree cannot represent faithfully refuses with a reason instead of being flattened or guessed: a refused equation
  * falls back to its caller's text, while a misread one would be drawn confidently wrong.
  */
-import { OMML_LIMITS } from './limits'
-import type { MathNode, MathRow, MathTree, ParseRefusal, RunStyle, WordRunProps } from './tree'
-import { A_NS, M_NS, W_NS } from './xml/names'
-import type { OmmlNodeLike } from './xml/node'
-import { XML_LIMITS, readXml } from './xml/read'
+import { OMML_LIMITS } from './limits.js'
+import type { MathNode, MathRow, MathTree, ParseRefusal, RunStyle, WordRunProps } from './tree.js'
+import { A_NS, M_NS, W_NS } from './xml/names.js'
+import type { OmmlNodeLike } from './xml/node.js'
+import { XML_LIMITS, readXml } from './xml/read.js'
 
 /** Every element ECMA-376 Part 1 §22.1.2 defines. */
 const KNOWN_MATH = new Set(('acc accPr aln alnScr argPr argSz bar barPr baseJc begChr borderBox borderBoxPr box boxPr brk brkBin brkBinSub ' +
