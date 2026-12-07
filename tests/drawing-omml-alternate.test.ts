@@ -30,19 +30,19 @@ async function open(format: ChartDocFormat, objects: ChartDocObject[], edit?: (x
 const pptx = async (objects: ChartDocObject[], edit?: (xml: string) => string) => { const { pkg, doc } = await open('pptx', objects, edit); return { pkg, doc: doc as Awaited<ReturnType<typeof parsePptx>> } }
 const xlsx = async (objects: ChartDocObject[], edit?: (xml: string) => string) => { const { pkg, doc } = await open('xlsx', objects, edit); return { pkg, doc: doc as Awaited<ReturnType<typeof parseXlsx>> } }
 
-/** Everything the parse produced and the drawing context it left behind, without the kept Choice (and the workbook's wall-clock reading). */
+/** Everything the parse produced and the drawing context it left behind, without the kept Choice (and the workbook's wall-clock reading and machine time zone). */
 function digestWithoutAlternate(pkg: OfficePackage, doc: unknown): string {
   const context = drawingPartContext(pkg)
   const json = JSON.stringify({ doc, context: { nodes: context.nodes, diagnostics: context.diagnostics, coverage: context.coverage } },
-    (key, value) => key === 'mathAlternate' || key === 'epochNowMs' ? undefined : value instanceof Uint8Array ? `bytes:${value.length}` : value)
+    (key, value) => key === 'mathAlternate' || key === 'epochNowMs' || key === 'timeZone' ? undefined : value instanceof Uint8Array ? `bytes:${value.length}` : value)
   return createHash('sha256').update(json).digest('hex')
 }
-/** Digests of what the parsers produced for these documents before the Choice was kept (generated from the code at b5b96bfa). */
+/** Digests of what the parsers produced for these documents before the Choice was kept (generated from the code at b5b96bfa; the workbook digests were regenerated at 16177958 once `timeZone` was left out, which changes nothing else since that output equalled b5b96bfa's under the local zone). */
 const BEFORE = {
   pptxWithFallback: 'bafc0fa6f2f3c2d037e0519ef17f98fd4ad81929b96318b4ecc6b3ac9f175c31',
   pptxWithoutFallback: '23f52994c2d69146a4cd0d3c6b775f80ed6ed253c5699d54de8c6f3e9756b4ad',
-  xlsxWithFallback: 'b645974434eab4a45cbc9d3c5ac5475759af8d306d87b078b6aa3e309a18fdf7',
-  xlsxWithoutFallback: 'f9f12f832b70d8f8d790103347e7416ced0952ed8193f377b3d9d7a510ad3456',
+  xlsxWithFallback: '9f9e312f3233eaf4d233b17b9eac6257dab03fb666466d096720100292aeb6db',
+  xlsxWithoutFallback: '83c62c539f68961c0ef6f0380ffd981297d5ac3af7211338f2267413992a9c07',
 }
 
 const firstRun = (shape: PptxShape) => shape.textBody!.paragraphs[0].runs[0]
