@@ -114,16 +114,42 @@ describe('publish (officeview)', () => {
   })
 })
 
+/** The text of one top-level job (`  <name>:` under `jobs:`) up to the next job or the end of the file. */
+const jobText = (text: string, name: string): string => {
+  const from = text.indexOf(`\n  ${name}:\n`)
+  if (from < 0) return ''
+  const rest = text.slice(from + 1)
+  const next = rest.slice(1).search(/\n {2}[A-Za-z_][\w-]*:\n/)
+  return next < 0 ? rest : rest.slice(0, next + 1)
+}
+
 describe('publish-omml publishes through npm trusted publishing', () => {
   const text = read('publish-omml.yml')
+  const build = jobText(text, 'build'), publish = jobText(text, 'publish')
 
-  it('gets an npm that can exchange the GitHub OIDC token (11.5.1 or later) before publishing', () => {
-    const upgrade = text.indexOf('npm install --global npm@^11.5.1')
-    expect(upgrade).toBeGreaterThan(text.indexOf('uses: actions/setup-node@'))
-    expect(upgrade).toBeLessThan(text.indexOf('npm publish packages/omml/pack'))
+  it('splits a credential-free build job from the publish job', () => {
+    expect(build).toContain('bun install --frozen-lockfile')
+    expect(build).toContain('bun run smoke:omml packages/omml/pack')
+    expect(build).not.toContain('id-token')
+    expect(build).not.toContain('secrets.')
+    expect(build).not.toContain('npm publish')
   })
 
-  it('lets the job request an OIDC token', () => {
-    expect(text).toMatch(/^\s+id-token: write\b/m)
+  it('the publish job runs only npm: it needs the build, downloads its output and publishes it', () => {
+    expect(publish).toMatch(/^ {4}needs: build$/m)
+    expect(publish).toMatch(/^ {4}if: needs\.build\.outputs\.skip != 'true'$/m)
+    expect(publish).toMatch(/^\s+id-token: write\b/m)
+    expect(publish).toContain('uses: actions/download-artifact@')
+    expect(publish).toContain('npm publish packages/omml/pack --provenance --access public')
+    expect(publish).not.toContain('actions/checkout')
+    expect(publish).not.toMatch(/run: bun/)
+  })
+
+  it('pins the exact npm (11.5.1 or later, for OIDC) before publishing', () => {
+    const pin = publish.match(/npm install --global npm@(\d+)\.(\d+)\.(\d+)$/m)
+    expect(pin).not.toBeNull()
+    const [major, minor, patch] = pin!.slice(1).map(Number)
+    expect(major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)))).toBe(true)
+    expect(publish.indexOf(pin![0])).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
   })
 })

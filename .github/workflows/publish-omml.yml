@@ -13,9 +13,12 @@
 # What is published is the generated directory packages/omml/pack, never the
 # workspace folder (which stays private).
 #
-# Needs the repository secret NPM_ORG_TOKEN: an npm Automation (or granular
-# publish) token that can publish under the @officeview scope. Never commit
-# the token itself.
+# Two jobs. `build` holds no credential: it checks, tests, builds and
+# smoke-tests, then uploads the publish directory. `publish` only downloads
+# that directory and runs `npm publish`, through npm trusted publishing (the
+# job's GitHub OIDC token, configured on npmjs.com for this repo and workflow
+# file). NPM_ORG_TOKEN is a transitional fallback, deleted once a release has
+# gone through trusted publishing. Never commit a token.
 
 name: publish-omml
 
@@ -35,14 +38,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: build, smoke-test and publish @officeview/omml to npm
+  build:
+    name: check, build and smoke-test @officeview/omml
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'omml-v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write # npm trusted publishing and provenance
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -54,16 +58,10 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      - name: Set up Node for npm publish
+      - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
-
-      # npm trusted publishing (configured on npmjs.com for this repo and workflow) needs npm 11.5.1 or later to trade
-      # the job's GitHub OIDC token for a publish credential; Node 22 ships npm 10.
-      - name: Upgrade npm for trusted publishing
-        run: npm install --global npm@^11.5.1
 
       - name: Check this run may publish
         env:
@@ -130,8 +128,42 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: bun run smoke:omml packages/omml/pack
 
-      - name: Publish
+      - name: Upload the publish directory
         if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: omml-pack
+          path: packages/omml/pack
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish @officeview/omml to npm
+    needs: build
+    if: needs.build.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - name: Set up Node for npm publish
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later (Node 22 ships npm 10). Pinned exactly; bump it deliberately.
+      - name: Install the pinned npm for trusted publishing
+        run: npm install --global npm@11.21.3
+
+      - name: Download the publish directory
+        uses: actions/download-artifact@v4
+        with:
+          name: omml-pack
+          path: packages/omml/pack
+
+      - name: Publish
         env:
           # Transitional fallback only: npm uses trusted publishing (OIDC) when it can. Once a release has published
           # through it, the owner deletes the NPM_ORG_TOKEN secret, and this then evaluates to an empty string.
