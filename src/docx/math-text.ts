@@ -152,31 +152,29 @@ function linearText(node: XmlNode, reading: Reading): string {
 }
 
 /**
- * The letterlike symbols that stand in the holes of the Mathematical Alphanumeric Symbols block (script, fraktur and
- * double-struck letters Unicode had encoded before it, and italic h).
+ * `text` with Office's automatic math italic undone: Mathematical Italic Latin (U+1D434–U+1D467, with its hole
+ * U+210E ℎ) and Mathematical Italic Greek (U+1D6E2–U+1D71B) as their plain letters. PowerPoint and Excel write a
+ * typed letter that way; any other style (bold, script, fraktur, double-struck ℝ, sans-serif, monospace) is a letter
+ * the author chose and stays as written.
  */
-const MATH_LETTERLIKE = new Set([0x210E, 0x212C, 0x2130, 0x2131, 0x210B, 0x2110, 0x2112, 0x2133, 0x211B, 0x212F, 0x210A, 0x2134,
-  0x212D, 0x210C, 0x2111, 0x211C, 0x2128, 0x2102, 0x210D, 0x2115, 0x2119, 0x211A, 0x211D, 0x2124])
-
-/** `text` with each Mathematical Alphanumeric Symbol (U+1D400–U+1D7FF, and the holes' letterlike symbols) as its plain letter or digit. */
-function foldMathAlphanumerics(text: string): string {
+function foldMathItalic(text: string): string {
   let out = ''
   for (const ch of text) {
     const cp = ch.codePointAt(0)!
-    out += (cp >= 0x1D400 && cp <= 0x1D7FF) || MATH_LETTERLIKE.has(cp) ? ch.normalize('NFKC') : ch
+    out += (cp >= 0x1D434 && cp <= 0x1D467) || cp === 0x210E || (cp >= 0x1D6E2 && cp <= 0x1D71B) ? ch.normalize('NFKC') : ch
   }
   return out
 }
 
 /**
  * The text recorded for an equation drawn as paths (search, copy, screen readers): its linear text with only what is
- * drawn, so a hidden n-ary limit or radical degree is not served, and with PowerPoint's and Excel's math letters
- * (𝑐𝑚, 𝑥) as plain letters and digits, so a search for "cm" finds them. The drawing reads the equation itself, never
- * this text. A Word equation shown as linear text (no `officeMath`, or refused) keeps `ommlLinearText`, which is what
- * is shown in its place.
+ * drawn, so a hidden n-ary limit or radical degree is not served, and with PowerPoint's and Excel's automatic math
+ * italic (𝑐𝑚, 𝑥, 𝜋) as plain letters, so a search for "cm" finds them (`foldMathItalic`; ℝ stays ℝ). The drawing
+ * reads the equation itself, never this text. A Word equation shown as linear text (no `officeMath`, or refused) keeps
+ * `ommlLinearText`, which is what is shown in its place.
  */
 export function drawnEquationText(node: XmlNode): string {
-  return foldMathAlphanumerics(linearText(node, 'shown'))
+  return foldMathItalic(linearText(node, 'shown'))
 }
 
 /**

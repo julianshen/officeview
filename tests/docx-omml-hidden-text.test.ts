@@ -116,3 +116,13 @@ describe('Word linear text is recorded unchanged where it is what is shown', () 
     expect(announced(pages)).toEqual([])
   })
 })
+
+describe('a Word equation drawn as paths keeps the letters its author chose', () => {
+  it('x∈ℝ records ℝ, not R', async () => {
+    const doc = await load(`<w:p>${wr('Domain ')}<m:oMath>${mr('x∈ℝ')}</m:oMath></w:p>`)
+    const pages = laid(doc, true)
+    expect(pages[0].diagnostics ?? []).not.toContain('math-linear-fallback')
+    expect((await recorded(pages)).join('\n')).toContain('x∈ℝ')
+    expect(announced(pages)).toEqual(['x∈ℝ'])
+  })
+})

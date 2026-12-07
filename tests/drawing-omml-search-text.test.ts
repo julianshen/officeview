@@ -53,7 +53,7 @@ describe('drawnEquationText folding', () => {
   it('maps Mathematical Alphanumeric Symbols and their letterlike holes to plain letters and digits', () => {
     // Italic, bold, script, fraktur, double-struck, monospace letters; bold digits; the holes ℎ ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ ℯ ℊ ℴ ℭ ℌ ℑ ℜ ℨ ℂ ℍ ℕ ℙ ℚ ℝ ℤ.
     const node = equation(run('𝑎𝐛𝒸𝔡𝕖𝚏𝟒𝟗ℎℬℰℱℋℐℒℳℛℯℊℴℭℌℑℜℨℂℍℕℙℚℝℤ'))
-    expect(drawnEquationText(node)).toBe('abcdef49hBEFHILMRegoCHIRZCHNPQRZ')
+    expect(drawnEquationText(node)).toBe('a𝐛𝒸𝔡𝕖𝚏𝟒𝟗hℬℰℱℋℐℒℳℛℯℊℴℭℌℑℜℨℂℍℕℙℚℝℤ')
   })
 
   it('leaves everything else as written: other letterlike symbols, operators, superscripts, plain Greek', () => {
