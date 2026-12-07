@@ -4,7 +4,6 @@
  * publishes @officeview/omml. Each workflow's job guard keeps it out of the other's releases. These tests read the
  * workflow files as text (the repo has no YAML dependency).
  */
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -12,9 +11,6 @@ import { describe, expect, it } from 'vitest'
 const read = (name: string): string => readFileSync(join(__dirname, '..', '.github', 'workflows', name), 'utf8')
 
 const GUARD = "    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')\n"
-// sha256 of .github/workflows/publish.yml at 18c1fc93, before the guard line was added:
-//   git show 18c1fc93:.github/workflows/publish.yml | shasum -a 256
-const PUBLISH_YML_AT_18C1FC93 = '8c1fbfc226256ea42f0f0fe73361ff139c710e97b2be8678e17a2ee5546832b3'
 
 const indentOf = (line: string): number => line.length - line.trimStart().length
 
@@ -107,9 +103,75 @@ describe('publish (officeview)', () => {
     expect(text).toContain("!startsWith(github.event.release.tag_name, 'omml-v')")
   })
 
-  it('is otherwise unchanged', () => {
+  // Owner-approved 2026-12-07: this test used to pin publish.yml byte for byte (apart from the omml guard line). It now
+  // pins what matters, so the release-ref guard below could be added.
+  it('keeps the tag check, the already-published skip and the NPM_TOKEN publish', () => {
     expect(text.split(GUARD).length - 1).toBe(1)
-    const without = text.replace(GUARD, '')
-    expect(createHash('sha256').update(without).digest('hex')).toBe(PUBLISH_YML_AT_18C1FC93)
+    expect(text).toContain('${TAG#v}')
+    expect(text).toContain('npm view "officeview@$version"')
+    expect(text).toContain('NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}')
+    expect(text).toContain('npm publish --provenance --access public')
+  })
+
+  it('publishes only from main: a manual run must be on main and a release commit must be on main', () => {
+    const publishAt = text.indexOf('npm publish --provenance')
+    expect(text).toMatch(/fetch-depth: 0/)
+    expect(text).toMatch(/^\s+REF: \$\{\{ github\.ref \}\}$/m)
+    expect(text).toContain('"$REF" != "refs/heads/main"')
+    expect(text).toContain('git fetch origin main')
+    expect(text).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main')
+    expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(publishAt)
+    expect(text.indexOf('git merge-base --is-ancestor')).toBeLessThan(publishAt)
+    expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(text.indexOf('bun install --frozen-lockfile'))
+  })
+})
+
+/** The text of one top-level job (`  <name>:` under `jobs:`) up to the next job or the end of the file. */
+const jobText = (text: string, name: string): string => {
+  const from = text.indexOf(`\n  ${name}:\n`)
+  if (from < 0) return ''
+  const rest = text.slice(from + 1)
+  const next = rest.slice(1).search(/\n {2}[A-Za-z_][\w-]*:\n/)
+  return next < 0 ? rest : rest.slice(0, next + 1)
+}
+
+describe('publish-omml publishes through npm trusted publishing', () => {
+  const text = read('publish-omml.yml')
+  const build = jobText(text, 'build'), publish = jobText(text, 'publish')
+
+  it('splits a credential-free build job from the publish job', () => {
+    expect(build).toContain('bun install --frozen-lockfile')
+    expect(build).toContain('bun run smoke:omml packages/omml/pack')
+    expect(build).not.toContain('id-token')
+    expect(build).not.toContain('secrets.')
+    expect(build).not.toContain('npm publish')
+  })
+
+  it('the publish job runs only npm: it needs the build, downloads its output and publishes it', () => {
+    expect(publish).toMatch(/^ {4}needs: build$/m)
+    expect(publish).toMatch(/^ {4}if: needs\.build\.outputs\.skip != 'true'$/m)
+    expect(publish).toMatch(/^\s+id-token: write\b/m)
+    expect(publish).toContain('uses: actions/download-artifact@')
+    expect(publish).toContain('npm publish packages/omml/pack --provenance --access public')
+    expect(publish).not.toContain('actions/checkout')
+    expect(publish).not.toMatch(/run: bun/)
+  })
+
+  it('pins the exact npm (11.5.1 or later, for OIDC) before publishing', () => {
+    const pin = publish.match(/npm install --global npm@(\d+)\.(\d+)\.(\d+)$/m)
+    expect(pin).not.toBeNull()
+    const [major, minor, patch] = pin!.slice(1).map(Number)
+    expect(major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)))).toBe(true)
+    expect(publish.indexOf(pin![0])).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
+  })
+
+  it('publishes without running any package script, and refuses a manifest that declares scripts', () => {
+    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts$/m)
+    // Read as data (never through require(), which would run a .js reached through a symlink or a directory).
+    expect(publish).not.toMatch(/require\(['"][^'"]*pack\/package\.json/)
+    expect(publish).toContain('[ -f packages/omml/pack/package.json ] && [ ! -L packages/omml/pack/package.json ]')
+    const refuse = publish.indexOf("JSON.parse(require('node:fs').readFileSync('packages/omml/pack/package.json', 'utf8'))")
+    expect(refuse).toBeGreaterThan(publish.indexOf('uses: actions/download-artifact@'))
+    expect(refuse).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
   })
 })

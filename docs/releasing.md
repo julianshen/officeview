@@ -3,10 +3,10 @@
 Two packages are published from this repository, each by its own workflow. Both run when a GitHub release is
 published (or by hand from the Actions tab), and the release tag's prefix decides which one runs.
 
-| Package | Release tag | Workflow | npm token secret |
+| Package | Release tag | Workflow | npm credential |
 | --- | --- | --- | --- |
 | `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | `NPM_TOKEN` |
-| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | `NPM_ORG_TOKEN` |
+| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | npm trusted publishing (OIDC); `NPM_ORG_TOKEN` as a transitional fallback |
 
 An `omml-v*` release does not run the officeview `publish` job, and a `v*` release does not run `publish-omml`.
 Never commit a token; the secrets live in the repository settings.
@@ -16,7 +16,8 @@ Never commit a token; the secrets live in the repository settings.
 1. Bump `version` in `package.json` and merge that to `main`.
 2. Create a GitHub release from the UI with a new tag `v<version>`. The tag must match `package.json`: the workflow
    fails with an error if it does not.
-3. Watch the `publish` workflow. It skips the publish if that version is already on npm, and otherwise runs
+3. Watch the `publish` workflow. It publishes only `main`: a manual run must be on `main`, and a release's commit must
+   be on `main`, or it fails before installing anything. It skips the publish if that version is already on npm, and otherwise runs
    `npm publish --provenance --access public` (the `prepublishOnly` script runs `bun run build`).
 
 A `v*` release does not publish `@officeview/omml`. officeview keeps bundling omml into its own `dist`, so an
@@ -50,13 +51,28 @@ Guards in `publish-omml`, all checked before anything is published:
   so a third release published while one runs and one waits replaces the waiting one. Wait for the `publish-omml` run
   to finish before publishing the next release.
 
-If the publish fails for authentication, fix the `NPM_ORG_TOKEN` repository secret and re-run the workflow.
+`@officeview/omml` publishes through npm trusted publishing: npmjs.com trusts `julianshen/officeview`'s
+`publish-omml.yml`, and the job (with `id-token: write` and npm 11.5.1 or later) trades its GitHub OIDC token for the
+publish credential. No long-lived token is needed. `NPM_ORG_TOKEN` is still passed as a fallback until a release has
+published through trusted publishing; after that, delete the `NPM_ORG_TOKEN` repository secret. If a publish fails for
+authentication, check the Trusted Publisher settings on the package's npm page (repository and workflow file name
+must match exactly) and re-run the workflow.
+
+## What the on-main checks do and don't protect against
+
+The on-main checks in both workflows stop mistakes: a release cut from the wrong branch, or a manual run on a feature
+branch. They are not a boundary against someone with write access. A release runs the workflow file from its own tagged
+commit, so whoever can push that commit can also edit the check away, or point a confusingly named ref such as a tag
+`origin/main` at their own commit. Enforcing "only main" against such a person takes repository settings, listed
+below.
 
 ## Follow-ups (owner-side hardening, not done yet)
 
-- `NPM_ORG_TOKEN` is a repository-level secret by the owner's choice; a protected GitHub environment or npm trusted
-  publishing would narrow its reach later.
-- Move to npm trusted publishing (OIDC) so no long-lived token is needed.
-- Limit the token to the `@officeview/omml` package.
-- `publish.yml` has the same gap as `publish-omml` had: a manual run on any branch can publish that branch's version.
-  It has no ref or version guard yet.
+- Add tag rulesets so only maintainers can create `v*` and `omml-v*` tags (and no tag can shadow a branch name such as
+  `origin/main`).
+- Optionally, run the publish jobs in a protected GitHub environment that allows only `main` and those tags, with a
+  required reviewer, and bind npm's trusted publisher for `@officeview/omml` to that environment.
+
+- Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing, then drop the
+  fallback line from `publish-omml.yml`.
+- Consider npm trusted publishing for `officeview` too (`publish.yml` still uses `NPM_TOKEN`).
