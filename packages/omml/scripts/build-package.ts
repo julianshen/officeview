@@ -15,6 +15,13 @@ const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
 const FONT_FILES = ['STIXTwoMath-Regular.otf', 'OFL.txt', 'PROVENANCE.json']
 
+/**
+ * Written first into every build directory, so a later build deletes only directories this script made. Not in the
+ * manifest's files list, so npm never packs it.
+ */
+export const BUILD_MARKER = '.omml-build'
+export const BUILD_MARKER_CONTENT = 'built by packages/omml/scripts/build-package.ts; safe to delete and rebuild\n'
+
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
     const path = join(dir, name)
@@ -64,9 +71,9 @@ function realPath(path: string): string {
 const isSameOrAncestor = (candidate: string, of: string): boolean => of === candidate || of.startsWith(candidate.endsWith(sep) ? candidate : candidate + sep)
 
 function isEarlierBuild(dir: string): boolean {
-  if (existsSync(join(dir, 'src'))) return false
+  const marker = join(dir, BUILD_MARKER)
   try {
-    return readJson(join(dir, 'package.json')).name === '@officeview/omml'
+    return statSync(marker).isFile() && readFileSync(marker, 'utf8') === BUILD_MARKER_CONTENT
   } catch {
     return false
   }
@@ -74,7 +81,8 @@ function isEarlierBuild(dir: string): boolean {
 
 /**
  * Throws, before anything is deleted, unless `outDir` is safe to clear: not the repo root, the package folder or an
- * ancestor of either, and either missing, an empty directory or an earlier build (an @officeview/omml manifest, no src/).
+ * ancestor of either, and either missing, an empty directory or an earlier build (it holds this script's marker file).
+ * An unpacked tarball or a copy has no marker, so it is refused even when its manifest names @officeview/omml.
  */
 export function assertSafeOutDir(outDir: string): void {
   const out = realPath(resolve(outDir))
@@ -83,7 +91,7 @@ export function assertSafeOutDir(outDir: string): void {
   }
   if (!existsSync(out)) return
   if (!statSync(out).isDirectory()) throw new Error(`refusing to build into ${out}: it is not a directory`)
-  if (readdirSync(out).length > 0 && !isEarlierBuild(out)) throw new Error(`refusing to build into ${out}: it is a non-empty directory that is not an earlier build`)
+  if (readdirSync(out).length > 0 && !isEarlierBuild(out)) throw new Error(`refusing to build into ${out}: it is a non-empty directory without the ${BUILD_MARKER} marker of an earlier build; delete it yourself or pick another directory`)
 }
 
 export async function buildPackage(outDir: string): Promise<{ files: string[]; bytes: number; fontBytes: number }> {
@@ -91,6 +99,8 @@ export async function buildPackage(outDir: string): Promise<{ files: string[]; b
   assertSafeOutDir(out)
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
+  // Before anything else, so an interrupted build still leaves a directory the next build may clear.
+  writeFileSync(join(out, BUILD_MARKER), BUILD_MARKER_CONTENT)
 
   // The repo's own TypeScript, run by whichever runtime runs this script (Node under vitest, Bun from the CLI).
   const tsc = createRequire(join(repoRoot, 'package.json')).resolve('typescript/bin/tsc')
@@ -103,7 +113,7 @@ export async function buildPackage(outDir: string): Promise<{ files: string[]; b
   copyFileSync(join(repoRoot, 'LICENSE'), join(out, 'LICENSE'))
   writeFileSync(join(out, 'package.json'), `${JSON.stringify(manifest(), null, 2)}\n`)
 
-  const files = filesUnder(out).map(path => relative(out, path).split('\\').join('/')).sort()
+  const files = filesUnder(out).map(path => relative(out, path).split('\\').join('/')).filter(f => f !== BUILD_MARKER).sort()
   const bytes = files.reduce((sum, f) => sum + statSync(join(out, f)).size, 0)
   const fontBytes = statSync(join(out, 'fonts', 'STIXTwoMath-Regular.otf')).size
   return { files, bytes, fontBytes }

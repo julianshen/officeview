@@ -15,7 +15,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildPackage } from './build-package'
+import { BUILD_MARKER, buildPackage } from './build-package'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
@@ -159,7 +159,10 @@ function checkFiles(packDir: string, temp: string): string {
   const paths = listing[0].files.map(file => file.path)
   const leaked = paths.filter(path => /^(src|tests|scripts)\//.test(path))
   if (leaked.length > 0) throw new Error(`the tarball lists ${leaked.join(', ')}`)
-  return `${paths.length} files, none under src/, tests/ or scripts/`
+  // The marker is on disk in every build, so its absence from the listing is the files list at work.
+  if (!existsSync(join(packDir, BUILD_MARKER))) throw new Error(`${packDir} has no ${BUILD_MARKER}; is it a build-package.ts build?`)
+  if (paths.includes(BUILD_MARKER)) throw new Error(`the tarball lists the build marker ${BUILD_MARKER}`)
+  return `${paths.length} files, none under src/, tests/ or scripts/, no ${BUILD_MARKER}`
 }
 
 async function main(): Promise<number> {

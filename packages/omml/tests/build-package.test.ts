@@ -83,7 +83,8 @@ describe('the publish directory', () => {
     for (const expected of ['fonts/OFL.txt', 'fonts/PROVENANCE.json', 'fonts/STIXTwoMath-Regular.otf', 'LICENSE', 'README.md', 'package.json', 'dist/index.js', 'dist/index.d.ts', 'dist/stix.js', 'dist/stix.d.ts']) {
       expect(files).toContain(expected)
     }
-    expect(files.filter(f => !/^(dist\/|fonts\/|LICENSE$|README\.md$|package\.json$)/.test(f))).toEqual([])
+    // The build's ownership marker is the one file outside those roots; the manifest's files list keeps it out of the tarball.
+    expect(files.filter(f => !/^(dist\/|fonts\/|LICENSE$|README\.md$|package\.json$)/.test(f) && f !== build.BUILD_MARKER)).toEqual([])
     expect(files.filter(f => f.endsWith('env.d.ts'))).toEqual([])
   })
 
@@ -155,6 +156,44 @@ describe('the build refuses to delete what is not its own', () => {
       rmSync(temp, { recursive: true, force: true })
     }
   })
+
+  it('refuses an unmarked directory holding an @officeview/omml manifest (an unpacked tarball), and leaves it alone', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'omml-unpacked-'))
+    try {
+      const unpacked = join(temp, 'package')
+      mkdirSync(join(unpacked, 'dist'), { recursive: true })
+      const manifestText = JSON.stringify({ name: '@officeview/omml', version: '0.1.0' })
+      writeFileSync(join(unpacked, 'package.json'), manifestText)
+      writeFileSync(join(unpacked, 'dist', 'index.js'), 'export {}\n')
+      writeFileSync(join(unpacked, 'notes.txt'), 'my notes')
+      await expect(buildPackage(unpacked)).rejects.toThrow(/refus/i)
+      expect(readFileSync(join(unpacked, 'notes.txt'), 'utf8')).toBe('my notes')
+      expect(readFileSync(join(unpacked, 'package.json'), 'utf8')).toBe(manifestText)
+
+      // A marker file with the wrong content is not the build's.
+      writeFileSync(join(unpacked, build.BUILD_MARKER), 'something else\n')
+      await expect(buildPackage(unpacked)).rejects.toThrow(/refus/i)
+      expect(readFileSync(join(unpacked, 'notes.txt'), 'utf8')).toBe('my notes')
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('marks every build, keeps the marker out of the reported files and out of the manifest files list', async () => {
+    expect(typeof build.BUILD_MARKER).toBe('string')
+    expect(typeof build.BUILD_MARKER_CONTENT).toBe('string')
+    const temp = mkdtempSync(join(tmpdir(), 'omml-marker-'))
+    try {
+      const { files, bytes } = await buildPackage(join(temp, 'pack'))
+      expect(readFileSync(join(temp, 'pack', build.BUILD_MARKER), 'utf8')).toBe(build.BUILD_MARKER_CONTENT)
+      const built = JSON.parse(readFileSync(join(temp, 'pack', 'package.json'), 'utf8')) as { files: string[] }
+      expect(built.files.some(entry => build.BUILD_MARKER.startsWith(entry))).toBe(false)
+      expect(files).not.toContain(build.BUILD_MARKER)
+      expect(bytes).toBe(files.reduce((sum, f) => sum + statSync(join(temp, 'pack', f)).size, 0))
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }, 180_000)
 
   it('rebuilds over an earlier build and into an empty directory', async () => {
     const temp = mkdtempSync(join(tmpdir(), 'omml-rebuild-'))
