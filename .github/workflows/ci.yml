@@ -74,6 +74,11 @@ jobs:
       - name: Test the omml package
         run: bun run test:omml
 
+      # Packs the build, installs the tarball offline into a consumer outside the repo, then checks Node, tsc, Vite and
+      # the file list. The runner's preinstalled Node and npm suffice: node runs only the plain .mjs check.
+      - name: Smoke-test the packed omml package
+        run: bun run smoke:omml
+
       # The corpus report below parses and paints the real files.
       - name: Fetch the real-file corpus
         run: bun scripts/fetch-corpus.ts
