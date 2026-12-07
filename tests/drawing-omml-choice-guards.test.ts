@@ -191,3 +191,32 @@ describe('equation Choices kept beside their pictures are bounded by the drawing
     }
   }, PAINT_MS)
 })
+
+describe('an equation alternate nested inside an equation Choice', () => {
+  const ALTERNATE = /<mc:AlternateContent><mc:Choice Requires="a14">([\s\S]*?)<\/mc:Choice><mc:Fallback>([\s\S]*?)<\/mc:Fallback><\/mc:AlternateContent>/g
+  const fillerOf = (format: ChartDocFormat, n: number) => {
+    let out = ''
+    for (let k = 0; k < n; k++) out += format === 'pptx'
+      ? `<p:sp><p:nvSpPr><p:cNvPr id="${20000 + k}" name="f"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm></p:spPr></p:sp>`
+      : `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="${20000 + k}" name="f"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm></xdr:spPr></xdr:sp>`
+    return out
+  }
+  /** Each equation Choice also holds an equation alternate of its own, whose Choice is padded with `n` filler shapes. */
+  const nest = (format: ChartDocFormat, n: number) => (xml: string) => xml.replace(ALTERNATE, (_all, choice: string, fallback: string) =>
+    `<mc:AlternateContent><mc:Choice Requires="a14">${choice}<mc:AlternateContent><mc:Choice Requires="a14">${choice}${fillerOf(format, n)}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent></mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`)
+  type Kept = { children?: readonly Kept[]; mathAlternate?: { choice: readonly Kept[] } }
+  /** Every shape kept, inside groups and inside kept equation Choices at any depth. */
+  const kept = (shapes: readonly Kept[]): number => shapes.reduce((n, shape) => n + 1 + kept(shape.children ?? []) + kept(shape.mathAlternate?.choice ?? []), 0)
+
+  for (const format of ['pptx', 'xlsx'] as const) {
+    it(`${format}: what nested Choices keep on the side stays within one drawing node budget, and the fallbacks are drawn`, async () => {
+      const objects = [equation('a'), equation('b'), equation('c'), equation('d')]
+      const doc = await open(format, objects, nest(format, 4000))
+      const shapes = ('slides' in doc ? doc.slides[0].shapes : doc.sheets[0].drawings!) as unknown as Kept[]
+      expect(kept(shapes) - shapes.length).toBeLessThanOrEqual(10_000)
+      const on = await paint(doc, ON), off = await paint(await open(format, objects, nest(format, 4000)), OFF)
+      expect(off.green).toBeGreaterThan(1000)
+      expect(on.green).toBe(off.green)
+    }, PAINT_MS)
+  }
+})

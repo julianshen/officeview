@@ -38,6 +38,8 @@ export interface DrawingPartContext {
   shadowNodes?: number
   /** How many times `reserveDrawingNode` refused a node: a parse that saw it rise was cut short. */
   nodeRefusals?: number
+  /** A shadow parse is running: one inside it (an equation alternate nested in a Choice) does not run. */
+  shadowing?: boolean
 }
 const contexts = new WeakMap<OfficePackage, DrawingPartContext>()
 export function drawingPartContext(pkg: OfficePackage): DrawingPartContext {
@@ -74,7 +76,9 @@ function shadowPoint(pkg: OfficePackage): () => boolean {
   const nodes = context.nodes, diagnostics = context.diagnostics.length, coverage = { ...context.coverage }, placements = new Set(context.placements)
   const refusals = context.nodeRefusals ?? 0
   context.nodes = context.shadowNodes ?? 0
+  context.shadowing = true
   return () => {
+    context.shadowing = false
     const truncated = (context.nodeRefusals ?? 0) !== refusals || context.diagnostics.slice(diagnostics).some(issue => TRUNCATION_KINDS.has(issue.kind))
     context.shadowNodes = context.nodes
     context.nodes = nodes
@@ -84,13 +88,17 @@ function shadowPoint(pkg: OfficePackage): () => boolean {
     return truncated
   }
 }
-/** A shadow parse's result, and whether it read everything (`complete`); undefined when the shadow budget was already spent. */
+/**
+ * A shadow parse's result, and whether it read everything (`complete`); undefined when none ran: the shadow budget was
+ * already spent, or another shadow parse is running (a nested one would charge a budget the outer one then overwrites;
+ * an outer Choice holding a nested equation it did not read is never selected anyway, math-alternates).
+ */
 export type ShadowParse<T> = { value: T; complete: boolean } | undefined
-const shadowSpent = (pkg: OfficePackage) => (drawingPartContext(pkg).shadowNodes ?? 0) >= DOCUMENT_DRAWING_NODE_LIMIT
+const shadowSpent = (pkg: OfficePackage) => { const context = drawingPartContext(pkg); return !!context.shadowing || (context.shadowNodes ?? 0) >= DOCUMENT_DRAWING_NODE_LIMIT }
 /**
  * Runs a parse whose result is kept on the side: it leaves no charge, diagnostic or counter in the document's drawing
  * context. Its nodes are charged to the document's shadow budget (`shadowNodes`, one `DOCUMENT_DRAWING_NODE_LIMIT`
- * for all shadow parses together); once that is spent no further shadow parse runs.
+ * for all shadow parses together); once that is spent, or while another shadow parse runs, none runs.
  */
 export function shadowParse<T>(pkg: OfficePackage, parse: () => T): ShadowParse<T> {
   if (shadowSpent(pkg)) return undefined
