@@ -1,9 +1,9 @@
 # @officeview/omml
 
 Office Math (OMML, the `m:oMath` / `m:oMathPara` markup in `.docx`, `.pptx` and `.xlsx` files) parsed, laid out with
-the font's OpenType MATH table, and drawn onto any 2D canvas. It has no dependencies and uses no DOM or Node APIs, so
-it runs the same in browsers, Web Workers (with `OffscreenCanvas`), Node and Bun. The STIX Two Math font ships with
-it as a separate entry point.
+the font's OpenType MATH table, and drawn onto any 2D canvas. It has no dependencies and needs no DOM or Node APIs or
+type definitions, so it runs the same in browsers, Web Workers (with `OffscreenCanvas`), Node and Bun. The STIX Two
+Math font ships with it as a separate entry point.
 
 ## Install
 
@@ -25,7 +25,7 @@ import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
 const bytes = await (await fetch(stixTwoMathUrl().href)).arrayBuffer()
 // Node: read it from disk instead.
 //   import { readFile } from 'node:fs/promises'
-//   const bytes = await readFile(stixTwoMathUrl())
+//   const bytes = await readFile(new URL(stixTwoMathUrl().href))
 
 const font = loadFont(bytes)
 if ('refused' in font) throw new Error(`font: ${font.reason}: ${font.detail}`)
@@ -96,6 +96,6 @@ License 1.1; its licence text is in `fonts/OFL.txt` and its source and checksum 
 
 | | Bytes |
 | --- | --- |
-| Package, unpacked (82 files) | 1,065,763 |
+| Package, unpacked (82 files) | 1,065,798 |
 | STIX Two Math font | 838,652 |
-| Everything else (code, types, docs) | 227,111 |
+| Everything else (code, types, docs) | 227,146 |
