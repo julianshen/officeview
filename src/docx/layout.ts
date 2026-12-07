@@ -48,7 +48,8 @@ export interface Segment {
   /** Absolute page-space affine for direction-rotated glyphs. Absent means ordinary horizontal flow paint at the accumulated pen. */
   transform?: LocalAffine
   logical?: LogicalTextRange
-  /** An inline equation drawn in place of `text`, which stays its linear text for search, copy and screen readers. */
+  /** An equation (or one line of a display equation) drawn in place of `text`. When drawn, `text` is what it shows
+   * (`wordDrawnEquationText`: no hidden limit), recorded for search, copy and screen readers. */
   math?: DocxMathBox
   /** Paints `math`: the package's `draw`, carried from the math context so this module imports no math code. */
   drawMath?: DocxMathContext['draw']
