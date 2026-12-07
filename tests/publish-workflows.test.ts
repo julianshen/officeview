@@ -167,7 +167,10 @@ describe('publish-omml publishes through npm trusted publishing', () => {
 
   it('publishes without running any package script, and refuses a manifest that declares scripts', () => {
     expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts$/m)
-    const refuse = publish.indexOf("require('./packages/omml/pack/package.json').scripts")
+    // Read as data (never through require(), which would run a .js reached through a symlink or a directory).
+    expect(publish).not.toMatch(/require\(['"][^'"]*pack\/package\.json/)
+    expect(publish).toContain('[ -f packages/omml/pack/package.json ] && [ ! -L packages/omml/pack/package.json ]')
+    const refuse = publish.indexOf("JSON.parse(require('node:fs').readFileSync('packages/omml/pack/package.json', 'utf8'))")
     expect(refuse).toBeGreaterThan(publish.indexOf('uses: actions/download-artifact@'))
     expect(refuse).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
   })

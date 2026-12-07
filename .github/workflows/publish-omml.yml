@@ -167,8 +167,13 @@ jobs:
       # runs with --ignore-scripts, so no package script can run while this job holds the OIDC token.
       - name: Refuse a manifest that declares scripts
         run: |
-          if [ "$(node -p "JSON.stringify(require('./packages/omml/pack/package.json').scripts ?? null)")" != "null" ]; then
-            echo "::error::packages/omml/pack/package.json declares scripts; refusing to publish"
+          if ! { [ -f packages/omml/pack/package.json ] && [ ! -L packages/omml/pack/package.json ]; }; then
+            echo "::error::packages/omml/pack/package.json is not a regular file; refusing to publish"
+            exit 1
+          fi
+          # Read as data, never through require() (which would run a .js reached through a symlink or directory).
+          if ! node -e "const m = JSON.parse(require('node:fs').readFileSync('packages/omml/pack/package.json', 'utf8')); process.exit(m.scripts === undefined ? 0 : 1)"; then
+            echo "::error::packages/omml/pack/package.json declares scripts or is not valid JSON; refusing to publish"
             exit 1
           fi
 
