@@ -1,6 +1,9 @@
 /** Horizontal rich text layout in local pixels, independent of Canvas transforms. */
 import { emuToPx } from '../core/geometry'
+import type { MathBoxLike, MathContextLike, MathLayoutLike } from '../core/math-types'
 import { graphemes } from '../core/text-recording'
+import { getChildren, type XmlNode } from '../core/xml'
+import { drawnEquationText } from '../docx/math-text'
 import type { ThemeContext } from '../drawing/style'
 import type { DrawingInlineSlot, DrawingTextParagraph as PptxParagraph, DrawingTextBody as PptxTextBody, DrawingTextRun as PptxTextRun, DrawingTextSpacing as PptxTextSpacing, DrawingTextStyle as PptxTextStyle, LocalAffine, TextDirection, SourceRunRef } from './text'
 import { clusterOrientation } from './vertical-orientation'
@@ -17,6 +20,8 @@ export interface PlacedTextSegment {
   transform?: LocalAffine
   /** Orientation of this source-preserving shaped run or grapheme cluster. */
   orientation?: 'upright' | 'clockwise' | 'counterclockwise'
+  /** An equation laid out as one inline item (`text` is its linear text): drawn as this box on the line's baseline. */
+  math?: MathBoxLike
 }
 export interface PlacedTextLine {
   segments: PlacedTextSegment[]; paragraphIndex: number; x: number; y: number; baseline: number; height: number; bullet?: string
@@ -81,6 +86,117 @@ function scriptPieces(run: PptxTextRun, theme?: ThemeContext): Array<{ text: str
   return out
 }
 const px = (pt: number): number => pt * 96 / 72
+
+/** What text layout takes beyond the body: `math` lays equation runs out as inline items (absent: as their linear text). */
+export interface TextLayoutOptions { math?: MathContextLike }
+
+/** The body's warp when one changes the text's shape (`textNoShape` and `textPlain` leave it unwarped). */
+export function effectiveTextWarp(body: PptxTextBody): PptxTextBody['textWarp'] {
+  return body.textWarp && body.textWarp.preset !== 'textNoShape' && body.textWarp.preset !== 'textPlain' ? body.textWarp : undefined
+}
+
+/**
+ * One equation of a math run: its box and its linear text, which starts `start` code units into the run's text. An
+ * equation of an `m:oMathPara` carries the alignment of the line holding it (`align`): its `m:jc`, centred without one.
+ */
+interface MathItem { box: MathBoxLike; text: string; start: number; align?: 'left' | 'right' | 'center' }
+
+const mathLayouts = new WeakMap<MathContextLike, WeakMap<XmlNode, Map<string, MathLayoutLike | null>>>()
+
+/**
+ * The package's layout of an equation element at `fontSizePt`, or undefined when it refuses it. An `m:oMathPara` is
+ * laid out in display style (Office draws its fractions full size, fallback-slide-b.png) with no width, so it never
+ * breaks; an `m:oMath` in text style. Remembered per math context, element, style and size: autofit lays a body out
+ * up to 26 times, and paint and recording lay it out again.
+ */
+function laidOutMath(math: MathContextLike, node: XmlNode, name: 'oMath' | 'oMathPara', fontSizePt: number): MathLayoutLike | undefined {
+  let byNode = mathLayouts.get(math)
+  if (!byNode) mathLayouts.set(math, byNode = new WeakMap())
+  let byKey = byNode.get(node)
+  if (!byKey) byNode.set(node, byKey = new Map())
+  const display = name === 'oMathPara'
+  const key = `${display ? 'display' : 'inline'} ${fontSizePt}`
+  const known = byKey.get(key)
+  if (known !== undefined) return known ?? undefined
+  const laid = math.layoutEquation(node, name, { fontSize: px(fontSizePt), unitsPerPoint: 96 / 72, display })
+  byKey.set(key, laid ?? null)
+  return laid
+}
+
+/**
+ * The inline items of a math run at its own size, one per equation (an `m:oMathPara` may hold several), or the
+ * reason it can't be hosted. Each equation must lay out to exactly one line: equations in text boxes never break.
+ */
+function mathRunItems(run: PptxTextRun, math: MathContextLike): MathItem[] | string {
+  const equation = run.math
+  if (!equation) return 'the run is not an equation'
+  const laid = laidOutMath(math, equation.node, equation.name, run.fontSizePt ?? 12)
+  if (!laid) return 'the equation package refused an equation'
+  const parts = equation.name === 'oMathPara' ? getChildren(equation.node, 'oMath') : [equation.node]
+  const texts = parts.map(drawnEquationText)
+  if (texts.join('\n') !== run.text) return 'an equation\'s linear text does not match its run'
+  if (laid.lines.length !== parts.length) return 'an equation does not lay out to one line'
+  // Office centres a display equation that has no m:jc, whatever its paragraph's alignment (the Office-authored
+  // fixtures in tests/fixtures/omml-office write neither a:pPr nor m:jc and are centred).
+  const align = equation.name === 'oMathPara' ? laid.jc === 'left' ? 'left' : laid.jc === 'right' ? 'right' : 'center' : undefined
+  const items: MathItem[] = []
+  let start = 0
+  for (const [index, text] of texts.entries()) {
+    const lines = laid.lines.filter(line => line.equation === index)
+    if (lines.length !== 1) return 'an equation does not lay out to one line'
+    items.push({ box: lines[0], text, start, ...(align ? { align } : {}) })
+    start += text.length + 1
+  }
+  return items
+}
+
+/**
+ * The font scale Office laid the body out at: normAutofit's authored `fontScale` (Office writes the scale it shrank
+ * to), else 1. An equation too wide at that scale is one Office broke across lines (tests/fixtures/omml-office
+ * boxC), so shrinking it further to fit one line would not look like Office either.
+ */
+function officeFontScale(body: PptxTextBody): number {
+  if (body.autofit?.kind !== 'normal') return 1
+  const authored = body.autofit.fontScale
+  return typeof authored === 'number' && Number.isFinite(authored) ? Math.max(0.01, Math.min(1.0, authored)) : 1
+}
+
+/** Whether a `w` x `h` px box leaves `body` any interior past its insets: `paintTextBody` draws nothing in one that doesn't. */
+export function textBodyHasInterior(body: PptxTextBody, w: number, h: number): boolean {
+  return w - (body.insetLeftEmu + body.insetRightEmu) / 9525 > 0 && h - (body.insetTopEmu + body.insetBottomEmu) / 9525 > 0
+}
+
+/**
+ * Why `body` can't draw its equations with `math`, or undefined when it can: vertical text, a warp, an equation the
+ * package refuses or that would take more than one line, or, given the box `width` in px, an equation wider than the
+ * line it would sit on at the font scale Office laid the body out at. Office breaks such an equation across lines and
+ * text boxes here never do. The caller then keeps the saved picture for the shape.
+ */
+export function mathRefusal(body: PptxTextBody, math: MathContextLike, width?: number): string | undefined {
+  if (body.direction && body.direction !== 'horz') return `vertical text (${body.direction}) is not drawn with equations`
+  const warp = effectiveTextWarp(body)
+  if (warp) return `warped text (${warp.preset}) is not drawn with equations`
+  for (const paragraph of body.paragraphs) {
+    for (const run of paragraph.runs) {
+      if (!run.math) continue
+      // An equation is drawn in one flat colour: an outline or a gradient or pattern fill would be lost.
+      if (run.textOutline) return 'an equation has a text outline'
+      if (run.textFill) return `an equation has a ${run.textFill.kind} text fill`
+      const items = mathRunItems(run, math)
+      if (typeof items === 'string') return items
+      // A body that doesn't wrap never breaks a line at the box edge, in Office either: its text may run past it.
+      if (width === undefined || !body.wrap) continue
+      // The widest line an equation can start: the box less its insets and the paragraph's margins and indent.
+      const available = width - emuToPx(body.insetLeftEmu) - emuToPx(body.insetRightEmu)
+        - emuToPx(paragraph.marginLeftEmu ?? 0) - emuToPx(paragraph.marginRightEmu ?? 0) - Math.max(0, emuToPx(paragraph.indentEmu ?? 0))
+      const scale = officeFontScale(body)
+      const scaled = scale === 1 ? items : mathRunItems({ ...run, fontSizePt: (run.fontSizePt ?? 12) * scale }, math)
+      if (typeof scaled === 'string') return scaled
+      if (scaled.some(item => item.box.width > available + 1e-4)) return 'an equation is wider than its text box'
+    }
+  }
+  return undefined
+}
 const spacingPx = (s: PptxTextSpacing | undefined, size: number, fallback = 0): number => s ? s.kind === 'points' ? px(s.value) : size * s.value : fallback
 
 function runRefs(paragraph: PptxParagraph): SourceRunRef[] {
@@ -118,7 +234,7 @@ export function sortedBoundaryRange(boundaries: readonly number[], start: number
   return [lower(start, includeStart), lower(end, false)]
 }
 
-function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, originalRefs?: SourceRunRef[][]): TextLayout {
+function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, originalRefs?: SourceRunRef[][], math?: MathContextLike): TextLayout {
   const left = emuToPx(body.insetLeftEmu), right = width - emuToPx(body.insetRightEmu)
   const top = emuToPx(body.insetTopEmu), bottom = height - emuToPx(body.insetBottomEmu)
   const lines: PlacedTextLine[] = []
@@ -130,6 +246,10 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
     const pLeft = left + emuToPx(paragraph.marginLeftEmu ?? 0), pRight = right - emuToPx(paragraph.marginRightEmu ?? 0)
     let first = true, lineStart = pLeft + emuToPx(paragraph.indentEmu ?? 0), advance = 0
     let segments: PlacedTextSegment[] = [], lineSize = 0, ascent = 0, descent = 0, normalHeight = 0
+    // Equation items on the line: whether there are any, and their largest extents about the baseline.
+    let items = false, itemAscent = 0, itemDescent = 0
+    // A display equation's alignment, which governs the line holding it in place of the paragraph's.
+    let lineAlign: MathItem['align']
     let slots: NonNullable<PlacedTextLine['inlineSlots']> = []
     let previousStyle: PptxTextStyle = paragraph.defaultProperties ?? {}, previousRun = -1
     const fallback: PptxTextStyle = { ...paragraph.defaultProperties, ...paragraph.endProperties }
@@ -160,20 +280,28 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
       const textHeight = word ? word.rule === 'auto' ? normalAdvance * word.value / 240
         : word.rule === 'atLeast' ? Math.max(normalAdvance, px(word.value / 20)) : px(word.value / 20)
         : spacingPx(paragraph.lineSpacing, normalAdvance, normalAdvance)
-      const lineHeight = slots.length ? Math.max(textHeight, ascent + descent) : textHeight
+      let lineHeight = slots.length ? Math.max(textHeight, ascent + descent) : textHeight
       const extra = (lineHeight - (ascent + descent)) / 2
       // PowerPoint's line model (probe decks, PowerPoint 16.114; the same for every font measured): the baseline sits
       // L − 0.24 em below the line top at 100% or less and 0.9 em × pct above it. Exact-point spacing and lines
       // holding inline objects are unmeasured and keep the centred split.
       const pct = paragraph.lineSpacing ? paragraph.lineSpacing.kind === 'percent' ? paragraph.lineSpacing.value : undefined : 1
       const modelled = body.powerPoint && !word && !slots.length && pct !== undefined
-      const baselineOffset = modelled ? pct <= 1 ? lineHeight - 0.24 * lineSize : 0.9 * pct * lineSize : ascent + extra
+      let baselineOffset = modelled ? pct <= 1 ? lineHeight - 0.24 * lineSize : 0.9 * pct * lineSize : ascent + extra
       tail = modelled ? 0.24 * lineSize : undefined
       // In tdf115394's 44 pt / 90% centered title, PowerPoint's ink is about 1.25 slide px above the
       // 0.24-em centered extent. Keep the normal-leading tail in this compressed centered block only;
       // bottom-anchored compressed text is unmeasured and keeps the 0.24-em tail.
       centeredTail = modelled && pct < 1 ? 0.24 * normalAdvance : tail
-      if (paragraph.align === 'justify' && automaticallyWrapped && advance < pRight - lineStart) {
+      if (items) {
+        // An equation sits on the line's baseline: the line spans at least its extents, with no extra clearance.
+        const below = Math.max(lineHeight - baselineOffset, itemDescent)
+        baselineOffset = Math.max(baselineOffset, itemAscent); lineHeight = baselineOffset + below
+        if (tail !== undefined) tail = Math.max(tail, itemDescent)
+        if (centeredTail !== undefined) centeredTail = Math.max(centeredTail, itemDescent)
+      }
+      const align = lineAlign ?? paragraph.align
+      if (align === 'justify' && automaticallyWrapped && advance < pRight - lineStart) {
         const word = (s: PlacedTextSegment) => /[^\s]/u.test(s.text)
         const lastTab = segments.reduce((at, s, i) => s.text === '\t' ? i : at, -1)
         const gaps = segments.filter((s, i) => i > lastTab && /^[ ]+$/u.test(s.text)
@@ -190,15 +318,15 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         }
       }
       let offset = 0
-      if (paragraph.align === 'center') offset = (pRight - lineStart - advance) / 2
-      else if (paragraph.align === 'right') offset = pRight - lineStart - advance
+      if (align === 'center') offset = (pRight - lineStart - advance) / 2
+      else if (align === 'right') offset = pRight - lineStart - advance
       for (const s of segments) s.x += offset
       for (const slot of slots) { slot.x += offset; slot.y = y + ascent + extra - slot.height }
       lines.push({ segments, paragraphIndex, x: lineStart + offset, y, baseline: y + baselineOffset, height: lineHeight,
         ...(slots.length ? { inlineSlots: slots } : {}),
         ...(first && paragraph.bullet ? { bullet: paragraph.bulletCharacter ?? '•' } : {}) })
       y += lineHeight; first = false; lineStart = pLeft; advance = 0; segments = []; lineSize = 0; ascent = 0; descent = 0; normalHeight = 0; previousRun = -1
-      slots = []
+      slots = []; items = false; itemAscent = 0; itemDescent = 0; lineAlign = undefined
     }
     const append = (text: string, style: PptxTextStyle, start: number, runIndex: number, fixedWidth?: number) => {
       const last = segments[segments.length - 1]
@@ -240,6 +368,16 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
     const followingTabWidth = (at: number, decimal: boolean): number => {
       let offset = 0, width = 0
       for (const run of paragraph.runs) {
+        const equations = math && run.math ? mathRunItems(run, math) : undefined
+        if (Array.isArray(equations)) {
+          for (const [index, item] of equations.entries()) {
+            if (offset + item.start < at) continue
+            width += item.box.width
+            if (index < equations.length - 1) return width
+          }
+          offset += run.text.length
+          continue
+        }
         for (const piece of scriptPieces(run, theme)) {
           const start = offset + piece.start, end = start + piece.text.length
           if (end <= at) continue
@@ -254,10 +392,22 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
     }
     // Tokenize source order across style/font pieces before choosing ordinary
     // wrap opportunities. A run boundary inside a word is not a word boundary.
-    type Token = { text: string; start: number; style: PptxTextStyle; runIndex: number; slot?: DrawingInlineSlot }
+    type Token = { text: string; start: number; style: PptxTextStyle; runIndex: number; slot?: DrawingInlineSlot; math?: MathBoxLike; align?: MathItem['align'] }
     let tokens: Token[] = []
     let sourceOffset = 0
     for (const [runIndex, run] of paragraph.runs.entries()) {
+      // An equation the package lays out is one unbreakable item per equation, with a forced break between them; one
+      // it refuses (or any without a math context) is its linear text.
+      const equations = math && run.math ? mathRunItems(run, math) : undefined
+      if (Array.isArray(equations)) {
+        const style: PptxTextStyle = { ...run, fontFamily: resolveTextFamily(run, theme) }
+        for (const [index, item] of equations.entries()) {
+          if (index) tokens.push({ text: '\n', start: sourceOffset + item.start - 1, style, runIndex })
+          tokens.push({ text: item.text, start: sourceOffset + item.start, style, runIndex, math: item.box, ...(item.align ? { align: item.align } : {}) })
+        }
+        sourceOffset += run.text.length
+        continue
+      }
       for (const piece of scriptPieces(run, theme)) {
         for (const match of piece.text.matchAll(/\n|\t|[^\s\n\t]+|[^\S\n\t]+/gu)) {
           tokens.push({ text: match[0], start: sourceOffset + piece.start + match.index!, style: piece.style, runIndex })
@@ -279,7 +429,7 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         while (slotIndex < physical.length && physical[slotIndex].sourceOffset <= token.start) emit()
         let start = token.start
         const end = token.start + token.text.length
-        while (slotIndex < physical.length && physical[slotIndex].sourceOffset < end) {
+        while (!token.math && slotIndex < physical.length && physical[slotIndex].sourceOffset < end) {
           const at = physical[slotIndex].sourceOffset
           if (at > start) mixed.push({ ...token, start, text: token.text.slice(start - token.start, at - token.start) })
           emit(); start = at
@@ -298,6 +448,21 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         slots.push({ ...slot, x: lineStart + advance, y: 0 })
         advance += slot.width; ascent = Math.max(ascent, slot.height)
         previousRun = -1
+        continue
+      }
+      const box = tokens[i].math
+      if (box) {
+        if (body.wrap && advance > 0 && advance + box.width > pRight - lineStart) finish(fallback, true)
+        const end = start + text.length, graphemeBoundaries: number[] = []
+        addBoundaries(graphemeBoundaries, start, end)
+        const sourceRuns = refsForRange(references, start, end)
+        segments.push({ text, x: lineStart + advance, width: box.width, style, sourceStart: start, sourceEnd: end,
+          runIndex: sourceRuns[0]?.runIndex ?? runIndex, sourceRuns, graphemeBoundaries, math: box })
+        advance += box.width
+        metrics(style)
+        items = true; itemAscent = Math.max(itemAscent, box.ascent); itemDescent = Math.max(itemDescent, box.descent)
+        if (tokens[i].align) lineAlign = tokens[i].align
+        previousStyle = style; previousRun = -1
         continue
       }
       if (text === '\n') { append(text, style, start, runIndex, 0); finish(style); continue }
@@ -331,7 +496,7 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         continue
       }
       const word = [tokens[i]]
-      while (i + 1 < tokens.length && isWord(tokens[i + 1].text)) word.push(tokens[++i])
+      while (i + 1 < tokens.length && !tokens[i + 1].math && isWord(tokens[i + 1].text)) word.push(tokens[++i])
       const wordWidth = word.reduce((sum, part) => sum + measure(part.text, part.style).width, 0)
       if (body.wrap && advance > 0 && advance + wordWidth > pRight - lineStart && boundaries.has(start)) finish(fallback, true)
       if (!body.wrap || wordWidth <= pRight - lineStart) {
@@ -453,9 +618,9 @@ function scaleTextBody(body: PptxTextBody, fontScale: number, lnSpcReduction: nu
   }
 }
 
-function layoutHorizontalTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, originalRefs?: SourceRunRef[][]): TextLayout {
+function layoutHorizontalTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, originalRefs?: SourceRunRef[][], math?: MathContextLike): TextLayout {
   if (body.autofit?.kind !== 'normal') {
-    return doLayoutHorizontalTextBody(body, width, height, measure, theme, originalRefs)
+    return doLayoutHorizontalTextBody(body, width, height, measure, theme, originalRefs, math)
   }
   const top = emuToPx(body.insetTopEmu), bottom = height - emuToPx(body.insetBottomEmu)
   const left = emuToPx(body.insetLeftEmu), right = width - emuToPx(body.insetRightEmu)
@@ -471,7 +636,7 @@ function layoutHorizontalTextBody(body: PptxTextBody, width: number, height: num
 
   let currentScale = authoredScale ?? 1.0
   let scaledBody = scaleTextBody(body, currentScale, lnReduction)
-  let layout = doLayoutHorizontalTextBody(scaledBody, width, height, measure, theme, originalRefs)
+  let layout = doLayoutHorizontalTextBody(scaledBody, width, height, measure, theme, originalRefs, math)
 
   const maxLineWidth = (ly: TextLayout): number => {
     let max = 0
@@ -513,7 +678,7 @@ function layoutHorizontalTextBody(body: PptxTextBody, width: number, height: num
     const minScale = Math.min(0.2, currentScale)
     currentScale = Math.min(currentScale, Math.max(minScale, currentScale * ratio))
     scaledBody = scaleTextBody(body, currentScale, lnReduction)
-    layout = doLayoutHorizontalTextBody(scaledBody, width, height, measure, theme, originalRefs)
+    layout = doLayoutHorizontalTextBody(scaledBody, width, height, measure, theme, originalRefs, math)
 
     if (calcOverflowRatio(layout) < 1.0 && currentScale > minScale) {
       // Margins, indents, tabs and inline slots retain fixed coordinates, so
@@ -521,14 +686,14 @@ function layoutHorizontalTextBody(body: PptxTextBody, width: number, height: num
       // Find a fitting lower bound first: if the floor still overflows, no
       // further font reduction is permitted and residual overflow is retained.
       let upperScale = currentScale, lowerScale = minScale
-      let fittedLayout = doLayoutHorizontalTextBody(scaleTextBody(body, lowerScale, lnReduction), width, height, measure, theme, originalRefs)
+      let fittedLayout = doLayoutHorizontalTextBody(scaleTextBody(body, lowerScale, lnReduction), width, height, measure, theme, originalRefs, math)
       if (calcOverflowRatio(fittedLayout) === 1.0) {
         // Bounded bisection avoids slow asymptotic convergence near a fixed
         // margin, while retaining the largest known fitting scale. Each
         // candidate is fully rewrapped and measured, including vertical fit.
         for (let attempt = 0; attempt < 24; attempt++) {
           const candidateScale = (lowerScale + upperScale) / 2
-          const candidateLayout = doLayoutHorizontalTextBody(scaleTextBody(body, candidateScale, lnReduction), width, height, measure, theme, originalRefs)
+          const candidateLayout = doLayoutHorizontalTextBody(scaleTextBody(body, candidateScale, lnReduction), width, height, measure, theme, originalRefs, math)
           if (calcOverflowRatio(candidateLayout) === 1.0) {
             lowerScale = candidateScale; fittedLayout = candidateLayout
           } else upperScale = candidateScale
@@ -587,8 +752,9 @@ function graphemeAlignedParagraph(paragraph: PptxParagraph): PptxParagraph {
 
 /** Local direction placement. The reviewed horizontal engine remains the one
  * tokenization, wrapping and style path for every direction. */
-export function layoutTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext): TextLayout {
-  if (!body.direction || body.direction === 'horz') return layoutHorizontalTextBody(body, width, height, measure, theme)
+export function layoutTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, options?: TextLayoutOptions): TextLayout {
+  if (!body.direction || body.direction === 'horz') return layoutHorizontalTextBody(body, width, height, measure, theme, undefined, options?.math)
+  // Vertical text never hosts equations (mathRefusal): its math runs are their linear text.
   const direction = body.direction
   const left = emuToPx(body.insetLeftEmu), right = width - emuToPx(body.insetRightEmu)
   const top = emuToPx(body.insetTopEmu), bottom = height - emuToPx(body.insetBottomEmu)

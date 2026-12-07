@@ -8,7 +8,7 @@
  * OMML_TEXT_DEPTH_LIMIT nested elements the rest of the subtree is read flat, without recursion, so hostile nesting
  * stays bounded and keeps its text.
  */
-import { attrs, getChild, getChildren, orderedChildren, textOf, type XmlNode } from '../core/xml'
+import { attrs, getChild, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
 
 export const OMML_TEXT_DEPTH_LIMIT = 64
 
@@ -57,16 +57,31 @@ function hidden(name: string, node: XmlNode): boolean {
   return name === 'del' || name === 'moveFrom' || name === 'delText' || (name === 'phant' && !flag(node, 'phantPr', 'show', true))
 }
 
-/** The visible tokens below `node`, in document order, read with an explicit stack. */
-function flat(node: XmlNode): string {
+/**
+ * How an equation is read. `stage0`: Word's linear text, which Word shows in place of an equation (a hidden n-ary
+ * limit is still read). `shown`: only what the equation package draws (`m:subHide` / `m:supHide` / `m:degHide` drop
+ * their part), for text recorded beside an equation drawn as paths.
+ */
+type Reading = 'stage0' | 'shown'
+
+/** The parts of `node` a `shown` reading drops: an n-ary's hidden limits, a radical's hidden degree. */
+function hiddenPart(reading: Reading, name: string, parent: XmlNode, child: string): boolean {
+  if (reading !== 'shown') return false
+  if (name === 'nary') return (child === 'sub' && flag(parent, 'naryPr', 'subHide', false)) || (child === 'sup' && flag(parent, 'naryPr', 'supHide', false))
+  if (name === 'rad') return child === 'deg' && flag(parent, 'radPr', 'degHide', false)
+  return false
+}
+
+/** The visible tokens below `node` (an element named `name`, or a container: `''`), in document order, read with an explicit stack. */
+function flat(node: XmlNode, reading: Reading, name = ''): string {
   let out = ''
-  const stack: Array<[string, XmlNode]> = [['', node]]
+  const stack: Array<[string, XmlNode]> = [[name, node]]
   while (stack.length) {
     const [name, current] = stack.pop()!
     const text = token(name, current)
     if (text !== undefined) { out += text; continue }
     if (name.endsWith('Pr') || hidden(name, current)) continue
-    const children = orderedChildren(current).filter(([child]) => child !== '#text')
+    const children = orderedChildren(current).filter(([child]) => child !== '#text' && !hiddenPart(reading, name, current, child))
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
   }
   return out
@@ -76,20 +91,20 @@ function children(node: XmlNode | undefined): Array<[string, XmlNode]> {
   return orderedChildren(node).filter(([name]) => name !== '#text' && !name.endsWith('Pr'))
 }
 
-function raw(node: XmlNode | undefined, depth: number): string {
+function raw(node: XmlNode | undefined, depth: number, reading: Reading): string {
   if (!node) return ''
-  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node)
+  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node, reading)
   let out = ''
-  for (const [name, child] of children(node)) out += element(name, child, depth + 1)
+  for (const [name, child] of children(node)) out += element(name, child, depth + 1, reading)
   return out
 }
 
-function element(name: string, node: XmlNode, depth: number): string {
+function element(name: string, node: XmlNode, depth: number, reading: Reading): string {
   const text = token(name, node)
   if (text !== undefined) return text
   if (hidden(name, node)) return ''
-  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node)
-  const part = (child: string) => raw(getChild(node, child), depth)
+  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node, reading, name)
+  const part = (child: string) => hiddenPart(reading, name, node, child) ? '' : raw(getChild(node, child), depth, reading)
   const arg = (child: string) => wrap(part(child))
   switch (name) {
     case 'f': {
@@ -106,7 +121,7 @@ function element(name: string, node: XmlNode, depth: number): string {
     }
     case 'd': {
       const open = prop(node, 'dPr', 'begChr', '('), separator = prop(node, 'dPr', 'sepChr', '|'), close = prop(node, 'dPr', 'endChr', ')')
-      return open + getChildren(node, 'e').map(e => raw(e, depth)).join(separator) + close
+      return open + getChildren(node, 'e').map(e => raw(e, depth, reading)).join(separator) + close
     }
     case 'nary': {
       const sub = part('sub'), sup = part('sup')
@@ -118,16 +133,76 @@ function element(name: string, node: XmlNode, depth: number): string {
     case 'groupChr': return prop(node, 'groupChrPr', 'chr', '⏟') + arg('e')
     case 'limLow': return `${part('e')}┬${arg('lim')}`
     case 'limUpp': return `${part('e')}┴${arg('lim')}`
-    case 'm': return `■(${getChildren(node, 'mr').map(row => getChildren(row, 'e').map(e => raw(e, depth)).join('&')).join('@')})`
-    case 'eqArr': return `█(${getChildren(node, 'e').map(e => raw(e, depth)).join('@')})`
+    case 'm': return `■(${getChildren(node, 'mr').map(row => getChildren(row, 'e').map(e => raw(e, depth, reading)).join('&')).join('@')})`
+    case 'eqArr': return `█(${getChildren(node, 'e').map(e => raw(e, depth, reading)).join('@')})`
     case 'phant': return part('e')
-    default: return raw(node, depth)
+    default: return raw(node, depth, reading)
   }
 }
 
 /** The linear text of an `oMath` or `oMathPara` node; `''` when it has no text. Display equations are joined by `\n`. */
 export function ommlLinearText(node: XmlNode): string {
+  return linearText(node, 'stage0')
+}
+
+function linearText(node: XmlNode, reading: Reading): string {
   const equations = getChildren(node, 'oMath')
-  if (equations.length) return equations.map(equation => raw(equation, 0)).join('\n')
-  return raw(node, 0)
+  if (equations.length) return equations.map(equation => raw(equation, 0, reading)).join('\n')
+  return raw(node, 0, reading)
+}
+
+/**
+ * The letterlike symbols that stand in the holes of the Mathematical Alphanumeric Symbols block (script, fraktur and
+ * double-struck letters Unicode had encoded before it, and italic h).
+ */
+const MATH_LETTERLIKE = new Set([0x210E, 0x212C, 0x2130, 0x2131, 0x210B, 0x2110, 0x2112, 0x2133, 0x211B, 0x212F, 0x210A, 0x2134,
+  0x212D, 0x210C, 0x2111, 0x211C, 0x2128, 0x2102, 0x210D, 0x2115, 0x2119, 0x211A, 0x211D, 0x2124])
+
+/** `text` with each Mathematical Alphanumeric Symbol (U+1D400–U+1D7FF, and the holes' letterlike symbols) as its plain letter or digit. */
+function foldMathAlphanumerics(text: string): string {
+  let out = ''
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!
+    out += (cp >= 0x1D400 && cp <= 0x1D7FF) || MATH_LETTERLIKE.has(cp) ? ch.normalize('NFKC') : ch
+  }
+  return out
+}
+
+/**
+ * The text recorded for a DrawingML equation drawn as paths (search, copy, screen readers): its linear text with only
+ * what is drawn, so a hidden n-ary limit or radical degree is not served, and with PowerPoint's and Excel's math
+ * letters (𝑐𝑚, 𝑥) as plain letters and digits, so a search for "cm" finds them. The drawing reads the equation itself,
+ * never this text. Word keeps `ommlLinearText`, the text it shows in place of an equation.
+ */
+export function drawnEquationText(node: XmlNode): string {
+  return foldMathAlphanumerics(linearText(node, 'shown'))
+}
+
+/** The Office Math namespaces (ECMA-376 transitional and ISO strict). */
+export const OFFICE_MATH_NS: ReadonlySet<string> = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math'])
+const EQUATION_RPR_DEPTH_LIMIT = 128
+
+/**
+ * The equation's own run properties element: the first `rPr` outside the math namespace (Word's `w:rPr`, DrawingML's
+ * `a:rPr`) under one of its `m:r` runs or its `m:ctrlPr`, in document order. A `m:rPr` (math properties, same local
+ * name) is not one. Where the reader records no namespaces, an `rPr` holding `sty` or `scr` is the math one.
+ */
+export function equationRPr(equation: XmlNode): XmlNode | undefined {
+  const ownRPr = (holder: XmlNode): XmlNode | undefined => getChildren(holder, 'rPr').find(rPr => {
+    const uri = orderedElementNamespaceUri(rPr)
+    return uri === undefined ? !getChildren(rPr, 'sty').length && !getChildren(rPr, 'scr').length : !OFFICE_MATH_NS.has(uri)
+  })
+  const first = (node: XmlNode, depth: number): XmlNode | undefined => {
+    if (depth >= EQUATION_RPR_DEPTH_LIMIT) return undefined
+    for (const [name, child] of orderedChildren(node)) {
+      if (name === '#text') continue
+      const rPr = name === 'r' || name === 'ctrlPr' ? ownRPr(child) : undefined
+      if (rPr) return rPr
+      if (name === 'r') continue
+      const found = first(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  return first(equation, 0)
 }

@@ -31,6 +31,15 @@ export interface DrawingPartContext {
   placements: Set<string>
   /** The document chart context (charts/context.ts), set once per parse. */
   chart?: ChartDocumentContext
+  /**
+   * The drawing nodes every shadow parse (`shadowParse`) of the document has charged, held against its own
+   * `DOCUMENT_DRAWING_NODE_LIMIT`: what the document keeps on the side is bounded too, apart from its own budget.
+   */
+  shadowNodes?: number
+  /** How many times `reserveDrawingNode` refused a node: a parse that saw it rise was cut short. */
+  nodeRefusals?: number
+  /** A shadow parse is running: one inside it (an equation alternate nested in a Choice) does not run. */
+  shadowing?: boolean
 }
 const contexts = new WeakMap<OfficePackage, DrawingPartContext>()
 export function drawingPartContext(pkg: OfficePackage): DrawingPartContext {
@@ -55,8 +64,59 @@ export function contentDiagnostic(context: DrawingPartContext, kind: ContentDiag
   // A chart diagnostic carries its human reason in the message (spec 6.6); others keep the generic text.
   context.diagnostics.push({ kind, partPath, feature, ...details, message: details.message ?? `Drawing content ${kind}${feature ? `: ${feature}` : ''}` })
 }
+/** Diagnostics that say a parse stopped before reading everything (a budget or a nesting limit). */
+const TRUNCATION_KINDS: ReadonlySet<ContentDiagnostic['kind']> = new Set(['node-budget', 'group-depth', 'content-depth'])
+/**
+ * Starts a shadow parse: it charges the document's shadow budget instead of its own, and the returned function puts
+ * back what the parse charged to the document's drawing context (nodes, diagnostics, coverage counters, placements),
+ * keeps the shadow charge, and says whether the parse was cut short (a refused node or a truncation diagnostic).
+ */
+function shadowPoint(pkg: OfficePackage): () => boolean {
+  const context = drawingPartContext(pkg)
+  const nodes = context.nodes, diagnostics = context.diagnostics.length, coverage = { ...context.coverage }, placements = new Set(context.placements)
+  const refusals = context.nodeRefusals ?? 0
+  context.nodes = context.shadowNodes ?? 0
+  context.shadowing = true
+  return () => {
+    context.shadowing = false
+    const truncated = (context.nodeRefusals ?? 0) !== refusals || context.diagnostics.slice(diagnostics).some(issue => TRUNCATION_KINDS.has(issue.kind))
+    context.shadowNodes = context.nodes
+    context.nodes = nodes
+    context.diagnostics.length = diagnostics
+    Object.assign(context.coverage, coverage)
+    for (const path of context.placements) if (!placements.has(path)) context.placements.delete(path)
+    return truncated
+  }
+}
+/**
+ * A shadow parse's result, and whether it read everything (`complete`); undefined when none ran: the shadow budget was
+ * already spent, or another shadow parse is running (a nested one would charge a budget the outer one then overwrites;
+ * an outer Choice holding a nested equation it did not read is never selected anyway, math-alternates).
+ */
+export type ShadowParse<T> = { value: T; complete: boolean } | undefined
+const shadowSpent = (pkg: OfficePackage) => { const context = drawingPartContext(pkg); return !!context.shadowing || (context.shadowNodes ?? 0) >= DOCUMENT_DRAWING_NODE_LIMIT }
+/**
+ * Runs a parse whose result is kept on the side: it leaves no charge, diagnostic or counter in the document's drawing
+ * context. Its nodes are charged to the document's shadow budget (`shadowNodes`, one `DOCUMENT_DRAWING_NODE_LIMIT`
+ * for all shadow parses together); once that is spent, or while another shadow parse runs, none runs.
+ */
+export function shadowParse<T>(pkg: OfficePackage, parse: () => T): ShadowParse<T> {
+  if (shadowSpent(pkg)) return undefined
+  const finish = shadowPoint(pkg)
+  let value: T, truncated = true
+  try { value = parse() } finally { truncated = finish() }
+  return { value, complete: !truncated }
+}
+export async function shadowParseAsync<T>(pkg: OfficePackage, parse: () => Promise<T>): Promise<ShadowParse<T>> {
+  if (shadowSpent(pkg)) return undefined
+  const finish = shadowPoint(pkg)
+  let value: T, truncated = true
+  try { value = await parse() } finally { truncated = finish() }
+  return { value, complete: !truncated }
+}
 export function reserveDrawingNode(context: DrawingPartContext, partPath: string): boolean {
   if (context.nodes >= DOCUMENT_DRAWING_NODE_LIMIT) {
+    context.nodeRefusals = (context.nodeRefusals ?? 0) + 1
     if (!context.diagnostics.some(issue => issue.kind === 'node-budget' && issue.reason === 'document-budget')) contentDiagnostic(context, 'node-budget', partPath, undefined, { reason: 'document-budget', limit: DOCUMENT_DRAWING_NODE_LIMIT })
     return false
   }

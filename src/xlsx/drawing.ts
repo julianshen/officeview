@@ -5,9 +5,10 @@ import { attrs, getChildren, orderedChildren, textOf, type XmlNode } from '../co
 import { sniffImageMime } from '../core/images'
 import { findSvgBlip, looksLikeSvg, scanSelfContainedSvg, svgCandidate, svgStateCandidate, type ImageSelection, type SvgCandidate, type SvgVerdict } from '../core/svg'
 import { parseGeometry } from '../drawing/geometry'
-import { XLSX_REQUIREMENTS, chartChoiceFeature, controlChoiceFeature, controlKind, coverageIssueMatchesEntry, supportedChoiceRequirements, xlsxNodeCoverage, xlsxRequirements, type DrawingCoverageEntry } from '../drawing/coverage'
+import { choiceEquationCount } from '../drawing/math-choice'
+import { XLSX_REQUIREMENTS, chartChoiceFeature, controlChoiceFeature, controlKind, ommlChoice, coverageIssueMatchesEntry, supportedChoiceRequirements, xlsxNodeCoverage, xlsxRequirements, type DrawingCoverageEntry } from '../drawing/coverage'
 import { attemptedMalformedRelationshipIssue, cardChart, chartCard, markExhausted, malformedRelationshipAttempt, prepareCompatibleDrawingContent, prepareDrawingContent, reserveDrawingContent } from '../drawing/content'
-import { contentDiagnostic, drawingPartContext, DOCUMENT_DRAWING_NODE_LIMIT, DRAWING_GROUP_DEPTH, partRelationships, referencedPart, reserveDrawingNode } from '../drawing/parts'
+import { contentDiagnostic, drawingPartContext, DOCUMENT_DRAWING_NODE_LIMIT, DRAWING_GROUP_DEPTH, partRelationships, referencedPart, reserveDrawingNode, shadowParseAsync } from '../drawing/parts'
 import { parseGroupShapeProperties, resolveDrawingStyle, type DrawingStyle, type ThemeContext } from '../drawing/style'
 import { parseTextBody, textFontDefaults } from '../drawing/text-parse'
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
@@ -560,7 +561,7 @@ function source(owner: string, path: string, name: string, node: XmlNode, repres
   return { partPath: owner, treePath: path, element: name, id: a.id ?? (name === 'contentPart' ? attrs(node).id : undefined), name: a.name, representation }
 }
 
-async function parseObject(pkg: OfficePackage, owner: string, name: string, node: XmlNode, theme: ThemeContext, path: string, depth: number, representation: 'native' | 'choice' | 'fallback' = 'native', parentCarrier?: XmlNode, anchorTopLevel = false, selections: Map<string, ImageSelection> = new Map(), groupStyle?: Partial<DrawingStyle>): Promise<XlsxDrawing | undefined> {
+async function parseObject(pkg: OfficePackage, owner: string, name: string, node: XmlNode, theme: ThemeContext, path: string, depth: number, representation: 'native' | 'choice' | 'fallback' = 'native', parentCarrier?: XmlNode, anchorTopLevel = false, selections: Map<string, ImageSelection> = new Map(), groupStyle?: Partial<DrawingStyle>, math = false): Promise<XlsxDrawing | undefined> {
   const context = drawingPartContext(pkg)
   if (name === 'grpSp' && depth >= DRAWING_GROUP_DEPTH) {
     contentDiagnostic(context, 'group-depth', owner, path, { identity: attrs(child(child(node, 'nvGrpSpPr'), 'cNvPr')).id, reason: 'group-depth', limit: DRAWING_GROUP_DEPTH })
@@ -585,12 +586,12 @@ async function parseObject(pkg: OfficePackage, owner: string, name: string, node
     const cx = finite(ca.x), cy = finite(ca.y), cw = finite(ce.cx), ch = finite(ce.cy)
     if (cx === undefined || cy === undefined || cw === undefined || ch === undefined || cw <= 0 || ch <= 0) { result.transformValid = false; return result }
     result.group = { off: { x: t.xEmu, y: t.yEmu }, ext: { width: t.widthEmu, height: t.heightEmu }, chOff: { x: cx, y: cy }, chExt: { width: cw, height: ch } }
-    result.children = await parseObjects(pkg, owner, node, theme, path, depth + 1, representation, parentCarrier, false, selections, currentGroupStyle)
+    result.children = await parseObjects(pkg, owner, node, theme, path, depth + 1, representation, parentCarrier, false, selections, currentGroupStyle, math)
   } else if (name === 'sp' || name === 'cxnSp') {
     result.drawingGeometry = parseGeometry(spPr)
     result.drawingStyle = resolveDrawingStyle(spPr, child(node, 'style'), theme, name === 'cxnSp' ? { ...groupStyle, fill: { kind: 'none' } } : groupStyle)
     const body = child(node, 'txBody')
-    if (body) result.textBody = parseTextBody(body, theme, undefined, textFontDefaults(child(node, 'style'), theme))
+    if (body) result.textBody = parseTextBody(body, theme, undefined, textFontDefaults(child(node, 'style'), theme), undefined, math ? { math } : undefined)
     await imageFor(pkg, owner, node, result, selections)
   } else if (name === 'pic') await imageFor(pkg, owner, node, result, selections)
   else if (name === 'graphicFrame' || name === 'contentPart') {
@@ -615,7 +616,7 @@ async function parseObject(pkg: OfficePackage, owner: string, name: string, node
         result.content = prepared
       }
       else if (t.widthEmu > 0 && t.heightEmu > 0) {
-        const native = await parseObjects(pkg, owner, node, theme, `${path}/native`, depth, 'native', undefined, false, selections, groupStyle)
+        const native = await parseObjects(pkg, owner, node, theme, `${path}/native`, depth, 'native', undefined, false, selections, groupStyle, math)
         if (native.length) {
           result.group = { off: { x: t.xEmu, y: t.yEmu }, ext: { width: t.widthEmu, height: t.heightEmu }, chOff: { x: 0, y: 0 }, chExt: { width: t.widthEmu, height: t.heightEmu } }
           result.children = native
@@ -630,7 +631,7 @@ async function parseObject(pkg: OfficePackage, owner: string, name: string, node
   return result
 }
 
-async function parseObjects(pkg: OfficePackage, owner: string, container: XmlNode, theme: ThemeContext, path: string, depth = 0, representation: 'native' | 'choice' | 'fallback' = 'native', carrier?: XmlNode, anchorTopLevel = false, selections: Map<string, ImageSelection> = new Map(), groupStyle?: Partial<DrawingStyle>): Promise<XlsxDrawing[]> {
+async function parseObjects(pkg: OfficePackage, owner: string, container: XmlNode, theme: ThemeContext, path: string, depth = 0, representation: 'native' | 'choice' | 'fallback' = 'native', carrier?: XmlNode, anchorTopLevel = false, selections: Map<string, ImageSelection> = new Map(), groupStyle?: Partial<DrawingStyle>, math = false): Promise<XlsxDrawing[]> {
   const out: XlsxDrawing[] = []
   let index = 0
   for (const [name, node] of orderedChildren(container)) {
@@ -639,7 +640,7 @@ async function parseObjects(pkg: OfficePackage, owner: string, container: XmlNod
     const treePath = `${path}/${name}[${index++}]`
     if (name === 'AlternateContent') {
       const selected = await selectedAlternative(pkg, owner, node, theme, 0, carrier)
-      const branch = selected ? await parseObjects(pkg, owner, selected.branch, theme, treePath, depth, selected.mode, carrier, anchorTopLevel, selections, groupStyle) : []
+      const branch = selected ? await parseObjects(pkg, owner, selected.branch, theme, treePath, depth, selected.mode, carrier, anchorTopLevel, selections, groupStyle, math) : []
       // The card replaces an unusable fallback picture and records why, beside its own reason.
       if (selected?.unusable) for (const drawing of branch) if (drawing.content?.kind === 'xlsxChart') drawing.source.reason = `chart-fallback-unusable: ${drawing.content.chart.unsupported}`
       const carry = (drawings: XlsxDrawing[]): void => { for (const drawing of drawings) { if (drawing.image) drawing.chartFallback = selected!.chartFallback; carry(drawing.children ?? []) } }
@@ -655,11 +656,18 @@ async function parseObjects(pkg: OfficePackage, owner: string, container: XmlNod
         const wrapper: FallbackWrapper = { members: [...branch], parse: () => parseObjects(pkg, owner, fallback, theme, treePath, depth, 'fallback', carrier, anchorTopLevel, selections, groupStyle) }
         adoptUnder(branch, wrapper)
       }
+      // The saved picture stands for an equation: keep the equation Choice beside it, read on the side (no diagnostics, charges or shared image state).
+      const equation = selected?.mode === 'fallback' && branch.length ? ommlChoice(node) : undefined
+      if (equation) {
+        const choice = await shadowParseAsync(pkg, () => parseObjects(pkg, owner, equation, theme, `${treePath}/choice`, depth, 'choice', carrier, anchorTopLevel, new Map(), groupStyle, true))
+        // A Choice cut short (drawing budget, nesting limit) is kept empty and incomplete: it never replaces the picture.
+        if (choice?.value.length) branch[0].mathAlternate = { choice: choice.complete ? choice.value : [], fallbackCount: branch.length, equations: choiceEquationCount(equation), ...(choice.complete ? {} : { incomplete: true as const }) }
+      }
       out.push(...branch)
     } else if (name === 'graphic' || name === 'graphicData') {
-      out.push(...await parseObjects(pkg, owner, node, theme, treePath, depth, representation, name === 'graphicData' ? node : carrier, anchorTopLevel, selections, groupStyle))
+      out.push(...await parseObjects(pkg, owner, node, theme, treePath, depth, representation, name === 'graphicData' ? node : carrier, anchorTopLevel, selections, groupStyle, math))
     } else if (['sp', 'cxnSp', 'pic', 'grpSp', 'graphicFrame', 'contentPart'].includes(name)) {
-      const drawing = await parseObject(pkg, owner, name, node, theme, treePath, depth, representation, carrier, anchorTopLevel, selections, groupStyle)
+      const drawing = await parseObject(pkg, owner, name, node, theme, treePath, depth, representation, carrier, anchorTopLevel, selections, groupStyle, math)
       if (drawing) out.push(drawing)
     }
   }
@@ -739,11 +747,17 @@ async function parseSheetDrawings(pkg: OfficePackage, sheet: XlsxSheet, workshee
           representation: blank?.mode ?? 'native', reason: blank ? 'Selected empty compatibility branch' : exhausted ? 'document-budget' : 'No selected drawing object',
           limit: exhausted ? DOCUMENT_DRAWING_NODE_LIMIT : undefined, scope: 'original', unit: 0 })
       }
-      for (const [objectIndex, object] of objects.entries()) {
+      // The anchor places each top-level object; a group's own frame becomes the anchor's.
+      const place = (object: XlsxDrawing): void => {
         Object.assign(object, placement)
-        for (let wrapper = innermostWrapper.get(object); wrapper; wrapper = wrapper.parent) wrapper.placement = placement
         if (object.source.element === 'contentPart') object.transformValid = true
         if (object.group) { object.group.off = { x: placement.xEmu, y: placement.yEmu }; object.group.ext = { width: placement.widthEmu, height: placement.heightEmu } }
+      }
+      for (const [objectIndex, object] of objects.entries()) {
+        place(object)
+        // The equation Choice stands where its saved picture does.
+        for (const shape of object.mathAlternate?.choice ?? []) place(shape)
+        for (let wrapper = innermostWrapper.get(object); wrapper; wrapper = wrapper.parent) wrapper.placement = placement
         ;(sheet.drawings ??= []).push(object)
         sheet.drawingCoverage.push(...xlsxNodeCoverage(object, 0, objectIndex === 0 ? 'original' : 'descendant'))
       }

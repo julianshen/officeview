@@ -2,11 +2,11 @@ import { resolveColor } from '../core/color'
 import { emuToPx } from '../core/geometry'
 import { resolveGeometry } from './geometry'
 import { paintGeometry, tracePath } from './paint'
-import type { SceneNode } from './scene'
+import type { MathAlternate, SceneNode } from './scene'
 import { paintChartPlaceholder } from './content-paint'
 
 /** Recursive structural constraint preserves the adapter's node type in callbacks. */
-type SceneTree<Node> = SceneNode & { children?: Node[] }
+type SceneTree<Node> = SceneNode & { children?: Node[]; mathAlternate?: MathAlternate<Node> }
 
 export interface ScenePaintOptions<Node> {
   images?: ReadonlyArray<CanvasImageSource | undefined>
@@ -20,6 +20,11 @@ export interface ScenePaintOptions<Node> {
   root?: DOMMatrix
   /** PowerPoint's device-pixel rule for geometry (measured from its movie export); see `snapToPixels`. */
   pixelSnap?: boolean
+  /**
+   * For a shape keeping an equation Choice beside its saved picture (`mathAlternate`), the Choice's shapes to paint in
+   * its place, or undefined to paint the picture. The Choice then stands for all `fallbackCount` picture shapes.
+   */
+  mathChoice?: (node: Node) => readonly Node[] | undefined
 }
 
 const roundHalfUp = (v: number) => Math.floor(v + 0.5 + 1e-7)
@@ -48,7 +53,14 @@ export function paintScene<Node extends SceneTree<Node>>(
   ctx: CanvasRenderingContext2D,
   options: ScenePaintOptions<Node> = {},
 ): void {
-  for (const node of nodes) paintNode(node, ctx, options)
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index]
+    const choice = node.mathAlternate && options.mathChoice?.(node)
+    if (choice) {
+      paintScene(choice, ctx, options)
+      index += node.mathAlternate!.fallbackCount - 1
+    } else paintNode(node, ctx, options)
+  }
 }
 
 function paintNode<Node extends SceneTree<Node>>(shape: Node, ctx: CanvasRenderingContext2D, options: ScenePaintOptions<Node>): void {
