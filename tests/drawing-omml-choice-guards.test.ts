@@ -220,3 +220,21 @@ describe('an equation alternate nested inside an equation Choice', () => {
     }, PAINT_MS)
   }
 })
+
+describe('an equation inside a Choice group the scene painter cannot place', () => {
+  /** Wraps the Choice's equation box in a group whose child extent is zero: the painter skips the group and its children. */
+  const inBrokenGroup = (format: ChartDocFormat) => (choice: string) => choice.replace(/<(p|xdr):sp>[\s\S]*<\/\1:sp>/, (shape: string, ns: string) => {
+    const xfrm = /<a:xfrm>([\s\S]*?)<\/a:xfrm>/.exec(shape)![1]
+    const nv = format === 'pptx' ? `<p:nvGrpSpPr><p:cNvPr id="50" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` : `<xdr:nvGrpSpPr><xdr:cNvPr id="50" name="g"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>`
+    return `<${ns}:grpSp>${nv}<${ns}:grpSpPr><a:xfrm>${xfrm}<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></${ns}:grpSpPr>${shape}</${ns}:grpSp>`
+  })
+  for (const format of ['pptx', 'xlsx'] as const) {
+    it(`${format}: keeps the saved fallback, with one diagnostic`, async () => {
+      const off = await paint(await open(format, [equation('eq')], inChoice(inBrokenGroup(format))), OFF)
+      const on = await paint(await open(format, [equation('eq')], inChoice(inBrokenGroup(format))), ON)
+      expect(off.green).toBeGreaterThan(1000)
+      expect(on.green).toBe(off.green)
+      expect(on.mathDiagnostics).toEqual([{ unit: 0, kind: 'math-picture-fallback', message: expect.any(String) }])
+    }, PAINT_MS)
+  }
+})
