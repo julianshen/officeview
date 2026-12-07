@@ -41,6 +41,7 @@ import { draw, layout, loadFont, parse, toLinearText } from '@officeview/omml'
 import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
 
 const fail = message => { console.error(message); process.exit(1) }
+if (process.versions.bun) fail('check.mjs ran under bun, not node')
 const fontsDir = realpathSync(join(process.cwd(), 'node_modules', '@officeview', 'omml', 'fonts')) + sep
 const fontPath = fileURLToPath(stixTwoMathUrl().href)
 if (!existsSync(fontPath)) fail('font missing: ' + fontPath)
@@ -61,7 +62,7 @@ for (const name of ['save', 'restore', 'beginPath', 'moveTo', 'lineTo', 'bezierC
 draw(ctx, box, 0, box.ascent, { color: '#000' })
 const fills = calls.filter(name => name === 'fill').length
 if (fills < 1) fail('draw recorded no fill: ' + calls.join(','))
-console.log('width ' + box.width.toFixed(3) + ', ' + fills + ' fills')
+console.log('node ' + process.version + ', width ' + box.width.toFixed(3) + ', ' + fills + ' fills')
 `
 
 const GOOD_TS = `
@@ -174,8 +175,11 @@ async function main(): Promise<number> {
 
     const packs = join(temp, 'packs')
     mkdirSync(packs)
-    const packed = JSON.parse(must('npm', ['pack', packDir, '--pack-destination', packs, '--json'], temp)) as Array<{ filename: string; size: number; unpackedSize: number }>
-    const tarballFile = join(packs, packed[0].filename)
+    const packed = JSON.parse(must('npm', ['pack', packDir, '--pack-destination', packs, '--json'], temp)) as Array<{ unpackedSize: number }>
+    // The only file in a fresh directory, so npm versions that name scoped tarballs differently in --json don't matter.
+    const tarballs = readdirSync(packs).filter(name => name.endsWith('.tgz'))
+    if (tarballs.length !== 1) throw new Error(`npm pack wrote ${tarballs.length} tarballs: ${tarballs.join(', ')}`)
+    const tarballFile = join(packs, tarballs[0])
     console.log(`tarball ${tarballFile.slice(packs.length + 1)}: ${statSync(tarballFile).size} bytes (unpacked ${packed[0].unpackedSize} bytes)`)
 
     const consumer = join(temp, 'consumer')
