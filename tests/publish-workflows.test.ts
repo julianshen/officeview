@@ -164,4 +164,11 @@ describe('publish-omml publishes through npm trusted publishing', () => {
     expect(major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)))).toBe(true)
     expect(publish.indexOf(pin![0])).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
   })
+
+  it('publishes without running any package script, and refuses a manifest that declares scripts', () => {
+    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts$/m)
+    const refuse = publish.indexOf("require('./packages/omml/pack/package.json').scripts")
+    expect(refuse).toBeGreaterThan(publish.indexOf('uses: actions/download-artifact@'))
+    expect(refuse).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
+  })
 })

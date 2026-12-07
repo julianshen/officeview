@@ -163,9 +163,18 @@ jobs:
           name: omml-pack
           path: packages/omml/pack
 
+      # The generated manifest never has scripts; one here means the build output was tampered with. npm publish also
+      # runs with --ignore-scripts, so no package script can run while this job holds the OIDC token.
+      - name: Refuse a manifest that declares scripts
+        run: |
+          if [ "$(node -p "JSON.stringify(require('./packages/omml/pack/package.json').scripts ?? null)")" != "null" ]; then
+            echo "::error::packages/omml/pack/package.json declares scripts; refusing to publish"
+            exit 1
+          fi
+
       - name: Publish
         env:
           # Transitional fallback only: npm uses trusted publishing (OIDC) when it can. Once a release has published
           # through it, the owner deletes the NPM_ORG_TOKEN secret, and this then evaluates to an empty string.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_ORG_TOKEN }}
-        run: npm publish packages/omml/pack --provenance --access public
+        run: npm publish packages/omml/pack --provenance --access public --ignore-scripts
