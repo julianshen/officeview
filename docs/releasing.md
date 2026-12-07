@@ -46,6 +46,9 @@ Guards in `publish-omml`, all checked before anything is published:
 - A manual run (Actions tab, "Run workflow") must be started on `main` and needs the required `version` input, which
   must equal `version` in `packages/omml/package.json`. A run from any other branch, or with a different version,
   fails with an error. A manual run skips the tag check, so the input is what states the intent.
+- Cut one omml release at a time. Runs queue behind each other (`concurrency`), but GitHub keeps only one waiting run,
+  so a third release published while one runs and one waits replaces the waiting one. Wait for the `publish-omml` run
+  to finish before publishing the next release.
 
 If the publish fails for authentication, fix the `NPM_ORG_TOKEN` repository secret and re-run the workflow.
 

@@ -16,6 +16,34 @@ const GUARD = "    if: github.event_name == 'workflow_dispatch' || !startsWith(g
 //   git show 18c1fc93:.github/workflows/publish.yml | shasum -a 256
 const PUBLISH_YML_AT_18C1FC93 = '8c1fbfc226256ea42f0f0fe73361ff139c710e97b2be8678e17a2ee5546832b3'
 
+const indentOf = (line: string): number => line.length - line.trimStart().length
+
+/** Trimmed lines nested under `on.workflow_dispatch.inputs.version`; empty when the input is absent. Linear scan. */
+const dispatchVersionInputLines = (text: string): string[] => {
+  const lines = text.split('\n')
+  const at = (key: string, from: number, parentIndent: number): number => {
+    for (let i = from; i < lines.length; i++) {
+      if (lines[i].trim() === '' || lines[i].trimStart().startsWith('#')) continue
+      if (indentOf(lines[i]) <= parentIndent) return -1
+      if (lines[i].trim() === key) return i
+    }
+    return -1
+  }
+  const dispatch = lines.findIndex(line => line === '  workflow_dispatch:')
+  if (dispatch < 0) return []
+  const inputs = at('inputs:', dispatch + 1, indentOf(lines[dispatch]))
+  if (inputs < 0) return []
+  const version = at('version:', inputs + 1, indentOf(lines[inputs]))
+  if (version < 0) return []
+  const body: string[] = []
+  for (let i = version + 1; i < lines.length; i++) {
+    if (lines[i].trim() === '') continue
+    if (indentOf(lines[i]) <= indentOf(lines[version])) break
+    body.push(lines[i].trim())
+  }
+  return body
+}
+
 describe('publish-omml', () => {
   const text = read('publish-omml.yml')
 
@@ -41,7 +69,7 @@ describe('publish-omml', () => {
   const publishAt = (): number => text.indexOf('npm publish packages/omml/pack')
 
   it('a manual run must be on main and name the version it publishes', () => {
-    expect(text).toMatch(/workflow_dispatch:\n\s+inputs:\n\s+version:\n(?:\s+.*\n)*?\s+required: true/)
+    expect(dispatchVersionInputLines(text)).toContain('required: true')
     expect(text).toMatch(/^\s+REF: \$\{\{ github\.ref \}\}$/m)
     expect(text).toMatch(/^\s+INPUT_VERSION: \$\{\{ inputs\.version \}\}$/m)
     expect(text).toContain('"$REF" != "refs/heads/main"')
@@ -51,6 +79,13 @@ describe('publish-omml', () => {
     expect(interpolated.filter(line => !line.trimStart().startsWith('#'))).toEqual([])
     expect(text.indexOf('"$REF" != "refs/heads/main"')).toBeLessThan(publishAt())
     expect(text.indexOf('"$INPUT_VERSION" != "$version"')).toBeLessThan(publishAt())
+  })
+
+  it('the version-input check notices a missing `required: true`', () => {
+    const without = text.replace(/^ {8}required: true\n/m, '')
+    expect(without).not.toBe(text)
+    expect(dispatchVersionInputLines(without)).not.toContain('required: true')
+    expect(dispatchVersionInputLines(without)).toContain('type: string')
   })
 
   it('a release must be on main and must not be a pre-release', () => {
