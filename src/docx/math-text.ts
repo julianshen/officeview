@@ -57,8 +57,23 @@ function hidden(name: string, node: XmlNode): boolean {
   return name === 'del' || name === 'moveFrom' || name === 'delText' || (name === 'phant' && !flag(node, 'phantPr', 'show', true))
 }
 
+/**
+ * How an equation is read. `stage0`: Word's linear text, which Word shows in place of an equation (a hidden n-ary
+ * limit is still read). `shown`: only what the equation package draws (`m:subHide` / `m:supHide` / `m:degHide` drop
+ * their part), for text recorded beside an equation drawn as paths.
+ */
+type Reading = 'stage0' | 'shown'
+
+/** The parts of `node` a `shown` reading drops: an n-ary's hidden limits, a radical's hidden degree. */
+function hiddenPart(reading: Reading, name: string, parent: XmlNode, child: string): boolean {
+  if (reading !== 'shown') return false
+  if (name === 'nary') return (child === 'sub' && flag(parent, 'naryPr', 'subHide', false)) || (child === 'sup' && flag(parent, 'naryPr', 'supHide', false))
+  if (name === 'rad') return child === 'deg' && flag(parent, 'radPr', 'degHide', false)
+  return false
+}
+
 /** The visible tokens below `node`, in document order, read with an explicit stack. */
-function flat(node: XmlNode): string {
+function flat(node: XmlNode, reading: Reading): string {
   let out = ''
   const stack: Array<[string, XmlNode]> = [['', node]]
   while (stack.length) {
@@ -66,7 +81,7 @@ function flat(node: XmlNode): string {
     const text = token(name, current)
     if (text !== undefined) { out += text; continue }
     if (name.endsWith('Pr') || hidden(name, current)) continue
-    const children = orderedChildren(current).filter(([child]) => child !== '#text')
+    const children = orderedChildren(current).filter(([child]) => child !== '#text' && !hiddenPart(reading, name, current, child))
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
   }
   return out
@@ -76,20 +91,20 @@ function children(node: XmlNode | undefined): Array<[string, XmlNode]> {
   return orderedChildren(node).filter(([name]) => name !== '#text' && !name.endsWith('Pr'))
 }
 
-function raw(node: XmlNode | undefined, depth: number): string {
+function raw(node: XmlNode | undefined, depth: number, reading: Reading): string {
   if (!node) return ''
-  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node)
+  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node, reading)
   let out = ''
-  for (const [name, child] of children(node)) out += element(name, child, depth + 1)
+  for (const [name, child] of children(node)) out += element(name, child, depth + 1, reading)
   return out
 }
 
-function element(name: string, node: XmlNode, depth: number): string {
+function element(name: string, node: XmlNode, depth: number, reading: Reading): string {
   const text = token(name, node)
   if (text !== undefined) return text
   if (hidden(name, node)) return ''
-  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node)
-  const part = (child: string) => raw(getChild(node, child), depth)
+  if (depth > OMML_TEXT_DEPTH_LIMIT) return flat(node, reading)
+  const part = (child: string) => hiddenPart(reading, name, node, child) ? '' : raw(getChild(node, child), depth, reading)
   const arg = (child: string) => wrap(part(child))
   switch (name) {
     case 'f': {
@@ -106,7 +121,7 @@ function element(name: string, node: XmlNode, depth: number): string {
     }
     case 'd': {
       const open = prop(node, 'dPr', 'begChr', '('), separator = prop(node, 'dPr', 'sepChr', '|'), close = prop(node, 'dPr', 'endChr', ')')
-      return open + getChildren(node, 'e').map(e => raw(e, depth)).join(separator) + close
+      return open + getChildren(node, 'e').map(e => raw(e, depth, reading)).join(separator) + close
     }
     case 'nary': {
       const sub = part('sub'), sup = part('sup')
@@ -118,18 +133,30 @@ function element(name: string, node: XmlNode, depth: number): string {
     case 'groupChr': return prop(node, 'groupChrPr', 'chr', '⏟') + arg('e')
     case 'limLow': return `${part('e')}┬${arg('lim')}`
     case 'limUpp': return `${part('e')}┴${arg('lim')}`
-    case 'm': return `■(${getChildren(node, 'mr').map(row => getChildren(row, 'e').map(e => raw(e, depth)).join('&')).join('@')})`
-    case 'eqArr': return `█(${getChildren(node, 'e').map(e => raw(e, depth)).join('@')})`
+    case 'm': return `■(${getChildren(node, 'mr').map(row => getChildren(row, 'e').map(e => raw(e, depth, reading)).join('&')).join('@')})`
+    case 'eqArr': return `█(${getChildren(node, 'e').map(e => raw(e, depth, reading)).join('@')})`
     case 'phant': return part('e')
-    default: return raw(node, depth)
+    default: return raw(node, depth, reading)
   }
 }
 
 /** The linear text of an `oMath` or `oMathPara` node; `''` when it has no text. Display equations are joined by `\n`. */
 export function ommlLinearText(node: XmlNode): string {
+  return linearText(node, 'stage0')
+}
+
+function linearText(node: XmlNode, reading: Reading): string {
   const equations = getChildren(node, 'oMath')
-  if (equations.length) return equations.map(equation => raw(equation, 0)).join('\n')
-  return raw(node, 0)
+  if (equations.length) return equations.map(equation => raw(equation, 0, reading)).join('\n')
+  return raw(node, 0, reading)
+}
+
+/**
+ * The text recorded for a DrawingML equation drawn as paths (search, copy, screen readers): its linear text with only
+ * what is drawn, so a hidden n-ary limit or radical degree is not served. Word keeps `ommlLinearText`.
+ */
+export function drawnEquationText(node: XmlNode): string {
+  return linearText(node, 'shown')
 }
 
 /** The Office Math namespaces (ECMA-376 transitional and ISO strict). */

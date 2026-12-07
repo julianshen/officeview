@@ -3,7 +3,7 @@ import { emuToPx } from '../core/geometry'
 import type { MathBoxLike, MathContextLike, MathLayoutLike } from '../core/math-types'
 import { graphemes } from '../core/text-recording'
 import { getChildren, type XmlNode } from '../core/xml'
-import { ommlLinearText } from '../docx/math-text'
+import { drawnEquationText } from '../docx/math-text'
 import type { ThemeContext } from '../drawing/style'
 import type { DrawingInlineSlot, DrawingTextParagraph as PptxParagraph, DrawingTextBody as PptxTextBody, DrawingTextRun as PptxTextRun, DrawingTextSpacing as PptxTextSpacing, DrawingTextStyle as PptxTextStyle, LocalAffine, TextDirection, SourceRunRef } from './text'
 import { clusterOrientation } from './vertical-orientation'
@@ -133,7 +133,7 @@ function mathRunItems(run: PptxTextRun, math: MathContextLike): MathItem[] | str
   const laid = laidOutMath(math, equation.node, equation.name, run.fontSizePt ?? 12)
   if (!laid) return 'the equation package refused an equation'
   const parts = equation.name === 'oMathPara' ? getChildren(equation.node, 'oMath') : [equation.node]
-  const texts = parts.map(ommlLinearText)
+  const texts = parts.map(drawnEquationText)
   if (texts.join('\n') !== run.text) return 'an equation\'s linear text does not match its run'
   if (laid.lines.length !== parts.length) return 'an equation does not lay out to one line'
   // Office centres a display equation that has no m:jc, whatever its paragraph's alignment (the Office-authored

@@ -1,6 +1,6 @@
 /** DrawingML text metadata shared by slides, cached diagrams, and sheet drawings. */
 import { attrs, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
-import { OFFICE_MATH_NS, equationRPr, ommlLinearText } from '../docx/math-text'
+import { OFFICE_MATH_NS, drawnEquationText, equationRPr } from '../docx/math-text'
 import { parseDrawingColor, resolveDrawingColor, type DrawingColor, type ThemeContext } from './style'
 import type { DrawingTextParagraph as PptxParagraph, DrawingTextBody as PptxTextBody, DrawingTextRun as PptxTextRun, DrawingMathRun, DrawingTextSpacing as PptxTextSpacing, DrawingTextStyle as PptxTextStyle, DrawingTabStop as PptxTabStop, TextDirection, PatternPreset, TextWarpPreset, DrawingTextAutofit } from './text'
 import { SUPPORTED_PATTERN_PRESETS, SUPPORTED_TEXT_WARP_PRESETS, DEFAULT_WARP_ADJUSTMENTS, parseAdjustGuides, parseTextPlainAdjustment } from './text'
@@ -415,7 +415,7 @@ export function parseTextBody(txBody: XmlNode, theme?: ThemeContext, defaults?: 
       const origins = { ...propertySources }
       for (const key of Object.keys(end) as Array<keyof PptxTextStyle>) origins[key] = 'end'
       for (const key of Object.keys(directProperties) as Array<keyof PptxTextStyle>) origins[key] = 'run'
-      const text = name === 'br' ? '\n' : math ? ommlLinearText(math.node) : textOf(getChildren(node, 't')[0])
+      const text = name === 'br' ? '\n' : math ? drawnEquationText(math.node) : textOf(getChildren(node, 't')[0])
       para.runs.push({ ...inherited, ...end, ...directProperties, text, ...(math ? { math } : {}), directProperties, propertySources: origins })
     }
 
