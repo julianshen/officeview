@@ -161,6 +161,11 @@ function officeFontScale(body: PptxTextBody): number {
   return typeof authored === 'number' && Number.isFinite(authored) ? Math.max(0.01, Math.min(1.0, authored)) : 1
 }
 
+/** Whether a `w` x `h` px box leaves `body` any interior past its insets: `paintTextBody` draws nothing in one that doesn't. */
+export function textBodyHasInterior(body: PptxTextBody, w: number, h: number): boolean {
+  return w - (body.insetLeftEmu + body.insetRightEmu) / 9525 > 0 && h - (body.insetTopEmu + body.insetBottomEmu) / 9525 > 0
+}
+
 /**
  * Why `body` can't draw its equations with `math`, or undefined when it can: vertical text, a warp, an equation the
  * package refuses or that would take more than one line, or, given the box `width` in px, an equation wider than the

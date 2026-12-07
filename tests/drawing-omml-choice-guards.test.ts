@@ -95,3 +95,20 @@ describe('a Choice whose equation wrapper is in another namespace', () => {
     }
   }, PAINT_MS)
 })
+
+describe('a Choice text box with no room for its text', () => {
+  // The box is 220 px tall; these insets leave it no interior, so the painter would draw none of its text.
+  const NO_HEIGHT = (choice: string) => choice.replace('<a:bodyPr/>', '<a:bodyPr tIns="1500000" bIns="1500000"/>')
+  const NO_WIDTH = (choice: string) => choice.replace('<a:bodyPr/>', '<a:bodyPr lIns="2000000" rIns="2000000"/>')
+  for (const format of ['pptx', 'xlsx'] as const) {
+    for (const [name, edit] of [['vertical', NO_HEIGHT], ['horizontal', NO_WIDTH]] as const) {
+      it(`${format}: no ${name} interior keeps the saved fallback, with one diagnostic`, async () => {
+        const off = await paint(await open(format, [equation('eq')], inChoice(edit)), OFF)
+        const on = await paint(await open(format, [equation('eq')], inChoice(edit)), ON)
+        expect(off.green).toBeGreaterThan(1000)
+        expect(on.green).toBe(off.green)
+        expect(on.mathDiagnostics).toEqual([{ unit: 0, kind: 'math-picture-fallback', message: expect.any(String) }])
+      }, PAINT_MS)
+    }
+  }
+})

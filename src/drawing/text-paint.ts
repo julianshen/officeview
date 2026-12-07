@@ -3,7 +3,7 @@ import type { MathContextLike } from '../core/math-types'
 import { createLocalTextMeasurer } from '../core/text-metrics'
 import { graphemes, PAINT_MATH, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { ThemeContext } from './style'
-import { effectiveTextWarp, layoutTextBody, resolveTextFamily, type MeasureText, type TextLayout } from './text-layout'
+import { effectiveTextWarp, layoutTextBody, resolveTextFamily, textBodyHasInterior, type MeasureText, type TextLayout } from './text-layout'
 import type { DrawingTextBody as PptxTextBody, DrawingTextStyle as PptxTextStyle } from './text'
 import { buildWarpMapping, buildWarpLattice, type WarpMapping } from './text-warp'
 import { scratchSurface, type PaintSurface } from './paint'
@@ -974,7 +974,7 @@ function paintWarpedRunGroup(input: WarpedRunGroupInput): void {
 
 export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, resolveFont: FontResolver, theme?: ThemeContext,
   options?: { layout?: TextLayout; clip?: LogicalTextRange['clip']; clipToLineBox?: boolean; math?: MathContextLike }): void {
-  if (w - (body.insetLeftEmu + body.insetRightEmu) / 9525 <= 0 || h - (body.insetTopEmu + body.insetBottomEmu) / 9525 <= 0) return
+  if (!textBodyHasInterior(body, w, h)) return
   ctx.save()
   try {
     const viewport = options?.clip ?? (body.direction && body.direction !== 'horz' ? { x, y, width: w, height: h } : undefined)

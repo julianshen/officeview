@@ -3,7 +3,7 @@ import { emuToPx } from '../core/geometry'
 import type { MathContextLike } from '../core/math-types'
 import type { MathAlternate } from './scene'
 import type { DrawingTextBody } from './text'
-import { mathRefusal } from './text-layout'
+import { mathRefusal, textBodyHasInterior } from './text-layout'
 
 /** The members of a PowerPoint or Excel shape this walk reads; group shapes carry their children. */
 export interface MathAlternateHolder {
@@ -20,8 +20,10 @@ export function hasMathAlternates(shapes: Iterable<MathAlternateHolder>): boolea
   return false
 }
 
-/** A shape of an equation Choice: its text and, for a group, its children. */
-interface ChoiceShape { textBody?: DrawingTextBody; widthEmu?: number; children?: readonly ChoiceShape[] }
+/** A shape of an equation Choice: its placement, its text and, for a group, its children. */
+interface ChoiceShape { textBody?: DrawingTextBody; widthEmu?: number; heightEmu?: number; transformValid?: boolean; children?: readonly ChoiceShape[] }
+
+const holdsEquation = (body: DrawingTextBody) => body.paragraphs.some(paragraph => paragraph.runs.some(run => run.math))
 
 /**
  * Which representation a shape with an equation alternate paints: the Choice's shapes, or the saved picture. The
@@ -35,6 +37,13 @@ const resolutions = new WeakMap<MathContextLike, WeakMap<object, MathAlternateRe
 function choiceRefusal(shape: ChoiceShape, math: MathContextLike): string | undefined {
   // The shape's own width bounds its text lines (a group child's width is in its group's child space, unscaled).
   const width = shape.widthEmu !== undefined && Number.isFinite(shape.widthEmu) ? emuToPx(shape.widthEmu) : undefined
+  if (shape.textBody && holdsEquation(shape.textBody)) {
+    // The scene painter skips a shape it can't place, and the text painter a body its insets leave no room in
+    // (scene-paint paintNode, text-paint paintTextBody): the equation would vanish with the fallback already replaced.
+    const height = shape.heightEmu !== undefined && Number.isFinite(shape.heightEmu) ? emuToPx(shape.heightEmu) : undefined
+    if (shape.transformValid === false || (width !== undefined && width < 0) || (height !== undefined && height < 0)) return 'an equation\'s text box has no valid placement'
+    if (width !== undefined && height !== undefined && !textBodyHasInterior(shape.textBody, width, height)) return 'an equation\'s text box insets leave no room for its text'
+  }
   const own = shape.textBody ? mathRefusal(shape.textBody, math, width) : undefined
   if (own !== undefined) return own
   for (const child of shape.children ?? []) {
