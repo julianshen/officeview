@@ -31,6 +31,8 @@ export { PagedStatus } from './PagedStatus'
 export interface PagedChromeProps {
   onPalette?(palette: CanvasColors & {key: string}): void
   document: OfficeDocSource
+  /** Equations are drawn (OfficeDoc's `officeMath`), so the word count reads them as drawn. */
+  officeMath?: boolean
   title?: string
   compact: boolean
   /** OfficeDoc's reserved status-line slot below the scroll container. */
@@ -154,7 +156,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
 function VisibleChrome(p: PagedChromeProps & { beginPrint(): void }): ReactElement {
   const { containerRef, layout, transform, search, beginPrint } = p
   const tracking = usePageTracking(containerRef, layout, transform, p.setTransform)
-  const words = useWordCount(p.document)
+  const words = useWordCount(p.document, p.officeMath)
   const kind = kindOf(p.document)
   const total = layout.specs.length
   const current = Math.min(tracking.current, Math.max(0, total - 1)) + 1

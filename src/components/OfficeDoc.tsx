@@ -827,6 +827,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const chrome: PagedChromeProps = {
     onPalette: setPalette,
     document,
+    officeMath,
     title,
     compact,
     statusSlot,
