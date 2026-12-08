@@ -58,21 +58,26 @@ published through trusted publishing; after that, delete the `NPM_ORG_TOKEN` rep
 authentication, check the Trusted Publisher settings on the package's npm page (repository and workflow file name
 must match exactly) and re-run the workflow.
 
+To tell which credential a publish used, look at the version's publisher on npm: a trusted publish is listed as
+"GitHub Actions", a token publish as the token owner's npm account. `0.1.1` (2026-12-08) is listed under the owner's
+account, so it most likely went through the `NPM_ORG_TOKEN` fallback; keep the secret until a release shows "GitHub
+Actions".
+
 ## What the on-main checks do and don't protect against
 
 The on-main checks in both workflows stop mistakes: a release cut from the wrong branch, or a manual run on a feature
 branch. They are not a boundary against someone with write access. A release runs the workflow file from its own tagged
 commit, so whoever can push that commit can also edit the check away, or point a confusingly named ref such as a tag
-`origin/main` at their own commit. Enforcing "only main" against such a person takes repository settings, listed
-below.
+`origin/main` at their own commit. Enforcing "only main" against such a person takes repository settings.
+
+The **Release tags** tag ruleset (repository settings → Rules → Rulesets) is in place since 2026-12-08: only
+repository admins can create, move or delete tags matching `v*`, `omml-v*` or `origin/*`. Admins bypass it, so the
+owner's releases work as before. The protected environment below is still open.
 
 ## Follow-ups (owner-side hardening, not done yet)
 
-- Add tag rulesets so only maintainers can create `v*` and `omml-v*` tags (and no tag can shadow a branch name such as
-  `origin/main`).
 - Optionally, run the publish jobs in a protected GitHub environment that allows only `main` and those tags, with a
   required reviewer, and bind npm's trusted publisher for `@officeview/omml` to that environment.
-
-- Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing, then drop the
-  fallback line from `publish-omml.yml`.
+- Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing (its npm
+  publisher reads "GitHub Actions"), then drop the fallback line from `publish-omml.yml`.
 - Consider npm trusted publishing for `officeview` too (`publish.yml` still uses `NPM_TOKEN`).
