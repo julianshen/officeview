@@ -1,6 +1,8 @@
 /**
  * N-ary operators and lower/upper limits (MathML Core `munderover` / `msubsup` on a large operator; OMML `m:limLoc`,
- * `m:grow`, `m:subHide`, `m:supHide`). OMML wins over "movable limits": `limLoc` applies inline and in display alike.
+ * `m:grow`, `m:subHide`, `m:supHide`). Limits go above and below only in display style; elsewhere (inline, or a
+ * non-display part of a display equation such as a fraction's numerator) they sit beside the operator as scripts,
+ * whatever `limLoc` says. Word 16.115 draws them so (captured 2026-12-09); it is TeX's movable-limits rule.
  * The n-ary's base is not part of its head box; the row lays it out after the head (an `op` atom) with TeX spacing.
  */
 import type { MathNode } from '../tree.js'
@@ -59,7 +61,7 @@ export function naryHead(engine: Layout, node: Nary, style: Style, baseExtent: {
   const limits: Style = { level: smaller(style), display: false, cramped: style.cramped }
   const sub = node.subHide ? undefined : engine.slot('sub', node.sub, { ...limits, cramped: true })
   const sup = node.supHide ? undefined : engine.slot('sup', node.sup, limits)
-  const loc = node.limLoc ?? (cp !== undefined && isIntegral(cp) ? ctx.settings.intLim : ctx.settings.naryLim)
+  const loc = !style.display ? 'subSup' : node.limLoc ?? (cp !== undefined && isIntegral(cp) ? ctx.settings.intLim : ctx.settings.naryLim)
 
   let head: Box
   if (loc === 'undOvr') head = underOver(ctx, op, opY, sub, sup, style, op.italic, 'op')
@@ -70,7 +72,8 @@ export function naryHead(engine: Layout, node: Nary, style: Style, baseExtent: {
     carrier.ascent = op.ascent - opY
     carrier.descent = op.descent + opY
     carrier.italic = op.italic
-    head = placeScripts(ctx, carrier, sub, sup, style, { alnScr: false, largeOp: true })
+    // with both limits hidden there is nothing to place, and no script space after the operator
+    head = sub || sup ? placeScripts(ctx, carrier, sub, sup, style, { alnScr: false, largeOp: true }) : carrier
   }
   head.cls = 'op'
   return head
