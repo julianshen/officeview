@@ -197,4 +197,17 @@ describe('a blank line made by a line break', () => {
     expect(lines[1].heightPx).toBeCloseTo(CALIBRI_12.single * 2, 3)
     expect(lines[2].yPx - lines[0].yPx).toBeCloseTo(CALIBRI_12.single * 4, 3)
   })
+
+  it("at the paragraph's start is as tall as its own break run's text", async () => {
+    const lines = await linesOf(p(br('Calibri', 24) + run('Calibri', 24, 'HHHH')))
+    expect(lines[0].segs.length).toBe(0)
+    expect(lines[0].heightPx).toBeCloseTo(CALIBRI_12.single * 2, 3)
+  })
+})
+
+describe('a picture beside a tab in a font without metrics', () => {
+  it('keeps the picture inside its line', async () => {
+    const lines = await linesOf(p(INLINE_PICTURE + `<w:r>${rPr('NoSuchFont', 12)}<w:tab/></w:r>`) + p(run('NoSuchFont', 12, 'HHHH')))
+    expect(lines[1].yPx - lines[0].yPx).toBeGreaterThanOrEqual(64)
+  })
 })

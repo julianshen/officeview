@@ -503,7 +503,7 @@ function layoutParagraph(
   let displayOnLine = false
   let displayPlaced = false
   let width = 0
-  /** The style of the line break that last ended a line: a line left without text after it is set in that style. */
+  /** The style of the paragraph's latest line break: a line left without text is set in that style. */
   let breakStyle: RunStyle | undefined
   /** The tallest inline picture box on the current line (effect extents included), px. */
   let pictureHeight = 0
@@ -550,7 +550,7 @@ function layoutParagraph(
       above = inlineImages.length ? h : maxSize * EXACT_BASELINE_EM
     } else if (rule === 'atLeast' && estimated) {
       // the original rule: the 0.9 share of the minimum, on the text's own baseline
-      h = Math.max(sizedSegs ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
+      h = Math.max(sizedSegs || inlineImages.length ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
       above = naturalAbove
     } else if (rule === 'atLeast') {
       h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
@@ -559,7 +559,7 @@ function layoutParagraph(
       const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
       if (estimated) {
         // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
-        h = Math.max(sizedSegs ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+        h = Math.max(sizedSegs || inlineImages.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
       } else h = Math.max(natural, (textTop + textDescent) * mult)
       above = naturalAbove + (h - natural) * AUTO_EXTRA_ABOVE
     }
@@ -772,9 +772,10 @@ function layoutParagraph(
       continue
     }
     if (token.kind === 'break') {
+      // a line the break leaves without text is set in the break's own run style
+      breakStyle = token.style
       flush(false)
       firstLine = false
-      breakStyle = token.style
       continue
     }
     if (token.kind === 'tab') {
