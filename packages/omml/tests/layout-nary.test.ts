@@ -110,3 +110,30 @@ describe('limLow and limUpp', () => {
     expect(top(part(upp, '0:limUpp.base')) - bottom(part(upp, '0:limUpp.lim'))).toBeGreaterThanOrEqual(k('UpperLimitGapMin') - 1e-6)
   })
 })
+
+// Word (16.115, captured 2026-12-09 with STIX Two Math as the math font) draws n-ary limits above and below only in
+// display style: inline, and in a non-display part of a display equation such as a fraction's numerator, they sit
+// beside the operator as scripts, whatever m:limLoc says. This is TeX's movable-limits rule.
+describe('n-ary limits outside display style (Word 16.115 capture)', () => {
+  const isOver = (b: ReturnType<typeof box>, at = '0:nary') => bottom(part(b, `${at}.sup`)) < top(part(b, `${at}.op`))
+  it('an inline ∑ without limLoc puts its limits beside the operator', () => {
+    const b = box(nary('∑'))
+    expect(isOver(b)).toBe(false)
+    const op = part(b, '0:nary.op')
+    expect(part(b, '0:nary.sup').x).toBeGreaterThanOrEqual(op.x + op.width - 1e-6)
+  })
+  it('an inline ∑ with limLoc undOvr still puts its limits beside the operator', () => {
+    expect(isOver(box(nary('∑', { limLoc: 'undOvr' })))).toBe(false)
+  })
+  it('an inline ∫ with limLoc undOvr puts its limits beside the operator', () => {
+    expect(isOver(box(nary('∫', { limLoc: 'undOvr' })))).toBe(false)
+  })
+  it('a ∑ in the numerator of a display fraction puts its limits beside the operator', () => {
+    const b = box(frac(nary('∑'), r('2')), { display: true })
+    expect(isOver(b, '0:frac.num/0:nary')).toBe(false)
+  })
+  it('a display ∑ keeps its limits above and below, and limLoc subSup still moves them beside', () => {
+    expect(isOver(box(nary('∑'), { display: true }))).toBe(true)
+    expect(isOver(box(nary('∑', { limLoc: 'subSup' }), { display: true }))).toBe(false)
+  })
+})

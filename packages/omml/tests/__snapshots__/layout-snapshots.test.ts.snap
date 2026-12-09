@@ -2231,53 +2231,53 @@ exports[`layout cases > nary-sum-display lays out and matches its draw-list snap
 
 exports[`layout cases > nary-sum-inline lays out and matches its draw-list snapshot 1`] = `
 {
-  "ascent": 1434.9,
-  "descent": 933.3,
+  "ascent": 904.9,
+  "descent": 423.3,
   "items": [
     [
       "g",
       1646,
-      94.45,
+      0,
       9,
       1,
     ],
     [
       "g",
       4437,
-      333.55,
-      -1073,
+      936,
+      -543,
       0.7,
     ],
     [
       "g",
       4430,
-      0,
-      927,
+      936,
+      417,
       0.7,
     ],
     [
       "g",
       4285,
-      228.2,
-      927,
+      1164.2,
+      417,
       0.7,
     ],
     [
       "g",
       4274,
-      768.6,
-      927,
+      1704.6,
+      417,
       0.7,
     ],
     [
       "g",
       3334,
-      1291.567,
+      2267.567,
       0,
       1,
     ],
   ],
-  "width": 1565.567,
+  "width": 2541.567,
 }
 `;
 
