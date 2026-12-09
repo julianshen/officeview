@@ -6,6 +6,7 @@ import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, type LineBox } from '../src/docx/layout'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE } from '../src/docx/line-metrics'
 import { parseDocx } from '../src/docx/parse'
+import type { DocxDocument, DocxParagraph, DocxTable } from '../src/docx/types'
 import { documentXml, TOP_MARGIN_TWIPS, W_NS } from './fixtures/word-line-metrics/docs'
 
 const TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
@@ -114,5 +115,28 @@ describe('Word line heights from font metrics', () => {
     const [line] = await linesOf(p(run('Calibri', 12, 'HHHH ') + INLINE_PICTURE))
     expect(line.heightPx).toBeCloseTo(64 + 550 * PX, 3)
     expect(line.baselinePx! - line.yPx).toBeCloseTo(64, 3)
+  })
+})
+
+describe('single-line minimums use the default font', () => {
+  const CALIBRI_11 = 2500 / 2048 * 11 * 4 / 3 // 17.904 px
+  const p = (text = ''): DocxParagraph => ({ runs: text ? [{ text }] : [], images: [], align: 'left' })
+  const model = (blocks: DocxDocument['sections'][0]['blocks']): DocxDocument => ({
+    defaultFontFamily: 'Calibri', defaultFontSizePt: 11, styleDefaults: new Map(),
+    sections: [{ margins: { topTwips: 1440, bottomTwips: 1440, leftTwips: 1440, rightTwips: 1440, headerTwips: 720, footerTwips: 720, gutterTwips: 0 }, pageSize: { widthTwips: 12240, heightTwips: 15840, orientation: 'portrait' }, paragraphs: [], blocks }],
+  })
+  const measure = () => createMeasurer(createCanvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D)
+
+  it('a table row with one empty Calibri 11 paragraph and no height is one Calibri 11 line tall', () => {
+    const table: DocxTable = { gridColsTwips: [3000], cellMargins: { topTwips: 0, bottomTwips: 0, leftTwips: 0, rightTwips: 0 }, rows: [{ cells: [{ gridSpan: 1, paragraphs: [p()] }] }] }
+    const [page] = layoutDocx(model([{ kind: 'table', table }]), measure())
+    expect(page.tables[0].rows[0].heightPx).toBeCloseTo(CALIBRI_11, 3)
+  })
+
+  it('a header cannot squeeze the body below one default line', () => {
+    const doc = model([{ kind: 'p', paragraph: p('BODY') }])
+    doc.sections[0].headerBlocks = Array.from({ length: 80 }, () => ({ kind: 'p' as const, paragraph: p('HEADER') }))
+    const [page] = layoutDocx(doc, measure())
+    expect(page.heightPx - page.lines[0].yPx).toBeCloseTo(CALIBRI_11, 3)
   })
 })

@@ -186,11 +186,10 @@ export interface TableBox {
   rows: TableRowBox[]
 }
 
-const LINE_HEIGHT_FACTOR = 1.35
 /** What an equation line leaves between its equations' ink and the neighbouring lines, in em of the text size. */
 const MATH_LINE_CLEARANCE_EM = 0.1
 /** Exact line spacing keeps the layout's original baseline: 1.35 × 0.8 of the size, in px per pt, below the top. */
-const EXACT_BASELINE_EM = LINE_HEIGHT_FACTOR * 0.8
+const EXACT_BASELINE_EM = 1.35 * 0.8
 const TAB_STOP_PX = twipsToPx(720) // 0.5 inch
 
 /** Build a measure function on any 2D context, memoized by style key. */
@@ -233,6 +232,11 @@ export function fontCss(s: RunStyle, familyCss: (family: string) => string = fon
   parts.push(`${s.fontSizePt}pt`)
   parts.push(familyCss(s.fontFamily))
   return parts.join(' ')
+}
+
+/** The document's default text style: what a line without runs of its own is set in. */
+function defaultRunStyle(defaults: { fontFamily: string; fontSizePt: number }): RunStyle {
+  return { fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt, bold: false, italic: false }
 }
 
 function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt: number }): RunStyle {
@@ -990,7 +994,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       reservations.set(key, { top, bottom })
       // A repeated header/footer cannot starve ordinary flow. One ordinary
       // line is the general minimum; the first body item may overflow it.
-      const minimumBand = Math.min(heightPx, defaults.fontSizePt * (96 / 72) * LINE_HEIGHT_FACTOR)
+      const minimumBand = Math.min(heightPx, singleLineHeightPx(defaultRunStyle(defaults), measure))
       contentTop = Math.min(top, Math.max(0, heightPx - minimumBand))
       contentBottom = Math.max(contentTop + minimumBand, heightPx - bottom)
       contentBottom = Math.min(heightPx, contentBottom)
@@ -1278,7 +1282,7 @@ function attachFootnotesToPages(
     if (noteBlocks.length === 0) continue
     if (!(contentWidth > 0)) { pushNoteOverflow(page, 'footnote-overflow'); continue }
     const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
-    const neededHeight = estUnits * (defaults.fontSizePt * (96 / 72) * LINE_HEIGHT_FACTOR)
+    const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
     const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : margin
     const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
     const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
@@ -1338,7 +1342,7 @@ function attachEndnotesToPages(
 
   const enLines: LineBox[] = []
   const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
-  const neededHeight = estUnits * (defaults.fontSizePt * (96 / 72) * LINE_HEIGHT_FACTOR)
+  const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
   const lowestBodyY = lastPage.lines.length > 0 ? Math.max(...lastPage.lines.map((l) => l.yPx + l.heightPx)) : margin
   const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
   const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
@@ -2604,7 +2608,7 @@ function layoutTableRows(
       const contentH =
         cellLines.length > 0
           ? cy + margins.bottom
-          : margins.top + margins.bottom + defaults.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72) * 0.5
+          : margins.top + margins.bottom + singleLineHeightPx(defaultRunStyle(defaults), measure) * 0.5
       rowContentH = Math.max(rowContentH, contentH)
       // borders: cell overrides, falling back to the table's outside/inside
       // border definitions
@@ -2655,7 +2659,7 @@ function layoutTableRows(
       if (row.heightRule === 'exact') rowH = hPx
       else rowH = Math.max(rowH, hPx)
     }
-    if (row.heightRule !== 'exact') rowH = Math.max(rowH, defaults.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72))
+    if (row.heightRule !== 'exact') rowH = Math.max(rowH, singleLineHeightPx(defaultRunStyle(defaults), measure))
 
     // stop before overflowing the available height, unless this is the first
     // content row of the chunk and the caller allows it
