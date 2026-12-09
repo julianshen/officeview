@@ -211,3 +211,15 @@ describe('a picture beside a tab in a font without metrics', () => {
     expect(lines[1].yPx - lines[0].yPx).toBeGreaterThanOrEqual(64)
   })
 })
+
+describe('a paragraph holding only spaces', () => {
+  it("is as tall as the spaces' run, not the paragraph mark", async () => {
+    const lines = await linesOf(p(run('Calibri', 24, '   ')) + p(run('Calibri', 12, 'HHHH')))
+    expect(lines[1].yPx - lines[0].yPx).toBeCloseTo(CALIBRI_12.single * 2, 3)
+  })
+
+  it('in a font without metrics keeps the paragraph share', async () => {
+    const lines = await linesOf(p(run('NoSuchFont', 24, '   ')) + p(run('NoSuchFont', 12, 'HHHH')))
+    expect(lines[1].yPx - lines[0].yPx).toBeCloseTo(24 * 1.35 * (96 / 72) * 0.9, 5)
+  })
+})

@@ -509,6 +509,8 @@ function layoutParagraph(
   let pictureHeight = 0
   /** Text and equation segments on the line; a tab's segment is not one. */
   let sizedSegs = 0
+  /** The run styles of the spaces collapsed at the current line's start: they size a line that holds nothing else. */
+  let collapsedSpaceStyles: RunStyle[] = []
   let inlineImages: Array<{
     image: DocxImage
     offset: number
@@ -522,14 +524,14 @@ function layoutParagraph(
     const rule = para.lineSpacing?.rule
     const exact = rule === 'exact'
     // The line's text metrics, as Word sets them: the tallest gap + ascent and the deepest descent of the runs on the
-    // line (on a line without text: the line break's that left it empty, else the paragraph mark's; none on a line
-    // holding only pictures).
+    // line (on a line without text: its collapsed spaces', else the line break's that left it empty, else the
+    // paragraph mark's; none on a line holding only pictures).
     let textTop = 0
     let textDescent = 0
     let maxSize = 0
     // every font on the line is an estimate (no metrics anywhere): the paragraph keeps the original spacing rule
     let estimated = segs.length > 0 || inlineImages.length === 0
-    for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : [breakStyle ?? markStyle]) {
+    for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]) {
       const m = lineMetrics(style, measure)
       if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
@@ -647,6 +649,7 @@ function layoutParagraph(
     // the original rule again: the paragraph as a whole is never shorter than the minimum
     if (rule === 'atLeast' && estimated) y = Math.max(y, startY + twipsToPx(para.lineSpacing!.value))
     segs = []
+    collapsedSpaceStyles = []
     sizedSegs = 0
     width = 0
     pictureHeight = 0
@@ -810,7 +813,7 @@ function layoutParagraph(
             width += w
           }
           // else drop trailing space at wrap point
-        }
+        } else collapsedSpaceStyles.push(token.style)
       } else {
         word += ch
       }
