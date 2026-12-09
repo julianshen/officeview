@@ -482,7 +482,8 @@ export class DocumentHost {
       built = buildSheetSnapshot(saved, sheetIndex, contentPolicy, clock, () => {
         // The lease reads `doc.sheets[sheetIndex]`, and CF's cross-sheet rules read the other sheets: every slot holds its
         // servable (blanked) sheet, so no sheet's covered cell reaches any rule (owner 11.1). Chart contexts stay shared.
-        return prepareSheetAssets(this.servableWorkbook(doc, saved), { sheetIndex, registerFont, cfClock, chartOwner: saved })
+        // With `officeMath`: the math font outcome this entry's fingerprint was computed from, as its units paint with.
+        return prepareSheetAssets(this.servableWorkbook(doc, saved), { ...this.paintOptionsWith(doc.mathFont), sheetIndex, cfClock, chartOwner: saved })
       }, servable).then((snap) => {
         // Dropped while building: nothing will release it later.
         if (this.docs.get(docKey) !== doc) { snap.release(); throw new RenderRefusal('unknown-doc') }
