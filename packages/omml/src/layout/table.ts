@@ -16,19 +16,23 @@ type Extent = { ascent: number; descent: number }
 const emAt = (ctx: Ctx, style: Style) => ctx.scale(style) * ctx.font.unitsPerEm
 
 /**
- * Baselines (y down, the first at 0) for rows stacked by an OMML row-spacing rule (ruling 3): rules 0, 1, 2 and 4 are
- * "n lines" (1, 1.5, 2, or rSp half-lines), a gap of MathLeading + (n − 1) em between the row boxes; rule 3 puts the
- * baselines exactly rSp points apart.
+ * Baselines (y down, the first at 0) for rows stacked by an OMML row-spacing rule, as Word sets them (measured in
+ * Word 16.115 with STIX Two Math). A line is the math font's line height (hhea ascender + descender + lineGap). Rules
+ * 0, 1, 2 and 4 are "n lines" (1, 1.5, 2, or rSp half-lines): baselines are at least n lines apart, so rows of
+ * ordinary letters sit exactly that far apart, and taller rows keep lineGap + MathLeading, plus the lines beyond the
+ * first, between their boxes. Rule 3 puts the baselines exactly rSp twips apart.
  */
 export function rowBaselines(ctx: Ctx, rows: Extent[], rule: number, value: number, style: Style): number[] {
-  const em = emAt(ctx, style)
+  const em = emAt(ctx, style), font = ctx.font
+  const line = (font.ascender - font.descender + font.lineGap) / font.unitsPerEm * em
   const lines = rule === 1 ? 1.5 : rule === 2 ? 2 : rule === 4 ? value / 2 : 1
-  const gap = Math.max(0, ctx.k('MathLeading', style) + (lines - 1) * em)
-  const pitch = ctx.twips(value * 20)
+  const gap = Math.max(0, font.lineGap / font.unitsPerEm * em + ctx.k('MathLeading', style) + (lines - 1) * line)
+  // rSp is in twips under rule 3 (Word sets rSp 480 at 24 pt)
+  const pitch = ctx.twips(value)
   const out: number[] = []
   rows.forEach((row, i) => {
     if (i === 0) out.push(0)
-    else out.push(rule === 3 ? out[i - 1] + pitch : out[i - 1] + rows[i - 1].descent + gap + row.ascent)
+    else out.push(rule === 3 ? out[i - 1] + pitch : out[i - 1] + Math.max(lines * line, rows[i - 1].descent + gap + row.ascent))
   })
   return out
 }
