@@ -32,6 +32,8 @@ export interface RunStyle {
 
 export type MeasureFn = ((text: string, style: RunStyle) => number) & {
   metrics?: (style: RunStyle, text?: string) => { ascent: number; descent: number; normalHeight?: number }
+  /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. */
+  fontBox?: (style: RunStyle) => { ascent: number; descent: number } | undefined
 }
 
 export interface Segment {
@@ -205,6 +207,18 @@ export function createMeasurer(ctx: CanvasRenderingContext2D, familyCss: (family
     const m = ctx.measureText(text)
     return { ascent: m.actualBoundingBoxAscent, descent: m.actualBoundingBoxDescent,
       normalHeight: (m.fontBoundingBoxAscent ?? (m as TextMetrics & { emHeightAscent?: number }).emHeightAscent ?? m.actualBoundingBoxAscent) + (m.fontBoundingBoxDescent ?? (m as TextMetrics & { emHeightDescent?: number }).emHeightDescent ?? m.actualBoundingBoxDescent) }
+  }
+  const boxes = new Map<string, { ascent: number; descent: number } | undefined>()
+  measure.fontBox = (style) => {
+    const font = fontCss(style, familyCss)
+    if (boxes.has(font)) return boxes.get(font)
+    ctx.font = font
+    const m = ctx.measureText('Mg')
+    const box = m.fontBoundingBoxAscent === undefined || m.fontBoundingBoxDescent === undefined
+      ? undefined
+      : { ascent: m.fontBoundingBoxAscent, descent: m.fontBoundingBoxDescent }
+    boxes.set(font, box)
+    return box
   }
   return measure
 }
