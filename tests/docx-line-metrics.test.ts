@@ -140,3 +140,22 @@ describe('single-line minimums use the default font', () => {
     expect(page.heightPx - page.lines[0].yPx).toBeCloseTo(CALIBRI_11, 3)
   })
 })
+
+describe('fonts without metrics keep the original line heights', () => {
+  it('an empty paragraph is 0.9 × 1.35 × size', async () => {
+    const lines = await linesOf(p(run('NoSuchFont', 12, 'HHHH')) + p('', undefined, rPr('NoSuchFont', 12)) + p(run('NoSuchFont', 12, 'HHHH')))
+    expect(lines[1].heightPx).toBeCloseTo(12 * 1.35 * (96 / 72) * 0.9, 6)
+  })
+
+  it('auto 276 is the larger of the single line and 0.9 × the multiple', async () => {
+    const lines = await linesOf(p(run('NoSuchFont', 12, words(30)), '<w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/>'))
+    expect(lines[1].heightPx).toBeCloseTo(12 * 1.35 * (96 / 72) * 1.15 * 0.9, 6)
+    expect(lines[1].baselinePx! - lines[1].yPx).toBeCloseTo(12.96, 6)
+  })
+
+  it('a known font beside an unknown one uses the metrics rule', async () => {
+    const lines = await linesOf(p(run('Calibri', 12, 'HHHH ') + run('NoSuchFont', 12, 'HHHH'), '<w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/>'))
+    const top = Math.max(1950 * PX, 12.96), descent = Math.max(550 * PX, 8.64)
+    expect(lines[0].heightPx).toBeCloseTo((top + descent) * 1.15, 3)
+  })
+})

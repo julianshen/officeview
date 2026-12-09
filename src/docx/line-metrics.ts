@@ -26,6 +26,8 @@ export interface LineMetricsPx {
   ascent: number
   descent: number
   gap: number
+  /** Set when the font has no metrics anywhere and the numbers are the layout's original 1.35 × size estimate. */
+  estimated?: true
 }
 
 /**
@@ -38,6 +40,12 @@ export const AT_LEAST_EXTRA_ABOVE = 1
 
 /** Fonts with no metrics at all keep the layout's original 1.35 × size line, 60% of it above the baseline. */
 const FALLBACK_LINE = 1.35
+/**
+ * A paragraph in such fonts keeps the layout's original spacing rule too: an empty or multiple-spaced line is 0.9 of
+ * the estimate (times the multiple), never less than the line's own text. 1.35 × 0.9 is close to a real font's line.
+ */
+export const ESTIMATED_PARAGRAPH_SHARE = 0.9
+export const ESTIMATED_LINE_PX_PER_PT = FALLBACK_LINE * (96 / 72)
 const FALLBACK_ASCENT_SHARE = 0.6
 
 const PX_PER_PT = 96 / 72
@@ -54,7 +62,7 @@ export function lineMetrics(style: RunStyle, measure?: MeasureFn): LineMetricsPx
   const box = measure?.fontBox?.(style)
   if (box) return { ascent: box.ascent, descent: box.descent, gap: 0 }
   const line = sizePx * FALLBACK_LINE
-  return { ascent: line * FALLBACK_ASCENT_SHARE, descent: line * (1 - FALLBACK_ASCENT_SHARE), gap: 0 }
+  return { ascent: line * FALLBACK_ASCENT_SHARE, descent: line * (1 - FALLBACK_ASCENT_SHARE), gap: 0, estimated: true }
 }
 
 /** The height of one single-spaced line in this style, px. */

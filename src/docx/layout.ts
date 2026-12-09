@@ -12,7 +12,7 @@ import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxS
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
-import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, lineMetrics, singleLineHeightPx } from './line-metrics'
+import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
 import { emuToPx } from '../core/geometry'
@@ -461,6 +461,12 @@ function layoutParagraph(
     }
     return paragraphSingle
   }
+  /** The size the original estimate sized a paragraph by: its largest explicit text-run size, else the mark's, pt. */
+  const estimatedParagraphSizePt = (): number => {
+    let max = 0
+    for (const run of para.runs) if (run.text) max = Math.max(max, run.fontSizePt ?? 0)
+    return max > 0 ? max : para.paragraphMark?.fontSizePt ?? defaults.fontSizePt
+  }
   const lineHeightEstimate = (): number => {
     const rule = para.lineSpacing?.rule
     if (rule === 'exact') return twipsToPx(para.lineSpacing!.value)
@@ -516,8 +522,11 @@ function layoutParagraph(
     let textTop = 0
     let textDescent = 0
     let maxSize = 0
+    // every font on the line is an estimate (no metrics anywhere): the paragraph keeps the original spacing rule
+    let estimated = segs.length > 0 || inlineImages.length === 0
     for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : [markStyle]) {
       const m = lineMetrics(style, measure)
+      if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
       textDescent = Math.max(textDescent, m.descent)
       maxSize = Math.max(maxSize, style.fontSizePt)
@@ -538,7 +547,11 @@ function layoutParagraph(
       h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
       above = naturalAbove + (h - natural) * AT_LEAST_EXTRA_ABOVE
     } else {
-      h = Math.max(natural, (textTop + textDescent) * (rule === 'auto' ? para.lineSpacing!.value / 240 : 1))
+      const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
+      if (estimated) {
+        // the original rule: a line without text is the paragraph share alone
+        h = Math.max(segs.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+      } else h = Math.max(natural, (textTop + textDescent) * mult)
       above = naturalAbove + (h - natural) * AUTO_EXTRA_ABOVE
     }
     // A line holding an equation sits on one baseline shared with its text. The line keeps its text height (leading
