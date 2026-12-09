@@ -3,7 +3,7 @@ import { emuToPx } from '../core/geometry'
 import type { MathContextLike } from '../core/math-types'
 import type { MathAlternate, SceneGroupTransform } from './scene'
 import type { DrawingTextBody } from './text'
-import { mathRefusal, textBodyHasInterior } from './text-layout'
+import { bindTextBodyMath, mathRefusal, textBodyHasInterior } from './text-layout'
 
 /** The members of a PowerPoint or Excel shape this walk reads; group shapes carry their children. */
 export interface MathAlternateHolder {
@@ -120,4 +120,38 @@ export function mathAlternatesRefused(shapes: readonly AlternateTree[], math: Ma
     if (shape.children && mathAlternatesRefused(shape.children, math)) refused = true
   }
   return refused
+}
+
+/** Binds every text body of a Choice shape (inside groups too) to the math context that draws its equations. */
+function bindChoice(shape: ChoiceShape, math: MathContextLike): void {
+  if (shape.textBody) bindTextBodyMath(shape.textBody, math)
+  for (const child of shape.children ?? []) bindChoice(child, math)
+}
+
+/**
+ * `shapes` with each equation's saved picture replaced by the shapes of its equation Choice (inside groups too), for
+ * a renderer that must see real shapes before it paints: the slideshow plans layers, bounds and animation targets from
+ * the shape list. A Choice that can't be drawn keeps its picture, as in `resolveMathAlternate`. The Choice text is
+ * bound to `math`, so it is drawn wherever it is laid out. Returns `shapes` itself when nothing changes; never
+ * changes the shapes it was given.
+ */
+export function drawnEquationShapes<S extends { mathAlternate?: MathAlternate<S>; children?: S[] }>(shapes: S[], math: MathContextLike | undefined): S[] {
+  if (!math) return shapes
+  let out: S[] | undefined
+  for (let index = 0; index < shapes.length; index++) {
+    const shape = shapes[index]
+    const resolved = shape.mathAlternate ? resolveMathAlternate(shape, math) : undefined
+    if (resolved?.use === 'choice') {
+      out ??= shapes.slice(0, index)
+      for (const choice of resolved.shapes) { bindChoice(choice as ChoiceShape, math); out.push(choice) }
+      index += shape.mathAlternate!.fallbackCount - 1
+      continue
+    }
+    const children = shape.children ? drawnEquationShapes(shape.children, math) : undefined
+    if (children && children !== shape.children) {
+      out ??= shapes.slice(0, index)
+      out.push({ ...shape, children })
+    } else out?.push(shape)
+  }
+  return out ?? shapes
 }

@@ -2,7 +2,9 @@
  * Target resolution for the timing reader (slideshow spec 6.1): spids are
  * matched against `shape.source.id` of the parsed slide, which already reflects
  * compatibility selection, so an id that exists only in a discarded
- * `mc:Choice` (or `mc:Fallback`) branch is missing. `underlay` is the slide's
+ * `mc:Choice` (or `mc:Fallback`) branch is missing. A drawn equation is the
+ * exception: the show swaps its saved picture for the Choice's shapes
+ * (`withDrawnEquations`), so the Choice's ids resolve and the picture's do not. `underlay` is the slide's
  * layout and master artwork (`parseArtworkTree`); an id found only there is
  * `master-only`. Slide ids shadow underlay ids.
  */

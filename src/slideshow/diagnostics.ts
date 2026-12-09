@@ -37,6 +37,10 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, DiagnosticClass>> = Objec
   'browse': 'approximate', 'custom-show': 'approximate', 'slide-range': 'refused', 'slide-root': 'refused',
   'fullscreen-refused': 'resource', 'invalid-slide': 'info', 'kiosk-restart': 'refused',
   'underlay': 'refused', 'workspace': 'resource',
+  // The math font did not load: equations keep the picture Office saved
+  'math-unavailable': 'resource',
+  // An equation that cannot be drawn as math keeps the picture Office saved
+  'math-picture': 'stand-in',
   // Slide metadata
   'notes-limit': 'refused', 'notes-truncated': 'refused', 'metadata-limit': 'resource', 'slide-refused': 'refused',
   'media-refused': 'refused', 'media-limit': 'refused', 'link-refused': 'refused', 'link-open-failed': 'resource',

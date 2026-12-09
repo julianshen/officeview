@@ -3,7 +3,7 @@ import type { MathContextLike } from '../core/math-types'
 import { createLocalTextMeasurer } from '../core/text-metrics'
 import { graphemes, PAINT_MATH, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { ThemeContext } from './style'
-import { effectiveTextWarp, layoutTextBody, resolveTextFamily, textBodyHasInterior, type MeasureText, type TextLayout } from './text-layout'
+import { effectiveTextWarp, layoutTextBody, resolveTextFamily, textBodyHasInterior, textBodyMath, type MeasureText, type TextLayout } from './text-layout'
 import type { DrawingTextBody as PptxTextBody, DrawingTextStyle as PptxTextStyle } from './text'
 import { buildWarpMapping, buildWarpLattice, type WarpMapping } from './text-warp'
 import { scratchSurface, type PaintSurface } from './paint'
@@ -988,7 +988,7 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
     const patternCache = new Map<string, CanvasPattern | null>()
     const warp = effectiveTextWarp(body)
     // Equations are drawn only in unwarped text (mathRefusal); otherwise, or without a context, they are their linear text.
-    const math = warp ? undefined : options?.math
+    const math = warp ? undefined : textBodyMath(body, options?.math)
     const layout = options?.layout ?? layoutTextBody(body, w, h, measure, theme, math ? { math } : undefined)
     // A fresh identity for each invocation prevents reused legacy paragraphs or
     // equal-height table cells from merging into one source text scope.
