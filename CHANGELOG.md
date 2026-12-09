@@ -10,11 +10,9 @@ in git history.
 
 ## [Unreleased]
 
-### Added
-
-- **Equations are drawn as math.** Word equations, and the equations on PowerPoint slides and paged Excel sheets, are now typeset in the bundled STIX Two Math instead of showing as linear text (Word) or Office's saved picture (PowerPoint, Excel). The font is fetched only for a document that holds an equation. Search, copy and screen readers still read the equation's text. Pass `officeMath={false}` to `OfficeDoc` or `OfficeFile` to keep the previous rendering. The slideshow, the interactive sheet view and sheet tiles still show the saved picture, and the low-level `PaintOptions.officeMath` and the streaming server's setting stay opt-in.
-
 ### Changed
+
+- **Equations are drawn as math.** Word equations, and the equations on PowerPoint slides and paged Excel sheets, are now typeset in the bundled STIX Two Math instead of showing as linear text (Word) or Office's saved picture (PowerPoint, Excel). The font is fetched only for a document that holds an equation. Search, copy and screen readers still read the equation's text. Pass `officeMath={false}` to `OfficeDoc` or `OfficeFile` to keep the previous rendering. The slideshow, the interactive sheet view and sheet tiles still show the saved picture, and the low-level `PaintOptions.officeMath`, the worker's render option and the streaming server's setting stay opt-in.
 
 - **A new, neutral look.** The viewer's controls, menus and dialogs move to a
   compact, neutral design: zinc greys, a near-black primary, 6 px control
