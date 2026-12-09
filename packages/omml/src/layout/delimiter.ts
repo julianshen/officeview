@@ -1,6 +1,6 @@
 /**
  * Delimiters (OMML `m:d`): fences and separators around items. With `grow`, each is stretched vertically: `centered`
- * symmetric about the math axis, `match` to exactly the content's extent. An empty character draws nothing.
+ * symmetric about the math axis (less the shortfall Word allows), `match` to exactly the content's extent. An empty character draws nothing.
  */
 import type { MathNode } from '../tree.js'
 import type { Layout } from './layout.js'
@@ -8,6 +8,11 @@ import { decorate, place } from './style.js'
 import { emptyBox, type Box, type Style } from './types.js'
 
 type Delim = Extract<MathNode, { kind: 'd' }>
+
+/** Measured in Word 16.115 (STIX Two Math, 12 pt): a variant is kept until the content is 6/5 of it… */
+const DELIMITER_FACTOR = 5 / 6
+/** …or more than 5 pt taller than it. */
+const DELIMITER_SHORTFALL_TWIPS = 100
 
 export function delimiter(engine: Layout, node: Delim, style: Style): Box {
   const ctx = engine.ctx
@@ -21,7 +26,11 @@ export function delimiter(engine: Layout, node: Delim, style: Style): Box {
     if (chr === '') return undefined
     const glyph = ctx.glyphId(chr.codePointAt(0)!)
     if (!node.grow || !ctx.font.verticalConstruction(glyph)) return { box: ctx.glyphBox(glyph, style), stretchy: false }
-    const target = node.shp === 'match' ? ascent + descent : 2 * Math.max(ascent - axis, descent + axis)
+    if (node.shp === 'match') return { box: ctx.stretched(glyph, 'vertical', ascent + descent, style), stretchy: true }
+    // Symmetric about the axis, the fence may fall short of the content as in Word (and TeX): it covers the larger of
+    // DELIMITER_FACTOR of the symmetric extent and that extent less DELIMITER_SHORTFALL_TWIPS.
+    const full = 2 * Math.max(ascent - axis, descent + axis)
+    const target = Math.max(full * DELIMITER_FACTOR, full - ctx.twips(DELIMITER_SHORTFALL_TWIPS))
     return { box: ctx.stretched(glyph, 'vertical', target, style), stretchy: true }
   }
   /** Baseline offset (y down) that centres a stretched fence on the axis, or on the content for `match`. */
