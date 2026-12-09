@@ -1,6 +1,6 @@
 # Word line heights from font metrics — design
 
-Status: proposed 2026-12-09. Owner chose approach 1 (built-in metrics table) in conversation.
+Status: approved 2026-12-09. Owner chose approach 1 (built-in metrics table) in conversation.
 
 ## Why
 
