@@ -30,7 +30,8 @@ describe('source driven DOCX reference flow', () => {
   expect(doc.sections[0].paragraphs[0]).toMatchObject({ spacingBeforeTwips: 30, spacingAfterTwips: 200, lineSpacing: { rule: 'auto', value: 288 } })
   expect(doc.sections[0].paragraphs[1].spacingAfterTwips).toBe(0)
   const pages = layoutDocx(doc, fixed)
-  expect(pages[0].lines[1].yPx - pages[0].lines[0].yPx).toBeCloseTo(11 * 1.35 * (96 / 72) * 1.2 * 0.9 + 200 / 15 + 2)
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(pages[0].lines[1].yPx - pages[0].lines[0].yPx).toBeCloseTo(2500 / 2048 * 11 * (96 / 72) * 1.2 + 200 / 15 + 2)
  })
  test('controlled header cells and paragraphs retain ordered blocks', async () => {
   const hdr = '<w:tbl><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:sdt><w:sdtContent><w:tr><w:sdt><w:sdtContent><w:tc><w:sdt><w:sdtContent>' + para('CELL') + '</w:sdtContent></w:sdt></w:tc></w:sdtContent></w:sdt></w:tr></w:sdtContent></w:sdt></w:tbl><w:sdt><w:sdtContent>' + para('TAIL') + '</w:sdtContent></w:sdt>'
@@ -42,7 +43,8 @@ describe('source driven DOCX reference flow', () => {
   const doc = model()
   doc.sections[0].headerBlocks = [{ kind: 'table', table: table() }, { kind: 'p', paragraph: p() }]
   const page = layoutDocx(doc, fixed)[0]
-  expect(page.lines[0].yPx).toBeCloseTo(48 + 96 + 11 * 1.35 * (96 / 72) * 0.9)
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(page.lines[0].yPx).toBeCloseTo(48 + 96 + 2500 / 2048 * 11 * (96 / 72))
  })
  test('explicit empty block lists override stale legacy content and images', () => {
   const doc = model()
@@ -58,7 +60,8 @@ describe('source driven DOCX reference flow', () => {
   doc.sections[0].blocks = [{ kind: 'table', table: t }]
   const rows = layoutDocx(doc, fixed)[0].tables[0].rows
   expect(rows[0].heightPx).toBe(1)
-  expect(rows[1].heightPx).toBeCloseTo(10 + 11 * 1.35 * (96 / 72) * 0.9 + 20)
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(rows[1].heightPx).toBeCloseTo(10 + 2500 / 2048 * 11 * (96 / 72) + 20)
  })
 })
 
@@ -106,7 +109,8 @@ describe('conditional styles and bounded repeated content', () => {
   doc.sections[0].headerBlocks = [{ kind: 'table', table: t }]
   const pages = layoutDocx(doc, fixed)
   expect(pages.length).toBeGreaterThan(9)
-  expect(pages[0].lines[0].yPx).toBeCloseTo(48 + 2 * 19.8)
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(pages[0].lines[0].yPx).toBeCloseTo(48 + 2 * 2500 / 2048 * 11 * (96 / 72))
   expect(pages.every(page => !page.diagnostics?.includes('field-layout-nonconvergence'))).toBe(true)
   expect(t.rows[0].cells[0].paragraphs[0].runs[0].text).toBe('0')
  })
@@ -139,7 +143,8 @@ describe('conditional styles and bounded repeated content', () => {
   const doc = await parse('<w:p/><w:p/>', '<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="normal"><w:rPr><w:sz w:val="20"/></w:rPr></w:style>')
   expect(doc.defaultFontSizePt).toBe(11)
   const lines = layoutDocx(doc, fixed)[0].lines
-  expect(lines[1].yPx - lines[0].yPx).toBeCloseTo(10 * (96 / 72) * 1.35 * 0.9)
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(lines[1].yPx - lines[0].yPx).toBeCloseTo(2500 / 2048 * 10 * (96 / 72))
  })
 })
 
@@ -190,7 +195,8 @@ describe('repeated block paint compatibility', () => {
   renderPages([page], ctx as never)
   expect(ctx.getImageData(150, 900, 1, 1).data[1]).toBe(170)
   expect(ctx.getImageData(150, page.heightPx - 2, 1, 1).data[3]).toBe(0)
-  expect(page.header?.clipBottomPx).toBeCloseTo(page.heightPx - 19.8)
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(page.header?.clipBottomPx).toBeCloseTo(page.heightPx - 2500 / 2048 * 11 * (96 / 72))
  })
  test('cell-specific spacing and margins measure image-only paragraphs in repeated tables', () => {
   const doc = model()
@@ -271,7 +277,8 @@ describe('quality review section flow and physical margins', () => {
   const pages = layoutDocx(doc, fixed)
   expect(pages).toHaveLength(1)
   expect(pages[0].lines.map(line => line.segs.map(seg => seg.text).join(''))).toEqual(['A', 'B'])
-  expect(pages[0].lines.map(line => line.yPx)).toEqual([96, 115.8])
+  // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: a Calibri line is its hhea height, 2500/2048 × size
+  expect(pages[0].lines.map(line => line.yPx)).toEqual([96, 96 + 2500 / 2048 * 11 * (96 / 72)])
  })
  test('default nextPage on the current section starts a new page even after a continuous preceding section', async () => {
   const doc = await parse(para('A', '<w:sectPr><w:type w:val="continuous"/></w:sectPr>') + para('B'))
@@ -295,14 +302,15 @@ test('continuous section overflow advances onto a fresh page with its own repeat
  first.paragraphs = first.paragraphs.slice(0, 20)
  first.blocks = first.paragraphs.map(paragraph => ({ kind: 'p' as const, paragraph }))
  first.headerBlocks = [{ kind: 'table', table: table(1440) }]
- const paras = Array.from({ length: 70 }, (_, i) => p(`CONT${i}`))
+ // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: Calibri lines are shorter, so 100 continuation paragraphs keep the overflow
+ const paras = Array.from({ length: 100 }, (_, i) => p(`CONT${i}`))
  doc.sections.push({ ...first, type: 'continuous', paragraphs: paras, blocks: paras.map(paragraph => ({ kind: 'p', paragraph })), headerBlocks: [{ kind: 'table', table: table(480) }] })
  const pages = layoutDocx(doc, fixed)
  expect(pages).toHaveLength(3)
  expect(pages[0].header?.blocks).toBe(first.headerBlocks)
  expect(pages[1].header?.blocks).toBe(doc.sections[1].headerBlocks)
  expect(pages[1].lines[0].yPx).toBe(96)
- expect(pages.flatMap(page => page.lines)).toHaveLength(90)
+ expect(pages.flatMap(page => page.lines)).toHaveLength(120)
  expect(pages[0].lines.filter(line => line.segs.some(seg => seg.text.startsWith('CONT'))).length).toBeGreaterThan(0)
 })
 
