@@ -46,7 +46,7 @@ export function lineMetrics(style: RunStyle, measure?: MeasureFn): LineMetricsPx
   const sizePx = style.fontSizePt * PX_PER_PT
   const key = style.fontFamily.trim().toLowerCase()
   // document-named fonts: only the table's own entries, never Object.prototype members ('constructor', ...)
-  const font = Object.hasOwn(FONT_LINE_METRICS, key) ? FONT_LINE_METRICS[key] : undefined
+  const font = Object.prototype.hasOwnProperty.call(FONT_LINE_METRICS, key) ? FONT_LINE_METRICS[key] : undefined
   if (font) {
     const scale = sizePx / font.upm
     return { ascent: font.ascender * scale, descent: font.descender * scale, gap: font.lineGap * scale }
