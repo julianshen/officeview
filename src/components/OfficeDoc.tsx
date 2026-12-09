@@ -124,7 +124,8 @@ export interface OfficeDocProps {
    * its linear text and a PowerPoint or Excel equation as Office's saved picture. On, an equation still keeps its linear
    * text for search, copy and screen readers, and if the font cannot load a Word equation stays linear text and a
    * PowerPoint or Excel one keeps its picture, with a diagnostic. The slides of a presentation and the sheets of a
-   * paged workbook draw equations; the interactive sheet view, the sheet tiles and the slideshow keep the saved picture.
+   * workbook (paged or interactive, and their print) draw equations; the slideshow and a streamed workbook's sheet
+   * tiles keep the saved picture.
    */
   officeMath?: boolean
   /**

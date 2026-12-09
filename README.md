@@ -729,8 +729,8 @@ not protect a secret inside it.
 
 ### Equations
 
-Equations are drawn as math by default: Word equations, and those on PowerPoint slides and paged Excel
-sheets, are typeset in the bundled STIX Two Math. The math code and its font are a separate chunk (about
+Equations are drawn as math by default: Word equations, and those on PowerPoint slides and Excel sheets
+(paged or interactive), are typeset in the bundled STIX Two Math. The math code and its font are a separate chunk (about
 760 kB gzipped) that loads the first time a document holding an equation is shown, and never for one without. Search, copy and screen readers still read the
 equation's text.
 
@@ -740,8 +740,7 @@ equation's text.
 
 `officeMath={false}` keeps the earlier rendering: a Word equation as linear text (`E=mc^2`), and a
 PowerPoint or Excel equation as the picture Office saved. That is also what shows if the chunk cannot
-be loaded. The slideshow, the interactive sheet
-view and sheet tiles show the saved picture either way. The low-level `PaintOptions.officeMath`, the
+be loaded. The slideshow and a streamed workbook's sheet tiles show the saved picture either way. The low-level `PaintOptions.officeMath`, the
 worker's render option and the streaming server's setting are separate and stay off unless set.
 
 ### Slide appearance
