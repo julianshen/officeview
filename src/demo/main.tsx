@@ -371,7 +371,7 @@ function App() {
             error={(msg) => <p style={{ textAlign: 'center', color: '#ff6b6b' }}>⚠️ {msg}</p>}
             allowCopy={!protectedMode}
             allowPrint={!protectedMode}
-            officeMath={new URLSearchParams(window.location.search).get('officeMath') === '1'}
+            officeMath={new URLSearchParams(window.location.search).get('officeMath') !== '0'}
             {...(watermarkMode
               ? { watermark: { text: 'CONFIDENTIAL', placement: 'tile' as const, rotate: -45, opacity: 0.18 } }
               : {})}
