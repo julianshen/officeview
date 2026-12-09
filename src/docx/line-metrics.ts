@@ -44,7 +44,7 @@ const PX_PER_PT = 96 / 72
 
 export function lineMetrics(style: RunStyle, measure?: MeasureFn): LineMetricsPx {
   const sizePx = style.fontSizePt * PX_PER_PT
-  const key = style.fontFamily.trim().toLowerCase()
+  const key = (style.fontFamily ?? '').trim().toLowerCase()
   // document-named fonts: only the table's own entries, never Object.prototype members ('constructor', ...)
   const font = Object.prototype.hasOwnProperty.call(FONT_LINE_METRICS, key) ? FONT_LINE_METRICS[key] : undefined
   if (font) {

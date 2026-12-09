@@ -81,3 +81,11 @@ describe('font names that are Object.prototype keys', () => {
     }
   })
 })
+
+describe('a run style without a font family', () => {
+  it('takes the fallback (callers building styles from partial defaults pass undefined)', () => {
+    const m = lineMetrics({ fontFamily: undefined as unknown as string, fontSizePt: 12, bold: false, italic: false })
+    expect(m.ascent).toBeCloseTo(12 * 1.08, 9)
+    expect(m.gap).toBe(0)
+  })
+})
