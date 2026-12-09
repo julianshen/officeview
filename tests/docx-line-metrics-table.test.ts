@@ -70,3 +70,14 @@ describe('the canvas measurer font box', () => {
     expect(calls).toBe(1)
   })
 })
+
+describe('font names that are Object.prototype keys', () => {
+  it('take the fallback instead of inherited properties', () => {
+    for (const f of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const m = lineMetrics(s(f))
+      expect(m.ascent).toBeCloseTo(12 * 1.08, 9)
+      expect(m.descent).toBeCloseTo(12 * 0.72, 9)
+      expect(m.gap).toBe(0)
+    }
+  })
+})
