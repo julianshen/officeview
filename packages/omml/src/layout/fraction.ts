@@ -33,7 +33,10 @@ export function fraction(engine: Layout, node: Frac, style: Style): Box {
     return out
   }
 
-  const inner: Style = style.display ? { level: style.level, display: false, cramped: style.cramped } : { level: smaller(style), display: false, cramped: style.cramped }
+  // In a display equation the parts keep their size at every depth (Word); in running text they shrink.
+  const inner: Style = style.display || style.block
+    ? { level: style.level, display: false, cramped: style.cramped, ...(style.block ? { block: true } : {}) }
+    : { level: smaller(style), display: false, cramped: style.cramped }
   const num = engine.slot('num', node.num, inner)
   const den = engine.slot('den', node.den, { ...inner, cramped: true })
   const d = style.display

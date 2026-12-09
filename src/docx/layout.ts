@@ -531,7 +531,10 @@ function layoutParagraph(
     let maxSize = 0
     // every font on the line is an estimate (no metrics anywhere): the paragraph keeps the original spacing rule
     let estimated = segs.length > 0 || inlineImages.length === 0
-    for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]) {
+    // A drawn equation is set in the math font, whose line metrics it brings below; its run's text font sets nothing.
+    const drawnInMathFont = (seg: Segment) => !!seg.math && !!opts.math?.lineMetrics
+    if (segs.some(drawnInMathFont)) estimated = false
+    for (const style of segs.length ? segs.filter(seg => !drawnInMathFont(seg)).map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]) {
       const m = lineMetrics(style, measure)
       if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
@@ -574,14 +577,30 @@ function layoutParagraph(
     if (holdsMath) {
       let boxAscent = pictureHeight
       let boxDescent = 0
+      // As Word sets it (measured in Word 16.115): an equation counts as a run in the math font, so the line is at
+      // least that font's line gap + ascender above the baseline and its descender below, and the equation's ink
+      // keeps the font's MathLeading clear above it and nothing below.
+      let mathAbove = 0
+      let mathBelow = 0
+      const mathLine = opts.math?.lineMetrics
       for (const seg of segs) {
         if (seg.math) {
           boxAscent = Math.max(boxAscent, seg.math.ascent)
           boxDescent = Math.max(boxDescent, seg.math.descent)
+          if (mathLine) {
+            const m = mathLine(seg.style.fontSizePt * (96 / 72))
+            mathAbove = Math.max(mathAbove, m.above, seg.math.ascent + m.leading)
+            mathBelow = Math.max(mathBelow, m.below, seg.math.descent)
+          }
         }
       }
       if (exact) above = h - boxDescent
-      else {
+      else if (mathLine) {
+        const ascentExcess = Math.max(0, Math.max(mathAbove, pictureHeight) - naturalAbove)
+        const descentExcess = Math.max(0, mathBelow - textDescent)
+        h += ascentExcess + descentExcess
+        above += ascentExcess
+      } else {
         const clearance = maxSize * (96 / 72) * MATH_LINE_CLEARANCE_EM
         const ascentExcess = Math.max(0, boxAscent + clearance - naturalAbove)
         const descentExcess = Math.max(0, boxDescent + clearance - textDescent)

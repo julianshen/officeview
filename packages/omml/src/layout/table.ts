@@ -69,7 +69,8 @@ export function matrix(engine: Layout, node: Matrix, style: Style): Box {
   const ctx = engine.ctx
   const columns = Math.max(0, ...node.rows.map(row => row.length))
   ctx.spend(node.rows.length * columns)
-  const cellStyle: Style = { level: style.level, display: false, cramped: style.cramped }
+  // A cell of a display equation's matrix is set in display style (Word sets a fraction there like a display fraction).
+  const cellStyle: Style = { level: style.level, display: style.display, cramped: style.cramped, ...(style.block ? { block: true } : {}) }
   const cells = node.rows.map((row, i) => row.map((cell, j) => engine.slot(`r${i}c${j}`, cell, cellStyle)))
   const em = emAt(ctx, style)
   const jcs: ('left' | 'center' | 'right')[] = []
@@ -102,7 +103,7 @@ export function matrix(engine: Layout, node: Matrix, style: Style): Box {
  */
 export function equationArray(engine: Layout, node: EqArr, style: Style): Box {
   const ctx = engine.ctx
-  const rowStyle: Style = { level: style.level, display: false, cramped: style.cramped }
+  const rowStyle: Style = { level: style.level, display: style.display, cramped: style.cramped, ...(style.block ? { block: true } : {}) }
   type Seg = { from: number; to: number; start: number; end: number }
   const rows = node.rows.map(nodes => {
     const atoms = engine.atoms(nodes, rowStyle)

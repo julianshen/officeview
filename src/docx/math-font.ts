@@ -59,7 +59,11 @@ export function mathContextFor(font: MathFont, mathPr?: XmlNode): OmmlMathContex
     const result = layout(tree, { font, settings, ...options })
     return 'refused' in result ? undefined : result
   }
-  return { font, settings, layoutEquation, draw }
+  const lineMetrics = (fontSize: number) => {
+    const em = fontSize / font.unitsPerEm
+    return { above: (font.lineGap + font.ascender) * em, below: -font.descender * em, leading: (font.constants.MathLeading ?? 0) * em }
+  }
+  return { font, settings, layoutEquation, draw, lineMetrics }
 }
 
 /** The math context for a document: its font plus its `m:mathPr`. */

@@ -414,7 +414,7 @@ export function layout(tree: MathTree, options: LayoutOptions): MathLayout | Lay
   const display = read.display ?? tree.kind === 'oMathPara'
   const ctx = new Ctx(font, fontSize, read.settings, read.parts, read.unitsPerPoint)
   const engine = new Layout(ctx)
-  const style: Style = { level: 0, display, cramped: false }
+  const style: Style = { level: 0, display, cramped: false, ...(display ? { block: true } : {}) }
   try {
     // Justification is a display notion: an inline equation keeps the tree's jc as parsed (normally absent).
     const jc = display ? tree.jc ?? (read.settings.dispDef ? read.settings.defJc : undefined) : tree.jc

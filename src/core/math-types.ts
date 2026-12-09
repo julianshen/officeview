@@ -39,4 +39,9 @@ export interface MathLayoutOptionsLike {
 export interface MathContextLike {
   layoutEquation(node: XmlNode, name: 'oMath' | 'oMathPara', options: MathLayoutOptionsLike): MathLayoutLike | undefined
   draw(ctx: CanvasRenderingContext2D, box: MathBoxLike, x: number, baselineY: number, options?: { color?: string }): void
+  /**
+   * The math font's line metrics at `fontSize` px, for the line an equation sits on: `above` is its line gap plus
+   * ascender, `below` its descender, `leading` what an equation's ink keeps clear above it (the font's MathLeading).
+   */
+  lineMetrics?(fontSize: number): { above: number; below: number; leading: number }
 }
