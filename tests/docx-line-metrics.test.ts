@@ -160,6 +160,33 @@ describe('fonts without metrics keep the original line heights', () => {
   })
 })
 
+describe('fonts without metrics keep the original rule for tabs and atLeast spacing', () => {
+  const AT_LEAST_24PT = '<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="atLeast"/>'
+
+  it('a line holding only a tab is the paragraph share alone', async () => {
+    const lines = await linesOf(p(`<w:r>${rPr('NoSuchFont', 12)}<w:tab/></w:r>`) + p(run('NoSuchFont', 12, 'HHHH')))
+    expect(lines[1].yPx - lines[0].yPx).toBeCloseTo(12 * 1.35 * (96 / 72) * 0.9, 5)
+  })
+
+  it('atLeast lines are 0.9 of the minimum, on the original baseline', async () => {
+    const lines = await linesOf(p(run('NoSuchFont', 12, words(60)), AT_LEAST_24PT))
+    expect(lines.length).toBeGreaterThan(2)
+    expect(lines[2].yPx - lines[1].yPx).toBeCloseTo(32 * 0.9, 5)
+    expect(lines[1].baselinePx! - lines[1].yPx).toBeCloseTo(12 * 1.35 * 0.8, 5)
+  })
+
+  it('an atLeast paragraph is never shorter than its minimum', async () => {
+    const lines = await linesOf(p(run('NoSuchFont', 12, 'HHHH'), AT_LEAST_24PT) + p(run('NoSuchFont', 12, 'HHHH')))
+    expect(lines[1].yPx - lines[0].yPx).toBeCloseTo(32, 5)
+  })
+
+  it('atLeast in a font with metrics still puts the extra space above the text', async () => {
+    const lines = await linesOf(p(run('Calibri', 12, words(60)), AT_LEAST_24PT))
+    expect(lines[2].yPx - lines[1].yPx).toBeCloseTo(32, 5)
+    expect(lines[1].baselinePx! - lines[1].yPx).toBeCloseTo(CALIBRI_12.top + (32 - CALIBRI_12.single) * AT_LEAST_EXTRA_ABOVE, 5)
+  })
+})
+
 describe('a blank line made by a line break', () => {
   const br = (font: string, sizePt: number) => `<w:r>${rPr(font, sizePt)}<w:br/></w:r>`
 

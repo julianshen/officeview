@@ -507,6 +507,8 @@ function layoutParagraph(
   let breakStyle: RunStyle | undefined
   /** The tallest inline picture box on the current line (effect extents included), px. */
   let pictureHeight = 0
+  /** Text and equation segments on the line; a tab's segment is not one. */
+  let sizedSegs = 0
   let inlineImages: Array<{
     image: DocxImage
     offset: number
@@ -546,14 +548,18 @@ function layoutParagraph(
       h = twipsToPx(para.lineSpacing!.value)
       // pictures stand on the line's bottom; text keeps the original baseline
       above = inlineImages.length ? h : maxSize * EXACT_BASELINE_EM
+    } else if (rule === 'atLeast' && estimated) {
+      // the original rule: the 0.9 share of the minimum, on the text's own baseline
+      h = Math.max(sizedSegs ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
+      above = naturalAbove
     } else if (rule === 'atLeast') {
       h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
       above = naturalAbove + (h - natural) * AT_LEAST_EXTRA_ABOVE
     } else {
       const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
       if (estimated) {
-        // the original rule: a line without text is the paragraph share alone
-        h = Math.max(segs.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+        // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
+        h = Math.max(sizedSegs ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
       } else h = Math.max(natural, (textTop + textDescent) * mult)
       above = naturalAbove + (h - natural) * AUTO_EXTRA_ABOVE
     }
@@ -638,7 +644,10 @@ function layoutParagraph(
       baselinePx: y + above,
     })
     y += h
+    // the original rule again: the paragraph as a whole is never shorter than the minimum
+    if (rule === 'atLeast' && estimated) y = Math.max(y, startY + twipsToPx(para.lineSpacing!.value))
     segs = []
+    sizedSegs = 0
     width = 0
     pictureHeight = 0
     inlineImages = []
@@ -650,6 +659,7 @@ function layoutParagraph(
 
   const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor' | 'mathLine'>) => {
     segs.push({ text, run, style, widthPx: w, penOffset: width, ...equation })
+    sizedSegs++
     width += w
   }
 
