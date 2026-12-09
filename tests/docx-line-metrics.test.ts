@@ -159,3 +159,15 @@ describe('fonts without metrics keep the original line heights', () => {
     expect(lines[0].heightPx).toBeCloseTo((top + descent) * 1.15, 3)
   })
 })
+
+describe('a blank line made by a line break', () => {
+  const br = (font: string, sizePt: number) => `<w:r>${rPr(font, sizePt)}<w:br/></w:r>`
+
+  it("is as tall as the break run's text, not the paragraph mark's", async () => {
+    const lines = await linesOf(p(run('Calibri', 24, 'HHHH') + br('Calibri', 24) + br('Calibri', 24) + run('Calibri', 24, 'HHHH')))
+    expect(lines.length).toBe(3)
+    expect(lines[1].segs.length).toBe(0)
+    expect(lines[1].heightPx).toBeCloseTo(CALIBRI_12.single * 2, 3)
+    expect(lines[2].yPx - lines[0].yPx).toBeCloseTo(CALIBRI_12.single * 4, 3)
+  })
+})

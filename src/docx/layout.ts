@@ -503,6 +503,8 @@ function layoutParagraph(
   let displayOnLine = false
   let displayPlaced = false
   let width = 0
+  /** The style of the line break that last ended a line: a line left without text after it is set in that style. */
+  let breakStyle: RunStyle | undefined
   /** The tallest inline picture box on the current line (effect extents included), px. */
   let pictureHeight = 0
   let inlineImages: Array<{
@@ -518,13 +520,14 @@ function layoutParagraph(
     const rule = para.lineSpacing?.rule
     const exact = rule === 'exact'
     // The line's text metrics, as Word sets them: the tallest gap + ascent and the deepest descent of the runs on the
-    // line (the paragraph mark's on a line without text; none on a line holding only pictures).
+    // line (on a line without text: the line break's that left it empty, else the paragraph mark's; none on a line
+    // holding only pictures).
     let textTop = 0
     let textDescent = 0
     let maxSize = 0
     // every font on the line is an estimate (no metrics anywhere): the paragraph keeps the original spacing rule
     let estimated = segs.length > 0 || inlineImages.length === 0
-    for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : [markStyle]) {
+    for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : [breakStyle ?? markStyle]) {
       const m = lineMetrics(style, measure)
       if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
@@ -761,6 +764,7 @@ function layoutParagraph(
     if (token.kind === 'break') {
       flush(false)
       firstLine = false
+      breakStyle = token.style
       continue
     }
     if (token.kind === 'tab') {
