@@ -9,6 +9,7 @@ import { buildTextIndex, createRecordingContext, findMatches, type TextSpan } fr
 import { parseXmlOrdered } from '../src/core/xml'
 import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, renderPages, type LineBox, type PageLayout, type Segment } from '../src/docx/layout'
+import { lineMetrics } from '../src/docx/line-metrics'
 import { loadMathFont, mathContextOf, type OmmlMathContext } from '../src/docx/math-font'
 import { parseDocx, parseParagraph } from '../src/docx/parse'
 import type { DocxDocument, DocxParagraph } from '../src/docx/types'
@@ -86,7 +87,9 @@ describe('an inline equation in a Word line', () => {
     expect(mathSegs(plain[0].lines)).toEqual([])
     const texts = allSegs(plain[0].lines).map(seg => [seg.text, seg.widthPx])
     expect(texts).toEqual([['Area', m('Area', allSegs(plain[0].lines)[0].style)], [' ', expect.any(Number)], ['πr^2', m('πr^2', allSegs(plain[0].lines)[2].style)], [' ', expect.any(Number)], ['m', expect.any(Number)]])
-    expect(plain[0].lines[0].baselinePx).toBeUndefined()
+    // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: every line records its baseline; without math it is the text's own
+    const textTop = Math.max(...plain[0].lines[0].segs.map(seg => { const m = lineMetrics(seg.style); return m.gap + m.ascent }))
+    expect(plain[0].lines[0].baselinePx).toBeCloseTo(plain[0].lines[0].yPx + textTop, 6)
   })
 
   it('a line holding a built-up fraction is taller, and its text shares the line baseline with the equation', async () => {

@@ -160,8 +160,9 @@ describe('docx table render', () => {
 
     const box = page.tables[0]
     const c0 = box.rows[0].cells[0]
-    // center of first cell must be the yellow fill (cell coords are table-relative)
-    const cx = Math.round(box.xPx + c0.xPx + c0.widthPx / 2)
+    // inside the first cell's left padding, beside its text, must be the yellow fill (cell coords are table-relative)
+    // docs/superpowers/plans/2026-12-09-docx-line-metrics.md: rows are a Calibri line tall now, so the centre lands on text
+    const cx = Math.round(box.xPx + c0.xPx + 3)
     const cy = Math.round(box.yPx + c0.yPx + c0.heightPx / 2)
     const px = ctx.getImageData(cx, cy, 1, 1).data
     expect([px[0], px[1], px[2]]).toEqual([255, 204, 0])

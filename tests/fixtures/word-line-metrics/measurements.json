@@ -1,0 +1,167 @@
+{
+  "word": "16.115 (Mac)",
+  "date": "2026-12-09",
+  "dpi": 720,
+  "autoExtraAbove": 0,
+  "autoExtraAboveCheck": 0,
+  "atLeastExtraAbove": 0.993,
+  "cases": [
+    {
+      "name": "single-times-new-roman",
+      "pitchPt": 13.8,
+      "firstBaselinePt": 11.1,
+      "baselinesPt": [
+        11.1,
+        24.8,
+        38.7,
+        52.4,
+        66.3
+      ]
+    },
+    {
+      "name": "single-arial",
+      "pitchPt": 13.8,
+      "firstBaselinePt": 11.3,
+      "baselinesPt": [
+        11.3,
+        25,
+        38.9,
+        52.6,
+        66.5
+      ]
+    },
+    {
+      "name": "single-calibri",
+      "pitchPt": 14.633,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        26.2,
+        40.8,
+        55.5
+      ]
+    },
+    {
+      "name": "single-cambria",
+      "pitchPt": 14,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        25.5,
+        39.6,
+        53.6
+      ]
+    },
+    {
+      "name": "single-georgia",
+      "pitchPt": 13.625,
+      "firstBaselinePt": 11.1,
+      "baselinesPt": [
+        11.1,
+        24.8,
+        38.2,
+        51.9,
+        65.6
+      ]
+    },
+    {
+      "name": "single-aptos",
+      "pitchPt": 14.65,
+      "firstBaselinePt": 11.3,
+      "baselinesPt": [
+        11.3,
+        26,
+        40.6,
+        55.2,
+        69.9
+      ]
+    },
+    {
+      "name": "single-courier-new",
+      "pitchPt": 13.6,
+      "firstBaselinePt": 10.1,
+      "baselinesPt": [
+        10.1,
+        23.6,
+        37.2,
+        50.9
+      ]
+    },
+    {
+      "name": "auto-115",
+      "pitchPt": 16.867,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        28.4,
+        45.2,
+        62.2
+      ]
+    },
+    {
+      "name": "auto-150",
+      "pitchPt": 22,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        33.6,
+        55.5,
+        77.6
+      ]
+    },
+    {
+      "name": "auto-200",
+      "pitchPt": 29.267,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        40.8,
+        70.1,
+        99.4
+      ]
+    },
+    {
+      "name": "atleast-low",
+      "pitchPt": 14.633,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        26.2,
+        40.8,
+        55.5
+      ]
+    },
+    {
+      "name": "atleast-high",
+      "pitchPt": 24,
+      "firstBaselinePt": 20.9,
+      "baselinesPt": [
+        20.9,
+        44.9,
+        68.9,
+        92.9
+      ]
+    },
+    {
+      "name": "mixed",
+      "pitchPt": 13.9,
+      "firstBaselinePt": 11.6,
+      "baselinesPt": [
+        11.6,
+        25.7,
+        39.6,
+        53.3,
+        67.2
+      ]
+    },
+    {
+      "name": "empty-mark",
+      "pitchPt": 38.1,
+      "firstBaselinePt": 11.1,
+      "baselinesPt": [
+        11.1,
+        49.2
+      ]
+    }
+  ]
+}

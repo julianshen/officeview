@@ -12,6 +12,7 @@ import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxS
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
+import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
 import { emuToPx } from '../core/geometry'
@@ -32,6 +33,8 @@ export interface RunStyle {
 
 export type MeasureFn = ((text: string, style: RunStyle) => number) & {
   metrics?: (style: RunStyle, text?: string) => { ascent: number; descent: number; normalHeight?: number }
+  /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. */
+  fontBox?: (style: RunStyle) => { ascent: number; descent: number } | undefined
 }
 
 export interface Segment {
@@ -183,9 +186,10 @@ export interface TableBox {
   rows: TableRowBox[]
 }
 
-const LINE_HEIGHT_FACTOR = 1.35
 /** What an equation line leaves between its equations' ink and the neighbouring lines, in em of the text size. */
 const MATH_LINE_CLEARANCE_EM = 0.1
+/** Exact line spacing keeps the layout's original baseline: 1.35 × 0.8 of the size, in px per pt, below the top. */
+const EXACT_BASELINE_EM = 1.35 * 0.8
 const TAB_STOP_PX = twipsToPx(720) // 0.5 inch
 
 /** Build a measure function on any 2D context, memoized by style key. */
@@ -206,6 +210,18 @@ export function createMeasurer(ctx: CanvasRenderingContext2D, familyCss: (family
     return { ascent: m.actualBoundingBoxAscent, descent: m.actualBoundingBoxDescent,
       normalHeight: (m.fontBoundingBoxAscent ?? (m as TextMetrics & { emHeightAscent?: number }).emHeightAscent ?? m.actualBoundingBoxAscent) + (m.fontBoundingBoxDescent ?? (m as TextMetrics & { emHeightDescent?: number }).emHeightDescent ?? m.actualBoundingBoxDescent) }
   }
+  const boxes = new Map<string, { ascent: number; descent: number } | undefined>()
+  measure.fontBox = (style) => {
+    const font = fontCss(style, familyCss)
+    if (boxes.has(font)) return boxes.get(font)
+    ctx.font = font
+    const m = ctx.measureText('Mg')
+    const box = m.fontBoundingBoxAscent === undefined || m.fontBoundingBoxDescent === undefined
+      ? undefined
+      : { ascent: m.fontBoundingBoxAscent, descent: m.fontBoundingBoxDescent }
+    boxes.set(font, box)
+    return box
+  }
   return measure
 }
 
@@ -216,6 +232,11 @@ export function fontCss(s: RunStyle, familyCss: (family: string) => string = fon
   parts.push(`${s.fontSizePt}pt`)
   parts.push(familyCss(s.fontFamily))
   return parts.join(' ')
+}
+
+/** The document's default text style: what a line without runs of its own is set in. */
+function defaultRunStyle(defaults: { fontFamily: string; fontSizePt: number }): RunStyle {
+  return { fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt, bold: false, italic: false }
 }
 
 function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt: number }): RunStyle {
@@ -428,11 +449,29 @@ function layoutParagraph(
 
   // Per-line band: a floating image narrows the column on the lines it spans.
   // Recomputed at each line start (Word snaps wrapping to line granularity).
+  // The paragraph mark's style: the text metrics of a line that holds no text.
+  const markStyle = runStyleOf({ ...para.paragraphMark } as DocxTextRun, defaults)
+  let paragraphSingle: number | undefined
+  /** The tallest single line any of the paragraph's runs makes (the mark's when it has no text), px. */
+  const paragraphSingleHeight = (): number => {
+    if (paragraphSingle === undefined) {
+      paragraphSingle = 0
+      for (const run of para.runs) if (run.text) paragraphSingle = Math.max(paragraphSingle, singleLineHeightPx(runStyleOf(run, defaults), measure))
+      if (paragraphSingle === 0) paragraphSingle = singleLineHeightPx(markStyle, measure)
+    }
+    return paragraphSingle
+  }
+  /** The size the original estimate sized a paragraph by: its largest explicit text-run size, else the mark's, pt. */
+  const estimatedParagraphSizePt = (): number => {
+    let max = 0
+    for (const run of para.runs) if (run.text) max = Math.max(max, run.fontSizePt ?? 0)
+    return max > 0 ? max : para.paragraphMark?.fontSizePt ?? defaults.fontSizePt
+  }
   const lineHeightEstimate = (): number => {
-    if (para.lineSpacing?.rule === 'exact' || para.lineSpacing?.rule === 'atLeast')
-      return twipsToPx(para.lineSpacing.value)
-    const mult = para.lineSpacing?.rule === 'auto' ? para.lineSpacing.value / 240 : 1
-    return (maxRunFontSize(para, defaults) || defaults.fontSizePt) * LINE_HEIGHT_FACTOR * mult
+    const rule = para.lineSpacing?.rule
+    if (rule === 'exact') return twipsToPx(para.lineSpacing!.value)
+    if (rule === 'atLeast') return Math.max(twipsToPx(para.lineSpacing!.value), paragraphSingleHeight())
+    return paragraphSingleHeight() * (rule === 'auto' ? para.lineSpacing!.value / 240 : 1)
   }
   let lineX = contentX
   let lineUsable = fullUsable
@@ -464,7 +503,14 @@ function layoutParagraph(
   let displayOnLine = false
   let displayPlaced = false
   let width = 0
-  let lineHeight = 0
+  /** The style of the paragraph's latest line break: a line left without text is set in that style. */
+  let breakStyle: RunStyle | undefined
+  /** The tallest inline picture box on the current line (effect extents included), px. */
+  let pictureHeight = 0
+  /** Text and equation segments on the line; a tab's segment is not one. */
+  let sizedSegs = 0
+  /** The run styles of the spaces collapsed at the current line's start: they size a line that holds nothing else. */
+  let collapsedSpaceStyles: RunStyle[] = []
   let inlineImages: Array<{
     image: DocxImage
     offset: number
@@ -474,58 +520,73 @@ function layoutParagraph(
     bottom: number
   }> = []
 
-  const paragraphLineHeight = (): number => {
-    if (para.lineSpacing?.rule === 'exact') return twipsToPx(para.lineSpacing.value)
-    if (para.lineSpacing?.rule === 'atLeast') return twipsToPx(para.lineSpacing.value)
-    const mult = para.lineSpacing?.rule === 'auto' ? para.lineSpacing.value / 240 : 1
-    const base = (maxRunFontSize(para, defaults) || defaults.fontSizePt) * (96 / 72) * LINE_HEIGHT_FACTOR
-    return base * mult
-  }
-
   const flush = (isParagraphEnd: boolean) => {
-    const exact = para.lineSpacing?.rule === 'exact'
-    // An inline picture sits on the text baseline. When the line also carries
-    // text, the font's descent stays reserved below the picture (as in Word)
-    // so descenders and the next line never collide with it. The descent
-    // mirrors the painter's text baseline (ascent = size * factor * 0.8).
-    let descent = 0
-    if (!exact && inlineImages.length && segs.length) {
-      let size = 0
-      for (const s of segs) size = Math.max(size, s.style.fontSizePt)
-      descent = size * LINE_HEIGHT_FACTOR * (96 / 72 - 0.8)
-      for (const i of inlineImages) lineHeight = Math.max(lineHeight, i.top + i.height + i.bottom + descent)
+    const rule = para.lineSpacing?.rule
+    const exact = rule === 'exact'
+    // The line's text metrics, as Word sets them: the tallest gap + ascent and the deepest descent of the runs on the
+    // line (on a line without text: its collapsed spaces', else the line break's that left it empty, else the
+    // paragraph mark's; none on a line holding only pictures).
+    let textTop = 0
+    let textDescent = 0
+    let maxSize = 0
+    // every font on the line is an estimate (no metrics anywhere): the paragraph keeps the original spacing rule
+    let estimated = segs.length > 0 || inlineImages.length === 0
+    for (const style of segs.length ? segs.map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]) {
+      const m = lineMetrics(style, measure)
+      if (!m.estimated) estimated = false
+      textTop = Math.max(textTop, m.gap + m.ascent)
+      textDescent = Math.max(textDescent, m.descent)
+      maxSize = Math.max(maxSize, style.fontSizePt)
     }
-    let h = exact
-      ? twipsToPx(para.lineSpacing!.value)
-      : Math.max(lineHeight, inlineImages.length && !segs.length ? 0 : paragraphLineHeight() * 0.9)
-    // A line holding an equation sits on one baseline shared with its text. The line keeps the text line's height
-    // (its leading included) and grows only by what the equations and pictures stand proud of the text metrics, above
+    // An inline picture sits on the text baseline, with the text's descent kept below it (as in Word) so descenders
+    // and the next line never collide with it.
+    const pictureDescent = inlineImages.length && segs.length ? textDescent : 0
+    const naturalAbove = Math.max(textTop, pictureHeight)
+    const natural = naturalAbove + Math.max(textDescent, pictureDescent)
+    let h: number
+    // the baseline's depth below the line's top
+    let above: number
+    if (exact) {
+      h = twipsToPx(para.lineSpacing!.value)
+      // pictures stand on the line's bottom; text keeps the original baseline
+      above = inlineImages.length ? h : maxSize * EXACT_BASELINE_EM
+    } else if (rule === 'atLeast' && estimated) {
+      // the original rule: the 0.9 share of the minimum, on the text's own baseline
+      h = Math.max(sizedSegs || inlineImages.length ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
+      above = naturalAbove
+    } else if (rule === 'atLeast') {
+      h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
+      above = naturalAbove + (h - natural) * AT_LEAST_EXTRA_ABOVE
+    } else {
+      const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
+      if (estimated) {
+        // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
+        h = Math.max(sizedSegs || inlineImages.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+      } else h = Math.max(natural, (textTop + textDescent) * mult)
+      above = naturalAbove + (h - natural) * AUTO_EXTRA_ABOVE
+    }
+    // A line holding an equation sits on one baseline shared with its text. The line keeps its text height (leading
+    // and spacing included) and grows only by what the equations and pictures stand proud of the text metrics, above
     // and below, plus the clearance that text metrics carry beyond their ink (MATH_LINE_CLEARANCE_EM of the size) so
     // tall equations on consecutive lines do not touch. Lines without equations are untouched, and exact spacing
     // keeps its height.
     const holdsMath = segs.some(seg => seg.math)
     if (holdsMath) {
-      let boxAscent = 0
+      let boxAscent = pictureHeight
       let boxDescent = 0
-      let textAscent = 0
-      let textDescent = 0
-      let sizePx = 0
       for (const seg of segs) {
-        textAscent = Math.max(textAscent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * 0.8)
-        textDescent = Math.max(textDescent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72 - 0.8))
-        sizePx = Math.max(sizePx, seg.style.fontSizePt * (96 / 72))
         if (seg.math) {
           boxAscent = Math.max(boxAscent, seg.math.ascent)
           boxDescent = Math.max(boxDescent, seg.math.descent)
         }
       }
-      for (const i of inlineImages) boxAscent = Math.max(boxAscent, i.top + i.height + i.bottom)
-      if (exact) descent = Math.max(descent, boxDescent)
+      if (exact) above = h - boxDescent
       else {
-        const clearance = sizePx * MATH_LINE_CLEARANCE_EM
-        const ascentExcess = Math.max(0, boxAscent + clearance - textAscent)
-        h += ascentExcess + Math.max(0, Math.max(boxDescent + clearance, descent) - textDescent)
-        descent = h - (textAscent + ascentExcess)
+        const clearance = maxSize * (96 / 72) * MATH_LINE_CLEARANCE_EM
+        const ascentExcess = Math.max(0, boxAscent + clearance - naturalAbove)
+        const descentExcess = Math.max(0, boxDescent + clearance - textDescent)
+        h += ascentExcess + descentExcess
+        above += ascentExcess
       }
     }
     // A placed display equation line starts where the package measured from: the usable width it was given leaves
@@ -546,7 +607,7 @@ function layoutParagraph(
     const boxes = inlineImages.map((i) => ({
       image: i.image,
       xPx: lineX + lineIndent + alignOffset + i.offset + extra * gapsBefore(i.offset),
-      yPx: y + (h - descent - (i.height + i.bottom)),
+      yPx: y + above - (i.height + i.bottom),
       widthPx: i.width,
       heightPx: i.height
     }))
@@ -582,15 +643,16 @@ function layoutParagraph(
       bidi: isBidiRtl,
       paragraph,
       ...(boxes.length ? { inlineImages: boxes } : {}),
-      ...(boxes.length || holdsMath ? { baselinePx: y + h - descent } : {})
+      baselinePx: y + above,
     })
     y += h
-    if (para.lineSpacing?.rule === 'atLeast') {
-      y = Math.max(y, startY + twipsToPx(para.lineSpacing.value))
-    }
+    // the original rule again: the paragraph as a whole is never shorter than the minimum
+    if (rule === 'atLeast' && estimated) y = Math.max(y, startY + twipsToPx(para.lineSpacing!.value))
     segs = []
+    collapsedSpaceStyles = []
+    sizedSegs = 0
     width = 0
-    lineHeight = 0
+    pictureHeight = 0
     inlineImages = []
     displayOnLine = false
     displayPlaced = false
@@ -600,8 +662,8 @@ function layoutParagraph(
 
   const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor' | 'mathLine'>) => {
     segs.push({ text, run, style, widthPx: w, penOffset: width, ...equation })
+    sizedSegs++
     width += w
-    lineHeight = Math.max(lineHeight, style.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72))
   }
 
   const pushWord = (word: string, run: DocxTextRun, style: RunStyle): boolean => {
@@ -709,10 +771,12 @@ function layoutParagraph(
         bottom = emuToPx(image.effectExtentEmu?.bottom ?? 0)
       inlineImages.push({ image, offset: width, width: w, height: h, top, bottom })
       width += w
-      lineHeight = Math.max(lineHeight, top + h + bottom)
+      pictureHeight = Math.max(pictureHeight, top + h + bottom)
       continue
     }
     if (token.kind === 'break') {
+      // a line the break leaves without text is set in the break's own run style
+      breakStyle = token.style
       flush(false)
       firstLine = false
       continue
@@ -749,7 +813,7 @@ function layoutParagraph(
             width += w
           }
           // else drop trailing space at wrap point
-        }
+        } else collapsedSpaceStyles.push(token.style)
       } else {
         word += ch
       }
@@ -765,12 +829,6 @@ function layoutParagraph(
   flush(true)
 
   return { lines, endY: y }
-}
-
-function maxRunFontSize(para: DocxParagraph, defaults: { fontSizePt: number }): number {
-  let max = 0
-  for (const r of para.runs) if (r.text) max = Math.max(max, r.fontSizePt ?? 0)
-  return max > 0 ? max : para.paragraphMark?.fontSizePt ?? defaults.fontSizePt
 }
 
 function sectionMargins(section: DocxSection) {
@@ -967,7 +1025,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       reservations.set(key, { top, bottom })
       // A repeated header/footer cannot starve ordinary flow. One ordinary
       // line is the general minimum; the first body item may overflow it.
-      const minimumBand = Math.min(heightPx, defaults.fontSizePt * (96 / 72) * LINE_HEIGHT_FACTOR)
+      const minimumBand = Math.min(heightPx, singleLineHeightPx(defaultRunStyle(defaults), measure))
       contentTop = Math.min(top, Math.max(0, heightPx - minimumBand))
       contentBottom = Math.max(contentTop + minimumBand, heightPx - bottom)
       contentBottom = Math.min(heightPx, contentBottom)
@@ -1255,7 +1313,7 @@ function attachFootnotesToPages(
     if (noteBlocks.length === 0) continue
     if (!(contentWidth > 0)) { pushNoteOverflow(page, 'footnote-overflow'); continue }
     const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
-    const neededHeight = estUnits * (defaults.fontSizePt * (96 / 72) * LINE_HEIGHT_FACTOR)
+    const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
     const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : margin
     const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
     const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
@@ -1315,7 +1373,7 @@ function attachEndnotesToPages(
 
   const enLines: LineBox[] = []
   const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
-  const neededHeight = estUnits * (defaults.fontSizePt * (96 / 72) * LINE_HEIGHT_FACTOR)
+  const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
   const lowestBodyY = lastPage.lines.length > 0 ? Math.max(...lastPage.lines.map((l) => l.yPx + l.heightPx)) : margin
   const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
   const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
@@ -1393,7 +1451,7 @@ export function renderPages(
           else if (line.align === 'right') offset = line.contentWidthPx - line.widthPx
           let x = line.xPx + offset
           let maxAscent = 0
-          for (const seg of line.segs) maxAscent = Math.max(maxAscent, seg.style.fontSizePt * LINE_HEIGHT_FACTOR * 0.8)
+          for (const seg of line.segs) { const m = lineMetrics(seg.style); maxAscent = Math.max(maxAscent, m.gap + m.ascent) }
           const baseline = line.baselinePx ?? line.yPx + maxAscent
           const record = (ctx as TextRecordingContext)[RECORD_TEXT]
           if (!line.segs.length && line.logical && record) {
@@ -2581,7 +2639,7 @@ function layoutTableRows(
       const contentH =
         cellLines.length > 0
           ? cy + margins.bottom
-          : margins.top + margins.bottom + defaults.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72) * 0.5
+          : margins.top + margins.bottom + singleLineHeightPx(defaultRunStyle(defaults), measure) * 0.5
       rowContentH = Math.max(rowContentH, contentH)
       // borders: cell overrides, falling back to the table's outside/inside
       // border definitions
@@ -2632,7 +2690,7 @@ function layoutTableRows(
       if (row.heightRule === 'exact') rowH = hPx
       else rowH = Math.max(rowH, hPx)
     }
-    if (row.heightRule !== 'exact') rowH = Math.max(rowH, defaults.fontSizePt * LINE_HEIGHT_FACTOR * (96 / 72))
+    if (row.heightRule !== 'exact') rowH = Math.max(rowH, singleLineHeightPx(defaultRunStyle(defaults), measure))
 
     // stop before overflowing the available height, unless this is the first
     // content row of the chunk and the caller allows it

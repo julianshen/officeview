@@ -1,0 +1,103 @@
+/**
+ * Generates src/docx/font-line-metrics.data.ts: the hhea line metrics of the fonts Word documents name most, read
+ * from the font files Word for Mac and macOS ship.
+ *   bun scripts/font-line-metrics.ts /System/Library/Fonts/Supplemental /Library/Fonts \
+ *     "/Applications/Microsoft Word.app/Contents/Resources/DFonts"
+ * Every .ttf/.otf/.ttc face (each face of a collection) whose regular face belongs to a family below is recorded
+ * under every family name it carries, in every language, so a document naming 新細明體 finds PMingLiU. The first
+ * directory that holds a family wins, so list the system folders first: Word uses an installed system font over its
+ * own copy (Word 16.115 sets Times New Roman 12 pt at a 13.80 pt pitch, macOS's file with hhea lineGap 87; Word's
+ * bundled times.ttf has lineGap 0 and would give 13.29).
+ */
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const FAMILIES = [
+  'Calibri', 'Calibri Light', 'Cambria', 'Aptos', 'Aptos Narrow', 'Candara', 'Consolas', 'Constantia', 'Corbel',
+  'Century Gothic', 'Book Antiqua', 'Garamond', 'Gill Sans MT', 'Franklin Gothic Book', 'Lucida Console',
+  'Century Schoolbook', 'Bookman Old Style', 'Times New Roman', 'Arial', 'Arial Narrow', 'Georgia', 'Verdana', 'Tahoma',
+  'Trebuchet MS', 'Courier New', 'Comic Sans MS', 'Impact', 'Microsoft Sans Serif', 'Segoe UI', 'PMingLiU', 'MingLiU',
+  'Microsoft JhengHei', 'MS Mincho', 'MS Gothic', 'SimSun', 'Microsoft YaHei',
+]
+const wanted = new Set(FAMILIES.map(f => f.toLowerCase()))
+const OUT = new URL('../src/docx/font-line-metrics.data.ts', import.meta.url)
+
+interface Face { names: string[]; english: string[]; subfamily: string; regularBit: boolean; upm: number; ascender: number; descender: number; lineGap: number; version: string }
+
+function faces(buf: Buffer): Face[] {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  const offsets = buf.toString('latin1', 0, 4) === 'ttcf'
+    ? Array.from({ length: v.getUint32(8) }, (_, i) => v.getUint32(12 + i * 4))
+    : [0]
+  return offsets.map(off => {
+    const tables: Record<string, number> = {}
+    for (let i = 0; i < v.getUint16(off + 4); i++) {
+      const r = off + 12 + i * 16
+      tables[buf.toString('latin1', r, r + 4)] = v.getUint32(r + 8)
+    }
+    const names: string[] = []
+    const english: string[] = []
+    let subfamily = ''
+    let version = ''
+    const n = tables.name
+    const strings = n + v.getUint16(n + 4)
+    for (let i = 0; i < v.getUint16(n + 2); i++) {
+      const r = n + 6 + i * 12
+      const platform = v.getUint16(r), lang = v.getUint16(r + 4), id = v.getUint16(r + 6)
+      const len = v.getUint16(r + 8), at = strings + v.getUint16(r + 10)
+      let text: string
+      if (platform === 3 || platform === 0) {
+        text = ''
+        for (let j = 0; j < len; j += 2) text += String.fromCharCode(v.getUint16(at + j))
+      } else if (platform === 1 && lang === 0) text = buf.toString('latin1', at, at + len)
+      else continue
+      const isEnglish = platform === 1 || lang === 0x409 || platform === 0
+      if (id === 1 || id === 16) {
+        names.push(text)
+        if (isEnglish) english.push(text)
+      }
+      if ((id === 2 || id === 17) && isEnglish && !subfamily) subfamily = text
+      if (id === 5 && isEnglish && !version) version = text
+    }
+    const os2 = tables['OS/2']
+    return {
+      names, english, subfamily, version,
+      regularBit: os2 !== undefined && (v.getUint16(os2 + 62) & 0x40) !== 0,
+      upm: v.getUint16(tables.head + 18),
+      ascender: v.getInt16(tables.hhea + 4),
+      descender: -v.getInt16(tables.hhea + 6),
+      lineGap: v.getInt16(tables.hhea + 8),
+    }
+  })
+}
+
+const table = new Map<string, { upm: number; ascender: number; descender: number; lineGap: number; file: string; version: string }>()
+const found = new Set<string>()
+for (const dir of process.argv.slice(2)) {
+  for (const file of readdirSync(dir).sort()) {
+    if (!/\.(ttf|otf|ttc)$/i.test(file)) continue
+    for (const face of faces(readFileSync(join(dir, file)))) {
+      const family = face.english.find(name => wanted.has(name.toLowerCase()))
+      if (!family || !(face.regularBit || /^(regular|book|roman|normal)$/i.test(face.subfamily))) continue
+      if (found.has(family.toLowerCase())) continue
+      found.add(family.toLowerCase())
+      const entry = { upm: face.upm, ascender: face.ascender, descender: face.descender, lineGap: face.lineGap, file, version: face.version }
+      for (const name of face.names) {
+        const key = name.trim().toLowerCase()
+        if (!table.has(key)) table.set(key, entry)
+      }
+    }
+  }
+}
+
+const rows = [...table.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([key, m]) => `  ${JSON.stringify(key)}: { upm: ${m.upm}, ascender: ${m.ascender}, descender: ${m.descender}, lineGap: ${m.lineGap}, file: ${JSON.stringify(m.file)}, version: ${JSON.stringify(m.version)} },`)
+writeFileSync(OUT, `// Generated by scripts/font-line-metrics.ts from the font files Word for Mac and macOS ship. Do not edit by hand.
+import type { FontLineMetrics } from './line-metrics'
+
+export const FONT_LINE_METRICS_DATA: Readonly<Record<string, FontLineMetrics>> = {
+${rows.join('\n')}
+}
+`)
+const missing = FAMILIES.filter(f => !found.has(f.toLowerCase()))
+console.log(`${found.size} families, ${table.size} names${missing.length ? `; no font file for: ${missing.join(', ')}` : ''}`)
