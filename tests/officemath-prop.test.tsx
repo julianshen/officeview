@@ -140,3 +140,47 @@ describe('worker officeMath for a presentation', () => {
     expect(seen[0]?.officeMath).toBe(true)
   })
 })
+
+describe('officeMath is on unless a host turns it off', () => {
+  it('OfficeDoc asks for drawn equations by default, and omits the option with officeMath={false}', async () => {
+    const restore = mockViewerLayout({ width: 800, height: 600 })
+    const spy = vi.spyOn(paint, 'getPaintables').mockImplementation(async () => fakePaintables([{ w: 800, h: 1000, text: 'x' }]))
+    try {
+      const on = render(<OfficeDoc document={docxModel(['x'])} />)
+      await waitFor(() => expect(spy).toHaveBeenCalled())
+      expect(callsOf(spy).every(o => o?.officeMath === true)).toBe(true)
+      on.unmount()
+      spy.mockClear()
+      const off = render(<OfficeDoc document={docxModel(['x'])} officeMath={false} />)
+      await waitFor(() => expect(spy).toHaveBeenCalled())
+      expect(callsOf(spy).every(o => o !== undefined && !('officeMath' in o))).toBe(true)
+      off.unmount()
+    } finally { restore() }
+  })
+
+  it('OfficeFile draws a presentation\'s equations by default, and not with officeMath={false}', async () => {
+    const restore = mockViewerLayout({ width: 800, height: 600 })
+    const spy = vi.spyOn(paint, 'getPaintables').mockImplementation(async () => fakePaintables([{ w: 800, h: 600, text: 'x' }]))
+    try {
+      const bytes = await buildChartDocument('pptx', [{ name: 'eq', choice: 'omml' }])
+      const on = render(<OfficeFile data={bytes} />)
+      await waitFor(() => expect(callsOf(spy).some(o => o?.officeMath === true)).toBe(true))
+      expect(callsOf(spy).every(o => o?.officeMath === true)).toBe(true)
+      on.unmount()
+      spy.mockClear()
+      render(<OfficeFile data={bytes} officeMath={false} />)
+      await waitFor(() => expect(spy).toHaveBeenCalled())
+      expect(callsOf(spy).every(o => o !== undefined && !('officeMath' in o))).toBe(true)
+    } finally { restore() }
+  })
+
+  it('the paint option itself stays opt-in: no option, no math context', async () => {
+    const zip = new JSZip()
+    zip.file('[Content_Types].xml', CT_TYPES)
+    zip.file('_rels/.rels', ROOT_RELS)
+    zip.file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>')
+    const doc = await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+    expect(await paint.mathLayoutOptions(doc)).toBeUndefined()
+    expect(await paint.mathLayoutOptions(doc, {})).toBeUndefined()
+  })
+})

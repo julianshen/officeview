@@ -119,14 +119,12 @@ export interface OfficeDocProps {
    */
   interactiveSheets?: boolean
   /**
-   * Draw equations as math (default false), in the bundled STIX Two Math, which is fetched on the first
-   * document that holds an equation and never for one without. Off, a Word equation shows as its linear text and a
-   * PowerPoint or Excel equation as Office's saved picture, as they always have. On, an equation still keeps its linear
+   * Draw equations as math (default true), in the bundled STIX Two Math, which is fetched on the first
+   * document that holds an equation and never for one without. Off (`officeMath={false}`), a Word equation shows as
+   * its linear text and a PowerPoint or Excel equation as Office's saved picture. On, an equation still keeps its linear
    * text for search, copy and screen readers, and if the font cannot load a Word equation stays linear text and a
    * PowerPoint or Excel one keeps its picture, with a diagnostic. The slides of a presentation and the sheets of a
    * paged workbook draw equations; the interactive sheet view, the sheet tiles and the slideshow keep the saved picture.
-   *
-   * Experimental: this flag stays opt-in until the equations' release review.
    */
   officeMath?: boolean
   /**
@@ -293,7 +291,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   allowPrint = true,
   watermark,
   fallbackFonts,
-  officeMath = false,
+  officeMath = true,
   theme,
   showToolbar = true,
   title,
