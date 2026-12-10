@@ -17,7 +17,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const fontBytes = async () => new Uint8Array(readFileSync(join(process.cwd(), 'packages/omml/fonts/STIXTwoMath-Regular.otf')))
 const offline = async (): Promise<Uint8Array> => { throw new Error('offline') }
-const decodeImage: SheetAssetsOptions['decodeImage'] = async () => ({ width: 1, height: 1 }) as never
+/** A real canvas element: the view paints the saved picture when the equation is not drawn. */
+const decodeImage: SheetAssetsOptions['decodeImage'] = async () => { const image = document.createElement('canvas'); image.width = image.height = 1; return image as never }
 const PREPARE_MS = 120_000
 /** The saved picture the equation's shape falls back to. */
 const PNG = new Uint8Array(createCanvas(1, 1).toBuffer('image/png'))
