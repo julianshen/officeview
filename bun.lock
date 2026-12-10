@@ -39,7 +39,7 @@
     },
     "packages/omml": {
       "name": "@officeview/omml",
-      "version": "0.1.2",
+      "version": "0.2.0",
     },
     "server": {
       "name": "@officeview/stream-server",
