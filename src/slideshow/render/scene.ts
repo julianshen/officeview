@@ -284,6 +284,8 @@ export function textRangeBox(nodes: readonly PptxShape[], slide: PptxSlide, reso
         if (reach > 0 && (line.y - reach < top || line.y + line.height + reach > bottom || reach > lineEm(line) / 2)) clips = true
         // A highlight fills the whole line band, which wide line spacing takes above the box.
         if (s.style.highlight && s.text !== '\n' && (line.y < top || line.y + line.height > bottom)) clips = true
+        // A drawn equation is as tall as its own box, not as its font size: a matrix or a nested fraction stands past the band.
+        if (s.math && (line.baseline - s.math.ascent < top || line.baseline + s.math.descent > bottom)) clips = true
       }
       for (const slot of line.inlineSlots ?? []) if (slot.y < top || slot.y + slot.height > bottom) clips = true
     }
