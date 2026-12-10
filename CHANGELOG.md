@@ -83,10 +83,6 @@ in git history.
 ### Fixed
 
 - **Word equations no longer disappear.** In 0.11.0 an equation in a Word document was dropped without notice. It is now drawn as math (see Changed). With `officeMath={false}`, or if the math font cannot be loaded, it shows as plain linear text in the paragraph's font (for example `E=mc^2`), display equations centred as in Word, and the paragraph records an `unsupported-math` diagnostic. Search, copy and screen readers include the text either way. An equation inside a legacy VML text box is not shown, and is recorded with its own diagnostic.
-- **Spreadsheet chrome.** A storage-full error in the interactive viewer used to
-  show no text at 390 px; status messages now wrap. A streamed sheet without
-  sort or filter no longer leaves a 44 px blank band under the last row on a
-  phone.
 
 ## [0.11.0] - 2026-12-02
 

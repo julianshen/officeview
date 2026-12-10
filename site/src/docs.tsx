@@ -440,10 +440,12 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
             [c('--ov-radius-panel'), c('10px'), 'Menus, dialogs and panels'],
             [c('--ov-radius-item'), c('4px'), 'Menu rows'],
             [c('--ov-radius-sheet'), c('12px'), 'Top corners of the phone bottom sheet'],
-            [c('--ov-shadow-rest'), c('0 1px 2px rgba(0,0,0,.05)'), 'Resting controls (darker in dark mode)'],
-            [c('--ov-shadow-popover'), c('0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)'), 'Menus and dialogs (darker in dark mode)'],
           ]}
         />
+        <p>
+          Shadows: {c('--ov-shadow-rest')} on resting controls and {c('--ov-shadow-popover')} on menus and dialogs, both
+          darker in dark mode.
+        </p>
         <p>
           On touch screens, controls keep a 44 px minimum target: this accessibility floor is not themeable, and a smaller{' '}
           {c('--ov-control-height')} never shrinks a touch target below it. In both themes the defaults meet WCAG contrast for

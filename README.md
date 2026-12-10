@@ -745,6 +745,10 @@ drawn equation. A streamed document is drawn by the server, which has its own se
 default) for pages, sheet tiles and the streamed slideshow. The low-level `PaintOptions.officeMath`, the
 worker's render option and the streaming server's setting are separate and stay off unless set.
 
+The font is built into the math chunk and read with `fetch` from a `data:` URL, so a Content Security Policy
+must allow `data:` in `connect-src` (or in `default-src`, when there is no `connect-src`); if it does not,
+equations fall back as above.
+
 ### Slide appearance
 
 PowerPoint slide backgrounds (solid, gradient, pattern, picture and theme

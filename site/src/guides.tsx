@@ -55,9 +55,8 @@ function Content() {
           document with no charts never downloads the chart engine, and one with no equations never downloads the math font.
         </p>
         <p>
-          The math font (STIX Two Math, about 840 kB) is a file next to officeview's code, found with{' '}
-          {c('new URL(…, import.meta.url)')} and downloaded with {c('fetch')}. Bundlers that handle that pattern, such as Vite
-          and webpack 5, copy it into your build.
+          The math font (STIX Two Math) is built into the math chunk as a {c('data:')} URL, about 760 kB gzipped with the
+          equation engine. Your bundler copies it like any other chunk; there is no separate font file to serve.
         </p>
       </Section>
 
@@ -215,7 +214,7 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
             [c("media-src 'self' blob:"), 'Audio and video on slides, played from blob URLs during a slideshow.'],
             [c("worker-src 'self'"), 'The viewer worker for large spreadsheets (served from your origin).'],
             [c('connect-src wss://your-stream-server'), <>A <a href={href('docs/#streaming')}>stream session</a>'s WebSocket, and the origin of {c('streamFonts.baseUrl')} if the font pack is served elsewhere.</>],
-            [c("connect-src 'self'"), <>The math font, fetched from wherever your build serves officeview's files the first time a document with an equation is shown. If it is blocked, equations fall back to linear text or Office's saved picture.</>],
+            [c('connect-src data:'), <>The math font: the math chunk reads it with {c('fetch')} from a {c('data:')} URL the first time a document with an equation is shown. If it is blocked, equations fall back to linear text or Office's saved picture.</>],
             [c("style-src 'self'"), <>Link {c('officeview/style.css')} as a stylesheet file. The Presenter View window inherits the page's CSP and loads the same stylesheet URL.</>],
           ]}
         />
@@ -284,7 +283,7 @@ vi.mock('officeview', () => ({
             [<>Vite build error about the worker format</>, <>Set {c("worker: { format: 'es' }")} in {c('vite.config')}.</>],
             [<>{c('present()')} rejects with {c('gesture-required')}</>, <>Call it synchronously in a click or key handler, with no {c('await')} before it.</>],
             ['Server watermark or protection ignored cross-origin', <>Add the headers to {c('Access-Control-Expose-Headers')}.</>],
-            ['An equation shows as plain text or a picture instead of math', <>{c('officeMath')} is {c('false')}, or the math font could not be fetched: check the network panel and your CSP's {c('connect-src')}. A streamed document draws equations only when its server allows it ({c('OV_OFFICE_MATH=1')} on the reference server).</>],
+            ['An equation shows as plain text or a picture instead of math', <>{c('officeMath')} is {c('false')}, or the math font could not be read: a CSP whose {c('connect-src')} (or {c('default-src')}) leaves out {c('data:')} blocks it. A streamed document draws equations only when its server allows it ({c('OV_OFFICE_MATH=1')} on the reference server).</>],
             ['Text wraps differently from Word', 'A font named by the document is missing on the device. Install it, or pin a fallback chain with fallbackFonts.'],
             [<>{c('HTTP 401 while downloading the document')}</>, <>Pass {c('headers')} or {c("credentials: 'include'")} in the {c('{ url }')} descriptor.</>],
           ]}
