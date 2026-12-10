@@ -14,6 +14,8 @@ in git history.
 
 - **Equations are drawn as math.** Word equations, and the equations on PowerPoint slides and Excel sheets (paged or interactive), are now typeset in the bundled STIX Two Math instead of showing as linear text (Word) or Office's saved picture (PowerPoint, Excel). The font is fetched only for a document that holds an equation. Search, copy and screen readers still read the equation's text. Pass `officeMath={false}` to `OfficeDoc` or `OfficeFile` to keep the previous rendering. The slideshow of a local presentation draws them too. A streamed document's show and sheet tiles still show the saved picture, and the low-level `PaintOptions.officeMath`, the worker's render option and the streaming server's setting stay opt-in.
 
+- **Equations sit closer to Word's layout.** Measured against Word 16.115: matrix and equation-array rows are a full math-font line apart, growing brackets fall slightly short of tall content as Word's do, fractions keep their size inside other fractions and matrix cells of a display equation, a root sign taller than needed is centred on its content instead of hanging below the line, and a line holding an inline equation takes the math font's line height. On the comparison page every line is now within about 3 to 5 px of Word's.
+
 - **A new, neutral look.** The viewer's controls, menus and dialogs move to a
   compact, neutral design: zinc greys, a near-black primary, 6 px control
   corners and soft shadows. The default values of the `--ov-color-*` tokens

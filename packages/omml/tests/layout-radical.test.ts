@@ -20,9 +20,11 @@ describe('radical', () => {
       const b = box(rad(r('x')), { display })
       const base = part(b, '0:rad.base'), sign = part(b, '0:rad.radical'), rule = part(b, '0:rad.rule')
       const gap = k(display ? 'RadicalDisplayStyleVerticalGap' : 'RadicalVerticalGap')
-      // MathML Core msqrt: the bar sits exactly gap + thickness above the radicand; a taller sign extends below.
-      expect(top(sign)).toBeCloseTo(top(base) - gap - k('RadicalRuleThickness'), 9)
-      expect(bottom(sign)).toBeGreaterThanOrEqual(bottom(base) - 1e-9)
+      // The bar sits at least gap + thickness above the radicand. A sign taller than needed shares its spare height:
+      // the gap grows by as much as the sign extends below (layout-radical-word.test.ts has Word's measurements).
+      const spareAbove = top(base) - gap - k('RadicalRuleThickness') - top(sign)
+      expect(spareAbove).toBeGreaterThanOrEqual(-1e-9)
+      expect(bottom(sign) - bottom(base)).toBeCloseTo(spareAbove, 9)
       expect(rule.ascent + rule.descent).toBeCloseTo(k('RadicalRuleThickness'), 9)
       expect(top(rule)).toBeCloseTo(top(sign), 9)
       expect(rule.x).toBeLessThanOrEqual(base.x + 1e-9)

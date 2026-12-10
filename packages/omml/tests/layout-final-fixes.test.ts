@@ -74,7 +74,7 @@ describe('final review: settings and placement', () => {
   it('an exact-pitch matrix centres on the axis using every row, not just the first and last (I4)', () => {
     const frac = `<m:f><m:num>${r('a')}</m:num><m:den>${r('b')}</m:den></m:f>`
     const tall = `<m:f><m:num>${frac}</m:num><m:den>${frac}</m:den></m:f>`
-    const mat = `<m:m><m:mPr><m:rSpRule m:val="3"/><m:rSp m:val="1"/></m:mPr><m:mr><m:e>${r('a')}</m:e></m:mr><m:mr><m:e>${tall}</m:e></m:mr><m:mr><m:e>${r('b')}</m:e></m:mr></m:m>`
+    const mat = `<m:m><m:mPr><m:rSpRule m:val="3"/><m:rSp m:val="20"/></m:mPr><m:mr><m:e>${r('a')}</m:e></m:mr><m:mr><m:e>${tall}</m:e></m:mr><m:mr><m:e>${r('b')}</m:e></m:mr></m:m>`
     const b = box(mat)
     const rows = ['0:m.r0c0', '0:m.r1c0', '0:m.r2c0'].map(p => part(b, p))
     const top = Math.min(...rows.map(p => p.y - p.ascent)), bottom = Math.max(...rows.map(p => p.y + p.descent))

@@ -55,17 +55,18 @@ describe('matrix', () => {
     expect(bb.x + bb.width / 2).toBeCloseTo(1000 + em + 500, 9)
   })
 
-  it('row gap: rule 0 is MathLeading; rule 2 adds 1 em; rule 3 puts baselines rSp points apart', () => {
+  it('row pitch: rule 0 is one font line; rule 2 two; rule 4 rSp half-lines; rule 3 puts baselines rSp twips apart', () => {
+    // As Word sets it (layout-row-pitch.test.ts has the measurements): a line is hhea ascender + descender + lineGap.
     const rows = [[r('a')], [r('b')]]
-    const gap = (pr: string) => {
+    const pitch = (pr: string) => {
       const b = box(matrix(rows, pr))
-      return top(part(b, '0:m.r1c0')) - bottom(part(b, '0:m.r0c0'))
+      return part(b, '0:m.r1c0').y - part(b, '0:m.r0c0').y
     }
-    expect(gap('')).toBeCloseTo(k('MathLeading'), 9)
-    expect(gap(val('rSpRule', 2))).toBeCloseTo(k('MathLeading') + em, 9)
-    expect(gap(val('rSpRule', 4) + val('rSp', 3))).toBeCloseTo(k('MathLeading') + 0.5 * em, 9)
-    const b = box(matrix(rows, val('rSpRule', 3) + val('rSp', 20)))
-    expect(part(b, '0:m.r1c0').y - part(b, '0:m.r0c0').y).toBeCloseTo(20, 9)
+    const line = 762 + 238 + 250
+    expect(pitch('')).toBeCloseTo(line, 9)
+    expect(pitch(val('rSpRule', 2))).toBeCloseTo(2 * line, 9)
+    expect(pitch(val('rSpRule', 4) + val('rSp', 3))).toBeCloseTo(1.5 * line, 9)
+    expect(pitch(val('rSpRule', 3) + val('rSp', 400))).toBeCloseTo(20, 9)
   })
 
   it('baseJc center centres on the axis; top and bottom put that row on the baseline', () => {

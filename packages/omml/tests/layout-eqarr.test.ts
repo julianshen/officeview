@@ -1,7 +1,7 @@
 /** Equation array (m:eqArr): plan rulings 3, 5 and 7; and every construct now lays out. */
 import { describe, expect, it } from 'vitest'
 import { LAYOUT_LIMITS, type MathBox } from '../src/index'
-import { box, glyphOf, k, lay, oMath, part, r, reason } from './helpers/layout'
+import { box, glyphOf, lay, oMath, part, r, reason } from './helpers/layout'
 
 const eqArr = (rows: string[], pr = '') => `<m:eqArr>${pr ? `<m:eqArrPr>${pr}</m:eqArrPr>` : ''}${rows.map(row => `<m:e>${row}</m:e>`).join('')}</m:eqArr>`
 /** A run that starts an alignment point. */
@@ -43,12 +43,13 @@ describe('equation array', () => {
   })
 
   it('row spacing follows rSpRule as for matrices', () => {
-    const gap = (pr: string) => {
+    const pitch = (pr: string) => {
       const b = box(eqArr([r('a'), r('b')], pr))
-      return top(part(b, '0:eqArr.r1')) - bottom(part(b, '0:eqArr.r0'))
+      return part(b, '0:eqArr.r1').y - part(b, '0:eqArr.r0').y
     }
-    expect(gap('')).toBeCloseTo(k('MathLeading'), 9)
-    expect(gap(val('rSpRule', 1))).toBeCloseTo(k('MathLeading') + 500, 9)
+    // One font line (hhea ascender + descender + lineGap), and 1.5 of them, as Word sets it.
+    expect(pitch('')).toBeCloseTo(1250, 9)
+    expect(pitch(val('rSpRule', 1))).toBeCloseTo(1875, 9)
   })
 
   it('1,000 rows lay out within LAYOUT_LIMITS', () => {
