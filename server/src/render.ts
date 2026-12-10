@@ -36,7 +36,8 @@ import { tileLogicalBox } from '../../src/xlsx/view/tileCache'
 import { LayoutCache } from '../../src/xlsx/view/textLayout'
 import { buildSheetGeometry, frameBudgetFor, planViewport, type SheetGeometryResult } from '../../src/xlsx/view/viewport'
 import type { LogicalViewport } from '../../src/xlsx/view/contracts'
-import { getPaintables, staticSheetSpec, type MathDiagnostic, type PaintableArray, type PaintOptions } from '../../src/render/paint'
+import { drawingMathContext, getPaintables, staticSheetSpec, type MathDiagnostic, type PaintableArray, type PaintOptions } from '../../src/render/paint'
+import { drawnEquationShapes } from '../../src/drawing/math-alternates'
 import type { XlsxDocument } from '../../src/xlsx/types'
 import { createRecorder, type ImageSnapshot } from '../../src/stream/record/recorder'
 import type { Asset } from '../../src/stream/ops'
@@ -315,6 +316,25 @@ export class DocumentHost {
   private mathFont(): MathFontOutcome | undefined {
     return this.hostOptions.officeMath ? mathFontAt(this.hostOptions.mathFontPath ?? bundledMathFontPath()) : undefined
   }
+  /**
+   * The deck a show is built from. With `officeMath` and a readable math font: a copy whose slides hold each drawable
+   * equation as the shapes of its equation Choice in place of the saved picture (`drawnEquationShapes`), as the local
+   * slideshow does, so the show's layers, bounds and animation targets are those of what is drawn. The copy is made
+   * before the show's metadata is read; the parsed document, which the static pages paint, is not changed. Otherwise
+   * the parsed document itself. `math` is the font outcome this open's fingerprint was computed from.
+   */
+  private async showDeck(doc: PptxDocument, math: MathFontOutcome | undefined): Promise<PptxDocument> {
+    const context = await drawingMathContext(doc.slides.flatMap((slide) => slide.shapes), this.paintOptionsWith(math))
+    if (!context?.math) return doc
+    let changed = false
+    const slides = doc.slides.map((slide) => {
+      const shapes = drawnEquationShapes(slide.shapes, context.math)
+      if (shapes === slide.shapes) return slide
+      changed = true
+      return { ...slide, shapes }
+    })
+    return changed ? { ...doc, slides } : doc
+  }
   /** What a paint is asked for: the fonts, and with `officeMath` the one font outcome that is also in the document's key. */
   private paintOptionsWith(math: MathFontOutcome | undefined): Pick<PaintOptions, 'registerFont' | 'officeMath' | 'mathFont'> {
     return math ? { ...this.paintOptions, mathFont: math.read } : this.paintOptions
@@ -364,7 +384,7 @@ export class DocumentHost {
       const anim: number[] = [], morph: number[] = [], mediaUnits: number[] = []
       if (handle && handle.slideParts.length === raw.length) {
         try {
-          show = await openShow(docRef, key, projected.contentPolicyId, fingerprint, parsed as PptxDocument, handle, units, hidden)
+          show = await openShow(docRef, key, projected.contentPolicyId, fingerprint, await this.showDeck(parsed as PptxDocument, math), handle, units, hidden)
           for (let i = 0; i < units.length; i++) {
             if (hidden.includes(i)) continue
             const h = await show.acquire(i)
