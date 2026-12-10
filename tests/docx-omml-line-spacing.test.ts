@@ -64,3 +64,19 @@ describe('a line holding tall math keeps the text leading', () => {
     expect(lines[0].heightPx).toBeCloseTo(360 / 15, 6)
   })
 })
+
+describe('a line holding only an equation follows the paragraph\'s line spacing', () => {
+  const only = (spacing = '') => `<w:p>${spacing ? `<w:pPr><w:spacing ${spacing}/></w:pPr>` : ''}<m:oMath>${mr('x')}</m:oMath></w:p>`
+
+  it('double spacing doubles the math font\'s line', async () => {
+    const [single] = await linesOf(only())
+    const [double] = await linesOf(only('w:line="480" w:lineRule="auto"'))
+    expect(single.heightPx).toBeGreaterThan(0)
+    expect(double.heightPx).toBeCloseTo(2 * single.heightPx, 6)
+  })
+
+  it('an atLeast minimum taller than the line is met', async () => {
+    const [line] = await linesOf(only('w:line="720" w:lineRule="atLeast"'))
+    expect(line.heightPx).toBeCloseTo(720 / 15, 6)
+  })
+})
