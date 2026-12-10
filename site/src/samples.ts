@@ -82,8 +82,8 @@ const source = { url: '/files/operating-budget.xlsx' }
     title: 'KPI trends with sparklines',
     format: 'xlsx',
     file: 'sparkline-dashboard.xlsx',
-    summary: 'A compact, fictional KPI dashboard over irregular checkpoints with three regional sales lines on a shared scale, negative booking columns, win/loss plan results, and a retention line plotted against uneven dates.',
-    tryThis: ['Compare the regional lines: they share one vertical scale.', 'Find the negative bookings (red columns) and the missed plans (red win/loss bars).', 'Compare the retention trend with the irregular checkpoint dates.'],
+    summary: 'A compact, fictional KPI dashboard over irregular checkpoints with three regional sales lines on a shared scale, negative booking columns, win/loss plan results, and a retention line plotted against uneven dates. A second sheet shows one sparkline per setting: line, column and win/loss types; markers; high, low, first and last points; negative columns and win/loss bars; gaps, connected or zero empty cells; a date axis; a custom scale; right-to-left; and custom colours.',
+    tryThis: ['Compare the regional lines: they share one vertical scale.', 'Find the negative bookings (red columns) and the missed plans (red win/loss bars).', 'Switch to the Settings sheet: each row names the setting its sparkline uses.'],
     props: { interactiveSheets: true },
     code: `// Created once, outside the component: a new object would reload the file.
 const source = { url: '/files/sparkline-dashboard.xlsx' }
@@ -125,6 +125,62 @@ const source = { url: '/files/store-scorecard.xlsx' }
     tryThis: ['Scroll through the pages; each chart names its family in its title.', 'Zoom in: charts are redrawn sharply at every zoom level.'],
     code: `// Created once, outside the component: a new object would reload the file.
 const source = { url: '/files/chart-gallery.docx' }
+
+<OfficeFile data={source} />`,
+  },
+  {
+    id: 'equations',
+    title: 'Equations in Word',
+    format: 'docx',
+    file: 'equations.docx',
+    summary: 'Word equations drawn as math in STIX Two Math: fractions and roots, sub- and superscripts, sums, products and integrals with limits, matrices, an aligned equation array, delimiters and accents, an equation inside a sentence, and long display equations that wrap. The math font loads only for documents that hold an equation.',
+    tryThis: ['Press Ctrl/⌘ + F and search for "lim" or "sin": equation text is found like any other text.', 'Drag across an equation to select it, then copy: it pastes as linear text.', 'Zoom in: equations are redrawn sharply at every zoom level.'],
+    code: `// Created once, outside the component: a new object would reload the file.
+const source = { url: '/files/equations.docx' }
+
+// Equations are drawn as math by default.
+<OfficeFile data={source} />
+
+// Opt out: Word equations show as linear text (E=mc^2).
+<OfficeFile data={source} officeMath={false} />`,
+  },
+  {
+    id: 'equations-slides',
+    title: 'Equations on slides',
+    format: 'pptx',
+    file: 'equations.pptx',
+    summary: 'A PowerPoint deck with equations in its text boxes: inline in a sentence and in display style, with sums and integrals, a limit, matrices, an equation array, accents and a long equation that shrinks to fit its box. They are drawn in the slideshow too.',
+    tryThis: ['Press Ctrl/⌘ + F and search for "sin": the equation text is searchable.', 'Select an equation\'s text and copy it.', 'Click Present to see the equations in the slideshow.'],
+    code: `// Created once, outside the component: a new object would reload the file.
+const source = { url: '/files/equations.pptx' }
+
+// Equations are drawn as math by default.
+<OfficeFile data={source} />
+
+// Opt out: each equation shows the fallback PowerPoint saved with it.
+<OfficeFile data={source} officeMath={false} />`,
+  },
+  {
+    id: 'wordart',
+    title: 'WordArt text warps',
+    format: 'pptx',
+    file: 'wordart.pptx',
+    summary: 'A PowerPoint deck of WordArt: ten preset text warps (arches, waves, curves, inflate, deflate and slants), and gradient fills, outlines and shadows on text, alone and together on a warp. The text stays real text.',
+    tryThis: ['Page through the warp gallery: each preset is named under its sample.', 'Press Ctrl/⌘ + F and search for "Wave": warped text is searchable.', 'Click Present to see the warps in the slideshow.'],
+    code: `// Created once, outside the component: a new object would reload the file.
+const source = { url: '/files/wordart.pptx' }
+
+<OfficeFile data={source} />`,
+  },
+  {
+    id: 'wordart-word',
+    title: 'WordArt in Word',
+    format: 'docx',
+    file: 'wordart.docx',
+    summary: 'A Word document with WordArt shapes placed in its text, as Word saves them: each with a text warp (Arch Down, Wave 1, Inflate and Slant Up), a gradient fill, an outline and, on two of them, a shadow.',
+    tryThis: ['Compare the four warps: arch, wave, inflate and slant.', 'Press Ctrl/⌘ + F and search for "Relay": WordArt text is searchable.'],
+    code: `// Created once, outside the component: a new object would reload the file.
+const source = { url: '/files/wordart.docx' }
 
 <OfficeFile data={source} />`,
   },

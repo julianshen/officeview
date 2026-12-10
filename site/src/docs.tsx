@@ -1,12 +1,13 @@
 import { Code } from './code'
 import { DocShell, H3, Note, Props, Section, Table, c, type DocNav, type PropRow } from './doc-kit'
 import { REPO, href, mount } from './layout'
+import { COLOR_TOKENS, THEME_DEFAULTS, type ColorToken } from '../../src/styles/tokens'
 
 const NAV: DocNav = [
   ['Getting started', [['introduction', 'Introduction'], ['installation', 'Installation'], ['getting-started', 'Quick start'], ['sizing', 'Sizing the viewer'], ['formats', 'Supported formats']]],
   ['Components', [['officefile', '<OfficeFile>'], ['officedoc', '<OfficeDoc>'], ['props', 'Props reference'], ['viewer-handle', 'OfficeViewerHandle']]],
   ['Loading documents', [['sources', 'Byte sources'], ['progress', 'Progress'], ['authentication', 'Authenticated downloads'], ['load-office-file', 'loadOfficeFile()'], ['use-office-file', 'useOfficeFile()'], ['streaming', 'Server streaming']]],
-  ['Features', [['theming', 'Theming'], ['search', 'Search and selection'], ['protection', 'Copy and print'], ['watermarks', 'Watermarks'], ['server-headers', 'Server headers'], ['slideshow', 'Slideshow'], ['spreadsheets', 'Interactive spreadsheets'], ['pivots', 'Tables and pivots'], ['conditional-formatting', 'Conditional formatting'], ['charts', 'Charts'], ['fonts', 'Fonts']]],
+  ['Features', [['theming', 'Theming'], ['search', 'Search and selection'], ['protection', 'Copy and print'], ['watermarks', 'Watermarks'], ['server-headers', 'Server headers'], ['slideshow', 'Slideshow'], ['spreadsheets', 'Interactive spreadsheets'], ['pivots', 'Tables and pivots'], ['conditional-formatting', 'Conditional formatting'], ['charts', 'Charts'], ['equations', 'Equations'], ['fonts', 'Fonts']]],
   ['Reference', [['low-level', 'Low-level API'], ['types', 'Types'], ['limitations', 'Known limitations']]],
 ]
 
@@ -28,6 +29,7 @@ const VIEW_PROPS: PropRow[] = [
   ['allowPrint', 'boolean', 'true', <>{c('false')} hides the Print button and removes the viewer from the browser's print output.</>],
   ['watermark', 'WatermarkOptions', '', <>Text painted into every page. See <a href="#watermarks">Watermarks</a>.</>],
   ['fallbackFonts', 'FallbackFontsOptions', '', <>Pin explicit font fallback chains. See <a href="#fonts">Fonts</a>.</>],
+  ['officeMath', 'boolean', 'true', <>Draw equations as math. {c('false')} shows a Word equation as linear text and a PowerPoint or Excel equation as the picture Office saved. See <a href="#equations">Equations</a>.</>],
   ['interactiveSheets', 'boolean', 'false', <>Open Excel files in the interactive grid viewer (experimental). See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
   ['allowPresent', 'boolean', 'true', <>Allow presenting PowerPoint decks. {c('false')} hides Present and makes {c('present()')} reject.</>],
   ['presentShortcuts', 'boolean', 'true', <>{c('F5')} / {c('Shift+F5')} start a show while focus is inside the viewer.</>],
@@ -38,28 +40,41 @@ const VIEW_PROPS: PropRow[] = [
   ['onSlideShowDiagnostic', '(d: SlideShowDiagnostic) => void', '', 'An effect was approximated, replaced or refused. Deduplicated per effect and slide.'],
 ]
 
-const TOKENS: Array<[string, string, string, string]> = [
-  ['surface', '#ffffff', '#292827', 'Menus, dialogs, popovers'],
-  ['chrome', '#faf9f8', '#201f1e', 'Toolbar and status line'],
-  ['field', '#ffffff', '#1b1a19', 'Text inputs'],
-  ['border', '#e1dfdd', '#3b3a39', 'Control and panel borders'],
-  ['text', '#201f1e', '#f3f2f1', 'Primary chrome text'],
-  ['muted', '#605e5c', '#a19f9d', 'Secondary text'],
-  ['icon', '#323130', '#d2d0ce', 'Toolbar icons'],
-  ['hover', '#f3f2f1', '#3b3a39', 'Hover and pressed background'],
-  ['accent', '#0f6cbd', '#479ef5', 'Focus ring, selected controls, primary buttons'],
-  ['on-accent', '#ffffff', '#1b1a19', 'Text on accent'],
-  ['header', '#f3f2f1', '#201f1e', 'Spreadsheet header background'],
-  ['header-text', '#323130', '#d2d0ce', 'Spreadsheet header labels'],
-  ['backdrop', '#f0efee', '#161514', 'Area around the pages'],
-  ['selection', '#107c41', '#107c41', 'Cell selection border (on paper)'],
-  ['find', 'rgba(255,214,0,.45)', 'same', 'Find match highlight (on paper)'],
-  ['find-active', '#ca5010', '#ca5010', 'Active match outline (on paper)'],
-  ['text-selection', 'rgba(64,128,255,.35)', 'same', 'Text selection (on paper)'],
-]
+/** What each colour token is used for. The light and dark values come from the library's own defaults. */
+const TOKEN_USE: Record<ColorToken, string> = {
+  'surface': 'Menus, dialogs, popovers, the phone sheets',
+  'chrome': 'Toolbar and status line',
+  'field': 'Text inputs and selects',
+  'border': 'Panel, toolbar, divider and outline-button borders',
+  'input': 'Borders of text inputs and selects',
+  'text': 'Primary chrome text',
+  'muted': 'Secondary text (status line, hints)',
+  'icon': 'Toolbar and header icons',
+  'hover': 'Hover and pressed background',
+  'accent': 'Active and selected controls, primary buttons',
+  'on-accent': 'Text and icons on accent',
+  'header': 'Spreadsheet header background',
+  'header-text': 'Spreadsheet header labels',
+  'header-active': 'No longer read (kept for compatibility)',
+  'gridline': 'Dividers between spreadsheet header cells',
+  'ring': 'Keyboard focus outline',
+  'destructive': 'Destructive buttons',
+  'on-destructive': 'Text on destructive',
+  'scrim': 'Backdrop behind dialogs and phone sheets',
+  'error': 'Error text',
+  'backdrop': 'Area around the pages or sheet',
+  'selection': 'Cell selection border (on paper)',
+  'selection-fill': 'Cell selection fill (on paper)',
+  'find': 'Find match highlight (on paper)',
+  'find-active': 'Active match outline (on paper)',
+  'text-selection': 'Text selection (on paper)',
+  'pending': 'Tile “Loading…” placeholder (on paper)',
+  'pending-text': 'Placeholder text, on pending',
+  'freeze': 'Frozen-pane divider (on paper)',
+}
 
 function Swatch({ value }: { value: string }) {
-  return value === 'same' ? <span className="muted">same</span> : <span className="swatch"><span style={{ background: value }} /><code>{value}</code></span>
+  return <span className="swatch"><span style={{ background: value }} /><code>{value}</code></span>
 }
 
 function Content() {
@@ -156,9 +171,9 @@ export function App() {
         <Table
           head={['Format', 'Rendered']}
           rows={[
-            [<span className="fmt fmt-docx">DOCX</span>, 'Paragraph and character styles, lists, tables (spans, merges, repeating headers, shading, borders), inline and floating images, headers and footers with PAGE/NUMPAGES fields, sections, charts.'],
-            [<span className="fmt fmt-xlsx">XLSX</span>, 'Sheets, shared strings, number formats, fonts, fills, borders, merged cells, column widths and row heights, formulas (built-in engine), images, charts, sparklines, table and pivot table styles, slicers, timelines, conditional formatting. Optional interactive grid viewer, in which pivot tables can be changed.'],
-            [<span className="fmt fmt-pptx">PPTX</span>, 'Shapes, text bodies, pictures with cropping, tables with table styles, master and layout backgrounds and artwork, charts. Full-screen slideshow with transitions, animations and media.'],
+            [<span className="fmt fmt-docx">DOCX</span>, 'Paragraph and character styles, lists, tables (spans, merges, repeating headers, shading, borders), inline and floating images, headers and footers with PAGE/NUMPAGES fields, sections, charts, equations.'],
+            [<span className="fmt fmt-xlsx">XLSX</span>, 'Sheets, shared strings, number formats, fonts, fills, borders, merged cells, column widths and row heights, formulas (built-in engine), images, charts, sparklines, table and pivot table styles, slicers, timelines, conditional formatting, equations. Optional interactive grid viewer, in which pivot tables can be changed.'],
+            [<span className="fmt fmt-pptx">PPTX</span>, 'Shapes, text bodies, pictures with cropping, tables with table styles, master and layout backgrounds and artwork, charts, equations. Full-screen slideshow with transitions, animations and media.'],
             [<span className="fmt fmt-odt">ODT</span>, 'Paragraph and text styles, headings and outline numbering, lists, tables, images, page layouts, headers and footers, page fields. Laid out by the Word engine.'],
             [<span className="fmt fmt-rtf">RTF</span>, 'Runs, font and colour tables, alignment, spacing, sections, Unicode and code-page escapes, tables, PNG and JPEG pictures, list paragraphs.'],
           ]}
@@ -367,6 +382,11 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
           {c('onStreamNotice')}. The stream client is a lazy chunk, so pages that only open files never download it.
         </p>
         <p>
+          The {c('officeMath')} prop does not reach a streamed document: the server draws it. The reference server draws
+          equations as math in pages, sheet tiles and the slideshow when started with {c('OV_OFFICE_MATH=1')} (default{' '}
+          {c('0')}, which shows them as linear text or Office's saved picture).
+        </p>
+        <p>
           A {c('StreamSource')} never reaches {c('fetch')}: {c('loadOfficeFile')} throws {c('StreamSourceMisuseError')} if
           given one. {c('isStreamSource(value)')} tests for one. Both are exported from {c("'officeview'")} and, without
           React, from {c("'officeview/core'")}.
@@ -391,12 +411,51 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
 }`}</Code>
         <Table
           head={['Token', 'Light', 'Dark', 'Used for']}
-          rows={TOKENS.map(([name, light, dark, use]) => [c(`--ov-color-${name}`), <Swatch value={light} />, <Swatch value={dark} />, use])}
+          rows={COLOR_TOKENS.map((name) => [
+            c(`--ov-color-${name}`),
+            <Swatch value={THEME_DEFAULTS.light[name]} />,
+            THEME_DEFAULTS.dark[name] === THEME_DEFAULTS.light[name] ? <span className="muted">same</span> : <Swatch value={THEME_DEFAULTS.dark[name]} />,
+            TOKEN_USE[name],
+          ])}
         />
         <p>
-          Radii and shadows: {c('--ov-radius-control')} (4px), {c('--ov-radius-panel')} (6px), {c('--ov-shadow-rest')}{' '}
-          and {c('--ov-shadow-popover')}. The defaults meet WCAG contrast in both themes; check your own values against the same
-          rules (text 4.5:1, controls 3:1).
+          The focus ring has its own token, {c('--ov-color-ring')}: setting {c('--ov-color-accent')} re-brands primary
+          buttons and active states but not the ring. The tokens marked “on paper” are drawn on the document's white paper
+          in both themes, so keep their strokes at 3:1 or more against white. Slicer and timeline controls also sit on the
+          paper and set their own ring colour.
+        </p>
+        <p>The rest of the look, the same in both themes unless noted:</p>
+        <Table
+          head={['Token', 'Default', 'Used for']}
+          rows={[
+            [c('--ov-control-height'), c('30px'), 'Height of buttons, fields and menu rows, and the side of icon buttons'],
+            [c('--ov-menu-list-height'), c('240px'), 'Height of the filter menu’s scrolling value list'],
+            [c('--ov-font-family'), c('system-ui, -apple-system, "Segoe UI", sans-serif'), 'Chrome font'],
+            [c('--ov-text-base'), c('13px'), 'Chrome base text size'],
+            [c('--ov-text-sm'), c('12px'), 'Small text'],
+            [c('--ov-text-xs'), c('11px'), 'Extra-small text'],
+            [c('--ov-font-weight-medium'), c('500'), 'Medium weight'],
+            [c('--ov-font-weight-semibold'), c('600'), 'Semibold weight'],
+            [c('--ov-radius-control'), c('6px'), 'Buttons and fields'],
+            [c('--ov-radius-panel'), c('10px'), 'Menus, dialogs and panels'],
+            [c('--ov-radius-item'), c('4px'), 'Menu rows'],
+            [c('--ov-radius-sheet'), c('12px'), 'Top corners of the phone bottom sheet'],
+          ]}
+        />
+        <p>
+          Shadows: {c('--ov-shadow-rest')} on resting controls and {c('--ov-shadow-popover')} on menus and dialogs, both
+          darker in dark mode.
+        </p>
+        <p>
+          On touch screens, controls keep a 44 px minimum target: this accessibility floor is not themeable, and a smaller{' '}
+          {c('--ov-control-height')} never shrinks a touch target below it. In both themes the defaults meet WCAG contrast for
+          text 4.5:1, and for form-field borders and the focus ring 3:1; panel borders and dividers are decorative and lighter.
+          Check your own values against the same rules.
+        </p>
+        <p>
+          Presenter View is always dark and is its own theme root. To re-brand it, set {c('--ov-color-*')} on{' '}
+          {c('[data-officeview-presenter-view]')} in a linked or {c('<style>')} stylesheet, which is copied into the presenter
+          window.
         </p>
         <Note>
           <p>
@@ -650,6 +709,32 @@ const createViewerWorker = () =>
         </p>
       </Section>
 
+      <Section id="equations" title="Equations">
+        <p>
+          Equations in Word documents, on PowerPoint slides and on Excel sheets are drawn as math, in the STIX Two Math font
+          that ships with officeview. They are drawn in every view: pages, the interactive spreadsheet viewer, print, and
+          the slideshow of a local presentation, where an animation on an equation plays on the drawn equation. Search,
+          copy, the word count and screen readers read the equation's text; parts the equation hides are left out of it.
+        </p>
+        <p>
+          The math code and its font are a separate chunk, loaded the first time a document holding an equation is shown,
+          and never for a document without one. To keep the earlier rendering, turn it off:
+        </p>
+        <Code>{`<OfficeFile data={source} officeMath={false} />`}</Code>
+        <p>
+          Off, a Word equation shows as its linear text in the paragraph's font (for example {c('E=mc^2')}), and a PowerPoint
+          or Excel equation as the picture Office saved with it. The same happens if the math chunk or the font cannot be
+          loaded. A streamed document follows its server's setting instead (see <a href="#streaming">Server streaming</a>).
+          Try it in the <a href={href('demos/#equations')}>equations demo</a>.
+        </p>
+        <p>
+          Hosts that call {c('getPaintables')} directly pass {c('officeMath: true')} in its options; there it is off by
+          default. The math engine is published on its own as{' '}
+          <a href="https://www.npmjs.com/package/@officeview/omml">@officeview/omml</a>, for drawing Office equations
+          without the viewer; officeview bundles it, so there is nothing extra to install.
+        </p>
+      </Section>
+
       <Section id="fonts" title="Fonts">
         <p>
           Text is measured and drawn with the fonts available to the browser. When a document names a font the device does
@@ -682,7 +767,7 @@ const rtf  = parseRtf(bytes)                  // RTF is not a zip; isRtf(bytes) 
         </p>
         <Code lang="ts">{`import { getPaintables } from 'officeview'
 
-const pages = await getPaintables(doc, { watermark: { text: 'DRAFT' } })
+const pages = await getPaintables(doc, { watermark: { text: 'DRAFT' }, officeMath: true })
 for (const page of pages) {
   const canvas = document.createElement('canvas')
   canvas.width = page.spec.widthPx * devicePixelRatio
@@ -733,6 +818,7 @@ pages.dispose()`}</Code>
         <ul>
           <li>Text is laid out with the browser's {c('measureText')}, without OpenType shaping, so line breaks can differ slightly from Word.</li>
           <li>Floating images are positioned from their anchor but text does not yet wrap around them.</li>
+          <li>An equation inside a legacy (VML) text box in a Word document is not shown, and is reported with an {c('unsupported-math')} diagnostic.</li>
           <li>RTF skips vector metafiles ({c('\\emfblip')}, {c('\\wmetafile')}), drawing shapes, fields and embedded objects, and flattens nested tables.</li>
           <li>ODT does not render text boxes, vector shapes, multi-column text or nested tables.</li>
           <li>3-D transitions and Morph are close look-alikes of PowerPoint, not frame-exact copies. There is no pen or laser pointer.</li>

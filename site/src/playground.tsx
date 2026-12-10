@@ -15,6 +15,7 @@ interface Options {
   showToolbar: boolean
   showZoomControls: boolean
   showSearch: boolean
+  officeMath: boolean
   allowCopy: boolean
   allowPrint: boolean
   allowPresent: boolean
@@ -31,6 +32,7 @@ const DEFAULTS: Options = {
   showToolbar: true,
   showZoomControls: true,
   showSearch: true,
+  officeMath: true,
   allowCopy: true,
   allowPrint: true,
   allowPresent: true,
@@ -60,6 +62,7 @@ function snippet(o: Options, name: string, local: boolean): string {
   if (!o.showToolbar) add('showToolbar={false}')
   if (!o.showZoomControls) add('showZoomControls={false}')
   if (!o.showSearch) add('showSearch={false}')
+  if (!o.officeMath) add('officeMath={false}')
   if (!o.allowCopy) add('allowCopy={false}')
   if (!o.allowPrint) add('allowPrint={false}')
   if (!o.allowPresent) add('allowPresent={false}')
@@ -194,6 +197,7 @@ function Playground() {
           <Toggle label="showToolbar" checked={o.showToolbar} onChange={(v) => set('showToolbar', v)} />
           <Toggle label="showZoomControls" checked={o.showZoomControls} onChange={(v) => set('showZoomControls', v)} />
           <Toggle label="showSearch" checked={o.showSearch} onChange={(v) => set('showSearch', v)} />
+          <Toggle label="officeMath" hint="equations" checked={o.officeMath} onChange={(v) => set('officeMath', v)} />
           <Field label="pageGapPx" hint={`${o.pageGapPx}px`}>
             <input type="range" min={0} max={48} step={2} value={o.pageGapPx} onChange={(e) => set('pageGapPx', +e.target.value)} />
           </Field>
@@ -273,6 +277,7 @@ function Playground() {
             showToolbar={o.showToolbar}
             showZoomControls={o.showZoomControls}
             showSearch={o.showSearch}
+            officeMath={o.officeMath}
             allowCopy={o.allowCopy}
             allowPrint={o.allowPrint}
             allowPresent={o.allowPresent}

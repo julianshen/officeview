@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The published declarations never name `@officeview/omml` (bundled, unpublished) or the Word math modules that import
+ * The published declarations never name `@officeview/omml` (bundled into officeview, never a dependency) or the Word math modules that import
  * it: a consumer's type-check must resolve every declaration reachable from the package's `types` entries.
  */
 import { dirname, join, normalize, relative } from 'node:path'

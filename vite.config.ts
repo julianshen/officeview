@@ -52,8 +52,9 @@ export default defineConfig({
       // bundle. A bare 'react' string does not match 'react/jsx-runtime', which
       // used to inline React's CJS JSX runtime (production AND development
       // builds, picked at run time by process.env.NODE_ENV).
-      // @officeview/omml (Word equations) is private and unpublished, so it is bundled: only the lazy math-font
-      // chunk carries it (EAGER_FORBIDDEN), with the STIX Two Math font it locates.
+      // @officeview/omml (equations) is published on its own (docs/releasing.md), but officeview bundles it rather
+      // than depending on it, so an install never needs the package: only the lazy math-font chunk carries it
+      // (EAGER_FORBIDDEN), with the STIX Two Math font it locates.
       external: [/^react(?:-dom)?(?:\/.*)?$/],
       // The lazy large-source chunk imports shared code from the index entry;
       // allowing the entry to gain internal exports keeps it one eager file

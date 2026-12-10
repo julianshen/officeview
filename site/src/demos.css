@@ -21,7 +21,7 @@
 .demo-foot { font-size: 14px; color: var(--muted); }
 
 @media (max-width: 900px) {
-  .demos-layout { grid-template-columns: 1fr; gap: 20px; padding-top: 16px; }
+  .demos-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 16px; }
   .demo-nav { position: static; flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
   .demo-nav-title { display: none; }
   .demo-nav a { white-space: nowrap; border: 1px solid var(--border); }

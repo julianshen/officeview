@@ -31,6 +31,7 @@ const tree = `src/
   debug/        harness pages for browser and performance tests
   testdata/     builders that write OOXML/ODF test documents
 server/         the reference stream server (a private workspace, not published)
+packages/omml/  the equation engine, published as @officeview/omml and bundled into officeview
 fontpack/       the stream server's pinned open-licence fonts
 tests/          Vitest suites (jsdom + node-canvas) and Playwright specs
 scripts/        corpus fetch/report, goldens, harnesses, site samples
@@ -49,9 +50,13 @@ function Content() {
           <li><strong>Browser APIs:</strong> Canvas 2D everywhere; WebGL2 for 3-D slideshow transitions (with a Canvas 2D fallback); module workers and OffscreenCanvas only for large spreadsheets.</li>
         </ul>
         <p>
-          The heavy parts load on demand: the toolbar, the chart engine, slide backgrounds and artwork, the slideshow, the
-          interactive spreadsheet grid and printing are separate chunks. A Word document with no charts never downloads
-          the chart engine.
+          The heavy parts load on demand: the toolbar, the chart engine, the equation engine and its math font, slide
+          backgrounds and artwork, the slideshow, the interactive spreadsheet grid and printing are separate chunks. A Word
+          document with no charts never downloads the chart engine, and one with no equations never downloads the math font.
+        </p>
+        <p>
+          The math font (STIX Two Math) is built into the math chunk as a {c('data:')} URL, about 760 kB gzipped with the
+          equation engine. Your bundler copies it like any other chunk; there is no separate font file to serve.
         </p>
       </Section>
 
@@ -209,6 +214,7 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
             [c("media-src 'self' blob:"), 'Audio and video on slides, played from blob URLs during a slideshow.'],
             [c("worker-src 'self'"), 'The viewer worker for large spreadsheets (served from your origin).'],
             [c('connect-src wss://your-stream-server'), <>A <a href={href('docs/#streaming')}>stream session</a>'s WebSocket, and the origin of {c('streamFonts.baseUrl')} if the font pack is served elsewhere.</>],
+            [c('connect-src data:'), <>The math font: the math chunk reads it with {c('fetch')} from a {c('data:')} URL the first time a document with an equation is shown. If it is blocked, equations fall back to linear text or Office's saved picture.</>],
             [c("style-src 'self'"), <>Link {c('officeview/style.css')} as a stylesheet file. The Presenter View window inherits the page's CSP and loads the same stylesheet URL.</>],
           ]}
         />
@@ -227,6 +233,7 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
           <li><strong>Warm the chart engine</strong> when you know charts are coming (for example while the file downloads): {c('preloadCharts()')} returns a promise that resolves once the chunk is loaded.</li>
           <li><strong>Reuse the parsed model.</strong> If you show the same file twice, parse it once with {c('loadOfficeFile')} and pass it to several {c('<OfficeDoc>')}s.</li>
           <li><strong>Dispose headless paint results.</strong> {c('getPaintables()')} holds fonts and decoded images until you call {c('dispose()')}.</li>
+          <li><strong>Equations</strong> load a separate math chunk and font the first time a document holds one. If you never want them drawn, pass {c('officeMath={false}')} and the chunk is never fetched.</li>
           <li><strong>Large spreadsheets</strong> belong in the worker: pass {c('viewerWorker')} with {c('interactiveSheets')}.</li>
           <li>Table and pivot styles, pivots, slicers, timelines, sparklines and conditional formatting are lazy chunks too, loaded only for workbooks that use them. A host that calls {c('renderSheet')} directly awaits {c('preloadTableStyles()')} and {c('preloadSparklines()')} first.</li>
           <li><strong>Server-side parsing of large workbooks</strong> can pass {c('shareCellStyles: true')} to {c('parseXlsx')}: cells with the same format share one style object, which saves memory. Do not mutate those styles.</li>
@@ -240,6 +247,7 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
           <li>Charts are exposed to assistive technology as images labelled with a description of their data.</li>
           <li>The interactive spreadsheet grid is a single Tab stop with arrow-key navigation, announced selection and keyboard sorting, filtering and resizing. Pivot controls are reached from the cell: Alt+↓ opens a menu, Alt+→ / Alt+← expand and collapse.</li>
           <li>Conditional formatting is announced per cell (“Data bar, 40% of range”, “Icon 2 of 3”, or “Conditional formatting unavailable”).</li>
+          <li>An equation drawn as math keeps its linear text (for example {c('a/b')}) for screen readers, search and copy.</li>
           <li>A stream session gives screen readers a text layer when the server allows it.</li>
           <li>The slideshow follows {c('prefers-reduced-motion')} unless you set {c('slideShowMotion')}.</li>
           <li>
@@ -275,6 +283,7 @@ vi.mock('officeview', () => ({
             [<>Vite build error about the worker format</>, <>Set {c("worker: { format: 'es' }")} in {c('vite.config')}.</>],
             [<>{c('present()')} rejects with {c('gesture-required')}</>, <>Call it synchronously in a click or key handler, with no {c('await')} before it.</>],
             ['Server watermark or protection ignored cross-origin', <>Add the headers to {c('Access-Control-Expose-Headers')}.</>],
+            ['An equation shows as plain text or a picture instead of math', <>{c('officeMath')} is {c('false')}, or the math font could not be read: a CSP whose {c('connect-src')} (or {c('default-src')}) leaves out {c('data:')} blocks it. A streamed document draws equations only when its server allows it ({c('OV_OFFICE_MATH=1')} on the reference server).</>],
             ['Text wraps differently from Word', 'A font named by the document is missing on the device. Install it, or pin a fallback chain with fallbackFonts.'],
             [<>{c('HTTP 401 while downloading the document')}</>, <>Pass {c('headers')} or {c("credentials: 'include'")} in the {c('{ url }')} descriptor.</>],
           ]}
@@ -369,10 +378,16 @@ bun scripts/golden.ts compare <file.docx> --name my-doc`}</Code>
         </ol>
         <Note>
           <p>
-            Publishing uses the {c('NPM_TOKEN')} repository secret. Re-running the workflow for a version that is already on npm
-            does nothing, so it is safe to retry.
+            Publishing uses the {c('NPM_TOKEN')} repository secret, and runs only for a commit on {c('main')}. Re-running the
+            workflow for a version that is already on npm does nothing, so it is safe to retry.
           </p>
         </Note>
+        <p>
+          {c('@officeview/omml')} is released separately, from a release tagged {c('omml-vX.Y.Z')}, by its own workflow
+          with npm trusted publishing. A {c('vX.Y.Z')} release never publishes it, and officeview bundles it, so the two
+          versions move independently. The steps are in{' '}
+          <a href={`${REPO}/blob/main/docs/releasing.md`}>docs/releasing.md</a>.
+        </p>
         <p>Every push to {c('main')} also redeploys this website.</p>
       </Section>
     </>

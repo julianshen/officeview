@@ -260,8 +260,9 @@ export interface PaintOptions {
   /** @internal */
   chartDeadlineMs?: number
   /**
-   * Word equations drawn as math (the bundled STIX Two Math, fetched on the first document that holds an equation);
-   * off by default, which keeps each equation's linear text as it has always been.
+   * Equations drawn as math, in Word pages and in PowerPoint and Excel drawing shapes (the bundled STIX Two Math, read
+   * on the first document that holds an equation). Off by default here (the components turn it on): a Word equation
+   * keeps its linear text and a PowerPoint or Excel equation its saved picture.
    */
   officeMath?: boolean
   /**

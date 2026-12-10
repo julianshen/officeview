@@ -111,7 +111,8 @@ img, svg { max-width: 100%; }
 
 /* Header ------------------------------------------------------------------ */
 .site-header {
-  position: sticky; top: 0; z-index: 50;
+  /* Above the viewer's menus and toasts (z-10), below its dialogs (z-20), as the README asks of hosts. */
+  position: sticky; top: 0; z-index: 15;
   height: var(--header-h);
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: saturate(160%) blur(10px);
@@ -243,6 +244,7 @@ table.data td code { white-space: nowrap; }
 
 .callout { display: flex; gap: 12px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-soft); margin: 0 0 1.5em; font-size: 15px; }
 .callout svg { flex: none; width: 18px; height: 18px; margin-top: 3px; color: var(--accent); }
+.callout > div { min-width: 0; }
 .callout.warn svg { color: var(--warn); }
 .callout p:last-child { margin: 0; }
 
