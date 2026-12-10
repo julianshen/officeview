@@ -75,8 +75,10 @@ export type PaintDecoration = (phase: 'text' | 'line' | false) => void
  * in current user space and the paint it was drawn with. A broken display
  * equation calls it once per line with one `equation` key: line 0 carries
  * the text, the others `''`. The server's occlusion observer records the
- * text as one run that is servable only when every line of the equation was
- * drawn on the same surface and stays visible; the library's own recording
+ * text as one run that is servable only when every line of the equation
+ * stays visible: on the same surface, or, for an equation broken across
+ * pages, on the page with its first line once the following pages' lines
+ * are proven visible too; the library's own recording
  * context does not define it. */
 export const PAINT_MATH = Symbol('officeview.paintMath')
 export interface PaintMathLine {
