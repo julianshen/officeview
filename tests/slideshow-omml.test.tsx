@@ -19,6 +19,8 @@ import { ManualClock } from '../src/slideshow/clock'
 import { sessionDeps } from '../src/slideshow/player/session'
 import type { Stage, StageDeps } from '../src/slideshow/player/stage'
 import { textItems } from '../src/slideshow/render/text-split'
+import { textRangeBox } from '../src/slideshow/render/scene'
+import JSZip from 'jszip'
 import { SlideShowError } from '../src/components/present'
 import { buildChartDocument } from '../src/testdata/chart-gallery'
 
@@ -201,5 +203,33 @@ describe('the show draws equations', () => {
     const { slides, diagnostics } = await shown(doc, { officeMath: true, mathFont: offline })
     expect(slides[0].shapes).toBe(doc.slides[0].shapes)
     expect(diagnostics.filter(code => code === 'math-unavailable')).toHaveLength(1)
+  }, SLOW)
+})
+
+describe('a paragraph mask on an equation', () => {
+  const TALL = '<m:oMathPara><m:oMath><m:f><m:num><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:num><m:den><m:f><m:num><m:r><m:t>c</m:t></m:r></m:num><m:den><m:r><m:t>d</m:t></m:r></m:den></m:f></m:den></m:f></m:oMath></m:oMathPara>'
+  /** The equation shape of the test deck, optionally with its equation replaced, and the slide it is on. */
+  async function equationShape(omml?: string) {
+    let bytes = await buildChartDocument('pptx', [{ name: 'eq', choice: 'omml', fallback: PNG }])
+    if (omml) {
+      const zip = await JSZip.loadAsync(bytes)
+      const xml = await zip.file('ppt/slides/slide1.xml')!.async('string')
+      zip.file('ppt/slides/slide1.xml', xml.replace(/<m:oMathPara>[\s\S]*?<\/m:oMathPara>/, omml))
+      bytes = await zip.generateAsync({ type: 'uint8array' })
+    }
+    const doc = await parsePptx(await OfficePackage.load(bytes))
+    const shape = drawnEquationShapes(doc.slides[0].shapes, await mathContext()).find(s => holdsMathRun([s]))!
+    return { shape, slide: doc.slides[0] }
+  }
+  const measure = () => createCanvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D
+
+  it('an equation taller than its text line is not masked by the line\'s box: the painted bounds stand', async () => {
+    const { shape, slide } = await equationShape(TALL)
+    expect(textRangeBox([shape], slide, f => f, measure())).toBeUndefined()
+  }, SLOW)
+
+  it('an equation inside its text line keeps the line\'s box', async () => {
+    const { shape, slide } = await equationShape()
+    expect(textRangeBox([shape], slide, f => f, measure())).toBeDefined()
   }, SLOW)
 })
