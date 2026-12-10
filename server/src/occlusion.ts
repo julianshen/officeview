@@ -93,7 +93,12 @@ type Clip = Rect | 'nonrect' | undefined
 interface Run { seq: number; ink: Rect; text: string; reason?: OcclusionReason; scope?: number; piece?: number; across?: 0 | 1; fontPx?: number; math?: MathRun }
 /** A run of text drawn as paths (PAINT_MATH): `key` names its equation (its own paint, never cover for it), `lines` how
  * many lines it has, and `parts` each line drawn on this surface (line 0 is the run's own box). */
-interface MathRun { key: object; lines: number; parts: Map<number, { seq: number; ink: Rect; reason?: OcclusionReason }> }
+interface MathPart { seq: number; ink: Rect; reason?: OcclusionReason }
+interface MathRun { key: object; lines: number; parts: Map<number, MathPart>; /** The lines not drawn here were proven visible on the surfaces that hold them (`confirmMath`). */ confirmed?: boolean }
+/** A run whose equation continues on another surface: every line drawn here is visible, `have` are their indices. */
+export interface MathPending { key: object; lines: number; have: number[] }
+/** The lines of an equation whose first line is on another surface: their indices, and why they are not all visible. */
+export interface MathContinuation { lines: number[]; reason?: OcclusionReason }
 
 /** Canvas composite modes whose effect is not bounded by the source shape. */
 const UNBOUNDED_COMPOSITES = new Set(['copy', 'source-in', 'source-out', 'destination-in', 'destination-atop'])
@@ -157,7 +162,7 @@ export class ObserverBudgetExceeded extends Error { constructor() { super('occlu
  * `scale`: the render scale the painter's ctx carries (device px per page
  * px); it scales the decoration floor. Unset means 1.
  */
-export function occlusionObserver(width: number, height: number, maxBytes = Number.POSITIVE_INFINITY, scale = 1): PaintObserver & { wrap(ctx: CanvasRenderingContext2D): CanvasRenderingContext2D; evidence(): OcclusionEvidence; runDetails(): RunDetail[]; exceeded(): boolean; markBoxes(): Array<{ seq: number; grid: 'cover' | 'erase' | 'filter'; box: [number, number, number, number] }> } {
+export function occlusionObserver(width: number, height: number, maxBytes = Number.POSITIVE_INFINITY, scale = 1): PaintObserver & { wrap(ctx: CanvasRenderingContext2D): CanvasRenderingContext2D; evidence(): OcclusionEvidence; runDetails(): RunDetail[]; exceeded(): boolean; mathPending(): MathPending[]; mathContinuations(): Map<object, MathContinuation>; confirmMath(key: object): void; markBoxes(): Array<{ seq: number; grid: 'cover' | 'erase' | 'filter'; box: [number, number, number, number] }> } {
   let spent = 0, over = false
   const charge = (n: number) => {
     if (over || spent + n > maxBytes) { over = true; throw new ObserverBudgetExceeded() }
@@ -192,6 +197,8 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
   /** The equation whose glyphs are being drawn (inside a PAINT_MATH `draw`), and each equation's run by key. */
   let drawingMath: object | undefined
   const mathRuns = new Map<object, Run>()
+  /** Lines of equations whose line 0 was not drawn on this surface, by equation key. */
+  const continuations = new Map<object, Map<number, MathPart>>()
   let seq = 0
   let clip: Clip
   const clipStack: Clip[] = []
@@ -338,7 +345,9 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
    * the current transform) is checked against surface, clip and paint alpha like fillText's ink, at the next
    * sequence number, so every later op is judged against it. Line 0 records the run (its ink is line 0's box);
    * every other line of the same equation joins it as a part. The run is servable only when all `lines` parts
-   * were drawn here and each is visible (`mathVerdict`); continuation lines without their line 0 record nothing.
+   * were drawn here and each is visible (`mathVerdict`), or when the caller confirmed the parts drawn on other
+   * surfaces visible there (`mathPending`, `confirmMath`). Continuation lines without their line 0 record no text:
+   * only their visibility, for the surface that holds line 0 (`mathContinuations`).
    * No decoration exemption (no baseline axis or font size is recorded). */
   function mathLine(ctx: CanvasRenderingContext2D, line: PaintMathLine, draw: () => void) {
     const key = line.equation ?? {}
@@ -363,20 +372,39 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
       return
     }
     const run = mathRuns.get(key)
-    if (!run || run.math!.parts.has(line.line)) return
+    if (!run) {
+      // A line of an equation that starts on another surface: no text is recorded here, only whether it is visible,
+      // for the surface that holds line 0 (`mathContinuations`).
+      if (!line.equation) return
+      let held = continuations.get(key)
+      if (!held) continuations.set(key, held = new Map())
+      const known = held.get(line.line)
+      // A line announced twice keeps the paint that is not visible: either one hidden withholds the equation.
+      if (known) { if (!known.reason && part.reason) held.set(line.line, part); return }
+      charge(64)
+      held.set(line.line, part)
+      return
+    }
+    if (run.math!.parts.has(line.line)) return
     charge(64)
     run.math!.parts.set(line.line, part)
   }
 
-  /** A path-drawn run's verdict: withheld unless every line of its equation was drawn here, and each line's box is
-   * visible (its own reason) and covered by no later op other than the equation's own glyphs. */
+  /** Why one drawn line of equation `key` is not visible: its own reason, or a later op other than the equation's glyphs over it. */
+  function partReason(key: object, part: MathPart): OcclusionReason | undefined {
+    if (part.reason) return part.reason
+    const later = new Set<Grid>()
+    for (const mk of marks) if (mk.seq > part.seq && mk.own !== key && overlaps(mk.box, part.ink)) later.add(mk.grid)
+    return later.has('filter') ? 'filter' : later.has('erase') ? 'composite' : later.has('cover') ? 'covered' : undefined
+  }
+
+  /** A path-drawn run's verdict: withheld unless every line of its equation was drawn here (or the lines drawn
+   * elsewhere were confirmed visible there), and each line's box is visible (its own reason) and covered by no later
+   * op other than the equation's own glyphs. */
   function mathVerdict(m: MathRun): OcclusionReason | undefined {
-    if (m.parts.size !== m.lines) return 'off-surface'
+    if (m.parts.size !== m.lines && !m.confirmed) return 'off-surface'
     for (const part of m.parts.values()) {
-      if (part.reason) return part.reason
-      const later = new Set<Grid>()
-      for (const mk of marks) if (mk.seq > part.seq && mk.own !== m.key && overlaps(mk.box, part.ink)) later.add(mk.grid)
-      const why = later.has('filter') ? 'filter' : later.has('erase') ? 'composite' : later.has('cover') ? 'covered' : undefined
+      const why = partReason(m.key, part)
       if (why) return why
     }
     return undefined
@@ -502,6 +530,32 @@ export function occlusionObserver(width: number, height: number, maxBytes = Numb
         else servableText.push(r.text)
       }
       return { runs: runs.length, servable: servableText.length, withheld: runs.length - servableText.length, reasons, servableText, withheldRuns }
+    },
+    /** Equations that start here and continue on another surface, with every line drawn here visible. */
+    mathPending(): MathPending[] {
+      const out: MathPending[] = []
+      for (const r of runs) {
+        const m = r.math
+        if (!m || m.confirmed || m.parts.size >= m.lines) continue
+        if ([...m.parts.values()].some((part) => partReason(m.key, part))) continue
+        out.push({ key: m.key, lines: m.lines, have: [...m.parts.keys()].sort((a, b) => a - b) })
+      }
+      return out
+    },
+    /** The lines drawn here of equations that start on another surface, and the first reason one is not visible. */
+    mathContinuations(): Map<object, MathContinuation> {
+      const out = new Map<object, MathContinuation>()
+      for (const [key, held] of continuations) {
+        let reason: OcclusionReason | undefined
+        for (const part of held.values()) { reason = partReason(key, part); if (reason) break }
+        out.set(key, { lines: [...held.keys()].sort((a, b) => a - b), ...(reason ? { reason } : {}) })
+      }
+      return out
+    },
+    /** The caller proved the equation's other lines visible on the surfaces that hold them: its run here is judged on its own lines. */
+    confirmMath(key: object): void {
+      const run = mathRuns.get(key)
+      if (run?.math) run.math.confirmed = true
     },
     runDetails() {
       return runs.map((r) => {
