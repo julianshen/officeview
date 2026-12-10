@@ -203,6 +203,8 @@ export interface InteractiveSheetDocProps {
   allowPrint?: boolean
   watermark?: WatermarkOptions
   fallbackFonts?: FallbackFontsOptions
+  /** Draw equations in drawings as math (default true); false keeps Office's saved picture. See OfficeDoc's `officeMath`. */
+  officeMath?: boolean
   pageGapPx?: number
   theme?: ThemeMode
   /** @internal Committed sort/filter views per sheet id (S9.1 seam). */
@@ -458,7 +460,7 @@ function tilePaletteFor(mode: ThemeMode | undefined): TilePalette {
 let copySerial = 0
 
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): ReactElement {
-  const { doc, docId, views, watermark, fallbackFonts, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
+  const { doc, docId, views, watermark, fallbackFonts, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
   const [activeSheetId, setActiveSheetId] = useState(sheetIds[0] ?? '')
@@ -664,9 +666,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // atomically: the current one stays alive, and keeps painting, until its
   // admitted replacement has committed; only then is it disposed (§10.1).
   const fontKey = fallbackFonts ? JSON.stringify(fallbackFonts) : ''
+  // What the leased assets were prepared with: tiles painted under another key are stale.
+  const assetKey = `${fontKey}|${officeMath ? 'math' : ''}`
   const [assets, setAssets] = useState<{ lease: SheetAssetsLease; fontGen: number; fontKey: string; sheetId: string; sparklineGen: number; cfLiveKey?: string; cfViewportKey?: string; cfBoxes?: readonly LogicalCellBox[] } | null>(null)
   const [residentDrawingGen, setResidentDrawingGen] = useState(0)
-  const fontGenRef = useRef<{ key: string; gen: number }>({ key: fontKey, gen: 0 })
+  const fontGenRef = useRef<{ key: string; gen: number }>({ key: assetKey, gen: 0 })
   // Ruling M2: Advance clockGen and invalidate cfLiveKey across local midnight
   const [clockGen, setClockGen] = useState(() => localDaySerial())
   useEffect(() => {
@@ -1394,14 +1398,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const sheetIndex = sheetIds.indexOf(activeSheetId)
     let assetDoc = activeDrawings ? documentWithDrawings(doc, sheetIndex, activeDrawings) : doc
     if (activeSparklines) assetDoc = documentWithSparklines(assetDoc, sheetIndex, activeSparklines)
-    void loadAssets(assetDoc, { ...(fontKey ? { fallbackFonts } : {}), sheetIndex, profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, ...(cfRules ? {cfStore:source.store(activeSheetId),cfWorkbook:source} : {}), ...(cfViewport ? { cfViewport } : {}) }).then(next => {
+    void loadAssets(assetDoc, { ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}), sheetIndex, profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, ...(cfRules ? {cfStore:source.store(activeSheetId),cfWorkbook:source} : {}), ...(cfViewport ? { cfViewport } : {}) }).then(next => {
       if (cancelled) { next.dispose(); return }
-      if (fontGenRef.current.key !== fontKey || fontGenRef.current.gen === 0) fontGenRef.current = { key: fontKey, gen: fontGenRef.current.gen + 1 }
+      if (fontGenRef.current.key !== assetKey || fontGenRef.current.gen === 0) fontGenRef.current = { key: assetKey, gen: fontGenRef.current.gen + 1 }
       setAssets({ lease: next, fontGen: fontGenRef.current.gen, fontKey, sheetId: activeSheetId, sparklineGen: activeSparklines?.gen ?? 0, cfLiveKey, cfViewportKey, cfBoxes:cfViewport?.boxes })
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, fontKey, activeSheetId, profile, activeDrawings?.gen, activeSparklines?.gen, chartParent, residentDrawingGen])
+  }, [doc, assetKey, activeSheetId, profile, activeDrawings?.gen, activeSparklines?.gen, chartParent, residentDrawingGen])
 
   // ---- layers ----
   // Visible source cells for the display text scope: what the grid actually
@@ -3154,7 +3158,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       return { ...sheet, ...(drawings !== sheet.drawings ? { drawings } : {}), ...(rows !== sheet.rows ? { rows } : {}), ...(sheet.pivotTables !== savedPivotDefs[index] ? { pivotTables: savedPivotDefs[index], pivotRegions: savedPivotRegions[index], regionStyles: undefined, regionStylesResolved: false } : {}) }
     }) } : doc
     try { pages = await loader(printed, {
-      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
+      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
     })     } catch (error) {
       if (token === printToken.current && allowPrintRef.current) setAnnouncement(error instanceof Error ? error.message : 'Print unavailable; try again.')
       return

@@ -30,7 +30,7 @@ import { withFallbackFonts } from '../../core/fonts/fallback'
 import type { FontDiagnostic } from '../../core/fonts/types'
 import { releaseDecodedImage, type ImageCandidates, type ImageDecodeFn } from '../../core/images'
 import { looksLikeSvg } from '../../core/svg'
-import { chartReceiver, collectCachedPictures, decodeImageAssets, sheetPaintable, type Paintable, type PaintableArray, type PaintOptions } from '../../render/paint'
+import { chartReceiver, collectCachedPictures, drawingMathContext, decodeImageAssets, sheetPaintable, type Paintable, type PaintableArray, type PaintOptions } from '../../render/paint'
 import type { MainMemoryLedger } from '../../xlsx/view/mainLedger'
 import type { ChartParentLedger } from '../../charts/workspace'
 import type { ChartModel } from '../../charts/model'
@@ -141,6 +141,8 @@ export interface SheetAssetsLease {
   refusedImages: number
   /** The chart chunk did not load: this sheet's charts paint as cards. */
   chartsUnavailable?: true
+  /** With `officeMath`: why the math font did not load. This sheet's equations then keep Office's saved picture. */
+  mathUnavailable?: string
   dispose: () => void
 }
 
@@ -280,6 +282,8 @@ export function prepareSheetAssets(doc: XlsxDocument, options: SheetAssetsOption
         const midnight = cf && clocked && options.cfClock ? cf.cfPinnedMidnight(options.cfClock.epochNowMs, options.cfClock.timeZone, clocked.evaluation.dateSystem, cf.cfResidentMidnight(sheet)?.taint ?? { kind: 'all' }) : undefined
         conditionalFormatting = await cf?.prepareCfPaint(sheet, { store: options.cfStore, ...(options.cfWorkbook ? { workbook: options.cfWorkbook } : {}), documentSheets: doc.sheets, memory: cf.paintMemoryFor(options.chartOwner ?? doc, options.chartParent), valuePolicy: doc.valuePolicy ?? 'engine', evaluation, ...(clocked ?? {}), ...(midnight ? { midnight } : {}), paintRects: options.cfPaintRects, viewport: options.cfViewport })
       }
+      // With `officeMath` and an equation on this sheet: the context the drawing painter draws equations with.
+      const drawingMath = await drawingMathContext(drawings, options)
       let decodedBytes = 0, refused = 0
       // Keyed by the original picture, so overlapping leases share one decode.
       const take = (original: ImageCandidates): Promise<CanvasImageSource | undefined> | undefined => {
@@ -296,12 +300,13 @@ export function prepareSheetAssets(doc: XlsxDocument, options: SheetAssetsOption
       await Promise.all(cached.map(async image => { byObject.set(image, await take(image)) }))
       let released = false
       return {
-        assets: { conditionalFormatting, images, imageFor: image => byObject.get(image), resolveFont: withFallbackFonts(lease.resolve, options.fallbackFonts), ...(charts ? { chartContext: charts.context } : {}) },
+        assets: { conditionalFormatting, images, imageFor: image => byObject.get(image), resolveFont: withFallbackFonts(lease.resolve, options.fallbackFonts), ...(charts ? { chartContext: charts.context } : {}), ...(drawingMath?.math ? { math: drawingMath.math } : {}) },
         fontDiagnostics: lease.diagnostics,
         decodedBytes,
         imageBudgetBytes: cache.limitBytes,
         refusedImages: refused,
         ...(!charts && hasXlsxCharts(drawings) ? { chartsUnavailable: true as const } : {}),
+        ...(drawingMath?.mathUnavailable !== undefined ? { mathUnavailable: drawingMath.mathUnavailable } : {}),
         dispose: () => {
           if (released) return
           released = true
