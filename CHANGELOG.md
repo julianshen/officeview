@@ -12,30 +12,81 @@ in git history.
 
 ### Changed
 
-- **Equations are drawn as math.** Word equations, and the equations on PowerPoint slides and Excel sheets (paged or interactive), are now typeset in the bundled STIX Two Math instead of showing as linear text (Word) or Office's saved picture (PowerPoint, Excel). The font is fetched only for a document that holds an equation. Search, copy and screen readers still read the equation's text. Pass `officeMath={false}` to `OfficeDoc` or `OfficeFile` to keep the previous rendering. The slideshow of a local presentation draws them too. A streamed document follows the server's own setting, which now covers sheet tiles and the streamed slideshow as well as pages. The low-level `PaintOptions.officeMath`, the worker's render option and the streaming server's setting stay opt-in.
+- **Equations are drawn as math.** Word equations, and the equations on PowerPoint slides and Excel sheets (paged or interactive), are now typeset in the bundled STIX Two Math. Before, a Word equation was dropped (see Fixed) and a PowerPoint or Excel equation showed the picture Office saved with it. The font is fetched only for a document that holds an equation. Search, copy and screen readers read the equation's text. Pass `officeMath={false}` to `OfficeDoc` or `OfficeFile` to turn this off: a Word equation then shows as linear text and a PowerPoint or Excel equation as its saved picture, which is also what shows if the font cannot be loaded. The slideshow of a local presentation draws equations too, and an animation on an equation plays on the drawn equation. A streamed document follows the server's own setting (`OV_OFFICE_MATH`, off by default), which covers pages, sheet tiles and the streamed slideshow. The low-level `PaintOptions.officeMath`, the worker's render option and the streaming server's setting stay opt-in. The math engine is [`@officeview/omml`](packages/omml/README.md), now also published on its own; officeview bundles it into the lazy math chunk, so nothing extra needs installing.
 
-- **Equations sit closer to Word's layout.** Measured against Word 16.115: matrix and equation-array rows are a full math-font line apart, growing brackets fall slightly short of tall content as Word's do, fractions keep their size inside other fractions and matrix cells of a display equation, a root sign taller than needed is centred on its content instead of hanging below the line, and a line holding an inline equation takes the math font's line height. On the comparison page every line is now within about 3 to 5 px of Word's.
+- **Equations sit closer to Word's layout.** Measured against Word 16.115: matrix and equation-array rows are a full math-font line apart, growing brackets fall slightly short of tall content as Word's do, fractions keep their size inside other fractions and matrix cells of a display equation, a root sign taller than needed is centred on its content instead of hanging below the line, and a line holding an inline equation takes the math font's line height. A ∑ or other n-ary operator inside a line of text puts its limits beside the sign, as Word does; display equations keep them above and below. On the comparison page every line is now within about 3 to 5 px of Word's.
+
+- **What an equation's text holds.** With equations drawn as math, the parts an equation hides (for example a hidden ∑ limit) are left out of search, copy, screen readers and the word count, so they match what is drawn. Search folds Office's automatic math italic to plain letters, so "4ac" finds 4𝑎𝑐, but letters in a chosen math style keep it: a search for "ℝ" finds ℝ, and copy returns ℝ. On a streaming server with `OV_OFFICE_MATH=1`, a display equation that Word breaks across pages can be found, copied and read; its text is served once, on the page holding its first line.
+
+- **A drawn equation keeps its text shadow.** A PowerPoint or Excel equation whose text has a shadow casts it when drawn as math.
+
+- **Word line heights come from font metrics.** Each line's height and baseline now come from the font's own metrics, as in Word, instead of a flat 1.35 × the font size. Text in Calibri, Cambria, Times New Roman, Arial and 31 other common Office fonts sits at Word's line pitch. **Behaviour change:** lines in those fonts are usually a little shorter, so Word documents can break onto pages differently than in 0.11.0, closer to where Word breaks them. Fonts with no known metrics keep the previous spacing.
 
 - **A new, neutral look.** The viewer's controls, menus and dialogs move to a
   compact, neutral design: zinc greys, a near-black primary, 6 px control
   corners and soft shadows. The default values of the `--ov-color-*` tokens
-  change, and a new `--ov-color-ring` sets the focus outline. A host that sets
-  `--ov-color-accent` still re-brands primary buttons and active states.
+  change; the light muted text is now `#6b6b74` (4.8:1 on the surface).
+  `--ov-color-header-active` is still defined but no longer read. A host that
+  sets `--ov-color-accent` still re-brands primary buttons and active states.
+- **Focus rings have their own colour.** A new `--ov-color-ring` sets the
+  keyboard focus outline, which is now drawn inside the control. **Behaviour
+  change:** the focus ring no longer follows `--ov-color-accent`; a host that
+  re-brands it sets `--ov-color-ring` too. On touch screens, buttons and menu
+  rows show a pressed state, and the browser's grey tap flash is gone.
 - **More of the look is themeable.** New tokens, overridable on the theme root
   like the colours: density (`--ov-control-height`, `--ov-menu-list-height`), type (`--ov-font-family`,
   `--ov-text-xs`, `--ov-text-sm`, `--ov-text-base`,
   `--ov-font-weight-medium`, `--ov-font-weight-semibold`), radii
-  (`--ov-radius-item`, `--ov-radius-sheet`) and destructive colours
-  (`--ov-color-destructive`, `--ov-color-on-destructive`). The 44 px touch
-  target on coarse pointers stays fixed.
+  (`--ov-radius-item`, `--ov-radius-sheet`), destructive colours
+  (`--ov-color-destructive`, `--ov-color-on-destructive`), the backdrop behind
+  dialogs and phone sheets (`--ov-color-scrim`) and error text
+  (`--ov-color-error`). The 44 px touch target on coarse pointers stays fixed.
 - **Form-field borders reach 3:1.** A new `--ov-color-input` (`#8b8b93` light,
   `#71717a` dark) draws the borders of text inputs and selects;
   `--ov-color-border` stays the softer colour for panels, dividers, toolbars
   and outline buttons.
+- **Spreadsheet toolbar, tabs and status line.** In the interactive viewer:
+  - Worksheet tabs sit under the grid, as in Excel, and replace the Worksheet
+    dropdown. Arrow keys, Home and End move between tabs; Enter or Space
+    switches sheet. With many sheets the strip scrolls, with buttons at both ends.
+  - The toolbar is one row: a name box that shows the active cell and jumps to
+    an address you type, then Copy, Print and Find. A **More sheet actions**
+    (⋯) menu holds the cell-address choice (Displayed or Original cell) and
+    Reset sizes. On touch screens under 480 px the zoom buttons move into it.
+  - The status line has its own row under the tabs. Errors, warnings and load
+    notices come first and wrap, so the whole message shows on a phone.
+  - Sorted and filtered columns show a small dot in their header button.
+
+  **Behaviour change:** the Worksheet and address-space dropdowns are gone. Host
+  tests that selected a sheet or the address space through them need to use the
+  tabs and the ⋯ menu.
+- **Pivot controls.** Pivot field and page menus, the PivotTable Fields list,
+  and the value-settings and group dialogs move to the new look: dialogs get a
+  backdrop, a title and Cancel then OK, and the Summarize / Show Values As tabs
+  work with the arrow keys. Slicer and timeline controls keep paper colours,
+  gain borders and a focus ring that stays visible in dark mode, and get a
+  44 px tap area on touch screens. On a phone, the pivot menus and the filter
+  sheet have a backdrop: tapping it cancels, and focus goes back to the button
+  that opened the sheet.
+- **Page viewer and streamed views.** The page viewer's toolbar is one compact
+  row, and its More menu and the Present split button use the same menu as the
+  spreadsheet (arrow keys, checkbox rows). In a streamed document, Print and
+  Present are buttons over the pages, printing a range opens a dialog, and
+  messages sit above the Print/Present row. **Behaviour change:** two
+  streamed-view messages are reworded, to "Text selection and search aren't
+  available in this view." and "This viewing session has ended." The error code
+  stays in `data-stream-error`.
+- **Presenter View is always dark**, whatever the viewer's theme. Re-brand it by
+  setting `--ov-color-*` on `[data-officeview-presenter-view]`. Its panes stack
+  at 640 px wide and below.
 
 ### Fixed
 
-- **Word equations no longer disappear.** An equation in a Word document used to be dropped without notice. It now shows as plain linear text in the paragraph's font (for example `E=mc^2`), and the paragraph records an `unsupported-math` diagnostic. Display equations are centred as in Word. Search, copy and screen readers include the text. Drawing equations properly is planned.
+- **Word equations no longer disappear.** In 0.11.0 an equation in a Word document was dropped without notice. It is now drawn as math (see Changed). With `officeMath={false}`, or if the math font cannot be loaded, it shows as plain linear text in the paragraph's font (for example `E=mc^2`), display equations centred as in Word, and the paragraph records an `unsupported-math` diagnostic. Search, copy and screen readers include the text either way. An equation inside a legacy VML text box is not shown, and is recorded with its own diagnostic.
+- **Spreadsheet chrome.** A storage-full error in the interactive viewer used to
+  show no text at 390 px; status messages now wrap. A streamed sheet without
+  sort or filter no longer leaves a 44 px blank band under the last row on a
+  phone.
 
 ## [0.11.0] - 2026-12-02
 
