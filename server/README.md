@@ -862,8 +862,7 @@ shape (Excel writes no picture). Each slide or sheet with such a shape reports
 one `math-picture-fallback` diagnostic. Shapes with vertical or warped text
 and equations too wide for their box (Office wraps those) keep the fallback; an
 equation with no saved picture is skipped as before. The sheet tiles of the
-streaming sheet viewer draw them as the sheet pages do. A streamed slideshow
-does not yet: it keeps the picture.
+streaming sheet viewer and a streamed slideshow draw them as the pages do.
 
 The value is part of every document's layout fingerprint, so changing it never
 reuses a layout made with the other setting.

@@ -742,7 +742,7 @@ equation's text.
 PowerPoint or Excel equation as the picture Office saved. That is also what shows if the chunk cannot
 be loaded. A local presentation's slideshow draws equations too, and an animation on an equation plays on the
 drawn equation. A streamed document is drawn by the server, which has its own setting (`OV_OFFICE_MATH`, off by
-default) for pages and sheet tiles; a streamed slideshow shows the saved picture either way. The low-level `PaintOptions.officeMath`, the
+default) for pages, sheet tiles and the streamed slideshow. The low-level `PaintOptions.officeMath`, the
 worker's render option and the streaming server's setting are separate and stay off unless set.
 
 ### Slide appearance
