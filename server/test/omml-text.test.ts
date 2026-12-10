@@ -210,7 +210,7 @@ describe('a broken display equation from the Word painter', () => {
     expect(second.runs).toEqual([])
   }, 30_000)
 
-  it('through the pool: served when whole, withheld when split across pages', async () => {
+  it('through the pool: served when whole, and when split across pages with every line visible', async () => {
     const p = new Pool({ workers: 1, officeMath: true })
     pools.push(p)
     const ask = async (docRef: string, bytes: Uint8Array, toUnit: number) => {
@@ -223,7 +223,9 @@ describe('a broken display equation from the Word painter', () => {
     expect(whole.matches).toBe(1)
     expect(whole.copied).toContain('QXZ')
     const split = await ask('split', await wrappedEquationDocx({ pageTwips: 4320 }), 1)
-    expect(split.matches).toBe(0)
-    expect(split.copied ?? '').not.toContain('QXZ')
+    // Served once, on the page holding its first line: prepare proved the following page's lines visible
+    // (omml-split-text.test.ts has the withheld cases).
+    expect(split.matches).toBe(1)
+    expect(split.copied.split('QXZ').length - 1).toBe(1)
   }, 60_000)
 })

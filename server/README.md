@@ -861,9 +861,8 @@ fallback picture in PowerPoint and, in Excel, the linear text of its fallback
 shape (Excel writes no picture). Each slide or sheet with such a shape reports
 one `math-picture-fallback` diagnostic. Shapes with vertical or warped text
 and equations too wide for their box (Office wraps those) keep the fallback; an
-equation with no saved picture is skipped as before. The tiles path of the
-streaming sheet viewer, the interactive sheet viewer and the slideshow don't
-draw these equations natively yet: they keep the picture or the linear text.
+equation with no saved picture is skipped as before. The sheet tiles of the
+streaming sheet viewer and a streamed slideshow draw them as the pages do.
 
 The value is part of every document's layout fingerprint, so changing it never
 reuses a layout made with the other setting.

@@ -741,7 +741,8 @@ equation's text.
 `officeMath={false}` keeps the earlier rendering: a Word equation as linear text (`E=mc^2`), and a
 PowerPoint or Excel equation as the picture Office saved. That is also what shows if the chunk cannot
 be loaded. A local presentation's slideshow draws equations too, and an animation on an equation plays on the
-drawn equation. A streamed document's show and sheet tiles show the saved picture either way. The low-level `PaintOptions.officeMath`, the
+drawn equation. A streamed document is drawn by the server, which has its own setting (`OV_OFFICE_MATH`, off by
+default) for pages, sheet tiles and the streamed slideshow. The low-level `PaintOptions.officeMath`, the
 worker's render option and the streaming server's setting are separate and stay off unless set.
 
 ### Slide appearance

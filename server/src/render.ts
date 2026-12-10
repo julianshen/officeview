@@ -5,7 +5,7 @@
  * or record commands (relaxed sessions). Deterministic: no clock, no
  * randomness; the mark text is a parameter (§14).
  */
-import { ObserverBudgetExceeded, occlusionObserver, type OcclusionEvidence } from './occlusion'
+import { ObserverBudgetExceeded, occlusionObserver, type MathContinuation, type MathPending, type OcclusionEvidence } from './occlusion'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -36,7 +36,8 @@ import { tileLogicalBox } from '../../src/xlsx/view/tileCache'
 import { LayoutCache } from '../../src/xlsx/view/textLayout'
 import { buildSheetGeometry, frameBudgetFor, planViewport, type SheetGeometryResult } from '../../src/xlsx/view/viewport'
 import type { LogicalViewport } from '../../src/xlsx/view/contracts'
-import { getPaintables, staticSheetSpec, type MathDiagnostic, type PaintableArray, type PaintOptions } from '../../src/render/paint'
+import { drawingMathContext, getPaintables, staticSheetSpec, type MathDiagnostic, type PaintableArray, type PaintOptions } from '../../src/render/paint'
+import { drawnEquationShapes } from '../../src/drawing/math-alternates'
 import type { XlsxDocument } from '../../src/xlsx/types'
 import { createRecorder, type ImageSnapshot } from '../../src/stream/record/recorder'
 import type { Asset } from '../../src/stream/ops'
@@ -111,12 +112,15 @@ export type RenderedUnit = (
 export interface PaintObserver { beforeUnit(ctx: CanvasRenderingContext2D, unitIndex: number): void; afterUnit(ctx: CanvasRenderingContext2D, unitIndex: number): void; wrap?(ctx: CanvasRenderingContext2D): CanvasRenderingContext2D }
 export class RenderRefusal extends Error { constructor(readonly code: 'unsupported-format' | 'unit-range' | 'scale' | 'oversize' | 'unknown-doc' | 'bad-job' | 'grant' | 'media-part' | 'layout-too-large', m?: string) { super(m ?? code); this.name = 'RenderRefusal' } }
 
+/** How many units after an equation's first line `prepare` will paint to prove its remaining lines visible. */
+const SPLIT_EQUATION_UNITS = 2
+
 /** §7.7: every paint pass that serves a unit records occlusion evidence. */
 function observe(ctx: CanvasRenderingContext2D, w: number, h: number, scale: number, observers: readonly PaintObserver[], maxObserverBytes?: number) {
   const occ = occlusionObserver(w, h, maxObserverBytes, scale)
   let painted = occ.wrap(ctx)
   for (const o of observers) if (o.wrap) painted = o.wrap(painted)
-  return { painted, evidence: () => occ.evidence(), runDetails: () => occ.runDetails(), exceeded: () => occ.exceeded() }
+  return { painted, evidence: () => occ.evidence(), runDetails: () => occ.runDetails(), exceeded: () => occ.exceeded(), mathPending: () => occ.mathPending(), mathContinuations: () => occ.mathContinuations(), confirmMath: (key: object) => occ.confirmMath(key) }
 }
 
 const root = resolve(import.meta.dir, '../..')
@@ -315,6 +319,25 @@ export class DocumentHost {
   private mathFont(): MathFontOutcome | undefined {
     return this.hostOptions.officeMath ? mathFontAt(this.hostOptions.mathFontPath ?? bundledMathFontPath()) : undefined
   }
+  /**
+   * The deck a show is built from. With `officeMath` and a readable math font: a copy whose slides hold each drawable
+   * equation as the shapes of its equation Choice in place of the saved picture (`drawnEquationShapes`), as the local
+   * slideshow does, so the show's layers, bounds and animation targets are those of what is drawn. The copy is made
+   * before the show's metadata is read; the parsed document, which the static pages paint, is not changed. Otherwise
+   * the parsed document itself. `math` is the font outcome this open's fingerprint was computed from.
+   */
+  private async showDeck(doc: PptxDocument, math: MathFontOutcome | undefined): Promise<PptxDocument> {
+    const context = await drawingMathContext(doc.slides.flatMap((slide) => slide.shapes), this.paintOptionsWith(math))
+    if (!context?.math) return doc
+    let changed = false
+    const slides = doc.slides.map((slide) => {
+      const shapes = drawnEquationShapes(slide.shapes, context.math)
+      if (shapes === slide.shapes) return slide
+      changed = true
+      return { ...slide, shapes }
+    })
+    return changed ? { ...doc, slides } : doc
+  }
   /** What a paint is asked for: the fonts, and with `officeMath` the one font outcome that is also in the document's key. */
   private paintOptionsWith(math: MathFontOutcome | undefined): Pick<PaintOptions, 'registerFont' | 'officeMath' | 'mathFont'> {
     return math ? { ...this.paintOptions, mathFont: math.read } : this.paintOptions
@@ -364,7 +387,7 @@ export class DocumentHost {
       const anim: number[] = [], morph: number[] = [], mediaUnits: number[] = []
       if (handle && handle.slideParts.length === raw.length) {
         try {
-          show = await openShow(docRef, key, projected.contentPolicyId, fingerprint, parsed as PptxDocument, handle, units, hidden)
+          show = await openShow(docRef, key, projected.contentPolicyId, fingerprint, await this.showDeck(parsed as PptxDocument, math), handle, units, hidden)
           for (let i = 0; i < units.length; i++) {
             if (hidden.includes(i)) continue
             const h = await show.acquire(i)
@@ -482,7 +505,8 @@ export class DocumentHost {
       built = buildSheetSnapshot(saved, sheetIndex, contentPolicy, clock, () => {
         // The lease reads `doc.sheets[sheetIndex]`, and CF's cross-sheet rules read the other sheets: every slot holds its
         // servable (blanked) sheet, so no sheet's covered cell reaches any rule (owner 11.1). Chart contexts stay shared.
-        return prepareSheetAssets(this.servableWorkbook(doc, saved), { sheetIndex, registerFont, cfClock, chartOwner: saved })
+        // With `officeMath`: the math font outcome this entry's fingerprint was computed from, as its units paint with.
+        return prepareSheetAssets(this.servableWorkbook(doc, saved), { ...this.paintOptionsWith(doc.mathFont), sheetIndex, cfClock, chartOwner: saved })
       }, servable).then((snap) => {
         // Dropped while building: nothing will release it later.
         if (this.docs.get(docKey) !== doc) { snap.release(); throw new RenderRefusal('unknown-doc') }
@@ -1138,19 +1162,68 @@ export class DocumentHost {
       throw err
     }
     if (pass.exceeded()) throw new RenderRefusal('grant', 'occlusion observer record budget exceeded')
+    this.confirmSplitEquations(doc, index, w, h, pass)
     return buildServedUnit(spans, pass.runDetails(), 1)
   }
 
+  /**
+   * A display equation broken across pages: this unit holds its first line, so its text is served here, but only once
+   * the lines on the following units are proven visible too. Each such unit (at most SPLIT_EQUATION_UNITS of them) is
+   * painted through a fresh occlusion observer for that evidence alone, on this unit's own canvas: no further surface
+   * is created, so the prepare stays inside its grant. An equation stays withheld when a following unit is hidden, is
+   * not this unit's size, cannot be painted or observed within the observer's budget, holds none of its lines, or has
+   * one that is not visible, and while any of its lines is unaccounted for. The raster reply's own evidence for this
+   * unit is not joined: there the equation still counts as off-surface.
+   */
+  private confirmSplitEquations(doc: OpenDoc, index: number, w: number, h: number, pass: { canvas: unknown; ctx: CanvasRenderingContext2D; mathPending(): MathPending[]; confirmMath(key: object): void }): void {
+    let pending = pass.mathPending()
+    for (let next = index + 1; pending.length > 0 && next < doc.raw.length && next <= index + SPLIT_EQUATION_UNITS; next++) {
+      const held = this.mathContinuationsOf(doc, next, w, h, pass)
+      if (!held) return
+      const still: MathPending[] = []
+      for (const p of pending) {
+        const here = held.get(p.key)
+        if (!here || here.reason) continue
+        const have = new Set([...p.have, ...here.lines])
+        // every line of the equation, and nothing else: indices 0 … lines − 1
+        if ([...have].some((line) => !Number.isInteger(line) || line < 0 || line >= p.lines)) continue
+        if (have.size === p.lines) pass.confirmMath(p.key)
+        else if (have.size > p.have.length) still.push({ ...p, have: [...have] })
+      }
+      pending = still
+    }
+  }
+
+  /**
+   * The visibility of the equation lines unit `index` continues from earlier units, painted on `surface` (a canvas of
+   * `w` × `h` already holding another unit's paint), or undefined when it cannot be observed: a hidden unit, another
+   * size, a paint that throws, or the observer's budget.
+   */
+  private mathContinuationsOf(doc: OpenDoc, index: number, w: number, h: number, surface: { canvas: unknown; ctx: CanvasRenderingContext2D }): Map<object, MathContinuation> | undefined {
+    const r = doc.raw[index]!
+    if (doc.hidden.includes(index) || sizeCeil(Math.max(1, r.widthPx)) !== w || sizeCeil(Math.max(1, r.heightPx)) !== h) return undefined
+    this.pages++
+    try {
+      const pass = this.paintPass(this.paintablesOf(doc)[index]!, index, w, h, 1, [], OBSERVER_BUDGET, surface)
+      return pass.exceeded() ? undefined : pass.mathContinuations()
+    } catch {
+      // Whatever stops the following unit from being painted, this unit's text is still served: only the equation is withheld.
+      return undefined
+    }
+  }
+
   /** The observed paint of one unit (shared by the raster render and the text visual pass). */
-  private paintPass(paintable: PaintableArray[number], index: number, w: number, h: number, scale: number, observers: readonly PaintObserver[], maxObserverBytes?: number) {
-    const canvas = this.backend.createCanvas(w, h)
-    const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+  private paintPass(paintable: PaintableArray[number], index: number, w: number, h: number, scale: number, observers: readonly PaintObserver[], maxObserverBytes?: number, reuse?: { canvas: unknown; ctx: CanvasRenderingContext2D }) {
+    // `reuse`: a surface of this size another pass painted, cleared and painted again (evidence only, never served pixels).
+    const canvas = (reuse?.canvas ?? this.backend.createCanvas(w, h)) as ReturnType<CanvasBackend['createCanvas']>
+    const ctx = reuse?.ctx ?? canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+    if (reuse) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h) }
     ctx.scale(scale, scale)
-    const { painted, evidence, runDetails, exceeded } = observe(ctx, w, h, scale, observers, maxObserverBytes)
+    const { painted, evidence, runDetails, exceeded, mathPending, mathContinuations, confirmMath } = observe(ctx, w, h, scale, observers, maxObserverBytes)
     for (const o of observers) o.beforeUnit(painted, index)
     paintable.paint(painted)
     for (const o of observers) o.afterUnit(painted, index)
-    return { canvas, ctx, evidence, runDetails, exceeded }
+    return { canvas, ctx, evidence, runDetails, exceeded, mathPending, mathContinuations, confirmMath }
   }
 
   private raster(paintable: PaintableArray[number], index: number, w: number, h: number, scale: number, page: { widthPx: number; heightPx: number }, mark: WatermarkOptions | undefined, observers: readonly PaintObserver[]): RenderedUnit & { kind: 'raster' } {

@@ -125,7 +125,8 @@ export interface OfficeDocProps {
    * text for search, copy and screen readers, and if the font cannot load a Word equation stays linear text and a
    * PowerPoint or Excel one keeps its picture, with a diagnostic. The slides of a presentation and the sheets of a
    * workbook (paged or interactive, and their print) draw equations, and so does the slideshow of a local
-   * presentation; a streamed document's show and sheet tiles keep the saved picture.
+   * presentation. A streamed document, its sheet tiles and its show are drawn by the server under its
+   * own setting.
    */
   officeMath?: boolean
   /**
