@@ -5,12 +5,14 @@ import { OfficeFile } from 'officeview'
 const css = `
 .brand-red [data-ov-theme-root] {
   --ov-color-accent: #c50f1f;
+  --ov-color-ring: #c50f1f;   /* the focus ring has its own token */
   --ov-color-chrome: #fdf3f4;
   --ov-color-backdrop: #f6e9eb;
   --ov-color-border: #efc6cb;
 }
 .brand-red [data-ov-theme-root][data-ov-theme="dark"] {
   --ov-color-accent: #ff99a4;
+  --ov-color-ring: #ff99a4;
   --ov-color-chrome: #2b1d1f;
   --ov-color-backdrop: #1d1415;
   --ov-color-border: #4a3034;
