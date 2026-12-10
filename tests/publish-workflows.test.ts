@@ -132,6 +132,14 @@ describe('publish (officeview)', () => {
     expect(publish).not.toMatch(/run: bun/)
   })
 
+  // Run 48609410303: npm read `pack/officeview-0.12.0.tgz` as the GitHub shorthand `pack/officeview-0.12.0.tgz` and ran
+  // `git ls-remote`. A tarball is only taken as a file when its path starts with `./`, `../` or `/`.
+  it('hands npm publish the tarball as an explicit ./ path, not a user/repo shorthand', () => {
+    const glob = jobText(text, 'publish').match(/^\s+set -- (\S+)$/m)
+    expect(glob).not.toBeNull()
+    expect(glob![1]).toBe('./pack/officeview-*.tgz')
+  })
+
   it('publishes only from main: a manual run must be on main and a release commit must be on main', () => {
     const publishAt = text.indexOf('npm publish "$1" --provenance')
     expect(publishAt).toBeGreaterThan(0)
