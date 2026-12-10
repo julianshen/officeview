@@ -436,7 +436,11 @@ export function renderSheetViewport(
         // a global translation would reach ~2.5e7 px, beyond Float32 transform
         // precision. Group children are relative to their parent and unchanged.
         const emuPerPx = EMU_PER_INCH / CSS_PX_PER_INCH, dx = vx * emuPerPx, dy = vy * emuPerPx
-        paintSheetDrawings(sheet, plan.drawings.map(node => ({ ...node, xEmu: node.xEmu - dx, yEmu: node.yEmu - dy })), ctx, prepared)
+        // The shapes of an equation Choice stand in for their saved picture at top level, so they move with it.
+        const rebase = <T extends { xEmu: number; yEmu: number }>(node: T): T => ({ ...node, xEmu: node.xEmu - dx, yEmu: node.yEmu - dy })
+        paintSheetDrawings(sheet, plan.drawings.map(node => node.mathAlternate
+          ? { ...rebase(node), mathAlternate: { ...node.mathAlternate, choice: node.mathAlternate.choice.map(rebase) } }
+          : rebase(node)), ctx, prepared)
       }
     }
     let pendingNotice = false
