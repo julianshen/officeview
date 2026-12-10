@@ -11,9 +11,12 @@ export function radical(engine: Layout, node: Rad, style: Style): Box {
   const k = (name: string) => ctx.k(name, style)
   const base = engine.slot('base', node.base, { ...style, cramped: true })
   const t = k('RadicalRuleThickness')
-  const gap = k(style.display ? 'RadicalDisplayStyleVerticalGap' : 'RadicalVerticalGap')
-  const sign = ctx.stretched(ctx.glyphId(0x221a), 'vertical', base.ascent + base.descent + gap + t, style)
-  // MathML Core msqrt: the bar is exactly gap + thickness above the radicand; a sign taller than needed hangs below.
+  const minGap = k(style.display ? 'RadicalDisplayStyleVerticalGap' : 'RadicalVerticalGap')
+  const needed = base.ascent + base.descent + minGap + t
+  const sign = ctx.stretched(ctx.glyphId(0x221a), 'vertical', needed, style)
+  // A sign taller than needed shares its spare height above and below the radicand, as Word and TeX set it (measured
+  // in Word 16.115): the gap under the bar grows by half the spare, and the sign hangs below by the other half.
+  const gap = minGap + Math.max(0, sign.ascent + sign.descent - needed) / 2
   const ruleTop = base.ascent + gap + t
   const signY = -ruleTop + sign.ascent
   const rootAscent = ruleTop + k('RadicalExtraAscender')

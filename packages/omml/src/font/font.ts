@@ -23,6 +23,8 @@ export interface MathFont {
   readonly unitsPerEm: number
   readonly ascender: number
   readonly descender: number
+  /** hhea lineGap, font units: with the ascender and descender, the font's line height. */
+  readonly lineGap: number
   readonly numGlyphs: number
   /** The glyph for a Unicode code point; 0 when absent. */
   glyphForCodePoint(cp: number): number
@@ -65,6 +67,7 @@ class LoadedFont implements MathFont {
     readonly unitsPerEm: number,
     readonly ascender: number,
     readonly descender: number,
+    readonly lineGap: number,
     readonly numGlyphs: number,
     private readonly advances: Uint16Array,
     private readonly cmap: CodePointMap,
@@ -167,7 +170,7 @@ function load(bytes: Uint8Array): MathFont {
   const cff = readCff(need(tables, 'CFF '))
   const math = readMathTable(need(tables, 'MATH'))
   const ssty = readSsty(tables.get('GSUB'))
-  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), numGlyphs, advances, readCmap(cmap, numGlyphs), cff, math, ssty)
+  return new LoadedFont(unitsPerEm, hhea.i16(4), hhea.i16(6), hhea.i16(8), numGlyphs, advances, readCmap(cmap, numGlyphs), cff, math, ssty)
 }
 
 /** A byte view of the input; a buffer that cannot be viewed (detached) is malformed input. */

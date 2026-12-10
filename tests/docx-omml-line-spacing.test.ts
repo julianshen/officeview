@@ -43,19 +43,40 @@ describe('a line holding tall math keeps the text leading', () => {
     expect(inkTop(lines[1]) - inkBottom(lines[0])).toBeGreaterThanOrEqual(1)
   })
 
-  it('a sum with limits above a plain text line: at least 1 px between the lower limit and the next line', async () => {
+  it('a sum with limits above a plain text line: the lower limit stays inside its own line', async () => {
+    // Word keeps nothing clear below an equation's ink (docx-omml-line-word.test.ts): the next line's own leading
+    // separates them.
     const lines = await linesOf(`<w:p>${wr('Equation 4: ')}${SUM}</w:p><w:p>${wr('next')}</w:p>`)
-    expect(lines[1].yPx - inkBottom(lines[0])).toBeGreaterThanOrEqual(1)
+    expect(lines[1].yPx - inkBottom(lines[0])).toBeGreaterThanOrEqual(-1e-9)
   })
 
-  it('an equation that fits the text line leaves the line height exactly as plain text', async () => {
+  it('an equation that fits the text line makes it the math font\'s line where that is taller, and no more', async () => {
+    // Word counts the equation as a run in the math font: STIX Two Math's line gap + ascender (1.012 em) stands above
+    // Calibri's (0.952 em); its descender (0.238 em) does not reach below Calibri's (0.269 em).
     const [plain] = await linesOf(`<w:p>${wr('Area x+1 m')}</w:p>`)
     const [withMath] = await linesOf(`<w:p>${wr('Area ')}<m:oMath>${mr('x+1')}</m:oMath>${wr(' m')}</w:p>`)
-    expect(withMath.heightPx).toBeCloseTo(plain.heightPx, 6)
+    const sizePx = withMath.segs[0].style.fontSizePt * (96 / 72)
+    expect(withMath.heightPx - plain.heightPx).toBeCloseTo(((250 + 762) / 1000 - 1950 / 2048) * sizePx, 6)
   })
 
   it('exact line spacing keeps its height', async () => {
     const lines = await linesOf(`<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr>${wr('Equation 4: ')}${SUM}</w:p>`)
     expect(lines[0].heightPx).toBeCloseTo(360 / 15, 6)
+  })
+})
+
+describe('a line holding only an equation follows the paragraph\'s line spacing', () => {
+  const only = (spacing = '') => `<w:p>${spacing ? `<w:pPr><w:spacing ${spacing}/></w:pPr>` : ''}<m:oMath>${mr('x')}</m:oMath></w:p>`
+
+  it('double spacing doubles the math font\'s line', async () => {
+    const [single] = await linesOf(only())
+    const [double] = await linesOf(only('w:line="480" w:lineRule="auto"'))
+    expect(single.heightPx).toBeGreaterThan(0)
+    expect(double.heightPx).toBeCloseTo(2 * single.heightPx, 6)
+  })
+
+  it('an atLeast minimum taller than the line is met', async () => {
+    const [line] = await linesOf(only('w:line="720" w:lineRule="atLeast"'))
+    expect(line.heightPx).toBeCloseTo(720 / 15, 6)
   })
 })

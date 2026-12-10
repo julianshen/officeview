@@ -75,6 +75,11 @@ export type Style = {
   cramped: boolean
   /** Inside a function name: runs without `m:sty` are upright. */
   upright?: boolean
+  /**
+   * Inside a display equation, outside scripts and limits. Word keeps fractions full size here: a fraction nested in
+   * a fraction, or set in a matrix cell, does not shrink its parts as one in running text does.
+   */
+  block?: boolean
 }
 
 /** An internal box: own draws plus placed children (flattened once at the end), and parts already relative to it. */
