@@ -23,11 +23,13 @@
  * Working assumptions (pending D4): Previous from slide n+1 enters slide n
  * at its last checkpoint; Next enters a slide at its initial state.
  */
+import { drawnEquationShapes, hasMathAlternates, mathAlternatesRefused } from '../../drawing/math-alternates'
+import type { MathContextLike } from '../../core/math-types'
 import { preparedPlacement, SlideShowError, type ShowStart, type SlideShowSession } from '../../components/present'
 import { emuToPx } from '../../core/geometry'
 import { throwIfAborted } from '../../core/package-error'
 import { validateSlideSize } from '../../pptx/appearance/size'
-import type { PptxPackageHandle } from '../../pptx/types'
+import type { PptxDocument, PptxPackageHandle } from '../../pptx/types'
 import { ManualClock, RafClock } from '../clock'
 import { createDiagnosticSink } from '../diagnostics'
 import type { SlideCursor } from '../engine/steps'
@@ -178,6 +180,38 @@ function sizeProblem(start: ShowStart): string | undefined {
 const NO_NOTES: ShowSlide['notes'] = []
 
 /**
+ * The deck with its drawable equations as shapes (`drawnEquationShapes`): the same document when it holds none, and
+ * when the math font does not load (diagnosed once; every equation then keeps its picture). Master and layout artwork
+ * keeps its pictures, as in the static slide.
+ */
+async function withDrawnEquations(doc: PptxDocument, mathFont: ShowStart['mathFont'], sink: DiagnosticSink, signal: AbortSignal): Promise<PptxDocument> {
+  if (!doc.slides.some(slide => hasMathAlternates(slide.shapes))) return doc
+  let math: MathContextLike
+  try {
+    // Loaded here, not at the top: the math package and its font stay out of the show's own chunk.
+    // A show that ends while the font is still on its way does not wait for it.
+    const ended = new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(new SlideShowError('cancelled'))
+      else signal.addEventListener('abort', () => reject(new SlideShowError('cancelled')), { once: true })
+    })
+    math = await Promise.race([import('../../docx/math-font').then(async m => m.mathContextFor(await m.loadMathFont(mathFont))), ended])
+  } catch (e) {
+    if (e instanceof SlideShowError) throw e
+    sink.add({ code: 'math-unavailable', message: `Equations are shown as Office's saved picture: ${e instanceof Error ? e.message : String(e)}` })
+    return doc
+  }
+  let changed = false
+  const slides = doc.slides.map((slide) => {
+    const shapes = drawnEquationShapes(slide.shapes, math)
+    if (shapes === slide.shapes) return slide
+    changed = true
+    return { ...slide, shapes }
+  })
+  if (doc.slides.some(slide => mathAlternatesRefused(slide.shapes, math))) sink.add({ code: 'math-picture', message: "An equation could not be drawn as math and is shown as Office's saved picture" })
+  return changed ? { ...doc, slides } : doc
+}
+
+/**
  * The viewer's protection policy (spec 6.3). Copy comes from the start's `allowCopy`, never from CSS a consumer
  * style can override (PR #18 review 8); print from the theme root's `data-ov-print`.
  */
@@ -186,10 +220,10 @@ function protection(start: ShowStart): { copy: boolean; print: boolean } {
 }
 
 export async function createSession(start: ShowStart): Promise<SessionController> {
-  const { host, callbacks: cb, signal, doc } = start
+  const { host, callbacks: cb, signal } = start
   const owner = host.ownerDocument
   const win = owner.defaultView
-  const count = doc.slides.length
+  const count = start.doc.slides.length
 
   // Diagnostics: deduplicated, then forwarded to the host once each.
   const seen = createDiagnosticSink()
@@ -227,7 +261,11 @@ export async function createSession(start: ShowStart): Promise<SessionController
   // show started before any viewer painted the document looks the same. Idempotent: a viewer that already ran it
   // shares the same run. A failure only costs the inherited appearance; the enrichment diagnoses it on the document.
   // Through import(), as getPaintables loads it, so the enrichment stays its own chunk.
-  await import('../../pptx/appearance').then((m) => m.enrichSlideAppearance(doc)).catch(() => undefined)
+  await import('../../pptx/appearance').then((m) => m.enrichSlideAppearance(start.doc)).catch(() => undefined)
+  if (!start.isCurrent()) throw new SlideShowError('cancelled')
+  // Equations: each one's saved picture gives way to its real shapes here, before anything plans a slide, so layers,
+  // bounds and animation targets are those of the shapes that are drawn. The viewer's own document is not changed.
+  const doc = start.officeMath ? await withDrawnEquations(start.doc, start.mathFont, sink, signal) : start.doc
   if (!start.isCurrent()) throw new SlideShowError('cancelled')
 
   let workspace: SlideShowWorkspace | undefined
@@ -664,7 +702,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
     a11y = createShowA11y(surface.root, { selectable: policy.copy, activate: (t: ShowTarget) => activate(t) })
     const watermark = start.watermark
     stage = sessionDeps.stage({
-      doc, root: surface.root, output: surface.canvas, workspace, terminal, backing: admitted.backing, store, sink,
+      doc, ...(doc !== start.doc ? { fontSource: start.doc } : {}), root: surface.root, output: surface.canvas, workspace, terminal, backing: admitted.backing, store, sink,
       reduced: motion, now: () => sessionDeps.now(win), showNow: () => clock!.now(),
       schedule: (fn, ms) => sessionDeps.timer(win).set(fn, ms),
       metadata: (i) => acquire(i),

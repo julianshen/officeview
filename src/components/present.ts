@@ -147,6 +147,10 @@ export interface ShowStart {
   watermark?: WatermarkOptions
   /** The viewer's copy policy (PR #18 review 8): false keeps slide text out of the selectable offscreen list. */
   allowCopy?: boolean
+  /** Draw equations as math (OfficeDoc's `officeMath`); otherwise each keeps the picture Office saved. */
+  officeMath?: boolean
+  /** @internal Where the math font's bytes come from (tests); default the bundled font. */
+  mathFont?: () => Promise<ArrayBuffer | Uint8Array>
   callbacks: SlideShowCallbacks
   /** Aborted when the show must end: Esc, browser full-screen exit, unmount, document change, allowPresent=false. */
   signal: AbortSignal
@@ -170,6 +174,8 @@ export interface PresentRequest {
   motion: SlideShowMotion
   watermark?: WatermarkOptions
   allowCopy?: boolean
+  /** Draw equations as math (OfficeDoc's `officeMath`). */
+  officeMath?: boolean
   /** The viewer's document epoch: aborting it cancels the start or ends the show. */
   signal?: AbortSignal
   launch?: ShowLaunch

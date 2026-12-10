@@ -124,6 +124,8 @@ export function textItems(shape: PptxShape, unit: 'wd' | 'lt', options: SplitOpt
   }
   const warped = body.textWarp && body.textWarp.preset !== 'textNoShape' && body.textWarp.preset !== 'textPlain'
   if ((body.direction && body.direction !== 'horz') || warped) return refuse('vertical or warped text cannot be split into boxes')
+  // A drawn equation is one box: its words and letters are those of its linear text, not of what is drawn.
+  if (body.paragraphs.some(p => p.runs.some(r => r.math))) return refuse('an equation cannot be split into boxes')
 
   const first = Math.max(0, options.paragraphs?.st ?? 0)
   const last = Math.min(body.paragraphs.length - 1, options.paragraphs?.end ?? body.paragraphs.length - 1)

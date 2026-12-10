@@ -124,8 +124,8 @@ export interface OfficeDocProps {
    * its linear text and a PowerPoint or Excel equation as Office's saved picture. On, an equation still keeps its linear
    * text for search, copy and screen readers, and if the font cannot load a Word equation stays linear text and a
    * PowerPoint or Excel one keeps its picture, with a diagnostic. The slides of a presentation and the sheets of a
-   * workbook (paged or interactive, and their print) draw equations; the slideshow and a streamed workbook's sheet
-   * tiles keep the saved picture.
+   * workbook (paged or interactive, and their print) draw equations, and so does the slideshow of a local
+   * presentation; a streamed document's show and sheet tiles keep the saved picture.
    */
   officeMath?: boolean
   /**
@@ -323,7 +323,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const present = (opts?: PresentOptions) => {
     setNotice('')
     const run = startPresent({
-      doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, signal: epoch.current!.signal,
+      doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
       callbacks: { onStart: onSlideShowStart, onEnd: onSlideShowEnd, onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
     })
     run.catch((e) => e.code == 'load-failed' && setNotice(e.message))

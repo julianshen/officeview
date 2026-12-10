@@ -83,6 +83,8 @@ export { baseGeometry, rasterLayers } from '../prepare/slide'
 
 export interface StageDeps {
   doc: { slides: readonly PptxSlide[]; images?: unknown; fonts?: unknown }
+  /** The document the fonts are leased for when it is not `doc` (the show's copy with equations as shapes): the viewer's own, whose registered faces are reused. */
+  fontSource?: object
   /** The audience surface root: the stage mounts its compositor container in it. */
   root: HTMLElement
   /** The terminal output canvas (the permanent reserve's surface). */
@@ -386,7 +388,7 @@ export function createStage(deps: StageDeps): Stage {
   let disposed = false
   let fonts: Promise<FontLease | undefined> | undefined
   let resolveFont: (family: string) => string = (f) => f
-  const lease = () => fonts ??= acquireFonts(deps.doc as never).then(l => { resolveFont = l.resolve; return l }, () => undefined)
+  const lease = () => fonts ??= acquireFonts((deps.fontSource ?? deps.doc) as never).then(l => { resolveFont = l.resolve; return l }, () => undefined)
 
   const prepared = new Map<number, Prepared>()
   let current: Prepared | undefined

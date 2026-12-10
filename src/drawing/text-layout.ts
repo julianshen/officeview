@@ -90,6 +90,16 @@ const px = (pt: number): number => pt * 96 / 72
 /** What text layout takes beyond the body: `math` lays equation runs out as inline items (absent: as their linear text). */
 export interface TextLayoutOptions { math?: MathContextLike }
 
+const boundMath = new WeakMap<object, MathContextLike>()
+/**
+ * Binds a text body to the math context its equations are drawn with: every layout and paint of that body then draws
+ * them, whoever asks (the slideshow lays one body out in many places: layers, bounds, text builds). A context handed
+ * to a layout or paint call takes precedence.
+ */
+export function bindTextBodyMath(body: object, math: MathContextLike): void { boundMath.set(body, math) }
+/** The math context a text body's equations are drawn with: the one handed over, else the one bound to it. */
+export function textBodyMath(body: object, given?: MathContextLike): MathContextLike | undefined { return given ?? boundMath.get(body) }
+
 /** The body's warp when one changes the text's shape (`textNoShape` and `textPlain` leave it unwarped). */
 export function effectiveTextWarp(body: PptxTextBody): PptxTextBody['textWarp'] {
   return body.textWarp && body.textWarp.preset !== 'textNoShape' && body.textWarp.preset !== 'textPlain' ? body.textWarp : undefined
@@ -753,7 +763,7 @@ function graphemeAlignedParagraph(paragraph: PptxParagraph): PptxParagraph {
 /** Local direction placement. The reviewed horizontal engine remains the one
  * tokenization, wrapping and style path for every direction. */
 export function layoutTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, options?: TextLayoutOptions): TextLayout {
-  if (!body.direction || body.direction === 'horz') return layoutHorizontalTextBody(body, width, height, measure, theme, undefined, options?.math)
+  if (!body.direction || body.direction === 'horz') return layoutHorizontalTextBody(body, width, height, measure, theme, undefined, textBodyMath(body, options?.math))
   // Vertical text never hosts equations (mathRefusal): its math runs are their linear text.
   const direction = body.direction
   const left = emuToPx(body.insetLeftEmu), right = width - emuToPx(body.insetRightEmu)
