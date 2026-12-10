@@ -35,7 +35,7 @@ table.data td:first-child { color: var(--text); }
 .doc-cards span { font-size: 13.5px; color: var(--muted); }
 
 @media (max-width: 900px) {
-  .docs-layout { grid-template-columns: 1fr; gap: 16px; padding-top: 20px; }
+  .docs-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 20px; }
   .docs-nav-toggle { display: inline-flex; justify-self: start; position: sticky; top: calc(var(--header-h) + 8px); z-index: 5; }
   .docs-nav { display: none; position: static; max-height: none; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-soft); }
   .docs-nav.open { display: block; }

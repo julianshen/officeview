@@ -40,7 +40,7 @@
 .hero-tabs .dot { width: 9px; height: 9px; border-radius: 3px; min-width: 0; padding: 0; }
 
 @media (max-width: 960px) {
-  .hero-grid { grid-template-columns: 1fr; gap: 40px; }
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .hero-viewer { height: 520px; }
 }
 
@@ -61,7 +61,7 @@
 
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: start; }
 .split .h2 { font-size: clamp(28px, 3.2vw, 38px); margin-bottom: 14px; }
-@media (max-width: 960px) { .split { grid-template-columns: 1fr; gap: 40px; } }
+@media (max-width: 960px) { .split { grid-template-columns: minmax(0, 1fr); gap: 40px; } }
 .pipeline { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 18px; }
 .pipeline li { display: flex; gap: 16px; }
 .pipeline .num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 14px; }
