@@ -149,7 +149,7 @@ const source = { url: '/files/equations.docx' }
     title: 'Equations on slides',
     format: 'pptx',
     file: 'equations.pptx',
-    summary: 'A PowerPoint deck with equations in its text boxes: inline in a sentence and in display style, with sums and integrals, a limit, matrices, an equation array, accents and a long equation that wraps inside its box. They are drawn in the slideshow too.',
+    summary: 'A PowerPoint deck with equations in its text boxes: inline in a sentence and in display style, with sums and integrals, a limit, matrices, an equation array, accents and a long equation that shrinks to fit its box. They are drawn in the slideshow too.',
     tryThis: ['Press Ctrl/⌘ + F and search for "sin": the equation text is searchable.', 'Select an equation\'s text and copy it.', 'Click Present to see the equations in the slideshow.'],
     code: `// Created once, outside the component: a new object would reload the file.
 const source = { url: '/files/equations.pptx' }

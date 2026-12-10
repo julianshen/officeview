@@ -25,7 +25,8 @@ in git history.
 - **A new, neutral look.** The viewer's controls, menus and dialogs move to a
   compact, neutral design: zinc greys, a near-black primary, 6 px control
   corners and soft shadows. The default values of the `--ov-color-*` tokens
-  change; the light muted text is now `#6b6b74` (4.8:1 on the surface).
+  change; the light muted text is now `#6b6b74` (5.3:1 on the surface, and at
+  least 4.8:1 on the hover fill).
   `--ov-color-header-active` is still defined but no longer read. A host that
   sets `--ov-color-accent` still re-brands primary buttons and active states.
 - **Focus rings have their own colour.** A new `--ov-color-ring` sets the
