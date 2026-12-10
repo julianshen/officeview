@@ -6,8 +6,12 @@
 # merge that to main before cutting the release. Only main is published: a
 # manual run must be on main, and a release's commit must be on main.
 #
-# Needs the repository secret NPM_TOKEN: an npm Automation (or granular
-# publish) token for the officeview package. Never commit the token itself.
+# Two jobs. `build` holds no credential: it checks the run, installs, builds
+# and packs officeview into a tarball, then uploads it. `publish` only
+# downloads that tarball and runs `npm publish` through npm trusted publishing:
+# the job's GitHub OIDC token, accepted because npmjs.com lists this repository
+# and this workflow file as a trusted publisher of officeview. No npm token is
+# used or needed. Never commit a token.
 
 name: publish
 
@@ -22,14 +26,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: build and publish to npm
+  build:
+    name: build and pack officeview
     if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write # npm provenance
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -64,11 +69,10 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      - name: Set up Node for npm publish
+      - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
 
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
@@ -93,9 +97,59 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # prepublishOnly runs `bun run build` (typecheck + vite + declarations).
-      - name: Publish
+      # The build (typecheck + vite + declarations) runs here, without any credential; the publish job runs no
+      # package script.
+      - name: Build
         if: steps.check.outputs.skip != 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: bun run build
+
+      - name: Pack the tarball
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          mkdir -p pack
+          npm pack --ignore-scripts --pack-destination pack
+          ls -l pack
+
+      - name: Upload the tarball
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeview-pack
+          path: pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish officeview to npm
+    needs: build
+    if: needs.build.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - name: Set up Node for npm publish
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later (Node 22 ships npm 10). Pinned exactly, as in publish-omml.yml.
+      - name: Install the pinned npm for trusted publishing
+        run: npm install --global npm@11.21.3
+
+      - name: Download the tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: officeview-pack
+          path: pack
+
+      - name: Publish
+        run: |
+          set -- pack/officeview-*.tgz
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::Expected exactly one officeview tarball in pack/"
+            exit 1
+          fi
+          npm publish "$1" --provenance --access public --ignore-scripts
