@@ -168,6 +168,17 @@ function inlinePicture(rid: string, cx: number, cy: number, name: string): strin
     `</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
 }
 
+/** Paragraph styles shared by the Word samples: Normal (Arial 10.5), Title, Subtitle and two headings. */
+const DOCX_STYLES = `${XML}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:color w:val="242424"/><w:sz w:val="21"/></w:rPr></w:rPrDefault>
+<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr><w:rPr><w:b/><w:color w:val="0F2B46"/><w:sz w:val="56"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="320"/></w:pPr><w:rPr><w:color w:val="605E5C"/><w:sz w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="400" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:color w:val="0F4C81"/><w:sz w:val="32"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:color w:val="0F6CBD"/><w:sz w:val="25"/></w:rPr></w:style>
+</w:styles>`
+
 async function reportDocx(): Promise<Uint8Array> {
   const H1 = (t: string) => para([t], { style: 'Heading1', keepNext: true })
   const H2 = (t: string) => para([t], { style: 'Heading2', keepNext: true })
@@ -249,15 +260,6 @@ async function reportDocx(): Promise<Uint8Array> {
     `<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1300" w:right="1440" w:bottom="1300" w:left="1440" w:header="620" w:footer="620" w:gutter="0"/></w:sectPr></w:body></w:document>`
   const header = `${XML}<w:hdr ${W}>${para([{ text: 'Halcyon Instruments  ·  Q3 2026 business review', color: '8A94A6', sz: 17 }], { align: 'right', after: 0 })}</w:hdr>`
   const footer = `${XML}<w:ftr ${W}>${para([{ text: 'Confidential  ·  Page ', color: '8A94A6', sz: 17 }, { text: '1', field: 'PAGE', color: '8A94A6', sz: 17 }, { text: ' of ', color: '8A94A6', sz: 17 }, { text: '1', field: 'NUMPAGES', color: '8A94A6', sz: 17 }], { align: 'center', after: 0 })}</w:ftr>`
-  const styles = `${XML}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:color w:val="242424"/><w:sz w:val="21"/></w:rPr></w:rPrDefault>
-<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
-<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr><w:rPr><w:b/><w:color w:val="0F2B46"/><w:sz w:val="56"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="320"/></w:pPr><w:rPr><w:color w:val="605E5C"/><w:sz w:val="24"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="400" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:color w:val="0F4C81"/><w:sz w:val="32"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:color w:val="0F6CBD"/><w:sz w:val="25"/></w:rPr></w:style>
-</w:styles>`
   const lvl = (fmt: string, text: string) => `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="540" w:hanging="300"/></w:pPr></w:lvl>`
   const numbering = `${XML}<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
     `<w:abstractNum w:abstractNumId="0">${lvl('bullet', '•')}</w:abstractNum><w:abstractNum w:abstractNumId="1">${lvl('decimal', '%1.')}</w:abstractNum>` +
@@ -277,7 +279,7 @@ async function reportDocx(): Promise<Uint8Array> {
 <Relationship Id="rIdHdr" Type="${REL}/header" Target="header1.xml"/><Relationship Id="rIdFtr" Type="${REL}/footer" Target="footer1.xml"/>
 <Relationship Id="rIdFig1" Type="${REL}/image" Target="media/figure1.png"/></Relationships>`)
   zip.file('word/document.xml', document)
-  zip.file('word/styles.xml', styles)
+  zip.file('word/styles.xml', DOCX_STYLES)
   zip.file('word/numbering.xml', numbering)
   zip.file('word/header1.xml', header)
   zip.file('word/footer1.xml', footer)
@@ -566,7 +568,50 @@ async function sparklineDashboardXlsx(): Promise<Uint8Array> {
         sparklines: [rowSpark(10)],
       },
     ],
-  }])
+  }, sparklineOptionsSheet(excelDate)])
+}
+
+/**
+ * The sparkline dashboard's second sheet: one labelled row per sparkline setting, each its own group, with the
+ * sparkline next to its label and its ten values after it. Row 3's dates are the date axis of the date-axis row.
+ */
+function sparklineOptionsSheet(excelDate: (iso: string) => number): SheetSpec {
+  const dates = ['2026-01-05', '2026-01-12', '2026-01-19', '2026-02-16', '2026-03-02', '2026-03-09', '2026-05-04', '2026-05-11', '2026-08-03', '2026-08-10']
+  type Colours = SampleSparklineGroup['colours']
+  const rgb = (hex: string) => ({ rgb: `FF${hex}` })
+  const options: Array<[label: string, values: Array<number | null>, attrs: Record<string, string | number>, colours: Colours, dated?: boolean]> = [
+    ['Line: a marker on every point', [3, 5, 4, 7, 6, 8, 7, 9, 8, 10], { type: 'line', markers: 1 }, { colorSeries: rgb('0F6CBD'), colorMarkers: rgb('0F2B46') }],
+    ['Line: high and low points', [12, 15, 9, 14, 18, 11, 16, 7, 13, 15], { type: 'line', high: 1, low: 1 }, { colorSeries: rgb('605E5C'), colorHigh: rgb('107C41'), colorLow: rgb('C50F1F') }],
+    ['Line: first and last points, 2.25 pt', [8, 6, 9, 7, 11, 10, 12, 9, 13, 14], { type: 'line', first: 1, last: 1, lineWeight: 2.25 }, { colorSeries: rgb('8764B8'), colorFirst: rgb('F7630C'), colorLast: rgb('0F6CBD') }],
+    // Negative points are shown on the column and win/loss rows: the viewer does not mark them on a line yet.
+    ['Line: crossing zero, with the axis', [4, 2, -3, 1, 5, -2, -4, 3, 6, 2], { type: 'line', displayXAxis: 1, low: 1 }, { colorSeries: rgb('038387'), colorAxis: rgb('8A94A6'), colorLow: rgb('C50F1F') }],
+    ['Line: empty cells shown as gaps', [5, 7, null, 6, 9, null, null, 8, 10, 9], { type: 'line', displayEmptyCellsAs: 'gap', markers: 1 }, { colorSeries: rgb('0F6CBD'), colorMarkers: rgb('0F6CBD') }],
+    ['Line: empty cells connected', [5, 7, null, 6, 9, null, null, 8, 10, 9], { type: 'line', displayEmptyCellsAs: 'span', markers: 1 }, { colorSeries: rgb('107C41'), colorMarkers: rgb('107C41') }],
+    ['Line: empty cells as zero', [5, 7, null, 6, 9, null, null, 8, 10, 9], { type: 'line', displayEmptyCellsAs: 'zero', markers: 1 }, { colorSeries: rgb('CA5010'), colorMarkers: rgb('CA5010') }],
+    ['Line: date axis (uneven dates in row 3)', [20, 22, 21, 30, 28, 31, 45, 44, 60, 62], { type: 'line', dateAxis: 1, markers: 1 }, { colorSeries: rgb('0F4C81'), colorMarkers: rgb('0F4C81') }, true],
+    ['Line: custom scale, 0 to 100', [35, 42, 38, 51, 47, 55, 60, 58, 64, 70], { type: 'line', minAxisType: 'custom', maxAxisType: 'custom', manualMin: 0, manualMax: 100, last: 1 }, { colorSeries: rgb('E3008C'), colorLast: rgb('8F0057') }],
+    ['Line: right to left', [3, 5, 4, 7, 6, 8, 7, 9, 8, 10], { type: 'line', rightToLeft: 1, first: 1, last: 1 }, { colorSeries: rgb('4F6BED'), colorFirst: rgb('F7630C'), colorLast: rgb('107C41') }],
+    // A column group's automatic minimum is its lowest value, which leaves the low bar with no height: start at zero.
+    ['Column: high, low, first and last', [6, 9, 4, 8, 12, 7, 3, 10, 8, 11], { type: 'column', high: 1, low: 1, first: 1, last: 1, minAxisType: 'custom', manualMin: 0 }, { colorSeries: rgb('8A94A6'), colorHigh: rgb('107C41'), colorLow: rgb('C50F1F'), colorFirst: rgb('0F6CBD'), colorLast: rgb('F7630C') }],
+    ['Column: negative bars and the axis', [5, 3, -2, 4, -5, 6, 2, -1, 7, 4], { type: 'column', negative: 1, displayXAxis: 1 }, { colorSeries: rgb('0F6CBD'), colorNegative: rgb('C50F1F'), colorAxis: rgb('242424') }],
+    ['Win/loss: losses in red, with the axis', [1, 1, -1, 1, 0, -1, -1, 1, 1, 1], { type: 'stacked', negative: 1, displayXAxis: 1 }, { colorSeries: rgb('107C41'), colorNegative: rgb('C50F1F'), colorAxis: rgb('8A94A6') }],
+  ]
+  const first = 4
+  const rows: XRow[] = [
+    [{ v: 'Sparkline settings', s: S.title }],
+    [{ v: 'One row per setting · the sparkline is in column B, its values follow', s: S.subtitle }],
+    [{ v: 'Setting', s: S.headerLeft }, { v: 'Sparkline', s: S.header }, ...dates.map((d) => ({ v: excelDate(d), s: S.dateHeader }))],
+    ...options.map(([label, values]): XRow => [{ v: label, s: S.text }, null, ...values.map((v) => (v === null ? null : { v, s: S.int }))]),
+  ]
+  return {
+    name: 'Settings', rows, widths: [36, 24, ...dates.map(() => 12)], merges: ['A1:L1', 'A2:L2'], freezeRows: 3,
+    rowHeights: Object.fromEntries([[1, 26], [2, 20], [3, 24], ...options.map((_, i) => [first + i, 30])]),
+    sparklineGroups: options.map(([, , attrs, colours, dated], i) => ({
+      attrs, colours,
+      ...(dated ? { dateRange: 'Settings!C3:L3' } : {}),
+      sparklines: [{ f: `Settings!C${first + i}:L${first + i}`, sqref: `B${first + i}` }],
+    })),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -962,6 +1007,385 @@ async function pivotXlsx(): Promise<Uint8Array> {
 }
 
 // ---------------------------------------------------------------------------
+// Equations (Office Math): one OMML writer for Word and PowerPoint
+// ---------------------------------------------------------------------------
+
+const MATH_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math'
+const A14_NS = 'http://schemas.microsoft.com/office/drawing/2010/main'
+
+/**
+ * Office Math (OMML) builders. Word and PowerPoint write the same `m:` elements and differ only in the run
+ * properties a math run carries (`w:rPr` in Word, `a:rPr` in PowerPoint), so the caller passes those.
+ */
+function ommlWriter(rPr: string) {
+  const ctrl = `<m:ctrlPr>${rPr}</m:ctrlPr>`
+  const r = (text: string, opts: { plain?: boolean; aln?: boolean } = {}) => {
+    const mrPr = opts.plain || opts.aln ? `<m:rPr>${opts.plain ? '<m:sty m:val="p"/>' : ''}${opts.aln ? '<m:aln/>' : ''}</m:rPr>` : ''
+    return `<m:r>${mrPr}${rPr}<m:t xml:space="preserve">${esc(text)}</m:t></m:r>`
+  }
+  const e = (tag: string, body: string) => `<m:${tag}>${body}</m:${tag}>`
+  return {
+    r,
+    f: (num: string, den: string, type?: 'lin' | 'skw' | 'noBar') => `<m:f><m:fPr>${type ? `<m:type m:val="${type}"/>` : ''}${ctrl}</m:fPr>${e('num', num)}${e('den', den)}</m:f>`,
+    sup: (base: string, sup: string) => `<m:sSup><m:sSupPr>${ctrl}</m:sSupPr>${e('e', base)}${e('sup', sup)}</m:sSup>`,
+    sub: (base: string, sub: string) => `<m:sSub><m:sSubPr>${ctrl}</m:sSubPr>${e('e', base)}${e('sub', sub)}</m:sSub>`,
+    subSup: (base: string, sub: string, sup: string) => `<m:sSubSup><m:sSubSupPr>${ctrl}</m:sSubSupPr>${e('e', base)}${e('sub', sub)}${e('sup', sup)}</m:sSubSup>`,
+    rad: (body: string, degree?: string) => `<m:rad><m:radPr>${degree ? '' : '<m:degHide m:val="1"/>'}${ctrl}</m:radPr>${degree ? e('deg', degree) : '<m:deg/>'}${e('e', body)}</m:rad>`,
+    nary: (chr: string, lower: string, upper: string, body: string, limLoc: 'undOvr' | 'subSup') =>
+      `<m:nary><m:naryPr><m:chr m:val="${chr}"/><m:limLoc m:val="${limLoc}"/>${upper ? '' : '<m:supHide m:val="1"/>'}${ctrl}</m:naryPr>${e('sub', lower)}${e('sup', upper)}${e('e', body)}</m:nary>`,
+    d: (items: string[], beg = '(', end = ')') =>
+      `<m:d><m:dPr>${beg === '(' ? '' : `<m:begChr m:val="${esc(beg)}"/>`}${end === ')' ? '' : `<m:endChr m:val="${esc(end)}"/>`}${ctrl}</m:dPr>${items.map((item) => e('e', item)).join('')}</m:d>`,
+    matrix: (rows: string[][]) => `<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="${rows[0].length}"/><m:mcJc m:val="center"/></m:mcPr></m:mc></m:mcs>${ctrl}</m:mPr>` +
+      rows.map((row) => `<m:mr>${row.map((cell) => e('e', cell)).join('')}</m:mr>`).join('') + '</m:m>',
+    eqArr: (rows: string[]) => `<m:eqArr><m:eqArrPr>${ctrl}</m:eqArrPr>${rows.map((row) => e('e', row)).join('')}</m:eqArr>`,
+    acc: (chr: string, body: string) => `<m:acc><m:accPr><m:chr m:val="${chr}"/>${ctrl}</m:accPr>${e('e', body)}</m:acc>`,
+    bar: (body: string) => `<m:bar><m:barPr><m:pos m:val="top"/>${ctrl}</m:barPr>${e('e', body)}</m:bar>`,
+    func: (name: string, arg: string) => `<m:func><m:funcPr>${ctrl}</m:funcPr><m:fName>${name}</m:fName>${e('e', arg)}</m:func>`,
+    limLow: (body: string, lim: string) => `<m:limLow><m:limLowPr>${ctrl}</m:limLowPr>${e('e', body)}${e('lim', lim)}</m:limLow>`,
+    groupChr: (body: string, chr: string, pos: 'top' | 'bot') => `<m:groupChr><m:groupChrPr><m:chr m:val="${chr}"/><m:pos m:val="${pos}"/><m:vertJc m:val="${pos === 'top' ? 'bot' : 'top'}"/>${ctrl}</m:groupChrPr>${e('e', body)}</m:groupChr>`,
+    /** An inline equation. */
+    math: (...parts: string[]) => `<m:oMath>${parts.join('')}</m:oMath>`,
+    /** A display equation (its own paragraph, centred). */
+    display: (...parts: string[]) => `<m:oMathPara><m:oMath>${parts.join('')}</m:oMath></m:oMathPara>`,
+  }
+}
+type Omml = ReturnType<typeof ommlWriter>
+
+/** The equations both samples share, built with either writer. */
+function equations(M: Omml) {
+  const { r } = M
+  // Function names (sin, cos, lim) are upright, as Word writes them.
+  const sin = (arg: string) => M.func(r('sin', { plain: true }), arg)
+  const cos = (arg: string) => M.func(r('cos', { plain: true }), arg)
+  return {
+    circleArea: [r('A=π'), M.sup(r('r'), r('2'))],
+    massEnergy: [r('E=m'), M.sup(r('c'), r('2'))],
+    inlineSum: [M.nary('∑', r('k=1'), r('n'), r('k'), 'subSup'), r('='), M.f(r('n'), r('2'), 'lin'), r('(n+1)')],
+    quadratic: [r('x='), M.f(r('−b±') + M.rad(M.sup(r('b'), r('2')) + r('−4ac')), r('2a'))],
+    continued: [r('φ=1+'), M.f(r('1'), r('1+') + M.f(r('1'), r('1+') + M.f(r('1'), r('1+⋯'))))],
+    cubeRoot: [M.rad(r('8') + M.sup(r('x'), r('3')), r('3')), r('=2x')],
+    scripts: [M.sup(r('e'), r('iπ')), r('+1=0,  '), M.subSup(r('x'), r('i'), r('2')), r(',  '), M.sub(r('a'), r('n+1')), r('='), M.sub(r('a'), r('n')), r('+'), M.sub(r('a'), r('n−1'))],
+    sum: [M.nary('∑', r('k=1'), r('n'), M.sup(r('k'), r('2')), 'undOvr'), r('='), M.f(r('n(n+1)(2n+1)'), r('6'))],
+    gauss: [M.nary('∫', r('−∞'), r('∞'), M.sup(r('e'), r('−') + M.sup(r('x'), r('2'))) + r('dx'), 'subSup'), r('='), M.rad(r('π'))],
+    limit: [M.func(M.limLow(r('lim', { plain: true }), r('x→0')), M.f(sin(r('x')), r('x'))), r('=1')],
+    product: [M.nary('∏', r('i=1'), r('n'), M.sub(r('x'), r('i')), 'undOvr'), r('≤'), M.sup(M.d([M.f(M.nary('∑', r('i=1'), r('n'), M.sub(r('x'), r('i')), 'undOvr'), r('n'))]), r('n'))],
+    rotation: [r('R(θ)='), M.d([M.matrix([[cos(r('θ')), r('−') + sin(r('θ'))], [sin(r('θ')), cos(r('θ'))]])], '[', ']')],
+    det2: [M.d([M.matrix([[r('a'), r('b')], [r('c'), r('d')]])], '|', '|'), r('=ad−bc')],
+    determinant: [M.d([M.matrix([[r('a'), r('b'), r('c')], [r('d'), r('e'), r('f')], [r('g'), r('h'), r('i')]])], '|', '|'), r('=a(ei−fh)−b(di−fg)+c(dh−eg)')],
+    system: [M.eqArr([r('2x+3y') + r('=7', { aln: true }), r('x−y') + r('=1', { aln: true }), r('x+y+z') + r('=6', { aln: true })])],
+    piecewise: [r('|x|='), M.d([M.eqArr([r('x,  x≥0'), r('−x,  x<0')])], '{', '')],
+    accents: [M.acc('⃗', r('v')), r('⋅'), M.acc('⃗', r('w')), r('=|') + M.acc('⃗', r('v')) + r('||') + M.acc('⃗', r('w')) + r('|') + cos(r('θ')), r(',  '), M.acc('̂', r('y')), r('=') + M.bar(r('x')) + r('+'), M.acc('̇', r('s'))],
+    brace: [M.groupChr(r('1+2+⋯+n'), '⏟', 'bot'), r('=') + M.f(r('n(n+1)'), r('2'))],
+    taylor: [M.sup(r('e'), r('x')), r('='), M.nary('∑', r('n=0'), r('∞'), M.f(M.sup(r('x'), r('n')), r('n!')), 'undOvr'), r('=1+x+'), M.f(M.sup(r('x'), r('2')), r('2!')), r('+'), M.f(M.sup(r('x'), r('3')), r('3!')), r('+'),
+      M.f(M.sup(r('x'), r('4')), r('4!')), r('+'), M.f(M.sup(r('x'), r('5')), r('5!')), r('+'), M.f(M.sup(r('x'), r('6')), r('6!')), r('+'), M.f(M.sup(r('x'), r('7')), r('7!')), r('+'), M.f(M.sup(r('x'), r('8')), r('8!')), r('+'),
+      M.f(M.sup(r('x'), r('9')), r('9!')), r('+'), M.f(M.sup(r('x'), r('10')), r('10!')), r('+'), M.f(M.sup(r('x'), r('11')), r('11!')), r('+'), M.f(M.sup(r('x'), r('12')), r('12!')), r('+'),
+      ...[13, 14, 15, 16, 17, 18].flatMap((n) => [M.f(M.sup(r('x'), r(String(n))), r(`${n}!`)), r('+')]), r('⋯')],
+    fourier: [r('f(x)='), M.f(M.sub(r('a'), r('0')), r('2')), r('+'), M.nary('∑', r('n=1'), r('∞'), M.d([M.sub(r('a'), r('n')) + cos(r('nx')) + r('+') + M.sub(r('b'), r('n')) + sin(r('nx'))]), 'undOvr')],
+  }
+}
+
+/** Equations in Word: inline and display, from fractions to a long display equation. */
+async function equationsDocx(): Promise<Uint8Array> {
+  const M = ommlWriter('<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>')
+  const E = equations(M)
+  const H1 = (t: string) => para([t], { style: 'Heading1', keepNext: true })
+  const P = (...runs: Run[]) => para(runs)
+  /** A paragraph of text runs and inline equations, in order. */
+  const mixed = (...parts: Array<Run | { math: string[] }>) =>
+    `<w:p>${parts.map((part) => (typeof part === 'object' && 'math' in part ? M.math(...part.math) : runXml(part))).join('')}</w:p>`
+  const show = (parts: string[]) => `<w:p>${M.display(...parts)}</w:p>`
+  const body = [
+    para([{ text: 'Halcyon Instruments · Engineering handbook', color: '0F6CBD', b: true }], { after: 40 }),
+    para(['Equations'], { style: 'Title' }),
+    para(['Word equations, drawn as math'], { style: 'Subtitle' }),
+    H1('In a sentence'),
+    mixed('The area of a circle is ', { math: E.circleArea }, ', and mass and energy are related by ', { math: E.massEnergy }, '. An inline sum keeps its limits beside the sign: ', { math: E.inlineSum }, '.'),
+    H1('Fractions and roots'),
+    P('The quadratic formula, a continued fraction and a cube root:'),
+    show(E.quadratic),
+    show(E.continued),
+    show(E.cubeRoot),
+    H1('Sub- and superscripts'),
+    show(E.scripts),
+    H1('Sums, integrals and limits'),
+    P('In a display equation the limits of a sum or product sit above and below the sign; an integral keeps them beside it.'),
+    show(E.sum),
+    show(E.gauss),
+    show(E.limit),
+    show(E.product),
+    H1('Matrices and equation arrays'),
+    show(E.rotation),
+    show(E.determinant),
+    P('A system of equations, aligned on the equals signs:'),
+    show(E.system),
+    H1('Delimiters and accents'),
+    show(E.piecewise),
+    show(E.accents),
+    show(E.brace),
+    H1('A long display equation'),
+    P('Word breaks a display equation that is wider than the page before an operator:'),
+    show(E.taylor),
+    show(E.fourier),
+    para([{ text: 'Every equation in this document is Office Math (OMML), as Word writes it.', i: true, color: '605E5C', sz: 18 }], { before: 360 }),
+  ].join('')
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+  const document = `${XML}<w:document ${W} xmlns:m="${MATH_NS}"><w:body>${body}` +
+    '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1300" w:right="1440" w:bottom="1300" w:left="1440" w:header="620" w:footer="620" w:gutter="0"/></w:sectPr></w:body></w:document>'
+  return packDocx(document)
+}
+
+/** A one-part Word package: document.xml with the shared styles. */
+function packDocx(document: string): Promise<Uint8Array> {
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+    '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+  zip.file('_rels/.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="${REL}/styles" Target="styles.xml"/></Relationships>`)
+  zip.file('word/document.xml', document)
+  zip.file('word/styles.xml', DOCX_STYLES)
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+}
+
+/** Append raw shape XML to each slide's shape tree (shapes the deck builder has no option for). */
+async function appendShapes(bytes: Uint8Array, perSlide: string[][]): Promise<Uint8Array> {
+  const zip = await JSZip.loadAsync(bytes)
+  for (const [i, shapes] of perSlide.entries()) {
+    if (!shapes.length) continue
+    const name = `ppt/slides/slide${i + 1}.xml`
+    const xml = await zip.file(name)!.async('string')
+    zip.file(name, xml.replace('</p:spTree>', `${shapes.join('')}</p:spTree>`))
+  }
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+}
+
+/** A plain text box of raw DrawingML runs: `bodyPr` attributes and children, and one paragraph's runs. */
+function rawTextBox(id: number, name: string, box: [x: number, y: number, w: number, h: number], bodyPr: string, paragraphs: string[]): string {
+  const [x, y, w, h] = box
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+    `<p:spPr><a:xfrm><a:off x="${pt(x)}" y="${pt(y)}"/><a:ext cx="${pt(w)}" cy="${pt(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+    `<p:txBody>${bodyPr}<a:lstStyle/>${paragraphs.join('')}</p:txBody></p:sp>`
+}
+
+const slideRun = (text: string, sz: number, color: string, extra = '') =>
+  `<a:r><a:rPr lang="en-US" sz="${sz * 100}"${extra}><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>${esc(text)}</a:t></a:r>`
+
+/** Equations on slides: each box is PowerPoint's `mc:AlternateContent`, the equation Choice and a linear-text Fallback. */
+async function equationsPptx(): Promise<Uint8Array> {
+  const W = 12192000, H = 6858000
+  let nextId = 10
+  type Part = string | { inline: (E: ReturnType<typeof equations>) => string[] } | { display: (E: ReturnType<typeof equations>) => string[] }
+  /** A text box holding text runs and equations in one paragraph, with the equations' linear form as its fallback. */
+  const equationBox = (box: [number, number, number, number], sz: number, parts: Part[], linear: string, opts: { align?: 'l' | 'ctr'; color?: string; fontScale?: number } = {}) => {
+    const color = opts.color ?? '0F2B46'
+    const M = ommlWriter(`<a:rPr lang="en-US" sz="${sz * 100}" i="1"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="Cambria Math"/></a:rPr>`)
+    const E = equations(M)
+    const id = nextId++
+    // fontScale: "Shrink text on overflow", which PowerPoint saves as the scale it applied.
+    const autofit = opts.fontScale ? `<a:normAutofit fontScale="${opts.fontScale * 1000}"/>` : ''
+    const bodyPr = `<a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="ctr">${autofit}</a:bodyPr>`
+    const pPr = `<a:pPr algn="${opts.align ?? 'ctr'}"/>`
+    const choice = parts.map((part) => typeof part === 'string'
+      ? slideRun(part, sz, color)
+      : `<a14:m>${('inline' in part ? M.math(...part.inline(E)) : M.display(...part.display(E))).replace(/^<m:oMath(Para)?>/, `<m:oMath$1 xmlns:m="${MATH_NS}">`)}</a14:m>`).join('')
+    return `<mc:AlternateContent><mc:Choice xmlns:a14="${A14_NS}" Requires="a14">` +
+      rawTextBox(id, `Equation ${id}`, box, bodyPr, [`<a:p>${pPr}${choice}</a:p>`]) +
+      '</mc:Choice><mc:Fallback>' +
+      rawTextBox(id, `Equation ${id}`, box, bodyPr, [`<a:p>${pPr}${slideRun(linear, sz, color)}</a:p>`]) +
+      '</mc:Fallback></mc:AlternateContent>'
+  }
+  const title = (s: string): PptxShapeSpec => ({ id: 2, off: [pt(48), pt(30)], ext: [pt(864), pt(64)], paragraphs: [{ align: 'l', runs: [{ text: s, b: true, sz: '3200', color: '0F2B46' }] }] })
+  const caption = (s: string): PptxShapeSpec => ({ id: 3, off: [pt(48), pt(92)], ext: [pt(864), pt(32)], paragraphs: [{ align: 'l', runs: [{ text: s, sz: '1600', color: '605E5C' }] }] })
+  const slides: PptxSlideSpec[] = [
+    { layout: [0, 0], shapes: [
+      { id: 2, off: [pt(64), pt(110)], ext: [pt(832), pt(80)], paragraphs: [{ align: 'l', runs: [{ text: 'Equations on slides', b: true, sz: '4800', color: 'FFFFFF' }] }] },
+      { id: 3, off: [pt(64), pt(190)], ext: [pt(832), pt(40)], paragraphs: [{ align: 'l', runs: [{ text: 'PowerPoint equations, typeset in STIX Two Math', sz: '2000', color: 'C7E0F4' }] }] },
+    ], notes: [['Every equation in this deck is Office Math inside a text box, as PowerPoint saves it.']] },
+    { layout: [0, 1], shapes: [title('Inline and display'), caption('An equation inside a sentence, then display equations on their own lines.')] },
+    { layout: [0, 1], shapes: [title('Sums, integrals and limits'), caption('In display style the limits of a sum sit above and below the sign; inline they move beside it.')] },
+    { layout: [0, 1], shapes: [title('Matrices, systems and accents'), caption('Matrices and determinants, an aligned equation array, a brace, and accents.')] },
+    { layout: [0, 1], shapes: [title('Long equations'), caption('A long equation in a box set to "Shrink text on overflow", and a Fourier series.')] },
+  ]
+  const perSlide: string[][] = [
+    [
+      equationBox([64, 280, 832, 140], 36, [{ display: (E) => E.quadratic }], 'x=(−b±√(b^2−4ac))/(2a)', { color: 'FFFFFF' }),
+    ],
+    [
+      equationBox([48, 140, 864, 60], 24, ['The area of a circle is ', { inline: (E) => E.circleArea }, ', and mass and energy are related by ', { inline: (E) => E.massEnergy }, '.'], 'The area of a circle is A=πr^2, and mass and energy are related by E=mc^2.', { align: 'l', color: '3B3A39' }),
+      equationBox([48, 220, 420, 120], 28, [{ display: (E) => E.quadratic }], 'x=(−b±√(b^2−4ac))/(2a)'),
+      equationBox([492, 220, 420, 120], 28, [{ display: (E) => E.continued }], 'φ=1+1/(1+1/(1+1/(1+⋯)))'),
+      equationBox([48, 360, 864, 90], 28, [{ display: (E) => E.scripts }], 'e^iπ+1=0,  x_i^2,  a_(n+1)=a_n+a_(n−1)'),
+    ],
+    [
+      equationBox([48, 135, 420, 130], 28, [{ display: (E) => E.sum }], '∑_(k=1)^n k^2=(n(n+1)(2n+1))/6'),
+      equationBox([492, 135, 420, 130], 28, [{ display: (E) => E.gauss }], '∫_(−∞)^∞ e^(−x^2) dx=√π'),
+      equationBox([48, 280, 420, 130], 28, [{ display: (E) => E.limit }], 'lim_(x→0) sin x/x=1'),
+      equationBox([492, 280, 420, 130], 28, [{ display: (E) => E.product }], '∏_(i=1)^n x_i≤((∑_(i=1)^n x_i)/n)^n'),
+      equationBox([48, 430, 864, 50], 22, ['Inline: ', { inline: (E) => E.inlineSum }, ', with the limits beside the sign.'], 'Inline: ∑_(k=1)^n k=n/2 (n+1), with the limits beside the sign.', { align: 'l', color: '3B3A39' }),
+    ],
+    [
+      equationBox([48, 130, 420, 130], 24, [{ display: (E) => E.rotation }], 'R(θ)=[■(cos θ&−sin θ@sin θ&cos θ)]'),
+      equationBox([492, 130, 420, 130], 24, [{ display: (E) => E.det2 }], '|■(a&b@c&d)|=ad−bc'),
+      equationBox([48, 270, 420, 130], 24, [{ display: (E) => E.system }], '█(2x+3y&=7@x−y&=1@x+y+z&=6)'),
+      equationBox([492, 270, 420, 130], 24, [{ display: (E) => E.piecewise }], '|x|={█(x,  x≥0@−x,  x<0)┤'),
+      equationBox([48, 410, 420, 90], 24, [{ display: (E) => E.accents }], 'v⃗⋅w⃗=|v⃗||w⃗|cos θ,  ŷ=x̅+ṡ'),
+      equationBox([492, 410, 420, 90], 24, [{ display: (E) => E.brace }], '⏟(1+2+⋯+n)=(n(n+1))/2'),
+    ],
+    [
+      equationBox([48, 150, 864, 150], 28, [{ display: (E) => E.taylor }], 'e^x=∑_(n=0)^∞ x^n/n!=1+x+x^2/2!+x^3/3!+x^4/4!+x^5/5!+x^6/6!+x^7/7!+x^8/8!+x^9/9!+x^10/10!+x^11/11!+x^12/12!+…+x^18/18!+⋯', { fontScale: 55 }),
+      equationBox([48, 330, 864, 120], 28, [{ display: (E) => E.fourier }], 'f(x)=a_0/2+∑_(n=1)^∞ (a_n cos nx+b_n sin nx)'),
+    ],
+  ]
+  const bytes = await buildPptxDeck({ slideSize: [W, H], masters: [deckMaster(W)], slides })
+  return appendShapes(await noOutlines(bytes), perSlide)
+}
+
+/** The demo decks' master: a gradient title layout and a white content layout with a blue top band. */
+const deckMaster = (W: number) => ({
+  bg: { solid: 'FFFFFF' },
+  layouts: [
+    { bg: { gradient: { angle: 135, stops: [[0, '0F2B46'], [100000, '0F6CBD']] as Array<[number, string]> } }, showMasterSp: false },
+    { bg: { solid: 'FFFFFF' }, shapes: [{ prst: 'rect', off: ['0', '0'] as [string, string], ext: [String(W), pt(10)] as [string, string], fill: '0F6CBD' }] },
+  ],
+})
+
+// ---------------------------------------------------------------------------
+// WordArt: preset text warps, gradient fills, outlines and shadows
+// ---------------------------------------------------------------------------
+
+/** Ten of the text warps the viewer draws (`SUPPORTED_TEXT_WARP_PRESETS`); textCircle is left out, as it is not drawn well yet. */
+const WARP_GALLERY: Array<[preset: string, text: string, from: string, to: string]> = [
+  ['textArchUp', 'Arch Up', 'F7630C', 'C50F1F'],
+  ['textArchDown', 'Arch Down', '0F6CBD', '0F2B46'],
+  ['textWave1', 'Wave One', '8764B8', '4B2E83'],
+  ['textWave2', 'Wave Two', '00A4EF', '005B9F'],
+  ['textCurveUp', 'Curve Up', 'E3008C', '8F0057'],
+  ['textInflate', 'Inflate', 'FFB900', 'D83B01'],
+  ['textDeflate', 'Deflate', '00B294', '006F5E'],
+  ['textSlantUp', 'Slant Up', '4F6BED', '243A9E'],
+  ['textSlantDown', 'Slant Down', 'CA5010', '8E3509'],
+  ['textCurveDown', 'Curve Down', '038387', '024F52'],
+]
+
+/** DrawingML text effects for an `a:rPr` (PowerPoint), in schema order: outline, fill, effects. */
+const drawingTextEffects = (opts: { gradient?: [string, string]; solid?: string; outline?: [color: string, widthPt: number]; shadow?: boolean }) =>
+  (opts.outline ? `<a:ln w="${Math.round(opts.outline[1] * EMU)}"><a:solidFill><a:srgbClr val="${opts.outline[0]}"/></a:solidFill></a:ln>` : '') +
+  (opts.gradient ? `<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="${opts.gradient[0]}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${opts.gradient[1]}"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="1"/></a:gradFill>`
+    : opts.solid ? `<a:solidFill><a:srgbClr val="${opts.solid}"/></a:solidFill>` : '<a:noFill/>') +
+  (opts.shadow ? '<a:effectLst><a:outerShdw blurRad="50800" dist="50800" dir="2700000" algn="tl" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="45000"/></a:srgbClr></a:outerShdw></a:effectLst>' : '')
+
+/** A WordArt text box: one centred run, optionally warped by a preset. */
+function wordArtBox(id: number, box: [number, number, number, number], text: string, sz: number, effects: string, warp?: string): string {
+  const bodyPr = `<a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr">${warp ? `<a:prstTxWarp prst="${warp}"><a:avLst/></a:prstTxWarp>` : ''}<a:noAutofit/></a:bodyPr>`
+  const run = `<a:r><a:rPr lang="en-US" sz="${sz * 100}" b="1">${effects}<a:latin typeface="Arial Black"/></a:rPr><a:t>${esc(text)}</a:t></a:r>`
+  return rawTextBox(id, warp ? `WordArt ${warp}` : `WordArt ${id}`, box, bodyPr, [`<a:p><a:pPr algn="ctr"/>${run}</a:p>`])
+}
+
+/** A grid of warp cells, three across, each with its preset name underneath. */
+function warpCells(entries: typeof WARP_GALLERY, firstId: number): string[] {
+  return entries.flatMap(([preset, text, from, to], i) => {
+    const x = 48 + (i % 3) * 288, y = 120 + Math.floor(i / 3) * 195
+    const box: [number, number, number, number] = [x + 19, y + 15, 250, 120]
+    // A warp maps the unwarped line onto its shape, so the line must fit the box: about 0.75 em per Arial Black letter.
+    const sz = Math.min(40, Math.floor(box[2] / (text.length * 0.75)))
+    return [
+      wordArtBox(firstId + i * 2, box, text, sz, drawingTextEffects({ gradient: [from, to], outline: [to, 0.75] }), preset),
+      rawTextBox(firstId + i * 2 + 1, `Label ${preset}`, [x, y + 162, 288, 26], '<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"/>',
+        [`<a:p><a:pPr algn="ctr"/>${slideRun(preset, 14, '605E5C')}</a:p>`]),
+    ]
+  })
+}
+
+/** WordArt in PowerPoint: a gallery of preset text warps, then fills, outlines and shadows. */
+async function wordArtPptx(): Promise<Uint8Array> {
+  const W = 12192000, H = 6858000
+  const title = (s: string): PptxShapeSpec => ({ id: 2, off: [pt(48), pt(30)], ext: [pt(864), pt(64)], paragraphs: [{ align: 'l', runs: [{ text: s, b: true, sz: '3200', color: '0F2B46' }] }] })
+  const caption = (s: string): PptxShapeSpec => ({ id: 3, off: [pt(48), pt(84)], ext: [pt(864), pt(30)], paragraphs: [{ align: 'l', runs: [{ text: s, sz: '1600', color: '605E5C' }] }] })
+  const slides: PptxSlideSpec[] = [
+    { layout: [0, 0], shapes: [
+      { id: 3, off: [pt(64), pt(330)], ext: [pt(832), pt(40)], paragraphs: [{ align: 'ctr', runs: [{ text: 'Preset text warps, gradient fills, outlines and shadows', sz: '2000', color: 'C7E0F4' }] }] },
+    ], notes: [['Every warp in this deck is a:prstTxWarp on the text body, drawn by the viewer: no pictures.']] },
+    { layout: [0, 1], shapes: [title('Arches, waves and curves'), caption('Five of the preset text warps, each named under its sample.')] },
+    { layout: [0, 1], shapes: [title('Inflate, deflate, slant and curve'), caption('Five more presets. The text stretches to fill each warp\'s shape.')] },
+    { layout: [0, 1], shapes: [title('Fills, outlines and shadows'), caption('Text effects on their own, then together on a warp.')] },
+  ]
+  const effectsSlide: Array<[label: string, text: string, effects: string, warp?: string]> = [
+    ['Gradient fill', 'Gradient', drawingTextEffects({ gradient: ['00B7C3', '0F4C81'] })],
+    ['Outline only', 'Outline', drawingTextEffects({ outline: ['C50F1F', 1.5] })],
+    ['Shadow', 'Shadow', drawingTextEffects({ solid: '107C41', shadow: true })],
+    ['All three, on textWave1', 'Together', drawingTextEffects({ gradient: ['FFB900', 'D83B01'], outline: ['8E3509', 1], shadow: true }), 'textWave1'],
+  ]
+  const perSlide: string[][] = [
+    [wordArtBox(10, [130, 110, 700, 200], 'WordArt', 72, drawingTextEffects({ gradient: ['FFFFFF', 'C7E0F4'], outline: ['0F2B46', 1.5], shadow: true }), 'textArchUp')],
+    warpCells(WARP_GALLERY.slice(0, 5), 10),
+    warpCells(WARP_GALLERY.slice(5), 10),
+    effectsSlide.flatMap(([label, text, effects, warp], i) => {
+      const x = 48 + (i % 2) * 432, y = 125 + Math.floor(i / 2) * 195
+      return [
+        wordArtBox(10 + i * 2, [x + 16, y + 10, 400, 130], text, 54, effects, warp),
+        rawTextBox(11 + i * 2, `Label ${label}`, [x, y + 150, 432, 28], '<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"/>', [`<a:p><a:pPr algn="ctr"/>${slideRun(label, 14, '605E5C')}</a:p>`]),
+      ]
+    }),
+  ]
+  const bytes = await buildPptxDeck({ slideSize: [W, H], masters: [deckMaster(W)], slides })
+  return appendShapes(await noOutlines(bytes), perSlide)
+}
+
+/** Word text effects (`w14:`) for a `w:rPr`, in Word's order: shadow, outline, fill. */
+const wordTextEffects = (opts: { gradient?: [string, string]; outline?: [color: string, widthPt: number]; shadow?: boolean }) =>
+  (opts.shadow ? '<w14:shadow w14:blurRad="38100" w14:dist="25400" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="tl"><w14:srgbClr w14:val="000000"><w14:alpha w14:val="60000"/></w14:srgbClr></w14:shadow>' : '') +
+  (opts.outline ? `<w14:textOutline w14:w="${Math.round(opts.outline[1] * EMU)}" w14:cap="flat" w14:cmpd="sng" w14:algn="ctr"><w14:solidFill><w14:srgbClr w14:val="${opts.outline[0]}"/></w14:solidFill><w14:prstDash w14:val="solid"/><w14:round/></w14:textOutline>` : '') +
+  (opts.gradient ? `<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="${opts.gradient[0]}"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="${opts.gradient[1]}"/></w14:gs></w14:gsLst><w14:lin w14:ang="5400000" w14:scaled="1"/></w14:gradFill></w14:textFill>`
+    : '')
+
+/**
+ * WordArt in Word: warped WordArt shapes (`wps:wsp` with `a:prstTxWarp`) in the text. Left out, because the viewer does
+ * not draw them yet: text effects on ordinary paragraph runs (painted flat), legacy VML WordArt (`v:textpath`, drawn
+ * unwarped), and the Arch Up and Circle warps in a Word text box (clipped or broken).
+ */
+async function wordArtDocx(): Promise<Uint8Array> {
+  const H1 = (t: string) => para([t], { style: 'Heading1', keepNext: true })
+  const P = (...runs: Run[]) => para(runs)
+  let docPrId = 1
+  /** An inline WordArt shape, as Word saves Insert > WordArt with Text Effects > Transform. */
+  const wordArt = (text: string, warp: string, [w, h]: [number, number], sz: number, effects: string) => {
+    const id = docPrId++
+    const rPr = `<w:rPr><w:rFonts w:ascii="Arial Black" w:hAnsi="Arial Black"/><w:b/><w:sz w:val="${sz * 2}"/>${effects}</w:rPr>`
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="114300" distR="114300"><wp:extent cx="${pt(w)}" cy="${pt(h)}"/><wp:docPr id="${id}" name="WordArt ${id}"/>` +
+      '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
+      `<wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${pt(w)}" cy="${pt(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>` +
+      `<wps:txbx><w:txbxContent><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>${rPr}<w:t>${esc(text)}</w:t></w:r></w:p></w:txbxContent></wps:txbx>` +
+      `<wps:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:prstTxWarp prst="${warp}"><a:avLst/></a:prstTxWarp><a:noAutofit/></wps:bodyPr></wps:wsp>` +
+      '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'
+  }
+  const shapes = (...runs: string[]) => `<w:p><w:pPr><w:spacing w:before="120" w:after="200"/><w:jc w:val="center"/></w:pPr>${runs.join('<w:r><w:t xml:space="preserve">  </w:t></w:r>')}</w:p>`
+  const body = [
+    para([{ text: 'Halcyon Instruments · Summer field day', color: '0F6CBD', b: true }], { after: 40 }),
+    para(['WordArt in a Word document'], { style: 'Title' }),
+    para(['Warped WordArt shapes and text effects, drawn by the viewer'], { style: 'Subtitle' }),
+    H1('WordArt shapes in the text'),
+    P('Each shape below is WordArt inserted in a line of text, with a Transform text effect (a preset text warp), a gradient fill and an outline. They move with the text around them.'),
+    shapes(
+      wordArt('Field Day', 'textArchDown', [230, 130], 28, wordTextEffects({ gradient: ['F7630C', 'C50F1F'], outline: ['8E3509', 0.75] })),
+      wordArt('Summer 2026', 'textWave1', [230, 130], 24, wordTextEffects({ gradient: ['00A4EF', '0F4C81'], outline: ['0F2B46', 0.75] })),
+    ),
+    shapes(
+      wordArt('Relay Race', 'textInflate', [230, 110], 26, wordTextEffects({ gradient: ['FFB900', 'D83B01'], outline: ['8E3509', 0.75], shadow: true })),
+      wordArt('Prizes!', 'textSlantUp', [200, 110], 32, wordTextEffects({ gradient: ['8764B8', '4B2E83'], shadow: true })),
+    ),
+    P('The first pair has a gradient fill and an outline; the second adds a shadow. The warps are Arch Down, Wave 1, Inflate and Slant Up.'),
+    para([{ text: 'Made with Word\'s WordArt markup: wps:wsp shapes with a:prstTxWarp and w14 text effects.', i: true, color: '605E5C', sz: 18 }], { before: 360 }),
+  ].join('')
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+  const document = `${XML}<w:document ${W} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+    'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14"><w:body>' +
+    `${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1300" w:right="1440" w:bottom="1300" w:left="1440" w:header="620" w:footer="620" w:gutter="0"/></w:sectPr></w:body></w:document>`
+  return packDocx(document)
+}
+
+// ---------------------------------------------------------------------------
 // Charts: the repo's synthetic chart gallery, one chart per family
 // ---------------------------------------------------------------------------
 
@@ -979,6 +1403,10 @@ const samples: Array<[string, () => Promise<Uint8Array> | Uint8Array]> = [
   ['sales-pivot.xlsx', pivotXlsx],
   ['product-launch.pptx', launchPptx],
   ['chart-gallery.docx', chartsDocx],
+  ['equations.docx', equationsDocx],
+  ['equations.pptx', equationsPptx],
+  ['wordart.pptx', wordArtPptx],
+  ['wordart.docx', wordArtDocx],
   ['design-review.odt', notesOdt],
   ['beta-welcome.rtf', letterRtf],
 ]
