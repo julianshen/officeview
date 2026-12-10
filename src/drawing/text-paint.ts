@@ -1070,7 +1070,8 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
     function paintMathItem(box: NonNullable<SegmentT['math']>, segment: SegmentT, sx: number, sy: number, context: MathContextLike): void {
       if (segment.style.noFill) return
       const color = segment.style.color ?? '#000000'
-      applyTextShadow(ctx, {})
+      // The run's text shadow falls from the equation's glyph paths as it does from the run's text.
+      applyTextShadow(ctx, segment.style)
       // No fillText carries its glyphs: a paint observer is told which text the drawn box holds.
       const paintMath = (ctx as TextRecordingContext)[PAINT_MATH]
       const draw = () => context.draw(ctx, box, sx, sy, { color })
