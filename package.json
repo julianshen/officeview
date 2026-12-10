@@ -1,7 +1,7 @@
 {
   "name": "officeview",
-  "version": "0.11.0",
-  "description": "React components that render Office documents (Word, PowerPoint, Excel, RTF) on <canvas> — pixel-faithful, not HTML translation. Interactive spreadsheets with conditional formatting and pivot tables, and optional server-side streaming. Works on desktop and mobile.",
+  "version": "0.12.0",
+  "description": "React components that render Office documents (Word, PowerPoint, Excel, RTF) on <canvas> — pixel-faithful, not HTML translation. Equations drawn as math, interactive spreadsheets with conditional formatting and pivot tables, and optional server-side streaming. Works on desktop and mobile.",
   "keywords": [
     "react",
     "canvas",
@@ -18,7 +18,9 @@
     "document-viewer",
     "pivot-table",
     "conditional-formatting",
-    "streaming"
+    "streaming",
+    "equations",
+    "omml"
   ],
   "homepage": "https://github.com/julianshen/officeview",
   "bugs": {
