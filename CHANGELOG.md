@@ -10,6 +10,16 @@ in git history.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10
+
+Equations drawn as math, and a new neutral look. Word, PowerPoint and Excel
+equations are typeset with the bundled STIX Two Math by default (pass
+`officeMath={false}` to keep the old rendering). The viewer's controls, menus
+and dialogs move to a compact, themeable design built on `--ov-*` tokens.
+Check the Changed entries before upgrading: Word page breaks can move, the
+spreadsheet's worksheet dropdown becomes tabs, and a strict Content Security
+Policy must allow `data:` in `connect-src` for equations.
+
 ### Changed
 
 - **Equations are drawn as math.** Word equations, and the equations on PowerPoint slides and Excel sheets (paged or interactive), are now typeset in the bundled STIX Two Math. Before, a Word equation was dropped (see Fixed) and a PowerPoint or Excel equation showed the picture Office saved with it. The font is fetched only for a document that holds an equation, from a `data:` URL inside the math chunk, so a Content Security Policy must allow `data:` in `connect-src` (or `default-src`). Search, copy and screen readers read the equation's text. Pass `officeMath={false}` to `OfficeDoc` or `OfficeFile` to turn this off: a Word equation then shows as linear text and a PowerPoint or Excel equation as its saved picture, which is also what shows if the font cannot be loaded. The slideshow of a local presentation draws equations too, and an animation on an equation plays on the drawn equation. A streamed document follows the server's own setting (`OV_OFFICE_MATH`, off by default), which covers pages, sheet tiles and the streamed slideshow. The low-level `PaintOptions.officeMath`, the worker's render option and the streaming server's setting stay opt-in. The math engine is [`@officeview/omml`](packages/omml/README.md), now also published on its own; officeview bundles it into the lazy math chunk, so nothing extra needs installing.
@@ -531,6 +541,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.12.0]: https://github.com/julianshen/officeview/releases/tag/v0.12.0
 [0.11.0]: https://github.com/julianshen/officeview/releases/tag/v0.11.0
 [0.10.0]: https://github.com/julianshen/officeview/releases/tag/v0.10.0
 [0.9.0]: https://github.com/julianshen/officeview/releases/tag/v0.9.0
