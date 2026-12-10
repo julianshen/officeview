@@ -215,6 +215,16 @@ export function remapDrawings(drawings: readonly XlsxDrawing[], base: PlacementA
       moved.group = { ...node.group, off: { x: node.group.off.x + moved.xEmu - node.xEmu, y: node.group.off.y + moved.yEmu - node.yEmu },
         ext: { width: node.group.ext.width * rx, height: node.group.ext.height * ry } }
     }
+    // The shapes of an equation Choice are painted in place of this saved picture: they move and stretch with it.
+    if (node.mathAlternate) {
+      const rx = w > 0 ? moved.widthEmu / node.widthEmu : 1, ry = h > 0 ? moved.heightEmu / node.heightEmu : 1
+      moved.mathAlternate = { ...node.mathAlternate, choice: node.mathAlternate.choice.map(shape => {
+        const placed = { ...shape, xEmu: moved.xEmu + (shape.xEmu - node.xEmu) * rx, yEmu: moved.yEmu + (shape.yEmu - node.yEmu) * ry, widthEmu: shape.widthEmu * rx, heightEmu: shape.heightEmu * ry }
+        if (shape.group) placed.group = { ...shape.group, off: { x: shape.group.off.x + placed.xEmu - shape.xEmu, y: shape.group.off.y + placed.yEmu - shape.yEmu },
+          ext: { width: shape.group.ext.width * rx, height: shape.group.ext.height * ry } }
+        return placed
+      }) }
+    }
     return moved
   })
   retainDrawingCopyOwners(result, drawings)
