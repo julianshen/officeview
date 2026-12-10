@@ -105,16 +105,36 @@ describe('publish (officeview)', () => {
 
   // Owner-approved 2026-12-07: this test used to pin publish.yml byte for byte (apart from the omml guard line). It now
   // pins what matters, so the release-ref guard below could be added.
-  it('keeps the tag check, the already-published skip and the NPM_TOKEN publish', () => {
+  it('keeps the tag check and the already-published skip, and publishes with no npm token', () => {
     expect(text.split(GUARD).length - 1).toBe(1)
     expect(text).toContain('${TAG#v}')
     expect(text).toContain('npm view "officeview@$version"')
-    expect(text).toContain('NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}')
-    expect(text).toContain('npm publish --provenance --access public')
+    expect(text).not.toContain('NODE_AUTH_TOKEN')
+    expect(text).not.toContain('secrets.')
+    expect(text).toContain('npm publish "$1" --provenance --access public --ignore-scripts')
+  })
+
+  // Owner choice 2026-12-10 (option B): officeview publishes through npm trusted publishing, like publish-omml.yml,
+  // after the NPM_TOKEN publish of v0.12.0 was refused.
+  it('splits a credential-free build job from a publish job that only runs npm through OIDC', () => {
+    const build = jobText(text, 'build'), publish = jobText(text, 'publish')
+    expect(build).toContain('bun install --frozen-lockfile')
+    expect(build).toContain('bun run build')
+    expect(build).toContain('npm pack --ignore-scripts')
+    expect(build).not.toContain('id-token')
+    expect(build).not.toContain('npm publish')
+    expect(publish).toMatch(/^ {4}needs: build$/m)
+    expect(publish).toMatch(/^ {4}if: needs\.build\.outputs\.skip != 'true'$/m)
+    expect(publish).toMatch(/^\s+id-token: write\b/m)
+    expect(publish).toContain('uses: actions/download-artifact@')
+    expect(publish).toMatch(/npm install --global npm@11\.\d+\.\d+$/m)
+    expect(publish).not.toContain('actions/checkout')
+    expect(publish).not.toMatch(/run: bun/)
   })
 
   it('publishes only from main: a manual run must be on main and a release commit must be on main', () => {
-    const publishAt = text.indexOf('npm publish --provenance')
+    const publishAt = text.indexOf('npm publish "$1" --provenance')
+    expect(publishAt).toBeGreaterThan(0)
     expect(text).toMatch(/fetch-depth: 0/)
     expect(text).toMatch(/^\s+REF: \$\{\{ github\.ref \}\}$/m)
     expect(text).toContain('"$REF" != "refs/heads/main"')

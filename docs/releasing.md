@@ -5,7 +5,7 @@ published (or by hand from the Actions tab), and the release tag's prefix decide
 
 | Package | Release tag | Workflow | npm credential |
 | --- | --- | --- | --- |
-| `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | `NPM_TOKEN` |
+| `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | npm trusted publishing (OIDC); no token |
 | `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | npm trusted publishing (OIDC); `NPM_ORG_TOKEN` as a transitional fallback |
 
 An `omml-v*` release does not run the officeview `publish` job, and a `v*` release does not run `publish-omml`.
@@ -17,8 +17,12 @@ Never commit a token; the secrets live in the repository settings.
 2. Create a GitHub release from the UI with a new tag `v<version>`. The tag must match `package.json`: the workflow
    fails with an error if it does not.
 3. Watch the `publish` workflow. It publishes only `main`: a manual run must be on `main`, and a release's commit must
-   be on `main`, or it fails before installing anything. It skips the publish if that version is already on npm, and otherwise runs
-   `npm publish --provenance --access public` (the `prepublishOnly` script runs `bun run build`).
+   be on `main`, or it fails before installing anything. It skips the publish if that version is already on npm. Otherwise
+   its `build` job, which holds no credential, runs `bun run build` and `npm pack`, and its `publish` job downloads that
+   tarball and runs `npm publish <tarball> --provenance --access public --ignore-scripts` through npm trusted
+   publishing. npmjs.com must list this repository and `publish.yml` as a trusted publisher of `officeview`.
+   If a release's publish failed, fix the cause and start the workflow by hand on `main` (Actions → publish → Run
+   workflow): it checks the version is not on npm yet and publishes it.
 
 A `v*` release does not publish `@officeview/omml`. officeview keeps bundling omml into its own `dist`, so an
 officeview install never needs the omml package.
@@ -80,4 +84,4 @@ owner's releases work as before. The protected environment below is still open.
   required reviewer, and bind npm's trusted publisher for `@officeview/omml` to that environment.
 - Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing (its npm
   publisher reads "GitHub Actions"), then drop the fallback line from `publish-omml.yml`.
-- Consider npm trusted publishing for `officeview` too (`publish.yml` still uses `NPM_TOKEN`).
+- Delete the `NPM_TOKEN` repository secret: `publish.yml` no longer reads it.
