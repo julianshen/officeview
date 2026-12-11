@@ -1056,7 +1056,8 @@ class RtfParser {
     }
     flushHex()
     flushHex()
-    return out.replace(/\s+$/, '').replace(/^[ \t]+/, '')
+    // trimEnd strips the same whitespace as /\s+$/ without retrying from every space of a long run.
+    return out.trimEnd().replace(/^[ \t]+/, '')
   }
 
   private skipRestOfGroup(): void {
