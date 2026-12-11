@@ -147,7 +147,7 @@ jobs:
 
       - name: Publish
         run: |
-          set -- pack/officeview-*.tgz
+          set -- ./pack/officeview-*.tgz
           if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
             echo "::error::Expected exactly one officeview tarball in pack/"
             exit 1
