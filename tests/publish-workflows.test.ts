@@ -140,6 +140,12 @@ describe('publish (officeview)', () => {
     expect(glob![1]).toBe('./pack/officeview-*.tgz')
   })
 
+  // Run 48708402638: the OIDC exchange failed without a reason at the default log level, and npm fell back to the
+  // placeholder token that setup-node writes, so the PUT came back as a bare E404. Verbose logging prints the reason.
+  it('publishes with verbose logging, so a failed OIDC exchange says why', () => {
+    expect(jobText(text, 'publish')).toMatch(/npm publish "\$1" --provenance --access public --ignore-scripts --loglevel verbose$/m)
+  })
+
   it('publishes only from main: a manual run must be on main and a release commit must be on main', () => {
     const publishAt = text.indexOf('npm publish "$1" --provenance')
     expect(publishAt).toBeGreaterThan(0)

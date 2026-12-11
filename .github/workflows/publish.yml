@@ -152,4 +152,4 @@ jobs:
             echo "::error::Expected exactly one officeview tarball in pack/"
             exit 1
           fi
-          npm publish "$1" --provenance --access public --ignore-scripts
+          npm publish "$1" --provenance --access public --ignore-scripts --loglevel verbose
