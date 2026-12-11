@@ -129,11 +129,13 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing and provenance
     steps:
+      # No registry-url: setup-node would write an .npmrc with a placeholder NODE_AUTH_TOKEN, and npm falls back to
+      # that token when the OIDC exchange fails, turning the real error into a 404 on PUT. Without it a refused
+      # exchange fails as an authentication error.
       - name: Set up Node for npm publish
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
 
       # Trusted publishing needs npm 11.5.1 or later (Node 22 ships npm 10). Pinned exactly, as in publish-omml.yml.
       - name: Install the pinned npm for trusted publishing
@@ -152,4 +154,5 @@ jobs:
             echo "::error::Expected exactly one officeview tarball in pack/"
             exit 1
           fi
-          npm publish "$1" --provenance --access public --ignore-scripts
+          # --loglevel verbose prints npm's OIDC exchange, including why npmjs.com refused it.
+          npm publish "$1" --provenance --access public --ignore-scripts --loglevel verbose
