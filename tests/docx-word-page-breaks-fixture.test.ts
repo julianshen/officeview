@@ -30,7 +30,8 @@ describe.each(['legacy', 'modern'] as const)('forced page breaks match Word 16.1
   const word = measurements[mode]
 
   it('has as many pages as Word', async () => {
-    expect((await layout(mode)).length).toBe(Math.max(...word.map(line => line.page)))
+    // Word's own count, so a blank page (which has no lines) is counted too
+    expect((await layout(mode)).length).toBe(measurements.pages[mode])
   })
 
   it.each(word.map(line => [line.text, line] as const))('%s', async (text, wordLine) => {

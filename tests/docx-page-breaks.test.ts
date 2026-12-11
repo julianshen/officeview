@@ -125,3 +125,14 @@ describe('the page a manual break starts', () => {
     expect(pages[1].lines[0].yPx).toBe(96)
   })
 })
+
+describe('the empty page a manual break leaves at a section end', () => {
+  const fixed: MeasureFn = (t, style) => t.length * style.fontSizePt * 0.6 * (96 / 72)
+
+  it('is dropped when the next, continuous section has another page size (it could not continue on it)', async () => {
+    const doc = await docx(`<w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr></w:pPr>${text('A')}${PAGE_BREAK}</w:p><w:p>${text('B')}</w:p>`, { lastSectionType: 'continuous' })
+    doc.sections[1].pageSize = { ...doc.sections[1].pageSize, widthTwips: 15840, heightTwips: 12240 }
+    const pages = layoutDocx(doc, fixed)
+    expect(pages.map(page => page.lines.filter(line => line.segs.length).map(line => line.segs.map(seg => seg.text).join('')))).toEqual([['A'], ['B']])
+  })
+})

@@ -1,6 +1,10 @@
 {
   "word": "16.115 (Mac)",
   "date": "2026-12-12",
+  "pages": {
+    "legacy": 10,
+    "modern": 10
+  },
   "legacy": [
     {
       "text": "A1 first paragraph has pageBreakBefore",

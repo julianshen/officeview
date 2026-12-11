@@ -1273,7 +1273,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     // nextPage section. Continuous sections have reused their existing page.
     // The empty page a manual break leaves at the end of a section or of the
     // document is not (Word 16.115); a continuous section goes on on it.
-    const nextContinues = document.sections[sectionIndex + 1]?.type === 'continuous'
+    const next = document.sections[sectionIndex + 1]
+    const nextContinues = next?.type === 'continuous' && twipsToPx(next.pageSize.widthTwips) === widthPx && twipsToPx(next.pageSize.heightTwips) === heightPx
     if (pageHasContent() || startedBy !== 'pageBreak' || nextContinues) pages.push(page)
     previousEndY = y
 
