@@ -8,7 +8,7 @@ import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
 import { blocksHaveMath, documentParagraphs } from './math-blocks'
 import { wordDrawnEquationText } from './math-text'
 import type { XmlNode } from '../core/xml'
-import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
+import { PAGE_BREAK, type DocxBlock, type DocxDocument, type DocxImage, type DocxMath, type DocxParagraph, type DocxSection, type DocxTable, type DocxTableCell, type DocxTableRow, type DocxTextRun, type TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
@@ -100,6 +100,8 @@ export interface LineBox {
   bidi?: boolean
   /** Identity shared by every line of one laid-out paragraph (RECORD_GROUP key). */
   paragraph?: object
+  /** The line ends at a manual page break: the body flow starts a new page after it. */
+  pageBreakAfter?: boolean
 }
 
 export interface PageLayout {
@@ -272,6 +274,8 @@ interface Token {
   display?: { placed: boolean; jc?: DocxMathLayout['jc'] }
   /** Which line of its display equation this is (`Segment.mathLine`). */
   mathLine?: Segment['mathLine']
+  /** A break token for a manual page break. */
+  pageBreak?: boolean
 }
 
 const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, DocxMathLayout | null>>>()
@@ -332,7 +336,7 @@ const refusedTextless = new WeakMap<DocxMathContext, WeakSet<DocxTextRun>>()
 /** The paragraph behind a line's `paragraph` token, kept only for paragraphs holding a text-less equation. */
 const textlessParagraphs = new WeakMap<object, DocxParagraph>()
 
-function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
+function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number, pageBreaks = false): Token[] {
   const tokens: Token[] = []
   const display = math && displayWidth !== undefined && (para.runs.some(run => run.math?.display) || para.inline?.some(item => item.kind === 'math' && item.run.math?.display)) ? displayMathLines(para, defaults, math, displayWidth) : undefined
   const inline = para.inline ?? [
@@ -384,10 +388,13 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
       }
       continue
     }
-    const chunks = run.text.split(/([\t\n])/)
+    const chunks = run.text.split(/([\t\n\f])/)
     for (const chunk of chunks) {
       if (chunk === '\t') tokens.push({ kind: 'tab', text: '', run, style })
       else if (chunk === '\n') tokens.push({ kind: 'break', text: '', run, style })
+      // Word honours a manual page break only in the body flow; in a table cell, header, footer, note or text box it
+      // isn't even a line break (measured in a cell, Word 16.115).
+      else if (chunk === PAGE_BREAK) { if (pageBreaks) tokens.push({ kind: 'break', text: '', run, style, pageBreak: true }) }
       else if (chunk.length > 0) tokens.push({ kind: 'text', text: chunk, run, style })
     }
   }
@@ -413,6 +420,8 @@ function layoutParagraph(
     floatBands?: (yTop: number, yBottom: number) => Array<{ x: number; width: number }> | undefined
     /** Draw inline equations (set once the math font is loaded); without it they stay linear text. */
     math?: DocxMathContext
+    /** The body flow: a manual page break ends its line with `pageBreakAfter`. Elsewhere it is dropped. */
+    pageBreaks?: boolean
   }
 ): { lines: LineBox[]; endY: number } {
   const lines: LineBox[] = []
@@ -732,7 +741,7 @@ function layoutParagraph(
     return true
   }
 
-  const tokens = tokenize(para, defaults, opts.math, fullUsable)
+  const tokens = tokenize(para, defaults, opts.math, fullUsable, opts.pageBreaks)
   let firstLine = true
 
   for (let i = 0; i < tokens.length; i++) {
@@ -805,6 +814,7 @@ function layoutParagraph(
       // a line the break leaves without text is set in the break's own run style
       breakStyle = token.style
       flush(false)
+      if (token.pageBreak) lines[lines.length - 1].pageBreakAfter = true
       firstLine = false
       continue
     }
@@ -1063,16 +1073,29 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       return result
     }
     page = makePage(continuousPage)
+    const pageHasContent = () => page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0
     const commitPage = () => {
-      if (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0) pages.push(page)
+      if (pageHasContent()) pages.push(page)
       page = makePage()
     }
+    // Why the current, still empty page was started: Word drops the spacing before at its top after a manual break,
+    // and after pageBreakBefore from compatibility mode 15 (Word 2013) on (measured in Word 16.115).
+    let startedBy: 'pageBreak' | 'pageBreakBefore' | undefined
+    const dropsSpacingBefore = () => !pageHasContent() && (startedBy === 'pageBreak' || (startedBy === 'pageBreakBefore' && (document.compatibilityMode ?? 0) >= 15))
+    /** Word breaks before a table row only for pageBreakBefore on the first paragraph of its first cell. */
+    const rowBreaksBefore = (row: DocxTableRow) => !!row.cells[0]?.paragraphs[0]?.pageBreakBefore
 
     const blocks = section.blocks ?? section.paragraphs.map((paragraph) => ({ kind: 'p' as const, paragraph }))
     for (const block of blocks) {
       if (block.kind === 'p') {
         const para = block.paragraph
-        y += twipsToPx(para.spacingBeforeTwips ?? 0)
+        // A break at the top of a page that holds nothing yet adds no page (Word never shows that blank page).
+        if (para.pageBreakBefore && pageHasContent()) {
+          commitPage()
+          startedBy = 'pageBreakBefore'
+        }
+        if (!dropsSpacingBefore()) y += twipsToPx(para.spacingBeforeTwips ?? 0)
+        startedBy = undefined
         // Floating images anchor to this paragraph: place them first so the
         // paragraph's own text (and everything after it) can wrap around them.
         // They stay on the page where the anchor starts, even if the text
@@ -1104,14 +1127,28 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           defaults,
           // body text flows beside floating objects that wrap square/tight
           floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
-          math
+          math,
+          pageBreaks: true
         })
         // Lines carry absolute y measured from the section start. Any line
         // past contentBottom rolls onto a fresh page, rebased to the top
         // margin; the same shift applies to the paragraph's remaining lines
-        // and to the running flow position.
+        // and to the running flow position. A line after a manual page break
+        // starts a fresh page the same way.
         let shift = 0
-        for (const line of lines) {
+        let breakPending = false
+        let endsAtBreak = false
+        for (const [index, line] of lines.entries()) {
+          if (breakPending) {
+            breakPending = false
+            commitPage()
+            shift = contentTop - line.yPx
+            // The paragraph mark after a break that ends its paragraph takes no line on the new page.
+            if (index === lines.length - 1 && line.segs.length === 0 && !line.inlineImages?.length) {
+              endsAtBreak = true
+              break
+            }
+          }
           if (
             line.yPx + shift + line.heightPx > contentBottom &&
             (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
@@ -1133,6 +1170,13 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               yPx: line.yPx + shift,
               baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + shift
             })
+          if (line.pageBreakAfter) breakPending = true
+        }
+        if (breakPending) commitPage()
+        if (endsAtBreak || breakPending) {
+          // the new page starts at its top; the paragraph's spacing after stays with the old one
+          startedBy = 'pageBreak'
+          continue
         }
         y = endY + shift
         y += twipsToPx(para.spacingAfterTwips ?? 0)
@@ -1143,16 +1187,20 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       const table = autoWidthTable(block.table, measure, defaults, contentWidth)
       const tableX = m.left + twipsToPx(table.indentTwips ?? 0)
       const hasHeader = table.rows.some((r) => r.isHeader)
-      const pageHasContent = () => page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0
+      startedBy = undefined
       let fromRow = 0
       let firstChunk = true
       while (fromRow < table.rows.length) {
+        if (rowBreaksBefore(table.rows[fromRow]) && pageHasContent()) commitPage()
+        const nextBreak = table.rows.findIndex((row, i) => i > fromRow && rowBreaksBefore(row))
+        const stopBeforeRow = nextBreak < 0 ? undefined : nextBreak
         let chunk = layoutTableRows(table, measure, defaults, {
           fromRow,
           repeatHeader: !firstChunk && hasHeader,
           maxHeightPx: contentBottom - y,
           allowFirstRowOverflow: !pageHasContent(),
-          math
+          math,
+          stopBeforeRow
         })
         if (chunk.consumedRows === 0 && pageHasContent()) {
           // not even one row fits in the remaining space — start a new page
@@ -1162,7 +1210,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             repeatHeader: !firstChunk && hasHeader,
             maxHeightPx: contentBottom - y,
             allowFirstRowOverflow: true,
-            math
+            math,
+            stopBeforeRow
           })
         }
         for (const line of chunk.lines) {
@@ -2564,7 +2613,7 @@ function layoutTableRows(
   table: DocxTable,
   measure: MeasureFn,
   defaults: { fontFamily: string; fontSizePt: number },
-  opts: { fromRow: number; repeatHeader: boolean; maxHeightPx: number; allowFirstRowOverflow: boolean; math?: DocxMathContext }
+  opts: { fromRow: number; repeatHeader: boolean; maxHeightPx: number; allowFirstRowOverflow: boolean; math?: DocxMathContext; stopBeforeRow?: number }
 ): { lines: LineBox[]; rows: TableRowBox[]; floatingAnchors: FloatingCellAnchor[]; widthPx: number; heightPx: number; consumedRows: number } {
   const lines: LineBox[] = []
   const floatingAnchors: FloatingCellAnchor[] = []
@@ -2601,6 +2650,8 @@ function layoutTableRows(
   const finalDirectionLayouts: Array<{ box: TableCellBox; start: number; count: number; project: (height: number) => LineBox[] }> = []
 
   for (const { row, rowIndex, counts } of queue) {
+    // a row that starts a new page ends this chunk
+    if (counts && opts.stopBeforeRow !== undefined && rowIndex >= opts.stopBeforeRow) break
     // lay the row into temporary coordinates (relative to its own top)
     const entries: Array<{
       cellBox: TableCellBox

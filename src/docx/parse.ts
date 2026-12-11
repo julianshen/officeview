@@ -15,6 +15,7 @@ import { DOCUMENT_DRAWING_NODE_LIMIT, contentDiagnostic, drawingPartContext, par
 import { parseVmlContainer, type VmlNode } from '../drawing/vml'
 import { OFFICE_MATH_NS, equationRPr, ommlLinearText, symbolText } from './math-text'
 
+import { PAGE_BREAK } from './types'
 import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxInline, DocxMath, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
 
 /** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
@@ -113,6 +114,11 @@ function drawingReservation(pkg: OfficePackage, part: string): (drawing?: DocxDr
   return drawing => drawing ? reserveDrawingContent(pkg, drawing, part) : reserveDrawingNode(drawingPartContext(pkg), part)
 }
 
+/** A w:br's text: a manual page break is PAGE_BREAK, every other break (line, column) a line break. */
+function breakText(br: XmlNode): string {
+  return attrs(br).type === 'page' ? PAGE_BREAK : '\n'
+}
+
 interface FieldAwareRun extends DocxTextRun {
   _fldChar?: string
   _instr?: string
@@ -146,7 +152,7 @@ function parseRun(r: XmlNode, inherited?: Partial<DocxTextRun>, context?: Paragr
       run.text += '\t'
       hasNonSymText = true
     } else if (name === 'br') {
-      run.text += '\n'
+      run.text += breakText(child)
       hasNonSymText = true
     } else if (name === 'sym') {
       // Symbol font character (<w:sym w:font w:char="hex">): preserved as the
@@ -489,7 +495,7 @@ export function parseParagraph(
           for (const [tag, child] of orderedChildren(node)) {
             if (tag === 't') addRun({ ...run, text: textOf(child), breakBefore: undefined })
             else if (tag === 'tab') addRun({ ...run, text: '\t', breakBefore: undefined })
-            else if (tag === 'br') addRun({ ...run, text: '\n', breakBefore: undefined })
+            else if (tag === 'br') addRun({ ...run, text: breakText(child), breakBefore: undefined })
             else if (tag === 'sym') {
               const text = symbolText(child)
               if (text) addRun({ ...run, text, breakBefore: undefined })
@@ -1478,7 +1484,7 @@ async function loadCommentsPart(
   }
 }
 
-async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode }> {
+async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number }> {
   try {
     const rel = [...docRels.values()].find(r => r.type.endsWith('/settings'))
     const defaultPath = 'word/settings.xml'
@@ -1489,8 +1495,11 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     const part = await pkg.xml(path)
     if (!part) return {}
     const autoHyphen = getChildren(part, 'autoHyphenation')[0]
-    const out: { autoHyphenation?: boolean; mathPr?: XmlNode } = {}
+    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number } = {}
     if (autoHyphen) out.autoHyphenation = !['0', 'false', 'off'].includes(attrs(autoHyphen).val as string)
+    const mode = getChildren(getChildren(part, 'compat')[0], 'compatSetting').map(attrs)
+      .find(a => a.name === 'compatibilityMode' && a.uri === 'http://schemas.microsoft.com/office/word')?.val
+    if (mode !== undefined && /^\s*\d+\s*$/.test(mode)) out.compatibilityMode = Number(mode)
     // The ordered reader records namespaces on every element, which the OMML package needs to recognise m:mathPr's children.
     const mathPr = getChildren(await pkg.xmlOrdered(path), 'mathPr')[0]
     if (mathPr) out.mathPr = mathPr
@@ -1690,6 +1699,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     comments,
     commentDiagnostics,
     autoHyphenation: settings.autoHyphenation,
+    compatibilityMode: settings.compatibilityMode,
     mathPr: settings.mathPr,
   }
 }

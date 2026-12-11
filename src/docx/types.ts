@@ -28,6 +28,8 @@ export interface DocxTextRun {
   highlight?: string
   tabWidths?: number[]
   breakBefore?: boolean
+  // A manual page break (w:br w:type="page") is a form feed (PAGE_BREAK) in `text`; layout breaks the page there in
+  // the body flow and drops it everywhere else.
   /** Field instruction (e.g. 'PAGE', 'NUMPAGES') resolved at paint time. */
   field?: string
   /** Explicit DrawingML / w14:noFill suppresses glyph paint while retaining logical text. */
@@ -138,6 +140,8 @@ export interface DocxParagraph {
   dropCap?: 'drop' | 'margin'
   /** Suppress automatic hyphenation for this paragraph (w:suppressAutoHyphens) */
   suppressAutoHyphens?: boolean
+  /** w:pageBreakBefore, direct or from the paragraph's style: the paragraph starts a new page in the body flow. */
+  pageBreakBefore?: boolean
   /** Unsupported appearance or warp diagnostics associated with this paragraph */
   diagnostics?: Array<{ kind: 'unsupported-text-alignment' | 'unsupported-text-appearance' | 'unsupported-text-warp' | 'unsupported-math'; feature: string; message: string }>
 }
@@ -224,6 +228,8 @@ export interface DocxDocument {
   commentDiagnostics?: Array<{ id: number; author?: string; text: string }>
   /** Document-level automatic hyphenation setting */
   autoHyphenation?: boolean
+  /** settings.xml `w:compatSetting compatibilityMode` (15 = Word 2013 and later); unset when the document has none. */
+  compatibilityMode?: number
   /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
   mathPr?: XmlNode
 }
@@ -293,3 +299,6 @@ export interface DocxTable {
 
 /** A flow content block: paragraph or table, in document order. */
 export type DocxBlock = { kind: 'p'; paragraph: DocxParagraph } | { kind: 'table'; table: DocxTable }
+
+/** A manual page break (w:br w:type="page") inside a run's text. */
+export const PAGE_BREAK = '\f'
