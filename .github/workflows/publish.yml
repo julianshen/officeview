@@ -129,9 +129,9 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing and provenance
     steps:
-      # No registry-url: setup-node would write an .npmrc with a placeholder NODE_AUTH_TOKEN, and npm falls back to
-      # that token when the OIDC exchange fails, turning the real error into a 404 on PUT. Without it a refused
-      # exchange fails as an authentication error.
+      # No registry setting here on purpose: given one, setup-node writes an .npmrc holding a placeholder token, and npm
+      # falls back to it when the OIDC exchange is refused, so the run ends in a 404 on PUT with no reason. Without
+      # it a refused exchange fails as missing authentication.
       - name: Set up Node for npm publish
         uses: actions/setup-node@v4
         with:

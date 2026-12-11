@@ -203,3 +203,18 @@ describe('publish-omml publishes through npm trusted publishing', () => {
     expect(refuse).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
   })
 })
+
+// Run 48708402638: setup-node's registry-url wrote an .npmrc with a placeholder token; npm fell back to it when the OIDC
+// exchange was refused, so the run ended in a 404 on PUT with no reason given.
+describe('publish (officeview) shows why a trusted-publishing login is refused', () => {
+  const publish = jobText(read('publish.yml'), 'publish')
+
+  it('sets up Node without a registry-url, so no placeholder token is written', () => {
+    expect(publish).toContain('uses: actions/setup-node@')
+    expect(publish).not.toMatch(/registry-url/)
+  })
+
+  it('publishes with verbose logging, which prints the OIDC exchange', () => {
+    expect(publish).toMatch(/npm publish "\$1" --provenance --access public --ignore-scripts --loglevel verbose$/m)
+  })
+})
