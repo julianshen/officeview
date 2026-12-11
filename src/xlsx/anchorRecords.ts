@@ -15,10 +15,10 @@ export const ANCHOR_ELEMENTS: ReadonlySet<string> = new Set(['oneCellAnchor', 't
 
 /** Local name of a drawing part's document element; only `wsDr` holds anchors. */
 export const DRAWING_ROOT = 'wsDr'
-/** Document element local name of an XML text (prolog, comments and doctype skipped). A doctype ends at its first
- * `>`, so one with an internal subset yields no name (OOXML parts carry no DTD). The prolog is read one construct at
- * a time, never by a backtracking regex: the text comes from the document, and a pattern that retries every way of
- * splitting the prolog takes time exponential in its length. */
+/** Document element local name of an XML text (prolog, comments and doctype skipped). Each prolog construct ends at
+ * its first terminator; a doctype at its first `>`, so one with an internal subset yields no name (OOXML parts carry
+ * no DTD). The prolog is read one construct at a time, never by a backtracking regex: the text comes from the
+ * document, and a pattern that retries every way of splitting the prolog takes time exponential in its length. */
 export function rootLocalName(xml: string): string | undefined {
   let i = xml.charCodeAt(0) === 0xfeff ? 1 : 0
   for (;;) {

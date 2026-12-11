@@ -33,6 +33,7 @@ describe('rootLocalName', () => {
     ['comments and processing instructions', '<?xml version="1.0"?><!-- a > b --><?pi x?>\r\n\t<c:chartSpace/>', 'chartSpace'],
     ['doctype without an internal subset', '<?xml version="1.0"?><!DOCTYPE wsDr SYSTEM "x.dtd"><wsDr/>', 'wsDr'],
     ['doctype with an internal subset ends at the first >', '<!DOCTYPE r [<!ELEMENT r ANY>]><wsDr/>', undefined],
+    ['each prolog construct ends at its first terminator', '<?a?>]<?b?><wsDr/>', undefined],
     ['unterminated processing instruction', '<?xml version="1.0"', undefined],
     ['unterminated comment', '<!-- <wsDr/>', undefined],
     ['text before the root', 'x<wsDr/>', undefined],
