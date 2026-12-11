@@ -51,7 +51,9 @@ const BODY = [
   para(text('T5 after second table')),
   para(text('H0 last paragraph of section 1'), { tail: `<w:sectPr><w:type w:val="nextPage"/>${PG}</w:sectPr>` }),
   para(text('H1 first paragraph of section 2 with pageBreakBefore'), { lead: PBB }),
-  para(text('I1 end')),
+  para(text('J0 section 2 ends with a break') + PAGE_BREAK, { tail: `<w:sectPr><w:type w:val="nextPage"/>${PG}</w:sectPr>` }),
+  para(text('J1 first paragraph of section 3')),
+  para(text('I1 end, the document ends with a break') + PAGE_BREAK),
 ].join('')
 
 const DOCUMENT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W_NS}"><w:body>${BODY}<w:sectPr>${PG}</w:sectPr></w:body></w:document>`

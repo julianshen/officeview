@@ -9,13 +9,15 @@ import { paintDrawing } from '../src/docx/drawing'
 import { createMeasurer, layoutDocx, renderPages } from '../src/docx/layout'
 import { parseDocx } from '../src/docx/parse'
 import type { DocxDrawing } from '../src/docx/types'
+import { RECORD_TEXT } from '../src/core/text-recording'
+import type { MeasureFn } from '../src/docx/layout'
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const text = (s: string) => `<w:r><w:t xml:space="preserve">${s}</w:t></w:r>`
 const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>'
 
-async function docx(body: string, parts: { header?: string; styles?: string; settings?: string } = {}) {
+async function docx(body: string, parts: { header?: string; styles?: string; settings?: string; lastSectionType?: string } = {}) {
   const zip = new JSZip()
   const ct = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${ct}.document.main+xml"/>${parts.header ? `<Override PartName="/word/header1.xml" ContentType="${ct}.header+xml"/>` : ''}${parts.styles ? `<Override PartName="/word/styles.xml" ContentType="${ct}.styles+xml"/>` : ''}${parts.settings ? `<Override PartName="/word/settings.xml" ContentType="${ct}.settings+xml"/>` : ''}</Types>`)
@@ -24,7 +26,7 @@ async function docx(body: string, parts: { header?: string; styles?: string; set
   if (parts.header) zip.file('word/header1.xml', `<w:hdr xmlns:w="${W}">${parts.header}</w:hdr>`)
   if (parts.styles) zip.file('word/styles.xml', `<w:styles xmlns:w="${W}">${parts.styles}</w:styles>`)
   if (parts.settings) zip.file('word/settings.xml', `<w:settings xmlns:w="${W}">${parts.settings}</w:settings>`)
-  const sect = `<w:sectPr>${parts.header ? `<w:headerReference w:type="default" r:id="hdr" xmlns:r="${REL}"/>` : ''}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>`
+  const sect = `<w:sectPr>${parts.lastSectionType ? `<w:type w:val="${parts.lastSectionType}"/>` : ''}${parts.header ? `<w:headerReference w:type="default" r:id="hdr" xmlns:r="${REL}"/>` : ''}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>`
   zip.file('word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}${sect}</w:body></w:document>`)
   return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
 }
@@ -47,15 +49,20 @@ describe('a manual page break outside the body flow', () => {
     expect(head1 && head2 && head1.y).toBe(head2?.y)
   })
 
-  it('in a Word text box is dropped from the painted text', () => {
-    const drawn: string[] = []
-    const ctx = createCanvas(200, 100).getContext('2d')
-    ctx.fillText = (s: string) => { drawn.push(s) }
-    const drawing: DocxDrawing = { kind: 'textbox', paragraphs: [{ runs: [{ text: 'Box1\fBox2' }], images: [], align: 'left' }], fontFamily: 'Calibri', fontSizePt: 12, insets: { left: 0, right: 0, top: 0, bottom: 0 } }
-    paintDrawing(drawing, ctx as never, 200, 100)
-    expect(drawn.join('')).toContain('Box1')
-    expect(drawn.join('')).toContain('Box2')
-    expect(drawn.some(s => s.includes('\f'))).toBe(false)
+  it('in a Word text box is dropped: painted and recorded as if it were not there', () => {
+    const paint = (text: string) => {
+      const ctx = createCanvas(400, 100).getContext('2d')
+      const drawn: Array<[string, number]> = [], recorded: string[] = []
+      const fill = ctx.fillText.bind(ctx)
+      ctx.fillText = (s: string, x: number, y: number) => { drawn.push([s, Math.round(x)]); fill(s, x, y) }
+      Object.assign(ctx, { [RECORD_TEXT]: (s: string) => { recorded.push(s) } })
+      const drawing: DocxDrawing = { kind: 'textbox', paragraphs: [{ runs: [{ text }], images: [], align: 'left' }], fontFamily: 'Calibri', fontSizePt: 12, insets: { left: 0, right: 0, top: 0, bottom: 0 } }
+      paintDrawing(drawing, ctx as never, 400, 100)
+      return { drawn, recorded }
+    }
+    const withBreak = paint('Box1\fBox2'), without = paint('Box1Box2')
+    expect(withBreak.drawn).toEqual(without.drawn)
+    expect(withBreak.recorded.join('')).toBe(without.recorded.join(''))
   })
 })
 
@@ -84,5 +91,37 @@ describe('compatibility mode', () => {
   it('ignores another setting, another namespace, and a value that is not a number', async () => {
     for (const settings of [compat('overrideTableStyleFontSizeAndJustification', WORD, '1'), compat('compatibilityMode', 'urn:other', '15'), compat('compatibilityMode', WORD, 'x')])
       expect((await docx(`<w:p>${text('x')}</w:p>`, { settings })).compatibilityMode).toBeUndefined()
+  })
+})
+
+describe('the page a manual break starts', () => {
+  // 0.6 em per character: line widths don't depend on the fonts installed
+  const fixed: MeasureFn = (t, style) => t.length * style.fontSizePt * 0.6 * (96 / 72)
+  const NS = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+  it("lays the text after the break out against the new page's floats, not the old page's", async () => {
+    const png = createCanvas(20, 20).toBuffer('image/png')
+    const zip = new JSZip()
+    zip.file('[Content_Types].xml', `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>`)
+    zip.file('_rels/.rels', `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+    zip.file('word/media/image1.png', png)
+    zip.file('word/_rels/document.xml.rels', `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="img" Type="${REL}/image" Target="media/image1.png"/></Relationships>`)
+    // a 192 px square-wrapped float on page 1, 96 px down, then a paragraph whose text after a manual break fills page 2's top
+    const float = `<w:r><w:drawing><wp:anchor behindDoc="0" relativeHeight="5"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1828800</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV><wp:extent cx="1828800" cy="1828800"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="F"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="img"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="1828800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`
+    zip.file('word/document.xml', `<w:document xmlns:w="${W}" ${NS}><w:body><w:p>${float}${text('anchor')}</w:p><w:p>${text('x')}${PAGE_BREAK}${text('tail '.repeat(60).trim())}</w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr></w:body></w:document>`)
+    const pages = layoutDocx(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), fixed)
+    expect(pages).toHaveLength(2)
+    expect(pages[0].images).toHaveLength(1)
+    expect(pages[1].images).toHaveLength(0)
+    expect(pages[1].lines.length).toBeGreaterThan(1)
+    for (const line of pages[1].lines) expect(line.contentWidthPx).toBe(624)
+  })
+
+  it('drops the spacing before at its top across a continuous section break', async () => {
+    // a section's type is on the w:sectPr that ends it: the second section, ending the body, is the continuous one
+    const doc = await docx(`<w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr></w:pPr>${text('A')}${PAGE_BREAK}</w:p><w:p><w:pPr><w:spacing w:before="720"/></w:pPr>${text('B')}</w:p>`, { lastSectionType: 'continuous' })
+    const pages = layoutDocx(doc, fixed)
+    expect(pages).toHaveLength(2)
+    expect(pages[1].lines[0].yPx).toBe(96)
   })
 })

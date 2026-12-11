@@ -118,8 +118,18 @@
       "topPt": 72.35
     },
     {
-      "text": "I1 end",
+      "text": "J0 section 2 ends with a break",
       "page": 9,
+      "topPt": 86.03
+    },
+    {
+      "text": "J1 first paragraph of section 3",
+      "page": 10,
+      "topPt": 72.35
+    },
+    {
+      "text": "I1 end, the document ends with a break",
+      "page": 10,
       "topPt": 86.03
     }
   ],
@@ -240,8 +250,18 @@
       "topPt": 72.35
     },
     {
-      "text": "I1 end",
+      "text": "J0 section 2 ends with a break",
       "page": 9,
+      "topPt": 86.03
+    },
+    {
+      "text": "J1 first paragraph of section 3",
+      "page": 10,
+      "topPt": 72.35
+    },
+    {
+      "text": "I1 end, the document ends with a break",
+      "page": 10,
       "topPt": 86.03
     }
   ]

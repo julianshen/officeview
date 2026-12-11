@@ -2,7 +2,7 @@
 import { attrs, getChildren, orderedChildren, type XmlNode } from '../core/xml'
 import type { OfficePackage } from '../core/zip'
 import { emuToPx } from '../core/geometry'
-import type { DocxDrawing, DocxDrawingShape, DocxImage, DocxParagraph, DocxTextRun } from './types'
+import { PAGE_BREAK, type DocxDrawing, type DocxDrawingShape, type DocxImage, type DocxParagraph, type DocxTextRun } from './types'
 import { fontFamilyCss, type DocxTheme } from './styles'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -184,14 +184,16 @@ function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: C
           inlineSlots.push({ id, sourceOffset, width, height })
         } else {
           const run = item.run
+          // Word ignores a manual page break in a text box (as in a table cell)
+          const text = run.text.split(PAGE_BREAK).join('')
           const family = run.fontFamily ?? drawing.fontFamily
           // Keep authored shaped runs intact. Only actual physical slot/run
           // boundaries split text; an image never becomes a source character.
-          runs.push({ text: run.text, fontSizePt: run.fontSizePt ?? drawing.fontSizePt, fontFamily: family,
+          runs.push({ text, fontSizePt: run.fontSizePt ?? drawing.fontSizePt, fontFamily: family,
             fontFamilyEastAsia: family, fontFamilyComplexScript: family,
             color: run.color ? textColor(run.color) : undefined, bold: run.bold, italic: run.italic,
             noFill: run.noFill, textFill: run.textFill, textOutline: run.textOutline, textShadow: run.textShadow })
-          own.push(run); sourceOffset += run.text.length
+          own.push(run); sourceOffset += text.length
         }
       }
       sources.push(own)

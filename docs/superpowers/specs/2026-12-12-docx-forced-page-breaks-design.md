@@ -26,11 +26,15 @@ Fixture: `tests/fixtures/word-page-breaks/` (documents in `docs.ts`, Word's line
 6. In a table, a row starts a new page when the first paragraph of its first cell has `pageBreakBefore`. That applies
    to row 1 too, which moves the whole table. Any other cell paragraph's `pageBreakBefore` is ignored.
 7. A manual break inside a table cell is ignored completely; it doesn't even start a new line.
+8. A manual break at the end of a section (before a next-page section break) or as the document's last content adds
+   no blank page.
 
 ## Approaches
 - **A: Flags in the model, decided in the page-flow loop (chosen).** The parser marks `pageBreakBefore` on the
-  paragraph and a page-break run. `layoutDocxPass`, which already commits a page for overflow and sections, breaks
-  before the paragraph or between the lines either side of a manual break. Cells and other stories drop the run.
+  paragraph and puts a manual break in the run text as a form feed. `layoutDocxPass`, which already commits a page
+  for overflow and sections, breaks before the paragraph. It also splits a body paragraph at its manual breaks and
+  lays each part out on its own page, so the text after a break wraps around that page's floats. Cells, headers,
+  footers and text boxes drop the form feed.
 - B: Split paragraphs at manual breaks in the parser. Rejected: it would duplicate paragraph-level state (list
   markers, numbering, spacing after) and change paragraph counts used by search and accessibility.
 - C: Treat each break as a section boundary. Rejected: sections reset headers and footers, and page numbering would
