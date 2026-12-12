@@ -421,6 +421,8 @@ function layoutParagraph(
     floatBands?: (yTop: number, yBottom: number) => Array<{ x: number; width: number }> | undefined
     /** Where a line spanning yTop..yBottom must move down to, to clear the floats text may not sit beside. */
     clearBelow?: (yTop: number, yBottom: number) => number | undefined
+    /** The nearest bottom (distB included) of the floats text wraps beside on yTop..yBottom: where the bands change. */
+    floatEdge?: (yTop: number, yBottom: number) => number | undefined
     /** Draw inline equations (set once the math font is loaded); without it they stay linear text. */
     math?: DocxMathContext
   }
@@ -485,27 +487,39 @@ function layoutParagraph(
   }
   let lineX = contentX
   let lineUsable = fullUsable
-  const refreshBand = (): void => {
+  /** Places the line's start among the floats; `need` is the width of what the line starts with. */
+  const refreshBand = (need = 0): void => {
     if (segs.length > 0 || inlineImages.length > 0) return // this line is already positioned
-    // a top-and-bottom float takes the full width: the line starts below it (each move may meet another float)
-    for (let to = opts.clearBelow?.(y, y + lineHeightEstimate()); to !== undefined && to > y; to = opts.clearBelow?.(y, y + lineHeightEstimate())) y = to
-    const bands = opts.floatBands?.(y, y + lineHeightEstimate())
-    let best: { x: number; width: number } | undefined
-    if (bands) {
+    for (;;) {
+      // a top-and-bottom float takes the full width: the line starts below it
+      const below = opts.clearBelow?.(y, y + lineHeightEstimate())
+      if (below !== undefined && below > y) {
+        y = below
+        continue
+      }
+      const bands = opts.floatBands?.(y, y + lineHeightEstimate())
+      if (!bands) {
+        lineX = contentX
+        lineUsable = fullUsable
+        return
+      }
+      let best: { x: number; width: number } | undefined
       for (const b of bands) if (!best || b.width > best.width) best = b
-    }
-    // no bands at all, or nothing left to write into: fall back to the column
-    // rather than dropping the paragraph's text
-    if (!best || best.width <= 0) {
-      lineX = contentX
-      lineUsable = fullUsable
-      return
-    }
-    lineX = best.x
-    lineUsable = Math.min(fullUsable, best.width - indentLeft - indentRight - markerGutter)
-    if (lineUsable <= 0) {
-      lineX = contentX
-      lineUsable = fullUsable
+      const usable = best ? Math.min(fullUsable, best.width - indentLeft - indentRight - markerGutter) : 0
+      // As Word does (measured in Word 16.115): text uses the space beside a float only when what starts the line
+      // fits there; otherwise the line moves down to where the float ends, never over the picture.
+      if (best && usable > 0 && usable >= need) {
+        lineX = best.x
+        lineUsable = usable
+        return
+      }
+      const edge = opts.floatEdge?.(y, y + lineHeightEstimate())
+      if (edge === undefined || edge <= y) {
+        lineX = contentX
+        lineUsable = fullUsable
+        return
+      }
+      y = edge
     }
   }
 
@@ -710,7 +724,7 @@ function layoutParagraph(
   const pushWord = (word: string, run: DocxTextRun, style: RunStyle): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
     const w = measure(cleanWord, style)
-    refreshBand()
+    refreshBand(w)
     // An oversized word on an empty line still attempts a soft-hyphen break;
     // words with no usable break fall through to whole-word overflow so the
     // retry in the caller always makes progress (no empty-line retry loop).
@@ -1115,6 +1129,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           // body text flows beside floating objects that wrap square/tight
           floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
           clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
+          floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
           math
         })
         // Lines carry absolute y measured from the section start. Any line
@@ -2080,6 +2095,19 @@ function floatingBox(f: DocxFloating): NonNullable<ImageBox['floating']> {
 }
 
 const DEFAULT_DIST_PX = { top: 0, bottom: 0, left: WRAP_GAP_PX, right: WRAP_GAP_PX }
+
+/** The nearest bottom (distB included) of the square/tight floats overlapping `yTop`..`yBottom`, or undefined. */
+export function nextWrapEdge(floats: ImageBox[], yTop: number, yBottom: number): number | undefined {
+  let edge: number | undefined
+  for (const f of floats) {
+    if (f.floating?.wrap !== 'square' && f.floating?.wrap !== 'tight') continue
+    const d = f.floating.distPx ?? DEFAULT_DIST_PX
+    const top = f.yPx - d.top
+    const bottom = f.yPx + f.heightPx + d.bottom
+    if (top < yBottom && bottom > yTop) edge = Math.min(edge ?? bottom, bottom)
+  }
+  return edge
+}
 
 /**
  * Where a line spanning `yTop`..`yBottom` must move down to so it clears every top-and-bottom float (each extended by

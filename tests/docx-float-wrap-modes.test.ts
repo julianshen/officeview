@@ -22,6 +22,10 @@ interface Anchor {
   h: number
   /** distT/distB/distL/distR in px; absent attributes are left out of the XML. */
   dist?: { top?: number; bottom?: number; left?: number; right?: number }
+  /** Paragraphs after the anchor paragraph, as XML. */
+  after?: string
+  /** How many 'tail' words follow the picture in its paragraph (default 300). */
+  tailWords?: number
 }
 
 /** A lead paragraph, the anchor paragraph (picture + 'tail' words) and nothing else, on a Letter page with 1in margins. */
@@ -42,7 +46,7 @@ async function docWith(a: Anchor) {
       <wp:extent cx="${a.w * EMU_PER_PX}" cy="${a.h * EMU_PER_PX}"/>${a.wrap}<wp:docPr id="1" name="Float"/>
       <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="img"/><pic:cNvPicPr/></pic:nvPicPr>
         <pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${a.w * EMU_PER_PX}" cy="${a.h * EMU_PER_PX}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>
-    </wp:anchor></w:drawing></w:r><w:r><w:t>${'tail '.repeat(300).trim()}</w:t></w:r></w:p>
+    </wp:anchor></w:drawing></w:r>${a.tailWords === 0 ? '' : `<w:r><w:t>${'tail '.repeat(a.tailWords ?? 300).trim()}</w:t></w:r>`}</w:p>${a.after ?? ''}
     <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
   </w:body></w:document>`)
   return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
@@ -143,5 +147,43 @@ describe('top-and-bottom wrap', () => {
   it('keeps distT clear above the picture', async () => {
     const { box, tail } = await laidOut({ wrap: '<wp:wrapTopAndBottom/>', x: 200, y: 48, w: 160, h: 96, dist: { top: 20, bottom: 0 } })
     for (const l of tail) expect(overlaps(l, box.yPx - 20, box.yPx + box.heightPx)).toBe(false)
+  })
+})
+
+describe('a gap beside a float too narrow for the next word', () => {
+  // measureFixed makes 'tail' 38.4 px wide
+  it('stays empty: the lines move down to where the picture ends (Word 16.115, 18 pt gap)', async () => {
+    const { box, tail } = await laidOut({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 36, y: 0, w: CONTENT_W - 36, h: 96, dist: { left: 12, right: 0 } })
+    const pictureBottom = box.yPx + box.heightPx
+    for (const l of tail) expect(overlaps(l, box.yPx, pictureBottom)).toBe(false)
+    expect(tail[0].yPx).toBeCloseTo(pictureBottom, 5)
+  })
+
+  it('takes one word per line when one fits (Word 16.115, 36 pt gap)', async () => {
+    const { box, tail } = await laidOut({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 60, y: 0, w: CONTENT_W - 60, h: 96, dist: { left: 12, right: 0 } })
+    const beside = tail.filter(l => overlaps(l, box.yPx, box.yPx + box.heightPx))
+    expect(beside.length).toBeGreaterThan(0)
+    for (const l of beside) {
+      expect(l.xPx).toBe(CONTENT_X)
+      expect(l.segs.filter(s => s.text === 'tail')).toHaveLength(1)
+      expect(rightOf(l)).toBeLessThanOrEqual(box.xPx - 12 + 0.5)
+    }
+  })
+
+  it('a float across the whole column leaves no line over it', async () => {
+    const { box, tail } = await laidOut({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 0, y: 24, w: CONTENT_W, h: 96 })
+    for (const l of tail) expect(overlaps(l, box.yPx, box.yPx + box.heightPx)).toBe(false)
+  })
+
+  it('an empty paragraph beside a float moves below it too', async () => {
+    // the anchor paragraph holds only the picture, so it and the empty paragraphs after it fall beside the picture
+    for (const wrap of ['<wp:wrapTopAndBottom/>', '<wp:wrapSquare wrapText="bothSides"/>']) {
+      const doc = await docWith({ wrap, x: 0, y: 0, w: CONTENT_W, h: 96, tailWords: 0, after: '<w:p/><w:p/><w:p><w:r><w:t>end</w:t></w:r></w:p>' })
+      const page = layoutDocx(doc, measureFixed)[0]
+      const box = page.images[0]
+      const afterAnchor = page.lines.filter(l => l.yPx >= box.yPx - 1 && !l.segs.some(s => s.text === 'lead'))
+      expect(afterAnchor.length).toBeGreaterThanOrEqual(3)
+      for (const l of afterAnchor) expect(overlaps(l, box.yPx, box.yPx + box.heightPx), `${wrap} line at ${l.yPx}`).toBe(false)
+    }
   })
 })
