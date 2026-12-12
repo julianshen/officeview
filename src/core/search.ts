@@ -79,8 +79,12 @@ export interface SearchMatch {
   /** Character offsets within the line's text. */
   start: number
   end: number
-  /** Highlight rectangles in page coordinates (one per spanned segment). */
+  /** Highlight rectangles in page coordinates (one per spanned segment). On a
+   * match that continues onto other pages these are the first page's rects. */
   rects: HighlightRect[]
+  /** Only when the matched text sits on more than one page: every page it
+   * touches, first included, each with its own highlight rects. */
+  pages?: Array<{ pageIndex: number; rects: HighlightRect[] }>
   /** Present for a source-scoped match, including matches across visual lines. */
   logical?: LogicalTextRange
 }
@@ -439,40 +443,50 @@ export function findMatches(index: TextIndex, query: string, options: SearchOpti
   const needle = options.caseSensitive ? query : query.toLowerCase()
   if (needle.length === 0) return []
   const matches: SearchMatch[] = []
+  // A source (one paragraph) may continue on a later page, so its pieces are
+  // gathered over every page before the source text is searched once.
+  type Piece = { span: TextSpan; page: TextIndexPage; lineIndex: number; offset: number }
+  const sources = new Map<LogicalTextSource, Piece[]>()
   for (const page of index.pages) {
-    const sources = new Map<LogicalTextSource, Array<{ span: TextSpan; lineIndex: number; offset: number }>>()
     page.lines.forEach((line, lineIndex) => {
       let offset = 0
       for (const span of line.spans) {
         if (span.logical) {
-          const ranges = sources.get(span.logical.source) ?? []
-          ranges.push({ span, lineIndex, offset }); sources.set(span.logical.source, ranges)
+          const pieces = sources.get(span.logical.source) ?? []
+          pieces.push({ span, page, lineIndex, offset }); sources.set(span.logical.source, pieces)
         }
         offset += span.text.length
       }
     })
-    for (const [source, ranges] of sources) {
-      ranges.sort((a, b) => a.span.logical!.start - b.span.logical!.start)
-      const haystack = options.caseSensitive ? source.text : source.text.toLowerCase()
-      let from = 0
-      for (;;) {
-        const at = haystack.indexOf(needle, from)
-        if (at < 0) break
-        const end = at + needle.length
-        const covered = ranges.filter(r => r.span.logical!.end > at && r.span.logical!.start < end)
-        if (covered.length) {
-          const first = covered[0], rects: HighlightRect[] = []
-          for (const r of covered) {
-            const logical = r.span.logical!
-            rects.push(...rectsForRange(page.lines[r.lineIndex], r.offset + Math.max(0, at - logical.start), r.offset + Math.min(r.span.text.length, end - logical.start)))
-          }
-          const start = first.offset + Math.max(0, at - first.span.logical!.start)
-          matches.push({ pageIndex: page.index, lineIndex: first.lineIndex, start,
-            end: Math.min(page.lines[first.lineIndex].text.length, start + needle.length), rects, logical: { source, start: at, end } })
+  }
+  for (const [source, ranges] of sources) {
+    ranges.sort((a, b) => a.span.logical!.start - b.span.logical!.start)
+    const haystack = options.caseSensitive ? source.text : source.text.toLowerCase()
+    let from = 0
+    for (;;) {
+      const at = haystack.indexOf(needle, from)
+      if (at < 0) break
+      const end = at + needle.length
+      const covered = ranges.filter(r => r.span.logical!.end > at && r.span.logical!.start < end)
+      if (covered.length) {
+        const first = covered[0]
+        const byPage = new Map<number, HighlightRect[]>()
+        for (const r of covered) {
+          const logical = r.span.logical!
+          const rects = byPage.get(r.page.index) ?? []
+          rects.push(...rectsForRange(r.page.lines[r.lineIndex], r.offset + Math.max(0, at - logical.start), r.offset + Math.min(r.span.text.length, end - logical.start)))
+          byPage.set(r.page.index, rects)
         }
-        from = end
+        const pages = [...byPage].map(([pageIndex, rects]) => ({ pageIndex, rects }))
+        const start = first.offset + Math.max(0, at - first.span.logical!.start)
+        matches.push({ pageIndex: first.page.index, lineIndex: first.lineIndex, start,
+          end: Math.min(first.page.lines[first.lineIndex].text.length, start + needle.length), rects: pages[0].rects,
+          ...(pages.length > 1 ? { pages } : {}), logical: { source, start: at, end } })
       }
+      from = end
     }
+  }
+  for (const page of index.pages) {
     for (let li = 0; li < page.lines.length; li++) {
       const line = page.lines[li]
       if (line.spans.some(span => span.logical)) continue
@@ -493,7 +507,12 @@ export function findMatches(index: TextIndex, query: string, options: SearchOpti
       }
     }
   }
-  return matches
+  // Reading order: page, then top edge, then left edge. Array.prototype.sort is
+  // stable, so equal positions keep the order they were found in.
+  return matches.sort((a, b) =>
+    a.pageIndex - b.pageIndex ||
+    (a.rects[0]?.y ?? 0) - (b.rects[0]?.y ?? 0) ||
+    (a.rects[0]?.x ?? 0) - (b.rects[0]?.x ?? 0))
 }
 
 /** Wrap-around navigation helper: step through matches by ±1. */
