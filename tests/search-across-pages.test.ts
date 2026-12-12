@@ -107,6 +107,9 @@ describe('search across pages', () => {
         line([span('tie', 10, 100, { source: b, start: 0, end: 3, line: 0 })]),
       ] }],
     }
-    expect(findMatches(idx, 'tie').map(m => m.logical!.source)).toEqual([a, b])
+    const sources = findMatches(idx, 'tie').map(m => m.logical!.source)
+    expect(sources).toHaveLength(2)
+    expect(sources[0]).toBe(a)
+    expect(sources[1]).toBe(b)
   })
 })
