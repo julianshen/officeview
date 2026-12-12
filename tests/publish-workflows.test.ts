@@ -57,11 +57,11 @@ describe('publish-omml', () => {
     const publish = 'npm publish packages/omml/pack --provenance --access public'
     expect(text).toContain(publish)
     expect(text.indexOf('bun run smoke:omml')).toBeLessThan(text.indexOf(publish))
-    expect(text).toContain('secrets.NPM_ORG_TOKEN')
-    expect(text).not.toContain('secrets.NPM_TOKEN')
+    expect(text).not.toContain('NODE_AUTH_TOKEN')
+    expect(text).not.toContain('secrets.')
   })
 
-  // The guards that stop an unreviewed ref or version from being published with the token.
+  // The guards that stop an unreviewed ref or version from being published.
   const publishAt = (): number => text.indexOf('npm publish packages/omml/pack')
 
   it('a manual run must be on main and name the version it publishes', () => {
@@ -194,13 +194,28 @@ describe('publish-omml publishes through npm trusted publishing', () => {
   })
 
   it('publishes without running any package script, and refuses a manifest that declares scripts', () => {
-    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts$/m)
+    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts --loglevel verbose$/m)
     // Read as data (never through require(), which would run a .js reached through a symlink or a directory).
     expect(publish).not.toMatch(/require\(['"][^'"]*pack\/package\.json/)
     expect(publish).toContain('[ -f packages/omml/pack/package.json ] && [ ! -L packages/omml/pack/package.json ]')
     const refuse = publish.indexOf("JSON.parse(require('node:fs').readFileSync('packages/omml/pack/package.json', 'utf8'))")
     expect(refuse).toBeGreaterThan(publish.indexOf('uses: actions/download-artifact@'))
     expect(refuse).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
+  })
+})
+
+// Issue #164: 0.1.1-0.2.0 all went out through the NPM_ORG_TOKEN fallback, so the OIDC route was never exercised.
+// Like publish.yml since run 48708402638, publish-omml must fail loudly when the OIDC exchange is refused.
+describe('publish-omml shows why a trusted-publishing login is refused', () => {
+  const publish = jobText(read('publish-omml.yml'), 'publish')
+
+  it('sets up Node without a registry-url, so no placeholder token is written', () => {
+    expect(publish).toContain('uses: actions/setup-node@')
+    expect(publish).not.toMatch(/registry-url/)
+  })
+
+  it('publishes with verbose logging, which prints the OIDC exchange', () => {
+    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts --loglevel verbose$/m)
   })
 })
 
