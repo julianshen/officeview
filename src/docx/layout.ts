@@ -21,7 +21,7 @@ import { resolveColor } from '../core/color'
 import { paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../core/watermark'
 import { layoutTextBody } from '../drawing/text-layout'
 import { clusterOrientation } from '../drawing/vertical-orientation'
-import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type TextRecordingContext } from '../core/text-recording'
+import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
 
 export interface RunStyle {
@@ -60,6 +60,10 @@ export interface Segment {
   mathColor?: string
   /** One line of a broken display equation: `equation` is shared by all its lines (line 0 carries the text). */
   mathLine?: { equation: object; line: number; lines: number }
+  /** A word broken at a soft hyphen: `text` ends with the painted '-', which `logical` leaves out of the source. */
+  softHyphen?: true
+  /** The width a justified line adds after this gap (px); it widens the gap's recorded band, never its paint. */
+  justifyPx?: number
 }
 
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
@@ -267,7 +271,7 @@ function mathStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizeP
   return { style: runStyleOf(props ? { ...run, ...props } : run, defaults), color: props?.color ?? run.color }
 }
 
-interface Token {
+export interface Token {
   kind: 'text' | 'break' | 'tab' | 'image' | 'math'
   text: string
   run: DocxTextRun
@@ -280,6 +284,29 @@ interface Token {
   display?: { placed: boolean; jc?: DocxMathLayout['jc'] }
   /** Which line of its display equation this is (`Segment.mathLine`). */
   mathLine?: Segment['mathLine']
+  /** Offset of the token's first source character in its paragraph's source text (`paragraphSourceText`). */
+  sourceStart: number
+  /** A break between the lines of one display equation: not a manual line break, so not in the source. */
+  sourceless?: true
+}
+
+/**
+ * What a token contributes to its paragraph's searchable text: text without soft hyphens, a tab as `\t`, a manual
+ * line break as `\n`, an equation's drawn text (once, on a display equation's first line), an inline picture as U+FFFC.
+ */
+function tokenSourceText(token: Omit<Token, 'sourceStart'>): string {
+  switch (token.kind) {
+    case 'text': return token.text.replace(/\u00AD/g, '')
+    case 'tab': return '\t'
+    case 'break': return token.sourceless ? '' : '\n'
+    case 'math': return token.text
+    case 'image': return '\uFFFC'
+  }
+}
+
+/** A paragraph's searchable text, from its tokens: every painted piece's `logical` range indexes it. */
+export function paragraphSourceText(tokens: Token[]): string {
+  return tokens.map(tokenSourceText).join('')
 }
 
 const mathLayouts = new WeakMap<DocxMathContext, WeakMap<XmlNode, Map<string, DocxMathLayout | null>>>()
@@ -342,6 +369,12 @@ const textlessParagraphs = new WeakMap<object, DocxParagraph>()
 
 function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
   const tokens: Token[] = []
+  let sourceAt = 0
+  /** Adds a token at the next offset of the paragraph's source text. */
+  const push = (token: Omit<Token, 'sourceStart'>): void => {
+    tokens.push({ ...token, sourceStart: sourceAt })
+    sourceAt += tokenSourceText(token).length
+  }
   const display = math && displayWidth !== undefined && (para.runs.some(run => run.math?.display) || para.inline?.some(item => item.kind === 'math' && item.run.math?.display)) ? displayMathLines(para, defaults, math, displayWidth) : undefined
   const inline = para.inline ?? [
     ...para.runs.map((run) => ({ kind: 'text' as const, run })),
@@ -350,7 +383,7 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
   for (const item of inline) {
     if (item.kind === 'image') {
       if (!item.image.floating)
-        tokens.push({
+        push({
           kind: 'image',
           image: item.image,
           text: '',
@@ -361,7 +394,7 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     }
     const run = item.run
     const style = runStyleOf(run, defaults)
-    if (run.breakBefore) tokens.push({ kind: 'break', text: '', run, style })
+    if (run.breakBefore) push({ kind: 'break', text: '', run, style })
     if (run.text.length === 0 && item.kind !== 'math') continue
     // An inline equation is one unbreakable token; a refused one falls through to the stage 0 linear text below.
     const drawn = math && run.math ? mathStyleOf(run, defaults) : undefined
@@ -369,7 +402,7 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     // An equation drawn as paths records only what is drawn (a hidden n-ary limit is not); its linear text is what a
     // refused one shows in its place, below.
     if (box && drawn && run.math) {
-      tokens.push({ kind: 'math', text: wordDrawnEquationText(run.math), run, style: drawn.style, math: box, mathColor: drawn.color })
+      push({ kind: 'math', text: wordDrawnEquationText(run.math), run, style: drawn.style, math: box, mathColor: drawn.color })
       continue
     }
     // A display equation: one token per line, each on a line of its own. Only the first carries the drawn text, so
@@ -378,8 +411,8 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     if (lines && drawn && run.math) {
       const text = wordDrawnEquationText(run.math)
       lines.lines.forEach((line, i) => {
-        if (i > 0) tokens.push({ kind: 'break', text: '', run, style })
-        tokens.push({ kind: 'math', text: i === 0 ? text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc }, mathLine: { equation: lines, line: i, lines: lines.lines.length } })
+        if (i > 0) push({ kind: 'break', text: '', run, style, sourceless: true })
+        push({ kind: 'math', text: i === 0 ? text : '', run, style: drawn.style, math: line, mathColor: drawn.color, display: { placed: lines.placed, jc: lines.jc }, mathLine: { equation: lines, line: i, lines: lines.lines.length } })
       })
       continue
     }
@@ -394,12 +427,12 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
     }
     const chunks = run.text.split(/([\t\n\f])/)
     for (const chunk of chunks) {
-      if (chunk === '\t') tokens.push({ kind: 'tab', text: '', run, style })
-      else if (chunk === '\n') tokens.push({ kind: 'break', text: '', run, style })
+      if (chunk === '\t') push({ kind: 'tab', text: '', run, style })
+      else if (chunk === '\n') push({ kind: 'break', text: '', run, style })
       // The body flow splits a paragraph at its manual page breaks (splitAtPageBreaks); anywhere else (a table cell,
       // header, footer or note) Word ignores one, not even breaking the line (measured in a cell, Word 16.115).
       else if (chunk === PAGE_BREAK) continue
-      else if (chunk.length > 0) tokens.push({ kind: 'text', text: chunk, run, style })
+      else if (chunk.length > 0) push({ kind: 'text', text: chunk, run, style })
     }
   }
   return tokens
@@ -428,8 +461,13 @@ function layoutParagraph(
     floatEdge?: (yTop: number, yBottom: number) => number | undefined
     /** Draw inline equations (set once the math font is loaded); without it they stay linear text. */
     math?: DocxMathContext
+    /**
+     * The source this paragraph's pieces record into, and the offset its text starts at there (a paragraph laid out
+     * in parts shares one). Without it the paragraph gets a source of its own, starting at 0.
+     */
+    source?: { source: LogicalTextSource; start: number }
   }
-): { lines: LineBox[]; endY: number } {
+): { lines: LineBox[]; endY: number; sourceEnd: number } {
   const lines: LineBox[] = []
   const paragraph = {}
   if (para.inline?.some(item => item.kind === 'math')) textlessParagraphs.set(paragraph, para)
@@ -447,7 +485,7 @@ function layoutParagraph(
   }
   const markerGutter = para.listMarker ? measure(`${para.listMarker} `, markerStyle) : 0
   const fullUsable = contentWidth - indentLeft - indentRight - markerGutter
-  if (fullUsable <= 0) return { lines, endY: startY }
+  if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: opts.source?.start ?? 0 }
 
   if (para.bidi && !para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) {
     const hasRtl = para.runs.some(r => /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff]/.test(r.text))
@@ -701,7 +739,11 @@ function layoutParagraph(
       let gapsSoFar = 0
       for (const seg of segs) {
         if (seg.penOffset !== undefined) seg.penOffset += extra * gapsSoFar
-        if (seg.text === ' ') gapsSoFar++
+        if (seg.text === ' ') {
+          gapsSoFar++
+          // a right-to-left line re-packs its pens below without the stretch: only a stretched gap records it
+          if (extra > 0 && (!para.bidi || displayPlaced)) seg.justifyPx = extra
+        }
       }
     }
     // Visual order follows direction alone: right-packed pen offsets span
@@ -757,13 +799,17 @@ function layoutParagraph(
     lineUsable = fullUsable
   }
 
-  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, equation?: Pick<Segment, 'math' | 'drawMath' | 'mathColor' | 'mathLine'>) => {
-    segs.push({ text, run, style, widthPx: w, penOffset: width, ...equation })
+  /** The range of `length` source characters from the token offset `at`, on the line being filled. */
+  const rangeOf = (at: number, length: number): LogicalTextRange => ({ source, start: sourceBase + at, end: sourceBase + at + length, line: lines.length })
+
+  const pushSeg = (text: string, run: DocxTextRun, style: RunStyle, w: number, logical: LogicalTextRange, extra?: Pick<Segment, 'math' | 'drawMath' | 'mathColor' | 'mathLine' | 'softHyphen'>) => {
+    segs.push({ text, run, style, widthPx: w, penOffset: width, logical, ...extra })
     sizedSegs++
     width += w
   }
 
-  const pushWord = (word: string, run: DocxTextRun, style: RunStyle): boolean => {
+  /** Places `word`, whose first source character is at token offset `at`. */
+  const pushWord = (word: string, run: DocxTextRun, style: RunStyle, at: number): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
     const w = measure(cleanWord, style)
     // a word with soft hyphens can start a line where its first part and a hyphen fit
@@ -789,21 +835,25 @@ function layoutParagraph(
         if (prefix.length > 0) {
           // Rejoin the unconsumed parts: slicing by prefix length would
           // miscount once several parts (and their separators) are consumed.
+          // The painted hyphen is not in the source: the range covers the prefix alone.
           const hyphenated = prefix + '-'
-          pushSeg(hyphenated, run, style, measure(hyphenated, style))
+          pushSeg(hyphenated, run, style, measure(hyphenated, style), rangeOf(at, prefix.length), { softHyphen: true })
           flush(false)
           firstLine = false
           const remainder = parts.slice(consumed).join('\u00AD')
-          return pushWord(remainder, run, style)
+          return pushWord(remainder, run, style, at + prefix.length)
         }
       }
       if (width > 0) return false // needs new line
     }
-    pushSeg(cleanWord, run, style, w)
+    pushSeg(cleanWord, run, style, w, rangeOf(at, cleanWord.length))
     return true
   }
 
   const tokens = tokenize(para, defaults, opts.math, fullUsable)
+  const ownText = paragraphSourceText(tokens)
+  const source: LogicalTextSource = opts.source?.source ?? { text: ownText }
+  const sourceBase = opts.source?.start ?? 0
   let firstLine = true
 
   for (let i = 0; i < tokens.length; i++) {
@@ -826,7 +876,7 @@ function layoutParagraph(
         y += Math.max(1, lineHeightEstimate())
         refreshBand()
       }
-      pushSeg(token.text, token.run, token.style, token.math.width, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor, ...(token.mathLine ? { mathLine: token.mathLine } : {}) })
+      pushSeg(token.text, token.run, token.style, token.math.width, rangeOf(token.sourceStart, token.text.length), { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor, ...(token.mathLine ? { mathLine: token.mathLine } : {}) })
       // The package's jc placement (margins, wrapIndent, centerGroup) positions it within the line, not the paragraph.
       if (token.display.placed) {
         let x = token.math.x ?? 0
@@ -851,7 +901,7 @@ function layoutParagraph(
         firstLine = false
         refreshBand(w)
       }
-      pushSeg(token.text, token.run, token.style, w, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
+      pushSeg(token.text, token.run, token.style, w, rangeOf(token.sourceStart, token.text.length), { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
       continue
     }
     if (token.kind === 'image' && token.image) {
@@ -888,47 +938,52 @@ function layoutParagraph(
         lineX - contentX + (firstLine ? indentLeft + twipsToPx(para.indentFirstLineTwips ?? 0) : indentLeft) + width
       const next = Math.floor(cur / tabWidth) * tabWidth + tabWidth
       const w = Math.max(0, next - cur)
-      segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width })
+      segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width, logical: rangeOf(token.sourceStart, 1) })
       width += w
       continue
     }
-    // text: split into words on spaces
+    // text: split into words on spaces. Offsets count source characters: a soft hyphen is not one.
     let word = ''
+    let wordAt = 0
+    let softHyphens = 0
     for (let c = 0; c < token.text.length; c++) {
       const ch = token.text[c]
+      const at = token.sourceStart + c - softHyphens
       if (ch === ' ') {
         if (word) {
-          if (!pushWord(word, token.run, token.style)) {
+          if (!pushWord(word, token.run, token.style, wordAt)) {
             flush(false)
             firstLine = false
-            pushWord(word, token.run, token.style)
+            pushWord(word, token.run, token.style, wordAt)
           }
           word = ''
         }
-        // spaces collapse at line start; measured inside line
+        // spaces collapse at line start; measured inside line. A space not painted leaves its offset unused.
         if (width > 0) {
           const w = measure(' ', token.style)
           if (width + w <= lineUsable) {
-            segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width })
+            segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width, logical: rangeOf(at, 1) })
             width += w
           }
           // else drop trailing space at wrap point
         } else collapsedSpaceStyles.push(token.style)
       } else {
+        if (!word) wordAt = at
         word += ch
+        if (ch === '\u00AD') softHyphens++
       }
     }
     if (word) {
-      if (!pushWord(word, token.run, token.style)) {
+      if (!pushWord(word, token.run, token.style, wordAt)) {
         flush(false)
         firstLine = false
-        pushWord(word, token.run, token.style)
+        pushWord(word, token.run, token.style, wordAt)
       }
     }
   }
   flush(true)
 
-  return { lines, endY: y }
+  return { lines, endY: y, sourceEnd: sourceBase + ownText.length }
 }
 
 function sectionMargins(section: DocxSection) {
@@ -1724,6 +1779,15 @@ export function renderPages(
               const draw = () => drawMath(ctx, box, segX, baseline, { color })
               if (paintMath) paintMath({ text: seg.text, x: segX, y: baseline - box.ascent, width: box.width, height: box.ascent + box.descent, paint: color, ...(seg.mathLine ?? { line: 0, lines: 1 }) }, draw)
               else draw()
+            } else if (record && seg.logical) {
+              // Search and copy see the paragraph's text: the piece is recorded with its range, where it is painted.
+              const y = baseline + vertDy
+              if (seg.softHyphen) {
+                // The hyphen a soft hyphen paints is not in the source and is not recorded: search and copy never see it.
+                // Only the index omits it; every real canvas paints `prefix-` through fillText below.
+                const hyphen = ctx.measureText('-').width
+                record(seg.text.slice(0, -1), segX, y, seg.widthPx - hyphen, seg.logical)
+              } else record(seg.text, segX, y, seg.widthPx + (seg.justifyPx ?? 0), seg.logical)
             } else ctx.fillText(seg.text, segX, baseline + vertDy)
             if (decorated) {
               decorate?.('line')
