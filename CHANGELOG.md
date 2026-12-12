@@ -10,6 +10,16 @@ in git history.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-12
+
+A security fix: a small crafted document could keep the viewer busy for
+minutes. Upgrade if you open files you don't trust, including through the
+streaming server. 0.12.1 changes nothing else.
+
+### Security
+
+- **Crafted documents no longer freeze the parser.** Three text scans used regular expressions whose running time grew far faster than their input: reading the start of an Excel drawing part (exponential: a 12 KB `.xlsx` kept `loadOfficeFile` busy for over 300 s), checking numeric character references in every XML part, and trimming RTF list markers (both quadratic). Each now reads its text in one pass. Well-formed documents parse exactly as before. The streaming server uses the same parser, so it is fixed too. 0.11.0 and 0.12.0 are affected.
+
 ## [0.12.0] - 2026-12-10
 
 Equations drawn as math, and a new neutral look. Word, PowerPoint and Excel
@@ -541,6 +551,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.12.1]: https://github.com/julianshen/officeview/releases/tag/v0.12.1
 [0.12.0]: https://github.com/julianshen/officeview/releases/tag/v0.12.0
 [0.11.0]: https://github.com/julianshen/officeview/releases/tag/v0.11.0
 [0.10.0]: https://github.com/julianshen/officeview/releases/tag/v0.10.0
