@@ -16,7 +16,7 @@ import type { FormatBudget } from '../../src/xlsx/view/formatWorkspace'
 import type { XlsxCell, XlsxDocument, XlsxSheet } from '../../src/xlsx/types'
 import { DocumentHost } from '../src/render'
 import type { Pool } from '../src/pool'
-import { Client, disposePool, pool, start } from './harness'
+import { Client, delayNextTokenCheck, disposePool, pool, start } from './harness'
 import {
   cfHiddenFormat, cfNumFmt, hiddenFormat, manyHits, MANY_HITS, mergeTail, offViewportCovered, rotatedBox, slidUnderAnchor,
   textGrid, TEXT_GRID, unfilledShapeOverText, unresolvedAnchor,
@@ -285,6 +285,21 @@ describe('sheet-find (P6)', () => {
       expect(c2.msgs.filter((m) => 'text' in m && m.text.reqId === first)).toEqual([])
       c2.ws.close()
     } finally { await h.stop() }
+  }, 30_000)
+
+  test('a newer find wins when the older find\'s token check settles last', async () => {
+    const h = await start({ doc: await textGrid() })
+    const c = await open(h.url)
+    const restore = delayNextTokenCheck(150)
+    try {
+      const first = ++rq
+      c.send({ reqId: first, type: 'sheet-find', token: c.manifest!.session.token, query: 'needle' })
+      const b = await find(c, { query: 'NEEDLE' })
+      expect(b.end).toMatchObject({ type: 'sheet-find-done', truncated: false })
+      await Bun.sleep(400)
+      // The older find started first and was superseded at once: its done carries nothing sent, `truncated: true`.
+      expect(c.msgs.filter((m) => 'text' in m && m.text.reqId === first).map((m) => (m as { text: unknown }).text)).toEqual([{ reqId: first, type: 'sheet-find-done', total: 0, truncated: true }])
+    } finally { restore(); c.ws.close(); await h.stop() }
   }, 30_000)
 
   test('no text on the wire', async () => {

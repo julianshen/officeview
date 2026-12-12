@@ -76,6 +76,23 @@ export async function start(o: { policy?: AuthDecision['policy']; viewerId?: str
   }
 }
 
+/**
+ * Delays the next `crypto.subtle.verify` (a session token's signature check) by `ms`, so a request's token check
+ * finishes after a later request's: the order the checks settle in is the runtime's, not the order requests arrived.
+ * Returns the restore.
+ */
+export function delayNextTokenCheck(ms: number): () => void {
+  const subtle = crypto.subtle as SubtleCrypto & { verify: SubtleCrypto['verify'] }
+  const original = subtle.verify
+  let armed = true
+  subtle.verify = (async (...args: Parameters<SubtleCrypto['verify']>) => {
+    const result = original.apply(subtle, args)
+    if (armed) { armed = false; await Bun.sleep(ms) }
+    return result
+  }) as SubtleCrypto['verify']
+  return () => { subtle.verify = original }
+}
+
 export type Msg = { text: Record<string, any>; /** UTF-8 bytes as received. */ bytes?: number } | { binary: { kind: number; reqId: number; payload: Uint8Array } }
 const CAPS: Record<number, [number, number]> = { 1: [256 << 10, 256 << 10], 2: [1 << 20, 8 << 20], 3: [8 << 20, 64 << 20], 4: [8 << 20, 8 << 20], 5: [8 << 20, 64 << 20], 6: [8 << 20, 32 << 20], 7: [8 << 20, 64 << 20], 8: [8 << 20, 64 << 20], 9: [4 << 20, 4 << 20] }
 
