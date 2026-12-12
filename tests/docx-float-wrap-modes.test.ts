@@ -214,3 +214,55 @@ describe('both sides of a float in the middle of the column', () => {
     expect(new Set(beside.map(l => l.yPx)).size).toBe(beside.length)
   })
 })
+
+const inlinePicture = (w: number, h: number) => `<w:r><w:drawing><wp:inline><wp:extent cx="${w * EMU_PER_PX}" cy="${h * EMU_PER_PX}"/><wp:docPr id="9" name="Inline"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="9" name="img"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w * EMU_PER_PX}" cy="${h * EMU_PER_PX}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
+
+describe('review fixes', () => {
+  it('an inline picture that starts a line goes to a gap it fits in, never over the float', async () => {
+    // left gap 48 px, right gap 152 px; the 120 px picture fits only on the right
+    const doc = await docWith({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 60, y: 0, w: 400, h: 200, dist: { left: 12, right: 12 }, tailWords: 0, after: `<w:p>${inlinePicture(120, 30)}<w:r><w:t>after</w:t></w:r></w:p>` })
+    const page = layoutDocx(doc, measureFixed)[0]
+    const float = page.images.find(i => i.floating)!
+    const inline = page.images.find(i => !i.floating)!
+    expect(inline.xPx + inline.widthPx <= float.xPx - 12 || inline.xPx >= float.xPx + float.widthPx + 12).toBe(true)
+  })
+
+  it('keeps the pieces of a row together when the row rolls onto the next page', async () => {
+    // each row: six small words fill the 188 px left gap, and the right piece starts with a 36 pt word, so the right
+    // piece is the taller one; four empty paragraphs put such a row where its left piece fits on page 1 and its right
+    // piece does not
+    const small = '<w:r><w:t xml:space="preserve">ab </w:t></w:r>'
+    const words = Array.from({ length: 60 }, () => small.repeat(6) + '<w:r><w:rPr><w:sz w:val="72"/></w:rPr><w:t xml:space="preserve">BIG </w:t></w:r>').join('')
+    const doc = await docWith({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 200, y: 0, w: 160, h: 1200, dist: { left: 12, right: 12 }, tailWords: 0, after: `${'<w:p/>'.repeat(4)}<w:p>${words}</w:p>` })
+    const pages = layoutDocx(doc, measureFixed)
+    expect(pages.length).toBeGreaterThan(1)
+    const gapRight = CONTENT_X + 200 + 160 + 12
+    for (const [p, page] of pages.entries()) {
+      for (const line of page.lines) {
+        if (Math.abs(line.xPx - gapRight) > 0.5) continue
+        // a right piece always has its left piece beside it, on the same page
+        expect(page.lines.some(other => other !== line && other.yPx === line.yPx && other.xPx < CONTENT_X + 200), `page ${p + 1}: right piece at ${line.yPx} alone`).toBe(true)
+      }
+    }
+  })
+
+  it('a right-to-left paragraph fills the right gap first', async () => {
+    const doc = await docWith({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 200, y: 0, w: 160, h: 160, dist: { left: 12, right: 12 } })
+    for (const block of doc.sections[0].blocks) if (block.kind === 'p') block.paragraph.bidi = true
+    const page = layoutDocx(doc, measureFixed)[0]
+    const box = page.images[0]
+    const beside = page.lines.filter(l => l.segs.some(s => s.text === 'tail') && overlaps(l, box.yPx, box.yPx + box.heightPx))
+    const row = beside.filter(l => l.yPx === beside[0].yPx)
+    expect(row).toHaveLength(2)
+    expect(row[0].xPx).toBeGreaterThan(box.xPx)
+    expect(row[1].xPx).toBeLessThan(box.xPx)
+  })
+
+  it('a line that starts with a tab keeps clear of the float', async () => {
+    const doc = await docWith({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 0, y: 0, w: 200, h: 200, dist: { left: 0, right: 12 }, tailWords: 0, after: '<w:p><w:r><w:tab/><w:t>tabbed</w:t></w:r></w:p>' })
+    const page = layoutDocx(doc, measureFixed)[0]
+    const box = page.images[0]
+    const line = page.lines.find(l => l.segs.some(s => s.text === 'tabbed'))!
+    expect(line.xPx).toBeGreaterThanOrEqual(box.xPx + box.widthPx + 12 - 0.5)
+  })
+})

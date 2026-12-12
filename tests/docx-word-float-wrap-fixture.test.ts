@@ -47,3 +47,20 @@ describe('text wraps around floating pictures as in Word 16.115', () => {
     })
   })
 })
+
+describe('no line of ours runs past where Word ends it', () => {
+  it.each(FLOAT_CASES.map((c, i) => [c.name, i] as const))('%s', async (name, index) => {
+    const page = (await layout())[index]
+    for (const wordLine of measurements.cases[name as keyof typeof measurements.cases]) {
+      const top = wordLine.topPt - WORD_SELECTION_INSET_PT
+      const words = wordLine.text.split(/\s+/).filter(Boolean)
+      // the piece of ours holding Word's last word on that row ends no further right than Word's selection does
+      const end = page.lines.find(line => Math.abs(line.yPx * 0.75 - top) <= TOLERANCE_PT && line.segs.map(seg => seg.text).join('').trim().split(/\s+/).includes(words[words.length - 1]))
+      expect(end, `${words[words.length - 1]} at ${top.toFixed(2)} pt`).toBeDefined()
+      // where its last word's ink ends (a space after it is part of the line's width, not of Word's selection)
+      const last = [...end!.segs].reverse().find(seg => seg.text.trim())!
+      const right = (end!.xPx + (last.penOffset ?? 0) + last.widthPx) * 0.75
+      expect(right, `${name} ${words[words.length - 1]}: Word right ${wordLine.rightPt}, ours ${right.toFixed(2)}`).toBeLessThanOrEqual(wordLine.rightPt + TOLERANCE_PT)
+    }
+  })
+})

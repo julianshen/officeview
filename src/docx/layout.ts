@@ -529,7 +529,8 @@ function layoutParagraph(
       }
       // As Word does (measured in Word 16.115): text uses a gap beside a float only when what starts the line fits
       // there, the leftmost such gap first; with none, the line moves down to where the float ends, never over it.
-      const sorted = [...bands].sort((a, b) => a.x - b.x)
+      // a right-to-left paragraph reads the row from its right gap (not measured in Word)
+      const sorted = [...bands].sort((a, b) => para.bidi ? b.x - a.x : a.x - b.x)
       const first = sorted.findIndex(b => {
         const usable = Math.min(fullUsable, b.width - indentLeft - indentRight - markerGutter)
         return usable > 0 && usable >= need
@@ -840,7 +841,7 @@ function layoutParagraph(
     }
     if (token.kind === 'math' && token.math) {
       const w = token.math.width
-      refreshBand()
+      refreshBand(w)
       if (width > 0 && width + w > lineUsable) {
         flush(false)
         firstLine = false
@@ -854,7 +855,7 @@ function layoutParagraph(
         w = emuToPx(image.widthEmu),
         h = emuToPx(image.heightEmu)
       if (w <= 0 || h <= 0) continue
-      refreshBand()
+      refreshBand(w)
       if (width > 0 && width + w > lineUsable + 0.01) {
         flush(false)
         firstLine = false
@@ -875,6 +876,8 @@ function layoutParagraph(
       continue
     }
     if (token.kind === 'tab') {
+      // a tab that starts a line places it among the floats first
+      refreshBand()
       // advance to next 0.5in tab stop relative to indent
       const tabWidth = TAB_STOP_PX
       const cur =
@@ -1175,13 +1178,19 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         // margin; the same shift applies to the paragraph's remaining lines
         // and to the running flow position.
         let shift = 0
-        for (const line of lines) {
-          if (
-            line.yPx + shift + line.heightPx > contentBottom &&
-            (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
-          ) {
-            commitPage()
-            shift = contentTop - line.yPx
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]
+          // the pieces of one row beside a float (lines at the same top) roll onto the next page together
+          if (i === 0 || lines[i - 1].yPx !== line.yPx) {
+            let rowBottom = line.yPx + line.heightPx
+            for (let j = i + 1; j < lines.length && lines[j].yPx === line.yPx; j++) rowBottom = Math.max(rowBottom, lines[j].yPx + lines[j].heightPx)
+            if (
+              rowBottom + shift > contentBottom &&
+              (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
+            ) {
+              commitPage()
+              shift = contentTop - line.yPx
+            }
           }
           for (const box of line.inlineImages ?? [])
             page.images.push({
