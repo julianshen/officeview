@@ -12,6 +12,9 @@ import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, renderPages, type LineBox, type MeasureFn, type PageLayout, type RunStyle } from '../src/docx/layout'
 import { loadMathFont, mathContextOf } from '../src/docx/math-font'
 import { parseDocx, parseParagraph } from '../src/docx/parse'
+import { parseOdt } from '../src/odt/parse'
+import { parseRtf } from '../src/rtf/parse'
+import { buildOdt } from '../src/testdata/odf-builders'
 import type { DocxDocument, DocxParagraph } from '../src/docx/types'
 import { FLOAT_CASES, floatWrapDocx } from './fixtures/word-float-wrap/docs'
 
@@ -313,5 +316,121 @@ describe('Word paragraphs record source ranges', () => {
     const segs = pages.flatMap(page => page.lines.flatMap(line => line.segs)).filter(seg => !seg.math)
     expect(segs.some(seg => seg.text === 'hyphen-')).toBe(true)
     expect(fills.map(args => args[0])).toEqual(segs.map(seg => seg.text))
+  })
+})
+
+const PAGE_BREAK = `<w:r><w:rPr>${FONT}</w:rPr><w:br w:type="page"/></w:r>`
+const pagesOf = (match: SearchMatch) => match.pages?.map(page => page.pageIndex)
+
+describe('one source across page-break parts and pages', () => {
+  it('a phrase across a manual page break inside a paragraph', async () => {
+    const doc = await load(p(`${r('w010 ')}${PAGE_BREAK}${r('w011')}`))
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(2)
+    expectOffsets([...pages[0].lines, ...pages[1].lines])
+    const found = findMatches(await indexOf(pages), 'w010 w011')
+    expect(found).toHaveLength(1)
+    expect(pagesOf(found[0])).toEqual([0, 1])
+    expect(found[0].pageIndex).toBe(0)
+  })
+
+  it('parts that wrap keep their own lines in the index', async () => {
+    const first = words('a', 30).split(' '), second = words('b', 30).split(' ')
+    const doc = await load(p(`${r(first.join(' ') + ' ')}${PAGE_BREAK}${r(second.join(' '))}`), 300)
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(2)
+    expectOffsets([...pages[0].lines, ...pages[1].lines])
+    const index = await indexOf(pages)
+    expect(index.pages.map(page => page.lines.length)).toEqual(pages.map(page => page.lines.length))
+    expect(findMatches(index, `${first[29]} ${second[0]}`)).toHaveLength(1)
+    const [a, b] = wrapPair(pages[1].lines, second)
+    const wrapped = findMatches(index, `${a} ${b}`)
+    expect(wrapped).toHaveLength(1)
+    expect(wrapped[0].pages).toBeUndefined()
+    expect(rectYs(wrapped[0])).toHaveLength(2)
+  })
+
+  it('a part laid out in no space still counts its text in the shared source', async () => {
+    // The marker's gutter is set by the part's first run: 400 pt makes the first part's usable width negative, the
+    // second part (12 pt) is laid out. Its text must start where the first part's ends.
+    const all = words('w', 20).split(' ')
+    const big = `<w:r><w:rPr>${FONT.replace('w:val="24"', 'w:val="800"')}</w:rPr><w:t>AAA </w:t></w:r>`
+    const doc = await load(p(`${big}${PAGE_BREAK}${r(all.join(' '))}`), 300)
+    const paragraph = (doc.sections[0].blocks![0] as { paragraph: DocxParagraph }).paragraph
+    paragraph.listMarker = '1.'
+    const pages = layoutDocx(doc, measure())
+    const lines = pages.flatMap(page => page.lines)
+    expect(lines.some(line => line.segs.some(seg => seg.text === 'AAA'))).toBe(false)
+    expect(lines.some(line => line.segs.some(seg => seg.text === all[0]))).toBe(true)
+    expectOffsets(lines)
+    const found = findMatches(await indexOf(pages), all.slice(0, 3).join(' '))
+    expect(found).toHaveLength(1)
+  })
+
+  it('a paragraph that runs onto the next page', async () => {
+    const all = words('w', 400).split(' ')
+    const doc = await load(p(r(all.join(' '))), 300)
+    const pages = layoutDocx(doc, measure())
+    expect(pages.length).toBeGreaterThanOrEqual(2)
+    const lastOf = lineWords(pages[0].lines[pages[0].lines.length - 1])
+    const a = lastOf[lastOf.length - 1], b = lineWords(pages[1].lines[0])[0]
+    expect(all[all.indexOf(a) + 1]).toBe(b)
+    const found = findMatches(await indexOf(pages), `${a} ${b}`)
+    expect(found).toHaveLength(1)
+    expect(pagesOf(found[0])).toEqual([0, 1])
+    expect(found[0].pageIndex).toBe(0)
+  })
+
+  it('repeated table header row is one match per page', async () => {
+    const rows = Array.from({ length: 110 }, (_, i) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`).join('')
+    const header = `<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${p(r('HeaderPhrase one'))}</w:tc></w:tr>`
+    const doc = await load(`<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>${header}${rows}</w:tbl>`)
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(3)
+    const found = findMatches(await indexOf(pages), 'HeaderPhrase one')
+    expect(found).toHaveLength(3)
+    expect(found.map(match => match.pageIndex)).toEqual([0, 1, 2])
+    for (const match of found) expect(match.pages).toBeUndefined()
+  })
+
+  it('header text on every page, before the body', async () => {
+    const doc = await load(p(r(words('word', 1500))))
+    doc.sections[0].headerBlocks = [{ kind: 'p', paragraph: para(r('Head word')) }]
+    const pages = layoutDocx(doc, measure())
+    expect(pages.length).toBeGreaterThanOrEqual(2)
+    const index = await indexOf(pages)
+    const heads = findMatches(index, 'Head word')
+    expect(heads).toHaveLength(pages.length)
+    for (const match of heads) expect(match.pages).toBeUndefined()
+    const all = findMatches(index, 'word')
+    for (const match of all) expect(match.pages).toBeUndefined()
+    for (const page of pages.keys()) {
+      const onPage = all.filter(match => match.pageIndex === page)
+      const header = heads.find(match => match.pageIndex === page)!
+      expect(onPage.length).toBeGreaterThan(1)
+      // the header's own `word` is the first match of the page, above the body's
+      expect(onPage[0].rects[0].y).toBeCloseTo(header.rects[header.rects.length - 1].y, 3)
+      expect(onPage[0].rects[0].y).toBeLessThan(onPage[1].rects[0].y)
+    }
+  })
+
+  it('ODT wrapped phrase', async () => {
+    const all = words('w', 120).split(' ')
+    const doc = await parseOdt(await OfficePackage.load(await buildOdt({ paras: [{ text: all.join(' ') }] })))
+    const pages = layoutDocx(doc, measure())
+    const [a, b] = wrapPair(pages[0].lines, all)
+    const found = findMatches(await indexOf(pages), `${a} ${b}`)
+    expect(found).toHaveLength(1)
+    expect(rectYs(found[0])).toHaveLength(2)
+  })
+
+  it('RTF wrapped phrase', async () => {
+    const all = words('w', 120).split(' ')
+    const doc = parseRtf(`{\\rtf1\\ansi ${all.join(' ')}\\par}`)
+    const pages = layoutDocx(doc, measure())
+    const [a, b] = wrapPair(pages[0].lines, all)
+    const found = findMatches(await indexOf(pages), `${a} ${b}`)
+    expect(found).toHaveLength(1)
+    expect(rectYs(found[0])).toHaveLength(2)
   })
 })

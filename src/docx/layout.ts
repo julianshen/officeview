@@ -439,6 +439,33 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
 }
 
 /**
+ * A list marker sits in the gutter: its width, reserved so wrapped lines align with the first line (Word's hanging
+ * indent).
+ */
+function markerGutterOf(para: DocxParagraph, measure: MeasureFn, defaults: { fontFamily: string; fontSizePt: number }): number {
+  if (!para.listMarker) return 0
+  const markerStyle: RunStyle = {
+    fontFamily: para.runs[0]?.fontFamily ?? defaults.fontFamily,
+    fontSizePt: para.runs[0]?.fontSizePt ?? defaults.fontSizePt,
+    bold: !!para.runs[0]?.bold,
+    italic: !!para.runs[0]?.italic
+  }
+  return measure(`${para.listMarker} `, markerStyle)
+}
+
+/**
+ * The searchable text of a paragraph laid out in `parts` (one body paragraph split at its manual page breaks): the
+ * parts' texts one after the other, as `layoutParagraph` records them with `source.start` continuing from each part's
+ * `sourceEnd`. Each part is tokenized at the width `layoutParagraph` lays it out in.
+ */
+function partsSourceText(parts: DocxParagraph[], measure: MeasureFn, defaults: { fontFamily: string; fontSizePt: number }, contentWidth: number, math: DocxMathContext | undefined): string {
+  return parts.map(part => {
+    const usable = contentWidth - twipsToPx(part.indentLeftTwips ?? 0) - twipsToPx(part.indentRightTwips ?? 0) - markerGutterOf(part, measure, defaults)
+    return paragraphSourceText(tokenize(part, defaults, math, usable))
+  }).join('')
+}
+
+/**
  * Lay one paragraph into lines. Returns laid lines and the y after the
  * paragraph (including after-spacing).
  */
@@ -475,17 +502,10 @@ function layoutParagraph(
   const indentLeft = twipsToPx(para.indentLeftTwips ?? 0)
   const indentRight = twipsToPx(para.indentRightTwips ?? 0)
   const firstLineIndent = twipsToPx(para.indentFirstLineTwips ?? 0)
-  // A list marker sits in the gutter: reserve its width and shift the text so
-  // wrapped lines align with the first line (Word's hanging indent).
-  const markerStyle: RunStyle = {
-    fontFamily: para.runs[0]?.fontFamily ?? defaults.fontFamily,
-    fontSizePt: para.runs[0]?.fontSizePt ?? defaults.fontSizePt,
-    bold: !!para.runs[0]?.bold,
-    italic: !!para.runs[0]?.italic
-  }
-  const markerGutter = para.listMarker ? measure(`${para.listMarker} `, markerStyle) : 0
+  const markerGutter = markerGutterOf(para, measure, defaults)
   const fullUsable = contentWidth - indentLeft - indentRight - markerGutter
-  if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: opts.source?.start ?? 0 }
+  // Nothing is laid out, but the paragraph's text still takes its place in a shared source.
+  if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: (opts.source?.start ?? 0) + paragraphSourceText(tokenize(para, defaults, opts.math, fullUsable)).length }
 
   if (para.bidi && !para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) {
     const hasRtl = para.runs.some(r => /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff]/.test(r.text))
@@ -1257,6 +1277,10 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         // Text after a manual page break continues the paragraph on a new page; each part is laid out there, against
         // that page's floats.
         const parts = splitAtPageBreaks(block.paragraph)
+        // The parts of one paragraph are one search source: a phrase across the page break is found. Each part's text
+        // follows the previous one's (`sourceEnd`).
+        const partsSource: LogicalTextSource | undefined = parts.length > 1 ? { text: partsSourceText(parts, measure, defaults, contentWidth, math) } : undefined
+        let sourceAt = 0
         for (const [partIndex, para] of parts.entries()) {
           const lastPart = partIndex === parts.length - 1
           if (partIndex > 0) {
@@ -1291,7 +1315,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               floating: floatingBox(image.floating)
             })
           }
-          const { lines, endY } = layoutParagraph(para, measure, {
+          const { lines, endY, sourceEnd } = layoutParagraph(para, measure, {
             contentX,
             contentWidth,
             startY: y,
@@ -1300,8 +1324,10 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
             clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
             floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
-            math
+            math,
+            ...(partsSource ? { source: { source: partsSource, start: sourceAt } } : {})
           })
+          sourceAt = sourceEnd
           // Lines carry absolute y measured from the section start. Any line
           // past contentBottom rolls onto a fresh page, rebased to the top
           // margin; the same shift applies to the paragraph's remaining lines
