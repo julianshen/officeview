@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  auditStage3Manifest,
+  auditMemo,
+  type AuditMemo,
   barAutoColoursAcrossCases,
   renderAutoBarColoursBlock,
   renderVerifiedCapabilitiesSource,
@@ -37,9 +38,13 @@ const precapture = (): CfManifest => {
       : c)),
   }
 }
-/** These tests run whole-manifest audits (every Stage 3 PNG re-decoded and re-measured), several per test. */
+/** A whole-manifest audit re-decodes and re-measures every Stage 3 PNG; `audits` runs each one once for the file. */
 const AUDIT_TIMEOUT_MS = 30_000
 const WHITE = { 'bar:color-auto-axis': 'FFFFFFFF', 'bar:color-auto-negative-fill': 'FFFFFFFF' }
+/** Each stage audited once for the file, of the committed manifest and of the pre-capture one. */
+const audits = auditMemo(manifest(), REPO_ROOT)
+let precaptureMemo: AuditMemo | undefined
+const precaptureAudits = (): AuditMemo => (precaptureMemo ??= auditMemo(precapture(), REPO_ROOT))
 
 /** A measured case with its saved parts, its screen PNG and the Excel-measured geometry. */
 function load(id: string) {
@@ -239,7 +244,7 @@ describe('Stage 3 automatic bar colours (Ruling S3-F as amended, Task 19b)', () 
   })
 
   it('the audit verifies both colours as white from the grey-cell capture, and production resolves exactly them', () => {
-    const report = auditStage3Manifest(manifest(), { rootDir: REPO_ROOT })
+    const report = audits.stage3()
     expect(report.ok).toBe(true)
     for (const cap of Object.keys(BAR_AUTO_COLOUR_CAPABILITIES)) {
       expect(report.perCapability.find(p => p.capabilityId === cap)?.disposition, cap).toBe('verified')
@@ -252,7 +257,7 @@ describe('Stage 3 automatic bar colours (Ruling S3-F as amended, Task 19b)', () 
       for (const cap of Object.keys(BAR_AUTO_COLOUR_CAPABILITIES)) expect(autoBarColourEvidence(cap), cap).toBeUndefined()
     })
     // Without a verified capture the audit blocks both and exports no colour.
-    const before = auditStage3Manifest(precapture(), { rootDir: REPO_ROOT })
+    const before = precaptureAudits().stage3()
     expect(before.ok).toBe(true)
     for (const cap of Object.keys(BAR_AUTO_COLOUR_CAPABILITIES)) {
       expect(before.perCapability.find(p => p.capabilityId === cap)?.disposition, cap).toBe('supported-structural')
@@ -276,18 +281,18 @@ describe('Stage 3 automatic bar colours (Ruling S3-F as amended, Task 19b)', () 
 
   it('rendering without --publish-stage3 is byte-identical to the committed file; publishing carries the colour export', () => {
     const committed = readFileSync(resolve(REPO_ROOT, 'src/xlsx/cf/verifiedCapabilities.ts'), 'utf8')
-    expect(renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: committed })).toBe(committed)
+    expect(renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: committed })).toBe(committed)
     // Publishing (Task 23) carries both measured colours, and the committed file is that publication.
     // The committed Stage 4 publication (Task 30) is carried over; only Stage 3 is re-derived here.
-    const published = renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: committed, publishStage3: true })
+    const published = renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: committed, publishStage3: true })
     expect(published).toContain(renderAutoBarColoursBlock(WHITE))
     expect(committed).toBe(published)
     // Before the capture, publishing carries an empty colour block.
-    expect(renderVerifiedCapabilitiesSource(precapture(), REPO_ROOT, { publishStage3: true }))
+    expect(renderVerifiedCapabilitiesSource(precaptureAudits().manifest, REPO_ROOT, { audits: precaptureAudits(), publishStage3: true }))
       .toContain('export const VERIFIED_STAGE3_AUTO_BAR_COLORS: Readonly<Record<string, string>> = {\n}\n')
     // A published colour block is carried over verbatim by a later --write without --publish-stage3.
     const withColour = published.replace(renderAutoBarColoursBlock(WHITE), renderAutoBarColoursBlock({ 'bar:color-auto-axis': 'FF000000' }))
     expect(withColour).not.toBe(published)
-    expect(renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: withColour })).toBe(withColour)
+    expect(renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: withColour })).toBe(withColour)
   }, AUDIT_TIMEOUT_MS)
 })
