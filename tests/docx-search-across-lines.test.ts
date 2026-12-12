@@ -500,5 +500,19 @@ describe('copy reads the paragraph, not its painted pieces', () => {
     expect(lines.map(line => line.text)).toEqual(['a big', '1.'])
     expect(textForRange(index, across(index, 0, lines.length - 1))).toBe('1.a big')
   })
+
+  it('list items side by side on one baseline copy each marker with its own text', async () => {
+    const cell = (text: string) => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${p(r(text))}</w:tc>`
+    const doc = await load(`<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>${cell('alpha one')}${cell('beta two')}</w:tr></w:tbl>`)
+    const table = doc.sections[0].blocks![0] as { table: { rows: Array<{ cells: Array<{ paragraphs: DocxParagraph[] }> }> } }
+    table.table.rows[0].cells.forEach((c, i) => { c.paragraphs[0].listMarker = `${i + 1}.` })
+    const index = await indexOf(layoutDocx(doc, measure()))
+    const lines = index.pages[0].lines
+    expect(lines.map(line => line.text).sort()).toEqual(['1.', '2.', 'alpha one', 'beta two'])
+    const copied = textForRange(index, across(index, 0, lines.length - 1))
+    expect(copied.split('\n').sort()).toEqual(['1.alpha one', '2.beta two'])
+    expect(findMatches(index, '1.')).toHaveLength(1)
+    expect(findMatches(index, '2.')).toHaveLength(1)
+  })
 })
 

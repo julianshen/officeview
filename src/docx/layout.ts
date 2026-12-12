@@ -1738,7 +1738,11 @@ export function renderPages(
               lastFont = font
             }
             ctx.fillStyle = line.segs[0]?.run.color ? resolveColor(line.segs[0].run.color) : '#000000'
-            ctx.fillText(line.marker.text.trimEnd(), line.xPx - line.marker.widthPx, baseline)
+            const markerText = line.marker.text.trimEnd(), markerX = line.xPx - line.marker.widthPx
+            // Search and copy see the marker as a line of its own that introduces the item's paragraph source.
+            const itemSource = line.segs.find(seg => seg.logical)?.logical?.source ?? line.logical?.source
+            if (record && itemSource) record(markerText, markerX, baseline, ctx.measureText(markerText).width, undefined, itemSource)
+            else ctx.fillText(markerText, markerX, baseline)
           }
           for (const seg of line.segs) {
             const decorated = !!(seg.run.underline || seg.run.strike)

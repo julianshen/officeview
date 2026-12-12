@@ -397,30 +397,32 @@ export function rectsForSelectionOnPage(index: TextIndex, pageIndex: number, ran
   return out
 }
 
-/**
- * A list item's marker is painted apart from the item's text and carries no source range: it is the line before the
- * item's first line, on the same baseline and left of all its text.
- */
-function isMarkerOf(marker: IndexLine | undefined, line: IndexLine): boolean {
-  const source = line.spans[0]?.logical?.source
-  if (!marker || !source || marker.spans.length === 0 || marker.spans.some(span => span.logical)) return false
-  if (!line.spans.every(span => span.logical?.source === source)) return false
-  const right = Math.max(...marker.spans.map(span => span.x + span.width))
-  return line.spans[0].logical!.start === 0 && Math.abs(marker.y - line.y) < 0.5 && right <= Math.min(...line.spans.map(span => span.x)) + 0.5
+/** The paragraph source a source-less line introduces (a list item's marker), when every span of the line names one. */
+function prefixSourceOf(line: IndexLine | undefined): LogicalTextSource | undefined {
+  const source = line?.spans[0]?.prefixOf
+  return source && line!.spans.every(span => span.prefixOf === source) ? source : undefined
 }
 
 /**
  * Text for a selection. Lines of one paragraph join with the paragraph's own text (a wrap is a space); other lines join
- * with a newline, and a page boundary also breaks the line, so copied text reads as continuous prose. An object
- * placeholder (U+FFFC, an inline picture in the paragraph's text) is never copied.
+ * with a newline, and a page boundary also breaks the line, so copied text reads as continuous prose. A list item's
+ * marker is read just before the item's first line and joins it without a break. An object placeholder (U+FFFC, an
+ * inline picture in the paragraph's text) is never copied.
  */
 export function textForRange(index: TextIndex, range: SelectionRange): string {
-  const slices = selectionSlices(index, range)
   const lineOf = (slice: SelectionLineSlice): IndexLine | undefined => pageOf(index, slice.pageIndex)?.lines[slice.lineIndex]
-  // A marker line can sort after the text line it belongs to (a taller first line): read it first, as it is painted.
-  for (let i = 1; i < slices.length; i++) {
-    const marker = lineOf(slices[i]), text = lineOf(slices[i - 1])
-    if (slices[i].pageIndex === slices[i - 1].pageIndex && text && isMarkerOf(marker, text)) [slices[i - 1], slices[i]] = [slices[i], slices[i - 1]]
+  const sourceOf = (slice: SelectionLineSlice): LogicalTextSource | undefined => lineOf(slice)?.spans[0]?.logical?.source
+  // A marker is its own index line, which can sort after the item's first line: read it just before that line.
+  const selected = selectionSlices(index, range)
+  const sources = new Set(selected.map(sourceOf))
+  const markers = selected.filter(slice => { const source = prefixSourceOf(lineOf(slice)); return source !== undefined && sources.has(source) })
+  const placed = new Set<LogicalTextSource>()
+  const slices: SelectionLineSlice[] = []
+  for (const slice of selected) {
+    if (markers.includes(slice)) continue
+    const source = sourceOf(slice)
+    if (source && !placed.has(source)) { placed.add(source); slices.push(...markers.filter(marker => prefixSourceOf(lineOf(marker)) === source)) }
+    slices.push(slice)
   }
   const parts: Array<{ text: string; source?: LogicalTextSource; start?: number; end?: number; glued?: boolean }> = []
   for (let i = 0; i < slices.length; i++) {
@@ -440,8 +442,8 @@ export function textForRange(index: TextIndex, range: SelectionRange): string {
       if (previous?.source === logical.source) {
         previous.end = sourceTo; previous.text = logical.source.text.slice(previous.start, sourceTo)
       } else {
-        const before = i > 0 && slices[i - 1].pageIndex === slice.pageIndex ? lineOf(slices[i - 1]) : undefined
-        parts.push({ source: logical.source, start: sourceFrom, end: sourceTo, text: logical.source.text.slice(sourceFrom, sourceTo), glued: isMarkerOf(before, line) })
+        const glued = i > 0 && prefixSourceOf(lineOf(slices[i - 1])) === logical.source
+        parts.push({ source: logical.source, start: sourceFrom, end: sourceTo, text: logical.source.text.slice(sourceFrom, sourceTo), glued })
       }
     } else {
       const piece = line.text.slice(from, to)

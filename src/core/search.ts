@@ -53,6 +53,8 @@ export interface TextSpan {
   placement?: TextPlacement
   /** Optional paragraph-scoped source range; visual wraps do not change these offsets. */
   logical?: LogicalTextRange
+  /** Source-less text that introduces this paragraph source (a list item's marker). */
+  prefixOf?: LogicalTextSource
 }
 
 export interface IndexLine {
@@ -102,7 +104,7 @@ export function createRecordingContext(
   const seenLogical = new WeakMap<LogicalTextSource, Set<string>>()
   let pendingSourceLess: { operation: 'fill' | 'stroke'; key: string } | undefined
   const capture = (text: string, x: number, y: number, maxWidth?: number, knownWidth?: number,
-    logical?: LogicalTextRange, operation?: 'fill' | 'stroke'): void => {
+    logical?: LogicalTextRange, operation?: 'fill' | 'stroke', prefixOf?: LogicalTextSource): void => {
     const ctx = base
     const str = String(text)
     // Whitespace spans carry spaces between runs, so they remain indexable.
@@ -160,7 +162,7 @@ export function createRecordingContext(
           }
       }
       const point = projectTextPoint(transform, left, baseline)
-      const span: TextSpan = { text: str, x: point.x, y: point.y, width: width * baselineScale, fontSize: localFontSize * normalScale, placement, ...(logical ? { logical } : {}) }
+      const span: TextSpan = { text: str, x: point.x, y: point.y, width: width * baselineScale, fontSize: localFontSize * normalScale, placement, ...(logical ? { logical } : {}), ...(prefixOf ? { prefixOf } : {}) }
       const bounds = projectedSpanRect(span, 0, 1)
       if ([span.x, span.y, span.width, span.fontSize, bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) {
         // Fill, outline and shadow passes may paint one logical source range
@@ -188,7 +190,7 @@ export function createRecordingContext(
   }
   const proxy = new Proxy(base as unknown as object, {
     get(target, prop) {
-      if (prop === RECORD_TEXT) return (text: string, x: number, y: number, width: number, logical: LogicalTextRange) => capture(text, x, y, undefined, width, logical)
+      if (prop === RECORD_TEXT) return (text: string, x: number, y: number, width: number, logical?: LogicalTextRange, prefixOf?: LogicalTextSource) => capture(text, x, y, undefined, width, logical, undefined, prefixOf)
       if (prop === 'fillText') return (text: string, x: number, y: number, maxWidth?: number) => capture(text, x, y, maxWidth, undefined, undefined, 'fill')
       if (prop === 'strokeText') return (text: string, x: number, y: number, maxWidth?: number) => capture(text, x, y, maxWidth, undefined, undefined, 'stroke')
       const value = (target as Record<string | symbol, unknown>)[prop]
@@ -271,14 +273,15 @@ export function spansToLines(spans: TextSpan[]): IndexLine[] {
   const buckets = new Map<string, { spans: TextSpan[]; ux: number; uy: number }>()
   const sourceIds = new Map<LogicalTextSource, number>()
   for (const span of spans) {
-    if (span.logical && !sourceIds.has(span.logical.source)) sourceIds.set(span.logical.source, sourceIds.size)
+    const owner = span.logical?.source ?? span.prefixOf
+    if (owner && !sourceIds.has(owner)) sourceIds.set(owner, sourceIds.size)
     const transform = span.placement?.transform
     const scale = transform ? Math.hypot(transform.a, transform.b) : 1
     const ux = transform ? transform.a / scale : 1, uy = transform ? transform.b / scale : 0
     const normalOffset = -uy * span.x + ux * span.y
     const key = span.logical?.line !== undefined
       ? `${sourceIds.get(span.logical.source)}:source-line:${span.logical.line}`
-      : `${span.logical ? sourceIds.get(span.logical.source) : 'legacy'}:${Math.round(ux * 1e6)},${Math.round(uy * 1e6)}:${Math.round(normalOffset)}`
+      : `${owner ? sourceIds.get(owner) : 'legacy'}${span.prefixOf ? ':prefix' : ''}:${Math.round(ux * 1e6)},${Math.round(uy * 1e6)}:${Math.round(normalOffset)}`
     const bucket = buckets.get(key) ?? { spans: [], ux, uy }
     bucket.spans.push(span)
     buckets.set(key, bucket)
