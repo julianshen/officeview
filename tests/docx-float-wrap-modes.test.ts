@@ -266,3 +266,27 @@ describe('review fixes', () => {
     expect(line.xPx).toBeGreaterThanOrEqual(box.xPx + box.widthPx + 12 - 0.5)
   })
 })
+
+describe('Codex review of #175', () => {
+  // a float with a 48 px gap on its left and a 152 px gap on its right
+  const twoGaps = { wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 60, y: 0, w: 400, h: 300, dist: { left: 12, right: 12 }, tailWords: 0 }
+
+  it('an inline picture that wraps after text still goes to a gap it fits in', async () => {
+    // 14 characters: 134.4 px, alone on the right; the 120 px picture after it wraps to the next row
+    const doc = await docWith({ ...twoGaps, after: `<w:p><w:r><w:t>abcdefghijklmn</w:t></w:r>${inlinePicture(120, 20)}</w:p>` })
+    const page = layoutDocx(doc, measureFixed)[0]
+    const float = page.images.find(i => i.floating)!
+    const inline = page.images.find(i => !i.floating)!
+    expect(inline.xPx + inline.widthPx <= float.xPx - 12 || inline.xPx >= float.xPx + float.widthPx + 12).toBe(true)
+  })
+
+  it('a word with a soft hyphen breaks in a gap its first part fits, not below the float', async () => {
+    // 20 characters (192 px) fit no gap whole; 'abcdefghij-' (105.6 px) fits the right one
+    const doc = await docWith({ ...twoGaps, after: '<w:p><w:r><w:t>abcdefghij</w:t><w:softHyphen/><w:t>klmnopqrst</w:t></w:r></w:p>' })
+    const page = layoutDocx(doc, measureFixed)[0]
+    const float = page.images[0]
+    const first = page.lines.find(l => l.segs.some(s => s.text.includes('abcdefghij')))!
+    expect(first.yPx).toBeLessThan(float.yPx + float.heightPx)
+    expect(first.xPx).toBeGreaterThanOrEqual(float.xPx + float.widthPx + 12 - 0.5)
+  })
+})

@@ -763,7 +763,8 @@ function layoutParagraph(
   const pushWord = (word: string, run: DocxTextRun, style: RunStyle): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
     const w = measure(cleanWord, style)
-    refreshBand(w)
+    // a word with soft hyphens can start a line where its first part and a hyphen fit
+    refreshBand(word.includes('\u00AD') ? measure(`${word.split('\u00AD')[0]}-`, style) : w)
     // An oversized word on an empty line still attempts a soft-hyphen break;
     // words with no usable break fall through to whole-word overflow so the
     // retry in the caller always makes progress (no empty-line retry loop).
@@ -845,7 +846,7 @@ function layoutParagraph(
       if (width > 0 && width + w > lineUsable) {
         flush(false)
         firstLine = false
-        refreshBand()
+        refreshBand(w)
       }
       pushSeg(token.text, token.run, token.style, w, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
       continue
@@ -859,7 +860,7 @@ function layoutParagraph(
       if (width > 0 && width + w > lineUsable + 0.01) {
         flush(false)
         firstLine = false
-        refreshBand()
+        refreshBand(w)
       }
       const top = emuToPx(image.effectExtentEmu?.top ?? 0),
         bottom = emuToPx(image.effectExtentEmu?.bottom ?? 0)
