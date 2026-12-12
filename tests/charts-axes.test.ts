@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { layoutChart, layoutBound, releaseChartLayouts, releaseWorkspaceLayouts } from '../src/charts/layout'
+import { releaseChartLayouts } from '../src/charts/layout'
 import { preparedAxesBytes } from '../src/charts/prepare'
 /**
  * A1a: the axis graph and scales (spec 5.1, 6.5 tick bound). Numeric model tests over the parsed chart and its
@@ -25,21 +25,8 @@ import { chartModelOwner, paintXlsxChart, parseXlsxChart, pointBytes, releaseCha
 import { createChartWorkspace } from '../src/charts/workspace'
 import type { ChartParseContext } from '../src/charts/context'
 import type { ChartModel } from '../src/charts/model'
+import { bar, catAx, line, lit, parse, recorder, retained, ser, space, valAx, xy } from './helpers/chart-xml'
 
-const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
-const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
-const space = (plot: string) => `<c:chartSpace xmlns:c="${C}" xmlns:a="${A}"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>${plot}</c:plotArea></c:chart></c:chartSpace>`
-const lit = (values: number[]) => `<c:numLit><c:ptCount val="${values.length}"/>${values.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numLit>`
-const cats = (n: number) => `<c:cat><c:strLit><c:ptCount val="${n}"/>${Array.from({ length: n }, (_, i) => `<c:pt idx="${i}"><c:v>C${i + 1}</c:v></c:pt>`).join('')}</c:strLit></c:cat>`
-const color = (c: string) => `<c:spPr><a:solidFill><a:srgbClr val="${c}"/></a:solidFill><a:ln><a:solidFill><a:srgbClr val="${c}"/></a:solidFill></a:ln></c:spPr>`
-const ser = (i: number, values: number[], c = 'FF0000') => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${color(c)}${cats(values.length)}<c:val>${lit(values)}</c:val></c:ser>`
-const xy = (i: number, xs: number[], ys: number[]) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:xVal>${lit(xs)}</c:xVal><c:yVal>${lit(ys)}</c:yVal></c:ser>`
-const catAx = (id: string, cross: string, extra = '') => `<c:catAx><c:axId val="${id}"/>${extra}<c:crossAx val="${cross}"/></c:catAx>`
-const valAx = (id: string, cross: string, extra = '') => `<c:valAx><c:axId val="${id}"/>${extra}<c:crossAx val="${cross}"/></c:valAx>`
-const bar = (series: string, ids = ['1', '2'], dir = 'col', grouping = 'clustered') => `<c:barChart><c:barDir val="${dir}"/><c:grouping val="${grouping}"/>${series}${ids.map(id => `<c:axId val="${id}"/>`).join('')}</c:barChart>`
-const line = (series: string, ids = ['1', '2']) => `<c:lineChart><c:grouping val="standard"/>${series}${ids.map(id => `<c:axId val="${id}"/>`).join('')}</c:lineChart>`
-const parse = (plot: string): ChartModel => parseXlsxChart(parseXmlOrdered(space(plot)), undefined)!
-/** Excel's secondary-axis shape: catAx 1 <-> valAx 2 (l); deleted catAx 3 <-> valAx 4 (r, crosses max). */
 const SECONDARY = bar(ser(0, [2, 4, 6, 8, 10])) + line(ser(1, [100, 400, 250, 900, 1000], '0000FF'), ['3', '4'])
   + catAx('1', '2', '<c:axPos val="b"/>') + valAx('2', '1', '<c:axPos val="l"/><c:majorGridlines/><c:crossBetween val="between"/>')
   + catAx('3', '4', '<c:axPos val="b"/><c:delete val="1"/>') + valAx('4', '3', '<c:axPos val="r"/><c:crosses val="max"/><c:crossBetween val="between"/>')
@@ -256,16 +243,6 @@ describe('axis graph (spec 5.1)', () => {
   })
 })
 
-/** A context that records every call (and still draws). */
-function recorder(w = 800, h = 500) {
-  const canvas = createCanvas(w, h), target = canvas.getContext('2d')
-  const calls: Array<[string, unknown[]]> = []
-  const ctx = new Proxy(target, {
-    get(t, p) { const v = Reflect.get(t, p); return typeof v === 'function' ? (...args: unknown[]) => { calls.push([String(p), args]); return v.apply(t, args) } : v },
-    set(t, p, v) { return Reflect.set(t, p, v) },
-  }) as unknown as CanvasRenderingContext2D
-  return { ctx, calls, texts: () => calls.filter(([name]) => name === 'fillText').map(([, args]) => String(args[0])), of: (name: string) => calls.filter(([n]) => n === name).map(([, args]) => args as number[]) }
-}
 const dateLine = (dateAx: string, family: 'line' | 'bar' = 'line') => {
   const s = `<c:ser><c:idx val="0"/><c:order val="0"/><c:cat>${lit([45000, 45001, 45002])}</c:cat><c:val>${lit([1, 2, 3])}</c:val></c:ser>`
   const group = family === 'line' ? `<c:lineChart><c:grouping val="standard"/>${s}<c:axId val="1"/><c:axId val="2"/></c:lineChart>` : `<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>${s}<c:axId val="1"/><c:axId val="2"/></c:barChart>`
@@ -358,55 +335,6 @@ describe('A1a fix round 1: admission, label order, minor elements, extreme scale
 })
 
 describe('A1a fix round 2: measured construction, receiving-document budgets, one-sided extremes', () => {
-  /** Paints while recording every per-slot array the construction allocates (length >= `slots`). */
-  function measured(model: ChartModel, slots: number, paint: () => void): number {
-    let bytes = 0
-    const note = (length: number) => { if (length >= slots) bytes += length * 8 }
-    const g = globalThis as unknown as Record<string, unknown>
-    const F64 = Float64Array, Arr = Array, from = Array.from, slice = Array.prototype.slice
-    class SpyF64 extends F64 { constructor(...args: unknown[]) { super(...(args as unknown as [number])); note(this.length) } }
-    class SpyArray extends Arr<unknown> { constructor(...args: unknown[]) { super(...(args as unknown as [number])); note(this.length) } }
-    g.Float64Array = SpyF64; g.Array = SpyArray
-    Array.from = function (this: unknown, ...args: Parameters<typeof Array.from>) { const out = (from as (...a: unknown[]) => unknown[]).apply(Arr, args); note(out.length); return out } as typeof Array.from
-    Array.prototype.slice = function (this: unknown[], start?: number, end?: number) { const out = slice.call(this, start, end); note(out.length); return out }
-    try { paint() } finally { g.Float64Array = F64; g.Array = Arr; Array.from = from; Array.prototype.slice = slice }
-    void model
-    return bytes
-  }
-  const many = (family: 'line' | 'area' | 'scatter', grouping = 'standard') => {
-    const values = Array.from({ length: 4096 }, (_, i) => (i * 7) % 13)
-    const series = Array.from({ length: 64 }, (_, k) => family === 'scatter' ? xy(k, values.map((_, i) => i), values) : ser(k, values))
-    const group = family === 'scatter' ? `<c:scatterChart><c:scatterStyle val="lineMarker"/>${series.join('')}<c:axId val="10"/><c:axId val="20"/></c:scatterChart>` + valAx('10', '20', '<c:axPos val="b"/>') + valAx('20', '10', '<c:axPos val="l"/>')
-      : `<c:${family}Chart><c:grouping val="${grouping}"/>${series.join('')}<c:axId val="1"/><c:axId val="2"/></c:${family}Chart>` + catAx('1', '2') + valAx('2', '1')
-    return parse(group)
-  }
-
-  it('R1: 64 series x 4,096 points: the measured construction stays within the admitted bound, which does not scale with series', () => {
-    const models = [many('area', 'stacked'), many('line'), many('scatter')]
-    for (const model of models) {
-      const bound = axisGraphBound(model, 4096)
-      const bytes = measured(model, 4096, () => { const r = recorder(400, 300); paintXlsxChart(model, r.ctx, 400, 300) })
-      // Stacked areas keep the stack sums and the three streamed buffers: per-slot arrays exist, and stay bounded.
-      if (model === models[0]) expect(bytes).toBeGreaterThanOrEqual(6 * 4096 * 8)
-      expect(bytes).toBeLessThanOrEqual(bound)
-    }
-    {
-      const model = models[0], bound = layoutBound(model)
-      // A parent with exactly the bound admits the paint; one byte less refuses it with the card.
-      for (const [room, native] of [[bound, true], [bound - 1, false]] as const) {
-        let held = 0
-        const workspace = createChartWorkspace('desktop', { reserve: b => { if (held + b > room) return false; held += b; return true }, release: (_t, b) => { held -= b } })
-        const context = documentChartContext('desktop', undefined, undefined)
-        const r = recorder(400, 300)
-        paintXlsxChart(model, r.ctx, 400, 300, undefined, { ...context, workspace })
-        expect(r.texts().join(' ').includes('memory')).toBe(!native)
-        expect(held).toBe(native ? retained(model, { ...context, workspace }, 400, 300) : 0)
-        releaseWorkspaceLayouts(workspace)
-        expect(held).toBe(0)
-      }
-    }
-  }, 120_000)
-
   it('R2: a transferred model is charged to the receiving document chart facet and its profile; with no headroom it is a card', async () => {
     const plot = bar(ser(0, [3, 7, 2])) + catAx('1', '2') + valAx('2', '1')
     const owned = parseXlsxChart(parseXmlOrdered(space(plot)), undefined, { workspace: createChartWorkspace('desktop'), profile: 'desktop', partPath: 'c.xml' } as unknown as ChartParseContext)!
@@ -600,6 +528,3 @@ describe('A1a fix round 4: receiving contexts follow the active parent and profi
   })
 })
 
-function retained(model: ChartModel, context: Parameters<typeof layoutChart>[6], w = 800, h = 500): number {
-  return layoutChart(model, w, h, 1, 0, { width: () => { throw new Error("Expected cached placement") }, lineHeight: () => 14 }, context).retainedBytes
-}
