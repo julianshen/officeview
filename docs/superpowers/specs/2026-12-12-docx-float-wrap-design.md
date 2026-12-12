@@ -48,3 +48,9 @@ way, and the measured tight case matches the square rule.
 - A paragraph's left indent on a row's second piece (the piece starts at its gap's edge), and paragraph indents
   next to a float in general: unmeasured.
 - Windows Word, and older compatibility modes (the fixture declares mode 15).
+- Not measured in Word, decided here:
+  - a right-to-left paragraph fills a row from its right gap;
+  - a line break (`w:br`) beside a centred float goes on in the next gap of the same row;
+  - a word wider than every gap waits below the float (Word breaks it by character).
+- Lines laid out beside a float keep their narrowed position when they roll onto the next page, where the float
+  isn't. This is pre-existing.
