@@ -1165,10 +1165,19 @@ function parseAnchor(anchor: XmlNode): DocxFloating {
           : getChildren(anchor, 'wrapThrough')[0] !== undefined
             ? 'through'
             : 'topAndBottom'
+  const wrapEl = getChildren(anchor, 'wrapSquare')[0] ?? getChildren(anchor, 'wrapTight')[0] ?? getChildren(anchor, 'wrapThrough')[0]
+  const side = wrapEl ? attrs(wrapEl).wrapText : undefined
+  const distEmu: NonNullable<DocxFloating['distEmu']> = {}
+  for (const [key, attr] of [['top', 'distT'], ['bottom', 'distB'], ['left', 'distL'], ['right', 'distR']] as const) {
+    const value = parseInt(a[attr] as string, 10)
+    if (Number.isFinite(value) && value >= 0) distEmu[key] = value
+  }
   return {
     behindDoc: a.behindDoc === '1' || a.behindDoc === 'true',
     relativeHeight: parseInt(a.relativeHeight as string, 10) || 0,
     wrap,
+    ...(side === 'bothSides' || side === 'left' || side === 'right' || side === 'largest' ? { wrapText: side } : {}),
+    distEmu,
     posH: parsePosition(getChildren(anchor, 'positionH')[0]) ?? { relativeFrom: 'column', offsetEmu: 0 },
     posV: parsePosition(getChildren(anchor, 'positionV')[0]) ?? { relativeFrom: 'paragraph', offsetEmu: 0 },
   }

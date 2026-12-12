@@ -66,6 +66,10 @@ export interface DocxFloating {
   relativeHeight: number
   /** Text wrapping mode declared on the anchor. */
   wrap: 'none' | 'square' | 'tight' | 'through' | 'topAndBottom'
+  /** wrapText on wp:wrapSquare/wrapTight/wrapThrough: the sides of the picture text may use (absent: both). */
+  wrapText?: 'bothSides' | 'left' | 'right' | 'largest'
+  /** distT/distB/distL/distR: the space text keeps from the picture, EMU. Only the attributes the anchor declares. */
+  distEmu?: { top?: number; bottom?: number; left?: number; right?: number }
   posH: { relativeFrom: string; offsetEmu: number; align?: string }
   posV: { relativeFrom: string; offsetEmu: number; align?: string }
 }

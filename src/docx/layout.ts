@@ -8,7 +8,7 @@ import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
 import { blocksHaveMath, documentParagraphs } from './math-blocks'
 import { wordDrawnEquationText } from './math-text'
 import type { XmlNode } from '../core/xml'
-import type { DocxBlock, DocxDocument, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
+import type { DocxBlock, DocxDocument, DocxFloating, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
@@ -159,7 +159,15 @@ export interface ImageBox {
   clip?: { xPx: number; yPx: number; widthPx: number; heightPx: number }
   /** Set for floating (wp:anchor) images: drawn behind text and out of flow. */
   repeated?: 'header' | 'footer'
-  floating?: { behindDoc: boolean; relativeHeight: number; wrap: 'none' | 'square' | 'tight' | 'through' | 'topAndBottom' }
+  floating?: {
+    behindDoc: boolean
+    relativeHeight: number
+    wrap: 'none' | 'square' | 'tight' | 'through' | 'topAndBottom'
+    /** The sides of the picture text may use; absent means both. */
+    wrapText?: DocxFloating['wrapText']
+    /** The space text keeps from the picture, px; absent means the default gap at the sides and none above or below. */
+    distPx?: { top: number; bottom: number; left: number; right: number }
+  }
 }
 
 /** Rect geometry for one table cell (page-relative, after layout). */
@@ -411,6 +419,10 @@ function layoutParagraph(
      * objects. Undefined/empty means "no float here, use the full column".
      */
     floatBands?: (yTop: number, yBottom: number) => Array<{ x: number; width: number }> | undefined
+    /** Where a line spanning yTop..yBottom must move down to, to clear the floats text may not sit beside. */
+    clearBelow?: (yTop: number, yBottom: number) => number | undefined
+    /** The nearest bottom (distB included) of the floats text wraps beside on yTop..yBottom: where the bands change. */
+    floatEdge?: (yTop: number, yBottom: number) => number | undefined
     /** Draw inline equations (set once the math font is loaded); without it they stay linear text. */
     math?: DocxMathContext
   }
@@ -475,25 +487,67 @@ function layoutParagraph(
   }
   let lineX = contentX
   let lineUsable = fullUsable
-  const refreshBand = (): void => {
+  /**
+   * Beside a float with room on both sides, Word fills the gap on the left and goes on in the gap on the right at the
+   * same height (measured in Word 16.115): the gaps still to fill on the current row, left to right, with the row's
+   * top and its tallest piece so far.
+   */
+  let rowGaps: Array<{ x: number; width: number }> = []
+  let rowTop: number | undefined
+  let rowHeight = 0
+  const columnEnd = contentX + contentWidth
+  /** Places the line's start among the floats; `need` is the width of what the line starts with. */
+  const refreshBand = (need = 0): void => {
     if (segs.length > 0 || inlineImages.length > 0) return // this line is already positioned
-    const bands = opts.floatBands?.(y, y + lineHeightEstimate())
-    let best: { x: number; width: number } | undefined
-    if (bands) {
-      for (const b of bands) if (!best || b.width > best.width) best = b
+    while (rowGaps.length) {
+      const gap = rowGaps.shift()!
+      // a later gap on the row starts at its own edge: the paragraph's left indent lies in the gap before it
+      const usable = gap.width - (gap.x + gap.width >= columnEnd - 0.5 ? indentRight : 0)
+      if (usable > 0 && usable >= need) {
+        lineX = gap.x - indentLeft - markerGutter
+        lineUsable = usable
+        return
+      }
     }
-    // no bands at all, or nothing left to write into: fall back to the column
-    // rather than dropping the paragraph's text
-    if (!best || best.width <= 0) {
-      lineX = contentX
-      lineUsable = fullUsable
-      return
+    if (rowTop !== undefined) {
+      y = rowTop + rowHeight
+      rowTop = undefined
+      rowHeight = 0
     }
-    lineX = best.x
-    lineUsable = Math.min(fullUsable, best.width - indentLeft - indentRight - markerGutter)
-    if (lineUsable <= 0) {
-      lineX = contentX
-      lineUsable = fullUsable
+    for (;;) {
+      // a top-and-bottom float takes the full width: the line starts below it
+      const below = opts.clearBelow?.(y, y + lineHeightEstimate())
+      if (below !== undefined && below > y) {
+        y = below
+        continue
+      }
+      const bands = opts.floatBands?.(y, y + lineHeightEstimate())
+      if (!bands) {
+        lineX = contentX
+        lineUsable = fullUsable
+        return
+      }
+      // As Word does (measured in Word 16.115): text uses a gap beside a float only when what starts the line fits
+      // there, the leftmost such gap first; with none, the line moves down to where the float ends, never over it.
+      // a right-to-left paragraph reads the row from its right gap (not measured in Word)
+      const sorted = [...bands].sort((a, b) => para.bidi ? b.x - a.x : a.x - b.x)
+      const first = sorted.findIndex(b => {
+        const usable = Math.min(fullUsable, b.width - indentLeft - indentRight - markerGutter)
+        return usable > 0 && usable >= need
+      })
+      if (first >= 0) {
+        lineX = sorted[first].x
+        lineUsable = Math.min(fullUsable, sorted[first].width - indentLeft - indentRight - markerGutter)
+        rowGaps = sorted.slice(first + 1)
+        return
+      }
+      const edge = opts.floatEdge?.(y, y + lineHeightEstimate())
+      if (edge === undefined || edge <= y) {
+        lineX = contentX
+        lineUsable = fullUsable
+        return
+      }
+      y = edge
     }
   }
 
@@ -521,6 +575,8 @@ function layoutParagraph(
   }> = []
 
   const flush = (isParagraphEnd: boolean) => {
+    // a line that holds nothing (an empty paragraph's) still keeps clear of floats
+    refreshBand()
     const rule = para.lineSpacing?.rule
     const exact = rule === 'exact'
     // The line's text metrics, as Word sets them: the tallest gap + ascent and the deepest descent of the runs on the
@@ -675,6 +731,17 @@ function layoutParagraph(
     y += h
     // the original rule again: the paragraph as a whole is never shorter than the minimum
     if (rule === 'atLeast' && estimated) y = Math.max(y, startY + twipsToPx(para.lineSpacing!.value))
+    if (rowGaps.length && !isParagraphEnd) {
+      // the row goes on in the next gap: the next piece starts at this one's top
+      rowTop ??= lines[lines.length - 1].yPx
+      rowHeight = Math.max(rowHeight, h)
+      y = rowTop
+    } else if (rowTop !== undefined) {
+      y = Math.max(y, rowTop + Math.max(rowHeight, h))
+      rowTop = undefined
+      rowHeight = 0
+      rowGaps = []
+    } else rowGaps = []
     segs = []
     collapsedSpaceStyles = []
     sizedSegs = 0
@@ -696,7 +763,8 @@ function layoutParagraph(
   const pushWord = (word: string, run: DocxTextRun, style: RunStyle): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
     const w = measure(cleanWord, style)
-    refreshBand()
+    // a word with soft hyphens can start a line where its first part and a hyphen fit
+    refreshBand(word.includes('\u00AD') ? measure(`${word.split('\u00AD')[0]}-`, style) : w)
     // An oversized word on an empty line still attempts a soft-hyphen break;
     // words with no usable break fall through to whole-word overflow so the
     // retry in the caller always makes progress (no empty-line retry loop).
@@ -774,11 +842,11 @@ function layoutParagraph(
     }
     if (token.kind === 'math' && token.math) {
       const w = token.math.width
-      refreshBand()
+      refreshBand(w)
       if (width > 0 && width + w > lineUsable) {
         flush(false)
         firstLine = false
-        refreshBand()
+        refreshBand(w)
       }
       pushSeg(token.text, token.run, token.style, w, { math: token.math, drawMath: opts.math?.draw, mathColor: token.mathColor })
       continue
@@ -788,11 +856,11 @@ function layoutParagraph(
         w = emuToPx(image.widthEmu),
         h = emuToPx(image.heightEmu)
       if (w <= 0 || h <= 0) continue
-      refreshBand()
+      refreshBand(w)
       if (width > 0 && width + w > lineUsable + 0.01) {
         flush(false)
         firstLine = false
-        refreshBand()
+        refreshBand(w)
       }
       const top = emuToPx(image.effectExtentEmu?.top ?? 0),
         bottom = emuToPx(image.effectExtentEmu?.bottom ?? 0)
@@ -809,6 +877,8 @@ function layoutParagraph(
       continue
     }
     if (token.kind === 'tab') {
+      // a tab that starts a line places it among the floats first
+      refreshBand()
       // advance to next 0.5in tab stop relative to indent
       const tabWidth = TAB_STOP_PX
       const cur =
@@ -1090,11 +1160,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             heightPx: h,
             imageIndex: imageIndex.get(image) ?? -1,
             drawing: image.drawing, chartFallback: image.chartFallback,
-            floating: {
-              behindDoc: image.floating.behindDoc,
-              relativeHeight: image.floating.relativeHeight,
-              wrap: image.floating.wrap
-            }
+            floating: floatingBox(image.floating)
           })
         }
         const { lines, endY } = layoutParagraph(para, measure, {
@@ -1104,6 +1170,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           defaults,
           // body text flows beside floating objects that wrap square/tight
           floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
+          clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
+          floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
           math
         })
         // Lines carry absolute y measured from the section start. Any line
@@ -1111,13 +1179,19 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         // margin; the same shift applies to the paragraph's remaining lines
         // and to the running flow position.
         let shift = 0
-        for (const line of lines) {
-          if (
-            line.yPx + shift + line.heightPx > contentBottom &&
-            (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
-          ) {
-            commitPage()
-            shift = contentTop - line.yPx
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]
+          // the pieces of one row beside a float (lines at the same top) roll onto the next page together
+          if (i === 0 || lines[i - 1].yPx !== line.yPx) {
+            let rowBottom = line.yPx + line.heightPx
+            for (let j = i + 1; j < lines.length && lines[j].yPx === line.yPx; j++) rowBottom = Math.max(rowBottom, lines[j].yPx + lines[j].heightPx)
+            if (
+              rowBottom + shift > contentBottom &&
+              (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
+            ) {
+              commitPage()
+              shift = contentTop - line.yPx
+            }
           }
           for (const box of line.inlineImages ?? [])
             page.images.push({
@@ -1719,7 +1793,7 @@ function layoutRepeated(hf: HFBlock, measure: MeasureFn, pageNumber: number, tot
   for (const image of out.images) { image.yPx += offset; image.clip = shiftedImageClip(image.clip, 0, offset) }
   for (const { image, flowY, contentX, contentWidth } of floating) {
     const pos = resolveFloating(image, { pageWidthPx: page.widthPx, pageHeightPx: page.heightPx, contentX, contentWidth, flowY: offset + flowY, m: hf.margins ?? { top: offset, bottom: page.heightPx - offset, left: hf.xPx, right: page.widthPx - hf.xPx - hf.widthPx } })
-    out.images.push({ xPx: pos.x, yPx: pos.y, widthPx: emuToPx(image.widthEmu), heightPx: emuToPx(image.heightEmu), imageIndex: hf.imageIndex?.get(image) ?? -1, drawing: image.drawing, chartFallback: image.chartFallback, floating: { ...image.floating! } })
+    out.images.push({ xPx: pos.x, yPx: pos.y, widthPx: emuToPx(image.widthEmu), heightPx: emuToPx(image.heightEmu), imageIndex: hf.imageIndex?.get(image) ?? -1, drawing: image.drawing, chartFallback: image.chartFallback, floating: floatingBox(image.floating!) })
   }
   out.occupied = y > 0 || out.lines.length > 0 || out.images.length > 0
   out.top = Math.min(offset, ...out.images.map(image => image.yPx))
@@ -2048,8 +2122,56 @@ function floatingOrigin(
   }
 }
 
-/** Gap left around a wrapped float (Word's square-wrap default is ~0.13in). */
+/** Gap left around a wrapped float when its anchor declares none (Word writes 0.125in, 12 px). */
 const WRAP_GAP_PX = 12
+
+/** The page box's view of an anchor's wrap settings. */
+function floatingBox(f: DocxFloating): NonNullable<ImageBox['floating']> {
+  const d = f.distEmu ?? {}
+  return {
+    behindDoc: f.behindDoc,
+    relativeHeight: f.relativeHeight,
+    wrap: f.wrap,
+    ...(f.wrapText ? { wrapText: f.wrapText } : {}),
+    distPx: {
+      top: emuToPx(d.top ?? 0),
+      bottom: emuToPx(d.bottom ?? 0),
+      left: d.left === undefined ? WRAP_GAP_PX : emuToPx(d.left),
+      right: d.right === undefined ? WRAP_GAP_PX : emuToPx(d.right),
+    },
+  }
+}
+
+const DEFAULT_DIST_PX = { top: 0, bottom: 0, left: WRAP_GAP_PX, right: WRAP_GAP_PX }
+
+/** The nearest bottom (distB included) of the square/tight floats overlapping `yTop`..`yBottom`, or undefined. */
+export function nextWrapEdge(floats: ImageBox[], yTop: number, yBottom: number): number | undefined {
+  let edge: number | undefined
+  for (const f of floats) {
+    if (f.floating?.wrap !== 'square' && f.floating?.wrap !== 'tight') continue
+    const d = f.floating.distPx ?? DEFAULT_DIST_PX
+    const top = f.yPx - d.top
+    const bottom = f.yPx + f.heightPx + d.bottom
+    if (top < yBottom && bottom > yTop) edge = Math.min(edge ?? bottom, bottom)
+  }
+  return edge
+}
+
+/**
+ * Where a line spanning `yTop`..`yBottom` must move down to so it clears every top-and-bottom float (each extended by
+ * its distT above and distB below), or undefined when none is in the way. Text never sits beside such a float.
+ */
+export function clearOfTopAndBottom(floats: ImageBox[], yTop: number, yBottom: number): number | undefined {
+  let to: number | undefined
+  for (const f of floats) {
+    if (f.floating?.wrap !== 'topAndBottom') continue
+    const d = f.floating.distPx ?? DEFAULT_DIST_PX
+    const top = f.yPx - d.top
+    const bottom = f.yPx + f.heightPx + d.bottom
+    if (top < yBottom && bottom > yTop) to = Math.max(to ?? bottom, bottom)
+  }
+  return to
+}
 
 /**
  * Free horizontal bands on a page between `yTop` and `yBottom` after
@@ -2066,18 +2188,22 @@ export function freeBandsFor(
   contentX: number,
   contentWidth: number,
 ): Array<{ x: number; width: number }> | undefined {
-  const blocking = floats.filter(
-    (f) =>
-      f.floating &&
-      (f.floating.wrap === 'square' || f.floating.wrap === 'tight') &&
-      f.yPx < yBottom &&
-      f.yPx + f.heightPx > yTop,
-  )
+  const blocking = floats.flatMap(f => {
+    if (!f.floating || (f.floating.wrap !== 'square' && f.floating.wrap !== 'tight')) return []
+    const d = f.floating.distPx ?? DEFAULT_DIST_PX
+    return f.yPx - d.top < yBottom && f.yPx + f.heightPx + d.bottom > yTop ? [{ f, d }] : []
+  })
   if (blocking.length === 0) return undefined
+  const columnEnd = contentX + contentWidth
   let bands: Array<{ x: number; width: number }> = [{ x: contentX, width: contentWidth }]
-  for (const f of blocking) {
-    const rx1 = f.xPx - WRAP_GAP_PX
-    const rx2 = f.xPx + f.widthPx + WRAP_GAP_PX
+  for (const { f, d } of blocking) {
+    let rx1 = f.xPx - d.left
+    let rx2 = f.xPx + f.widthPx + d.right
+    // wrapText: text stays on the named side; 'largest' keeps the wider side of the column
+    let side = f.floating!.wrapText
+    if (side === 'largest') side = rx1 - contentX >= columnEnd - rx2 ? 'left' : 'right'
+    if (side === 'left') rx2 = Math.max(rx2, columnEnd)
+    else if (side === 'right') rx1 = Math.min(rx1, contentX)
     const next: Array<{ x: number; width: number }> = []
     for (const b of bands) {
       const bx1 = b.x
