@@ -13,7 +13,7 @@
 import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextSpan } from '../../../src/core/search'
 import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, type CaretPos, type SelectionRange } from '../../../src/core/selection'
 import type { HighlightRect } from '../../../src/core/overlay'
-import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource } from '../../../src/core/text-recording'
+import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type RecordText } from '../../../src/core/text-recording'
 import { setWatermarkMuted } from '../../../src/core/watermark'
 import type { RunDetail } from '../occlusion'
 import { emptyCauses, joinSpans, type WithheldCauses } from './join'
@@ -138,8 +138,8 @@ function guardRecording(rec: CanvasRenderingContext2D, preflight: (text: unknown
     get(t, prop) {
       if (prop === RECORD_GROUP) return setGroup
       if (prop === RECORD_TEXT) {
-        const record = t[RECORD_TEXT] as ((text: string, x: number, y: number, width: number, logical: LogicalTextRange) => void) | undefined
-        return record && ((text: string, x: number, y: number, width: number, logical: LogicalTextRange) => { preflight(text, logical); record(text, x, y, width, logical) })
+        const record = t[RECORD_TEXT] as RecordText | undefined
+        return record && ((text, x, y, width, logical, prefixOf) => { preflight(text, logical); record(text, x, y, width, logical, prefixOf) }) satisfies RecordText
       }
       if (prop === 'fillText' || prop === 'strokeText') {
         const draw = t[prop] as (text: string, x: number, y: number, maxWidth?: number) => void
@@ -169,6 +169,7 @@ export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
     const list = bySource.get(span.logical.source) ?? []
     list.push(i); bySource.set(span.logical.source, list)
   })
+  const startsAt0 = new Map<LogicalTextSource, LogicalTextSource>()
   for (const [source, members] of bySource) {
     members.sort((a, b) => out[a]!.logical!.start - out[b]!.logical!.start || out[a]!.logical!.end - out[b]!.logical!.end)
     const segments: Array<{ start: number; end: number; members: number[] }> = []
@@ -197,8 +198,16 @@ export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
         if (gb && gb.every((b) => b >= old.start && b <= old.end)) logical.graphemeBoundaries = gb.map((b) => b - seg.start)
         out[i] = carry(out[i]!, { ...out[i]!, logical })
       }
+      if (seg.start === 0) startsAt0.set(source, fresh)
     })
   }
+  // A list marker names the paragraph source it introduces: the fresh segment source that starts the paragraph, if any is served.
+  out.forEach((span, i) => {
+    if (!span.prefixOf) return
+    const { prefixOf: stale, ...rest } = span
+    const fresh = startsAt0.get(stale)
+    out[i] = carry(span, fresh ? { ...rest, prefixOf: fresh } : rest)
+  })
   return out
 }
 

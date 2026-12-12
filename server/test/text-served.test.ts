@@ -879,3 +879,41 @@ describe('text decorations do not withhold the decorated word (Task 3c)', () => 
     })
   })
 })
+
+describe('a list item on the served text path', () => {
+  const list = () => buildDocx([{ runs: [{ text: 'one two' }], numId: 1 }, { runs: [{ text: 'plain' }] }])
+
+  test('copy glues the marker to its item as the local index does', async () => {
+    const d = await opened(await list())
+    const r = await d.text(copyAll) as Extract<TextReply, { op: 'copy'; text: string }>
+    expect(r.text).toBe('1.one two\nplain')
+  }, 60_000)
+
+  test('a11y paragraph text keeps the marker with its item', async () => {
+    const d = await opened(await list())
+    const r = await d.text({ op: 'a11y', unit: 0 }) as Extract<TextReply, { op: 'a11y' }>
+    expect(r.paragraphs.map((p) => p.text)).toEqual(['1.one two', 'plain'])
+  }, 60_000)
+
+  // A marker line, then the item's two lines (the second is covered in the second unit).
+  const source: LogicalTextSource = { text: 'one two', scope: {}, order: 0 }
+  const marker: TextSpan = { text: '1.', x: 0, y: 20, width: 12, fontSize: 12, prefixOf: source }
+  const item = (t: string, start: number, y: number): TextSpan => ({ text: t, x: 20, y, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length } })
+  const run = (seq: number, t: string, y: number, servable = true): RunDetail => ({ seq, text: t, ink: { x: seq === 0 ? 0 : 20, y: y - 10, width: t.length * 6, height: 12 }, servable, ...(servable ? {} : { reason: 'covered' as const }) })
+
+  test('a served marker names the fresh source of the segment that starts the paragraph', () => {
+    const u = buildServedUnit([marker, item('one ', 0, 20), item('two', 4, 40)], [run(0, '1.', 20), run(1, 'one ', 20), run(2, 'two', 40)], 1)
+    const spans = u.lines.flatMap((l) => l.spans)
+    const fresh = spans.find((s) => s.logical)!.logical!.source
+    expect(fresh).not.toBe(source)
+    expect(spans.find((s) => s.text === '1.')!.prefixOf).toBe(fresh)
+  })
+
+  test('a marker whose item start is withheld names no source, and the stale source is not retained', () => {
+    const u = buildServedUnit([marker, item('one ', 0, 20), item('two', 4, 40)], [run(0, '1.', 20), run(1, 'one ', 20, false), run(2, 'two', 40)], 1)
+    const spans = u.lines.flatMap((l) => l.spans)
+    expect(spans.find((s) => s.text === '1.')!.prefixOf).toBeUndefined()
+    expect(strings(u)).not.toContain('one two')
+  })
+})
+
