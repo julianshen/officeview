@@ -622,7 +622,7 @@ function layoutParagraph(
     // A placed display equation line starts where the package measured from: the usable width it was given leaves
     // no room for a first-line or hanging indent, so that indent does not apply to it.
     const lineIndent = indentLeft + (firstLine && !displayPlaced ? firstLineIndent : 0) + markerGutter
-    const marker = firstLine && para.listMarker ? { text: para.listMarker, widthPx: markerGutter } : undefined
+    const marker = firstLine && para.listMarker && !continuedParts.has(para) ? { text: para.listMarker, widthPx: markerGutter } : undefined
     const alignOffset =
       para.align === 'center' ? (lineUsable - width) / 2 : para.align === 'right' ? lineUsable - width : 0
     // Non-final justified lines expand EVERY gap. Images and text must resolve to
@@ -1044,13 +1044,17 @@ function splitAtPageBreaks(para: DocxParagraph): DocxParagraph[] {
     if (i > 0) {
       part.spacingBeforeTwips = undefined
       part.indentFirstLineTwips = undefined
-      part.listMarker = undefined
+      // the marker shows once, on the item's first page; its gutter keeps the text where the item's lines start
+      continuedParts.add(part)
       part.dropCap = undefined
       part.pageBreakBefore = undefined
     }
     return part
   })
 }
+
+/** Parts of a paragraph after its first manual page break: the list item goes on, so no marker repeats. */
+const continuedParts = new WeakSet<DocxParagraph>()
 
 /** A paragraph part with nothing to show: no text, picture or equation. */
 function isEmptyParagraph(para: DocxParagraph): boolean {
@@ -2372,7 +2376,7 @@ function layoutVerticalCellParagraphs(
   // transverse columns instead of restarting on the same one.
   const sources: DocxTextRun[][] = paras.map(() => [])
   const scope = {}
-  const paragraphSources = paras.map((para, order) => ({ text: (para.inline?.filter(item => item.kind === 'text').map(item => item.run) ?? para.runs).map(run => run.text).join(''), scope, order }))
+  const paragraphSources = paras.map((para, order) => ({ text: (para.inline?.filter(item => item.kind === 'text').map(item => item.run) ?? para.runs).map(run => run.text.split(PAGE_BREAK).join('')).join(''), scope, order }))
   const images: DocxImage[] = []
   const bodyParagraphs: Array<DrawingTextParagraph & { paraIndex: number }> = []
   for (const [paraIndex, para] of paras.entries()) {

@@ -136,3 +136,28 @@ describe('the empty page a manual break leaves at a section end', () => {
     expect(pages.map(page => page.lines.filter(line => line.segs.length).map(line => line.segs.map(seg => seg.text).join('')))).toEqual([['A'], ['B']])
   })
 })
+
+describe('review fixes', () => {
+  it('a list item keeps its marker gutter after a manual break, without repeating the marker', async () => {
+    const doc = await docx(`<w:p>${text('Item one')}${PAGE_BREAK}${text('item continued')}</w:p>`)
+    const block = doc.sections[0].blocks[0]
+    if (block.kind !== 'p') throw new Error('expected a paragraph')
+    block.paragraph.listMarker = '1.'
+    const pages = layoutDocx(doc, measurer())
+    expect(pages).toHaveLength(2)
+    const [before, after] = [pages[0].lines[0], pages[1].lines[0]]
+    expect(before.marker?.text).toBe('1.')
+    expect(after.marker).toBeUndefined()
+    expect(after.xPx).toBe(before.xPx)
+    expect(after.contentWidthPx).toBe(before.contentWidthPx)
+  })
+
+  it('a vertical cell drops the break from the text selection and search read, too', async () => {
+    const cell = `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:textDirection w:val="tbRl"/></w:tcPr><w:p>${text('AB')}${PAGE_BREAK}${text('CD')}</w:p></w:tc>`
+    const doc = await docx(`<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="2000"/></w:trPr>${cell}</w:tr></w:tbl><w:p/>`)
+    const pages = layoutDocx(doc, measurer())
+    const sources = pages.flatMap(page => page.lines.flatMap(line => [line.logical?.source, ...line.segs.map(seg => seg.logical?.source)])).filter(Boolean)
+    expect(sources.length).toBeGreaterThan(0)
+    for (const source of sources) expect(source!.text).toBe('ABCD')
+  })
+})
