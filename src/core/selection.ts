@@ -72,7 +72,11 @@ function lineAtY(page: TextIndexPage, y: number, x: number): { line: IndexLine; 
       best = i
     }
   })
-  return { line: page.lines[best], lineIndex: best }
+  // Past all content: the point lies after the last band, so it takes that band as a point inside it would (the line
+  // nearest x) — side-by-side lines share a band, and the first of them is not where reading ends.
+  const nearest = page.lines[best]
+  if (page.lines.every(line => y > line.bottom)) return containingLineAt(page, x, (nearest.top + nearest.bottom) / 2) ?? { line: nearest, lineIndex: best }
+  return { line: nearest, lineIndex: best }
 }
 
 /** Character offset within a line for an x coordinate. */

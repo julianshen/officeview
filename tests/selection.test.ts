@@ -638,3 +638,33 @@ test('word expansion respects complete source graphemes', () => {
   expect(wordRangeAt(line, 1)).toEqual({ start: 0, end: 2 })
   expect(wordRangeAt(line, 5)).toEqual({ start: 3, end: 10 })
 })
+
+test('a point past all content ends the selection at the end of the last band, side-by-side lines included', async () => {
+  // Two rows of two side-by-side cells: the bottom row's lines share one band.
+  const line = (text: string, x: number, y: number) => ({ text, y, top: y - 10, bottom: y + 4, spans: [{ text, x, y, width: 40, fontSize: 12 }] })
+  const handwritten = { pages: [{ index: 0, lines: [line('nw', 0, 20), line('ne', 200, 20), line('sw', 0, 60), line('se', 200, 60)] }] }
+  // The same in a laid-out Word table: each cell paragraph is its own index line.
+  const cell = (text: string) => ({ paragraphs: [{ runs: [{ text }] }] })
+  const doc = await parseDocx(await OfficePackage.load(await buildDocx([], [{ gridCols: ['1500', '1500'], rows: [{ cells: [cell('nw'), cell('ne')] }, { cells: [cell('sw'), cell('se')] }] }])))
+  const table = await buildTextIndex(await getPaintables(doc as never) as never)
+  for (const index of [handwritten, table]) {
+    expect(index.pages[0].lines.map(l => l.text)).toEqual(['nw', 'ne', 'sw', 'se'])
+    const end = hitTest(index, 0, 1e6, 1e6)
+    expect(end).toEqual({ pageIndex: 0, lineIndex: 3, charIndex: 2 })
+    expect(textForRange(index, normalizeRange(hitTest(index, 0, 0, 0)!, end!))).toBe('nw\nne\nsw\nse')
+  }
+})
+
+test.each([false, true])('a point past all content reaches the end of a last row with one tall cell (tall east: %s)', async (tallEast) => {
+  const cell = (text: string) => ({ paragraphs: [{ runs: [{ text }] }] })
+  const tall = 'alpha beta gamma delta epsilon zeta eta theta iota kappa'
+  const rows = [{ cells: [cell('nw'), cell('ne')] }, { cells: tallEast ? [cell('sw'), cell(tall)] : [cell(tall), cell('se')] }]
+  const doc = await parseDocx(await OfficePackage.load(await buildDocx([], [{ gridCols: ['1000', '1000'], rows }])))
+  const index = await buildTextIndex(await getPaintables(doc as never) as never)
+  const lines = index.pages[0].lines
+  expect(lines.length).toBeGreaterThan(4)
+  const end = hitTest(index, 0, 1e6, 1e6)
+  expect(end).toEqual({ pageIndex: 0, lineIndex: lines.length - 1, charIndex: lines[lines.length - 1].text.length })
+  const text = textForRange(index, normalizeRange(hitTest(index, 0, 0, 0)!, end!))
+  for (const word of ['nw', 'ne', tallEast ? 'sw' : 'se', ...tall.split(' ')]) expect(text).toContain(word)
+})
