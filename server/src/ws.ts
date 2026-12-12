@@ -298,7 +298,11 @@ interface Conn {
   drainWaiters: Set<() => void>
   /** Aborted when the socket closes: its queued show builds and Layer-1 encodes never start (PR #78 round 4). */
   gone: AbortController
+  /** Per superseding op kind, settles once every op of that kind received so far has started or ended (`arrivalTurn`). */
+  turns: Partial<Record<SupersedingOp, Promise<void>>>
 }
+/** The ops a newer one of the same kind supersedes. */
+type SupersedingOp = 'search' | 'select' | 'sheetFind'
 type WS = ServerWebSocket<Conn>
 
 /** `hidden`: unit indices of hidden slides (pptx under 'full'); the show skips them and notes refuse them. */
@@ -750,6 +754,19 @@ export function createStreamServer(o: StreamServerOptions) {
     if (jti === 'unknown') return void deny(reqId, 'policy-refused')
     return { reqId, s, sd }
   }
+  /**
+   * Arrival order for the ops a newer one supersedes. Their token checks run concurrently and can settle in either
+   * order, so an op waits for `turn` (every earlier op of its kind on the socket has started or ended) before it may
+   * start, and calls `claimed` once it has started (taken its slot) or ended. Later ops of the kind wait for that.
+   */
+  function arrivalTurn(ws: WS, kind: SupersedingOp): { turn: Promise<void>; claimed: () => void } {
+    const turn = ws.data.turns[kind] ?? Promise.resolve()
+    let claimed!: () => void
+    const mine = new Promise<void>((r) => { claimed = r })
+    ws.data.turns[kind] = turn.then(() => mine)
+    return { turn, claimed }
+  }
+
   /** The issuing socket still owns the sid, in `stream`, with the same entry. */
   const textAlive = (ws: WS, sid: string, sd: unknown) => () => owns(ws, sid) && ws.data.phase === 'stream' && sessionDoc.get(sid) === sd
 
@@ -757,8 +774,13 @@ export function createStreamServer(o: StreamServerOptions) {
    * rate; `runSearch` walks the units and owns supersession. Between batches
    * the run re-checks ownership, the stream phase and the session entry. */
   async function onSearch(ws: WS, msg: Record<string, unknown>) {
+    const { turn, claimed } = arrivalTurn(ws, 'search')
+    try { await searchInTurn(ws, msg, turn, claimed) } finally { claimed() }
+  }
+  async function searchInTurn(ws: WS, msg: Record<string, unknown>, turn: Promise<void>, claimed: () => void) {
     const a = await textOp(ws, msg)
-    if (!a) return
+    await turn
+    if (!a || !owns(ws, a.s.sid)) return
     const { reqId, s, sd } = a
     const args = searchArgs(msg)
     if (!args) return refuse(ws, reqId, 'policy-refused')
@@ -766,7 +788,8 @@ export function createStreamServer(o: StreamServerOptions) {
     if (ws.data.rates.check('text', now()) !== 'ok') return refuse(ws, reqId, 'rate-limited')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
     if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
-    await runSearch({
+    // runSearch takes the sid's search slot (superseding the running one) before its first await.
+    const running = runSearch({
       slot: sd, reqId, ...args, unitCount: sd.doc.units.length,
       batch: (job) => {
         // A long walk can outlive the parse: every job re-charges it.
@@ -777,26 +800,36 @@ export function createStreamServer(o: StreamServerOptions) {
       send: (m) => send(ws, m),
       refuse: (code) => refuse(ws, reqId, code),
     })
+    claimed()
+    await running
   }
 
   /** §4.1 select (rects of a range): requires `can.copy`; charged only the
    * message budget (R5). A newer select on the sid supersedes this one. */
   async function onSelect(ws: WS, msg: Record<string, unknown>) {
+    const { turn, claimed } = arrivalTurn(ws, 'select')
+    try { await selectInTurn(ws, msg, turn, claimed) } finally { claimed() }
+  }
+  async function selectInTurn(ws: WS, msg: Record<string, unknown>, turn: Promise<void>, claimed: () => void) {
     const a = await textOp(ws, msg)
-    if (!a) return
+    await turn
+    if (!a || !owns(ws, a.s.sid)) return
     const { reqId, s, sd } = a
     if (sd.policy.copy === false) return refuse(ws, reqId, 'text-unavailable')
     const range = rangeArg(msg.range, sd.doc.units.length)
     if (!range) return refuse(ws, reqId, 'policy-refused')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
     if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
-    await runSelect({
+    // runSelect takes the sid's select slot (superseding the running one) before its first await.
+    const running = runSelect({
       slot: sd, reqId, range,
       job: (job) => o.pool.text(s.sid, { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, ...job }, undefined, ws.data.gone.signal),
       alive: textAlive(ws, s.sid, sd),
       send: (m) => send(ws, m),
       refuse: (code) => refuse(ws, reqId, code),
     })
+    claimed()
+    await running
   }
 
   /** §4.1 copy: the copy caps, the session quota and the audit record
@@ -1531,8 +1564,13 @@ export function createStreamServer(o: StreamServerOptions) {
    * failure is a refusal (`rate-limited` for admission, else `policy-refused`) with no done after it.
    */
   async function onSheetFind(ws: WS, msg: Record<string, unknown>) {
+    const { turn, claimed } = arrivalTurn(ws, 'sheetFind')
+    try { await sheetFindInTurn(ws, msg, turn, claimed) } finally { claimed() }
+  }
+  async function sheetFindInTurn(ws: WS, msg: Record<string, unknown>, turn: Promise<void>, claimed: () => void) {
     const a = await textOp(ws, msg)
-    if (!a) return
+    await turn
+    if (!a || !owns(ws, a.s.sid)) return
     const { reqId, s, sd } = a
     const sheetCount = (sd.doc.sheets ?? []).length
     const args = findArgs(msg, sheetCount)
@@ -1550,6 +1588,7 @@ export function createStreamServer(o: StreamServerOptions) {
     let settle!: () => void
     const run: SearchRun = { reqId, sent: 0, stopped: false, settled: new Promise<void>((r) => { settle = r }), send: out, alive }
     sd.sheetFind = run
+    claimed()
     const current = () => !run.stopped && sd.sheetFind === run && alive()
     const fail = (e?: unknown) => {
       run.stopped = true
@@ -2304,7 +2343,7 @@ export function createStreamServer(o: StreamServerOptions) {
       const ip = srv.requestIP(req)?.address ?? 'unknown'
       const gate = ipRates.admit(ip, now())
       if (gate !== 'ok') return new Response('Too Many Requests', { status: 429 })
-      const data: Conn = { ip, origin, url: req.url, headers: req.headers, phase: 'hello', rates: new SessionRates(o.rates), timers: new Set(), missingFaces: [], drainWaiters: new Set(), gone: new AbortController() }
+      const data: Conn = { ip, origin, url: req.url, headers: req.headers, phase: 'hello', rates: new SessionRates(o.rates), timers: new Set(), missingFaces: [], drainWaiters: new Set(), gone: new AbortController(), turns: {} }
       if (srv.upgrade(req, { data })) return undefined
       ipRates.release(ip)
       return new Response('Upgrade failed', { status: 400 })
