@@ -187,3 +187,30 @@ describe('a gap beside a float too narrow for the next word', () => {
     }
   })
 })
+
+describe('both sides of a float in the middle of the column', () => {
+  it('fill on the same line, left gap first, as Word 16.115 does', async () => {
+    const { box, tail } = await laidOut({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 200, y: 0, w: 160, h: 160, dist: { left: 12, right: 12 } })
+    const beside = tail.filter(l => overlaps(l, box.yPx, box.yPx + box.heightPx))
+    const rows = [...new Set(beside.map(l => l.yPx))]
+    expect(rows.length).toBeGreaterThan(2)
+    for (const y of rows) {
+      const row = beside.filter(l => l.yPx === y)
+      expect(row).toHaveLength(2)
+      const [left, right] = row
+      expect(rightOf(left)).toBeLessThanOrEqual(box.xPx - 12 + 0.5)
+      expect(leftOf(right)).toBeCloseTo(box.xPx + box.widthPx + 12, 5)
+    }
+    // the next row starts one line below, not two
+    expect(rows[1] - rows[0]).toBeCloseTo(beside[0].heightPx, 5)
+  })
+
+  it('skips a side too narrow for the next word and keeps reading order', async () => {
+    // the right gap is 8 px: every row holds only its left piece
+    const { box, tail } = await laidOut({ wrap: '<wp:wrapSquare wrapText="bothSides"/>', x: 200, y: 0, w: CONTENT_W - 200 - 20, h: 96, dist: { left: 12, right: 12 } })
+    const beside = tail.filter(l => overlaps(l, box.yPx, box.yPx + box.heightPx))
+    expect(beside.length).toBeGreaterThan(0)
+    for (const l of beside) expect(rightOf(l)).toBeLessThanOrEqual(box.xPx - 12 + 0.5)
+    expect(new Set(beside.map(l => l.yPx)).size).toBe(beside.length)
+  })
+})

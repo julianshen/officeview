@@ -487,9 +487,33 @@ function layoutParagraph(
   }
   let lineX = contentX
   let lineUsable = fullUsable
+  /**
+   * Beside a float with room on both sides, Word fills the gap on the left and goes on in the gap on the right at the
+   * same height (measured in Word 16.115): the gaps still to fill on the current row, left to right, with the row's
+   * top and its tallest piece so far.
+   */
+  let rowGaps: Array<{ x: number; width: number }> = []
+  let rowTop: number | undefined
+  let rowHeight = 0
+  const columnEnd = contentX + contentWidth
   /** Places the line's start among the floats; `need` is the width of what the line starts with. */
   const refreshBand = (need = 0): void => {
     if (segs.length > 0 || inlineImages.length > 0) return // this line is already positioned
+    while (rowGaps.length) {
+      const gap = rowGaps.shift()!
+      // a later gap on the row starts at its own edge: the paragraph's left indent lies in the gap before it
+      const usable = gap.width - (gap.x + gap.width >= columnEnd - 0.5 ? indentRight : 0)
+      if (usable > 0 && usable >= need) {
+        lineX = gap.x - indentLeft - markerGutter
+        lineUsable = usable
+        return
+      }
+    }
+    if (rowTop !== undefined) {
+      y = rowTop + rowHeight
+      rowTop = undefined
+      rowHeight = 0
+    }
     for (;;) {
       // a top-and-bottom float takes the full width: the line starts below it
       const below = opts.clearBelow?.(y, y + lineHeightEstimate())
@@ -503,14 +527,17 @@ function layoutParagraph(
         lineUsable = fullUsable
         return
       }
-      let best: { x: number; width: number } | undefined
-      for (const b of bands) if (!best || b.width > best.width) best = b
-      const usable = best ? Math.min(fullUsable, best.width - indentLeft - indentRight - markerGutter) : 0
-      // As Word does (measured in Word 16.115): text uses the space beside a float only when what starts the line
-      // fits there; otherwise the line moves down to where the float ends, never over the picture.
-      if (best && usable > 0 && usable >= need) {
-        lineX = best.x
-        lineUsable = usable
+      // As Word does (measured in Word 16.115): text uses a gap beside a float only when what starts the line fits
+      // there, the leftmost such gap first; with none, the line moves down to where the float ends, never over it.
+      const sorted = [...bands].sort((a, b) => a.x - b.x)
+      const first = sorted.findIndex(b => {
+        const usable = Math.min(fullUsable, b.width - indentLeft - indentRight - markerGutter)
+        return usable > 0 && usable >= need
+      })
+      if (first >= 0) {
+        lineX = sorted[first].x
+        lineUsable = Math.min(fullUsable, sorted[first].width - indentLeft - indentRight - markerGutter)
+        rowGaps = sorted.slice(first + 1)
         return
       }
       const edge = opts.floatEdge?.(y, y + lineHeightEstimate())
@@ -703,6 +730,17 @@ function layoutParagraph(
     y += h
     // the original rule again: the paragraph as a whole is never shorter than the minimum
     if (rule === 'atLeast' && estimated) y = Math.max(y, startY + twipsToPx(para.lineSpacing!.value))
+    if (rowGaps.length && !isParagraphEnd) {
+      // the row goes on in the next gap: the next piece starts at this one's top
+      rowTop ??= lines[lines.length - 1].yPx
+      rowHeight = Math.max(rowHeight, h)
+      y = rowTop
+    } else if (rowTop !== undefined) {
+      y = Math.max(y, rowTop + Math.max(rowHeight, h))
+      rowTop = undefined
+      rowHeight = 0
+      rowGaps = []
+    } else rowGaps = []
     segs = []
     collapsedSpaceStyles = []
     sizedSegs = 0
