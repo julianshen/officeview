@@ -1193,6 +1193,48 @@ export interface RenderVerifiedOptions {
    * Stage 5 audit reports `stageComplete`; otherwise the committed Stage 5 export, or its absence, is kept verbatim.
    */
   publishStage5?: boolean
+  /** The audits of `manifest` under `rootDir`, shared with the caller's other renders and assertions (`auditMemo`). */
+  audits?: AuditMemo
+}
+
+/** Each stage's audit of one manifest under one root, run at most once and frozen (`auditMemo`). */
+export interface AuditMemo {
+  readonly manifest: CfManifest
+  readonly rootDir: string
+  stage1(): Stage1AuditReport
+  stage2(): Stage2AuditReport
+  stage3(): Stage3AuditReport
+  stage4(): Stage4AuditReport
+  stage5(): Stage5AuditReport
+}
+
+/** Freezes `value` and everything it reaches except typed-array contents (which cannot be frozen). */
+function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value) || ArrayBuffer.isView(value)) return value
+  Object.freeze(value)
+  for (const key of Reflect.ownKeys(value)) deepFreeze((value as Record<PropertyKey, unknown>)[key])
+  if (value instanceof Map) for (const [k, v] of value) { deepFreeze(k); deepFreeze(v) }
+  if (value instanceof Set) for (const v of value) deepFreeze(v)
+  return value
+}
+
+/**
+ * Audits of one manifest under one root, each stage run on first use and then reused: an audit reads every capture
+ * and takes seconds, and a test file asserts on the same audits many times. The manifest and every report are deeply
+ * frozen, so no reader can change what another reads; a caller with a different manifest makes its own memo.
+ */
+export function auditMemo(manifest: CfManifest, rootDir: string = REPO_ROOT): AuditMemo {
+  deepFreeze(manifest)
+  const once = <R>(run: () => R): (() => R) => { let report: R | undefined; return () => (report ??= deepFreeze(run())) }
+  return {
+    manifest,
+    rootDir,
+    stage1: once(() => auditStage1Manifest(manifest, { rootDir })),
+    stage2: once(() => auditStage2Manifest(manifest, { rootDir })),
+    stage3: once(() => auditStage3Manifest(manifest, { rootDir })),
+    stage4: once(() => auditStage4Manifest(manifest, { rootDir })),
+    stage5: once(() => auditStage5Manifest(manifest, { rootDir })),
+  }
 }
 
 /** Per-channel ARGB agreement within the bar colour tolerance (8, the calibration cell's). */
@@ -1240,10 +1282,12 @@ const exportedSet = (text: string | undefined, name: string): string[] | undefin
  */
 /** The rendered `verifiedCapabilities.ts` source, and the VERIFIED_CAPABILITIES set it declares (structured, not re-parsed). */
 export function renderVerifiedCapabilities(manifest: CfManifest, rootDir: string = REPO_ROOT, options: RenderVerifiedOptions = {}): { readonly source: string; readonly allVerified: readonly string[] } {
+  const shared = options.audits
+  if (shared && (shared.manifest !== manifest || shared.rootDir !== rootDir)) throw new Error('renderVerifiedCapabilities: options.audits belongs to another manifest or root')
   const verifiedOf = (report: Stage1AuditReport): string[] => report.perCapability.filter(p => p.disposition === 'verified').map(p => p.capabilityId).sort()
-  const stage1Verified = verifiedOf(auditStage1Manifest(manifest, { rootDir }))
-  const stage2Verified = verifiedOf(auditStage2Manifest(manifest, { rootDir }))
-  const stage3Report = options.publishStage3 ? auditStage3Manifest(manifest, { rootDir }) : undefined
+  const stage1Verified = verifiedOf(shared ? shared.stage1() : auditStage1Manifest(manifest, { rootDir }))
+  const stage2Verified = verifiedOf(shared ? shared.stage2() : auditStage2Manifest(manifest, { rootDir }))
+  const stage3Report = options.publishStage3 ? (shared ? shared.stage3() : auditStage3Manifest(manifest, { rootDir })) : undefined
   const stage3Verified = stage3Report
     ? verifiedOf(stage3Report)
     : exportedSet(options.committedSource, 'VERIFIED_STAGE3_CAPABILITIES')
@@ -1257,11 +1301,11 @@ export function renderVerifiedCapabilities(manifest: CfManifest, rootDir: string
   const borderBlock = stage3Report ? renderBarGradientBorderBlock(stage3Report.barGradientBorder) : exportedGradientBorder(options.committedSource)
   const autoBoundsBlock = stage3Report ? renderBarAutoBoundsBlock(stage3Report.barAutoBounds) : exportedAutoBounds(options.committedSource)
   // Task 30: only the gated set publishes (`stage4Publication`), with the selections production reads beside it.
-  const stage4Gate = options.publishStage4 ? stage4Publication(auditStage4Manifest(manifest, { rootDir })) : undefined
+  const stage4Gate = options.publishStage4 ? stage4Publication(shared ? shared.stage4() : auditStage4Manifest(manifest, { rootDir })) : undefined
   const stage4Verified = stage4Gate ? stage4Gate.published : exportedSet(options.committedSource, 'VERIFIED_STAGE4_CAPABILITIES')
   const selectionsBlock = stage4Gate ? renderIconSelectionsBlock(stage4Gate.selections) : exportedSelections(options.committedSource)
   // Task 31: Stage 5 publishes only a complete audit's gated set; an incomplete one leaves the committed export as is.
-  const stage5Report = options.publishStage5 ? auditStage5Manifest(manifest, { rootDir }) : undefined
+  const stage5Report = options.publishStage5 ? (shared ? shared.stage5() : auditStage5Manifest(manifest, { rootDir })) : undefined
   const stage5Gate = stage5Report?.stageComplete ? stage5Publication(stage5Report) : undefined
   const stage5Verified = stage5Gate ? stage5Gate.published : exportedSet(options.committedSource, 'VERIFIED_STAGE5_CAPABILITIES')
   // Task 39: the matched reading of each published selection capability travels beside the set (evidence.ts reads it).

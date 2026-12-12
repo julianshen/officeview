@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  auditStage3Manifest,
+  auditMemo,
   BAR_LAYOUT_SETTLING,
   deriveBarLayout,
   renderBarLayoutBlock,
@@ -19,6 +19,8 @@ import { barLayoutEvidence, injectCfBarLayout, withExactCfEvidence } from '../sr
 const REPO_ROOT = resolve(__dirname, '..')
 const AUDIT_TIMEOUT_MS = 30_000
 const manifest = (): CfManifest => JSON.parse(readFileSync(CF_MANIFEST_PATH, 'utf8')) as CfManifest
+/** Each stage audited once for the file. */
+const audits = auditMemo(manifest(), REPO_ROOT)
 const SPAN_CELL = { origin: 'span', lengthBasis: 'cell' } as const
 const AXIS_SIDE = { origin: 'axis', lengthBasis: 'side' } as const
 
@@ -26,7 +28,7 @@ afterEach(() => injectCfBarLayout(null))
 
 describe('Stage 3 bar layout variant (Ruling S3-B)', () => {
   it('the current captures select span/cell for all-positive scopes and axis/side for mixed-sign scopes', () => {
-    const report = auditStage3Manifest(manifest(), { rootDir: REPO_ROOT })
+    const report = audits.stage3()
     expect(report.barLayout.layout).toEqual({
       allPositive: { ...SPAN_CELL, settledBy: ['bar:lengths-default-10-90', 'bar:lengths-explicit-0-100'] },
       mixedSign: { ...AXIS_SIDE, settledBy: ['bar:axis-automatic', 'bar:axis-middle'] },
@@ -35,7 +37,7 @@ describe('Stage 3 bar layout variant (Ruling S3-B)', () => {
   }, AUDIT_TIMEOUT_MS)
 
   it('Task 22b: capture run 7 verifies bar:lengths-default-10-90 and exports the matched rule; the block renders idempotently', () => {
-    const report = auditStage3Manifest(manifest(), { rootDir: REPO_ROOT })
+    const report = audits.stage3()
     expect(report.perCapability.find(p => p.capabilityId === 'bar:lengths-default-10-90')?.disposition).toBe('verified')
     // stage3-bar-lengths-default (run 7): half-min on the x14 form, the linear reading on base-only bars.
     // Task 22c (review I2): with the pairing form x fill type combinations the capture measured (no base-only solid).
@@ -70,19 +72,19 @@ describe('Stage 3 bar layout variant (Ruling S3-B)', () => {
 
   it('rendering without --publish-stage3 is byte-identical to the committed file; publishing carries the layout export', () => {
     const committed = readFileSync(resolve(REPO_ROOT, 'src/xlsx/cf/verifiedCapabilities.ts'), 'utf8')
-    expect(renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: committed })).toBe(committed)
+    expect(renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: committed })).toBe(committed)
     // The committed Stage 4 publication (Task 30) is carried over; only Stage 3 is re-derived here.
-    const published = renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: committed, publishStage3: true })
-    const block = renderBarLayoutBlock(auditStage3Manifest(manifest(), { rootDir: REPO_ROOT }).barLayout.layout)
+    const published = renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: committed, publishStage3: true })
+    const block = renderBarLayoutBlock(audits.stage3().barLayout.layout)
     expect(published).toContain(block)
     // Task 23 published it: the committed file is exactly the published rendering.
     expect(committed).toBe(published)
     expect(block).toContain("allPositive: { origin: 'span', lengthBasis: 'cell', settledBy: ['bar:lengths-default-10-90', 'bar:lengths-explicit-0-100'] }")
     // A published block is carried over verbatim by a later --write without --publish-stage3, and is idempotent.
-    expect(renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: published })).toBe(published)
+    expect(renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: published })).toBe(published)
     const edited = published.replace(block, renderBarLayoutBlock({ mixedSign: { ...AXIS_SIDE, settledBy: ['bar:axis-middle'] } }))
     expect(edited).not.toBe(published)
-    expect(renderVerifiedCapabilitiesSource(manifest(), REPO_ROOT, { committedSource: edited })).toBe(edited)
+    expect(renderVerifiedCapabilitiesSource(audits.manifest, REPO_ROOT, { audits, committedSource: edited })).toBe(edited)
   }, AUDIT_TIMEOUT_MS)
 
   it('production resolves a variant only from the export and only while its settling capabilities are verified', () => {
