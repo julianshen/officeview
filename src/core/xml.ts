@@ -25,9 +25,41 @@ function isValidXmlScalar(cp: number): boolean {
   return false
 }
 
+/** Comment, CDATA and processing-instruction openers with their terminators. */
+const SKIPPED: readonly (readonly [open: string, close: string])[] = [['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>']]
+
+/**
+ * `xml` without its comments, CDATA sections and processing instructions. An opener with no terminator after it is
+ * kept, and scanning goes on from the next character. Each terminator's next position is remembered, so a text of
+ * many unterminated openers costs one search per terminator instead of one per opener.
+ */
+function withoutSkippedSections(xml: string): string {
+  const next = SKIPPED.map(() => ({ from: -1, at: -1 }))
+  const closeAt = (k: number, from: number): number => {
+    const memo = next[k]
+    // A search from `memo.from` found the first terminator at or after it; it still answers a later `from` while
+    // that terminator is not behind it, and "none" stays "none".
+    if (memo.from < 0 || from < memo.from || (memo.at >= 0 && memo.at < from)) {
+      memo.from = from
+      memo.at = xml.indexOf(SKIPPED[k][1], from)
+    }
+    return memo.at
+  }
+  let out = '', kept = 0, i = xml.indexOf('<')
+  while (i >= 0) {
+    const k = SKIPPED.findIndex(([open]) => xml.startsWith(open, i))
+    const end = k < 0 ? -1 : closeAt(k, i + SKIPPED[k][0].length)
+    if (end < 0) { i = xml.indexOf('<', i + 1); continue }
+    out += xml.slice(kept, i)
+    kept = end + SKIPPED[k][1].length
+    i = xml.indexOf('<', kept)
+  }
+  return out + xml.slice(kept)
+}
+
 function validateNumericReferences(xml: string): void {
   // Skip ref-looking content inside CDATA, comments, and PI
-  const sanitized = xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g, '')
+  const sanitized = withoutSkippedSections(xml)
   const regex = /&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));/g
   let match: RegExpExecArray | null
   while ((match = regex.exec(sanitized)) !== null) {

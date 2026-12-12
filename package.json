@@ -1,6 +1,6 @@
 {
   "name": "officeview",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "React components that render Office documents (Word, PowerPoint, Excel, RTF) on <canvas> — pixel-faithful, not HTML translation. Equations drawn as math, interactive spreadsheets with conditional formatting and pivot tables, and optional server-side streaming. Works on desktop and mobile.",
   "keywords": [
     "react",
