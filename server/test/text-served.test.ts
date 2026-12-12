@@ -917,3 +917,40 @@ describe('a list item on the served text path', () => {
   })
 })
 
+
+describe('a paragraph continued on the next unit copies as local copy joins it', () => {
+  // One paragraph painted over units 0..n-1; each unit sanitises to its own segment source.
+  const unitOf = (source: LogicalTextSource, parts: Array<[string, number, boolean?]>): ServedUnit => {
+    const spans: TextSpan[] = parts.map(([t, start], i) => ({ text: t, x: 10, y: 20 + 20 * i, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length } }))
+    const runs: RunDetail[] = parts.map(([t, , withheld], i) => ({ seq: i, text: t, ink: { x: 10, y: 10 + 20 * i, width: t.length * 6, height: 12 }, servable: !withheld, ...(withheld ? { reason: 'covered' as const } : {}) }))
+    return buildServedUnit(spans, runs, 1)
+  }
+  const copyOf = (units: ServedUnit[]) => (answerText(copyAll, units.length, (u) => units[u]) as { text: string }).text
+
+  test('the unpainted wrap space between two units joins them, as in the paragraph', () => {
+    const source: LogicalTextSource = { text: 'one two three four', scope: {}, order: 0 }
+    expect(copyOf([unitOf(source, [['one two', 0]]), unitOf(source, [['three four', 8]])])).toBe('one two three four')
+  })
+
+  test('a painted wrap space joins with nothing added; a chain over three units is one paragraph', () => {
+    const source: LogicalTextSource = { text: 'alpha beta gamma', scope: {}, order: 0 }
+    expect(copyOf([unitOf(source, [['alpha ', 0]]), unitOf(source, [['beta ', 6]]), unitOf(source, [['gamma', 11]])])).toBe('alpha beta gamma')
+  })
+
+  test('withheld text at the break still breaks the paragraph and is not revealed', () => {
+    const source: LogicalTextSource = { text: 'one two Secret three', scope: {}, order: 0 }
+    const head = unitOf(source, [['one two', 0]])
+    const tail = unitOf(source, [['Secret ', 8, true], ['three', 15]])
+    const text = copyOf([head, tail])
+    expect(text).toBe('one two\nthree')
+    expect(text).not.toContain('Secret')
+    // Withheld at the end of the first unit: the same.
+    const head2 = unitOf(source, [['one two ', 0], ['Secret ', 8, true]])
+    expect(copyOf([head2, unitOf(source, [['three', 15]])])).toBe('one two \nthree')
+  })
+
+  test('different paragraphs on two units still break', () => {
+    const a: LogicalTextSource = { text: 'first', scope: {}, order: 0 }, b: LogicalTextSource = { text: 'second', scope: {}, order: 1 }
+    expect(copyOf([unitOf(a, [['first', 0]]), unitOf(b, [['second', 0]])])).toBe('first\nsecond')
+  })
+})

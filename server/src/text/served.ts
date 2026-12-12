@@ -8,7 +8,10 @@
  * per-unit segment source built only from served ranges (merged across
  * whitespace-only gaps). Invariant: no character outside a served span — bar
  * whitespace inside a segment — is reachable from a served unit. Copy may
- * therefore break a paragraph at a withheld gap or a page break.
+ * therefore break a paragraph at a withheld gap. A paragraph that continues on
+ * the next unit joins as local copy joins it when only whitespace lies between
+ * its segments there (`joinContinued`); that whitespace is the one paragraph
+ * text kept beyond a segment, off the unit (`places`).
  */
 import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextSpan } from '../../../src/core/search'
 import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, type CaretPos, type SelectionRange } from '../../../src/core/selection'
@@ -153,6 +156,20 @@ function guardRecording(rec: CanvasRenderingContext2D, preflight: (text: unknown
 
 const isBlank = (s: string) => s.trim() === ''
 
+/** Where a served segment lies in its recorded paragraph, so copy can join it to the
+ * paragraph's segment on a later unit. `origin` is an opaque token per recorded
+ * paragraph source (a paragraph split over pages records one source on each of
+ * its units), never the source; `trail` is the whitespace that follows the
+ * segment in the paragraph — the only paragraph text kept beyond the segment. */
+interface SegmentPlace { origin: object; start: number; end: number; trail: string }
+const origins = new WeakMap<LogicalTextSource, object>()
+const places = new WeakMap<LogicalTextSource, SegmentPlace>()
+function originOf(source: LogicalTextSource): object {
+  let token = origins.get(source)
+  if (!token) { token = {}; origins.set(source, token) }
+  return token
+}
+
 /** Replaces each served span's paragraph source by a per-unit segment source
  * holding only served text (see the module comment). Inputs are not mutated. */
 export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
@@ -198,6 +215,9 @@ export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
         if (gb && gb.every((b) => b >= old.start && b <= old.end)) logical.graphemeBoundaries = gb.map((b) => b - seg.start)
         out[i] = carry(out[i]!, { ...out[i]!, logical })
       }
+      let trail = seg.end
+      while (trail < source.text.length && isBlank(source.text[trail]!)) trail++
+      places.set(fresh, { origin: originOf(source), start: seg.start, end: seg.end, trail: source.text.slice(seg.end, trail) })
       if (seg.start === 0) startsAt0.set(source, fresh)
     })
   }
@@ -297,6 +317,61 @@ function paragraphsIn(index: TextIndex, sel: SelectionRange): number {
     }
   }
   return keys.size
+}
+
+/**
+ * The index copy reads: a paragraph's segment that continues, on a later unit,
+ * the paragraph's segment of an earlier unit — only whitespace of the paragraph
+ * between them — shares one source with it, holding both segments and that
+ * whitespace. So textForRange joins a page-spanning paragraph as it does
+ * locally (with the paragraph's own text) rather than breaking it at the page.
+ * Withheld text between two segments is never whitespace only: they stay apart.
+ * The served units are not changed.
+ */
+function joinContinued(index: TextIndex): TextIndex {
+  /** One paragraph's run of continued segments: their text with the whitespace between, and where each starts in it. */
+  interface Chain { text: string; members: Array<{ fresh: LogicalTextSource; shift: number }> }
+  const chains: Chain[] = []
+  const tails = new Map<object, { place: SegmentPlace; chain: Chain; page: number }>()
+  for (const page of index.pages) {
+    const here = new Set<LogicalTextSource>()
+    for (const line of page.lines) for (const span of line.spans) if (span.logical && places.has(span.logical.source)) here.add(span.logical.source)
+    for (const fresh of [...here].sort((a, b) => places.get(a)!.start - places.get(b)!.start)) {
+      const place = places.get(fresh)!
+      const tail = tails.get(place.origin)
+      const gap = tail ? place.start - tail.place.end : -1
+      let chain: Chain
+      if (tail && tail.page < page.index && gap >= 0 && gap <= tail.place.trail.length) {
+        chain = tail.chain
+        chain.text += tail.place.trail.slice(0, gap)
+      } else chains.push(chain = { text: '', members: [] })
+      chain.members.push({ fresh, shift: chain.text.length })
+      chain.text += fresh.text
+      tails.set(place.origin, { place, chain, page: page.index })
+    }
+  }
+  const joined = new Map<LogicalTextSource, { source: LogicalTextSource; shift: number }>()
+  for (const { text, members } of chains) {
+    if (members.length < 2) continue
+    const source: LogicalTextSource = { ...members[0]!.fresh, text }
+    for (const { fresh, shift } of members) joined.set(fresh, { source, shift })
+  }
+  if (!joined.size) return index
+  const respan = (span: TextSpan): TextSpan => {
+    const j = span.logical && joined.get(span.logical.source)
+    const prefix = span.prefixOf && joined.get(span.prefixOf)
+    if (!j && !prefix) return span
+    const out: TextSpan = { ...span }
+    if (prefix) out.prefixOf = prefix.source
+    if (j) {
+      const old = span.logical!
+      const logical: LogicalTextRange = { ...old, source: j.source, start: old.start + j.shift, end: old.end + j.shift }
+      if (old.graphemeBoundaries) logical.graphemeBoundaries = old.graphemeBoundaries.map((b) => b + j.shift)
+      out.logical = logical
+    }
+    return out
+  }
+  return { pages: index.pages.map((page) => ({ ...page, lines: page.lines.map((line) => ({ ...line, spans: line.spans.map(respan) })) })) }
 }
 
 const endOf = (lines: IndexLine[], unit: number): CaretPos => ({ pageIndex: unit, lineIndex: Math.max(0, lines.length - 1), charIndex: lines[lines.length - 1]?.text.length ?? 0 })
@@ -524,7 +599,7 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
   if (paragraphs === 0) return { op: 'copy', text: '', paragraphs: 0 }
   // Caps fail closed: a malformed cap (NaN, undefined) refuses.
   if (job.maxParagraphs !== null && !(paragraphs <= job.maxParagraphs)) return { op: 'copy', refused: 'too-large', paragraphs, bytes: 0 }
-  const text = textForRange(index, sel)
+  const text = textForRange(joinContinued(index), sel)
   const bytes = Buffer.byteLength(text, 'utf8')
   if (!(bytes <= job.maxBytes)) return { op: 'copy', refused: 'too-large', paragraphs, bytes }
   return { op: 'copy', text, paragraphs }
