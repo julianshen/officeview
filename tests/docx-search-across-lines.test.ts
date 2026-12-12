@@ -434,3 +434,71 @@ describe('one source across page-break parts and pages', () => {
     expect(rectYs(found[0])).toHaveLength(2)
   })
 })
+
+describe('copy reads the paragraph, not its painted pieces', () => {
+  /** A selection from the start of `first`'s line to the end of the line with `last`, on page 0. */
+  const across = (index: TextIndex, from: number, to: number) =>
+    ({ start: { pageIndex: 0, lineIndex: from, charIndex: 0 }, end: { pageIndex: 0, lineIndex: to, charIndex: index.pages[0].lines[to].text.length } })
+
+  it('copy across a wrap joins with a space', async () => {
+    const all = words('w', 40).split(' ')
+    const doc = await load(p(r(all.join(' '))), 300)
+    const pages = layoutDocx(doc, measure())
+    const [a, b] = wrapPair(pages[0].lines, all)
+    const index = await indexOf(pages)
+    const lines = index.pages[0].lines
+    const li = lines.findIndex((line, i) => line.text.trimEnd().endsWith(a) && lines[i + 1]?.text.startsWith(b))
+    expect(li).toBeGreaterThanOrEqual(0)
+    const range = { start: { pageIndex: 0, lineIndex: li, charIndex: lines[li].text.indexOf(a) }, end: { pageIndex: 0, lineIndex: li + 1, charIndex: b.length } }
+    expect(textForRange(index, range)).toBe(`${a} ${b}`)
+  })
+
+  it('copy across an inline picture has no U+FFFC', async () => {
+    const doc = await load(p(`${r('before ')}${r('after')}`))
+    const paragraph = (doc.sections[0].blocks![0] as { paragraph: DocxParagraph }).paragraph
+    const png = createCanvas(2, 2).toBuffer('image/png')
+    paragraph.inline = [
+      { kind: 'text', run: paragraph.runs[0] },
+      { kind: 'image', image: { data: new Uint8Array(png), mime: 'image/png', widthEmu: 190500, heightEmu: 190500 } },
+      { kind: 'text', run: paragraph.runs[1] },
+    ]
+    const pages = layoutDocx(doc, measure())
+    const index = await indexOf(pages)
+    expect(index.pages[0].lines[0].spans.some(span => span.logical?.source.text.includes('\uFFFC'))).toBe(true)
+    const copied = textForRange(index, across(index, 0, index.pages[0].lines.length - 1))
+    expect(copied).not.toContain('\uFFFC')
+    expect(copied).toBe('before after')
+  })
+
+  it('copy across an equation keeps its text inline', async () => {
+    const font: MathFont = await loadMathFont(async () => new Uint8Array(readFileSync(join(process.cwd(), 'packages/omml/fonts/STIXTwoMath-Regular.otf'))))
+    const doc = await load(p(`${r('Area ')}${AREA}${r(' m')}`))
+    const pages = layoutDocx(doc, measure(), { math: mathContextOf(doc, font) })
+    const index = await indexOf(pages)
+    expect(textForRange(index, across(index, 0, index.pages[0].lines.length - 1))).toBe('Area πr^2 m')
+  })
+
+  it('a list item copies with its marker glued to its text, as before search read paragraphs', async () => {
+    // Before the paragraph source, the marker and the item's first line were one index line: `1.one two`, and a
+    // wrapped item broke only at its wraps. The marker is still painted apart from the text.
+    for (const [text, column] of [['one two', 600], [words('w', 40).split(' ').join(' '), 300]] as const) {
+      const doc = await load(p(r(text)), column)
+      ;(doc.sections[0].blocks![0] as { paragraph: DocxParagraph }).paragraph.listMarker = '1.'
+      const index = await indexOf(layoutDocx(doc, measure()))
+      expect(index.pages[0].lines[0].text).toBe('1.')
+      expect(textForRange(index, across(index, 0, index.pages[0].lines.length - 1))).toBe(`1.${text}`)
+    }
+  })
+
+  it('a list item whose marker sorts after its taller first line still copies marker first', async () => {
+    const sized = (text: string, half: number) => `<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="${half}"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+    const doc = await load(p(`${sized('a ', 16)}${sized('big', 56)}`))
+    ;(doc.sections[0].blocks![0] as { paragraph: DocxParagraph }).paragraph.listMarker = '1.'
+    const index = await indexOf(layoutDocx(doc, measure()))
+    const lines = index.pages[0].lines
+    // the text line starts above the marker line, so it comes first in the index
+    expect(lines.map(line => line.text)).toEqual(['a big', '1.'])
+    expect(textForRange(index, across(index, 0, lines.length - 1))).toBe('1.a big')
+  })
+})
+
