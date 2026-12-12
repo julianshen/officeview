@@ -8,7 +8,7 @@ import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
 import { blocksHaveMath, documentParagraphs } from './math-blocks'
 import { wordDrawnEquationText } from './math-text'
 import type { XmlNode } from '../core/xml'
-import type { DocxBlock, DocxDocument, DocxFloating, DocxImage, DocxMath, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableRow, DocxTextRun, TableCellBorder } from './types'
+import { PAGE_BREAK, type DocxBlock, type DocxDocument, type DocxFloating, type DocxImage, type DocxInline, type DocxMath, type DocxParagraph, type DocxSection, type DocxTable, type DocxTableCell, type DocxTableRow, type DocxTextRun, type TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
@@ -392,10 +392,13 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
       }
       continue
     }
-    const chunks = run.text.split(/([\t\n])/)
+    const chunks = run.text.split(/([\t\n\f])/)
     for (const chunk of chunks) {
       if (chunk === '\t') tokens.push({ kind: 'tab', text: '', run, style })
       else if (chunk === '\n') tokens.push({ kind: 'break', text: '', run, style })
+      // The body flow splits a paragraph at its manual page breaks (splitAtPageBreaks); anywhere else (a table cell,
+      // header, footer or note) Word ignores one, not even breaking the line (measured in a cell, Word 16.115).
+      else if (chunk === PAGE_BREAK) continue
       else if (chunk.length > 0) tokens.push({ kind: 'text', text: chunk, run, style })
     }
   }
@@ -675,7 +678,7 @@ function layoutParagraph(
     // A placed display equation line starts where the package measured from: the usable width it was given leaves
     // no room for a first-line or hanging indent, so that indent does not apply to it.
     const lineIndent = indentLeft + (firstLine && !displayPlaced ? firstLineIndent : 0) + markerGutter
-    const marker = firstLine && para.listMarker ? { text: para.listMarker, widthPx: markerGutter } : undefined
+    const marker = firstLine && para.listMarker && !continuedParts.has(para) ? { text: para.listMarker, widthPx: markerGutter } : undefined
     const alignOffset =
       para.align === 'center' ? (lineUsable - width) / 2 : para.align === 'right' ? lineUsable - width : 0
     // Non-final justified lines expand EVERY gap. Images and text must resolve to
@@ -1082,12 +1085,61 @@ function layoutDocxPasses(document: DocxDocument, measure: MeasureFn, math: Docx
   return pages
 }
 
+/**
+ * A body paragraph split at its manual page breaks. Each part after the first continues the paragraph at the top of a
+ * new page, so it has no spacing before, list marker, drop cap or first-line indent. A paragraph without one is
+ * returned as is.
+ */
+function splitAtPageBreaks(para: DocxParagraph): DocxParagraph[] {
+  const items: DocxInline[] = para.inline ?? [...para.runs.map(run => ({ kind: 'text' as const, run })), ...para.images.map(image => ({ kind: 'image' as const, image }))]
+  if (!items.some(item => item.kind === 'text' && item.run.text.includes(PAGE_BREAK))) return [para]
+  const parts: DocxInline[][] = [[]]
+  for (const item of items) {
+    if (item.kind !== 'text' || !item.run.text.includes(PAGE_BREAK)) {
+      parts[parts.length - 1].push(item)
+      continue
+    }
+    item.run.text.split(PAGE_BREAK).forEach((text, i) => {
+      if (i > 0) parts.push([])
+      if (text) parts[parts.length - 1].push({ kind: 'text', run: { ...item.run, text, breakBefore: i === 0 ? item.run.breakBefore : undefined } })
+    })
+  }
+  return parts.map((inline, i) => {
+    const part: DocxParagraph = {
+      ...para,
+      inline,
+      runs: inline.flatMap(item => item.kind === 'image' ? [] : [item.run]),
+      images: inline.flatMap(item => item.kind === 'image' ? [item.image] : []),
+    }
+    if (i > 0) {
+      part.spacingBeforeTwips = undefined
+      part.indentFirstLineTwips = undefined
+      // the marker shows once, on the item's first page; its gutter keeps the text where the item's lines start
+      continuedParts.add(part)
+      part.dropCap = undefined
+      part.pageBreakBefore = undefined
+    }
+    return part
+  })
+}
+
+/** Parts of a paragraph after its first manual page break: the list item goes on, so no marker repeats. */
+const continuedParts = new WeakSet<DocxParagraph>()
+
+/** A paragraph part with nothing to show: no text, picture or equation. */
+function isEmptyParagraph(para: DocxParagraph): boolean {
+  return para.images.length === 0 && para.runs.every(run => !run.text && !run.math)
+}
+
 function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>, math: DocxMathContext | undefined): PageLayout[] {
   const pages: PageLayout[] = []
   const defaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt }
   const docImages = collectDocImages(document)
   const imageIndex = new Map(docImages.map((img, i) => [img, i]))
   let previousEndY = 0
+  // Why the current, still empty page was started: Word drops the spacing before at its top after a manual break,
+  // and after pageBreakBefore from compatibility mode 15 (Word 2013) on (measured in Word 16.115).
+  let startedBy: 'pageBreak' | 'pageBreakBefore' | undefined
   for (const [sectionIndex, section] of document.sections.entries()) {
     const widthPx = twipsToPx(section.pageSize.widthTwips)
     const heightPx = twipsToPx(section.pageSize.heightTwips)
@@ -1133,83 +1185,106 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       return result
     }
     page = makePage(continuousPage)
+    const pageHasContent = () => page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0
     const commitPage = () => {
-      if (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0) pages.push(page)
+      if (pageHasContent()) pages.push(page)
       page = makePage()
     }
+    // a continuous section keeps the page it continues, and the reason it was started
+    if (!continuousPage) startedBy = undefined
+    const dropsSpacingBefore = () => !pageHasContent() && (startedBy === 'pageBreak' || (startedBy === 'pageBreakBefore' && (document.compatibilityMode ?? 0) >= 15))
+    /** Word breaks before a table row only for pageBreakBefore on the first paragraph of its first cell. */
+    const rowBreaksBefore = (row: DocxTableRow) => !!row.cells[0]?.paragraphs[0]?.pageBreakBefore
 
     const blocks = section.blocks ?? section.paragraphs.map((paragraph) => ({ kind: 'p' as const, paragraph }))
     for (const block of blocks) {
       if (block.kind === 'p') {
-        const para = block.paragraph
-        y += twipsToPx(para.spacingBeforeTwips ?? 0)
-        // Floating images anchor to this paragraph: place them first so the
-        // paragraph's own text (and everything after it) can wrap around them.
-        // They stay on the page where the anchor starts, even if the text
-        // itself flows onward; paragraph/line-relative anchors use this y.
-        for (const image of para.images ?? []) {
-          if (!image.floating) continue
-          const w = emuToPx(image.widthEmu)
-          const h = emuToPx(image.heightEmu)
-          if (w <= 0 || h <= 0) continue
-          const place = resolveFloating(image, { pageWidthPx: widthPx, pageHeightPx: heightPx, contentX, contentWidth, flowY: y, m })
-          page.images.push({
-            xPx: place.x,
-            yPx: place.y,
-            widthPx: w,
-            heightPx: h,
-            imageIndex: imageIndex.get(image) ?? -1,
-            drawing: image.drawing, chartFallback: image.chartFallback,
-            floating: floatingBox(image.floating)
-          })
-        }
-        const { lines, endY } = layoutParagraph(para, measure, {
-          contentX,
-          contentWidth,
-          startY: y,
-          defaults,
-          // body text flows beside floating objects that wrap square/tight
-          floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
-          clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
-          floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
-          math
-        })
-        // Lines carry absolute y measured from the section start. Any line
-        // past contentBottom rolls onto a fresh page, rebased to the top
-        // margin; the same shift applies to the paragraph's remaining lines
-        // and to the running flow position.
-        let shift = 0
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i]
-          // the pieces of one row beside a float (lines at the same top) roll onto the next page together
-          if (i === 0 || lines[i - 1].yPx !== line.yPx) {
-            let rowBottom = line.yPx + line.heightPx
-            for (let j = i + 1; j < lines.length && lines[j].yPx === line.yPx; j++) rowBottom = Math.max(rowBottom, lines[j].yPx + lines[j].heightPx)
-            if (
-              rowBottom + shift > contentBottom &&
-              (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
-            ) {
-              commitPage()
-              shift = contentTop - line.yPx
-            }
+        // Text after a manual page break continues the paragraph on a new page; each part is laid out there, against
+        // that page's floats.
+        const parts = splitAtPageBreaks(block.paragraph)
+        for (const [partIndex, para] of parts.entries()) {
+          const lastPart = partIndex === parts.length - 1
+          if (partIndex > 0) {
+            commitPage()
+            startedBy = 'pageBreak'
+            // The paragraph mark after a break that ends its paragraph takes no line on the new page.
+            if (lastPart && isEmptyParagraph(para)) break
+          } else if (para.pageBreakBefore && pageHasContent()) {
+            // A break at the top of a page that holds nothing yet adds no page (Word never shows that blank page).
+            commitPage()
+            startedBy = 'pageBreakBefore'
           }
-          for (const box of line.inlineImages ?? [])
+          if (!dropsSpacingBefore()) y += twipsToPx(para.spacingBeforeTwips ?? 0)
+          startedBy = undefined
+          // Floating images anchor to this paragraph: place them first so the
+          // paragraph's own text (and everything after it) can wrap around them.
+          // They stay on the page where the anchor starts, even if the text
+          // itself flows onward; paragraph/line-relative anchors use this y.
+          for (const image of para.images ?? []) {
+            if (!image.floating) continue
+            const w = emuToPx(image.widthEmu)
+            const h = emuToPx(image.heightEmu)
+            if (w <= 0 || h <= 0) continue
+            const place = resolveFloating(image, { pageWidthPx: widthPx, pageHeightPx: heightPx, contentX, contentWidth, flowY: y, m })
             page.images.push({
-              ...box,
-              yPx: box.yPx + shift,
-              clip: shiftedImageClip(box.clip, 0, shift),
-              imageIndex: imageIndex.get(box.image) ?? -1,
-              drawing: box.image.drawing, chartFallback: box.image.chartFallback
+              xPx: place.x,
+              yPx: place.y,
+              widthPx: w,
+              heightPx: h,
+              imageIndex: imageIndex.get(image) ?? -1,
+              drawing: image.drawing, chartFallback: image.chartFallback,
+              floating: floatingBox(image.floating)
             })
-          if (line.segs.length || !line.inlineImages?.length || line.logical)
-            page.lines.push({
-              ...line,
-              yPx: line.yPx + shift,
-              baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + shift
-            })
+          }
+          const { lines, endY } = layoutParagraph(para, measure, {
+            contentX,
+            contentWidth,
+            startY: y,
+            defaults,
+            // body text flows beside floating objects that wrap square/tight
+            floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
+            clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
+            floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
+            math
+          })
+          // Lines carry absolute y measured from the section start. Any line
+          // past contentBottom rolls onto a fresh page, rebased to the top
+          // margin; the same shift applies to the paragraph's remaining lines
+          // and to the running flow position.
+          let shift = 0
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]
+            // the pieces of one row beside a float (lines at the same top) roll onto the next page together
+            if (i === 0 || lines[i - 1].yPx !== line.yPx) {
+              let rowBottom = line.yPx + line.heightPx
+              for (let j = i + 1; j < lines.length && lines[j].yPx === line.yPx; j++) rowBottom = Math.max(rowBottom, lines[j].yPx + lines[j].heightPx)
+              if (
+                rowBottom + shift > contentBottom &&
+                (page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0)
+              ) {
+                commitPage()
+                shift = contentTop - line.yPx
+              }
+            }
+            for (const box of line.inlineImages ?? [])
+              page.images.push({
+                ...box,
+                yPx: box.yPx + shift,
+                clip: shiftedImageClip(box.clip, 0, shift),
+                imageIndex: imageIndex.get(box.image) ?? -1,
+                drawing: box.image.drawing, chartFallback: box.image.chartFallback
+              })
+            if (line.segs.length || !line.inlineImages?.length || line.logical)
+              page.lines.push({
+                ...line,
+                yPx: line.yPx + shift,
+                baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + shift
+              })
+          }
+          y = endY + shift
+          // the spacing after belongs to the paragraph's end
+          if (lastPart) y += twipsToPx(para.spacingAfterTwips ?? 0)
         }
-        y = endY + shift
-        y += twipsToPx(para.spacingAfterTwips ?? 0)
         continue
       }
       // Table block: split at row boundaries across pages, repeating header
@@ -1217,16 +1292,20 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       const table = autoWidthTable(block.table, measure, defaults, contentWidth)
       const tableX = m.left + twipsToPx(table.indentTwips ?? 0)
       const hasHeader = table.rows.some((r) => r.isHeader)
-      const pageHasContent = () => page.lines.length > 0 || page.tables.length > 0 || page.images.length > 0
+      startedBy = undefined
       let fromRow = 0
       let firstChunk = true
       while (fromRow < table.rows.length) {
+        if (rowBreaksBefore(table.rows[fromRow]) && pageHasContent()) commitPage()
+        const nextBreak = table.rows.findIndex((row, i) => i > fromRow && rowBreaksBefore(row))
+        const stopBeforeRow = nextBreak < 0 ? undefined : nextBreak
         let chunk = layoutTableRows(table, measure, defaults, {
           fromRow,
           repeatHeader: !firstChunk && hasHeader,
           maxHeightPx: contentBottom - y,
           allowFirstRowOverflow: !pageHasContent(),
-          math
+          math,
+          stopBeforeRow
         })
         if (chunk.consumedRows === 0 && pageHasContent()) {
           // not even one row fits in the remaining space — start a new page
@@ -1236,7 +1315,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             repeatHeader: !firstChunk && hasHeader,
             maxHeightPx: contentBottom - y,
             allowFirstRowOverflow: true,
-            math
+            math,
+            stopBeforeRow
           })
         }
         for (const line of chunk.lines) {
@@ -1269,7 +1349,11 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     }
     // A modeled section is real, including an explicitly finalized empty
     // nextPage section. Continuous sections have reused their existing page.
-    pages.push(page)
+    // The empty page a manual break leaves at the end of a section or of the
+    // document is not (Word 16.115); a continuous section goes on on it.
+    const next = document.sections[sectionIndex + 1]
+    const nextContinues = next?.type === 'continuous' && twipsToPx(next.pageSize.widthTwips) === widthPx && twipsToPx(next.pageSize.heightTwips) === heightPx
+    if (pageHasContent() || startedBy !== 'pageBreak' || nextContinues) pages.push(page)
     previousEndY = y
 
   }
@@ -2418,7 +2502,7 @@ function layoutVerticalCellParagraphs(
   // transverse columns instead of restarting on the same one.
   const sources: DocxTextRun[][] = paras.map(() => [])
   const scope = {}
-  const paragraphSources = paras.map((para, order) => ({ text: (para.inline?.filter(item => item.kind === 'text').map(item => item.run) ?? para.runs).map(run => run.text).join(''), scope, order }))
+  const paragraphSources = paras.map((para, order) => ({ text: (para.inline?.filter(item => item.kind === 'text').map(item => item.run) ?? para.runs).map(run => run.text.split(PAGE_BREAK).join('')).join(''), scope, order }))
   const images: DocxImage[] = []
   const bodyParagraphs: Array<DrawingTextParagraph & { paraIndex: number }> = []
   for (const [paraIndex, para] of paras.entries()) {
@@ -2434,7 +2518,9 @@ function layoutVerticalCellParagraphs(
         continue
       }
       const run = item.run
-      if (!run.text) continue
+      // Word ignores a manual page break in a table cell
+      const text = run.text.split(PAGE_BREAK).join('')
+      if (!text) continue
       const style = {
         fontSizePt: run.fontSizePt ?? defaults.fontSizePt,
         fontFamily: run.fontFamily ?? defaults.fontFamily,
@@ -2443,7 +2529,7 @@ function layoutVerticalCellParagraphs(
         italic: run.italic
       }
       sources[paraIndex].push(run)
-      runs.push({ ...style, text: run.text }); sourceOffset += run.text.length
+      runs.push({ ...style, text }); sourceOffset += text.length
     }
     bodyParagraphs.push({ runs, inlineSlots, align: para.align, level: 0, paraIndex,
       defaultProperties: { fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt },
@@ -2690,7 +2776,7 @@ function layoutTableRows(
   table: DocxTable,
   measure: MeasureFn,
   defaults: { fontFamily: string; fontSizePt: number },
-  opts: { fromRow: number; repeatHeader: boolean; maxHeightPx: number; allowFirstRowOverflow: boolean; math?: DocxMathContext }
+  opts: { fromRow: number; repeatHeader: boolean; maxHeightPx: number; allowFirstRowOverflow: boolean; math?: DocxMathContext; stopBeforeRow?: number }
 ): { lines: LineBox[]; rows: TableRowBox[]; floatingAnchors: FloatingCellAnchor[]; widthPx: number; heightPx: number; consumedRows: number } {
   const lines: LineBox[] = []
   const floatingAnchors: FloatingCellAnchor[] = []
@@ -2727,6 +2813,8 @@ function layoutTableRows(
   const finalDirectionLayouts: Array<{ box: TableCellBox; start: number; count: number; project: (height: number) => LineBox[] }> = []
 
   for (const { row, rowIndex, counts } of queue) {
+    // a row that starts a new page ends this chunk
+    if (counts && opts.stopBeforeRow !== undefined && rowIndex >= opts.stopBeforeRow) break
     // lay the row into temporary coordinates (relative to its own top)
     const entries: Array<{
       cellBox: TableCellBox

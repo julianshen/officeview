@@ -450,6 +450,8 @@ export function applyParagraphDefaults(paragraph: DocxParagraph, p: XmlNode, con
       if (value !== undefined) paragraph[key] = Number(value)
     const outline = attrs(getChildren(pPr, 'outlineLvl')[0]).val
     if (outline !== undefined) paragraph.outlineLevel = Number(outline)
+    const pageBreakBefore = getChildren(pPr, 'pageBreakBefore')[0]
+    if (pageBreakBefore) paragraph.pageBreakBefore = !['0', 'false', 'off'].includes(attrs(pageBreakBefore).val as string)
   }
   if (lineValue !== undefined) paragraph.lineSpacing = { value: lineValue, rule: lineRule }
   // Logical start/end (and no authored alignment, which means start) resolve

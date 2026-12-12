@@ -1,0 +1,272 @@
+{
+  "word": "16.115 (Mac)",
+  "date": "2026-12-12",
+  "pages": {
+    "legacy": 10,
+    "modern": 10
+  },
+  "legacy": [
+    {
+      "text": "A1 first paragraph has pageBreakBefore",
+      "page": 1,
+      "topPt": 72.35
+    },
+    {
+      "text": "A2 plain",
+      "page": 1,
+      "topPt": 86.03
+    },
+    {
+      "text": "B1 pageBreakBefore with 36pt before",
+      "page": 2,
+      "topPt": 108.35
+    },
+    {
+      "text": "C1 text then break",
+      "page": 2,
+      "topPt": 158.03
+    },
+    {
+      "text": "C2 after break same paragraph",
+      "page": 3,
+      "topPt": 72.35
+    },
+    {
+      "text": "C3 next paragraph 36pt before",
+      "page": 3,
+      "topPt": 122.03
+    },
+    {
+      "text": "D0 last line before a break-only paragraph",
+      "page": 3,
+      "topPt": 135.95
+    },
+    {
+      "text": "D1 after break-only paragraph, 36pt before",
+      "page": 4,
+      "topPt": 72.35
+    },
+    {
+      "text": "E1 pageBreakBefore right after break-only paragraph",
+      "page": 5,
+      "topPt": 72.35
+    },
+    {
+      "text": "F1 styled Chap paragraph",
+      "page": 6,
+      "topPt": 72.35
+    },
+    {
+      "text": "G0 before table",
+      "page": 6,
+      "topPt": 86.03
+    },
+    {
+      "text": "G1 cell paragraph with pageBreakBefore",
+      "page": 7,
+      "topPt": 72.35
+    },
+    {
+      "text": "G2 cell secondG3 cell after br",
+      "page": 7,
+      "topPt": 86.03
+    },
+    {
+      "text": "G4 after table",
+      "page": 7,
+      "topPt": 99.95
+    },
+    {
+      "text": "T1 r1c1 T1 r1c2",
+      "page": 7,
+      "topPt": 113.63
+    },
+    {
+      "text": "T2 r2c1 pbb T2 r2c2",
+      "page": 8,
+      "topPt": 72.35
+    },
+    {
+      "text": "T3 r3c1 T3 r3c2 pbb",
+      "page": 8,
+      "topPt": 86.03
+    },
+    {
+      "text": "T4 r4c1",
+      "page": 8,
+      "topPt": 99.95
+    },
+    {
+      "text": "T4 r4c2 first para",
+      "page": 8,
+      "topPt": 99.95
+    },
+    {
+      "text": "T4 r4c2 second para pbb",
+      "page": 8,
+      "topPt": 113.63
+    },
+    {
+      "text": "T5 after second table",
+      "page": 8,
+      "topPt": 127.55
+    },
+    {
+      "text": "H0 last paragraph of section 1",
+      "page": 8,
+      "topPt": 141.23
+    },
+    {
+      "text": "H1 first paragraph of section 2 with pageBreakBefore",
+      "page": 9,
+      "topPt": 72.35
+    },
+    {
+      "text": "J0 section 2 ends with a break",
+      "page": 9,
+      "topPt": 86.03
+    },
+    {
+      "text": "J1 first paragraph of section 3",
+      "page": 10,
+      "topPt": 72.35
+    },
+    {
+      "text": "I1 end, the document ends with a break",
+      "page": 10,
+      "topPt": 86.03
+    }
+  ],
+  "modern": [
+    {
+      "text": "A1 first paragraph has pageBreakBefore",
+      "page": 1,
+      "topPt": 72.35
+    },
+    {
+      "text": "A2 plain",
+      "page": 1,
+      "topPt": 86.03
+    },
+    {
+      "text": "B1 pageBreakBefore with 36pt before",
+      "page": 2,
+      "topPt": 72.35
+    },
+    {
+      "text": "C1 text then break",
+      "page": 2,
+      "topPt": 122.03
+    },
+    {
+      "text": "C2 after break same paragraph",
+      "page": 3,
+      "topPt": 72.35
+    },
+    {
+      "text": "C3 next paragraph 36pt before",
+      "page": 3,
+      "topPt": 122.03
+    },
+    {
+      "text": "D0 last line before a break-only paragraph",
+      "page": 3,
+      "topPt": 135.95
+    },
+    {
+      "text": "D1 after break-only paragraph, 36pt before",
+      "page": 4,
+      "topPt": 72.35
+    },
+    {
+      "text": "E1 pageBreakBefore right after break-only paragraph",
+      "page": 5,
+      "topPt": 72.35
+    },
+    {
+      "text": "F1 styled Chap paragraph",
+      "page": 6,
+      "topPt": 72.35
+    },
+    {
+      "text": "G0 before table",
+      "page": 6,
+      "topPt": 86.03
+    },
+    {
+      "text": "G1 cell paragraph with pageBreakBefore",
+      "page": 7,
+      "topPt": 72.35
+    },
+    {
+      "text": "G2 cell secondG3 cell after br",
+      "page": 7,
+      "topPt": 86.03
+    },
+    {
+      "text": "G4 after table",
+      "page": 7,
+      "topPt": 99.95
+    },
+    {
+      "text": "T1 r1c1 T1 r1c2",
+      "page": 7,
+      "topPt": 113.63
+    },
+    {
+      "text": "T2 r2c1 pbb T2 r2c2",
+      "page": 8,
+      "topPt": 72.35
+    },
+    {
+      "text": "T3 r3c1 T3 r3c2 pbb",
+      "page": 8,
+      "topPt": 86.03
+    },
+    {
+      "text": "T4 r4c1",
+      "page": 8,
+      "topPt": 99.95
+    },
+    {
+      "text": "T4 r4c2 first para",
+      "page": 8,
+      "topPt": 99.95
+    },
+    {
+      "text": "T4 r4c2 second para pbb",
+      "page": 8,
+      "topPt": 113.63
+    },
+    {
+      "text": "T5 after second table",
+      "page": 8,
+      "topPt": 127.55
+    },
+    {
+      "text": "H0 last paragraph of section 1",
+      "page": 8,
+      "topPt": 141.23
+    },
+    {
+      "text": "H1 first paragraph of section 2 with pageBreakBefore",
+      "page": 9,
+      "topPt": 72.35
+    },
+    {
+      "text": "J0 section 2 ends with a break",
+      "page": 9,
+      "topPt": 86.03
+    },
+    {
+      "text": "J1 first paragraph of section 3",
+      "page": 10,
+      "topPt": 72.35
+    },
+    {
+      "text": "I1 end, the document ends with a break",
+      "page": 10,
+      "topPt": 86.03
+    }
+  ]
+}
