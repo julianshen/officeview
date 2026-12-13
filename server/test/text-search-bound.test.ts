@@ -14,7 +14,8 @@ const search = (units: ServedUnit[], query: string, maxMatches: number, caseSens
   answerText({ op: 'search', query, caseSensitive, fromUnit, toUnit, maxMatches }, units.length, (u) => units[u]) as Search
 /** The answer as it was before this fix: every match built by the library, stably sorted, then cut. */
 const reference = (units: ServedUnit[], query: string, maxMatches: number, caseSensitive = true, fromUnit = 0, toUnit = units.length - 1) =>
-  findMatches({ pages: units.slice(fromUnit, toUnit + 1).map((u, i) => ({ index: fromUnit + i, lines: u.lines })) }, query, { caseSensitive })
+  // One unit at a time: the library joins a source across pages since search-across-lines; the server deliberately searches per unit (streamed cross-page search is out of scope).
+  units.slice(fromUnit, toUnit + 1).flatMap((u, i) => findMatches({ pages: [{ index: fromUnit + i, lines: u.lines }] }, query, { caseSensitive }))
     .sort((a, b) => a.pageIndex - b.pageIndex || a.lineIndex - b.lineIndex || a.start - b.start)
     .slice(0, maxMatches).map((m) => ({ unit: m.pageIndex, rects: m.rects.flatMap((r) => [r.x, r.y, r.width, r.height]) }))
 

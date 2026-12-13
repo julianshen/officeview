@@ -879,3 +879,104 @@ describe('text decorations do not withhold the decorated word (Task 3c)', () => 
     })
   })
 })
+
+describe('a list item on the served text path', () => {
+  const list = () => buildDocx([{ runs: [{ text: 'one two' }], numId: 1 }, { runs: [{ text: 'plain' }] }])
+
+  test('copy glues the marker to its item as the local index does', async () => {
+    const d = await opened(await list())
+    const r = await d.text(copyAll) as Extract<TextReply, { op: 'copy'; text: string }>
+    expect(r.text).toBe('1.one two\nplain')
+  }, 60_000)
+
+  test('a11y paragraph text keeps the marker with its item', async () => {
+    const d = await opened(await list())
+    const r = await d.text({ op: 'a11y', unit: 0 }) as Extract<TextReply, { op: 'a11y' }>
+    expect(r.paragraphs.map((p) => p.text)).toEqual(['1.one two', 'plain'])
+  }, 60_000)
+
+  // A marker line, then the item's two lines (the second is covered in the second unit).
+  const source: LogicalTextSource = { text: 'one two', scope: {}, order: 0 }
+  const marker: TextSpan = { text: '1.', x: 0, y: 20, width: 12, fontSize: 12, prefixOf: source }
+  const item = (t: string, start: number, y: number): TextSpan => ({ text: t, x: 20, y, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length } })
+  const run = (seq: number, t: string, y: number, servable = true): RunDetail => ({ seq, text: t, ink: { x: seq === 0 ? 0 : 20, y: y - 10, width: t.length * 6, height: 12 }, servable, ...(servable ? {} : { reason: 'covered' as const }) })
+
+  test('a served marker names the fresh source of the segment that starts the paragraph', () => {
+    const u = buildServedUnit([marker, item('one ', 0, 20), item('two', 4, 40)], [run(0, '1.', 20), run(1, 'one ', 20), run(2, 'two', 40)], 1)
+    const spans = u.lines.flatMap((l) => l.spans)
+    const fresh = spans.find((s) => s.logical)!.logical!.source
+    expect(fresh).not.toBe(source)
+    expect(spans.find((s) => s.text === '1.')!.prefixOf).toBe(fresh)
+  })
+
+  test('a marker whose item start is withheld names no source, and the stale source is not retained', () => {
+    const u = buildServedUnit([marker, item('one ', 0, 20), item('two', 4, 40)], [run(0, '1.', 20), run(1, 'one ', 20, false), run(2, 'two', 40)], 1)
+    const spans = u.lines.flatMap((l) => l.spans)
+    expect(spans.find((s) => s.text === '1.')!.prefixOf).toBeUndefined()
+    expect(strings(u)).not.toContain('one two')
+  })
+})
+
+
+describe('a paragraph continued on the next unit copies as local copy joins it', () => {
+  // One paragraph painted over units 0..n-1; each unit sanitises to its own segment source.
+  const unitOf = (source: LogicalTextSource, parts: Array<[string, number, boolean?]>): ServedUnit => {
+    const spans: TextSpan[] = parts.map(([t, start], i) => ({ text: t, x: 10, y: 20 + 20 * i, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length } }))
+    const runs: RunDetail[] = parts.map(([t, , withheld], i) => ({ seq: i, text: t, ink: { x: 10, y: 10 + 20 * i, width: t.length * 6, height: 12 }, servable: !withheld, ...(withheld ? { reason: 'covered' as const } : {}) }))
+    return buildServedUnit(spans, runs, 1)
+  }
+  const copyOf = (units: ServedUnit[]) => (answerText(copyAll, units.length, (u) => units[u]) as { text: string }).text
+
+  test('the unpainted wrap space between two units joins them, as in the paragraph', () => {
+    const source: LogicalTextSource = { text: 'one two three four', scope: {}, order: 0 }
+    expect(copyOf([unitOf(source, [['one two', 0]]), unitOf(source, [['three four', 8]])])).toBe('one two three four')
+  })
+
+  test('a painted wrap space joins with nothing added; a chain over three units is one paragraph', () => {
+    const source: LogicalTextSource = { text: 'alpha beta gamma', scope: {}, order: 0 }
+    expect(copyOf([unitOf(source, [['alpha ', 0]]), unitOf(source, [['beta ', 6]]), unitOf(source, [['gamma', 11]])])).toBe('alpha beta gamma')
+  })
+
+  test('withheld text at the break still breaks the paragraph and is not revealed', () => {
+    const source: LogicalTextSource = { text: 'one two Secret three', scope: {}, order: 0 }
+    const head = unitOf(source, [['one two', 0]])
+    const tail = unitOf(source, [['Secret ', 8, true], ['three', 15]])
+    const text = copyOf([head, tail])
+    expect(text).toBe('one two\nthree')
+    expect(text).not.toContain('Secret')
+    // Withheld at the end of the first unit: the same.
+    const head2 = unitOf(source, [['one two ', 0], ['Secret ', 8, true]])
+    expect(copyOf([head2, unitOf(source, [['three', 15]])])).toBe('one two \nthree')
+  })
+
+  test('different paragraphs on two units still break', () => {
+    const a: LogicalTextSource = { text: 'first', scope: {}, order: 0 }, b: LogicalTextSource = { text: 'second', scope: {}, order: 1 }
+    expect(copyOf([unitOf(a, [['first', 0]]), unitOf(b, [['second', 0]])])).toBe('first\nsecond')
+  })
+})
+
+describe('a tab on the served text path', () => {
+  test('a tab recorded as a space over its source tab keeps its place in the paragraph', () => {
+    // Word lays a tab out as a ' ' piece over the source's '\t' (layout records what it paints).
+    const source: LogicalTextSource = { text: 'alpha\tbeta gamma', scope: {}, order: 0 }
+    const spans: TextSpan[] = [
+      { text: 'alpha', x: 10, y: 20, width: 30, fontSize: 12, logical: { source, start: 0, end: 5 } },
+      { text: ' ', x: 40, y: 20, width: 20, fontSize: 12, logical: { source, start: 5, end: 6 } },
+      { text: 'beta ', x: 60, y: 20, width: 30, fontSize: 12, logical: { source, start: 6, end: 11 } },
+      { text: 'gamma', x: 10, y: 40, width: 30, fontSize: 12, logical: { source, start: 11, end: 16 } },
+    ]
+    const runs: RunDetail[] = spans.map((s, i) => ({ seq: i, text: s.text, ink: { x: s.x, y: s.y - 10, width: s.width, height: 12 }, servable: true }))
+    const u = buildServedUnit(spans, runs, 1)
+    expect((answerText(copyAll, 1, () => u) as { text: string }).text).toBe('alpha\tbeta gamma')
+  })
+
+  test('served copy of a wrapped paragraph with a tab joins it as local copy does', async () => {
+    const words = Array.from({ length: 60 }, (_, i) => `w${String(i).padStart(3, '0')}`).join(' ')
+    const zip = await JSZip.loadAsync(await buildDocx([{ runs: [{ text: 'alpha' }, { text: 'TABMARK' }, { text: `beta ${words}` }] }]))
+    const xml = await zip.file('word/document.xml')!.async('string')
+    zip.file('word/document.xml', xml.replace('<w:t xml:space="preserve">TABMARK</w:t>', '<w:tab/>'))
+    const d = await opened(await zip.generateAsync({ type: 'uint8array' }))
+    const r = await d.text(copyAll) as Extract<TextReply, { op: 'copy'; text: string }>
+    expect(r.text).toBe(`alpha\tbeta ${words}`)
+  }, 60_000)
+})

@@ -3,6 +3,7 @@ import { render, waitFor, fireEvent, act } from '@testing-library/react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
+import { createMeasurer, layoutDocx } from '../src/docx/layout'
 import { buildDocx, type DocxParaSpec } from '../src/testdata/ooxml-builders'
 
 async function docFor(paras: DocxParaSpec[]) {
@@ -113,5 +114,38 @@ describe('<OfficeDoc> search', () => {
     await waitFor(() => expect(utils.container.querySelectorAll('canvas').length).toBeGreaterThan(0))
     expect(utils.container.querySelector('[data-testid="officeview-search"]')).toBeNull()
     void act
+  })
+
+  test('a match across pages highlights both pages', async () => {
+    const words = Array.from({ length: 1200 }, (_, i) => `w${String(i + 1).padStart(4, '0')}`)
+    const doc = await docFor([{ runs: [{ text: words.join(' ') }] }])
+    const pages = layoutDocx(doc, createMeasurer(document.createElement('canvas').getContext('2d')!))
+    // the page count depends on the platform's fonts (Linux CI lays this out on 3 pages); the match is across 1 → 2
+    expect(pages.length).toBeGreaterThanOrEqual(2)
+    const wordsOf = (line: { segs: Array<{ text: string }> }) => line.segs.map(seg => seg.text).filter(text => text.trim())
+    const last = wordsOf(pages[0].lines[pages[0].lines.length - 1]).pop()!
+    const first = wordsOf(pages[1].lines[0])[0]
+    expect(Number(first.slice(1))).toBe(Number(last.slice(1)) + 1)
+
+    const utils = render(<OfficeDoc document={doc} />)
+    await waitFor(() => expect(utils.container.querySelectorAll('canvas').length).toBe(pages.length))
+    await waitFor(() => expect(utils.container.querySelector('[data-testid="officeview-search"]')).toBeTruthy())
+    fireEvent.change(input(utils.container), { target: { value: `${last} ${first}` } })
+    await waitFor(() => expect(status(utils.container).textContent).toBe('1 of 1'))
+
+    const count = (canvas: HTMLCanvasElement, hit: (r: number, g: number, b: number) => boolean): number => {
+      const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+      let n = 0
+      for (let i = 0; i < data.length; i += 4) if (hit(data[i], data[i + 1], data[i + 2])) n++
+      return n
+    }
+    // rgba(255,214,0,0.45) over white lands around (255, 240, 190); the active outline is orange, anti-aliased
+    const wash = (r: number, g: number, b: number) => r > 245 && g > 225 && g < 252 && b < 210
+    const outline = (r: number, g: number, b: number) => r - b > 120 && g - b > 40 && g < 170
+    const canvases = () => Array.from(utils.container.querySelectorAll('canvas')) as HTMLCanvasElement[]
+    for (const page of [0, 1]) {
+      await waitFor(() => expect(count(canvases()[page], wash)).toBeGreaterThan(20), { timeout: 4000 })
+      await waitFor(() => expect(count(canvases()[page], outline)).toBeGreaterThan(5), { timeout: 4000 })
+    }
   })
 })

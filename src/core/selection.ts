@@ -72,11 +72,18 @@ function lineAtY(page: TextIndexPage, y: number, x: number): { line: IndexLine; 
       best = i
     }
   })
-  return { line: page.lines[best], lineIndex: best }
+  // Past all content: the point lies after the last band, so it takes that band as a point inside it would (the line
+  // nearest x) — side-by-side lines share a band, and the first of them is not where reading ends.
+  const nearest = page.lines[best]
+  if (page.lines.every(line => y > line.bottom)) return containingLineAt(page, x, (nearest.top + nearest.bottom) / 2) ?? { line: nearest, lineIndex: best }
+  return { line: nearest, lineIndex: best }
 }
 
 /** Character offset within a line for an x coordinate. */
 function charAtX(line: IndexLine, x: number): number {
+  const drawn = line.spans.filter(span => span.text.length > 0)
+  // spans of a right-to-left source line are in reading order, so their x runs right to left
+  if (drawn.length > 1 && drawn[0].x > drawn[drawn.length - 1].x) return charAtXRightToLeft(line, x)
   let offset = 0
   let lastEnd = 0
   for (const span of line.spans) {
@@ -89,6 +96,27 @@ function charAtX(line: IndexLine, x: number): number {
     if (x <= spanRight) {
       const ratio = span.width > 0 ? (x - span.x) / span.width : 0
       // snap to the nearer edge, like every text editor
+      const raw = spanStart + Math.round(ratio * span.text.length)
+      return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
+    }
+    lastEnd = spanEnd
+  }
+  return lastEnd
+}
+
+/** `charAtX` mirrored: reading order runs from the right edge to the left one. */
+function charAtXRightToLeft(line: IndexLine, x: number): number {
+  let offset = 0
+  let lastEnd = 0
+  for (const span of line.spans) {
+    const spanStart = offset
+    const spanEnd = offset + span.text.length
+    offset = spanEnd
+    if (span.text.length === 0) continue
+    const spanRight = span.x + span.width
+    if (x > spanRight) return spanStart
+    if (x >= span.x) {
+      const ratio = span.width > 0 ? (spanRight - x) / span.width : 0
       const raw = spanStart + Math.round(ratio * span.text.length)
       return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
     }
@@ -397,34 +425,77 @@ export function rectsForSelectionOnPage(index: TextIndex, pageIndex: number, ran
   return out
 }
 
+/** The paragraph source a source-less line introduces (a list item's marker), when every span of the line names one. */
+function prefixSourceOf(line: IndexLine | undefined): LogicalTextSource | undefined {
+  const source = line?.spans[0]?.prefixOf
+  return source && line!.spans.every(span => span.prefixOf === source) ? source : undefined
+}
+
+/** The source offset of a character index on a line whose spans all record one paragraph source. */
+function sourceOffset(line: IndexLine, charIndex: number): number {
+  let offset = 0, at = line.spans[0]!.logical!.start
+  for (const span of line.spans) {
+    const spanStart = offset; offset += span.text.length
+    if (charIndex >= spanStart && charIndex <= offset) at = span.logical!.start + charIndex - spanStart
+  }
+  return at
+}
+
 /**
- * Text for a selection. Lines join with a newline; a page boundary also
- * breaks the line, so copied text reads as continuous prose.
+ * Text for a selection. Lines of one paragraph join with the paragraph's own text (a wrap is a space); other lines join
+ * with a newline, and a page boundary also breaks the line, so copied text reads as continuous prose. A list item's
+ * marker is read just before the item's first line and joins it without a break. An object placeholder (U+FFFC, an
+ * inline picture in the paragraph's text) is never copied.
  */
 export function textForRange(index: TextIndex, range: SelectionRange): string {
-  const slices = selectionSlices(index, range)
-  const parts: Array<{ text: string; source?: LogicalTextSource; start?: number; end?: number }> = []
+  const lineOf = (slice: SelectionLineSlice): IndexLine | undefined => pageOf(index, slice.pageIndex)?.lines[slice.lineIndex]
+  const sourceOf = (slice: SelectionLineSlice): LogicalTextSource | undefined => lineOf(slice)?.spans[0]?.logical?.source
+  // Nothing copyable precedes the slice in its paragraph: only collapsed spaces or object placeholders, never painted.
+  const startsItem = (slice: SelectionLineSlice, source: LogicalTextSource): boolean => {
+    const line = lineOf(slice)!
+    if (!line.spans.every(span => span.logical?.source === source)) return true
+    return /^[\s\uFFFC]*$/.test(source.text.slice(0, sourceOffset(line, snapGrapheme(line.text, slice.from, 'floor'))))
+  }
+  // A marker is its own index line, which can sort after the item's first line: read it just before that line.
+  const selected = selectionSlices(index, range)
+  const sources = new Set(selected.map(sourceOf))
+  const markersOf = new Map<LogicalTextSource, SelectionLineSlice[]>()
+  const markers = new Set<SelectionLineSlice>()
+  for (const slice of selected) {
+    const source = prefixSourceOf(lineOf(slice))
+    if (source === undefined || !sources.has(source)) continue
+    markers.add(slice)
+    const list = markersOf.get(source)
+    if (list) list.push(slice); else markersOf.set(source, [slice])
+  }
+  const placed = new Set<LogicalTextSource>()
+  const slices: SelectionLineSlice[] = []
+  for (const slice of selected) {
+    if (markers.has(slice)) continue
+    const source = sourceOf(slice)
+    // The marker belongs to the item's start: a selection from later in the item leaves it out.
+    if (source && !placed.has(source)) { placed.add(source); if (startsItem(slice, source)) slices.push(...markersOf.get(source) ?? []) }
+    slices.push(slice)
+  }
+  const parts: Array<{ text: string; source?: LogicalTextSource; start?: number; end?: number; glued?: boolean }> = []
   for (let i = 0; i < slices.length; i++) {
     const slice = slices[i], page = pageOf(index, slice.pageIndex), line = page?.lines[slice.lineIndex]
     if (!line) continue
     const from = snapGrapheme(line.text, slice.from, 'floor'), to = snapGrapheme(line.text, slice.to, 'ceil')
     const logical = line.spans[0]?.logical
     if (logical && line.spans.every(span => span.logical?.source === logical.source)) {
-      let offset = 0
-      let sourceFrom = logical.start, sourceTo = logical.start
-      for (const span of line.spans) {
-        const spanStart = offset; offset += span.text.length
-        if (from >= spanStart && from <= offset) sourceFrom = span.logical!.start + from - spanStart
-        if (to >= spanStart && to <= offset) sourceTo = span.logical!.start + to - spanStart
-      }
+      const sourceFrom = sourceOffset(line, from), sourceTo = sourceOffset(line, to)
       const previous = parts[parts.length - 1]
       if (previous?.source === logical.source) {
         previous.end = sourceTo; previous.text = logical.source.text.slice(previous.start, sourceTo)
-      } else parts.push({ source: logical.source, start: sourceFrom, end: sourceTo, text: logical.source.text.slice(sourceFrom, sourceTo) })
+      } else {
+        const glued = i > 0 && prefixSourceOf(lineOf(slices[i - 1])) === logical.source
+        parts.push({ source: logical.source, start: sourceFrom, end: sourceTo, text: logical.source.text.slice(sourceFrom, sourceTo), glued })
+      }
     } else {
       const piece = line.text.slice(from, to)
       parts.push({ text: i === slices.length - 1 ? piece : piece.replace(/\s+$/, '') })
     }
   }
-  return parts.map(part => part.text).join('\n')
+  return parts.map((part, i) => (i > 0 && !part.glued ? '\n' : '') + part.text).join('').replace(/\uFFFC/g, '')
 }

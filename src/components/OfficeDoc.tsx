@@ -804,10 +804,12 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   }
 
   const overlayFor = (pageIndex: number): SearchOverlay | undefined => {
-    const searchRects =
-      matches.filter((m) => m.pageIndex === pageIndex).flatMap((m) => m.rects)
+    // A match that continues onto other pages lists the rects of every page it touches.
+    const rectsOn = (m: SearchMatch): HighlightRect[] =>
+      m.pages?.find((piece) => piece.pageIndex === pageIndex)?.rects ?? (m.pageIndex === pageIndex ? m.rects : [])
+    const searchRects = matches.flatMap(rectsOn)
     const activeMatch = matches[active]
-    const activeRects = activeMatch?.pageIndex === pageIndex ? activeMatch.rects : []
+    const activeRects = activeMatch ? rectsOn(activeMatch) : []
     const selRects =
       selection && indexRef.current ? rectsForSelectionOnPage(indexRef.current, pageIndex, selection) : []
     // The active match is already a member of searchRects.
