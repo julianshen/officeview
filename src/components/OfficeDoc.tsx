@@ -337,9 +337,12 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // (preload hint, busy state) lives in the lazy toolbar; see PagedToolbar.
   const onPresent = (from: 'beginning' | 'current', presenterView?: boolean) => void present({ from, presenterView }).catch(() => {})
   const bridgeRef = useRef<LegacyBridge>(null)
+  // The controller's listeners: they hear each commit and each page change (notify, below).
+  const [listeners] = useState(() => new Set<() => void>())
+  const [subscribe] = useState(() => (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn)))
   // One controller per viewer, so every caller shares its search; a failed chunk load is retried.
   const ctrlRef = useRef<Promise<ViewerController>>(null)
-  const controller = () => ctrlRef.current ??= import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef), (e) => { ctrlRef.current = null; throw e })
+  const controller = () => ctrlRef.current ??= import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef, subscribe), (e) => { ctrlRef.current = null; throw e })
   useImperativeHandle(ref, () => ({ present, controller }))
   // getPaintables is async (docx measurement resolves a 2D ctx); hold in state.
   const [pages, setPages] = useState<Paintable[]>([])
@@ -840,8 +843,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
   const trackingRef = useRef<PageTracking | null>(null)
   // The controller's view of this viewer (controller/legacy.ts), replaced every
-  // commit; its listeners hear each commit and each page change.
-  const [listeners] = useState(() => new Set<() => void>())
+  // commit.
   const notify = () => listeners.forEach((fn) => fn())
   const epochRef = useRef({ owner: null as object | null, n: 0 })
   useEffect(() => {
@@ -853,7 +855,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
       presenting: () => hostRef.current?.style.visibility === 'visible',
-      subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+      subscribe,
     }
     notify()
     return () => { bridgeRef.current = null }

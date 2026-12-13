@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, fireEvent, act, type RenderResult } from '@testing-library/react'
-import { createRef } from 'react'
+import { createRef, useLayoutEffect } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import type { OfficeViewerHandle } from '../src/components/present'
 import type { ViewerController, ViewerEvent } from '../src/components/controller/types'
@@ -105,6 +105,38 @@ function headingDoc(): DocxDocument {
   paras[3].outlineLevel = 9
   return doc
 }
+
+describe('legacy controller subscription', () => {
+  test('on() before the viewer has published its bridge still delivers events once it does', async () => {
+    const { createLegacyController } = await import('../src/components/controller/legacy')
+    type Bridge = import('../src/components/controller/bridge').LegacyBridge
+    const viewerListeners = new Set<() => void>()
+    const subscribe = (fn: () => void) => (viewerListeners.add(fn), () => { viewerListeners.delete(fn) })
+    const ref: { current: Bridge | null } = { current: null }
+    const c = createLegacyController(ref, subscribe)
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    let query = '', matches: never[] = [], page = 0
+    const bridge = (): Bridge => ({
+      epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => page, tracking: () => true,
+      goTo: () => {}, ensureIndex: () => Promise.reject(new Error('unused')), query: () => query, caseSensitive: () => false,
+      setQuery: () => {}, matches: () => matches, setActive: () => {}, presenting: () => false, subscribe,
+    })
+    // The viewer publishes its first bridge, then the person scrolls and searches.
+    ref.current = bridge()
+    viewerListeners.forEach((fn) => fn())
+    page = 2
+    ref.current = bridge()
+    viewerListeners.forEach((fn) => fn())
+    query = 'gamma'; matches = [{}] as never[]
+    ref.current = bridge()
+    viewerListeners.forEach((fn) => fn())
+    expect(events).toEqual([
+      { type: 'navigate', page: 2, source: 'user' },
+      { type: 'search', query: 'gamma', total: 1, source: 'user' },
+    ])
+  })
+})
 
 describe('legacy controller', () => {
   test('outline of a docx', async () => {
@@ -369,6 +401,45 @@ describe('legacy controller', () => {
     ui.c.on((e) => events.push(e))
     ui.rerender(<OfficeDoc ref={ui.ref} document={docxModel(['y'])} />)
     await waitFor(() => expect(events).toContainEqual({ type: 'document', source: 'user' }))
+    ui.unmount()
+  })
+
+  test('on() right after mount, before pages are laid out, delivers every event', async () => {
+    let open!: () => void
+    h.gate = new Promise<void>((resolve) => { open = resolve })
+    const ref = createRef<OfficeViewerHandle>()
+    const ui = render(<OfficeDoc ref={ref} document={docxModel(['x'])} />)
+    await waitFor(() => expect(ref.current).toBeTruthy())
+    const c = await ref.current!.controller()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    open()
+    await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(3))
+    const region = ui.getByRole('region', { name: 'Document viewer' })
+    await c.goTo({ page: 1 })
+    await scrollTo(region, region.scrollTop)
+    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' }))
+    await scrollTo(region, PAD + offsets.top[2])
+    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' }))
+    await c.search('gamma')
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'gamma', total: 1, source: 'controller' }))
+    ui.unmount()
+  })
+
+  test('on() called between commits (no bridge yet) still subscribes', async () => {
+    const ref = createRef<OfficeViewerHandle>()
+    let c!: ViewerController
+    const events: ViewerEvent[] = []
+    // A layout effect runs before the viewer publishes its bridge (a passive effect).
+    function Host() {
+      useLayoutEffect(() => { void ref.current!.controller().then((x) => { c = x; x.on((e) => events.push(e)) }) }, [])
+      return <OfficeDoc ref={ref} document={docxModel(['x'])} />
+    }
+    const ui = render(<Host />)
+    await waitFor(() => expect(c).toBeTruthy())
+    await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(3))
+    await c.search('gamma')
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'gamma', total: 1, source: 'controller' }))
     ui.unmount()
   })
 

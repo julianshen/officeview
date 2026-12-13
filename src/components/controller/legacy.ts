@@ -75,7 +75,11 @@ function snippet(index: TextIndex, m: SearchMatch): string {
   return squash(text.slice(from, to))
 }
 
-export function createLegacyController(ref: RefObject<LegacyBridge | null>): ViewerController {
+/**
+ * `subscribe` is the viewer's own listener set, stable for the viewer's life: a listener added before the
+ * viewer publishes its bridge, or between commits, still hears every later commit.
+ */
+export function createLegacyController(ref: RefObject<LegacyBridge | null>, subscribe: LegacyBridge['subscribe']): ViewerController {
   const listeners = new Set<(e: ViewerEvent) => void>()
   let asked: { page: number; at: number } | undefined
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
@@ -91,7 +95,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
     let off = () => {}
     const done = () => { clearTimeout(timer); off(); resolve(ref.current) }
     const timer = setTimeout(done, ms)
-    off = first.subscribe(() => { const b = ref.current; if (!b || ok(b)) done() })
+    off = subscribe(() => { const b = ref.current; if (!b || ok(b)) done() })
   })
 
   /** The bridge for a call that started at `epoch`, once pages are laid out (and page tracking loaded, for a move). */
@@ -123,10 +127,13 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
     return { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
   }
 
+  const baseline = (b: LegacyBridge) => ({ epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
   const observe = () => {
     const b = ref.current
-    if (!b || !seen) return
+    if (!b) return
+    // The first bridge seen is the baseline: nothing before it is news.
+    if (!seen) { seen = baseline(b); return }
     if (b.epoch !== seen.epoch) {
       seen.epoch = b.epoch
       emit({ type: 'document', source: 'user' })
@@ -247,10 +254,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
 
     on(listener) {
       listeners.add(listener)
-      const b = ref.current
-      if (!unsubscribe && b) {
-        seen = { epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` }
-        unsubscribe = b.subscribe(observe)
+      if (!unsubscribe) {
+        const b = ref.current
+        seen = b ? baseline(b) : undefined
+        unsubscribe = subscribe(observe)
       }
       return () => {
         listeners.delete(listener)
