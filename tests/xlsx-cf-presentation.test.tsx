@@ -6,7 +6,7 @@
  * Mounted tests drive the real component path (real budgets, real scopes,
  * blank cells, StrictMode, sheet switches).
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import React from 'react'
 import { GridSemantics } from '../src/components/xlsx/GridSemantics'
@@ -586,7 +586,22 @@ describe('a formula rule announces what its Stage 1 twin announces and adds no t
 describe('the mounted viewer forwards the context: accessible names and copy (fix round 1 #5)', () => {
   const NOW = Date.UTC(2026, 10, 16, 12), SERIAL = Math.floor(NOW / 86_400_000) + 25569
   type Helpers = typeof import('./helpers/cf-views')
-  /** Mounts `doc` (resident store), waits until the cell's accessible name carries a CF state, returns it and the copy text of `copyAt`. */
+  // Cell names carry the CF state once the viewer's text scope is prepared; count those preparations so a mount reads
+  // the name after they settle, however long the runner takes.
+  // Keyed by the mount's workbook source, so concurrent mounts never read each other's progress.
+  const textPreparations = new Map<unknown, { pending: number; settled: number }>()
+  const preparationsOf = (source: unknown) => textPreparations.get(source) ?? textPreparations.set(source, { pending: 0, settled: 0 }).get(source)!
+  beforeEach(async () => {
+    const text = await import('../src/xlsx/cf/text')
+    const prepare = text.prepareCfTextScope
+    vi.spyOn(text, 'prepareCfTextScope').mockImplementation((...args) => {
+      const progress = preparationsOf(args[1].workbook)
+      progress.pending++
+      return prepare(...args).finally(() => { progress.pending--; progress.settled++ })
+    })
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+  /** Mounts `doc` (resident store), waits until the viewer's CF text preparations settle, returns the cell's accessible name and the copy text of `copyAt`. */
   async function mounted(doc: XlsxDocument, ref: string, options: { copyAt?: string } = {}): Promise<{ name: string; copied?: string }> {
     const { createObjectWorkbookSource } = await import('../src/xlsx/view/source')
     const source = createObjectWorkbookSource(doc, `mounted-${Math.random()}`)
@@ -597,8 +612,11 @@ describe('the mounted viewer forwards the context: accessible names and copy (fi
     try {
       const cell = () => ui.queryAllByRole('gridcell', { name: new RegExp(`^${ref}, value `) })[0] ?? null
       await vi.waitFor(() => expect(cell()?.getAttribute('aria-label') ?? cell()?.textContent ?? '').toMatch(/Conditional formatting|value \S/), { timeout: 20_000 })
-      // CF preparation is asynchronous: settle on the first name that carries a CF state, or after a bounded wait.
-      await vi.waitFor(() => expect(cell()?.textContent ?? '').toMatch(/Conditional formatting/), { timeout: 6000 }).catch(() => undefined)
+      const progress = preparationsOf(source)
+      await vi.waitFor(() => { expect(progress.settled).toBeGreaterThan(0); expect(progress.pending).toBe(0) }, { timeout: 60_000 })
+      // A settled scope re-renders the grid; its effects may start a newer preparation, which must settle too.
+      await act(async () => {})
+      await vi.waitFor(() => expect(progress.pending).toBe(0), { timeout: 60_000 })
       const name = cell()?.getAttribute('aria-label') ?? cell()?.textContent ?? ''
       if (options.copyAt) {
         fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: options.copyAt } })
