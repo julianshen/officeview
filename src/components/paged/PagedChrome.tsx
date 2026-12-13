@@ -21,8 +21,8 @@ import { PAGED_STATUS_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
 import { PageCharts } from './PageCharts'
-import { usePageTracking, type PagedLayout, type PageTracking } from './usePageTracking'
-import { useMatchReveal } from './useMatchReveal'
+import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
+import { matchInView, useMatchReveal } from './useMatchReveal'
 import { useWordCount } from './useWordCount'
 
 export { PagedToolbar } from './PagedToolbar'
@@ -40,7 +40,7 @@ export interface PagedChromeProps {
   containerRef: RefObject<HTMLDivElement | null>
   layout: PagedLayout
   /** Receives the page tracking, which runs here even with the toolbar hidden. */
-  trackingRef?: MutableRefObject<PageTracking | null>
+  trackingRef?: MutableRefObject<PublishedTracking | null>
   /** Called after page tracking is published and whenever its current page changes. */
   onTracking?(): void
   /** Bumped to bring the active match into view again even when it has not changed. */
@@ -99,7 +99,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
   // Published in an effect, never during render, so a StrictMode remount restores it.
   useEffect(() => {
     if (!trackingRef) return
-    trackingRef.current = tracking
+    trackingRef.current = { ...tracking, inView: (m) => !!containerRef.current && matchInView(containerRef.current, p.layout, p.transform, m) }
     return () => { trackingRef.current = null }
   })
   useEffect(() => { p.onTracking?.() }, [tracking.current])

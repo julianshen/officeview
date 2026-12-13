@@ -25,6 +25,8 @@ export interface LegacyBridge {
   matches(): SearchMatch[]
   /** Makes match i active and brings it into view, even when it already was active. */
   setActive(i: number): void
+  /** Whether the match is inside the viewport now; false until page tracking is published. */
+  matchInView(m: SearchMatch): boolean
   presenting(): boolean
   /** Called after each commit and each page tracking change. */
   subscribe(fn: () => void): () => void

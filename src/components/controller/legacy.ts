@@ -250,11 +250,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
       asked = { page: m.pageIndex, at: Date.now(), first: true }
       b.setActive(i)
-      // The revealed match sits a third of the way down, so the most visible page can be a neighbour.
-      const near = (x: LegacyBridge) => Math.abs(x.current() - m.pageIndex) <= 1
-      const now = await until((x) => x.epoch !== b.epoch || near(x), SETTLE_MS)
+      const shown = (x: LegacyBridge) => { const v = x.matches()[i]; return !!v && x.matchInView(v) }
+      const now = await until((x) => x.epoch !== b.epoch || shown(x), SETTLE_MS)
       if (!now || now.epoch !== b.epoch) return changed()
-      return near(now) ? { page: m.pageIndex } : stuck(m.pageIndex)
+      return shown(now) ? { page: m.pageIndex } : stuck(m.pageIndex)
     },
 
     clearSearch() {

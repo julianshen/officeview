@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { PageSpec } from '../../render/paint'
+import type { SearchMatch } from '../../core/search'
 import { clampPan, type Transform } from '../../core/zoom'
 import { contentYAt, pageOffsets, panYForContentTop, type ScrollPanState } from '../scrollPan'
 import { PAGE_PADDING_PX } from './metrics'
@@ -16,6 +17,9 @@ import { mostVisiblePage } from './pageTracking'
 export interface PagedLayout { specs: readonly PageSpec[]; displayWidth: number; gap: number }
 
 export interface PageTracking { current: number; goTo(index: number): void; reveal(contentY: number): void }
+
+/** What the chrome publishes to its viewer: tracking, plus whether a match is in view now. */
+export interface PublishedTracking extends PageTracking { inView(match: SearchMatch): boolean }
 
 export function usePageTracking(
   container: RefObject<HTMLElement | null>,

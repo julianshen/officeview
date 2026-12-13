@@ -120,7 +120,7 @@ describe('legacy controller subscription', () => {
     const bridge = (): Bridge => ({
       epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => page, tracking: () => true,
       goTo: () => {}, ensureIndex: () => Promise.reject(new Error('unused')), query: () => query, caseSensitive: () => false,
-      setQuery: () => {}, matches: () => matches, setActive: () => {}, presenting: () => false, subscribe,
+      setQuery: () => {}, matches: () => matches, setActive: () => {}, matchInView: () => false, presenting: () => false, subscribe,
     })
     // The viewer publishes its first bridge, then the person scrolls and searches.
     ref.current = bridge()
@@ -485,6 +485,18 @@ describe('legacy controller', () => {
     await ui.c.search('beta')
     expect(await ui.c.showMatch(24)).toMatchObject({ error: 'not-moved' })
     expect(await ui.c.text({ page: 2 }, { reveal: true })).toMatchObject({ error: 'not-moved' })
+    ui.unmount()
+  })
+
+  test('showMatch on the next page of a viewer that cannot scroll answers not-moved', async () => {
+    const ui = await mount()
+    Object.defineProperty(ui.region, 'scrollTop', { configurable: true, get: () => 0, set: () => {} })
+    Object.defineProperty(ui.region, 'scrollTo', { configurable: true, value: () => {} })
+    const result = await ui.c.search('gamma')
+    if ('error' in result) throw new Error(result.message)
+    expect(result.matches).toMatchObject([{ index: 0, page: 1 }])
+    expect(ui.c.where().page).toBe(0)
+    expect(await ui.c.showMatch(0)).toMatchObject({ error: 'not-moved' })
     ui.unmount()
   })
 

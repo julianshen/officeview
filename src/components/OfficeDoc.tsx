@@ -26,7 +26,7 @@ import {
 import { isViewerUiTarget } from './xlsx/gridEvents'
 import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
-import type { PageTracking } from './paged/usePageTracking'
+import type { PublishedTracking } from './paged/usePageTracking'
 import type { LegacyBridge } from './controller/bridge'
 import type { ViewerController } from './controller/types'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
@@ -844,7 +844,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const compact = isCompact(containerWidth || COMPACT_PANE_PX, useCoarsePointer())
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
-  const trackingRef = useRef<PageTracking | null>(null)
+  const trackingRef = useRef<PublishedTracking | null>(null)
   // The controller's view of this viewer (controller/legacy.ts), replaced in
   // every commit, so a call made in a later layout effect sees this document.
   const notify = () => listeners.forEach((fn) => fn())
@@ -857,7 +857,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
-      presenting: () => showing.current,
+      presenting: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),
       subscribe,
     }
     notify()
