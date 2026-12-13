@@ -209,9 +209,12 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if (!query.trim()) return fail('empty-query', 'the query is empty')
       const b = await ready(ref.current?.epoch, false)
       if ('error' in b) return b
+      const before = b.query(), beforeCase = b.caseSensitive()
       const index = await b.ensureIndex()
       let now = live(b)
       if (!now) return changed()
+      // A query the person typed while the index was built is theirs: never overwrite it.
+      if (now.query() !== before || now.caseSensitive() !== beforeCase) return fail('search-changed', `the find query was changed to "${now.query()}" during the search; search again`)
       const caseSensitive = !!opts.caseSensitive
       const found = findMatches(index, query, { caseSensitive })
       searched = { epoch: b.epoch, query, caseSensitive, found }

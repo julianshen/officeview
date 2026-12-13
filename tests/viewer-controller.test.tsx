@@ -395,6 +395,22 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('the person typing while a controller search waits for the text index resolves search-changed', async () => {
+    const ui = await mount()
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    let open!: () => void
+    h.gate = new Promise<void>((resolve) => { open = resolve })
+    const pending = ui.c.search('omega')
+    await frame()
+    fireEvent.change(box, { target: { value: 'gamma' } })
+    open()
+    expect(await pending).toMatchObject({ error: 'search-changed' })
+    expect(box.value).toBe('gamma')
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
+    expect(await ui.c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
+    ui.unmount()
+  })
+
   test('a document swap emits a document event', async () => {
     const ui = await mount()
     const events: ViewerEvent[] = []
