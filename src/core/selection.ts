@@ -419,13 +419,21 @@ export function textForRange(index: TextIndex, range: SelectionRange): string {
   // A marker is its own index line, which can sort after the item's first line: read it just before that line.
   const selected = selectionSlices(index, range)
   const sources = new Set(selected.map(sourceOf))
-  const markers = selected.filter(slice => { const source = prefixSourceOf(lineOf(slice)); return source !== undefined && sources.has(source) })
+  const markersOf = new Map<LogicalTextSource, SelectionLineSlice[]>()
+  const markers = new Set<SelectionLineSlice>()
+  for (const slice of selected) {
+    const source = prefixSourceOf(lineOf(slice))
+    if (source === undefined || !sources.has(source)) continue
+    markers.add(slice)
+    const list = markersOf.get(source)
+    if (list) list.push(slice); else markersOf.set(source, [slice])
+  }
   const placed = new Set<LogicalTextSource>()
   const slices: SelectionLineSlice[] = []
   for (const slice of selected) {
-    if (markers.includes(slice)) continue
+    if (markers.has(slice)) continue
     const source = sourceOf(slice)
-    if (source && !placed.has(source)) { placed.add(source); slices.push(...markers.filter(marker => prefixSourceOf(lineOf(marker)) === source)) }
+    if (source && !placed.has(source)) { placed.add(source); slices.push(...markersOf.get(source) ?? []) }
     slices.push(slice)
   }
   const parts: Array<{ text: string; source?: LogicalTextSource; start?: number; end?: number; glued?: boolean }> = []

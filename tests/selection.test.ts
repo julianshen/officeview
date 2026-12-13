@@ -668,3 +668,24 @@ test.each([false, true])('a point past all content reaches the end of a last row
   const text = textForRange(index, normalizeRange(hitTest(index, 0, 0, 0)!, end!))
   for (const word of ['nw', 'ne', tallEast ? 'sw' : 'se', ...tall.split(' ')]) expect(text).toContain(word)
 })
+
+test('copying many list items reads each marker a bounded number of times', () => {
+  // Each item: its marker line (prefixOf the item's paragraph), then its one-line paragraph.
+  const n = 2000
+  let reads = 0
+  const lines = Array.from({ length: n }, (_, i) => {
+    const source = { text: `item ${i}` }
+    const y = 20 + 20 * i
+    const marker = { text: '1.', x: 0, y, width: 10, fontSize: 12, get prefixOf() { reads++; return source } }
+    const item = { text: source.text, x: 20, y, width: 40, fontSize: 12, logical: { source, start: 0, end: source.text.length } }
+    return [
+      { text: '1.', y, top: y - 10, bottom: y + 4, spans: [marker] },
+      { text: source.text, y, top: y - 10, bottom: y + 4, spans: [item] },
+    ]
+  }).flat()
+  const index = { pages: [{ index: 0, lines }] }
+  const last = lines.length - 1
+  const text = textForRange(index, { start: { pageIndex: 0, lineIndex: 0, charIndex: 0 }, end: { pageIndex: 0, lineIndex: last, charIndex: lines[last].text.length } })
+  expect(text.split('\n')).toEqual(Array.from({ length: n }, (_, i) => `1.item ${i}`))
+  expect(reads).toBeLessThanOrEqual(20 * n)
+})
