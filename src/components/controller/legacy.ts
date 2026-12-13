@@ -198,6 +198,9 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if (opts.reveal) {
         const moved = await reach(now, page)
         if ('error' in moved) return moved
+        const after = live(moved)
+        if (!after) return changed()
+        if (!after.copyAllowed()) return unavailable()
       }
       return { text }
     },

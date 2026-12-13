@@ -530,6 +530,19 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('text with reveal answers text-unavailable when copying is turned off while the view moves', async () => {
+    const doc = docxModel(['x'])
+    const ui = await mount({ document: doc })
+    // The host turns copying off as the view starts to move.
+    const scrollTo = ui.region.scrollTo?.bind(ui.region)
+    Object.defineProperty(ui.region, 'scrollTo', {
+      configurable: true,
+      value: (o: ScrollToOptions) => { ui.rerender(<OfficeDoc ref={ui.ref} document={doc} allowCopy={false} />); if (scrollTo) scrollTo(o); else ui.region.scrollTop = o.top ?? 0 },
+    })
+    expect(await ui.c.text({ page: 2 }, { reveal: true })).toMatchObject({ error: 'text-unavailable' })
+    ui.unmount()
+  })
+
   test('goTo resolves on the reached page without a scroll event', async () => {
     const ui = await mount()
     expect(await ui.c.goTo({ page: 2 })).toEqual({ kind: 'document', page: 2, count: 3, presenting: false })
