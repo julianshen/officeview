@@ -500,6 +500,36 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('showMatch on a match panned sideways out of view brings it back into view', async () => {
+    const ui = await mount()
+    const content = ui.getByTestId('officeview-content')
+    const plus = await waitFor(() => ui.getByRole('button', { name: 'Zoom in' }))
+    for (let i = 0; i < 3; i++) fireEvent.click(plus)
+    await waitFor(() => expect(content.style.transform).toContain('scale(3.375)'))
+    const drag = (id: number, x: number) => ({ pointerId: id, clientX: x, clientY: 400, pointerType: 'mouse', button: 0, bubbles: true, isPrimary: true })
+    fireEvent.pointerDown(ui.region, drag(1, 900))
+    fireEvent.pointerMove(ui.region, drag(1, -3000))
+    fireEvent.pointerUp(ui.region, drag(1, -3000))
+    const view = () => {
+      const [, panX, panY] = /translate3d\((-?[\d.]+)px, (-?[\d.]+)px/.exec(content.style.transform)!.map(Number)
+      return { panX, panY, zoom: 3.375 }
+    }
+    const result = await ui.c.search('alpha')
+    if ('error' in result) throw new Error(result.message)
+    const m = findMatches(await indexOf(), 'alpha')[0]
+    const r = m.rects[0]
+    const across = (t: { panX: number; zoom: number }) => [PAD + t.panX + r.x * t.zoom, PAD + t.panX + (r.x + r.width) * t.zoom]
+    expect(across(view())[1]).toBeLessThan(0)
+    expect(await ui.c.showMatch(0)).toEqual({ page: 0 })
+    const [left, right] = across(view())
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThanOrEqual(size.width)
+    const { panY, zoom } = view()
+    expect(PAD + panY + r.y * zoom).toBeGreaterThanOrEqual(0)
+    expect(PAD + panY + (r.y + r.height) * zoom).toBeLessThanOrEqual(size.height)
+    ui.unmount()
+  })
+
   test('goTo resolves on the reached page without a scroll event', async () => {
     const ui = await mount()
     expect(await ui.c.goTo({ page: 2 })).toEqual({ kind: 'document', page: 2, count: 3, presenting: false })
