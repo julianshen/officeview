@@ -395,6 +395,45 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('when the person\'s query wins over a controller search, the view move it causes is the person\'s', async () => {
+    const ui = await mount()
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    let calls = 0
+    h.onFind = (q) => { if (q === 'omega' && ++calls === 2) fireEvent.change(box, { target: { value: 'gamma' } }) }
+    expect(await ui.c.search('omega')).toMatchObject({ error: 'search-changed' })
+    await waitFor(() => expect(events.filter((e) => e.type === 'navigate')).toEqual([{ type: 'navigate', page: 1, source: expect.any(String) }]))
+    expect(events.filter((e) => e.type === 'navigate')[0]).toMatchObject({ source: 'user' })
+    ui.unmount()
+  })
+
+  test('when the person\'s query wins over showMatch, the view move it causes is the person\'s', async () => {
+    const ui = await mount()
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    await ui.c.search('beta')
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 25'))
+    await frame()
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    const scroll = ui.region.scrollTo?.bind(ui.region)
+    let typed = false
+    Object.defineProperty(ui.region, 'scrollTo', {
+      configurable: true,
+      value: (o: ScrollToOptions) => {
+        if (typed) { if (scroll) scroll(o); else ui.region.scrollTop = o.top ?? 0; return }
+        typed = true
+        setTimeout(() => fireEvent.change(box, { target: { value: 'gamma' } }))
+      },
+    })
+    expect(await ui.c.showMatch(24)).toMatchObject({ error: 'search-changed' })
+    fireEvent.scroll(ui.region)
+    await frame()
+    await waitFor(() => expect(events.filter((e) => e.type === 'navigate')).toHaveLength(1))
+    expect(events.filter((e) => e.type === 'navigate')[0]).toMatchObject({ page: 1, source: 'user' })
+    ui.unmount()
+  })
+
   test('the person typing while a controller search waits for the text index resolves search-changed', async () => {
     const ui = await mount()
     const box = await ui.findByRole('searchbox') as HTMLInputElement
@@ -408,6 +447,25 @@ describe('legacy controller', () => {
     expect(box.value).toBe('gamma')
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
     expect(await ui.c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
+    ui.unmount()
+  })
+
+  test('the person changing the query while showMatch waits for the reveal resolves search-changed', async () => {
+    const ui = await mount()
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    await ui.c.search('beta')
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 25'))
+    await frame()
+    await scrollTo(ui.region, PAD + offsets.top[2])
+    expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
+    // The reveal never lands: the person types "omega" instead, whose first match is the one on screen.
+    let typed = false
+    Object.defineProperty(ui.region, 'scrollTo', {
+      configurable: true,
+      value: () => { if (!typed) { typed = true; setTimeout(() => fireEvent.change(box, { target: { value: 'omega' } })) } },
+    })
+    expect(await ui.c.showMatch(0)).toMatchObject({ error: 'search-changed' })
+    expect(box.value).toBe('omega')
     ui.unmount()
   })
 

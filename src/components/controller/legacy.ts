@@ -129,6 +129,12 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     return now.current() === page ? now : stuck(page)
   }
 
+  /** The person's query replaced the controller's mid-call: the view moves that follow are theirs. */
+  const lost = (b: LegacyBridge) => {
+    asked = undefined
+    return fail('search-changed', `the find query was changed to "${b.query()}" during the call; search again`)
+  }
+
   const where = (): ViewerPosition => {
     const b = ref.current
     if (!b) return { kind: 'document', page: 0, count: 0, presenting: false }
@@ -235,7 +241,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
         }, READY_MS)
         now = live(b)
         if (!now) return changed()
-        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return fail('search-changed', `the find query was changed to "${now.query()}" during the search; search again`)
+        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return lost(now)
       }
       const copy = now.copyAllowed()
       const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch =>
@@ -252,13 +258,18 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       const m = Number.isInteger(n) ? searched.found[n] : undefined
       if (!m) return fail('no-such-match', `match ${n} does not exist; matches are 0 to ${searched.found.length - 1}`)
       // Find the same match in the viewer's own list (a page re-layout may have rebuilt it).
-      const i = b.matches().findIndex((v) => v.pageIndex === m.pageIndex && v.lineIndex === m.lineIndex && v.start === m.start)
+      const at = (v: SearchMatch) => v.pageIndex === m.pageIndex && v.lineIndex === m.lineIndex && v.start === m.start
+      const i = b.matches().findIndex(at)
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
       asked = { page: m.pageIndex, at: Date.now(), first: true }
       b.setActive(i)
-      const shown = (x: LegacyBridge) => { const v = x.matches()[i]; return !!v && x.matchInView(v) }
-      const now = await until((x) => x.epoch !== b.epoch || shown(x), SETTLE_MS)
+      const { query, caseSensitive } = searched
+      const same = (x: LegacyBridge) => x.query() === query && x.caseSensitive() === caseSensitive
+      // The requested match by identity, never by index: the list may be another search's by now.
+      const shown = (x: LegacyBridge) => { const v = x.matches().find(at); return !!v && x.matchInView(v) }
+      const now = await until((x) => x.epoch !== b.epoch || !same(x) || shown(x), SETTLE_MS)
       if (!now || now.epoch !== b.epoch) return changed()
+      if (!same(now)) return lost(now)
       return shown(now) ? { page: m.pageIndex } : stuck(m.pageIndex)
     },
 
