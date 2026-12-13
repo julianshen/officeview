@@ -176,8 +176,10 @@ export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
   const out: TextSpan[] = served.map((span) => {
     const { logical, ...rest } = span
     if (!logical) return carry(span, { ...rest })
-    // A span whose source slice is not its own text carries no logical range.
-    if (logical.source.text.slice(logical.start, logical.end) !== span.text) return carry(span, { ...rest })
+    // A span whose source slice is not its own text carries no logical range,
+    // except a tab: Word layout paints and records it as ' ' over its source '\t'.
+    const slice = logical.source.text.slice(logical.start, logical.end)
+    if (slice !== span.text && !(slice === '\t' && span.text === ' ')) return carry(span, { ...rest })
     return carry(span, { ...rest, logical })
   })
   const bySource = new Map<LogicalTextSource, number[]>()

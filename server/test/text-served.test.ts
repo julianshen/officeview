@@ -954,3 +954,29 @@ describe('a paragraph continued on the next unit copies as local copy joins it',
     expect(copyOf([unitOf(a, [['first', 0]]), unitOf(b, [['second', 0]])])).toBe('first\nsecond')
   })
 })
+
+describe('a tab on the served text path', () => {
+  test('a tab recorded as a space over its source tab keeps its place in the paragraph', () => {
+    // Word lays a tab out as a ' ' piece over the source's '\t' (layout records what it paints).
+    const source: LogicalTextSource = { text: 'alpha\tbeta gamma', scope: {}, order: 0 }
+    const spans: TextSpan[] = [
+      { text: 'alpha', x: 10, y: 20, width: 30, fontSize: 12, logical: { source, start: 0, end: 5 } },
+      { text: ' ', x: 40, y: 20, width: 20, fontSize: 12, logical: { source, start: 5, end: 6 } },
+      { text: 'beta ', x: 60, y: 20, width: 30, fontSize: 12, logical: { source, start: 6, end: 11 } },
+      { text: 'gamma', x: 10, y: 40, width: 30, fontSize: 12, logical: { source, start: 11, end: 16 } },
+    ]
+    const runs: RunDetail[] = spans.map((s, i) => ({ seq: i, text: s.text, ink: { x: s.x, y: s.y - 10, width: s.width, height: 12 }, servable: true }))
+    const u = buildServedUnit(spans, runs, 1)
+    expect((answerText(copyAll, 1, () => u) as { text: string }).text).toBe('alpha\tbeta gamma')
+  })
+
+  test('served copy of a wrapped paragraph with a tab joins it as local copy does', async () => {
+    const words = Array.from({ length: 60 }, (_, i) => `w${String(i).padStart(3, '0')}`).join(' ')
+    const zip = await JSZip.loadAsync(await buildDocx([{ runs: [{ text: 'alpha' }, { text: 'TABMARK' }, { text: `beta ${words}` }] }]))
+    const xml = await zip.file('word/document.xml')!.async('string')
+    zip.file('word/document.xml', xml.replace('<w:t xml:space="preserve">TABMARK</w:t>', '<w:tab/>'))
+    const d = await opened(await zip.generateAsync({ type: 'uint8array' }))
+    const r = await d.text(copyAll) as Extract<TextReply, { op: 'copy'; text: string }>
+    expect(r.text).toBe(`alpha\tbeta ${words}`)
+  }, 60_000)
+})
