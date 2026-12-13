@@ -27,6 +27,7 @@ import { isViewerUiTarget } from './xlsx/gridEvents'
 import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
 import type { PageTracking } from './paged/usePageTracking'
+import type { LegacyBridge } from './controller/bridge'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
@@ -334,7 +335,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // The Present button and F5 both start here. Everything about its offer
   // (preload hint, busy state) lives in the lazy toolbar; see PagedToolbar.
   const onPresent = (from: 'beginning' | 'current', presenterView?: boolean) => void present({ from, presenterView }).catch(() => {})
-  const bridgeRef = useRef<unknown>(null)
+  const bridgeRef = useRef<LegacyBridge>(null)
   useImperativeHandle(ref, () => ({ present, controller: () => import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef)) }))
   // getPaintables is async (docx measurement resolves a 2D ctx); hold in state.
   const [pages, setPages] = useState<Paintable[]>([])
@@ -830,6 +831,24 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
   const trackingRef = useRef<PageTracking | null>(null)
+  // The controller's view of this viewer (controller/legacy.ts), replaced every
+  // commit; its listeners hear each commit and each page change.
+  const [listeners] = useState(() => new Set<() => void>())
+  const notify = () => listeners.forEach((fn) => fn())
+  const epochRef = useRef({ owner: null as object | null, n: 0 })
+  useEffect(() => {
+    const e = epochRef.current
+    if (e.owner !== owner) { e.owner = owner; e.n++ }
+    bridgeRef.current = {
+      epoch: e.n, document, copyAllowed: () => copyAllowed.current, pageCount: () => pages.length,
+      current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
+      ensureIndex, query: () => query, setQuery, matches: () => matches, setActive,
+      presenting: () => hostRef.current?.style.visibility === 'visible',
+      subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+    }
+    notify()
+    return () => { bridgeRef.current = null }
+  })
   const chrome: PagedChromeProps = {
     onPalette: setPalette,
     document,
@@ -839,6 +858,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     statusSlot,
     containerRef,
     trackingRef,
+    onTracking: notify,
     layout: { specs, displayWidth, gap: pageGapPx },
     transform,
     setTransform: commit,
@@ -970,7 +990,7 @@ const SHEET: OfficeViewerHandle = {
 
 // §6.3 dispatch: a remote document never reaches the local painters.
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
-type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
+export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const { interactiveSheets = false, document: source, ...rest } = props

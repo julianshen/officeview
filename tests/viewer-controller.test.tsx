@@ -1,15 +1,74 @@
-import { describe, test, expect } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, waitFor, fireEvent, act, type RenderResult } from '@testing-library/react'
 import { createRef } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import type { OfficeViewerHandle } from '../src/components/present'
+import type { ViewerController, ViewerEvent } from '../src/components/controller/types'
 import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
 import { parseXlsx } from '../src/xlsx/parse'
-import { buildDocx, buildXlsx } from '../src/testdata/ooxml-builders'
+import { parsePptx } from '../src/pptx/parse'
+import { buildDocx, buildPptxDeck, buildXlsx } from '../src/testdata/ooxml-builders'
+import { buildTextIndex, findMatches } from '../src/core/search'
+import { textForRange } from '../src/core/selection'
+import { pageOffsets } from '../src/components/scrollPan'
+import type { DocxDocument } from '../src/docx/types'
+import { docxModel, fakePaintables, mockViewerLayout, type FakePage } from './helpers/paged-viewer'
+
+// Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
+// holds every getPaintables call until it settles.
+const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null }))
+vi.mock('../src/render/paint', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/render/paint')>()
+  const { fakePaintables: fake } = await import('./helpers/paged-viewer')
+  return {
+    ...m,
+    getPaintables: (doc: never, opts: never) => {
+      if (!h.pages) return m.getPaintables(doc, opts)
+      const pages = h.pages
+      return h.gate ? h.gate.then(() => fake(pages)) : Promise.resolve(fake(pages))
+    },
+  }
+})
+
+const PAD = 16
+const size = { width: 1000, height: 800 }
+// 24 + 1 "beta" hits: page 1 carries 24, page 3 one.
+const PAGES: FakePage[] = [
+  { w: 600, h: 800, text: `alpha ${'beta '.repeat(24).trim()}` },
+  { w: 600, h: 800, text: 'gamma delta' },
+  { w: 600, h: 800, text: 'beta omega' },
+]
+const offsets = pageOffsets(PAGES.map((p) => ({ widthPx: p.w, heightPx: p.h })), 600, 16)
+
+let restoreLayout: () => void
+beforeEach(() => {
+  h.pages = PAGES
+  h.gate = null
+  restoreLayout = mockViewerLayout(size)
+})
+afterEach(() => { restoreLayout() })
+
+type Mounted = RenderResult & { region: HTMLElement; c: ViewerController; ref: React.RefObject<OfficeViewerHandle | null> }
+
+async function mount(props: Record<string, unknown> = {}): Promise<Mounted> {
+  const ref = createRef<OfficeViewerHandle>()
+  const ui = render(<OfficeDoc ref={ref} document={docxModel(['x'])} {...props} />)
+  await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(h.pages!.length))
+  const c = await ref.current!.controller()
+  return { ...ui, region: ui.getByRole('region', { name: 'Document viewer' }), c, ref }
+}
+const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+async function scrollTo(region: HTMLElement, top: number) {
+  region.scrollTop = top
+  fireEvent.scroll(region)
+  await frame()
+}
+const indexOf = () => buildTextIndex(fakePaintables(PAGES))
 
 describe('the viewer handle controller()', () => {
   test('the handle exposes controller() resolving to a controller for a docx', async () => {
+    h.pages = null
     const doc = await parseDocx(await OfficePackage.load(await buildDocx([{ runs: [{ text: 'alpha beta' }] }])))
     const ref = createRef<OfficeViewerHandle>()
     const utils = render(<OfficeDoc ref={ref} document={doc} />)
@@ -20,6 +79,7 @@ describe('the viewer handle controller()', () => {
   })
 
   test('controller() on an interactive sheet rejects not-supported until stage 2', async () => {
+    h.pages = null
     const book = await parseXlsx(await OfficePackage.load(await buildXlsx([{ name: 'S1', rows: [{ r: 1, cells: [{ ref: 'A1', v: 'x' }] }] }])))
     const ref = createRef<OfficeViewerHandle>()
     const utils = render(<OfficeDoc ref={ref} document={book} interactiveSheets />)
@@ -28,5 +88,196 @@ describe('the viewer handle controller()', () => {
     expect(failure).toBeInstanceOf(Error)
     expect((failure as Error).message.startsWith('not-supported')).toBe(true)
     utils.unmount()
+  })
+})
+
+function headingDoc(): DocxDocument {
+  const doc = docxModel(['Intro', 'Body text', 'Detail', 'Body level'])
+  const paras = doc.sections[0].blocks.map((b) => (b as { paragraph: { outlineLevel?: number } }).paragraph)
+  paras[0].outlineLevel = 0
+  paras[2].outlineLevel = 1
+  // Level 9 is Word's "Body Text" outline level, not a heading.
+  paras[3].outlineLevel = 9
+  return doc
+}
+
+describe('legacy controller', () => {
+  test('outline of a docx', async () => {
+    h.pages = [{ w: 600, h: 800 }]
+    const ui = await mount({ document: headingDoc() })
+    expect(await ui.c.outline()).toEqual({
+      kind: 'document', count: 1,
+      headings: [{ level: 1, text: 'Intro' }, { level: 2, text: 'Detail' }],
+      copyAllowed: true,
+    })
+    ui.unmount()
+  })
+
+  test('outline of a pptx', async () => {
+    h.pages = [{ w: 960, h: 540 }, { w: 960, h: 540 }, { w: 960, h: 540 }]
+    const box = { off: ['457200', '274638'] as [string, string], ext: ['8229600', '1143000'] as [string, string] }
+    const deck = await parsePptx(await OfficePackage.load(await buildPptxDeck({
+      slides: [
+        { shapes: [{ ...box, placeholder: { type: 'ctrTitle' }, paragraphs: [{ runs: [{ text: 'Welcome' }] }] }] },
+        { shapes: [{ ...box, id: 3, paragraphs: [{ runs: [{ text: 'not a title' }] }] }] },
+        { shapes: [{ ...box, placeholder: { type: 'title' }, paragraphs: [{ runs: [{ text: 'Agenda' }, { text: ' today' }] }] }] },
+      ],
+    })))
+    const ui = await mount({ document: deck })
+    expect(await ui.c.outline()).toEqual({
+      kind: 'slides', count: 3,
+      titles: [{ slide: 0, text: 'Welcome' }, { slide: 2, text: 'Agenda today' }],
+      copyAllowed: true,
+    })
+    ui.unmount()
+  })
+
+  test('outline with allowCopy=false omits titles and headings', async () => {
+    h.pages = [{ w: 600, h: 800 }]
+    const ui = await mount({ document: headingDoc(), allowCopy: false })
+    expect(await ui.c.outline()).toEqual({ kind: 'document', count: 1, copyAllowed: false })
+    ui.unmount()
+  })
+
+  test('text of page 2', async () => {
+    const ui = await mount()
+    const index = await indexOf()
+    const lines = index.pages[1].lines
+    const expected = textForRange(index, {
+      start: { pageIndex: 1, lineIndex: 0, charIndex: 0 },
+      end: { pageIndex: 1, lineIndex: lines.length - 1, charIndex: lines[lines.length - 1].text.length },
+    })
+    expect(expected).toContain('gamma delta')
+    const before = ui.region.scrollTop
+    expect(await ui.c.text({ page: 1 })).toEqual({ text: expected })
+    expect(await ui.c.text({ page: 1 }, { reveal: false })).toEqual({ text: expected })
+    expect(ui.region.scrollTop).toBe(before)
+    expect(await ui.c.text({ page: 1 }, { reveal: true })).toEqual({ text: expected })
+    expect(ui.region.scrollTop).toBe(PAD + offsets.top[1])
+    expect(await ui.c.text({ page: 3 })).toMatchObject({ error: 'no-such-page' })
+    ui.unmount()
+  })
+
+  test('text with allowCopy=false', async () => {
+    const ui = await mount({ allowCopy: false })
+    expect(await ui.c.text({ page: 0 })).toMatchObject({ error: 'text-unavailable' })
+    ui.unmount()
+  })
+
+  test('search sets the visible find state', async () => {
+    const ui = await mount()
+    const result = await ui.c.search('beta')
+    expect((ui.getByRole('searchbox') as HTMLInputElement).value).toBe('beta')
+    const total = findMatches(await indexOf(), 'beta').length
+    expect(total).toBe(25)
+    if ('error' in result) throw new Error(result.message)
+    expect(result.query).toBe('beta')
+    expect(result.total).toBe(total)
+    expect(result.matches).toHaveLength(20)
+    expect(result.matches.map((m) => m.index)).toEqual([...Array(20).keys()])
+    for (const m of result.matches) {
+      expect(m.page).toBe(0)
+      expect(m.snippet!.length).toBeLessThanOrEqual(80)
+      expect(m.snippet).toContain('beta')
+    }
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 25'))
+    const all = await ui.c.search('beta', { limit: 30 })
+    if ('error' in all) throw new Error(all.message)
+    expect(all.matches).toHaveLength(25)
+    expect(all.matches[24]).toMatchObject({ index: 24, page: 2, snippet: 'beta omega' })
+    ui.unmount()
+  })
+
+  test('search with allowCopy=false has no snippets', async () => {
+    const ui = await mount({ allowCopy: false })
+    const result = await ui.c.search('beta')
+    if ('error' in result) throw new Error(result.message)
+    expect(result.total).toBe(25)
+    for (const m of result.matches) expect('snippet' in m).toBe(false)
+    ui.unmount()
+  })
+
+  test('empty query', async () => {
+    const ui = await mount()
+    const box = ui.getByRole('searchbox') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'gamma' } })
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
+    expect(await ui.c.search('  ')).toMatchObject({ error: 'empty-query' })
+    expect(box.value).toBe('gamma')
+    expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1')
+    ui.unmount()
+  })
+
+  test('showMatch(n) with the toolbar hidden', async () => {
+    const ui = await mount({ showToolbar: false })
+    const result = await ui.c.search('beta')
+    if ('error' in result) throw new Error(result.message)
+    expect(ui.region.scrollTop).toBe(0)
+    const last = findMatches(await indexOf(), 'beta')[24]
+    expect(await ui.c.showMatch(24)).toEqual({ page: 2 })
+    const y = offsets.top[2] + last.rects[0].y
+    await waitFor(() => expect(ui.region.scrollTop).toBe(PAD + Math.max(offsets.top[2], y - size.height / 3)))
+    const at = ui.region.scrollTop
+    expect(await ui.c.showMatch(result.total)).toMatchObject({ error: 'no-such-match' })
+    expect(await ui.c.showMatch(-1)).toMatchObject({ error: 'no-such-match' })
+    expect(ui.region.scrollTop).toBe(at)
+    ui.unmount()
+  })
+
+  test('showMatch after the person retyped the query', async () => {
+    const ui = await mount()
+    await ui.c.search('beta')
+    const box = ui.getByRole('searchbox') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'omega' } })
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
+    expect(await ui.c.showMatch(3)).toMatchObject({ error: 'search-changed' })
+    expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1')
+    expect(box.value).toBe('omega')
+    ui.unmount()
+  })
+
+  test('goTo', async () => {
+    const ui = await mount()
+    const moved = ui.c.goTo({ page: 2 })
+    const result = await moved
+    expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
+    await scrollTo(ui.region, ui.region.scrollTop)
+    expect(ui.c.where()).toEqual({ kind: 'document', page: 2, count: 3, presenting: false })
+    expect(result).toMatchObject({ kind: 'document', count: 3, presenting: false })
+    for (const page of [-1, 3]) expect(await ui.c.goTo({ page })).toMatchObject({ error: 'no-such-page' })
+    expect(await ui.c.goTo({ sheet: 'x' })).toMatchObject({ error: 'not-supported' })
+    expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
+    ui.unmount()
+  })
+
+  test('events', async () => {
+    const ui = await mount()
+    const events: ViewerEvent[] = []
+    const off = ui.c.on((e) => events.push(e))
+    await ui.c.goTo({ page: 1 })
+    await scrollTo(ui.region, ui.region.scrollTop)
+    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' }))
+    await scrollTo(ui.region, PAD + offsets.top[2])
+    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' }))
+    fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'omega' } })
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' }))
+    await ui.c.search('gamma')
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'gamma', total: 1, source: 'controller' }))
+    off()
+    const seen = events.length
+    await scrollTo(ui.region, 0)
+    expect(events).toHaveLength(seen)
+    ui.unmount()
+  })
+
+  test('document swapped mid-call', async () => {
+    const ui = await mount()
+    let open!: () => void
+    h.gate = new Promise<void>((resolve) => { open = resolve })
+    const pending = ui.c.text({ page: 0 })
+    ui.rerender(<OfficeDoc ref={ui.ref} document={docxModel(['y'])} />)
+    open()
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    ui.unmount()
   })
 })

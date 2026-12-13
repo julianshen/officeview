@@ -41,6 +41,8 @@ export interface PagedChromeProps {
   layout: PagedLayout
   /** Receives the page tracking, which runs here even with the toolbar hidden. */
   trackingRef?: MutableRefObject<PageTracking | null>
+  /** Called after page tracking is published and whenever its current page changes. */
+  onTracking?(): void
   transform: Transform
   setTransform(t: Transform): void
   /** The zoom shown in the readout (z0 while fit mode is on). */
@@ -96,6 +98,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
     trackingRef.current = tracking
     return () => { trackingRef.current = null }
   })
+  useEffect(() => { p.onTracking?.() }, [tracking.current])
   const themeRoot = useMemo(() => ({ get current() { return containerRef.current?.closest('[data-ov-theme-root]') ?? null } }), [containerRef])
   // Root attribute observation handles prop-driven theme changes too.
   const palette = useCanvasColors(themeRoot, 'system')
