@@ -516,3 +516,42 @@ describe('copy reads the paragraph, not its painted pieces', () => {
   })
 })
 
+
+describe('a list marker is copied only with the start of its item', () => {
+  const sized = (text: string, half: number) => `<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="${half}"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const listed = async (body: string) => {
+    const doc = await load(p(body))
+    ;(doc.sections[0].blocks![0] as { paragraph: DocxParagraph }).paragraph.listMarker = '1.'
+    return indexOf(layoutDocx(doc, measure()))
+  }
+  const toEnd = (index: TextIndex, charIndex: number) => {
+    const lines = index.pages[0].lines, last = lines.length - 1
+    return { start: { pageIndex: 0, lineIndex: 0, charIndex }, end: { pageIndex: 0, lineIndex: last, charIndex: lines[last].text.length } }
+  }
+
+  it('a selection from mid-way through the first line leaves out a marker that sorts after it', async () => {
+    const index = await listed(`${sized('a ', 16)}${sized('big', 56)}`)
+    expect(index.pages[0].lines.map(line => line.text)).toEqual(['a big', '1.'])
+    expect(textForRange(index, toEnd(index, 2))).toBe('big')
+    expect(textForRange(index, toEnd(index, 0))).toBe('1.a big')
+  })
+
+  it('an item whose first painted text follows a collapsed space still copies its marker', async () => {
+    const index = await listed(`${sized(' a ', 16)}${sized('big', 56)}`)
+    expect(index.pages[0].lines[0].spans[0].logical!.start).toBeGreaterThan(0)
+    expect(textForRange(index, toEnd(index, 0))).toBe('1.a big')
+  })
+
+  it('an item that starts with an inline picture still copies its marker', () => {
+    // The picture is U+FFFC in the paragraph's text and records no span: the first piece starts at offset 1.
+    const source = { text: '￼one two' }
+    const item = { text: 'one two', x: 40, y: 30, width: 40, fontSize: 12, logical: { source, start: 1, end: 8 } }
+    const marker = { text: '1.', x: 0, y: 40, width: 10, fontSize: 12, prefixOf: source }
+    const index: TextIndex = { pages: [{ index: 0, lines: [
+      { text: 'one two', y: 30, top: 0, bottom: 34, spans: [item] },
+      { text: '1.', y: 40, top: 30, bottom: 44, spans: [marker] },
+    ] }] }
+    expect(textForRange(index, toEnd(index, 0))).toBe('1.one two')
+    expect(textForRange(index, toEnd(index, 4))).toBe('two')
+  })
+})

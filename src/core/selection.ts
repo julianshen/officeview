@@ -407,6 +407,16 @@ function prefixSourceOf(line: IndexLine | undefined): LogicalTextSource | undefi
   return source && line!.spans.every(span => span.prefixOf === source) ? source : undefined
 }
 
+/** The source offset of a character index on a line whose spans all record one paragraph source. */
+function sourceOffset(line: IndexLine, charIndex: number): number {
+  let offset = 0, at = line.spans[0]!.logical!.start
+  for (const span of line.spans) {
+    const spanStart = offset; offset += span.text.length
+    if (charIndex >= spanStart && charIndex <= offset) at = span.logical!.start + charIndex - spanStart
+  }
+  return at
+}
+
 /**
  * Text for a selection. Lines of one paragraph join with the paragraph's own text (a wrap is a space); other lines join
  * with a newline, and a page boundary also breaks the line, so copied text reads as continuous prose. A list item's
@@ -416,6 +426,12 @@ function prefixSourceOf(line: IndexLine | undefined): LogicalTextSource | undefi
 export function textForRange(index: TextIndex, range: SelectionRange): string {
   const lineOf = (slice: SelectionLineSlice): IndexLine | undefined => pageOf(index, slice.pageIndex)?.lines[slice.lineIndex]
   const sourceOf = (slice: SelectionLineSlice): LogicalTextSource | undefined => lineOf(slice)?.spans[0]?.logical?.source
+  // Nothing copyable precedes the slice in its paragraph: only collapsed spaces or object placeholders, never painted.
+  const startsItem = (slice: SelectionLineSlice, source: LogicalTextSource): boolean => {
+    const line = lineOf(slice)!
+    if (!line.spans.every(span => span.logical?.source === source)) return true
+    return /^[\s\uFFFC]*$/.test(source.text.slice(0, sourceOffset(line, snapGrapheme(line.text, slice.from, 'floor'))))
+  }
   // A marker is its own index line, which can sort after the item's first line: read it just before that line.
   const selected = selectionSlices(index, range)
   const sources = new Set(selected.map(sourceOf))
@@ -433,7 +449,8 @@ export function textForRange(index: TextIndex, range: SelectionRange): string {
   for (const slice of selected) {
     if (markers.has(slice)) continue
     const source = sourceOf(slice)
-    if (source && !placed.has(source)) { placed.add(source); slices.push(...markersOf.get(source) ?? []) }
+    // The marker belongs to the item's start: a selection from later in the item leaves it out.
+    if (source && !placed.has(source)) { placed.add(source); if (startsItem(slice, source)) slices.push(...markersOf.get(source) ?? []) }
     slices.push(slice)
   }
   const parts: Array<{ text: string; source?: LogicalTextSource; start?: number; end?: number; glued?: boolean }> = []
@@ -443,13 +460,7 @@ export function textForRange(index: TextIndex, range: SelectionRange): string {
     const from = snapGrapheme(line.text, slice.from, 'floor'), to = snapGrapheme(line.text, slice.to, 'ceil')
     const logical = line.spans[0]?.logical
     if (logical && line.spans.every(span => span.logical?.source === logical.source)) {
-      let offset = 0
-      let sourceFrom = logical.start, sourceTo = logical.start
-      for (const span of line.spans) {
-        const spanStart = offset; offset += span.text.length
-        if (from >= spanStart && from <= offset) sourceFrom = span.logical!.start + from - spanStart
-        if (to >= spanStart && to <= offset) sourceTo = span.logical!.start + to - spanStart
-      }
+      const sourceFrom = sourceOffset(line, from), sourceTo = sourceOffset(line, to)
       const previous = parts[parts.length - 1]
       if (previous?.source === logical.source) {
         previous.end = sourceTo; previous.text = logical.source.text.slice(previous.start, sourceTo)
