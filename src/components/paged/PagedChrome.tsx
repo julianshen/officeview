@@ -90,8 +90,12 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
   const tracking = usePageTracking(containerRef, p.layout, p.transform, p.setTransform)
   useMatchReveal(containerRef, p.layout, p.transform, search?.matches[search.active], tracking.reveal)
   const { trackingRef } = p
-  if (trackingRef) trackingRef.current = tracking
-  useEffect(() => () => { if (trackingRef) trackingRef.current = null }, [trackingRef])
+  // Published in an effect, never during render, so a StrictMode remount restores it.
+  useEffect(() => {
+    if (!trackingRef) return
+    trackingRef.current = tracking
+    return () => { trackingRef.current = null }
+  })
   const themeRoot = useMemo(() => ({ get current() { return containerRef.current?.closest('[data-ov-theme-root]') ?? null } }), [containerRef])
   // Root attribute observation handles prop-driven theme changes too.
   const palette = useCanvasColors(themeRoot, 'system')

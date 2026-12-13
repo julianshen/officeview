@@ -1,4 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { StrictMode } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { cleanup, render } from '@testing-library/react'
 import PagedChrome, { type PagedChromeProps } from '../src/components/paged/PagedChrome'
 import * as words from '../src/components/paged/useWordCount'
@@ -79,4 +82,15 @@ it('publishes page tracking through trackingRef with the toolbar hidden, and cle
   expect(typeof trackingRef.current?.goTo).toBe('function')
   ui.unmount()
   expect(trackingRef.current).toBeNull()
+})
+it('keeps trackingRef published after a StrictMode mount-cleanup-mount', () => {
+  const {props, root} = fixture('1')
+  const trackingRef: NonNullable<PagedChromeProps['trackingRef']> = {current: null}
+  const mount = document.createElement('div')
+  root.append(mount)
+  const reactRoot = createRoot(mount)
+  // Read straight after the first commit, before any later re-render could republish the ref.
+  flushSync(() => reactRoot.render(<StrictMode><PagedChrome {...props} trackingRef={trackingRef} /></StrictMode>))
+  expect(trackingRef.current).not.toBeNull()
+  flushSync(() => reactRoot.unmount())
 })
