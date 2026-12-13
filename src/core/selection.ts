@@ -81,6 +81,9 @@ function lineAtY(page: TextIndexPage, y: number, x: number): { line: IndexLine; 
 
 /** Character offset within a line for an x coordinate. */
 function charAtX(line: IndexLine, x: number): number {
+  const drawn = line.spans.filter(span => span.text.length > 0)
+  // spans of a right-to-left source line are in reading order, so their x runs right to left
+  if (drawn.length > 1 && drawn[0].x > drawn[drawn.length - 1].x) return charAtXRightToLeft(line, x)
   let offset = 0
   let lastEnd = 0
   for (const span of line.spans) {
@@ -93,6 +96,27 @@ function charAtX(line: IndexLine, x: number): number {
     if (x <= spanRight) {
       const ratio = span.width > 0 ? (x - span.x) / span.width : 0
       // snap to the nearer edge, like every text editor
+      const raw = spanStart + Math.round(ratio * span.text.length)
+      return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
+    }
+    lastEnd = spanEnd
+  }
+  return lastEnd
+}
+
+/** `charAtX` mirrored: reading order runs from the right edge to the left one. */
+function charAtXRightToLeft(line: IndexLine, x: number): number {
+  let offset = 0
+  let lastEnd = 0
+  for (const span of line.spans) {
+    const spanStart = offset
+    const spanEnd = offset + span.text.length
+    offset = spanEnd
+    if (span.text.length === 0) continue
+    const spanRight = span.x + span.width
+    if (x > spanRight) return spanStart
+    if (x >= span.x) {
+      const ratio = span.width > 0 ? (spanRight - x) / span.width : 0
       const raw = spanStart + Math.round(ratio * span.text.length)
       return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
     }

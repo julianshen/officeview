@@ -6,7 +6,7 @@ import { createCanvas } from 'canvas'
 import { describe, expect, it } from 'vitest'
 import type { MathFont } from '@officeview/omml'
 import { buildTextIndex, findMatches, type SearchMatch, type TextIndex } from '../src/core/search'
-import { textForRange } from '../src/core/selection'
+import { hitTest, textForRange } from '../src/core/selection'
 import { parseXmlOrdered } from '../src/core/xml'
 import { OfficePackage } from '../src/core/zip'
 import { createMeasurer, layoutDocx, renderPages, type LineBox, type MeasureFn, type PageLayout, type RunStyle } from '../src/docx/layout'
@@ -165,6 +165,27 @@ describe('Word paragraphs record source ranges', () => {
     const found = findMatches(await indexOf(pages), `${a} ${b}`)
     expect(found).toHaveLength(1)
     expect(rectYs(found[0])).toHaveLength(2)
+  })
+
+  it('right-to-left paragraph: a click on each word lands in that word', async () => {
+    const letters = 'אבגדהוזחטיכלמנסעפצקרשת'
+    const all = Array.from({ length: 40 }, (_, i) => `${letters[i % 22]}${letters[(i * 7 + 3) % 22]}${letters[Math.floor(i / 22)]}ם`)
+    const doc = await load(p(r(all.join(' '), '<w:rtl/>'), '<w:bidi/>'), 200)
+    const index = await indexOf(layoutDocx(doc, measure()))
+    const line = index.pages[0].lines[0]
+    let offset = 0
+    const words: Array<{ start: number; end: number; mid: number }> = []
+    for (const span of line.spans) {
+      if (span.text.trim()) words.push({ start: offset, end: offset + span.text.length, mid: span.x + span.width / 2 })
+      offset += span.text.length
+    }
+    expect(words.length).toBeGreaterThan(2)
+    for (const word of words) {
+      const hit = hitTest(index, 0, word.mid, (line.top + line.bottom) / 2)!
+      expect(hit.lineIndex).toBe(0)
+      expect(hit.charIndex).toBeGreaterThanOrEqual(word.start)
+      expect(hit.charIndex).toBeLessThanOrEqual(word.end)
+    }
   })
 
   it('superscript highlight sits where it is painted', async () => {
