@@ -8,6 +8,7 @@
  * the same paragraph). Run it on a base checkout and on a branch to compare. */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { findMatches, buildTextIndex, type TextIndex } from '../../src/core/search'
 import { getPaintables } from '../../src/render/paint'
 import { OfficePackage } from '../../src/core/zip'
@@ -15,7 +16,7 @@ import { parseDocx } from '../../src/docx/parse'
 import { buildDocx } from '../../src/testdata/ooxml-builders'
 
 const RUNS = 5
-const corpus = join(import.meta.dir, '../../corpus')
+const corpus = fileURLToPath(new URL('../../corpus', import.meta.url))
 
 function largestCorpusDocx(): string | undefined {
   if (!existsSync(corpus)) return undefined
@@ -48,7 +49,7 @@ async function measure(name: string, bytes: Uint8Array): Promise<void> {
   const phrase = wrapQuery(index)
   const time = async (label: string, run: () => Promise<number> | number) => {
     const ms: number[] = []
-    let count = 0
+    let count = await run() // untimed warm-up: JIT and font caches
     for (let i = 0; i < RUNS; i++) {
       const started = performance.now()
       count = await run()
