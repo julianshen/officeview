@@ -18,8 +18,12 @@ export interface LegacyBridge {
   goTo(page: number): void
   ensureIndex(): Promise<TextIndex>
   query(): string
-  setQuery(q: string): void
+  /** Whether the find state matches case; true only after a case-sensitive controller search. */
+  caseSensitive(): boolean
+  /** Sets the find query; the find bar resets case-sensitivity to off. */
+  setQuery(q: string, caseSensitive?: boolean): void
   matches(): SearchMatch[]
+  /** Makes match i active and brings it into view, even when it already was active. */
   setActive(i: number): void
   presenting(): boolean
   /** Called after each commit and each page tracking change. */

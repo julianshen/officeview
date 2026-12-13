@@ -78,7 +78,7 @@ function snippet(index: TextIndex, m: SearchMatch): string {
 export function createLegacyController(ref: RefObject<LegacyBridge | null>): ViewerController {
   const listeners = new Set<(e: ViewerEvent) => void>()
   let asked: { page: number; at: number } | undefined
-  let searched: { epoch: number; query: string; found: SearchMatch[] } | undefined
+  let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
   let seen: { page: number; matches: SearchMatch[]; search: string } | undefined
   let unsubscribe: (() => void) | undefined
 
@@ -95,7 +95,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
   /** The bridge for a call that started at `epoch`, once pages are laid out (and page tracking loaded, for a move). */
   const ready = async (epoch: number | undefined, move: boolean): Promise<LegacyBridge | ViewerError> => {
     const b = await until((x) => x.epoch !== epoch || (x.pageCount() > 0 && (!move || x.tracking())), READY_MS)
-    if (!b) return notReady()
+    // A bridge gone mid-call (unmount) ends the document the call started on.
+    if (!b) return epoch === undefined ? notReady() : changed()
     if (b.epoch !== epoch) return changed()
     return b.pageCount() > 0 && (!move || b.tracking()) ? b : notReady()
   }
@@ -179,16 +180,17 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
       const index = await b.ensureIndex()
       let now = live(b)
       if (!now) return changed()
-      const found = findMatches(index, query, { caseSensitive: opts.caseSensitive })
-      searched = { epoch: b.epoch, query, found }
-      if (now.query() !== query) {
-        now.setQuery(query)
+      const caseSensitive = !!opts.caseSensitive
+      const found = findMatches(index, query, { caseSensitive })
+      searched = { epoch: b.epoch, query, caseSensitive, found }
+      if (now.query() !== query || now.caseSensitive() !== caseSensitive) {
+        now.setQuery(query, caseSensitive)
         // The viewer resets its active match when its matches for the query arrive: wait for them (a new list
         // after the first commit that shows the query), so a following showMatch is not undone.
         let shown: SearchMatch[] | undefined
         await until((x) => {
           if (x.epoch !== b.epoch) return true
-          if (x.query() !== query) return false
+          if (x.query() !== query || x.caseSensitive() !== caseSensitive) return false
           shown ??= x.matches()
           return x.matches() !== shown
         }, READY_MS)
@@ -206,10 +208,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
       if ('error' in b) return b
       if (!searched) return fail('no-such-match', 'there is no search to show a match from; call search first')
       if (searched.epoch !== b.epoch) return changed()
-      if (b.query() !== searched.query) return fail('search-changed', `the find query is now "${b.query()}", not "${searched.query}"; search again`)
+      if (b.query() !== searched.query || b.caseSensitive() !== searched.caseSensitive) return fail('search-changed', `the find query is now "${b.query()}", not the one searched; search again`)
       const m = Number.isInteger(n) ? searched.found[n] : undefined
       if (!m) return fail('no-such-match', `match ${n} does not exist; matches are 0 to ${searched.found.length - 1}`)
-      // The viewer's own list may differ (it searches case-insensitively): find the same match in it.
+      // Find the same match in the viewer's own list (a page re-layout may have rebuilt it).
       const i = b.matches().findIndex((v) => v.pageIndex === m.pageIndex && v.lineIndex === m.lineIndex && v.start === m.start)
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
       asked = { page: m.pageIndex, at: Date.now() }

@@ -17,6 +17,7 @@ export function useMatchReveal(
   transform: Transform,
   match: SearchMatch | undefined,
   reveal: (contentY: number) => void,
+  request = 0,
 ): void {
   useEffect(() => {
     const el = container.current
@@ -32,5 +33,5 @@ export function useMatchReveal(
     if (y >= top && y + (rect ? rect.height * scale : 0) <= bottom) return
     reveal(Math.max(o.top[match.pageIndex], y - (bottom - top) / 3))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [match])
+  }, [match, request])
 }

@@ -666,6 +666,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 
   // ---- search ----
   const [query, setQuery] = useState('')
+  // Only a controller search is case-sensitive; the find bar resets it.
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  // Bumped to bring the active match into view again (controller showMatch).
+  const [revealRequest, setRevealRequest] = useState(0)
   const [matches, setMatches] = useState<SearchMatch[]>([])
   const [active, setActive] = useState(-1)
   const [indexing, setIndexing] = useState(false)
@@ -717,7 +721,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     let cancelled = false
     ensureIndex().then((index) => {
       if (cancelled) return
-      const found = findMatches(index, query)
+      const found = findMatches(index, query, { caseSensitive })
       setMatches(found)
       setActive(found.length > 0 ? 0 : -1)
     })
@@ -725,7 +729,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, pages, owner])
+  }, [query, caseSensitive, pages, owner])
 
   // ---- text selection ----
   const [selection, setSelection] = useState<SelectionRange | undefined>(undefined)
@@ -842,13 +846,16 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     bridgeRef.current = {
       epoch: e.n, document, copyAllowed: () => copyAllowed.current, pageCount: () => pages.length,
       current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
-      ensureIndex, query: () => query, setQuery, matches: () => matches, setActive,
+      ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
+      matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
       presenting: () => hostRef.current?.style.visibility === 'visible',
       subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
     }
     notify()
     return () => { bridgeRef.current = null }
   })
+  // On unmount a waiting controller call hears that the bridge is gone.
+  useEffect(() => () => { bridgeRef.current = null; notify() }, [])
   const chrome: PagedChromeProps = {
     onPalette: setPalette,
     document,
@@ -868,7 +875,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     fitActive: fitMode,
     onFit: toggleFit,
     showZoom: showZoomControls,
-    search: showSearch ? { inputRef, query, onQuery: setQuery, matches, active, setActive, indexing } : null,
+    revealRequest,
+    search: showSearch ? { inputRef, query, onQuery: (q) => { setCaseSensitive(false); setQuery(q) }, matches, active, setActive, indexing } : null,
     copy: allowCopy ? { state: copied, enabled: !!selection && !isEmptyRange(selection), onCopy: () => void doCopy() } : undefined,
     allowPrint,
     present: allowPresent && 'slides' in document ? { start: onPresent } : undefined,

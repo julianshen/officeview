@@ -270,6 +270,45 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('unmount while a call waits for the viewer resolves document-changed at once', async () => {
+    h.gate = new Promise<void>(() => {})
+    const ref = createRef<OfficeViewerHandle>()
+    const ui = render(<OfficeDoc ref={ref} document={docxModel(['x'])} />)
+    await waitFor(() => expect(ref.current).toBeTruthy())
+    const c = await ref.current!.controller()
+    const started = Date.now()
+    const pending = c.text({ page: 0 })
+    ui.unmount()
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
+  test('a case-sensitive search highlights exactly its own matches; typing resets case', async () => {
+    h.pages = [{ w: 600, h: 800, text: 'Beta beta BETA' }, { w: 600, h: 800, text: 'beta' }]
+    const ui = await mount()
+    const result = await ui.c.search('Beta', { caseSensitive: true })
+    if ('error' in result) throw new Error(result.message)
+    expect(result.total).toBe(1)
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
+    expect(await ui.c.showMatch(0)).toEqual({ page: 0 })
+    const box = ui.getByRole('searchbox') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'Bet' } })
+    fireEvent.change(box, { target: { value: 'Beta' } })
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 4'))
+    expect(await ui.c.showMatch(0)).toMatchObject({ error: 'search-changed' })
+    ui.unmount()
+  })
+
+  test('showMatch on the already active match scrolls it back into view', async () => {
+    const ui = await mount({ showToolbar: false })
+    await ui.c.search('beta')
+    expect(ui.region.scrollTop).toBe(0)
+    await scrollTo(ui.region, PAD + offsets.top[2])
+    expect(await ui.c.showMatch(0)).toEqual({ page: 0 })
+    await waitFor(() => expect(ui.region.scrollTop).toBe(PAD))
+    ui.unmount()
+  })
+
   test('document swapped mid-call', async () => {
     const ui = await mount()
     let open!: () => void
