@@ -6,13 +6,13 @@
 import type { DocxDocument } from '../../src/docx/types'
 import type { Paintable, PaintableArray } from '../../src/render/paint'
 
-export interface FakePage { w: number; h: number; text?: string }
+export interface FakePage { w: number; h: number; text?: string; /** Text baseline (default 60). */ y?: number }
 
 /** Synthetic paintables: each page paints its text (so search finds it). */
 export function fakePaintables(pages: readonly FakePage[]): PaintableArray {
   const list: Paintable[] = pages.map((p) => ({
     spec: { widthPx: p.w, heightPx: p.h },
-    paint: (ctx: CanvasRenderingContext2D) => { if (p.text) { ctx.font = '16px Arial'; ctx.fillText(p.text, 40, 60) } },
+    paint: (ctx: CanvasRenderingContext2D) => { if (p.text) { ctx.font = '16px Arial'; ctx.fillText(p.text, 40, p.y ?? 60) } },
   }))
   return Object.assign(list, { dispose: () => {}, fontDiagnostics: [] })
 }

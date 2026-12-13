@@ -443,6 +443,22 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('a showMatch that lands the view on a neighbouring page is still the controller\'s move', async () => {
+    // The match sits low on page 2: revealed a third of the way down, page 3 becomes the most visible.
+    h.pages = [{ w: 600, h: 800, text: 'alpha' }, { w: 600, h: 800, text: 'beta low', y: 700 }, { w: 600, h: 800, text: 'omega' }]
+    const ui = await mount({ showToolbar: false })
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    await ui.c.search('beta')
+    expect(await ui.c.showMatch(0)).toEqual({ page: 1 })
+    await waitFor(() => expect(ui.region.scrollTop).toBeGreaterThan(PAD + offsets.top[1]))
+    fireEvent.scroll(ui.region)
+    await frame()
+    await waitFor(() => expect(events.filter((e) => e.type === 'navigate')).toHaveLength(1))
+    expect(events.filter((e) => e.type === 'navigate')[0]).toMatchObject({ source: 'controller' })
+    ui.unmount()
+  })
+
   test('document swapped mid-call', async () => {
     const ui = await mount()
     let open!: () => void

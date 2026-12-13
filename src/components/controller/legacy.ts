@@ -20,7 +20,10 @@ import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatc
 const READY_MS = 2000
 /** How long goTo waits for page tracking to report the page it asked for. */
 const SETTLE_MS = 250
-/** A page change landing on the page the controller asked for within this window is the controller's. */
+/**
+ * Within this window after a controller move, the first page change is the controller's (a revealed match can
+ * settle on a neighbouring page), and so is any change onto the page it asked for.
+ */
 const SOURCE_MS = 1000
 const SNIPPET_CHARS = 80
 const DEFAULT_LIMIT = 20
@@ -81,7 +84,7 @@ function snippet(index: TextIndex, m: SearchMatch): string {
  */
 export function createLegacyController(ref: RefObject<LegacyBridge | null>, subscribe: LegacyBridge['subscribe']): ViewerController {
   const listeners = new Set<(e: ViewerEvent) => void>()
-  let asked: { page: number; at: number } | undefined
+  let asked: { page: number; at: number; first: boolean } | undefined
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
   let seen: { epoch: number; page: number; matches: SearchMatch[]; search: string } | undefined
   let unsubscribe: (() => void) | undefined
@@ -117,7 +120,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     return n
   }
   const move = (b: LegacyBridge, page: number) => {
-    asked = { page, at: Date.now() }
+    asked = { page, at: Date.now(), first: true }
     b.goTo(page)
   }
 
@@ -141,7 +144,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     const page = b.current()
     if (b.tracking() && page !== seen.page) {
       seen.page = page
-      const mine = asked && asked.page === page && Date.now() - asked.at < SOURCE_MS
+      const mine = asked && Date.now() - asked.at < SOURCE_MS && (asked.first || asked.page === page)
+      if (asked) asked.first = false
       emit({ type: 'navigate', page, source: mine ? 'controller' : 'user' })
     }
     // The viewer publishes matches only for its current query, so a new list is a settled search.
@@ -198,6 +202,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       searched = { epoch: b.epoch, query, caseSensitive, found }
       if (now.query() !== query || now.caseSensitive() !== caseSensitive) {
         const prior = now.query()
+        // The viewer reveals the first match: a page change that follows is the controller's.
+        if (found.length) asked = { page: found[0].pageIndex, at: Date.now(), first: true }
         now.setQuery(query, caseSensitive)
         // The viewer resets its active match when its matches for the query arrive: wait for them (a new list
         // after the first commit that shows the query), so a following showMatch is not undone. A query that is
@@ -230,7 +236,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       // Find the same match in the viewer's own list (a page re-layout may have rebuilt it).
       const i = b.matches().findIndex((v) => v.pageIndex === m.pageIndex && v.lineIndex === m.lineIndex && v.start === m.start)
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
-      asked = { page: m.pageIndex, at: Date.now() }
+      asked = { page: m.pageIndex, at: Date.now(), first: true }
       b.setActive(i)
       return { page: m.pageIndex }
     },

@@ -2,10 +2,10 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, fireEvent, act } from '@testing-library/react'
 import { createRef, useEffect } from 'react'
 import { OfficeFile } from '../src/components/OfficeFile'
-import { SlideShowError, type OfficeViewerHandle } from '../src/components/present'
+import { defaultPlatform, SlideShowError, type OfficeViewerHandle } from '../src/components/present'
 import type { ViewerEvent } from '../src/components/controller/types'
 import { pageOffsets } from '../src/components/scrollPan'
-import { buildDocx } from '../src/testdata/ooxml-builders'
+import { buildDocx, buildPptx } from '../src/testdata/ooxml-builders'
 import { mockViewerLayout, type FakePage } from './helpers/paged-viewer'
 
 const h = vi.hoisted(() => ({ pages: null as FakePage[] | null }))
@@ -110,6 +110,59 @@ describe('OfficeFile handle', () => {
     b.resolve(await buildDocx([{ runs: [{ text: 'beta' }] }]))
     const c = await waiting
     expect(await c.outline()).toMatchObject({ kind: 'document', count: 3 })
+    ui.unmount()
+  })
+
+  test('swapping data: a controller() asked for in an effect keyed on the new data is the new document\'s', async () => {
+    const ref = createRef<OfficeViewerHandle>()
+    const got: Array<{ data: unknown; c: import('../src/components/controller/types').ViewerController }> = []
+    const events: ViewerEvent[] = []
+    function Panel({ data }: { data: unknown }) {
+      useEffect(() => {
+        let off: (() => void) | undefined
+        void ref.current!.controller().then((c) => { got.push({ data, c }); off = c.on((e) => events.push(e)) })
+        return () => off?.()
+      }, [data])
+      return null
+    }
+    const a = await buildDocx([{ runs: [{ text: 'alpha' }] }])
+    const ui = render(<><OfficeFile ref={ref} data={a} /><Panel data={a} /></>)
+    await waitFor(() => expect(got).toHaveLength(1))
+    await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(3))
+    const b = await buildDocx([{ runs: [{ text: 'beta' }] }])
+    ui.rerender(<><OfficeFile ref={ref} data={b} /><Panel data={b} /></>)
+    // present() in the swap's first commit is not the old document's either.
+    await waitFor(() => expect(got).toHaveLength(2))
+    await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(3))
+    const c = got[1].c
+    expect(c).not.toBe(got[0].c)
+    expect(await c.outline()).toMatchObject({ kind: 'document', count: 3 })
+    await c.search('gamma')
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'gamma', total: 1, source: 'controller' }))
+    ui.unmount()
+  })
+
+  test('present() in the first commit after a data swap does not reach the old deck', async () => {
+    h.pages = [{ w: 960, h: 540 }]
+    const ref = createRef<OfficeViewerHandle>()
+    const codes: string[] = []
+    // No activation: a deck's own viewer answers gesture-required, a not-yet-shown one not-presentable.
+    const platform = { ...defaultPlatform, hasActivation: () => false }
+    const code = () => ref.current!.present().then(() => 'started', (e: SlideShowError) => e.code)
+    function Panel({ data }: { data: unknown }) {
+      useEffect(() => { void code().then((c) => codes.push(c)) }, [data])
+      return null
+    }
+    const a = await buildPptx([])
+    const ui = render(<><OfficeFile ref={ref} data={a} __presentPlatform={platform} /><Panel data={a} /></>)
+    await ui.findByRole('region', { name: 'Document viewer' })
+    expect(await code()).toBe('gesture-required')
+    const b = await buildPptx([])
+    ui.rerender(<><OfficeFile ref={ref} data={b} __presentPlatform={platform} /><Panel data={b} /></>)
+    await waitFor(() => expect(codes).toHaveLength(2))
+    expect(codes).toEqual(['not-presentable', 'not-presentable'])
+    await ui.findByRole('region', { name: 'Document viewer' })
+    expect(await code()).toBe('gesture-required')
     ui.unmount()
   })
 

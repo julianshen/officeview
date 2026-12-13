@@ -278,12 +278,15 @@ export const OfficeFile = forwardRef(function OfficeFile({
   // The host's handle, the same object from the first render: it delegates to the viewer once the document
   // is shown (present() synchronously, inside the gesture), and a controller() asked for earlier waits for it.
   const inner = useRef<OfficeViewerHandle>(null)
-  // Calls waiting for the viewer; `why` is set once none can come (load failed, unmounted).
-  const wait = useRef<{ why?: string; fns: Set<(why?: string) => void> }>({ fns: new Set() })
+  // Calls waiting for the viewer; `why` is set once none can come (load failed, unmounted). `data` is the
+  // source the current state was set for: the first commit after a swap still shows the old document.
+  const wait = useRef<{ why?: string; fns: Set<(why?: string) => void>; state: OfficeFileState; data: OfficeSource | null | undefined }>({ fns: new Set(), state, data })
+  if (wait.current.state !== state) Object.assign(wait.current, { state, data })
+  const view = () => (wait.current.data === current.current ? inner.current : null)
   const [handle] = useState<OfficeViewerHandle>(() => ({
-    present: (o) => inner.current?.present(o) ?? Promise.reject(new SlideShowError('not-presentable')),
-    controller: () => inner.current?.controller() ?? new Promise((resolve, reject) => {
-      const go = (why?: string) => why ? reject(new Error(`not-ready: ${why}`)) : resolve(inner.current!.controller())
+    present: (o) => view()?.present(o) ?? Promise.reject(new SlideShowError('not-presentable')),
+    controller: () => view()?.controller() ?? new Promise((resolve, reject) => {
+      const go = (why?: string) => why ? reject(new Error(`not-ready: ${why}`)) : resolve(view()!.controller())
       if (wait.current.why) go(wait.current.why)
       else wait.current.fns.add(go)
     }),
@@ -292,11 +295,11 @@ export const OfficeFile = forwardRef(function OfficeFile({
   const settle = (why?: string) => {
     const w = wait.current
     w.why = why
-    if (!why && !inner.current) return
+    if (!why && !view()) return
     w.fns.forEach((go) => go(why))
     w.fns.clear()
   }
-  useEffect(() => settle(state.status === 'error' ? 'load failed' : undefined))
+  useEffect(() => settle(state.status === 'error' && wait.current.data === data ? 'load failed' : undefined))
   useEffect(() => () => settle('unmounted'), [])
   if (state.status === 'loading') {
     if (typeof loading === 'function') return loading(progress ?? { loaded: 0 })
