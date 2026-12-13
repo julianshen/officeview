@@ -465,12 +465,16 @@ export function findMatches(index: TextIndex, query: string, options: SearchOpti
   for (const [source, ranges] of sources) {
     ranges.sort((a, b) => a.span.logical!.start - b.span.logical!.start)
     const haystack = options.caseSensitive ? source.text : source.text.toLowerCase()
-    let from = 0
+    let from = 0, lo = 0
     for (;;) {
       const at = haystack.indexOf(needle, from)
       if (at < 0) break
       const end = at + needle.length
-      const covered = ranges.filter(r => r.span.logical!.end > at && r.span.logical!.start < end)
+      // Matches come in source order: a piece ending at or before this one ends before every later one too.
+      while (lo < ranges.length && ranges[lo].span.logical!.end <= at) lo++
+      const covered: Piece[] = []
+      for (let j = lo; j < ranges.length && ranges[j].span.logical!.start < end; j++)
+        if (ranges[j].span.logical!.end > at) covered.push(ranges[j])
       if (covered.length) {
         const first = covered[0]
         const byPage = new Map<number, HighlightRect[]>()

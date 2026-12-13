@@ -113,3 +113,98 @@ describe('search across pages', () => {
     expect(sources[1]).toBe(b)
   })
 })
+
+describe('findMatches over one long paragraph', () => {
+  test('reads each piece of a long source a bounded number of times per match', () => {
+    // One paragraph of 2000 one-line pieces; every piece holds the query several times.
+    const n = 2000, piece = 'tree feet bee '
+    const source: LogicalTextSource = { text: piece.repeat(n) }
+    let reads = 0
+    const lines = Array.from({ length: n }, (_, i) => {
+      const logical = { source, start: i * piece.length, end: (i + 1) * piece.length, line: i }
+      const s: TextSpan = { text: piece, x: 10, y: 20 + 20 * i, width: piece.length * 8, fontSize: 16, get logical() { reads++; return logical } }
+      return line([s])
+    })
+    const matches = findMatches({ pages: [{ index: 0, lines }] }, 'e')
+    expect(matches).toHaveLength(6 * n)
+    expect(reads).toBeLessThanOrEqual(40 * matches.length)
+  })
+
+  test('answers what the per-match filter over every piece answered, on a mixed index', async () => {
+    const { rectsForRange } = await import('../src/core/search')
+    // The covered filter findMatches used before the moving pointer, verbatim in effect.
+    const reference = (index: TextIndex, query: string) => {
+      const needle = query.toLowerCase()
+      const matches: Array<Record<string, unknown>> = []
+      type Piece = { span: TextSpan; page: TextIndex['pages'][number]; lineIndex: number; offset: number }
+      const sources = new Map<LogicalTextSource, Piece[]>()
+      for (const page of index.pages) page.lines.forEach((l, lineIndex) => {
+        let offset = 0
+        for (const s of l.spans) {
+          if (s.logical) { const pieces = sources.get(s.logical.source) ?? []; pieces.push({ span: s, page, lineIndex, offset }); sources.set(s.logical.source, pieces) }
+          offset += s.text.length
+        }
+      })
+      for (const [src, ranges] of sources) {
+        ranges.sort((a, b) => a.span.logical!.start - b.span.logical!.start)
+        const haystack = src.text.toLowerCase()
+        let from = 0
+        for (;;) {
+          const at = haystack.indexOf(needle, from)
+          if (at < 0) break
+          const end = at + needle.length
+          const covered = ranges.filter(r => r.span.logical!.end > at && r.span.logical!.start < end)
+          if (covered.length) {
+            const first = covered[0]
+            const byPage = new Map<number, unknown[]>()
+            for (const r of covered) {
+              const lg = r.span.logical!
+              const rects = byPage.get(r.page.index) ?? []
+              rects.push(...rectsForRange(r.page.lines[r.lineIndex], r.offset + Math.max(0, at - lg.start), r.offset + Math.min(r.span.text.length, end - lg.start)))
+              byPage.set(r.page.index, rects)
+            }
+            const pages = [...byPage].map(([pageIndex, rects]) => ({ pageIndex, rects }))
+            const start = first.offset + Math.max(0, at - first.span.logical!.start)
+            matches.push({ pageIndex: first.page.index, lineIndex: first.lineIndex, start,
+              end: Math.min(first.page.lines[first.lineIndex].text.length, start + needle.length), rects: pages[0].rects,
+              ...(pages.length > 1 ? { pages } : {}), logical: { source: src, start: at, end } })
+          }
+          from = end
+        }
+      }
+      for (const page of index.pages) page.lines.forEach((l, li) => {
+        if (l.spans.some(s => s.logical)) return
+        const haystack = l.text.toLowerCase()
+        let from = 0
+        for (;;) {
+          const at = haystack.indexOf(needle, from)
+          if (at < 0) break
+          matches.push({ pageIndex: page.index, lineIndex: li, start: at, end: at + needle.length, rects: rectsForRange(l, at, at + needle.length) })
+          from = at + needle.length
+        }
+      })
+      const y = (m: Record<string, unknown>) => (m.rects as Array<{ x: number; y: number }>)[0]?.y ?? 0
+      const x = (m: Record<string, unknown>) => (m.rects as Array<{ x: number; y: number }>)[0]?.x ?? 0
+      return matches.sort((a, b) => (a.pageIndex as number) - (b.pageIndex as number) || y(a) - y(b) || x(a) - x(b))
+    }
+    const a: LogicalTextSource = { text: 'one two three two one' }
+    const b: LogicalTextSource = { text: 'two￼two  two' }
+    const index: TextIndex = { pages: [
+      { index: 0, lines: [
+        line([span('one two ', 10, 20, { source: a, start: 0, end: 8 }), span('', 74, 20, { source: a, start: 8, end: 8 })]),
+        // a piece recorded twice over the same range, and one overlapping it
+        line([span('three ', 10, 40, { source: a, start: 8, end: 14 }), span('three ', 10, 40, { source: a, start: 8, end: 14 })]),
+        line([span('ee two', 10, 60, { source: a, start: 10, end: 16 })]),
+        line([span('a two legacy', 10, 80)]),
+        line([span('two', 10, 100, { source: b, start: 0, end: 3 }), span('two', 40, 100, { source: b, start: 4, end: 7 })]),
+      ] },
+      { index: 1, lines: [
+        line([span('two one', 10, 20, { source: a, start: 14, end: 21 })]),
+        line([span('two', 10, 40, { source: b, start: 9, end: 12 })]),
+      ] },
+    ] }
+    for (const query of ['two', 'o', 'e two', 'three two', 'two one', 'ee', 'two  two', 'legacy', 'a']) {
+      expect(findMatches(index, query)).toEqual(reference(index, query))
+    }
+  })
+})
