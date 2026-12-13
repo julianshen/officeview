@@ -13,6 +13,7 @@ import type { PptxDocument, PptxPackageHandle } from '../pptx/types'
 import type { SlideShowDiagnostic } from '../slideshow/types'
 import type { WatermarkOptions } from '../core/watermark'
 import type { RemoteOfficeDoc } from '../stream/remote/remote-doc'
+import type { ViewerController } from './controller/types'
 import { pptxPackageHandle } from '../pptx/parse'
 
 export type { SlideShowDiagnostic }
@@ -52,6 +53,7 @@ export interface SlideShowSession {
 export interface OfficeViewerHandle {
   /** Call synchronously inside a user-gesture handler (spec 4.2). */
   present(opts?: PresentOptions): Promise<SlideShowSession>
+  controller(): Promise<ViewerController>
 }
 
 /** Window Management (spec 5.1), not yet in the TypeScript DOM lib. */

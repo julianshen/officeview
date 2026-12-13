@@ -333,7 +333,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // The Present button and F5 both start here. Everything about its offer
   // (preload hint, busy state) lives in the lazy toolbar; see PagedToolbar.
   const onPresent = (from: 'beginning' | 'current', presenterView?: boolean) => void present({ from, presenterView }).catch(() => {})
-  useImperativeHandle(ref, () => ({ present }))
+  const bridgeRef = useRef<unknown>(null)
+  useImperativeHandle(ref, () => ({ present, controller: () => import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef)) }))
   // getPaintables is async (docx measurement resolves a 2D ctx); hold in state.
   const [pages, setPages] = useState<Paintable[]>([])
   // The watermark is painted into the page bitmap, so changing it has to repaint.
@@ -958,7 +959,10 @@ const SLOT = 'ov:shrink-0 ov:bg-chrome'
 const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 
 // A spreadsheet viewer is never presentable: the ref still gets a handle that says so (PR #18 review 3).
-const SHEET: OfficeViewerHandle = { present: () => Promise.reject(new SlideShowError('not-presentable')) }
+const SHEET: OfficeViewerHandle = {
+  present: () => Promise.reject(new SlideShowError('not-presentable')),
+  controller: () => Promise.reject(new Error('not-supported: controller for sheets and streamed documents arrives in stage 2')),
+}
 
 // §6.3 dispatch: a remote document never reaches the local painters.
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
@@ -975,7 +979,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   // A streamed deck presents through its (lazy) view while mounted; until then, and
   // for a spreadsheet, the handle says not-presentable. The legacy viewer sets its own.
   const remoteStart = useRef<OfficeViewerHandle['present']>(null)
-  useImperativeHandle(sheet || remote ? ref : null, () => ({ present: (o) => remoteStart.current?.(o) ?? SHEET.present() }), [])
+  useImperativeHandle(sheet || remote ? ref : null, () => ({ present: (o) => remoteStart.current?.(o) ?? SHEET.present(), controller: SHEET.controller }), [])
   if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} /></Suspense>
   if (sheet) {
     return (
