@@ -574,7 +574,8 @@ describe('OfficeFile source', () => {
     for (const { data } of sources) {
       const ref = createRef<OfficeViewerHandle>()
       const ui = render(<OfficeFile ref={ref} data={data} __presentPlatform={fakePlatform(log)} />)
-      await waitFor(() => expect(ref.current).toBeTruthy())
+      // The handle exists from the first render; present() needs the loaded deck's viewer.
+      await ui.findByRole('region', { name: 'Document viewer' })
       const run = ref.current!.present()
       loads[loads.length - 1].resolve({ ...slideshow, runShow } as typeof slideshow)
       await run
@@ -585,13 +586,30 @@ describe('OfficeFile source', () => {
     expect(starts.every((s) => s.handle && s.handle.slideParts.length === 1)).toBe(true)
   })
 
+  it('the handle exists before the deck loads: present() rejects not-presentable, then starts synchronously once loaded', async () => {
+    const bytes = await buildPptx([])
+    let release!: (b: Uint8Array) => void
+    const ref = createRef<OfficeViewerHandle>()
+    const ui = render(<OfficeFile ref={ref} data={new Promise<Uint8Array>((r) => { release = r })} __presentPlatform={fakePlatform(log)} />)
+    expect(await codeOf(ref.current!.present())).toBe('not-presentable')
+    expect(log).toEqual([])
+    release(bytes)
+    await ui.findByRole('region', { name: 'Document viewer' })
+    const run = ref.current!.present()
+    // Still inside the call: full screen was requested and the chunk asked for, with no await in between.
+    expect(log).toEqual(['requestFullscreen:visible', 'import'])
+    loads[loads.length - 1].resolve({ ...slideshow, runShow: vi.fn(async (st: ShowStart) => { st.cleanup(); return {} as never }) } as typeof slideshow)
+    await run
+    ui.unmount()
+  })
+
   it('the viewer watermark reaches runShow (S1-20: every slideshow surface paints it)', async () => {
     const bytes = await buildPptx([])
     const starts: ShowStart[] = []
     const runShow = vi.fn(async (st: ShowStart) => { starts.push(st); st.cleanup(); return {} as never })
     const ref = createRef<OfficeViewerHandle>()
     const ui = render(<OfficeFile ref={ref} data={bytes} watermark={{ text: 'DRAFT' }} __presentPlatform={fakePlatform(log)} />)
-    await waitFor(() => expect(ref.current).toBeTruthy())
+    await ui.findByRole('region', { name: 'Document viewer' })
     const run = ref.current!.present()
     loads[loads.length - 1].resolve({ ...slideshow, runShow } as typeof slideshow)
     await run

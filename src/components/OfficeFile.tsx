@@ -3,9 +3,9 @@
  * detects the format from [Content_Types].xml, parses it, and hands the
  * document model to <OfficeDoc>. Accepts a promise for async usage.
  */
-import { forwardRef, useEffect, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
 import { OfficeDoc, type OfficeDocProps } from './OfficeDoc'
-import type { OfficeViewerHandle } from './present'
+import { SlideShowError, type OfficeViewerHandle } from './present'
 import type { ByteSource, HttpSource, Progress, ProtectionListener, ProtectionPolicy, WatermarkListener } from '../core/stream'
 import { mergeWatermark, type WatermarkOptions } from '../core/watermark'
 import type { PackageErrorCode } from '../core/package-error'
@@ -275,6 +275,29 @@ export const OfficeFile = forwardRef(function OfficeFile({
   const serverMark = headerMark && headerMark.source === data ? headerMark.mark : undefined
   const effectiveWatermark = mergeWatermark(watermark, serverMark)
   const title = rest.title ?? (named?.source === data ? named?.name : undefined)
+  // The host's handle, the same object from the first render: it delegates to the viewer once the document
+  // is shown (present() synchronously, inside the gesture), and a controller() asked for earlier waits for it.
+  const inner = useRef<OfficeViewerHandle>(null)
+  // Calls waiting for the viewer; `why` is set once none can come (load failed, unmounted).
+  const wait = useRef<{ why?: string; fns: Set<(why?: string) => void> }>({ fns: new Set() })
+  const [handle] = useState<OfficeViewerHandle>(() => ({
+    present: (o) => inner.current?.present(o) ?? Promise.reject(new SlideShowError('not-presentable')),
+    controller: () => inner.current?.controller() ?? new Promise((resolve, reject) => {
+      const go = (why?: string) => why ? reject(new Error(`not-ready: ${why}`)) : resolve(inner.current!.controller())
+      if (wait.current.why) go(wait.current.why)
+      else wait.current.fns.add(go)
+    }),
+  }))
+  useImperativeHandle(ref, () => handle, [handle])
+  const settle = (why?: string) => {
+    const w = wait.current
+    w.why = why
+    if (!why && !inner.current) return
+    w.fns.forEach((go) => go(why))
+    w.fns.clear()
+  }
+  useEffect(() => settle(state.status === 'error' ? 'load failed' : undefined))
+  useEffect(() => () => settle('unmounted'), [])
   if (state.status === 'loading') {
     if (typeof loading === 'function') return loading(progress ?? { loaded: 0 })
     return <>{loading}</>
@@ -282,7 +305,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
   if (state.status === 'error') return error ? error(state.message) : <div role="alert">{state.message}</div>
   const doc = (
     <OfficeDoc
-      ref={ref}
+      ref={inner}
       document={state.document}
       __presentSource={data && !oneShot(data) && !(data as HttpSource).headers ? (data as HttpSource).url ?? data as Blob : undefined}
       allowCopy={effectiveAllowCopy}
