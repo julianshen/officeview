@@ -15,8 +15,10 @@ export type ViewerError = { error: 'no-such-page' | 'no-such-match' | 'search-ch
 export type ViewerEvent =
   | { type: 'navigate'; page: number; source: 'user' | 'controller' }
   | { type: 'search'; query: string; total: number; source: 'user' | 'controller' }
+  | { type: 'slideshow'; state: 'started' | 'ended'; slide?: number }
+  | { type: 'document'; source: 'user' }
 export interface ViewerController {
-  outline(): Promise<ViewerOutline>
+  outline(): Promise<ViewerOutline | ViewerError>
   text(target: ViewerTarget, opts?: { reveal?: boolean }): Promise<{ text: string } | ViewerError>
   search(query: string, opts?: { caseSensitive?: boolean; limit?: number }): Promise<ViewerSearchResult | ViewerError>
   showMatch(index: number): Promise<{ page: number } | ViewerError>

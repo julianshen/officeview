@@ -17,7 +17,11 @@ import { docxModel, fakePaintables, mockViewerLayout, type FakePage } from './he
 
 // Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
 // holds every getPaintables call until it settles.
-const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null }))
+const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null, onFind: null as ((query: string) => void) | null }))
+vi.mock('../src/core/search', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/core/search')>()
+  return { ...m, findMatches: (...args: Parameters<typeof m.findMatches>) => { h.onFind?.(args[1]); return m.findMatches(...args) } }
+})
 vi.mock('../src/render/paint', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/render/paint')>()
   const { fakePaintables: fake } = await import('./helpers/paged-viewer')
@@ -45,6 +49,7 @@ let restoreLayout: () => void
 beforeEach(() => {
   h.pages = PAGES
   h.gate = null
+  h.onFind = null
   restoreLayout = mockViewerLayout(size)
 })
 afterEach(() => { restoreLayout() })
@@ -306,6 +311,64 @@ describe('legacy controller', () => {
     await scrollTo(ui.region, PAD + offsets.top[2])
     expect(await ui.c.showMatch(0)).toEqual({ page: 0 })
     await waitFor(() => expect(ui.region.scrollTop).toBe(PAD))
+    ui.unmount()
+  })
+
+  test('showMatch scrolls with Find and the toolbar both off', async () => {
+    const ui = await mount({ showToolbar: false, showSearch: false })
+    const result = await ui.c.search('beta')
+    if ('error' in result) throw new Error(result.message)
+    expect(ui.region.scrollTop).toBe(0)
+    expect(await ui.c.showMatch(24)).toEqual({ page: 2 })
+    await waitFor(() => expect(ui.region.scrollTop).toBe(PAD + offsets.top[2]))
+    ui.unmount()
+  })
+
+  test('controller() returns one controller per viewer, so search state is shared', async () => {
+    const ui = await mount()
+    const other = await ui.ref.current!.controller()
+    expect(other).toBe(ui.c)
+    await ui.c.search('beta')
+    expect(await other.showMatch(24)).toEqual({ page: 2 })
+    ui.unmount()
+  })
+
+  test('outline of an unmounted viewer is an error', async () => {
+    const ui = await mount()
+    ui.unmount()
+    expect(await ui.c.outline()).toMatchObject({ error: 'document-changed' })
+  })
+
+  test('a controller held past unmount answers document-changed', async () => {
+    const ui = await mount()
+    ui.unmount()
+    const started = Date.now()
+    expect(await ui.c.goTo({ page: 1 })).toMatchObject({ error: 'document-changed' })
+    expect(await ui.c.text({ page: 0 })).toMatchObject({ error: 'document-changed' })
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
+  test('the person typing while a controller search waits for the viewer resolves search-changed', async () => {
+    const ui = await mount()
+    const box = ui.getByRole('searchbox') as HTMLInputElement
+    let calls = 0
+    // The second "omega" search is the viewer's own, made after the controller's query is shown.
+    h.onFind = (q) => { if (q === 'omega' && ++calls === 2) fireEvent.change(box, { target: { value: 'gamma' } }) }
+    const started = Date.now()
+    expect(await ui.c.search('omega')).toMatchObject({ error: 'search-changed' })
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(box.value).toBe('gamma')
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
+    expect(await ui.c.showMatch(0)).toMatchObject({ error: 'search-changed' })
+    ui.unmount()
+  })
+
+  test('a document swap emits a document event', async () => {
+    const ui = await mount()
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    ui.rerender(<OfficeDoc ref={ui.ref} document={docxModel(['y'])} />)
+    await waitFor(() => expect(events).toContainEqual({ type: 'document', source: 'user' }))
     ui.unmount()
   })
 

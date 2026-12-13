@@ -79,8 +79,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
   const listeners = new Set<(e: ViewerEvent) => void>()
   let asked: { page: number; at: number } | undefined
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
-  let seen: { page: number; matches: SearchMatch[]; search: string } | undefined
+  let seen: { epoch: number; page: number; matches: SearchMatch[]; search: string } | undefined
   let unsubscribe: (() => void) | undefined
+  // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
+  let attached = !!ref.current
 
   /** Resolves with the bridge once `ok` holds (now or at a viewer notification), or as it is after `ms`. */
   const until = (ok: (b: LegacyBridge) => boolean, ms: number): Promise<LegacyBridge | null> => new Promise((resolve) => {
@@ -94,9 +96,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
 
   /** The bridge for a call that started at `epoch`, once pages are laid out (and page tracking loaded, for a move). */
   const ready = async (epoch: number | undefined, move: boolean): Promise<LegacyBridge | ViewerError> => {
+    if (ref.current) attached = true
     const b = await until((x) => x.epoch !== epoch || (x.pageCount() > 0 && (!move || x.tracking())), READY_MS)
-    // A bridge gone mid-call (unmount) ends the document the call started on.
-    if (!b) return epoch === undefined ? notReady() : changed()
+    // A bridge gone (unmount, before or during the call) ends the document the controller was showing.
+    if (!b) return attached ? changed() : notReady()
     if (b.epoch !== epoch) return changed()
     return b.pageCount() > 0 && (!move || b.tracking()) ? b : notReady()
   }
@@ -124,6 +127,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
   const observe = () => {
     const b = ref.current
     if (!b || !seen) return
+    if (b.epoch !== seen.epoch) {
+      seen.epoch = b.epoch
+      emit({ type: 'document', source: 'user' })
+    }
     const page = b.current()
     if (b.tracking() && page !== seen.page) {
       seen.page = page
@@ -144,10 +151,9 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
   return {
     async outline() {
       const b = await ready(ref.current?.epoch, false)
-      const now = 'error' in b ? ref.current : b
-      if (!now) return { kind: 'document', count: 0, copyAllowed: false }
-      const doc = now.document, kind = kindOf(doc), copy = now.copyAllowed()
-      const out: ViewerOutline = { kind, count: now.pageCount(), copyAllowed: copy }
+      if ('error' in b) return b
+      const doc = b.document, kind = kindOf(doc), copy = b.copyAllowed()
+      const out: ViewerOutline = { kind, count: b.pageCount(), copyAllowed: copy }
       if (kind === 'sheets') out.sheets = (doc as XlsxDocument).sheets.map((s) => s.name)
       if (copy && kind === 'slides') out.titles = titles(doc as PptxDocument)
       if (copy && kind === 'document') out.headings = headings(doc as DocxDocument)
@@ -184,18 +190,21 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
       const found = findMatches(index, query, { caseSensitive })
       searched = { epoch: b.epoch, query, caseSensitive, found }
       if (now.query() !== query || now.caseSensitive() !== caseSensitive) {
+        const prior = now.query()
         now.setQuery(query, caseSensitive)
         // The viewer resets its active match when its matches for the query arrive: wait for them (a new list
-        // after the first commit that shows the query), so a following showMatch is not undone.
+        // after the first commit that shows the query), so a following showMatch is not undone. A query that is
+        // neither ours nor the one before it, or any other query once ours was shown, is the person's.
         let shown: SearchMatch[] | undefined
         await until((x) => {
           if (x.epoch !== b.epoch) return true
-          if (x.query() !== query || x.caseSensitive() !== caseSensitive) return false
+          if (x.query() !== query || x.caseSensitive() !== caseSensitive) return shown !== undefined || x.query() !== prior
           shown ??= x.matches()
           return x.matches() !== shown
         }, READY_MS)
         now = live(b)
         if (!now) return changed()
+        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return fail('search-changed', `the find query was changed to "${now.query()}" during the search; search again`)
       }
       const copy = now.copyAllowed()
       const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch =>
@@ -240,7 +249,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>): Vie
       listeners.add(listener)
       const b = ref.current
       if (!unsubscribe && b) {
-        seen = { page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` }
+        seen = { epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` }
         unsubscribe = b.subscribe(observe)
       }
       return () => {

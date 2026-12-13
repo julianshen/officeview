@@ -28,6 +28,7 @@ import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
 import type { PageTracking } from './paged/usePageTracking'
 import type { LegacyBridge } from './controller/bridge'
+import type { ViewerController } from './controller/types'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
@@ -336,7 +337,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // (preload hint, busy state) lives in the lazy toolbar; see PagedToolbar.
   const onPresent = (from: 'beginning' | 'current', presenterView?: boolean) => void present({ from, presenterView }).catch(() => {})
   const bridgeRef = useRef<LegacyBridge>(null)
-  useImperativeHandle(ref, () => ({ present, controller: () => import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef)) }))
+  // One controller per viewer, so every caller shares its search; a failed chunk load is retried.
+  const ctrlRef = useRef<Promise<ViewerController>>(null)
+  const controller = () => ctrlRef.current ??= import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef), (e) => { ctrlRef.current = null; throw e })
+  useImperativeHandle(ref, () => ({ present, controller }))
   // getPaintables is async (docx measurement resolves a 2D ctx); hold in state.
   const [pages, setPages] = useState<Paintable[]>([])
   // The watermark is painted into the page bitmap, so changing it has to repaint.
@@ -876,6 +880,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     onFit: toggleFit,
     showZoom: showZoomControls,
     revealRequest,
+    activeMatch: matches[active],
     search: showSearch ? { inputRef, query, onQuery: (q) => { setCaseSensitive(false); setQuery(q) }, matches, active, setActive, indexing } : null,
     copy: allowCopy ? { state: copied, enabled: !!selection && !isEmptyRange(selection), onCopy: () => void doCopy() } : undefined,
     allowPrint,

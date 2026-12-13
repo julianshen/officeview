@@ -45,6 +45,8 @@ export interface PagedChromeProps {
   onTracking?(): void
   /** Bumped to bring the active match into view again even when it has not changed. */
   revealRequest?: number
+  /** The active find match, revealed when it changes; set even with the find bar off (a controller search). */
+  activeMatch?: SearchMatch
   transform: Transform
   setTransform(t: Transform): void
   /** The zoom shown in the readout (z0 while fit mode is on). */
@@ -92,7 +94,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.
   const tracking = usePageTracking(containerRef, p.layout, p.transform, p.setTransform)
-  useMatchReveal(containerRef, p.layout, p.transform, search?.matches[search.active], tracking.reveal, p.revealRequest)
+  useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest)
   const { trackingRef } = p
   // Published in an effect, never during render, so a StrictMode remount restores it.
   useEffect(() => {

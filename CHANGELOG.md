@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **A programmatic viewer controller.** `OfficeViewerHandle` (the `ref` handle of `OfficeDoc` and `OfficeFile`) gains `controller()`, which lazy-loads a `ViewerController` for the paged viewer: `outline()`, `text()`, `search()`, `showMatch()`, `clearSearch()`, `goTo()`, `where()` and `on()`. It acts through the viewer's own find bar, highlights and scrolling, so what it does is what the reader sees; reads never move the view, and with `allowCopy={false}` it returns no text and no snippets. Each viewer has one controller, shared by every caller. Interactive spreadsheets and streamed documents reject `controller()` with `not-supported` for now. **Behaviour change for hosts that implement or mock the handle:** add a `controller()` member to the object.
+
 ## [0.12.1] - 2026-12-12
 
 A security fix: a small crafted document could keep the viewer busy for
