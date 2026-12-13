@@ -581,7 +581,7 @@ export function __parseRaw(xml: string): Record<string, unknown> {
   return parser.parse(xml) as Record<string, unknown>
 }
 
-/** Test only: a node's entries in the four namespace maps, read-only. */
+/** Test only: a node's namespace side data, read-only. */
 export function __namespaceMaps(node: XmlNode): {
   scope: ReadonlyMap<string, string> | undefined
   hasElementUri: boolean
