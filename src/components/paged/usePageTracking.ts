@@ -75,6 +75,8 @@ export function usePageTracking(
       set(clampPan({ ...t, panY: panYForContentTop(y, state(el)) }, { width: el.clientWidth, height: el.clientHeight, contentWidth: latest.current.displayWidth, contentHeight }))
     } else if (typeof el.scrollTo === 'function') el.scrollTo({ top: PAGE_PADDING_PX + y })
     else el.scrollTop = PAGE_PADDING_PX + y
+    // Recompute even if no scroll event follows (nothing moved, or the host fires none).
+    schedule()
   }
   const goTo = (index: number) => {
     const top = offsets.current.top[index]

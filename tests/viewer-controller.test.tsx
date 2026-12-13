@@ -459,6 +459,41 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
+  test('right after a swap, a layout effect already sees the new document', async () => {
+    const ref = createRef<OfficeViewerHandle>()
+    const seen: string[] = []
+    let c: ViewerController | undefined
+    // A parent's layout effect runs in the same commit as the viewer's, after it.
+    function Host({ doc }: { doc: import('../src/components/OfficeDoc').OfficeDocSource }) {
+      useLayoutEffect(() => { if (c) seen.push(c.where().kind) }, [doc])
+      return <OfficeDoc ref={ref} document={doc} />
+    }
+    const ui = render(<Host doc={docxModel(['x'])} />)
+    await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(3))
+    c = await ref.current!.controller()
+    ui.rerender(<Host doc={{ slides: [{}, {}], widthEmu: 1, heightEmu: 1 } as never} />)
+    expect(seen).toEqual(['slides'])
+    ui.unmount()
+  })
+
+  test('goTo and showMatch on a viewer that cannot scroll answer not-moved', async () => {
+    const ui = await mount()
+    // A host that sizes the viewer to its content: the region never scrolls.
+    Object.defineProperty(ui.region, 'scrollTop', { configurable: true, get: () => 0, set: () => {} })
+    Object.defineProperty(ui.region, 'scrollTo', { configurable: true, value: () => {} })
+    expect(await ui.c.goTo({ page: 2 })).toMatchObject({ error: 'not-moved' })
+    await ui.c.search('beta')
+    expect(await ui.c.showMatch(24)).toMatchObject({ error: 'not-moved' })
+    expect(await ui.c.text({ page: 2 }, { reveal: true })).toMatchObject({ error: 'not-moved' })
+    ui.unmount()
+  })
+
+  test('goTo resolves on the reached page without a scroll event', async () => {
+    const ui = await mount()
+    expect(await ui.c.goTo({ page: 2 })).toEqual({ kind: 'document', page: 2, count: 3, presenting: false })
+    ui.unmount()
+  })
+
   test('document swapped mid-call', async () => {
     const ui = await mount()
     let open!: () => void

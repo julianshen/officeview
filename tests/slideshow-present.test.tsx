@@ -395,6 +395,21 @@ function mountDoc(props: Partial<Parameters<typeof OfficeDoc>[0]> = {}, platform
 }
 
 describe('OfficeDoc host handle', () => {
+  it('the viewer controller emits slideshow started and ended', async () => {
+    const { ref } = mountDoc()
+    const c = await ref.current!.controller()
+    const events: import('../src/components/controller/types').ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const run = ref.current!.present()
+    loads[0].resolve(slideshow)
+    const s = await run
+    await waitFor(() => expect(events).toContainEqual({ type: 'slideshow', state: 'started' }))
+    expect(c.where().presenting).toBe(true)
+    await act(async () => { s.exit(); await s.ended })
+    await waitFor(() => expect(events).toContainEqual({ type: 'slideshow', state: 'ended' }))
+    expect(c.where().presenting).toBe(false)
+  })
+
   it('renders the pre-mounted host hidden and empty, never display:none', () => {
     const { host } = mountDoc()
     expect(host()).toBeTruthy()

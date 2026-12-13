@@ -324,11 +324,14 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     gen.current++
     return () => c.abort()
   }, [document, allowPresent])
+  // A running show, for the controller (where().presenting and its slideshow events).
+  const showing = useRef(false)
+  const shown = (on: boolean, then?: () => void) => { showing.current = on; notify(); then?.() }
   const present = (opts?: PresentOptions) => {
     setNotice('')
     const run = startPresent({
       doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
-      callbacks: { onStart: onSlideShowStart, onEnd: onSlideShowEnd, onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
+      callbacks: { onStart: () => shown(true, onSlideShowStart), onEnd: () => shown(false, onSlideShowEnd), onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
     })
     run.catch((e) => e.code == 'load-failed' && setNotice(e.message))
     return run
@@ -842,11 +845,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
   const trackingRef = useRef<PageTracking | null>(null)
-  // The controller's view of this viewer (controller/legacy.ts), replaced every
-  // commit.
+  // The controller's view of this viewer (controller/legacy.ts), replaced in
+  // every commit, so a call made in a later layout effect sees this document.
   const notify = () => listeners.forEach((fn) => fn())
   const epochRef = useRef({ owner: null as object | null, n: 0 })
-  useEffect(() => {
+  useLayoutEffect(() => {
     const e = epochRef.current
     if (e.owner !== owner) { e.owner = owner; e.n++ }
     bridgeRef.current = {
@@ -854,7 +857,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
-      presenting: () => hostRef.current?.style.visibility === 'visible',
+      presenting: () => showing.current,
       subscribe,
     }
     notify()

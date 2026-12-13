@@ -31,6 +31,7 @@ const DEFAULT_LIMIT = 20
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
 const notReady = () => fail('not-supported', 'viewer not ready')
+const stuck = (page: number) => fail('not-moved', `the view could not move to page ${page}: the viewer has no room to scroll (a host may size it to its content)`)
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
 
 const kindOf = (doc: LocalDocSource): ViewerKind => ('slides' in doc ? 'slides' : 'sections' in doc ? 'document' : 'sheets')
@@ -86,7 +87,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   const listeners = new Set<(e: ViewerEvent) => void>()
   let asked: { page: number; at: number; first: boolean } | undefined
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
-  let seen: { epoch: number; page: number; matches: SearchMatch[]; search: string } | undefined
+  let seen: { presenting: boolean; epoch: number; page: number; matches: SearchMatch[]; search: string } | undefined
   let unsubscribe: (() => void) | undefined
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
   let attached = !!ref.current
@@ -119,9 +120,13 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     if (!Number.isInteger(n) || n < 0 || n >= count) return fail('no-such-page', `page ${n} does not exist; pages are 0 to ${count - 1}`)
     return n
   }
-  const move = (b: LegacyBridge, page: number) => {
+  /** Moves the view to `page` and waits for page tracking to report it there. */
+  const reach = async (b: LegacyBridge, page: number): Promise<LegacyBridge | ViewerError> => {
     asked = { page, at: Date.now(), first: true }
     b.goTo(page)
+    const now = await until((x) => x.epoch !== b.epoch || x.current() === page, SETTLE_MS)
+    if (!now || now.epoch !== b.epoch) return changed()
+    return now.current() === page ? now : stuck(page)
   }
 
   const where = (): ViewerPosition => {
@@ -130,13 +135,17 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     return { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
   }
 
-  const baseline = (b: LegacyBridge) => ({ epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
+  const baseline = (b: LegacyBridge) => ({ presenting: b.presenting(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
   const observe = () => {
     const b = ref.current
     if (!b) return
     // The first bridge seen is the baseline: nothing before it is news.
     if (!seen) { seen = baseline(b); return }
+    if (b.presenting() !== seen.presenting) {
+      seen.presenting = b.presenting()
+      emit({ type: 'slideshow', state: seen.presenting ? 'started' : 'ended' })
+    }
     if (b.epoch !== seen.epoch) {
       seen.epoch = b.epoch
       emit({ type: 'document', source: 'user' })
@@ -186,7 +195,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       const text = last
         ? textForRange(index, { start: { pageIndex: page, lineIndex: 0, charIndex: 0 }, end: { pageIndex: page, lineIndex: lines.length - 1, charIndex: last.text.length } })
         : ''
-      if (opts.reveal) move(now, page)
+      if (opts.reveal) {
+        const moved = await reach(now, page)
+        if ('error' in moved) return moved
+      }
       return { text }
     },
 
@@ -238,7 +250,11 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
       asked = { page: m.pageIndex, at: Date.now(), first: true }
       b.setActive(i)
-      return { page: m.pageIndex }
+      // The revealed match sits a third of the way down, so the most visible page can be a neighbour.
+      const near = (x: LegacyBridge) => Math.abs(x.current() - m.pageIndex) <= 1
+      const now = await until((x) => x.epoch !== b.epoch || near(x), SETTLE_MS)
+      if (!now || now.epoch !== b.epoch) return changed()
+      return near(now) ? { page: m.pageIndex } : stuck(m.pageIndex)
     },
 
     clearSearch() {
@@ -251,9 +267,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if ('error' in b) return b
       const page = pageOf(b, target)
       if (typeof page !== 'number') return page
-      move(b, page)
-      await until((x) => x.epoch !== b.epoch || x.current() === page, SETTLE_MS)
-      return live(b) ? where() : changed()
+      const now = await reach(b, page)
+      return 'error' in now ? now : where()
     },
 
     where,

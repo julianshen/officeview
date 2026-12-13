@@ -11,14 +11,15 @@ export interface ViewerOutline {
 export interface ViewerMatch { index: number; page: number; snippet?: string }
 export interface ViewerSearchResult { query: string; total: number; matches: ViewerMatch[] }
 export interface ViewerPosition { kind: ViewerKind; page: number; count: number; presenting: boolean }
-export type ViewerError = { error: 'no-such-page' | 'no-such-match' | 'search-changed' | 'text-unavailable' | 'not-supported' | 'document-changed' | 'empty-query'; message: string }
+export type ViewerError = { error: 'no-such-page' | 'no-such-match' | 'search-changed' | 'text-unavailable' | 'not-supported' | 'document-changed' | 'empty-query' | 'not-moved'; message: string }
 export type ViewerEvent =
   | { type: 'navigate'; page: number; source: 'user' | 'controller' }
   | { type: 'search'; query: string; total: number; source: 'user' | 'controller' }
-  | { type: 'slideshow'; state: 'started' | 'ended'; slide?: number }
+  | { type: 'slideshow'; state: 'started' | 'ended' }
   | { type: 'document'; source: 'user' }
 export interface ViewerController {
   outline(): Promise<ViewerOutline | ViewerError>
+  /** Not capped: a caller feeding the text to a model should cap it. */
   text(target: ViewerTarget, opts?: { reveal?: boolean }): Promise<{ text: string } | ViewerError>
   search(query: string, opts?: { caseSensitive?: boolean; limit?: number }): Promise<ViewerSearchResult | ViewerError>
   showMatch(index: number): Promise<{ page: number } | ViewerError>
