@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { parseXml, parseXmlOrdered, getChild, getChildren, attrs, textOf } from '../src/core/xml'
+import { parseXml, parseXmlOrdered, getChild, getChildren, attrs, textOf, orderedChildren, namespaceScope, orderedElementNamespaceUri, type XmlNode } from '../src/core/xml'
 
 describe('xml normalize', () => {
   test('keeps historical last-wins behavior for stripped namespace-name collisions', () => {
@@ -151,5 +151,37 @@ describe('XML numeric references and entity decoding', () => {
     const ordered = parseXmlOrdered(xml)
     expect(attrs(ordered).a).toBe('&#0;')
     expect(textOf(getChildren(ordered, 'cdata')[0])).toBe('&#0;&#xD800;')
+  })
+})
+
+describe('per-node side data lives on the node, never in WeakMaps keyed by nodes', () => {
+  const xml = '<w:document xmlns:w="urn:w"><w:p>a<w:r><w:t>b</w:t></w:r>c</w:p><w:p/></w:document>'
+  const elements = (node: XmlNode): XmlNode[] => [node, ...orderedChildren(node).filter(([name]) => name !== '#text').flatMap(([, child]) => elements(child))]
+
+  // A WeakMap entry whose value holds the node's children, themselves keys of the same map, makes V8 mark the tree in
+  // repeated ephemeron passes: on CI a full GC of a large parse froze the process for 3-11 s.
+  test('every element of an ordered parse carries its order and namespaces as non-enumerable own symbols', () => {
+    const root = parseXmlOrdered(xml)
+    const all = elements(root)
+    expect(all).toHaveLength(5)
+    for (const node of all) {
+      const symbols = Object.getOwnPropertySymbols(node)
+      expect(symbols.length).toBeGreaterThan(0)
+      for (const symbol of symbols) expect(Object.getOwnPropertyDescriptor(node, symbol)!.enumerable).toBe(false)
+    }
+    expect(orderedChildren(getChild(root, 'p')).map(([name]) => name)).toEqual(['#text', 'r', '#text'])
+    expect(namespaceScope(root)?.get('w')).toBe('urn:w')
+    expect(orderedElementNamespaceUri(getChild(root, 'p'))).toBe('urn:w')
+  })
+
+  test('the side data stays out of keys, JSON, spreads and structural equality', () => {
+    const root = parseXmlOrdered(xml)
+    const p = getChild(root, 'p')!
+    expect(Object.keys(p).sort()).toEqual(['#text', '@attrs', 'r'])
+    expect(JSON.parse(JSON.stringify(root))).toEqual({ '@attrs': {}, p: [{ '@attrs': {}, '#text': 'ac', r: { '@attrs': {}, t: { '@attrs': {}, '#text': 'b' } } }, { '@attrs': {} }] })
+    expect(root).toEqual(JSON.parse(JSON.stringify(root)))
+    const copy = { ...p }
+    expect(Object.getOwnPropertySymbols(copy)).toEqual([])
+    expect(namespaceScope(copy)).toBeUndefined()
   })
 })

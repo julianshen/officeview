@@ -103,18 +103,32 @@ const orderedParser = new XMLParser({
   htmlEntities: {} as unknown as boolean,
 })
 
+/**
+ * Per-node side data held on the node itself under a non-enumerable symbol, so it stays out of keys, spreads, JSON and
+ * structural equality, and is freed with the node. Not a WeakMap: an entry's value holds the node's children, which are
+ * keys of the same tables, and V8 marks such chained WeakMap entries in repeated passes; a full GC of a large parse
+ * spent seconds there.
+ */
+class NodeSlot<T> {
+  private readonly key: symbol
+  constructor(name: string) { this.key = Symbol(name) }
+  get(node: XmlNode): T | undefined { return (node as unknown as Record<symbol, T | undefined>)[this.key] }
+  has(node: XmlNode): boolean { return Object.prototype.hasOwnProperty.call(node, this.key) }
+  set(node: XmlNode, value: T): void { Object.defineProperty(node, this.key, { value, writable: true, configurable: true, enumerable: false }) }
+}
+
 /** Document-order children per node, populated only by parseXmlOrdered. */
-const orderMap = new WeakMap<XmlNode, Array<[string, XmlNode]>>()
+const orderMap = new NodeSlot<Array<[string, XmlNode]>>('order')
 /** In-scope namespace bindings, kept out of the normalized/serialized node. */
-const namespaceMap = new WeakMap<XmlNode, ReadonlyMap<string, string>>()
+const namespaceMap = new NodeSlot<ReadonlyMap<string, string>>('namespaces')
 /** Namespace URI of the element itself (distinct from namespaces merely in scope). */
-const elementNamespaceMap = new WeakMap<XmlNode, string | undefined>()
+const elementNamespaceMap = new NodeSlot<string | undefined>('elementNamespace')
 /** Own namespace of normalized child elements, including text-only scalar nodes. */
-const childNamespaceMap = new WeakMap<XmlNode, ReadonlyMap<string, readonly (string | undefined)[]>>()
+const childNamespaceMap = new NodeSlot<ReadonlyMap<string, readonly (string | undefined)[]>>('childNamespaces')
 /** Namespace URI of each element built by parseXmlOrdered (its own prefix resolved in its own scope). */
-const orderedElementNamespaceMap = new WeakMap<XmlNode, string | undefined>()
+const orderedElementNamespaceMap = new NodeSlot<string | undefined>('orderedElementNamespace')
 /** Namespace-sensitive child lists, retained only for worksheet roots with sparkline extensions and that extLst subtree. */
-const namespaceChildrenMap = new WeakMap<XmlNode, ReadonlyMap<string, readonly XmlNode[]>>()
+const namespaceChildrenMap = new NodeSlot<ReadonlyMap<string, readonly XmlNode[]>>('namespaceChildren')
 
 function withNamespaces(parent: ReadonlyMap<string, string>, raw: unknown): ReadonlyMap<string, string> {
   if (!raw || typeof raw !== 'object') return parent
