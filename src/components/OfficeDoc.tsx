@@ -26,6 +26,7 @@ import {
 import { isViewerUiTarget } from './xlsx/gridEvents'
 import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
+import type { PageTracking } from './paged/usePageTracking'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
@@ -827,6 +828,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // Unmeasured (0) counts as regular: jsdom and display:none panes have no width.
   const compact = isCompact(containerWidth || COMPACT_PANE_PX, useCoarsePointer())
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
+  // The lazy chrome publishes page tracking here, so it outlives the toolbar.
+  const trackingRef = useRef<PageTracking | null>(null)
   const chrome: PagedChromeProps = {
     onPalette: setPalette,
     document,
@@ -835,6 +838,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     compact,
     statusSlot,
     containerRef,
+    trackingRef,
     layout: { specs, displayWidth, gap: pageGapPx },
     transform,
     setTransform: commit,

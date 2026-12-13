@@ -15,12 +15,14 @@ import { mostVisiblePage } from './pageTracking'
 
 export interface PagedLayout { specs: readonly PageSpec[]; displayWidth: number; gap: number }
 
+export interface PageTracking { current: number; goTo(index: number): void; reveal(contentY: number): void }
+
 export function usePageTracking(
   container: RefObject<HTMLElement | null>,
   layout: PagedLayout,
   transform: Transform,
   setTransform: (t: Transform) => void,
-): { current: number; goTo(index: number): void; reveal(contentY: number): void } {
+): PageTracking {
   const { specs, displayWidth, gap } = layout
   const [current, setCurrent] = useState(0)
   const latest = useRef({ specs, displayWidth, gap, transform, setTransform })
