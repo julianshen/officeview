@@ -208,3 +208,25 @@ describe('findMatches over one long paragraph', () => {
     }
   })
 })
+
+describe('a match must be drawn in full', () => {
+  // 'gamma delta' never reached the page (a footnote's dropped continuation, say); the space before it is a wrap
+  const source: LogicalTextSource = { text: 'alpha beta gamma delta' }
+  const index: TextIndex = {
+    pages: [{ index: 0, lines: [
+      line([span('alpha', 10, 100, { source, start: 0, end: 5, line: 0 })]),
+      line([span('beta', 10, 120, { source, start: 6, end: 10, line: 1 })]),
+    ] }],
+  }
+
+  test('a phrase running into undrawn text is not found', () => {
+    expect(findMatches(index, 'beta gamma')).toHaveLength(0)
+    expect(findMatches(index, 'a gam')).toHaveLength(0)
+    expect(findMatches(index, 'gamma')).toHaveLength(0)
+  })
+
+  test('the space a wrap swallowed may stay undrawn', () => {
+    expect(findMatches(index, 'alpha beta')).toHaveLength(1)
+    expect(findMatches(index, 'beta')).toHaveLength(1)
+  })
+})

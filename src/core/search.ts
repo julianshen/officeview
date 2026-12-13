@@ -441,6 +441,21 @@ export function rectsForRange(line: IndexLine, start: number, end: number): High
   return out
 }
 
+/**
+ * Whether the pieces (sorted by source start) draw all of `text[at, end)` except whitespace, such as the space a
+ * wrap swallowed. Source text that never reached a page (clipped or dropped lines) must not complete a match.
+ */
+function drawnInFull(text: string, at: number, end: number, pieces: ReadonlyArray<{ span: TextSpan }>): boolean {
+  let cursor = at
+  for (const { span } of pieces) {
+    const { start, end: pieceEnd } = span.logical!
+    if (start > cursor && text.slice(cursor, Math.min(start, end)).trim()) return false
+    cursor = Math.max(cursor, pieceEnd)
+    if (cursor >= end) return true
+  }
+  return !text.slice(cursor, end).trim()
+}
+
 /** Find every occurrence of `query` across the indexed pages. */
 export function findMatches(index: TextIndex, query: string, options: SearchOptions = {}): SearchMatch[] {
   const needle = options.caseSensitive ? query : query.toLowerCase()
@@ -475,7 +490,7 @@ export function findMatches(index: TextIndex, query: string, options: SearchOpti
       const covered: Piece[] = []
       for (let j = lo; j < ranges.length && ranges[j].span.logical!.start < end; j++)
         if (ranges[j].span.logical!.end > at) covered.push(ranges[j])
-      if (covered.length) {
+      if (covered.length && drawnInFull(haystack, at, end, covered)) {
         const first = covered[0]
         const byPage = new Map<number, HighlightRect[]>()
         for (const r of covered) {
