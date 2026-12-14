@@ -1,6 +1,7 @@
 /**
  * Reads a rectangle of a resident sheet model as the person sees it: visible, non-empty cells in row-major order,
- * each with its displayed text (the cell style under the sheet's table/pivot region layer, as the painter applies it).
+ * each with its displayed text (the cell style under the sheet's table/pivot region layer, as the painter applies it),
+ * and the formula cells whose value is unavailable.
  * Lazy: only controllers import it.
  */
 import { cellDisplayText, regionStyledCell } from '../../xlsx/render'
@@ -37,12 +38,17 @@ export function readCells(sheet: XlsxSheet, r: SourceRect): ViewerCells {
   inside.sort((a, b) => a.row - b.row || a.col - b.col)
   const layer = regionStylesFor(sheet)
   const cells: ViewerCells['cells'] = []
+  // Formula cells with no saved or computed value: listed, never read as empty. They count toward CELLS_MAX.
+  const unavailable: string[] = []
   let truncated = false
   for (const cell of inside) {
-    const text = cellDisplayText(sheet, regionStyledCell(layer, cell))
-    if (!text) continue
-    if (cells.length === CELLS_MAX) { truncated = true; break }
-    cells.push({ ref: formatA1({ row: cell.row, col: cell.col }), text })
+    const missing = cell.formula !== undefined && cell.value === null && cell.hasCachedValue === false
+    const text = missing ? '' : cellDisplayText(sheet, regionStyledCell(layer, cell))
+    if (!missing && !text) continue
+    if (cells.length + unavailable.length === CELLS_MAX) { truncated = true; break }
+    const ref = formatA1({ row: cell.row, col: cell.col })
+    if (missing) unavailable.push(ref)
+    else cells.push({ ref, text })
   }
-  return { sheet: sheet.name, range: rangeText(r), cells, truncated }
+  return { sheet: sheet.name, range: rangeText(r), cells, ...(unavailable.length ? { unavailable } : {}), truncated }
 }

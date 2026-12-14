@@ -20,7 +20,7 @@ import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { ViewerKernel } from '../src/worker/viewerKernel'
 import type { WorkerCommand, WorkerReply } from '../src/xlsx/view/contracts'
 import type { RemoteOfficeDoc } from '../src/stream/remote/remote-doc'
-import { colName, valueCells, xlsxBytes } from './helpers/xlsx-package'
+import { colName, repeat, valueCells, xlsxBytes } from './helpers/xlsx-package'
 import * as cfText from '../src/xlsx/cf/text'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 
@@ -405,6 +405,11 @@ const uncached = (book: XlsxDocument) => {
   b1.hasCachedValue = false
 }
 const WIDE_BYTES = () => xlsxBytes({ sheetData: valueCells(CELLS_MAX + 1) })
+/** Row 1: CELLS_MAX - 1 value cells, then two formulas with no cached value; a second row makes the worker import paged. */
+const BOUND_BYTES = () => xlsxBytes({ sheetData: `<row r="1">${repeat(CELLS_MAX - 1, (i) => `<c r="${colName(i)}1"><v>1</v></c>`)}<c r="${colName(CELLS_MAX - 1)}1"><f>A1*2</f></c><c r="${colName(CELLS_MAX)}1"><f>A1*3</f></c></row><row r="2"><c r="A2"><v>1</v></c></row>` })
+const uncachedAll = (book: XlsxDocument) => {
+  for (const row of book.sheets[0].rows) for (const cell of row.cells) if (cell.formula !== undefined) { cell.value = null; cell.hasCachedValue = false }
+}
 
 type Mode = 'in-memory' | 'worker-backed'
 /** Mounts `bytes` in-memory (OfficeDoc) or worker-backed (OfficeFile over a gated in-process worker). */
@@ -469,6 +474,18 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goT
     const at = await c.cells(0, `A1:${colName(CELLS_MAX - 1)}1`)
     expect(at).toMatchObject({ truncated: false })
     expect('cells' in at && at.cells.length).toBe(CELLS_MAX)
+  })
+
+  test('cells: unavailable formulas count toward CELLS_MAX', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, BOUND_BYTES(), {}, uncachedAll)
+    const at = await c.cells(0, `A1:${colName(CELLS_MAX - 1)}1`)
+    if ('error' in at) throw new Error(at.message)
+    expect(at).toMatchObject({ truncated: false, unavailable: [`${colName(CELLS_MAX - 1)}1`] })
+    expect(at.cells).toHaveLength(CELLS_MAX - 1)
+    const over = await c.cells(0, `A1:${colName(CELLS_MAX)}1`)
+    if ('error' in over) throw new Error(over.message)
+    expect(over).toMatchObject({ truncated: true, unavailable: [`${colName(CELLS_MAX - 1)}1`] })
+    expect(over.cells).toHaveLength(CELLS_MAX - 1)
   })
 
   test('cells: a CF scope that cannot be prepared fails the read instead of returning base text', FIRST_PAINT_TEST, async () => {

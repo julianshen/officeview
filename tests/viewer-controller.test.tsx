@@ -14,6 +14,8 @@ import { textForRange } from '../src/core/selection'
 import { pageOffsets } from '../src/components/scrollPan'
 import type { DocxDocument } from '../src/docx/types'
 import { docxModel, fakePaintables, mockViewerLayout, type FakePage } from './helpers/paged-viewer'
+import { colName, repeat, xlsxBytes } from './helpers/xlsx-package'
+import type { XlsxDocument } from '../src/xlsx/types'
 
 // Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
 // holds every getPaintables call until it settles.
@@ -720,6 +722,12 @@ async function sheetsBook() {
   amount.style = { ...amount.style!, numFmtId: 4 }
   return book
 }
+/** Every formula cell of the book with no value, as a file saved without cached values reads. */
+const uncached = (book: XlsxDocument) => {
+  for (const sheet of book.sheets) for (const row of sheet.rows) for (const cell of row.cells) if (cell.formula !== undefined) { cell.value = null; cell.hasCachedValue = false }
+}
+/** Row 1: `max - 1` value cells, then two formula cells with no cached value. */
+const boundRow = (max: number) => `<row r="1">${repeat(max - 1, (i) => `<c r="${colName(i)}1"><v>1</v></c>`)}<c r="${colName(max - 1)}1"><f>A1*2</f></c><c r="${colName(max)}1"><f>A1*3</f></c></row>`
 const SHEET_PAGES: FakePage[] = [{ w: 600, h: 800, text: 'Name Amount' }, { w: 600, h: 800, text: 'hello' }]
 
 describe('legacy controller on a spreadsheet', () => {
@@ -787,6 +795,32 @@ describe('legacy controller on a spreadsheet', () => {
     if ('error' in exact) throw new Error(exact.message)
     expect(exact.truncated).toBe(false)
     expect(exact.cells).toHaveLength(CELLS_MAX)
+    ui.unmount()
+  })
+
+  test('cells: a formula whose value is unavailable is listed, not dropped', async () => {
+    h.pages = [{ w: 600, h: 800 }]
+    const book = await parseXlsx(await OfficePackage.load(xlsxBytes({ sheetData: '<row r="1"><c r="A1" t="inlineStr"><is><t>gamma</t></is></c><c r="B1"><f>C1*2</f></c><c r="C1"><v>3</v></c></row>' })))
+    uncached(book)
+    const ui = await mount({ document: book })
+    expect(await ui.c.cells(0, 'A1:C1')).toEqual({ sheet: 'S', range: 'A1:C1', truncated: false, cells: [{ ref: 'A1', text: 'gamma' }, { ref: 'C1', text: '3' }], unavailable: ['B1'] })
+    ui.unmount()
+  })
+
+  test('cells: unavailable formulas count toward CELLS_MAX', async () => {
+    const { CELLS_MAX } = await import('../src/components/controller/cells')
+    h.pages = [{ w: 600, h: 800 }]
+    const book = await parseXlsx(await OfficePackage.load(xlsxBytes({ sheetData: boundRow(CELLS_MAX) })))
+    uncached(book)
+    const ui = await mount({ document: book })
+    const at = await ui.c.cells(0, `A1:${colName(CELLS_MAX - 1)}1`)
+    if ('error' in at) throw new Error(at.message)
+    expect(at).toMatchObject({ truncated: false, unavailable: [`${colName(CELLS_MAX - 1)}1`] })
+    expect(at.cells).toHaveLength(CELLS_MAX - 1)
+    const over = await ui.c.cells(0, `A1:${colName(CELLS_MAX)}1`)
+    if ('error' in over) throw new Error(over.message)
+    expect(over).toMatchObject({ truncated: true, unavailable: [`${colName(CELLS_MAX - 1)}1`] })
+    expect(over.cells).toHaveLength(CELLS_MAX - 1)
     ui.unmount()
   })
 
