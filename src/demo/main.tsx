@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { OfficeFile } from '../components/OfficeFile'
 import type { OfficeViewerHandle } from '../components/present'
 import type { ViewerController, ViewerEvent } from '../components/controller/types'
+import { followController } from './followController'
 import '../styles/officeview.css'
 import { buildDocx, buildXlsx, buildPptx, type DocxCellSpec, type DocxParaSpec, type DocxTableSpec } from '../testdata/ooxml-builders'
 import { buildOdt, odfDecimalListStyle, odfWriterHeadingStyles } from '../testdata/odf-builders'
@@ -340,16 +341,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
 
   useEffect(() => {
     if (loaded === null) return
-    let off: (() => void) | undefined
-    let live = true
-    void (async () => {
-      try {
-        const c = await viewer.current?.controller()
-        if (!c || !live) return
-        off = c.on((e) => setEvents((prev) => [...prev, e].slice(-5)))
-      } catch { /* no controller yet: the next load re-subscribes */ }
-    })()
-    return () => { live = false; off?.() }
+    return followController(() => viewer.current?.controller(), (e) => setEvents((prev) => [...prev, e].slice(-5)))
   }, [viewer, loaded])
 
   const num = (v: string) => Math.max(0, (Number.parseInt(v, 10) || 1) - 1)
