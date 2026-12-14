@@ -264,13 +264,15 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
 
     async search(query, opts = {}) {
       if (!query.trim()) return fail('empty-query', 'the query is empty')
-      const b = fresh(await ready(ref.current?.epoch, false))
+      // The find state when the call starts: a query the person commits before the call writes is theirs.
+      const start = ref.current
+      const before = start?.query(), beforeCase = start?.caseSensitive()
+      const b = fresh(await ready(start?.epoch, false))
       if ('error' in b) return b
-      const before = b.query(), beforeCase = b.caseSensitive()
       const index = await b.ensureIndex()
       let now = live(b)
       if (!now) return changed()
-      // A query the person typed while the index was built is theirs: never overwrite it.
+      // A query the person typed while the viewer readied or the index was built is theirs: never overwrite it.
       if (now.query() !== before || now.caseSensitive() !== beforeCase) return fail('search-changed', `the find query was changed to "${now.query()}" during the search; search again`)
       const caseSensitive = !!opts.caseSensitive
       const found = findMatches(index, query, { caseSensitive })

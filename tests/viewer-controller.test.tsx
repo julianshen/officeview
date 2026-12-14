@@ -179,6 +179,16 @@ describe('legacy controller races (stub bridge)', () => {
   })
 })
 
+describe('legacy controller search readiness (stub bridge)', () => {
+  test('the person commits a query before search resumes: search-changed, nothing written', async () => {
+    const { c, set, setQuery } = await legacyStub()
+    const pending = c.search('agent')
+    set({ query: 'person' })
+    expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('person') })
+    expect(setQuery).not.toHaveBeenCalled()
+  })
+})
+
 describe('legacy controller', () => {
   test('outline of a docx', async () => {
     h.pages = [{ w: 600, h: 800 }]
