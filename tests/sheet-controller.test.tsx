@@ -677,14 +677,15 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller search (%s
     expect(c.where()).toMatchObject({ sheet: 'Main', cell: 'A1' })
   })
 
-  test('the person typing a query: a search event labelled user; clearSearch empties the find bar', FIRST_PAINT_TEST, async () => {
+  test('the person typing a query: a search event labelled user; clearSearch empties the find bar, labelled controller', FIRST_PAINT_TEST, async () => {
     const { ui, c } = await mountBytes(mode, await FIND())
     const events: ViewerEvent[] = []
     c.on((e) => events.push(e))
     fireEvent.change(findBox(ui), { target: { value: 'banana' } })
     await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'banana', total: 1, source: 'user' }))
-    c.clearSearch()
+    act(() => c.clearSearch())
     await waitFor(() => expect(findBox(ui).value).toBe(''))
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: '', total: 0, source: 'controller' }))
     expect(await c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
   })
 
@@ -878,6 +879,55 @@ describe('sheet controller search races (stub bridge)', () => {
     expect(await pending).toMatchObject({ error: 'document-changed' })
     expect(fresh.setQuery).not.toHaveBeenCalled()
     expect(await c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
+  })
+
+  test('a search that loses to a newer controller search leaves the newer one\'s events the controller\'s', async () => {
+    const { c, set, setQuery } = finding()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const first = c.search('pear')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('pear'))
+    set({})
+    const second = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('apple'))
+    set({})
+    expect(await first).toMatchObject({ error: 'search-changed' })
+    set({ settled: true, hits: [APPLES[1], APPLES[0]], active: 0 })
+    set({ sheet: 's2' })
+    expect(await second).toMatchObject({ total: 2 })
+    expect(events).toEqual([{ type: 'search', query: 'apple', total: 2, source: 'controller' }, { type: 'navigate', page: 1, source: 'controller' }])
+  })
+
+  test('a showMatch that loses to a newer controller search leaves that search\'s events the controller\'s', async () => {
+    const { c, set, setQuery, setActiveHit } = finding()
+    set({ query: 'pear', hits: [hit('s1', 0, 0, 'pear', 0, 4), hit('s1', 5, 0, 'pear', 0, 4)], active: 0 })
+    expect(await c.search('pear')).toMatchObject({ total: 2 })
+    set({ inView: false })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const moving = c.showMatch(1)
+    await waitFor(() => expect(setActiveHit).toHaveBeenCalledWith(1))
+    const searching = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('apple'))
+    set({})
+    expect(await moving).toMatchObject({ error: 'search-changed' })
+    set({ settled: true, hits: [APPLES[1], APPLES[0]], active: 0, inView: true })
+    set({ sheet: 's2' })
+    expect(await searching).toMatchObject({ total: 2 })
+    expect(events).toEqual([{ type: 'search', query: 'apple', total: 2, source: 'controller' }, { type: 'navigate', page: 1, source: 'controller' }])
+  })
+
+  test('a controller search for the query the person already typed claims neither its search event nor a tab change', async () => {
+    const { c, set, setQuery } = finding()
+    set({ query: 'apple', settled: false })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const pending = c.search('apple')
+    await Promise.resolve()
+    set({ settled: true, hits: [APPLES[1], APPLES[0]], active: 0, sheet: 's2' })
+    expect(await pending).toMatchObject({ total: 2 })
+    expect(setQuery).not.toHaveBeenCalled()
+    expect(events).toEqual([{ type: 'search', query: 'apple', total: 2, source: 'user' }, { type: 'navigate', page: 1, source: 'user' }])
   })
 
   test('two concurrent moves each label their own tab change', async () => {

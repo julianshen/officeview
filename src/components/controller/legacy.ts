@@ -79,8 +79,12 @@ const snippet = (index: TextIndex, m: SearchMatch) => around(index.pages[m.pageI
  */
 export function createLegacyController(ref: RefObject<LegacyBridge | null>, subscribe: LegacyBridge['subscribe']): ViewerController {
   const listeners = new Set<(e: ViewerEvent) => void>()
-  let asked: { page: number; at: number; first: boolean } | undefined
+  type Asked = { page: number; at: number; first: boolean }
+  let asked: Asked | undefined
+  const move = (page: number): Asked => ({ page, at: Date.now(), first: true })
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
+  // The epoch of a clearSearch that emptied a query: the next search event, if it is that clear, is the controller's.
+  let cleared: number | undefined
   let seen: { presenting: boolean; epoch: number; page: number; matches: SearchMatch[]; search: string } | undefined
   let unsubscribe: (() => void) | undefined
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
@@ -127,16 +131,19 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   }
   /** Moves the view to `page` and waits for page tracking to report it there. */
   const reach = async (b: LegacyBridge, page: number): Promise<LegacyBridge | ViewerError> => {
-    asked = { page, at: Date.now(), first: true }
+    asked = move(page)
     b.goTo(page)
     const now = await until((x) => x.epoch !== b.epoch || x.current() === page, SETTLE_MS)
     if (!now || now.epoch !== b.epoch) return changed()
     return now.current() === page ? now : stuck(page)
   }
 
-  /** The person's query replaced the controller's mid-call: the view moves that follow are theirs. */
-  const lost = (b: LegacyBridge) => {
-    asked = undefined
+  /**
+   * The person's query replaced the controller's mid-call: the view moves that follow are theirs. A call drops only
+   * its own move; a later call's stays.
+   */
+  const lost = (b: LegacyBridge, own: Asked | undefined) => {
+    if (own && asked === own) asked = undefined
     return fail('search-changed', `the find query was changed to "${b.query()}" during the call; search again`)
   }
 
@@ -178,7 +185,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     const query = b.query(), key = `${matches.length}:${query}`
     if (key === seen.search) return
     seen.search = key
-    const mine = searched && searched.epoch === b.epoch && searched.query === query
+    const mine = query ? searched && searched.epoch === b.epoch && searched.query === query : cleared === b.epoch
+    cleared = undefined
     emit({ type: 'search', query, total: matches.length, source: mine ? 'controller' : 'user' })
   }
 
@@ -255,7 +263,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if (now.query() !== query || now.caseSensitive() !== caseSensitive) {
         const prior = now.query()
         // The viewer reveals the first match: a page change that follows is the controller's.
-        if (found.length) asked = { page: found[0].pageIndex, at: Date.now(), first: true }
+        const own = found.length ? (asked = move(found[0].pageIndex)) : undefined
         now.setQuery(query, caseSensitive)
         // The viewer resets its active match when its matches for the query arrive: wait for them (a new list
         // after the first commit that shows the query), so a following showMatch is not undone. A query that is
@@ -269,7 +277,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
         }, READY_MS)
         now = live(b)
         if (!now) return changed()
-        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return lost(now)
+        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return lost(now, own)
       }
       const copy = now.copyAllowed()
       const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch => {
@@ -294,7 +302,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       const at = (v: SearchMatch) => v.pageIndex === m.pageIndex && v.lineIndex === m.lineIndex && v.start === m.start
       const i = b.matches().findIndex(at)
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
-      asked = { page: m.pageIndex, at: Date.now(), first: true }
+      const own = asked = move(m.pageIndex)
       b.setActive(i)
       const { query, caseSensitive } = searched
       const same = (x: LegacyBridge) => x.query() === query && x.caseSensitive() === caseSensitive
@@ -302,13 +310,16 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       const shown = (x: LegacyBridge) => { const v = x.matches().find(at); return !!v && x.matchInView(v) }
       const now = await until((x) => x.epoch !== b.epoch || !same(x) || shown(x), SETTLE_MS)
       if (!now || now.epoch !== b.epoch) return changed()
-      if (!same(now)) return lost(now)
+      if (!same(now)) return lost(now, own)
       return shown(now) ? { page: m.pageIndex } : stuck(m.pageIndex)
     },
 
     clearSearch() {
       searched = undefined
-      ref.current?.setQuery('')
+      const b = ref.current
+      if (!b) return
+      cleared = b.query() ? b.epoch : undefined
+      b.setQuery('')
     },
 
     async goTo(target) {

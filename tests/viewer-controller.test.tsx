@@ -137,6 +137,45 @@ describe('legacy controller subscription', () => {
   })
 })
 
+/** A hand-made legacy bridge over PAGES whose state the test drives: `set` republishes it (a commit). */
+async function legacyStub() {
+  const { createLegacyController } = await import('../src/components/controller/legacy')
+  type Bridge = import('../src/components/controller/bridge').LegacyBridge
+  const viewerListeners = new Set<() => void>()
+  const subscribe = (fn: () => void) => (viewerListeners.add(fn), () => { viewerListeners.delete(fn) })
+  const index = indexOf()
+  const state = { query: '', matches: [] as ReturnType<typeof findMatches>, page: 0 }
+  const ref: { current: Bridge | null } = { current: null }
+  const setQuery = vi.fn((q: string) => { state.query = q })
+  const goTo = vi.fn()
+  const make = (): Bridge => ({
+    epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => state.page, tracking: () => true,
+    goTo, ensureIndex: async () => index, query: () => state.query, caseSensitive: () => false,
+    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, presenting: () => false, subscribe,
+  })
+  ref.current = make()
+  const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); viewerListeners.forEach((fn) => fn()) }) }
+  return { c: createLegacyController(ref, subscribe), set, setQuery, goTo, index, ref, viewerListeners }
+}
+
+describe('legacy controller races (stub bridge)', () => {
+  test('a search that loses to the person\'s query leaves a concurrent goTo\'s page change the controller\'s', async () => {
+    const { c, set, setQuery, goTo } = await legacyStub()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const searching = c.search('omega')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('omega', false))
+    set({})
+    const moving = c.goTo({ page: 1 })
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith(1))
+    set({ query: 'gamma' })
+    expect(await searching).toMatchObject({ error: 'search-changed' })
+    set({ page: 1 })
+    expect(await moving).toMatchObject({ page: 1 })
+    expect(events.filter((e) => e.type === 'navigate')).toEqual([{ type: 'navigate', page: 1, source: 'controller' }])
+  })
+})
+
 describe('legacy controller', () => {
   test('outline of a docx', async () => {
     h.pages = [{ w: 600, h: 800 }]
@@ -303,6 +342,29 @@ describe('legacy controller', () => {
     const seen = events.length
     await scrollTo(ui.region, 0)
     expect(events).toHaveLength(seen)
+    ui.unmount()
+  })
+
+  test('clearSearch: its search event is the controller\'s; the person clearing later is the person\'s', async () => {
+    const ui = await mount()
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    await ui.c.search('gamma')
+    act(() => ui.c.clearSearch())
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: '', total: 0, source: 'controller' }))
+    // A clear of an empty query changes nothing, so it claims nothing.
+    act(() => ui.c.clearSearch())
+    fireEvent.change(box, { target: { value: 'omega' } })
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' }))
+    fireEvent.change(box, { target: { value: '' } })
+    await waitFor(() => expect(events.filter((e) => e.type === 'search' && e.query === '')).toHaveLength(2))
+    expect(events.filter((e) => e.type === 'search')).toEqual([
+      { type: 'search', query: 'gamma', total: 1, source: 'controller' },
+      { type: 'search', query: '', total: 0, source: 'controller' },
+      { type: 'search', query: 'omega', total: 1, source: 'user' },
+      { type: 'search', query: '', total: 0, source: 'user' },
+    ])
     ui.unmount()
   })
 
