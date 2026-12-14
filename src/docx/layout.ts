@@ -1461,11 +1461,18 @@ function pushNoteOverflow(page: PageLayout, kind: 'footnote-overflow' | 'endnote
   if (!page.diagnostics.includes(kind)) page.diagnostics.push(kind)
 }
 
+/** A note table as laid out: its record, its height, and a way to lay it out again at `atY` in `maxHeightPx` of room. */
+interface NoteTable {
+  box: TableBox
+  heightPx: number
+  relayout: (atY: number, maxHeightPx: number) => { entries: NoteEntry[]; table: NoteTable; truncated: boolean } | undefined
+}
+
 /** A laid-out note line, its inline image boxes, and the table it belongs to (placed and kept as one unit). */
 interface NoteEntry {
   line: LineBox
   images: ImageBox[]
-  table?: { box: TableBox; heightPx: number }
+  table?: NoteTable
   /** Footnote pass only: the page whose reference brought the note, and the note's id. */
   fromPage?: number
   noteId?: number
@@ -1525,33 +1532,42 @@ function layoutNoteBlocks(
       curY += laid.lines.reduce((h, l) => h + l.heightPx, 0)
     } else {
       const sized = autoWidthTable(block.table, measure, noteDefaults, contentWidth)
-      const chunk = layoutTableRows(sized, measure, noteDefaults, {
-        fromRow: 0,
-        repeatHeader: false,
-        maxHeightPx: Math.max(0, bottomY - curY),
-        allowFirstRowOverflow: false,
-        math,
-      })
-      if (chunk.consumedRows < sized.rows.length) tableOverflow = true
-      if (chunk.consumedRows === 0) continue
-      const table = { box: { xPx: margin, yPx: curY, widthPx: chunk.widthPx, rows: chunk.rows }, heightPx: chunk.heightPx }
-      for (const line of chunk.lines) {
-        entries.push({
+      const layTable = (atY: number, maxHeightPx: number): { entries: NoteEntry[]; table: NoteTable; consumedRows: number; truncated: boolean } | undefined => {
+        const chunk = layoutTableRows(sized, measure, noteDefaults, {
+          fromRow: 0,
+          repeatHeader: false,
+          maxHeightPx: Math.max(0, maxHeightPx),
+          allowFirstRowOverflow: false,
+          math,
+        })
+        if (chunk.consumedRows === 0) return undefined
+        const table: NoteTable = {
+          box: { xPx: margin, yPx: atY, widthPx: chunk.widthPx, rows: chunk.rows },
+          heightPx: chunk.heightPx,
+          relayout: (y, room) => layTable(y, room),
+        }
+        const laidEntries = chunk.lines.map((line) => ({
           line: {
             ...line,
             xPx: line.xPx + margin,
-            yPx: line.yPx + curY,
-            baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + curY,
+            yPx: line.yPx + atY,
+            baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + atY,
             segs: line.segs.map((seg) =>
-              seg.transform ? { ...seg, transform: { ...seg.transform, e: seg.transform.e + margin, f: seg.transform.f + curY } } : seg
+              seg.transform ? { ...seg, transform: { ...seg.transform, e: seg.transform.e + margin, f: seg.transform.f + atY } } : seg
             ),
           },
-          images: collectImages([line], margin, curY),
+          images: collectImages([line], margin, atY),
           table,
-        })
+        }))
+        return { entries: laidEntries, table, consumedRows: chunk.consumedRows, truncated: chunk.consumedRows < sized.rows.length }
       }
+      const laid = layTable(curY, bottomY - curY)
+      if ((laid?.consumedRows ?? 0) < sized.rows.length) tableOverflow = true
+      if (!laid) continue
+      const { table } = laid
+      entries.push(...laid.entries)
       page.tables.push(table.box)
-      curY += chunk.heightPx
+      curY += table.heightPx
     }
   }
   return { entries, endY: curY, tableOverflow }
@@ -1653,6 +1669,19 @@ function attachFootnotesToPages(
         if (unit.table) page.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
         kept.push(unit)
         y += unit.heightPx
+      } else if (lastPage && unit.table && (next.length === 0 || unit === ownUnits[0]) && y < bottomY - 1e-6) {
+        // nothing follows the last page: show the rows that fit, as before this change, and report the rest
+        const part = unit.table.relayout(y, bottomY - y)
+        if (!part || part.truncated) dropped(unit.entries)
+        if (part) {
+          for (const e of part.entries) {
+            for (const box of e.images) page.images.push(box)
+            Object.assign(e, { fromPage: unit.entries[0].fromPage, noteId: unit.entries[0].noteId })
+          }
+          page.tables.push(part.table.box)
+          kept.push({ ...unit, entries: part.entries, top: y, heightPx: part.table.heightPx, table: part.table })
+          y += part.table.heightPx
+        }
       } else if (tooTall(unit)) {
         // never fits on any page: dropped
         dropped(unit.entries)

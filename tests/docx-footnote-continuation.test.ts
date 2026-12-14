@@ -231,3 +231,24 @@ describe('footnotes continue onto the next page', () => {
     expect(found[0].pages!.map(page => page.pageIndex)).toEqual([0, 1])
   })
 })
+
+describe('footnote tables on the last page', () => {
+  it('a footnote table on the only page shows the rows that fit, as before', async () => {
+    const k = await fillerEndingWithRoom(120)
+    const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
+    const rows = Array.from({ length: 15 }, (_, i) => i + 1)
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${rows.map(row).join('')}</w:tbl>`
+    const doc = await load(body(k + 1, { [k]: 1 }), 624, `<w:footnote w:id="1">${table}${p(r('after table'))}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(1)
+    const area = pages[0].footnotes?.lines ?? []
+    const shownRows = lineWords(area).filter(word => /^row\d+$/.test(word))
+    expect(shownRows.length).toBeGreaterThan(0)
+    expect(shownRows.length).toBeLessThan(15)
+    expect(shownRows).toEqual(rows.slice(0, shownRows.length).map(i => `row${i}`))
+    const tables = pages[0].tables.filter(t => t.yPx >= area[0].yPx - 1e-6)
+    expect(tables).toHaveLength(1)
+    expect(tables[0].yPx + tables[0].rows.reduce((h, row) => h + row.heightPx, 0)).toBeLessThanOrEqual(pages[0].heightPx - 96 + 1e-6)
+    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
+  })
+})
