@@ -152,9 +152,22 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
   }
   const baseline = (b: SheetBridge) => ({ epoch: b.epoch, active: b.activeSheet(), search: searchKey(b) ?? '' })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
+  /**
+   * The viewer went away (unmounted, or the host switched to another viewer path): its document is over for this
+   * controller. Checked after the commit, so a StrictMode remount that republishes at once is not a departure. A viewer
+   * that comes back later is a fresh baseline: the listeners already heard this document end.
+   */
+  const departed = () => {
+    if (ref.current || !seen) return
+    seen = undefined
+    claims.clear()
+    mine = searched = undefined
+    emit({ type: 'document', source: 'user' })
+  }
   const observe = () => {
     const b = ref.current
-    if (!b) return
+    if (!b) { if (seen) queueMicrotask(departed); return }
+    attached = true
     if (!seen) { seen = baseline(b); return }
     if (b.epoch !== seen.epoch) {
       seen = baseline(b)

@@ -614,6 +614,22 @@ describe('sheet controller events (stub bridge)', () => {
     expect(events).toEqual([{ type: 'navigate', page: 1, source: 'user' }])
   })
 
+  test('a bridge gone and republished in the same commit (StrictMode) is no departure; gone then a new epoch is one document event', async () => {
+    const { ref, c, publish } = stubbed()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    act(() => { ref.current = null; hubOf(ref).notify(); ref.current = stub(ref, 1); hubOf(ref).notify() })
+    await Promise.resolve()
+    expect(events).toEqual([])
+    publish(null)
+    publish(stub(ref, 2))
+    await Promise.resolve()
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+    publish(null)
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }, { type: 'document', source: 'user' }]))
+    expect(await c.outline()).toMatchObject({ error: 'document-changed' })
+  })
+
   test('a document swap emits document, not navigate', () => {
     const { ref, c, publish } = stubbed()
     const events: ViewerEvent[] = []

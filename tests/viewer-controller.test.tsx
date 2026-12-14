@@ -15,6 +15,7 @@ import { pageOffsets } from '../src/components/scrollPan'
 import type { DocxDocument } from '../src/docx/types'
 import { docxModel, fakePaintables, mockViewerLayout, type FakePage } from './helpers/paged-viewer'
 import { colName, repeat, xlsxBytes } from './helpers/xlsx-package'
+import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 import type { XlsxDocument } from '../src/xlsx/types'
 
 // Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
@@ -886,6 +887,59 @@ describe('legacy controller on a spreadsheet', () => {
     if ('error' in result) throw new Error(result.message)
     expect(result.matches).toEqual([{ index: 0, page: 1, sheet: 'Notes', snippet: 'hello' }])
     ui.unmount()
+  })
+})
+
+describe('a held controller when the viewer switches path', () => {
+  test('interactive sheet to paged: the sheet controller emits document once and its calls answer document-changed', FIRST_PAINT_TEST, async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ref = createRef<OfficeViewerHandle>()
+    const ui = render(<OfficeDoc ref={ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    const c = await ref.current!.controller()
+    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    ui.rerender(<OfficeDoc ref={ref} document={book} />)
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]))
+    expect(await c.cells(0, 'A1')).toMatchObject({ error: 'document-changed' })
+    const paged = await ref.current!.controller()
+    expect(paged).not.toBe(c)
+    expect(await paged.cells('Notes', 'A1')).toMatchObject({ cells: [{ ref: 'A1', text: 'hello' }] })
+    // Back on the sheet path the same controller serves the new viewer, without replaying the old one's state.
+    ui.rerender(<OfficeDoc ref={ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    expect(await ref.current!.controller()).toBe(c)
+    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+    ui.unmount()
+  })
+
+  test('paged to interactive sheet: the paged controller emits document once and its calls answer document-changed', FIRST_PAINT_TEST, async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ui = await mount({ document: book })
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    ui.rerender(<OfficeDoc ref={ui.ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]))
+    const started = Date.now()
+    expect(await ui.c.goTo({ sheet: 1 })).toMatchObject({ error: 'document-changed' })
+    expect(Date.now() - started).toBeLessThan(500)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    expect(await (await ui.ref.current!.controller()).outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+    ui.unmount()
+  })
+
+  test('a controller that only listened, never called, still answers document-changed once its viewer is gone', async () => {
+    const ui = await mount()
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    ui.unmount()
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]))
+    expect(await ui.c.outline()).toMatchObject({ error: 'document-changed' })
   })
 })
 

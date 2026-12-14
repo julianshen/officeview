@@ -158,9 +158,21 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
 
   const baseline = (b: LegacyBridge) => ({ presenting: b.presenting(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
+  /**
+   * The viewer went away (unmounted, or the host switched to another viewer path): its document is over for this
+   * controller. Checked after the commit, so a StrictMode remount that republishes at once is not a departure.
+   */
+  const departed = () => {
+    if (ref.current || !seen) return
+    seen = undefined
+    asked = searched = undefined
+    cleared = undefined
+    emit({ type: 'document', source: 'user' })
+  }
   const observe = () => {
     const b = ref.current
-    if (!b) return
+    if (!b) { if (seen) queueMicrotask(departed); return }
+    attached = true
     // The first bridge seen is the baseline: nothing before it is news.
     if (!seen) { seen = baseline(b); return }
     if (b.presenting() !== seen.presenting) {
