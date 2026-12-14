@@ -66,9 +66,11 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
     const b = live(epoch)
     if (!b) return changed()
     if (b.activeSheet() === id) return b
-    asked = { epoch, id }
+    const mine = asked = { epoch, id }
     b.activate(id)
     await until((x) => x?.epoch !== epoch || x.activeSheet() === id, SETTLE_MS)
+    // A listener heard the change inside the notify that ended the wait; any later change is not this move's.
+    if (asked === mine) asked = undefined
     const now = live(epoch)
     if (!now) return changed()
     return now.activeSheet() === id ? now : fail('not-moved', 'the sheet could not be shown')
@@ -88,7 +90,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
   }
 
   /** Reads through the bridge; resolves document-changed (and aborts the read) as soon as the document goes. */
-  const read = (b: SheetBridge, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
+  const read = async (b: SheetBridge, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
+    if (!live(b.epoch)) return changed()
     const abort = new AbortController()
     let off = () => {}
     const gone = new Promise<ViewerError>((resolve) => {

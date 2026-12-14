@@ -21,6 +21,7 @@ import { ViewerKernel } from '../src/worker/viewerKernel'
 import type { WorkerCommand, WorkerReply } from '../src/xlsx/view/contracts'
 import type { RemoteOfficeDoc } from '../src/stream/remote/remote-doc'
 import { colName, valueCells, xlsxBytes } from './helpers/xlsx-package'
+import * as cfText from '../src/xlsx/cf/text'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 
 // The bridge ref the handle hands the sheet controller, so the tests can drive the bridge itself.
@@ -451,9 +452,7 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goT
   })
 
   test('cells: displayed text with the CF number format, hidden row skipped', FIRST_PAINT_TEST, async () => {
-    const { ui, c } = await mountBytes(mode, CF_BYTES())
-    // The painted cell first: vitest's module runner can hand two concurrent first imports of the CF chunk a module still initialising.
-    await waitFor(() => expect(ui.getAllByRole('gridcell').map((g) => g.getAttribute('aria-label') ?? g.textContent).join(' | ')).toMatch(/A1, value 1\.25/), FIRST_PAINT_WAIT)
+    const { c } = await mountBytes(mode, CF_BYTES())
     expect(await c.cells('S', 'A1:C3')).toEqual({
       sheet: 'S', range: 'A1:C3', truncated: false,
       cells: [{ ref: 'A1', text: '1.25' }, { ref: 'B1', text: '0.5' }, { ref: 'C1', text: 'alpha' }, { ref: 'A3', text: 'gamma' }],
@@ -468,6 +467,16 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goT
     const at = await c.cells(0, `A1:${colName(CELLS_MAX - 1)}1`)
     expect(at).toMatchObject({ truncated: false })
     expect('cells' in at && at.cells.length).toBe(CELLS_MAX)
+  })
+
+  test('cells: a CF scope that cannot be prepared fails the read instead of returning base text', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, CF_BYTES())
+    const spies = [vi.spyOn(cfText, 'prepareCfTextScope').mockResolvedValue(undefined), vi.spyOn(cfText, 'prepareCfWireScope').mockResolvedValue(undefined)]
+    try {
+      const got = await c.cells('S', 'A1:C3')
+      expect(got).toMatchObject({ error: 'not-ready' })
+      expect(JSON.stringify(got)).not.toContain('1.3')
+    } finally { for (const spy of spies) spy.mockRestore() }
   })
 
   test('cells follows a scan that ends with a continuation cursor', FIRST_PAINT_TEST, async () => {
@@ -563,6 +572,33 @@ describe('sheet controller reveal of a hidden cell', () => {
   test('a hidden top-left cell: not-moved', FIRST_PAINT_TEST, async () => {
     const { c } = await mountBook()
     expect(await c.cells('Data', 'A3', { reveal: true })).toMatchObject({ error: 'not-moved' })
+  })
+})
+
+describe('sheet controller events (stub bridge)', () => {
+  test('a goTo made with no listener does not claim the person\'s later tab change', async () => {
+    let active = 's1'
+    const { ref, c, publish } = stubbed({ activeSheet: () => active })
+    const moving = c.goTo({ sheet: 'Two' })
+    await waitFor(() => expect(ref.current!.activate).toHaveBeenCalledWith('s2'))
+    active = 's2'
+    publish(stub(ref, 1, { activeSheet: () => active }))
+    expect(await moving).toMatchObject({ sheet: 'Two' })
+    active = 's1'
+    publish(stub(ref, 1, { activeSheet: () => active }))
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    active = 's2'
+    publish(stub(ref, 1, { activeSheet: () => active }))
+    expect(events).toEqual([{ type: 'navigate', page: 1, source: 'user' }])
+  })
+
+  test('a document swap emits document, not navigate', () => {
+    const { ref, c, publish } = stubbed()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    publish(stub(ref, 2, { activeSheet: () => 's2' }))
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
   })
 })
 

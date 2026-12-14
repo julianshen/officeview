@@ -329,6 +329,8 @@ const STALE_UNSUPPORTED = 'Shows its saved value: it reads a changed pivot table
 const STALE_OUTDATED = 'May be out of date: it reads a changed pivot table, and recalculating it would take too long.'
 const PAGED_PRINT_MESSAGE = 'This spreadsheet cannot be printed from the large-file view: neither its cells nor its drawings are printed. Copy a selected range instead.'
 const MAX_FONT_NOTICE_FAMILIES = 3
+/** How often a controller read prepares a page's CF text scope before it fails. */
+const CONTROLLER_CF_ATTEMPTS = 3
 /** Print rules scoped to one viewer instance: its screen and floating chrome
  * never print; its print container does. */
 function sheetPrintCss(id: string): string {
@@ -3516,6 +3518,22 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
 
   // ---- viewer controller link (controller/sheet.ts) ----
+  /**
+   * The CF text scope of a controller read. A scope missing for any reason but "no rules here" (a generation that moved
+   * while the workbook settles, a failed preparation) is retried, then fails the read: never base text in place of what
+   * the person sees.
+   */
+  const controllerScope = async (sheetEntry: SheetEntry, sheetId: string, rects: SourceRect[], signal: AbortSignal, budget: FormatBudget): Promise<EffectiveFormatScope | undefined> => {
+    for (let attempt = 0; attempt < CONTROLLER_CF_ATTEMPTS; attempt++) {
+      let empty = false
+      const scope = remote
+        ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget, undefined, () => { empty = true })
+        : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
+      if (signal.aborted) { scope?.dispose(); throw new DOMException('the read was cancelled', 'AbortError') }
+      if (scope || empty) return scope
+    }
+    throw new Error('the conditional formats of the sheet could not be prepared')
+  }
   /** Displayed text of the non-empty cells of `rect` that the person can see, row-major, as copy formats them. */
   const controllerRead: SheetBridge['readCells'] = async (sheetId, rect, max, signal) => {
     const sheetEntry = entryFor(sheetId)
@@ -3543,10 +3561,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
           next = page.nextCursor
           const seen = page.items.filter(cell => sheetEntry.view.visibility.visible(sheetEntry.view.order.sourceToDisplay(cell.row)) && sheetEntry.metrics.cols.size(cell.col) > 0)
           const shown = seen.filter(cell => !cell.unavailable)
-          const rects = coverCellsToRects(shown)
-          const scope = !shown.length || !hasCf ? undefined : remote
-            ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget)
-            : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
+          const scope = !shown.length || !hasCf ? undefined : await controllerScope(sheetEntry, sheetId, coverCellsToRects(shown), signal, budget)
           try {
             stop()
             for (const cell of seen) {
