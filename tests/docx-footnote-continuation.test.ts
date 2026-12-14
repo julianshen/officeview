@@ -61,3 +61,120 @@ describe('footnotes at their measured height', () => {
   })
 })
 
+/** Body paragraphs b001..; `refs` puts footnote references on paragraphs; a page break precedes paragraph `breakBefore`. */
+function body(count: number, refs: Record<number, number> = {}, breakBefore?: number): string {
+  return words('b', count).map((w, i) => {
+    const ppr = `<w:pPr><w:spacing w:before="0" w:after="0"/>${i === breakBefore ? '<w:pageBreakBefore/>' : ''}</w:pPr>`
+    return `<w:p>${ppr}${r(w)}${refs[i] !== undefined ? ref(refs[i]) : ''}</w:p>`
+  }).join('')
+}
+const FILLERS = 90
+/** Index of the last filler paragraph on page 1 whose bottom leaves `room` px above the note-area bottom (after the 12 px gap). */
+async function fillerEndingWithRoom(room: number): Promise<number> {
+  const pages = layoutDocx(await load(body(FILLERS)), measure())
+  const bottom = pages[0].heightPx - 96
+  const lines = pages[0].lines
+  let k = -1
+  lines.forEach((line, i) => { if (line.yPx + line.heightPx + 12 <= bottom - room) k = i })
+  return k
+}
+const noteText = words('f', 120)
+/** Body paragraphs on page 2, few enough to leave its note area room for the continued lines. */
+const AFTER = 10
+/** Page 1 ends `room` px short of its note bottom with a reference to note 1 (120 words); page 2 carries on. */
+async function continued(room = 45, extra: { secondNote?: boolean } = {}) {
+  const k = await fillerEndingWithRoom(room)
+  const refs: Record<number, number> = { [k]: 1 }
+  if (extra.secondNote) refs[k + 3] = 2
+  const doc = await load(body(k + 1 + AFTER, refs, k + 1))
+  doc.footnotes = [note(1, para(r(noteText.join(' ')))), ...(extra.secondNote ? [note(2, para(r('second note')))] : [])]
+  return { doc, pages: layoutDocx(doc, measure()), k }
+}
+const indexOf = (pages: PageLayout[]): Promise<TextIndex> =>
+  buildTextIndex(pages.map(page => ({ spec: { widthPx: page.widthPx, heightPx: page.heightPx }, paint: c => renderPages([page], c) })))
+
+describe('footnotes continue onto the next page', () => {
+  it('a footnote on a full page continues at the top of the next page', async () => {
+    const { pages } = await continued()
+    const first = pages[0].footnotes!.lines, second = pages[1].footnotes!.lines
+    expect(first.length).toBeGreaterThan(0)
+    expect(second.length).toBeGreaterThan(0)
+    expect([...lineWords(first), ...lineWords(second)]).toEqual(noteText)
+    for (const page of pages.slice(0, 2)) {
+      expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+      const last = page.footnotes!.lines.at(-1)!
+      expect(last.yPx + last.heightPx).toBeLessThanOrEqual(page.heightPx - 96 + 1e-6)
+    }
+    expect(pages[0].footnotes!.separator!.widthPx).toBe(144)
+    expect(pages[1].footnotes!.separator!.widthPx).toBeCloseTo(624)
+  })
+
+  it("the next page's own footnote follows the continued lines", async () => {
+    const { pages } = await continued(45, { secondNote: true })
+    const lines = pages[1].footnotes!.lines
+    const words2 = lineWords(lines)
+    expect(words2.slice(-2)).toEqual(['second', 'note'])
+    expect([...lineWords(pages[0].footnotes!.lines), ...words2.slice(0, -2)]).toEqual(noteText)
+    const own = lines.findIndex(line => line.segs.some(seg => seg.text.includes('second')))
+    for (const line of lines.slice(0, own)) expect(line.yPx).toBeLessThan(lines[own].yPx)
+  })
+
+  it('a footnote with no room moves wholly to the next page', async () => {
+    const { pages } = await continued(0)
+    expect(pages[0].footnotes).toBeUndefined()
+    expect(lineWords(pages[1].footnotes!.lines)).toEqual(noteText)
+    expect(pages[1].diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+
+  it('a continuation off the last page reports overflow', async () => {
+    const k = await fillerEndingWithRoom(45)
+    const doc = await load(body(k + 1, { [k]: 1 }))
+    doc.footnotes = [note(1, para(r(noteText.join(' '))))]
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(1)
+    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
+  })
+
+  it('a picture on a continued line paints on the next page', async () => {
+    const k = await fillerEndingWithRoom(45)
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const picPara = `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="609600"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="609600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    const doc = await load(body(k + 1 + AFTER, { [k]: 1 }, k + 1), 624,
+      `<w:footnote w:id="1">${p(r(noteText.join(' ')))}${picPara}</w:footnote>`,
+      { 'word/_rels/footnotes.xml.rels': `${REL_HEAD}<Relationship Id="rImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/note.png"/></Relationships>`, 'word/media/note.png': png })
+    const pages = layoutDocx(doc, measure())
+    expect(pages[0].images).toHaveLength(0)
+    expect(pages[1].images).toHaveLength(1)
+    const image = pages[1].images[0]
+    const area = pages[1].footnotes!.lines
+    expect(image.yPx).toBeGreaterThanOrEqual(area[0].yPx - 1e-6)
+    expect(image.yPx + image.heightPx).toBeLessThanOrEqual(pages[1].heightPx - 96 + 1e-6)
+  })
+
+  it('a footnote table that does not fit is dropped, not split', async () => {
+    const k = await fillerEndingWithRoom(45)
+    const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2, 3, 4, 5, 6].map(row).join('')}</w:tbl>`
+    const doc = await load(body(k + 1 + AFTER, { [k]: 1 }, k + 1), 624, `<w:footnote w:id="1">${table}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    const rowsOn = (page: PageLayout) => (page.footnotes?.lines ?? []).filter(line => line.segs.some(seg => /row\d/.test(seg.text))).length
+    expect(rowsOn(pages[1])).toBe(0)
+    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
+    const noteTop = pages[0].footnotes?.lines[0]?.yPx ?? pages[0].heightPx
+    expect(pages[1].tables.filter(t => t.yPx >= noteTop)).toHaveLength(0)
+  })
+
+  it('body lines are unchanged by footnote continuation', async () => {
+    const { pages, k } = await continued()
+    const plain = layoutDocx(await load(body(k + 1 + AFTER, {}, k + 1)), measure())
+    expect(pages.map(page => page.lines.map(line => line.yPx))).toEqual(plain.map(page => page.lines.map(line => line.yPx)))
+  })
+
+  it('find matches a phrase across the footnote continuation', async () => {
+    const { pages } = await continued()
+    const a = lineWords(pages[0].footnotes!.lines).at(-1)!, b = lineWords(pages[1].footnotes!.lines)[0]
+    const found = findMatches(await indexOf(pages), `${a} ${b}`)
+    expect(found).toHaveLength(1)
+    expect(found[0].pages!.map(page => page.pageIndex)).toEqual([0, 1])
+  })
+})
