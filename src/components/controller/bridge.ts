@@ -39,6 +39,8 @@ export interface LegacyBridge {
 export interface SheetBridge {
   /** Bumps when the document or its source changes. */
   epoch: number
+  /** The host's document this viewer shows: a call that waits for the first bridge is bound to it. */
+  document: object
   sheets(): Array<{ id: string; name: string }>
   activeSheet(): string
   /** Same path as a tab click. */

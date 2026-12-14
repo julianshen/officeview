@@ -34,7 +34,8 @@ const sameHit = (a: Hit, b: Hit) => a.sheetId === b.sheetId && a.row === b.row &
  */
 type Claim = { epoch: number; id?: string; query?: string }
 
-export function createSheetController(ref: RefObject<SheetBridge | null>): ViewerController {
+/** `doc` is the host's committed document: a call belongs to the document committed when it starts. */
+export function createSheetController(ref: RefObject<SheetBridge | null>, doc: RefObject<object | null>): ViewerController {
   const hub = hubOf(ref)
   const listeners = new Set<(e: ViewerEvent) => void>()
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
@@ -57,11 +58,16 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
     off = hub.subscribe(() => { if (ok(ref.current)) done() })
   })
 
-  /** The current bridge, waiting up to READY_MS for the first one while the viewer chunk loads. */
+  /**
+   * The current bridge, waiting up to READY_MS for the first one while the viewer chunk loads. A bridge for another
+   * document than the one the host had committed when the call started (it was replaced meanwhile) is document-changed.
+   */
   const ready = async (): Promise<SheetBridge | ViewerError> => {
+    const want = doc.current
     if (!ref.current && !attached) await until((b) => !!b, READY_MS)
     const b = ref.current
-    if (b) { attached = true; return b }
+    if (b) attached = true
+    if (b?.document === want) return b
     return attached ? changed() : notReady()
   }
   /** The current bridge if it still shows the document of `epoch`. */

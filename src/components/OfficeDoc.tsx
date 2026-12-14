@@ -1022,10 +1022,12 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   // for a spreadsheet, the handle says not-presentable. The legacy viewer sets its own.
   const remoteStart = useRef<OfficeViewerHandle['present']>(null)
   const sheetRef = useRef<SheetBridge>(null)
+  const docRef = useRef<object>(document)
+  useLayoutEffect(() => { docRef.current = document })
   const ctrlRef = useRef<Promise<ViewerController>>(null)
   useImperativeHandle(sheet || remote ? ref : null, () => ({
     present: (o) => remoteStart.current?.(o) ?? SHEET.present(),
-    controller: sheet ? () => ctrlRef.current ??= import('./controller/sheet').then((m) => m.createSheetController(sheetRef), (e) => { ctrlRef.current = null; throw e }) : SHEET.controller,
+    controller: sheet ? () => ctrlRef.current ??= import('./controller/sheet').then((m) => m.createSheetController(sheetRef, docRef), (e) => { ctrlRef.current = null; throw e }) : SHEET.controller,
   }), [sheet, remote])
   if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} /></Suspense>
   if (sheet) {

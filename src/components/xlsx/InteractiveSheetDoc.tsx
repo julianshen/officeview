@@ -3618,6 +3618,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     if (!controllerRef || !hub) return
     const bridge: SheetBridge = {
       epoch: controllerEpoch,
+      document: doc,
       sheets: () => sheetTabs,
       activeSheet: () => activeSheetId,
       activate: onSheetChange,
