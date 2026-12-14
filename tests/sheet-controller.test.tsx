@@ -8,7 +8,7 @@ import { createRef, StrictMode, type RefObject } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficeFile } from '../src/components/OfficeFile'
 import type { OfficeViewerHandle } from '../src/components/present'
-import type { SheetBridge } from '../src/components/controller/bridge'
+import type { SheetBridge, SheetHost } from '../src/components/controller/bridge'
 import { createSheetController } from '../src/components/controller/sheet'
 import { hubOf } from '../src/components/controller/sheetHub'
 import { CELLS_MAX } from '../src/components/controller/cells'
@@ -31,10 +31,10 @@ import { cellDisplayText } from '../src/xlsx/render'
 import { ensureTableStyleEngine } from '../src/xlsx/tableStyleLoader'
 
 // The bridge ref the handle hands the sheet controller, so the tests can drive the bridge itself.
-const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null, doc: null as RefObject<object | null> | null, splitScan: false }))
+const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null, host: null as SheetHost | null, splitScan: false }))
 vi.mock('../src/components/controller/sheet', async (original) => {
   const m = await original<typeof import('../src/components/controller/sheet')>()
-  return { ...m, createSheetController: (ref: RefObject<SheetBridge | null>, doc: RefObject<object | null>) => { cap.ref = ref; cap.doc = doc; return m.createSheetController(ref, doc) } }
+  return { ...m, createSheetController: (ref: RefObject<SheetBridge | null>, host: SheetHost) => { cap.ref = ref; cap.host = host; return m.createSheetController(ref, host) } }
 })
 // Admission's object path allows one row, so the worker fixture is 'paged' (as in xlsx-viewer-paged-viewer).
 vi.mock('../src/xlsx/storage/importSession', async (original) => {
@@ -65,7 +65,7 @@ vi.mock('../src/xlsx/view/unavailableFormulas', async (original) => {
   }
 })
 
-afterEach(() => { cleanup(); cap.ref = null; cap.doc = null; cap.splitScan = false; vi.restoreAllMocks() })
+afterEach(() => { cleanup(); cap.ref = null; cap.host = null; cap.splitScan = false; vi.restoreAllMocks() })
 
 /**
  * "Data": A1 "Name" B1 "Amount", A2 "Rent" B2 1234.5 (shown "1,234.50"), A3 "Hidden" B3 7 on a hidden row,
@@ -109,28 +109,40 @@ async function mountBook(props: Record<string, unknown> = {}, wrap = false) {
 describe('controller() on an interactive sheet', () => {
   test('outline asked for before the viewer publishes its bridge waits for it', async () => {
     const ref = createRef<SheetBridge>() as RefObject<SheetBridge | null>
-    const c = createSheetController(ref, { current: STUB_DOC })
+    const c = createSheetController(ref, { n: 0 })
     const pending = c.outline()
     ;(ref as { current: SheetBridge | null }).current = stub(ref, 1)
     hubOf(ref).notify()
     expect(await pending).toMatchObject({ kind: 'sheets', sheets: ['One', 'Two'] })
   })
 
-  test('a call waiting for the first bridge does not act on a document the host replaced meanwhile', async () => {
+  test('a call waiting for the first bridge does not act on a viewer the host replaced meanwhile, even with the same document', async () => {
     const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
-    const first = { name: 'A' }, second = { name: 'B' }
-    const doc = { current: first as object }
-    const c = createSheetController(ref, doc)
+    const host: SheetHost = { n: 0 }
+    const c = createSheetController(ref, host)
     const searching = c.search('apple')
     const outlining = c.outline()
-    // The host swapped A for B before A's viewer published: B's viewer publishes, then the host commits B.
-    const replacement = stub(ref, 1, { document: second, setQuery: vi.fn() })
-    act(() => { ref.current = replacement; hubOf(ref).notify(); doc.current = second })
+    // The host committed B, then A again, before A's first viewer published: the viewer that publishes is a new one.
+    const leave = () => { host.n++; host.on?.() }
+    act(() => { leave(); leave() })
+    const replacement = stub(ref, 1, { setQuery: vi.fn() })
+    act(() => { ref.current = replacement; hubOf(ref).notify() })
     expect(await searching).toMatchObject({ error: 'document-changed' })
     expect(await outlining).toMatchObject({ error: 'document-changed' })
     expect(replacement.setQuery).not.toHaveBeenCalled()
-    // A call made after the swap belongs to B.
+    // A call made after the swap belongs to the viewer now shown.
     expect(await c.outline()).toMatchObject({ sheets: ['One', 'Two'] })
+  })
+
+  test('a call waiting for the first bridge hears the viewer leave before it ever published: document-changed at once', async () => {
+    const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
+    const host: SheetHost = { n: 0 }
+    const c = createSheetController(ref, host)
+    const at = Date.now()
+    const pending = c.outline()
+    act(() => { host.n++; host.on?.() })
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    expect(Date.now() - at).toBeLessThan(1000)
   })
 
   test('resolves one controller; outline lists the sheets and where() names the active one', FIRST_PAINT_TEST, async () => {
@@ -153,12 +165,18 @@ describe('controller() on an interactive sheet', () => {
     expect(c.where()).toMatchObject({ sheet: 'Data' })
   })
 
+  test('a switch to the paged viewer moves the host\'s viewer generation', FIRST_PAINT_TEST, async () => {
+    const { ui, ref, book } = await mountBook()
+    const generation = cap.host!.n
+    ui.rerender(<OfficeDoc ref={ref} document={book} />)
+    expect(cap.host!.n).toBe(generation + 1)
+  })
+
   test('a document swap publishes a new epoch to the same listeners; unmount clears the bridge and tells them', FIRST_PAINT_TEST, async () => {
-    const { ui, ref, c, book } = await mountBook()
+    const { ui, ref, c } = await mountBook()
     const first = bridge().epoch
-    // The host's committed document, which a call binds to, is the one the bridge shows.
-    expect(cap.doc!.current).toBe(book)
-    expect(bridge().document).toBe(book)
+    // The host's committed viewer generation, which a waiting call binds to, moves with each document.
+    const generation = cap.host!.n
     // What each notification sees: the old viewer's unmount must not clear the new viewer's bridge.
     const seen: Array<SheetBridge | null> = []
     const heard = vi.fn(() => { seen.push(cap.ref!.current) })
@@ -167,14 +185,14 @@ describe('controller() on an interactive sheet', () => {
     next.sheets[0].name = 'Fresh'
     ui.rerender(<OfficeDoc ref={ref} document={next} interactiveSheets />)
     await waitFor(() => expect(bridge().epoch).toBeGreaterThan(first))
-    expect(cap.doc!.current).toBe(next)
-    expect(bridge().document).toBe(next)
+    expect(cap.host!.n).toBe(generation + 1)
     expect(heard).toHaveBeenCalled()
     expect(seen).not.toContain(null)
     expect(await ref.current!.controller()).toBe(c)
     expect(c.where()).toMatchObject({ sheet: 'Fresh' })
     heard.mockClear()
     ui.unmount()
+    expect(cap.host!.n).toBe(generation + 2)
     expect(cap.ref!.current).toBeNull()
     expect(heard).toHaveBeenCalled()
     expect(await c.outline()).toMatchObject({ error: 'document-changed' })
@@ -347,11 +365,9 @@ describe('controller() on a streamed document', () => {
 })
 
 /** A hand-made bridge for the controller's own races: sheets "One" (s1, active) and "Two" (s2). */
-/** The host document every stub shows unless a test gives it another. */
-const STUB_DOC = { name: 'stub document' }
 function stub(ref: RefObject<SheetBridge | null>, epoch: number, over: Partial<SheetBridge> = {}): SheetBridge {
   return {
-    epoch, document: STUB_DOC,
+    epoch,
     sheets: () => [{ id: 's1', name: 'One' }, { id: 's2', name: 'Two' }],
     activeSheet: () => 's1', activate: vi.fn(), activeCell: () => undefined, copyAllowed: () => true,
     readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'a' }], truncated: false }),
@@ -366,7 +382,7 @@ function stubbed(over: Partial<SheetBridge> = {}) {
   const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
   ref.current = stub(ref, 1, over)
   const publish = (b: SheetBridge | null) => { act(() => { ref.current = b; hubOf(ref).notify() }) }
-  return { ref, c: createSheetController(ref, { current: STUB_DOC }), publish }
+  return { ref, c: createSheetController(ref, { n: 0 }), publish }
 }
 function deferred<T>() {
   let resolve!: (v: T) => void, reject!: (e: unknown) => void
@@ -980,7 +996,7 @@ function finding(over: Partial<SheetBridge> = {}) {
   })
   ref.current = make()
   const set = (next: Partial<Omit<typeof state, 'rev'>>) => { act(() => { if ('query' in next) state.rev++; Object.assign(state, next); ref.current = make(); hubOf(ref).notify() }) }
-  return { ref, c: createSheetController(ref, { current: STUB_DOC }), state, set, setQuery, setActiveHit }
+  return { ref, c: createSheetController(ref, { n: 0 }), state, set, setQuery, setActiveHit }
 }
 const APPLES = [hit('s1', 0, 0, 'apple pie', 0, 5), hit('s2', 0, 0, 'side apple', 5, 10)]
 

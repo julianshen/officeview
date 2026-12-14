@@ -7,7 +7,7 @@
  */
 import type { RefObject } from 'react'
 import { formatA1 } from '../../xlsx/view/coordinates'
-import type { SheetBridge } from './bridge'
+import type { SheetBridge, SheetHost } from './bridge'
 import { CELLS_MAX, rangeOf, rangeText } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
 import { hubOf } from './sheetHub'
@@ -39,9 +39,13 @@ type Asked = { epoch: number; query: string; rev: number }
  */
 type Claim = { epoch: number; id?: string; asked?: Asked }
 
-/** `doc` is the host's committed document: a call belongs to the document committed when it starts. */
-export function createSheetController(ref: RefObject<SheetBridge | null>, doc: RefObject<object | null>): ViewerController {
+/** `host` is the host's committed viewer generation: a call belongs to the viewer committed when it starts. */
+export function createSheetController(ref: RefObject<SheetBridge | null>, host: SheetHost): ViewerController {
   const hub = hubOf(ref)
+  // The controller's waits: woken at each viewer notification, and when the host leaves its viewer (which may
+  // never have published a bridge). Hub listeners hear only the viewer.
+  const waits = new Set<() => void>()
+  host.on = () => { for (const fn of [...waits]) fn() }
   const listeners = new Set<(e: ViewerEvent) => void>()
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
   let attached = !!ref.current
@@ -55,25 +59,32 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
   let seen: { epoch: number; active: string; search: string } | undefined
   let unsubscribe: (() => void) | undefined
 
-  /** Resolves at the first viewer notification where `ok` holds for the current bridge (or null), or after `ms`. */
+  /**
+   * Resolves at the first viewer notification or host departure where `ok` holds for the current bridge (or null), or
+   * after `ms`.
+   */
   const until = (ok: (b: SheetBridge | null) => boolean, ms: number): Promise<void> => new Promise((resolve) => {
     if (ok(ref.current)) return resolve()
     let off = () => {}
-    const done = () => { clearTimeout(timer); off(); resolve() }
+    const check = () => { if (ok(ref.current)) done() }
+    const done = () => { clearTimeout(timer); off(); waits.delete(check); resolve() }
     const timer = setTimeout(done, ms)
-    off = hub.subscribe(() => { if (ok(ref.current)) done() })
+    off = hub.subscribe(check)
+    waits.add(check)
   })
 
   /**
-   * The current bridge, waiting up to READY_MS for the first one while the viewer chunk loads. A bridge for another
-   * document than the one the host had committed when the call started (it was replaced meanwhile) is document-changed.
+   * The current bridge, waiting up to READY_MS for the first one while the viewer chunk loads. A viewer the host left
+   * meanwhile (another document, even the same one again, an unmount, the paged viewer), whether or not it ever
+   * published, is document-changed.
    */
   const ready = async (): Promise<SheetBridge | ViewerError> => {
-    const want = doc.current
-    if (!ref.current && !attached) await until((b) => !!b, READY_MS)
+    const want = host.n
+    if (!ref.current && !attached) await until((b) => !!b || host.n !== want, READY_MS)
     const b = ref.current
     if (b) attached = true
-    if (b?.document === want) return b
+    if (host.n !== want) return changed()
+    if (b) return b
     return attached ? changed() : notReady()
   }
   /** The current bridge if it still shows the document of `epoch`. */

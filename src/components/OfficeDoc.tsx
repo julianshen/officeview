@@ -27,7 +27,7 @@ import { isViewerUiTarget } from './xlsx/gridEvents'
 import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
 import type { PublishedTracking } from './paged/usePageTracking'
-import type { LegacyBridge, SheetBridge } from './controller/bridge'
+import type { LegacyBridge, SheetBridge, SheetHost } from './controller/bridge'
 import type { ViewerController } from './controller/types'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
@@ -1022,12 +1022,12 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   // for a spreadsheet, the handle says not-presentable. The legacy viewer sets its own.
   const remoteStart = useRef<OfficeViewerHandle['present']>(null)
   const sheetRef = useRef<SheetBridge>(null)
-  const docRef = useRef<object>(document)
-  useLayoutEffect(() => { docRef.current = document })
+  const host = useRef<SheetHost>({ n: 0 }).current
+  useLayoutEffect(() => () => { host.n++; host.on?.() }, [document, sheet])
   const ctrlRef = useRef<Promise<ViewerController>>(null)
   useImperativeHandle(sheet || remote ? ref : null, () => ({
     present: (o) => remoteStart.current?.(o) ?? SHEET.present(),
-    controller: sheet ? () => ctrlRef.current ??= import('./controller/sheet').then((m) => m.createSheetController(sheetRef, docRef), (e) => { ctrlRef.current = null; throw e }) : SHEET.controller,
+    controller: sheet ? () => ctrlRef.current ??= import('./controller/sheet').then((m) => m.createSheetController(sheetRef, host), (e) => { ctrlRef.current = null; throw e }) : SHEET.controller,
   }), [sheet, remote])
   if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} /></Suspense>
   if (sheet) {

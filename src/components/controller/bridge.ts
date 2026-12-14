@@ -33,14 +33,19 @@ export interface LegacyBridge {
 }
 
 /**
+ * The host's committed sheet viewer generation (OfficeDoc): `n` moves when the document changes or the sheet viewer
+ * leaves (unmount, or the paged viewer instead), before any new bridge publishes; `on` is the controller's wake-up.
+ * A call that waits for the first bridge is bound to it.
+ */
+export interface SheetHost { n: number; on?: () => void }
+
+/**
  * What InteractiveSheetDoc hands its lazy controller, replaced every commit. Sheet ids are the viewer's
  * (`sheetIdOf`); rows and columns are 0-based source coordinates.
  */
 export interface SheetBridge {
   /** Bumps when the document or its source changes. */
   epoch: number
-  /** The host's document this viewer shows: a call that waits for the first bridge is bound to it. */
-  document: object
   sheets(): Array<{ id: string; name: string }>
   activeSheet(): string
   /** Same path as a tab click. */
