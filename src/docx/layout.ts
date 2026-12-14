@@ -1574,6 +1574,9 @@ function attachFootnotesToPages(
   const noteMap = new Map(document.footnotes.map((n) => [n.id, n]))
   // Lines that did not fit on an earlier page continue at the top of the next page's note area.
   let carry: NoteEntry[] = []
+  // Pages in a row on which carried lines found no room; past the limit they are dropped, which bounds the work.
+  let stalled = 0
+  const STALL_LIMIT = 3
   for (const [pageIndex, page] of pages.entries()) {
     const lastPage = pageIndex === pages.length - 1
     const pageNoteIds = new Set<number>()
@@ -1632,13 +1635,15 @@ function attachFootnotesToPages(
         if (unit.table) page.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
         kept.push(unit)
         y += unit.heightPx
-      } else if (unit.table) {
-        // a table never splits across pages: one that does not fit is dropped, as before
+      } else if (unit.table || unit.heightPx > bottomY - margin - 12) {
+        // a table never splits across pages, and a line taller than any note area never fits: both are dropped
         overflow = true
       } else {
         next.push(...unit.entries)
       }
     }
+    stalled = carry.length > 0 && !kept.some((u) => u.carried) ? stalled + 1 : 0
+    if (stalled >= STALL_LIMIT && next.length > 0) { overflow = true; next.length = 0; stalled = 0 }
     carry = next
     if (overflow) pushNoteOverflow(page, 'footnote-overflow')
     const lines = kept.flatMap((u) => u.entries.map((e) => e.line))

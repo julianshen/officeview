@@ -151,6 +151,33 @@ describe('footnotes continue onto the next page', () => {
     expect(image.yPx + image.heightPx).toBeLessThanOrEqual(pages[1].heightPx - 96 + 1e-6)
   })
 
+  it('a footnote line taller than any note area is dropped and later notes still show', async () => {
+    const k = await fillerEndingWithRoom(45)
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    // a 9.5 inch picture: taller than the note area of any Letter page
+    const tall = `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="8686800"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="8686800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    const doc = await load(body(k + 1 + AFTER, { [k]: 1, [k + 3]: 2 }, k + 1), 624,
+      `<w:footnote w:id="1">${tall}</w:footnote><w:footnote w:id="2">${p(r('second note'))}</w:footnote>`,
+      { 'word/_rels/footnotes.xml.rels': `${REL_HEAD}<Relationship Id="rImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/note.png"/></Relationships>`, 'word/media/note.png': png })
+    const pages = layoutDocx(doc, measure())
+    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
+    expect(lineWords(pages[1].footnotes!.lines)).toEqual(['second', 'note'])
+    expect(pages.flatMap(page => page.images)).toHaveLength(0)
+  })
+
+  it('a continuation that finds no room for three pages is dropped', async () => {
+    // eight full pages of body: no page has room for a note line
+    const doc = await load(body(FILLERS * 4, { 0: 1 }))
+    doc.footnotes = [note(1, para(r(noteText.join(' '))))]
+    const pages = layoutDocx(doc, measure())
+    expect(pages.length).toBeGreaterThan(6)
+    const overflowAt = pages.map(page => (page.diagnostics ?? []).includes('footnote-overflow'))
+    // carried from page 1 and stalled on pages 2, 3 and 4: dropped there, never reported again
+    expect(overflowAt.indexOf(true)).toBe(3)
+    expect(overflowAt.lastIndexOf(true)).toBe(3)
+    expect(pages.every(page => !page.footnotes)).toBe(true)
+  })
+
   it('a footnote table that does not fit is dropped, not split', async () => {
     const k = await fillerEndingWithRoom(45)
     const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
