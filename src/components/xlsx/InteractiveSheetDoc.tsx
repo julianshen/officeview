@@ -24,7 +24,7 @@ import { useCanvasColors } from '../canvasColors'
  * copy read through the same source; the object path is unchanged.
  */
 import { tilePlanSource, WorkerViewportPlans } from './workerViewport'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
@@ -52,13 +52,15 @@ import {
 } from '../../xlsx/view/scrollWindow'
 import { SHEET_ZOOM_STEPS, dprBucket, keyboardSheetZoom, nearestZoomStep, pinchSheetZoom, wheelSheetZoom, zoomSheetAt } from '../../xlsx/view/sheetZoom'
 import { SheetNavigationSession, emptyGridSelection, navigateSelection, recordCounts, boundedSelectionText } from '../../xlsx/view/selection'
-import { FIND_PAGE_HITS, FindController, hitGeometry, navigateToHit, type FindHit, type FindInput, type FindOptions, type FindPublication } from '../../xlsx/view/find'
+import { FIND_PAGE_HITS, FIND_SCAN_LIMIT, FindController, hitGeometry, navigateToHit, type FindHit, type FindInput, type FindOptions, type FindPublication } from '../../xlsx/view/find'
 import type { StreamFindHit } from './streamText'
 import { createStreamA11yText, type StreamA11yMode, type StreamA11yText } from './streamA11y'
 import { LayoutCache, type CellLayoutHost, type LayoutAdmission } from '../../xlsx/view/textLayout'
 import { SharedMeasureContext } from './measureContext'
 import { createFrameHostSource } from '../../xlsx/view/frameHosts'
 import { cellDisplayText } from '../../xlsx/render'
+import type { SheetBridge } from '../controller/bridge'
+import { hubOf } from '../controller/sheetHub'
 import { SemanticPresentationCache, cfTextKeyFor, liveScopeFor, withCfDescription } from './formatPresentation'
 import { mainFormatBudget } from './mainFormatBudget'
 import type { EffectiveFormatScope, FormatBudget } from '../../xlsx/view/formatWorkspace'
@@ -229,6 +231,8 @@ export interface InteractiveSheetDocProps {
   remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
+  /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
+  controllerRef?: RefObject<SheetBridge | null>
 }
 
 // Document identity alone owns zoom reset (§10.1): a stable id per document object.
@@ -3510,6 +3514,99 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     session.activate(sheetId)
     setActiveSheetId(sheetId)
   }
+
+  // ---- viewer controller link (controller/sheet.ts) ----
+  /** Displayed text of the non-empty cells of `rect` that the person can see, row-major, as copy formats them. */
+  const controllerRead: SheetBridge['readCells'] = async (sheetId, rect, max, signal) => {
+    const sheetEntry = entryFor(sheetId)
+    // The read uses this entry's order and mask across awaits.
+    const release = holds.extra(sheetEntry)
+    const budget = mainFormatBudget(mainLedger, MAIN_THREAD_BUDGETS[budgetProfile])
+    const hasCf = remote ? remote.layout(sheetId).hasConditionalFormatting === true : !!sheetEntry.sheet.conditionalFormatting?.rules.length
+    const store = withUnavailableFormulas(source.store(sheetId))
+    const stamp = store.stamp
+    const cells: Array<{ row: number; col: number; text: string }> = []
+    const stop = () => { if (signal.aborted) throw new DOMException('the read was cancelled', 'AbortError') }
+    try {
+      for await (const page of store.scanPopulated({ range: { r0: rect.top, r1: rect.bottom, c0: rect.left, c1: rect.right }, limit: FIND_SCAN_LIMIT }, { signal, stamp })) {
+        stop()
+        if (page.error) throw new Error(page.error.message)
+        if (page.completeness !== 'complete') throw new Error('the sheet is still loading')
+        if (page.stamp.valueGen !== stamp.valueGen) throw new Error('the sheet changed during the read')
+        const shown = page.items.filter(cell => !cell.unavailable && sheetEntry.view.visibility.visible(sheetEntry.view.order.sourceToDisplay(cell.row)) && sheetEntry.metrics.cols.size(cell.col) > 0)
+        if (!shown.length) continue
+        const rects = coverCellsToRects(shown)
+        const scope = !hasCf ? undefined : remote
+          ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget)
+          : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
+        try {
+          stop()
+          for (const cell of shown) {
+            const base = styleForCell(sheetEntry, { ...cell, style: cellAt(sheetEntry, cell)?.style })
+            const text = cellDisplayText(sheetEntry.sheet, { value: cell.value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base })
+            if (!text) continue
+            if (cells.length === max) return { cells, truncated: true }
+            cells.push({ row: cell.row, col: cell.col, text })
+          }
+        } finally { scope?.dispose() }
+      }
+      return { cells, truncated: false }
+    } finally { release() }
+  }
+  const controllerReveal = (sheetId: string, row: number, col: number) => {
+    if (sheetId !== activeSheetId || !entry || !scroll) return
+    const request: NavigatorRequest = { addressSpace: 'source', at: { row, col } }
+    if (navigateSelection(session.get(sheetId).selection, entry.metrics, request, entry.view).kind === 'hidden') return
+    onNavigate(request)
+  }
+  const controllerInView = (sheetId: string, row: number, col: number): boolean => {
+    if (sheetId !== activeSheetId || !entry || !scroll) return false
+    const box = entry.metrics.sourceCellToLogical({ row, col })
+    if (!box || box.width <= 0 || box.height <= 0) return false
+    const regions = paneRegions(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport)
+    return regions.some(region => {
+      const pane = regions.length > 1
+        ? { x: region.origin.x + region.clip.x / scroll.zoom, y: region.origin.y + region.clip.y / scroll.zoom, width: region.clip.width / scroll.zoom, height: region.clip.height / scroll.zoom }
+        : visibleLogicalViewport(scroll, viewport)
+      return box.x < pane.x + pane.width && box.x + box.width > pane.x && box.y < pane.y + pane.height && box.y + box.height > pane.y
+    })
+  }
+  const controllerRef = props.controllerRef
+  const hub = controllerRef ? hubOf(controllerRef) : null
+  // One epoch per mounted viewer: the wrapper remounts it for each document and source.
+  const [controllerEpoch] = useState(() => hub ? ++hub.epoch : 0)
+  const publishedBridge = useRef<SheetBridge | null>(null)
+  useLayoutEffect(() => {
+    if (!controllerRef || !hub) return
+    const bridge: SheetBridge = {
+      epoch: controllerEpoch,
+      sheets: () => sheetTabs,
+      activeSheet: () => activeSheetId,
+      activate: onSheetChange,
+      activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
+      copyAllowed: () => allowCopy,
+      readCells: controllerRead,
+      reveal: controllerReveal,
+      cellInView: controllerInView,
+      query: () => query,
+      setQuery,
+      hits: () => (page?.hits ?? []).map(hit => ({ sheetId: hit.sheetId, row: hit.source.row, col: hit.source.col, text: hit.text })),
+      totalKnown: () => page?.totalKnown,
+      complete: () => !!page?.complete,
+      activeHit: () => activeHit,
+      setActiveHit: (index) => { activeRef.current = index; setActiveHit(index) },
+      subscribe: hub.subscribe,
+    }
+    controllerRef.current = publishedBridge.current = bridge
+    hub.notify()
+    return () => { if (controllerRef.current === bridge) controllerRef.current = null }
+  })
+  // On unmount a waiting controller call hears that this viewer's bridge is gone; a newer viewer's stays.
+  useEffect(() => () => {
+    if (!controllerRef || !hub) return
+    if (controllerRef.current === publishedBridge.current) controllerRef.current = null
+    hub.notify()
+  }, [controllerRef, hub])
 
   const zoom = scroll?.zoom ?? 1
   // Stream F: on a coarse pointer or a narrow pane the zoom controls dock into the

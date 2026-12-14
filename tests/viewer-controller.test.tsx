@@ -83,15 +83,14 @@ describe('the viewer handle controller()', () => {
     utils.unmount()
   })
 
-  test('controller() on an interactive sheet rejects not-supported until stage 2', async () => {
+  test('controller() on an interactive sheet resolves the sheet controller (tests/sheet-controller.test.tsx)', async () => {
     h.pages = null
     const book = await parseXlsx(await OfficePackage.load(await buildXlsx([{ name: 'S1', rows: [{ r: 1, cells: [{ ref: 'A1', v: 'x' }] }] }])))
     const ref = createRef<OfficeViewerHandle>()
     const utils = render(<OfficeDoc ref={ref} document={book} interactiveSheets />)
     await waitFor(() => expect(ref.current).toBeTruthy())
-    const failure = await ref.current!.controller().then(() => null, (e: unknown) => e)
-    expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message.startsWith('not-supported')).toBe(true)
+    const controller = await ref.current!.controller()
+    expect(await controller.outline()).toMatchObject({ kind: 'sheets', sheets: ['S1'] })
     utils.unmount()
   })
 })

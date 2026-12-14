@@ -31,3 +31,32 @@ export interface LegacyBridge {
   /** Called after each commit and each page tracking change. */
   subscribe(fn: () => void): () => void
 }
+
+/**
+ * What InteractiveSheetDoc hands its lazy controller, replaced every commit. Sheet ids are the viewer's
+ * (`sheetIdOf`); rows and columns are 0-based source coordinates.
+ */
+export interface SheetBridge {
+  /** Bumps when the document or its source changes. */
+  epoch: number
+  sheets(): Array<{ id: string; name: string }>
+  activeSheet(): string
+  /** Same path as a tab click. */
+  activate(id: string): void
+  activeCell(): { row: number; col: number } | undefined
+  copyAllowed(): boolean
+  /** Displayed text of non-empty visible cells in rect, row-major, stopping at `max`; in-memory and worker-backed alike. */
+  readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; truncated: boolean }>
+  /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */
+  reveal(id: string, row: number, col: number): void
+  cellInView(id: string, row: number, col: number): boolean
+  query(): string
+  setQuery(q: string): void
+  hits(): ReadonlyArray<{ sheetId: string; row: number; col: number; text: string }>
+  totalKnown(): number | undefined
+  complete(): boolean
+  activeHit(): number
+  setActiveHit(i: number): void
+  /** Called after each commit, and when the viewer unmounts. */
+  subscribe(fn: () => void): () => void
+}
