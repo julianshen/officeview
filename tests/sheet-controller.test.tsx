@@ -688,6 +688,17 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller search (%s
     expect(await c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
   })
 
+  test('a call returns after the viewer\'s own reveal: showMatch on the shown sheet selects its cell; a goTo after search stays', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, await FIND())
+    expect(await c.search('a')).toMatchObject({ total: 4, matches: [{ cell: 'A1' }, { cell: 'A3' }, { cell: 'A1' }, { cell: 'AO500' }] })
+    expect(await c.goTo({ sheet: 'Side' })).toMatchObject({ sheet: 'Side' })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(c.where()).toMatchObject({ sheet: 'Side' })
+    expect(await c.goTo({ sheet: 'Main' })).toMatchObject({ sheet: 'Main' })
+    expect(await c.showMatch(1)).toEqual({ page: 0 })
+    expect(c.where()).toMatchObject({ sheet: 'Main', cell: 'A3' })
+  })
+
   test('input errors: empty query, caseSensitive', FIRST_PAINT_TEST, async () => {
     const { c } = await mountBytes(mode, await FIND())
     expect(await c.search('   ')).toMatchObject({ error: 'empty-query' })
@@ -730,6 +741,43 @@ function finding(over: Partial<SheetBridge> = {}) {
 const APPLES = [hit('s1', 0, 0, 'apple pie', 0, 5), hit('s2', 0, 0, 'side apple', 5, 10)]
 
 describe('sheet controller search races (stub bridge)', () => {
+  test('the controller\'s query is its own only until the viewer shows another: retyped or cleared by the person, it is the person\'s', async () => {
+    const { c, set } = finding()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    set({ query: 'omega', settled: true, hits: [] })
+    set({ query: 'apple', settled: true, hits: APPLES })
+    c.clearSearch()
+    set({ query: '', hits: [], active: -1 })
+    set({ query: 'kiwi', settled: true, hits: [] })
+    set({ query: '' })
+    const searches = events.filter((e) => e.type === 'search')
+    expect(searches).toEqual([
+      { type: 'search', query: 'apple', total: 2, source: 'user' },
+      { type: 'search', query: 'omega', total: 0, source: 'user' },
+      { type: 'search', query: 'apple', total: 2, source: 'user' },
+      { type: 'search', query: '', total: 0, source: 'controller' },
+      { type: 'search', query: 'kiwi', total: 0, source: 'user' },
+      { type: 'search', query: '', total: 0, source: 'user' },
+    ])
+  })
+
+  test('a tab click while the controller\'s query still searches is the person\'s, even onto the old page\'s hit', async () => {
+    const { c, set, setQuery } = finding()
+    set({ query: 'old', hits: [hit('s2', 0, 0, 'old', 0, 3)], active: 0 })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const pending = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('apple'))
+    set({})
+    set({ sheet: 's2' })
+    expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'user' })
+    set({ settled: true, hits: APPLES, active: 0, sheet: 's1' })
+    expect(await pending).toMatchObject({ total: 2 })
+  })
+
   test('the person types during the search wait: search-changed, the person\'s query kept, their later move is theirs', async () => {
     const { c, set, setQuery, state } = finding()
     const events: ViewerEvent[] = []

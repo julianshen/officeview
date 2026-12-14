@@ -40,8 +40,9 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
   let attached = !!ref.current
   const claims = new Set<Claim>()
-  // The query the controller last set: the viewer's search events for it are the controller's.
-  let mine: { epoch: number; query: string } | undefined
+  // The query the controller last set: the viewer's search events for it are the controller's, until the viewer,
+  // having shown it, shows another query.
+  let mine: { epoch: number; query: string; shown: boolean } | undefined
   // The last search's loaded page, as returned: showMatch(n) indexes it.
   let searched: { epoch: number; query: string; hits: Hit[] } | undefined
   let seen: { epoch: number; active: string; search: string } | undefined
@@ -157,6 +158,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
       emit({ type: 'document', source: 'user' })
       return
     }
+    if (mine && (mine.epoch !== b.epoch || (mine.shown && b.query() !== mine.query))) mine = undefined
+    else if (mine && b.query() === mine.query) mine.shown = true
     const key = searchKey(b)
     if (key !== undefined && key !== seen.search) {
       seen.search = key
@@ -169,7 +172,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
     const index = b.sheets().findIndex((s) => s.id === active)
     if (index < 0) return
     const shown = b.hits()[b.activeHit()]
-    const claim = [...claims].find((c) => c.epoch === b.epoch && (c.id === active || (c.query !== undefined && c.query === b.query() && shown?.sheetId === active)))
+    const claim = [...claims].find((c) => c.epoch === b.epoch && (c.id === active || (c.query !== undefined && c.query === b.query() && b.searchSettled() && shown?.sheetId === active)))
     if (claim) claims.delete(claim)
     emit({ type: 'navigate', page: index, source: claim ? 'controller' : 'user' })
   }
@@ -225,7 +228,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
       if ('error' in b) return b
       const epoch = b.epoch, prior = b.query()
       searched = undefined
-      mine = { epoch, query }
+      mine = { epoch, query, shown: prior === query }
       // The viewer reveals its active hit when the page arrives: a tab change onto its sheet is this search's.
       const claim: Claim = { epoch, query }
       claims.add(claim)
@@ -296,7 +299,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
       searched = undefined
       const b = ref.current
       if (!b) return
-      mine = { epoch: b.epoch, query: '' }
+      mine = { epoch: b.epoch, query: '', shown: false }
       b.setQuery('')
     },
 
