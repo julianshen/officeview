@@ -27,7 +27,7 @@ import { isViewerUiTarget } from './xlsx/gridEvents'
 import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
 import type { PublishedTracking } from './paged/usePageTracking'
-import type { LegacyBridge } from './controller/bridge'
+import type { LegacyBridge, SheetBridge, SheetHost } from './controller/bridge'
 import type { ViewerController } from './controller/types'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
@@ -1003,7 +1003,7 @@ const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 // A spreadsheet viewer is never presentable: the ref still gets a handle that says so (PR #18 review 3).
 const SHEET: OfficeViewerHandle = {
   present: () => Promise.reject(new SlideShowError('not-presentable')),
-  controller: () => Promise.reject(new Error('not-supported: controller for sheets and streamed documents arrives in stage 2')),
+  controller: () => Promise.reject({ error: 'not-supported', message: 'streamed documents have no controller yet' }),
 }
 
 // §6.3 dispatch: a remote document never reaches the local painters.
@@ -1021,12 +1021,19 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   // A streamed deck presents through its (lazy) view while mounted; until then, and
   // for a spreadsheet, the handle says not-presentable. The legacy viewer sets its own.
   const remoteStart = useRef<OfficeViewerHandle['present']>(null)
-  useImperativeHandle(sheet || remote ? ref : null, () => ({ present: (o) => remoteStart.current?.(o) ?? SHEET.present(), controller: SHEET.controller }), [])
+  const sheetRef = useRef<SheetBridge>(null)
+  const host = useRef<SheetHost>({ n: 0 }).current
+  useLayoutEffect(() => { host.up = sheet; return () => { host.up = false; host.n++; host.on?.() } }, [document, sheet])
+  const ctrlRef = useRef<Promise<ViewerController>>(null)
+  useImperativeHandle(sheet || remote ? ref : null, () => ({
+    present: (o) => remoteStart.current?.(o) ?? SHEET.present(),
+    controller: sheet ? () => ctrlRef.current ??= import('./controller/sheet').then((m) => m.createSheetController(sheetRef, host), (e) => { ctrlRef.current = null; throw e }) : SHEET.controller,
+  }), [sheet, remote])
   if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} /></Suspense>
   if (sheet) {
     return (
       <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
-        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} />
+        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} controllerRef={sheetRef} />
       </Suspense>
     )
   }

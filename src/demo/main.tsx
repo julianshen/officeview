@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { OfficeFile } from '../components/OfficeFile'
 import type { OfficeViewerHandle } from '../components/present'
 import type { ViewerController, ViewerEvent } from '../components/controller/types'
+import { followController } from './followController'
 import '../styles/officeview.css'
 import { buildDocx, buildXlsx, buildPptx, type DocxCellSpec, type DocxParaSpec, type DocxTableSpec } from '../testdata/ooxml-builders'
 import { buildOdt, odfDecimalListStyle, odfWriterHeadingStyles } from '../testdata/odf-builders'
@@ -308,13 +309,15 @@ const SAMPLES: Sample[] = [
 const CONTROLLER_PANEL = new URLSearchParams(window.location.search).has('controller')
 
 /** Developer panel (`?controller`): drives OfficeViewerHandle.controller() for runtime checks. UI page/match numbers are 1-based, the controller's are 0-based. */
-function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar, onHideFind }: {
+function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar, onHideFind, interactive, onInteractive }: {
   viewer: RefObject<OfficeViewerHandle | null>
   loaded: unknown
   hideToolbar: boolean
   hideFind: boolean
   onHideToolbar: (v: boolean) => void
   onHideFind: (v: boolean) => void
+  interactive: boolean
+  onInteractive: (v: boolean) => void
 }) {
   const [result, setResult] = useState<unknown>(null)
   const [events, setEvents] = useState<ViewerEvent[]>([])
@@ -323,6 +326,8 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [match, setMatch] = useState('1')
   const [reveal, setReveal] = useState(false)
+  const [sheet, setSheet] = useState('')
+  const [range, setRange] = useState('A1:C5')
 
   const withController = async (fn: (c: ViewerController) => unknown) => {
     try {
@@ -330,25 +335,22 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
       if (!c) { setResult({ error: 'no viewer' }); return }
       setResult(await fn(c))
     } catch (e) {
-      setResult({ thrown: e instanceof Error ? e.message : String(e) })
+      setResult({ thrown: e instanceof Error ? e.message : e })
     }
   }
 
   useEffect(() => {
     if (loaded === null) return
-    let off: (() => void) | undefined
-    let live = true
-    void (async () => {
-      try {
-        const c = await viewer.current?.controller()
-        if (!c || !live) return
-        off = c.on((e) => setEvents((prev) => [...prev, e].slice(-5)))
-      } catch { /* no controller yet: the next load re-subscribes */ }
-    })()
-    return () => { live = false; off?.() }
-  }, [viewer, loaded])
+    return followController(() => viewer.current?.controller(), (e) => setEvents((prev) => [...prev, e].slice(-5)))
+  }, [viewer, loaded, interactive])
 
   const num = (v: string) => Math.max(0, (Number.parseInt(v, 10) || 1) - 1)
+  /** The sheet input: all digits is a 1-based number, anything else a name; empty is the current sheet, else the first. */
+  const sheetArg = (c: ViewerController): string | number => {
+    const v = sheet.trim()
+    if (v === '') return c.where().sheet ?? 0
+    return /^\d+$/.test(v) ? num(v) : v
+  }
   const show = JSON.stringify(result, (k, v: unknown) => (k === 'text' && typeof v === 'string' && v.length > 300 ? `${v.slice(0, 300)}… (${v.length} chars)` : v), 1)
   const box = { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' as const }
   const inp = { width: 70, font: 'inherit' }
@@ -361,6 +363,14 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
       <div style={box}>
         <input data-testid="ctl-goto-input" aria-label="page" type="number" min={1} value={page} onChange={(e) => setPage(e.target.value)} style={inp} />
         <button data-testid="ctl-goto" onClick={() => void withController((c) => c.goTo({ page: num(page) }))}>Go to page</button>
+      </div>
+      <div style={box}>
+        <input data-testid="ctl-sheet-input" aria-label="sheet" value={sheet} onChange={(e) => setSheet(e.target.value)} style={{ ...inp, width: 110 }} />
+        <button data-testid="ctl-goto-sheet" onClick={() => void withController((c) => { const v = sheet.trim(); return c.goTo({ sheet: /^\d+$/.test(v) ? num(v) : v }) })}>Go to sheet</button>
+      </div>
+      <div style={box}>
+        <input data-testid="ctl-range-input" aria-label="range" value={range} onChange={(e) => setRange(e.target.value)} style={{ ...inp, width: 110 }} />
+        <button data-testid="ctl-cells" onClick={() => void withController((c) => c.cells(sheetArg(c), range, { reveal }))}>Cells</button>
       </div>
       <div style={box}>
         <input data-testid="ctl-search-input" aria-label="query" value={query} onChange={(e) => setQuery(e.target.value)} style={{ ...inp, width: 110 }} />
@@ -378,6 +388,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
       <div style={box}>
         <label><input data-testid="ctl-hide-toolbar" type="checkbox" checked={hideToolbar} onChange={(e) => onHideToolbar(e.target.checked)} /> Hide toolbar</label>
         <label><input data-testid="ctl-hide-find" type="checkbox" checked={hideFind} onChange={(e) => onHideFind(e.target.checked)} /> Hide find bar</label>
+        <label><input data-testid="ctl-interactive" type="checkbox" checked={interactive} onChange={(e) => onInteractive(e.target.checked)} /> Interactive sheets</label>
       </div>
       <pre data-testid="controller-log" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {`result: ${show ?? 'undefined'}\nevents (last 5):\n${events.map((e) => JSON.stringify(e)).join('\n')}`}
@@ -395,6 +406,7 @@ function App() {
   const viewerRef = useRef<OfficeViewerHandle>(null)
   const [hideToolbar, setHideToolbar] = useState(false)
   const [hideFind, setHideFind] = useState(false)
+  const [interactive, setInteractive] = useState(false)
 
   const openSample = async (s: Sample) => {
     setBusy(true)
@@ -462,14 +474,14 @@ function App() {
             {...(watermarkMode
               ? { watermark: { text: 'CONFIDENTIAL', placement: 'tile' as const, rotate: -45, opacity: 0.18 } }
               : {})}
-            {...(CONTROLLER_PANEL ? { showToolbar: !hideToolbar, showSearch: !hideFind } : {})}
+            {...(CONTROLLER_PANEL ? { showToolbar: !hideToolbar, showSearch: !hideFind, interactiveSheets: interactive } : {})}
             background="#22252d"
             style={{ minHeight: '60dvh' }}
           />
         )}
       </main>
       {CONTROLLER_PANEL && (
-        <ControllerPanel viewer={viewerRef} loaded={data} hideToolbar={hideToolbar} hideFind={hideFind} onHideToolbar={setHideToolbar} onHideFind={setHideFind} />
+        <ControllerPanel viewer={viewerRef} loaded={data} hideToolbar={hideToolbar} hideFind={hideFind} onHideToolbar={setHideToolbar} onHideFind={setHideFind} interactive={interactive} onInteractive={setInteractive} />
       )}
     </div>
   )

@@ -24,7 +24,7 @@ import { useCanvasColors } from '../canvasColors'
  * copy read through the same source; the object path is unchanged.
  */
 import { tilePlanSource, WorkerViewportPlans } from './workerViewport'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
@@ -52,13 +52,15 @@ import {
 } from '../../xlsx/view/scrollWindow'
 import { SHEET_ZOOM_STEPS, dprBucket, keyboardSheetZoom, nearestZoomStep, pinchSheetZoom, wheelSheetZoom, zoomSheetAt } from '../../xlsx/view/sheetZoom'
 import { SheetNavigationSession, emptyGridSelection, navigateSelection, recordCounts, boundedSelectionText } from '../../xlsx/view/selection'
-import { FIND_PAGE_HITS, FindController, hitGeometry, navigateToHit, type FindHit, type FindInput, type FindOptions, type FindPublication } from '../../xlsx/view/find'
+import { FIND_PAGE_HITS, FIND_SCAN_LIMIT, FindController, hitGeometry, navigateToHit, type FindHit, type FindInput, type FindOptions, type FindPublication } from '../../xlsx/view/find'
 import type { StreamFindHit } from './streamText'
 import { createStreamA11yText, type StreamA11yMode, type StreamA11yText } from './streamA11y'
 import { LayoutCache, type CellLayoutHost, type LayoutAdmission } from '../../xlsx/view/textLayout'
 import { SharedMeasureContext } from './measureContext'
 import { createFrameHostSource } from '../../xlsx/view/frameHosts'
 import { cellDisplayText } from '../../xlsx/render'
+import type { SheetBridge } from '../controller/sheetBridge'
+import { hubOf } from '../controller/sheetHub'
 import { SemanticPresentationCache, cfTextKeyFor, liveScopeFor, withCfDescription } from './formatPresentation'
 import { mainFormatBudget } from './mainFormatBudget'
 import type { EffectiveFormatScope, FormatBudget } from '../../xlsx/view/formatWorkspace'
@@ -110,7 +112,7 @@ import { sheetSourceOf, type ViewerSheetSource } from './viewerSource'
 import { streamSheetGeometry } from '../../xlsx/view/streamGeometry'
 import { documentWithDrawings, drawingNotices, sheetWithDrawings } from '../../worker/viewerRemoteDrawings'
 import { documentWithSparklines, sheetWithSparklines, sheetWithoutResolvedSparklines, sparklineNotices } from '../../worker/viewerRemoteSparklines'
-import { sheetWithRegionStyles, sheetWithoutRegionStyles } from '../../worker/viewerRemoteRegionStyles'
+import { regionStylesSettled, sheetWithRegionStyles, sheetWithoutRegionStyles } from '../../worker/viewerRemoteRegionStyles'
 import { pagedSheetGeometry } from './pagedGeometry'
 import type { LedgerHold } from '../../xlsx/view/mainLedger'
 import { DisplayHolds } from './displayHolds'
@@ -126,7 +128,8 @@ import { tileLogicalBox, tileRangeFor, TILE_PREFETCH_RING } from '../../xlsx/vie
 import { sparklineInvalidationBox } from '../../xlsx/view/sparklineInvalidation'
 import type { ValueOverlay } from '../../xlsx/view/contracts'
 import { cfRulesVersion } from '../../xlsx/view/pagedSource'
-import { invalidateRegionStyles, regionStylesFor } from '../../xlsx/tableStyleLoader'
+import { ensureTableStyleEngine, invalidateRegionStyles, regionStylesFor } from '../../xlsx/tableStyleLoader'
+import { sheetHasRegionStyles } from '../../xlsx/pivots/stub'
 import { pivotRuntimeFor } from '../../xlsx/pivotLoader'
 // Type-only: the pivot controls (client, layer, menus) are a lazy chunk loaded on a sheet with pivots (Task 28).
 import type * as PivotUi from './pivot/PivotButtonLayer'
@@ -229,6 +232,8 @@ export interface InteractiveSheetDocProps {
   remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
+  /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
+  controllerRef?: RefObject<SheetBridge | null>
 }
 
 // Document identity alone owns zoom reset (§10.1): a stable id per document object.
@@ -325,6 +330,8 @@ const STALE_UNSUPPORTED = 'Shows its saved value: it reads a changed pivot table
 const STALE_OUTDATED = 'May be out of date: it reads a changed pivot table, and recalculating it would take too long.'
 const PAGED_PRINT_MESSAGE = 'This spreadsheet cannot be printed from the large-file view: neither its cells nor its drawings are printed. Copy a selected range instead.'
 const MAX_FONT_NOTICE_FAMILIES = 3
+/** How often a controller read prepares a page's CF text scope before it fails. */
+const CONTROLLER_CF_ATTEMPTS = 3
 /** Print rules scoped to one viewer instance: its screen and floating chrome
  * never print; its print container does. */
 function sheetPrintCss(id: string): string {
@@ -1911,6 +1918,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const [page, setPage] = useState<FindPublication | null>(null)
   const [activeHit, setActiveHit] = useState(-1)
   const [searching, setSearching] = useState(false)
+  // The find generation (searchGen) whose search last published a page or failed: the controller's "settled".
+  const [settledGeneration, setSettledGeneration] = useState(-1)
   const [announcement, setAnnouncement] = useState('')
   const [inspection, setInspection] = useState<HiddenCellInspection | undefined>(undefined)
   const inspectHidden = (sheetId: string, target: SourceCell, reason: string) =>
@@ -1955,6 +1964,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // Only an empty query cancels: whitespace is a literal search (core/search parity).
     if (query.length === 0) { finder.cancel(); runArgs.current = null; setPage(null); setActiveHit(-1); setSearching(false); return }
     let cancelled = false, run: Promise<FindPublication | null> | undefined, searched: Array<() => void> = []
+    const generation = searchGen.current
     setSearching(true)
     const start = () => {
       const input = findInput()
@@ -1991,9 +2001,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         setPage(published)
         setActiveHit(activeRef.current)
         setSearching(false)
+        setSettledGeneration(generation)
       }).catch(error => {
         if (cancelled) return
         setSearching(false)
+        setSettledGeneration(generation)
         pageRef.current = null
         activeRef.current = -1
         setPage(null)
@@ -2131,6 +2143,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
   /** The `onSelection` seam: called after each committed selection change. */
   const selectionCommitted = (sheetId: string) => props.onSelection?.(sheetId, session.get(sheetId).selection)
+  // The query last asked for (committed or not) and how many edits asked for one: the controller's query revision.
+  const typed = useRef({ text: '', rev: 0 })
+  /** The find bar's input: steps queued for the old query are dropped at once. */
+  const typeQuery = (text: string) => { searchGen.current++; typed.current = { text, rev: typed.current.rev + 1 }; setQuery(text) }
   const goToHit = (hit: FindHit) => {
     if (!sheetIds.includes(hit.sheetId)) return
     cancelCopy()
@@ -3511,6 +3527,160 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     setActiveSheetId(sheetId)
   }
 
+  // ---- viewer controller link (controller/sheet.ts) ----
+  /**
+   * The CF text scope of a controller read. A scope missing for any reason but "no rules here" (a generation that moved
+   * while the workbook settles, a failed preparation) is retried, then fails the read: never base text in place of what
+   * the person sees.
+   */
+  const controllerScope = async (sheetEntry: SheetEntry, sheetId: string, rects: SourceRect[], signal: AbortSignal, budget: FormatBudget): Promise<EffectiveFormatScope | undefined> => {
+    for (let attempt = 0; attempt < CONTROLLER_CF_ATTEMPTS; attempt++) {
+      let empty = false
+      const scope = remote
+        ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget, undefined, () => { empty = true })
+        : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
+      if (signal.aborted) { scope?.dispose(); throw new DOMException('the read was cancelled', 'AbortError') }
+      if (scope || empty) return scope
+    }
+    throw new Error('the conditional formats of the sheet could not be prepared')
+  }
+  /**
+   * A worker-backed sheet's table and pivot styles are what the painter applies now. Asking starts their load, and
+   * first the sheet's structure load: until it completes, the layout that says whether the sheet has any is a placeholder.
+   */
+  const controllerStylesReady = (sheetId: string) => {
+    if (!remote) return true
+    if (remote.loadState(sheetId).completeness === 'loading') return false
+    const layout = remote.layout(sheetId)
+    return (!layout.hasRegionStyles || regionStylesSettled(remote.regionStyles(sheetId))) && (!layout.hasPivotDisplay || regionStylesSettled(remote.pivotDisplay(sheetId)))
+  }
+  /** Displayed text of the non-empty cells of `rect` that the person can see, row-major, as copy formats them. */
+  const controllerRead: SheetBridge['readCells'] = async (sheetId, rect, max, signal) => {
+    // Never base formats in place of a table or pivot style still loading, or evicted during the read.
+    const stale = () => new Error('the table and pivot styles of the sheet are still loading')
+    if (!controllerStylesReady(sheetId)) throw stale()
+    const sheetEntry = entryFor(sheetId)
+    const styled = sheetEntry.sheet
+    // The read uses this entry's order and mask across awaits.
+    const release = holds.extra(sheetEntry)
+    const budget = mainFormatBudget(mainLedger, MAIN_THREAD_BUDGETS[budgetProfile])
+    const hasCf = remote ? remote.layout(sheetId).hasConditionalFormatting === true : !!sheetEntry.sheet.conditionalFormatting?.rules.length
+    const store = withUnavailableFormulas(source.store(sheetId))
+    const stamp = store.stamp
+    const cells: Array<{ row: number; col: number; text: string }> = []
+    const unavailable: Array<{ row: number; col: number }> = []
+    const result = (truncated: boolean) => ({ cells, ...(unavailable.length ? { unavailable } : {}), truncated })
+    const stop = () => { if (signal.aborted) throw new DOMException('the read was cancelled', 'AbortError') }
+    const range = { r0: rect.top, r1: rect.bottom, c0: rect.left, c1: rect.right }
+    try {
+      // A resident sheet's table and pivot layer is built when its assets load, which a never-shown sheet's have not.
+      if (!remote && sheetHasRegionStyles(styled) && !styled.regionStylesResolved) {
+        await ensureTableStyleEngine([styled], signal)
+        stop()
+        if (!styled.regionStylesResolved) throw stale()
+      }
+      // A store may end an iteration with a continuation cursor (contracts §4.1): follow it, as find does.
+      let cursor: string | undefined
+      for (;;) {
+        let next: string | undefined
+        for await (const page of store.scanPopulated({ range, limit: FIND_SCAN_LIMIT, ...(cursor !== undefined ? { cursor } : {}) }, { signal, stamp })) {
+          stop()
+          if (page.error) throw new Error(page.error.message)
+          if (page.completeness !== 'complete') throw new Error('the sheet is still loading')
+          if (page.stamp.valueGen !== stamp.valueGen) throw new Error('the sheet changed during the read')
+          next = page.nextCursor
+          const seen = page.items.filter(cell => sheetEntry.view.visibility.visible(sheetEntry.view.order.sourceToDisplay(cell.row)) && sheetEntry.metrics.cols.size(cell.col) > 0)
+          const shown = seen.filter(cell => !cell.unavailable)
+          const scope = !shown.length || !hasCf ? undefined : await controllerScope(sheetEntry, sheetId, coverCellsToRects(shown), signal, budget)
+          try {
+            stop()
+            if (sheetEntry.sheet !== styled) throw stale()
+            for (const cell of seen) {
+              if (cell.unavailable) {
+                if (cells.length + unavailable.length === max) return result(true)
+                unavailable.push({ row: cell.row, col: cell.col })
+                continue
+              }
+              const base = styleForCell(sheetEntry, { ...cell, style: cellAt(sheetEntry, cell)?.style })
+              const text = cellDisplayText(sheetEntry.sheet, { value: cell.value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base })
+              if (!text) continue
+              if (cells.length + unavailable.length === max) return result(true)
+              cells.push({ row: cell.row, col: cell.col, text })
+            }
+          } finally { scope?.dispose() }
+        }
+        if (next === undefined) return result(false)
+        if (next === cursor) throw new Error('the sheet read made no progress')
+        cursor = next
+      }
+    } finally { release() }
+  }
+  const controllerReveal = (sheetId: string, row: number, col: number) => {
+    if (sheetId !== activeSheetId || !entry || !scroll) return
+    const request: NavigatorRequest = { addressSpace: 'source', at: { row, col } }
+    if (navigateSelection(session.get(sheetId).selection, entry.metrics, request, entry.view).kind === 'hidden') return
+    onNavigate(request)
+  }
+  const controllerInView = (sheetId: string, row: number, col: number): boolean => {
+    if (sheetId !== activeSheetId || !entry || !scroll) return false
+    const box = entry.metrics.sourceCellToLogical({ row, col })
+    if (!box || box.width <= 0 || box.height <= 0) return false
+    const regions = paneRegions(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport)
+    return regions.some(region => {
+      const pane = regions.length > 1
+        ? { x: region.origin.x + region.clip.x / scroll.zoom, y: region.origin.y + region.clip.y / scroll.zoom, width: region.clip.width / scroll.zoom, height: region.clip.height / scroll.zoom }
+        : visibleLogicalViewport(scroll, viewport)
+      return box.x < pane.x + pane.width && box.x + box.width > pane.x && box.y < pane.y + pane.height && box.y + box.height > pane.y
+    })
+  }
+  const controllerRef = props.controllerRef
+  const hub = controllerRef ? hubOf(controllerRef) : null
+  // One epoch per mounted viewer: the wrapper remounts it for each document and source.
+  const [controllerEpoch] = useState(() => hub ? ++hub.epoch : 0)
+  const publishedBridge = useRef<SheetBridge | null>(null)
+  useLayoutEffect(() => {
+    if (!controllerRef || !hub) return
+    const bridge: SheetBridge = {
+      epoch: controllerEpoch,
+      sheets: () => sheetTabs,
+      activeSheet: () => activeSheetId,
+      activate: onSheetChange,
+      activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
+      copyAllowed: () => allowCopy,
+      readCells: controllerRead,
+      stylesReady: controllerStylesReady,
+      reveal: controllerReveal,
+      cellInView: controllerInView,
+      query: () => query,
+      queryRev: () => typed.current.rev,
+      setQuery: (text) => { if (text !== typed.current.text) typeQuery(text) },
+      searchSettled: () => query.length === 0 || settledGeneration === searchGen.current,
+      searchError: () => searchFailure,
+      hits: () => (page?.hits ?? []).map(hit => ({ sheetId: hit.sheetId, row: hit.source.row, col: hit.source.col, text: hit.text, start: hit.start, end: hit.end })),
+      totalKnown: () => page?.totalKnown,
+      complete: () => !!page?.complete,
+      activeHit: () => activeHit,
+      // The reveal effect runs on a change only: an active hit asked for again is revealed here.
+      setActiveHit: (index) => {
+        const hit = page?.hits[index]
+        if (!hit) return
+        if (index === activeRef.current && pageRef.current === page) { goToHit(hit); return }
+        activeRef.current = index
+        setActiveHit(index)
+      },
+      subscribe: hub.subscribe,
+    }
+    controllerRef.current = publishedBridge.current = bridge
+    hub.notify()
+    return () => { if (controllerRef.current === bridge) controllerRef.current = null }
+  })
+  // On unmount a waiting controller call hears that this viewer's bridge is gone; a newer viewer's stays.
+  useEffect(() => () => {
+    if (!controllerRef || !hub) return
+    if (controllerRef.current === publishedBridge.current) controllerRef.current = null
+    hub.notify()
+  }, [controllerRef, hub])
+
   const zoom = scroll?.zoom ?? 1
   // Stream F: on a coarse pointer or a narrow pane the zoom controls dock into the
   // toolbar; floating, they covered visible cells on a phone.
@@ -3593,7 +3763,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         {showZoomControls && dockZoom && !menuZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
         {showSearch && (
           <div data-officeview-ui="sheet-search" className="ov:flex ov:items-center ov:justify-end ov:grow ov:basis-[min-content] ov:min-w-0 ov:max-w-full">
-            <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
+            <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={typeQuery} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
               countLabel={countLabel} note={searchNote}
               failure={!page ? searchFailure : undefined}
               indexing={searching} onPrev={() => void stepHit(-1)} onNext={() => void stepHit(1)} />

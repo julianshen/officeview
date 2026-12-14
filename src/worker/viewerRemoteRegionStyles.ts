@@ -49,6 +49,12 @@ const empty = (): PagedRegionStyleState => ({ state: 'waiting', gen: 0, diagnost
 
 /** Tables and pivots the payload lays out, and the pivot styles it carries. */
 const layerCountOf = (payload: RemoteRegionStyles | RemotePivotDisplay) => 'pivotTables' in payload ? payload.pivotTables.length + payload.pivotStyles.length : payload.tables.length
+/**
+ * Whether the layer the painter applies is final: the metadata failed (base styles are what is painted), or it is ready
+ * with its decoded layer when it lays anything out (an evicted layer is being rebuilt).
+ */
+export const regionStylesSettled = (state: PagedRegionStyleState): boolean =>
+  state.state === 'failed' || (state.state === 'ready' && (!state.payload || !layerCountOf(state.payload) || !!state.layer))
 /** The decoded layer's fixed charge; buildLayer adds each pivot's saved layout (tableStyles/remoteLayer.ts). */
 const layerBytesOf = regionLayerFixedBytes
 

@@ -42,7 +42,8 @@ Each stage is its own PR. Stage 1 is detailed below; Stages 2–5 get detailed t
 | Stage | Delivers | Spec parts |
 |---|---|---|
 | 1 | `controller()` on the handle; legacy viewer controller (docx/odt/rtf, pptx): outline, text, search, showMatch, clearSearch, goTo, where, on | A, C (local) |
-| 2 | Controller for default xlsx pages and interactive/worker-backed sheets (`cells`, sheet names, workbook find), and for streamed docs (server search, policy-gated copy, slide/page navigation) | A, C (streamed) |
+| 2a | Controller for default xlsx pages and interactive/worker-backed sheets: `cells`, `{ sheet }` targets, workbook find, `not-ready` | A, C (local sheets) |
+| 2b | Controller for streamed docs: units (server search, policy-gated copy, page/slide navigation) and tiles-mode sheets | A, C (streamed) |
 | 3 | `packages/assistant` (`@officeview/assistant`): `createDocumentTools`, definitions, `run`, caps, errors, protection; build/publish setup copied from `packages/omml` | B, C |
 | 4 | `<OfficeAssistant>`: floating pencil + chat popover, docked option, history with tool steps, Stop, start-slideshow button; placeholder pencil stills; runtime-verify evidence | D, E |
 | 5 | Codex pencil (design note + SVG/CSS states, owner approval) and the in-show summon: corner menu, `A` key, callout inside the show host | E2, F |
@@ -172,3 +173,117 @@ Behaviour the tests pin (each a `test(...)` in `tests/viewer-controller.test.tsx
 
 - [ ] **Step 1:** runtime-verify: a demo page (`src/demo/`) button set calling the controller on a docx and a pptx (go to page, search, show match), screenshots of highlight + scroll with the toolbar hidden; console clean.
 - [ ] **Step 2:** evidence-pr: verifier pass, Codex review (w9:pJ), "Not verified" section (sheets and streamed docs are Stage 2).
+
+---
+
+## Stage 2a: sheets (default xlsx pages, interactive and worker-backed sheets)
+
+Split from the outline's Stage 2 (ruling 2026-12-14): sheets and streamed documents share no viewer code; 2b (streamed) gets its own detailed tasks when it starts.
+
+**Files:**
+- Modify: `src/components/controller/types.ts` (cells, sheet position, error codes)
+- Modify: `src/components/controller/legacy.ts` (default xlsx: `{ sheet }` targets, `cells`; `not-ready`)
+- Modify: `src/components/controller/bridge.ts` (add `SheetBridge`, types only)
+- Create: `src/components/controller/sheet.ts` (lazy controller for `InteractiveSheetDoc`)
+- Modify: `src/components/xlsx/InteractiveSheetDoc.tsx` (`@internal controllerRef` prop publishing a `SheetBridge`)
+- Modify: `src/components/OfficeDoc.tsx` (interactive path: pass the ref, lazy `controller()`; remote still `not-supported`, now a `ViewerError`)
+- Modify: `src/demo/main.tsx` (`?controller` panel: sheet target + cells range)
+- Test: `tests/viewer-controller.test.tsx` (legacy xlsx), Create: `tests/sheet-controller.test.tsx`
+
+**Stage-wide rules (on top of Global Constraints):**
+- Lesson from #181: every `await` in a controller re-validates what the code after it relies on (epoch, find query, copy permission, active sheet, match identity). Each task's report carries an await table: line, what can change during the wait, what is rechecked.
+- `cells` is bounded in the controller (a read bound, not the Stage 3 text cap): at most `CELLS_MAX = 5000` non-empty cells per call; beyond that the result says `truncated: true`. Worker reads pass an `AbortSignal` and stop at the bound.
+- Hidden rows and columns are skipped, as copy skips them: the agent reads what the person can see.
+- Copy protection: effective `allowCopy === false` → `cells` and `text` return `text-unavailable`; `search` returns locations without snippets; `outline` keeps sheet names.
+- Eager: only types and one prop pass-through in `OfficeDoc.tsx`; all logic in lazy `sheet.ts` / `legacy.ts`. Run `bun run build && bun scripts/eager-budget.ts` (≤ 38720) and `OV_MODULE_MAP=1 bun run build && bun scripts/check-eager.ts` in every task that touches `OfficeDoc.tsx`.
+
+### Task 1: Types, `not-ready`, legacy xlsx sheets and cells
+
+**Interfaces (Produces):**
+- `ViewerTarget` sheet form: `{ sheet: string | number }` (name, or 0-based index).
+- `ViewerPosition` gains `sheet?: string` (name of the current sheet when kind is `sheets`) and `cell?: string` (A1 of the active cell, interactive only).
+- `ViewerMatch` gains `sheet?: string; cell?: string` (A1).
+- `interface ViewerCells { sheet: string; range: string; cells: Array<{ ref: string; text: string }>; truncated: boolean }` — non-empty visible cells in row-major order, `ref` in A1, `text` as displayed.
+- `ViewerController.cells(sheet: string | number, range: string, opts?: { reveal?: boolean }): Promise<ViewerCells | ViewerError>`.
+- New error codes: `not-ready` (viewer still loading; retry), `not-a-spreadsheet`, `no-such-sheet`, `bad-range`.
+- `legacy.ts`: `ready()` returns `not-ready` (not `not-supported`) when the viewer is not ready in time.
+
+- [ ] **Step 1: failing tests** in `tests/viewer-controller.test.tsx` on a `buildXlsx` fixture with two sheets ("Data", "Notes"), values with number formats, one hidden row:
+  - `outline()` → `{ kind: 'sheets', count: 2, sheets: ['Data', 'Notes'] }`.
+  - `goTo({ sheet: 'Notes' })` and `goTo({ sheet: 1 })` → position `{ page: 1, sheet: 'Notes' }`; `goTo({ sheet: 'Nope' })` → `no-such-sheet`.
+  - `cells('Data', 'A1:C3')` → displayed text (formatted, e.g. `"1,234.50"`), hidden row absent, empty cells absent; `cells('Data', 'B2')` single cell; `cells('Data', 'Z')` → `bad-range`; `cells(5, 'A1')` → `no-such-sheet`.
+  - A range over `CELLS_MAX` non-empty cells → `truncated: true`, `cells.length === CELLS_MAX`.
+  - On a docx: `cells(...)` → `not-a-spreadsheet`; `goTo({ sheet: 'x' })` → `not-a-spreadsheet`.
+  - `allowCopy={false}`: `cells` → `text-unavailable`, `outline().sheets` still listed.
+  - `cells(..., { reveal: true })` moves to that sheet page; without `reveal` the page does not change.
+  - A controller call on a viewer that never lays out pages → `not-ready` (was `not-supported`).
+- [ ] **Step 2:** run, see them fail.
+- [ ] **Step 3: implement.** Range parsing with `parseA1Range` (`xlsx/view/coordinates.ts`); cell text with `cellDisplayText` (`xlsx/render.ts`), applying `sheet.regionStyles` over the cell style the same way the painter does (CF number formats are not applied on this path; record it for the PR's Not verified). Hidden rows/cols from the sheet model.
+- [ ] **Step 4:** controller test files + `tsc --noEmit -p .` + eager budget pass.
+- [ ] **Step 5:** commit.
+
+### Task 2: Interactive sheet bridge and handle
+
+**Interfaces:**
+- Produces (`bridge.ts`, types only):
+```ts
+export interface SheetBridge {
+  epoch: number
+  sheets(): Array<{ id: string; name: string }>
+  activeSheet(): string                      // sheet id
+  activate(id: string): void                 // same path as a tab click
+  activeCell(): { row: number; col: number } | undefined
+  copyAllowed(): boolean
+  /** Displayed text of non-empty visible cells in rect, row-major, stopping at `max`; in-memory and worker-backed alike. */
+  readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; truncated: boolean }>
+  /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */
+  reveal(id: string, row: number, col: number): void
+  cellInView(id: string, row: number, col: number): boolean
+  // find (Task 4 fills these)
+  query(): string
+  setQuery(q: string): void
+  hits(): ReadonlyArray<{ sheetId: string; row: number; col: number; text: string }>
+  totalKnown(): number | undefined
+  complete(): boolean
+  activeHit(): number
+  setActiveHit(i: number): void
+  subscribe(fn: () => void): () => void
+}
+```
+- `InteractiveSheetDoc` gains `/** @internal */ controllerRef?: MutableRefObject<SheetBridge | null>`; publishes a fresh bridge in a layout effect after each commit (Stage 1 pattern: stable listener set from `useState`, epoch bumps on document/source change, cleared on unmount).
+- `readCells` reuses the copy path's display-text formatting (`styleForCell` + `cellDisplayText`, CF effective style included) and the visibility the copy path uses; worker-backed reads go through `source.store(id)` with the signal.
+- `OfficeDoc.tsx`: the sheet handle's `controller()` lazy-imports `controller/sheet.ts` with the ref when the path is interactive; the handle's deps follow `sheet`/`remote`; for remote it rejects with a `ViewerError`-shaped `not-supported` (Stage 2b).
+
+- [ ] **Step 1: failing tests** `tests/sheet-controller.test.tsx` (in-memory workbook with `interactiveSheets`, and a worker-backed paged workbook the way existing interactive tests build one): handle `controller()` resolves; `outline()` lists sheets; `where()` → `{ kind: 'sheets', page: 0, sheet: 'Data' }`; remote handle rejects `not-supported`; StrictMode remount keeps the bridge.
+- [ ] **Step 2–4:** fail, implement (bridge + minimal `sheet.ts` with `outline`/`where`/`on` stub), pass; eager budget and `check-eager`.
+- [ ] **Step 5:** commit.
+
+### Task 3: Sheet controller: goTo, cells, text, events
+
+- `goTo({ sheet })` activates the sheet (`navigate` event `source: 'controller'`); `goTo({ page })` treats page as sheet index; unknown → `no-such-sheet`.
+- `cells(sheet, range, { reveal })` via `readCells` (bound `CELLS_MAX`, abort on epoch change); `reveal` activates the sheet and reveals the range's top-left cell, verified with `cellInView`, else `not-moved`.
+- `text(target)` on an interactive sheet → `not-supported` with a message pointing to `cells`.
+- `navigate` events on tab changes by the person (`source: 'user'`) and the controller.
+- Copy protection as in the stage rules.
+
+- [ ] **Step 1: failing tests** (both in-memory and worker-backed): formatted display text incl. a CF number format; hidden row skipped; `truncated` at the bound; `reveal` switches sheet and the cell is in view; person clicks a tab → `navigate` with `source: 'user'`; document swapped during a worker read → `document-changed`, nothing written; `allowCopy={false}` → `text-unavailable`.
+- [ ] **Step 2–4:** fail, implement, pass. Await table in the report.
+- [ ] **Step 5:** commit.
+
+### Task 4: Sheet search, showMatch, clearSearch
+
+- `search(query)` sets the viewer's find query (highlights as if typed), waits for the first find page, returns up to `limit` (default as legacy) matches `{ index, page: sheetIndex, sheet, cell, snippet? }` and `total` (`totalKnown`, or the loaded count with the page incomplete).
+- `caseSensitive: true` → `not-supported` (the sheet find is case-insensitive today).
+- `showMatch(n)` within the loaded find page: sets the active hit (the viewer reveals it), verifies the hit's sheet is active and its cell is in view, else `not-moved`; `n` beyond the loaded page → `no-such-match` saying how many are loaded.
+- Person-wins: query captured before every wait; a person-typed query during the wait → `search-changed`, the person's query kept; match identity is `(sheetId,row,col,start)`, never the array index.
+- `clearSearch()` clears the query.
+
+- [ ] **Step 1: failing tests**: highlights + result shape; snippet withheld with `allowCopy={false}`; showMatch across sheets reveals; person types during search wait → `search-changed`; person types during showMatch wait → `search-changed`; `search` events labelled correctly.
+- [ ] **Step 2–4:** fail, implement, pass. Await table in the report.
+- [ ] **Step 5:** commit.
+
+### Task 5: Demo panel and Stage 2a evidence
+
+- [ ] **Step 1:** `?controller` panel gains a sheet input (name or index) for Go to, and a "Cells" button with a range input; works with the xlsx sample and `interactiveSheets`.
+- [ ] **Step 2:** runtime-verify: default xlsx (outline, goTo sheet, cells), interactive xlsx (search across sheets + showMatch, cells with reveal, protected sample), console clean.
+- [ ] **Step 3:** evidence-pr: verifier pass, Codex review (w9:pJ), Not verified (streamed = 2b; CF formats on the default-xlsx path; case-sensitive sheet find).

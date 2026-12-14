@@ -31,3 +31,5 @@ export interface LegacyBridge {
   /** Called after each commit and each page tracking change. */
   subscribe(fn: () => void): () => void
 }
+
+export type { SheetBridge, SheetHost } from './sheetBridge'

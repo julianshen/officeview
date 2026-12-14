@@ -1,0 +1,66 @@
+/**
+ * The sheet viewer's controller link types (InteractiveSheetDoc, OfficeDoc, controller/sheet.ts). Types only, with no
+ * imports: the remote sheet view reaches InteractiveSheetDoc, and it must not reach the local text index or selection.
+ */
+
+/**
+ * The host's committed sheet viewer generation (OfficeDoc): `n` moves when the document changes or the sheet viewer
+ * leaves (unmount, or the paged viewer instead), before any new bridge publishes; `up` says whether the sheet path is
+ * committed; `on` is the controller's wake-up. A call that waits for the first bridge is bound to it.
+ */
+export interface SheetHost { n: number; up?: boolean; on?: () => void }
+
+/**
+ * What InteractiveSheetDoc hands its lazy controller, replaced every commit. Sheet ids are the viewer's
+ * (`sheetIdOf`); rows and columns are 0-based source coordinates.
+ */
+export interface SheetBridge {
+  /** Bumps when the document or its source changes. */
+  epoch: number
+  sheets(): Array<{ id: string; name: string }>
+  activeSheet(): string
+  /** Same path as a tab click. */
+  activate(id: string): void
+  activeCell(): { row: number; col: number } | undefined
+  copyAllowed(): boolean
+  /**
+   * Displayed text of non-empty visible cells in rect, row-major; `unavailable` lists visible formula cells whose value
+   * is unavailable (present only when there are some). Both count toward `max`. In-memory and worker-backed alike.
+   * The text is read whatever copy permission is: the caller checks it. In memory, a sheet never shown has its table
+   * and pivot styles built first; one whose styles cannot load rejects.
+   */
+  readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; unavailable?: Array<{ row: number; col: number }>; truncated: boolean }>
+  /**
+   * Whether readCells of sheet `id` formats as the painter does now: a worker-backed sheet's table and pivot styles have
+   * loaded (asking starts their load). Always true in memory, where readCells builds them.
+   */
+  stylesReady(id: string): boolean
+  /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */
+  reveal(id: string, row: number, col: number): void
+  cellInView(id: string, row: number, col: number): boolean
+  query(): string
+  /**
+   * Counts the find query edits, the find bar's and setQuery's, read live (it moves before the edit commits): a call
+   * compares it to tell an edit made during its wait, even one back to the same text.
+   */
+  queryRev(): number
+  /**
+   * Sets the find query as the find bar does (the viewer finds case-insensitively). The query last asked for, committed
+   * or not, asked for again is no edit.
+   */
+  setQuery(q: string): void
+  /** Whether hits() answer query(): its search has published a page (or failed). True for an empty query. */
+  searchSettled(): boolean
+  /** Why the current query's search stopped, if it did. */
+  searchError(): string | undefined
+  /** The loaded find page only (at most one page of hits); `start`/`end` are the match's offsets in the cell's `text`. */
+  hits(): ReadonlyArray<{ sheetId: string; row: number; col: number; text: string; start: number; end: number }>
+  totalKnown(): number | undefined
+  complete(): boolean
+  /** Index into hits(), or -1. */
+  activeHit(): number
+  /** Makes hit i active and brings it into view, even when it already was active. */
+  setActiveHit(i: number): void
+  /** Called after each commit, and when the viewer unmounts. */
+  subscribe(fn: () => void): () => void
+}

@@ -24,11 +24,14 @@ function load(): Promise<void> {
   return pending ??= import('./tableStyles/regionLayer').then(() => {}).catch(error => { pending = undefined; throw error })
 }
 export function preloadTableStyles(): Promise<void> { return load() }
-export async function ensureTableStyleEngine(sheets: readonly XlsxSheet[]): Promise<void> {
+/** Builds the sheets' table and pivot layers; one whose `signal` aborts while the chunks load builds and installs none. */
+export async function ensureTableStyleEngine(sheets: readonly XlsxSheet[], signal?: AbortSignal): Promise<void> {
   if (!sheets.some(sheetHasRegionStyles)) return
   try { await preloadTableStyles() } catch { return }
+  if (signal?.aborted) return
   // Pivot regions join the layer from the pivots chunk; a failed load leaves the tables.
   await ensurePivotEngine(sheets)
+  if (signal?.aborted) return
   for (const sheet of sheets) {
     if (!sheetHasRegionStyles(sheet)) continue
     if (sheet.regionStylesResolved) continue

@@ -14,6 +14,8 @@ import type { PptxDocument, PptxShape } from '../../pptx/types'
 import type { XlsxDocument } from '../../xlsx/types'
 import type { LocalDocSource } from '../OfficeDoc'
 import type { LegacyBridge } from './bridge'
+import { rangeOf, readCells } from './cells'
+import { around, DEFAULT_LIMIT } from './find'
 import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
@@ -25,14 +27,13 @@ const SETTLE_MS = 250
  * settle on a neighbouring page), and so is any change onto the page it asked for.
  */
 const SOURCE_MS = 1000
-const SNIPPET_CHARS = 80
-const DEFAULT_LIMIT = 20
 
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
-const notReady = () => fail('not-supported', 'viewer not ready')
+const notReady = () => fail('not-ready', 'the viewer is still loading; try again')
 const stuck = (page: number) => fail('not-moved', `the view could not move to page ${page}: the viewer has no room to scroll (a host may size it to its content)`)
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
+const notSheets = () => fail('not-a-spreadsheet', 'this document is not a spreadsheet')
 
 const kindOf = (doc: LocalDocSource): ViewerKind => ('slides' in doc ? 'slides' : 'sections' in doc ? 'document' : 'sheets')
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -69,15 +70,8 @@ const titles = (deck: PptxDocument) => deck.slides.flatMap((s, slide) => {
   return text ? [{ slide, text }] : []
 })
 
-/** The match's own line, centred on the match, at most SNIPPET_CHARS long. */
-function snippet(index: TextIndex, m: SearchMatch): string {
-  const text = index.pages[m.pageIndex]?.lines[m.lineIndex]?.text ?? ''
-  const room = Math.max(0, SNIPPET_CHARS - (m.end - m.start))
-  let from = Math.max(0, m.start - Math.floor(room / 2))
-  const to = Math.min(text.length, from + SNIPPET_CHARS)
-  from = Math.max(0, to - SNIPPET_CHARS)
-  return squash(text.slice(from, to))
-}
+/** The match's own line, centred on the match. */
+const snippet = (index: TextIndex, m: SearchMatch) => around(index.pages[m.pageIndex]?.lines[m.lineIndex]?.text ?? '', m.start, m.end)
 
 /**
  * `subscribe` is the viewer's own listener set, stable for the viewer's life: a listener added before the
@@ -85,19 +79,26 @@ function snippet(index: TextIndex, m: SearchMatch): string {
  */
 export function createLegacyController(ref: RefObject<LegacyBridge | null>, subscribe: LegacyBridge['subscribe']): ViewerController {
   const listeners = new Set<(e: ViewerEvent) => void>()
-  let asked: { page: number; at: number; first: boolean } | undefined
+  type Asked = { page: number; at: number; first: boolean }
+  let asked: Asked | undefined
+  const move = (page: number): Asked => ({ page, at: Date.now(), first: true })
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
+  // The epoch of a clearSearch that emptied a query: the next search event, if it is that clear, is the controller's.
+  let cleared: number | undefined
   let seen: { presenting: boolean; epoch: number; page: number; matches: SearchMatch[]; search: string } | undefined
   let unsubscribe: (() => void) | undefined
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
   let attached = !!ref.current
 
-  /** Resolves with the bridge once `ok` holds (now or at a viewer notification), or as it is after `ms`. */
-  const until = (ok: (b: LegacyBridge) => boolean, ms: number): Promise<LegacyBridge | null> => new Promise((resolve) => {
+  /**
+   * Resolves once `ok` holds (now or at a viewer notification), the bridge is gone, or after `ms`. It hands back no
+   * bridge: the caller re-acquires the current one when it resumes.
+   */
+  const until = (ok: (b: LegacyBridge) => boolean, ms: number): Promise<void> => new Promise((resolve) => {
     const first = ref.current
-    if (!first || ok(first)) return resolve(first)
+    if (!first || ok(first)) return resolve()
     let off = () => {}
-    const done = () => { clearTimeout(timer); off(); resolve(ref.current) }
+    const done = () => { clearTimeout(timer); off(); resolve() }
     const timer = setTimeout(done, ms)
     off = subscribe(() => { const b = ref.current; if (!b || ok(b)) done() })
   })
@@ -105,15 +106,29 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   /** The bridge for a call that started at `epoch`, once pages are laid out (and page tracking loaded, for a move). */
   const ready = async (epoch: number | undefined, move: boolean): Promise<LegacyBridge | ViewerError> => {
     if (ref.current) attached = true
-    const b = await until((x) => x.epoch !== epoch || (x.pageCount() > 0 && (!move || x.tracking())), READY_MS)
+    await until((x) => x.epoch !== epoch || (x.pageCount() > 0 && (!move || x.tracking())), READY_MS)
+    const b = ref.current
     // A bridge gone (unmount, before or during the call) ends the document the controller was showing.
     if (!b) return attached ? changed() : notReady()
     if (b.epoch !== epoch) return changed()
     return b.pageCount() > 0 && (!move || b.tracking()) ? b : notReady()
   }
   const live = (b: LegacyBridge) => (ref.current?.epoch === b.epoch ? ref.current : null)
+  /** A bridge handed across an await, re-acquired: the current bridge of the same document, or document-changed. */
+  const fresh = (x: LegacyBridge | ViewerError): LegacyBridge | ViewerError => ('error' in x ? x : live(x) ?? changed())
+
+  /** The page of a sheet, by name or 0-based index: one page per sheet. */
+  const sheetPage = (b: LegacyBridge, sheet: string | number): number | ViewerError => {
+    if (kindOf(b.document) !== 'sheets') return notSheets()
+    const names = (b.document as XlsxDocument).sheets.map((s) => s.name)
+    const n = typeof sheet === 'number' ? sheet : names.indexOf(sheet)
+    if (!Number.isInteger(n) || n < 0 || n >= names.length || n >= b.pageCount()) return fail('no-such-sheet', `sheet ${typeof sheet === 'number' ? sheet : `"${sheet}"`} does not exist; sheets are ${names.map((x) => `"${x}"`).join(', ')} (0 to ${names.length - 1})`)
+    return n
+  }
+  const sheetName = (b: LegacyBridge, page: number) => kindOf(b.document) === 'sheets' ? (b.document as XlsxDocument).sheets[page]?.name : undefined
 
   const pageOf = (b: LegacyBridge, t: ViewerTarget): number | ViewerError => {
+    if ('sheet' in t) return sheetPage(b, t.sheet)
     const n = 'page' in t ? t.page : 'slide' in t && kindOf(b.document) === 'slides' ? t.slide : undefined
     if (n === undefined) return fail('not-supported', `this viewer shows ${kindOf(b.document) === 'sheets' ? 'sheet pages' : 'pages'}; use { page }`)
     const count = b.pageCount()
@@ -122,30 +137,49 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   }
   /** Moves the view to `page` and waits for page tracking to report it there. */
   const reach = async (b: LegacyBridge, page: number): Promise<LegacyBridge | ViewerError> => {
-    asked = { page, at: Date.now(), first: true }
+    asked = move(page)
     b.goTo(page)
-    const now = await until((x) => x.epoch !== b.epoch || x.current() === page, SETTLE_MS)
-    if (!now || now.epoch !== b.epoch) return changed()
+    await until((x) => x.epoch !== b.epoch || x.current() === page, SETTLE_MS)
+    const now = live(b)
+    if (!now) return changed()
     return now.current() === page ? now : stuck(page)
   }
 
-  /** The person's query replaced the controller's mid-call: the view moves that follow are theirs. */
-  const lost = (b: LegacyBridge) => {
-    asked = undefined
+  /**
+   * The person's query replaced the controller's mid-call: the view moves that follow are theirs. A call drops only
+   * its own move; a later call's stays.
+   */
+  const lost = (b: LegacyBridge, own: Asked | undefined) => {
+    if (own && asked === own) asked = undefined
     return fail('search-changed', `the find query was changed to "${b.query()}" during the call; search again`)
   }
 
   const where = (): ViewerPosition => {
     const b = ref.current
     if (!b) return { kind: 'document', page: 0, count: 0, presenting: false }
-    return { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
+    const at: ViewerPosition = { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
+    const sheet = sheetName(b, at.page)
+    if (sheet !== undefined) at.sheet = sheet
+    return at
   }
 
   const baseline = (b: LegacyBridge) => ({ presenting: b.presenting(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
+  /**
+   * The viewer went away (unmounted, or the host switched to another viewer path): its document is over for this
+   * controller. Checked after the commit, so a StrictMode remount that republishes at once is not a departure.
+   */
+  const departed = () => {
+    if (ref.current || !seen) return
+    seen = undefined
+    asked = searched = undefined
+    cleared = undefined
+    emit({ type: 'document', source: 'user' })
+  }
   const observe = () => {
     const b = ref.current
-    if (!b) return
+    if (!b) { if (seen) queueMicrotask(departed); return }
+    attached = true
     // The first bridge seen is the baseline: nothing before it is news.
     if (!seen) { seen = baseline(b); return }
     if (b.presenting() !== seen.presenting) {
@@ -170,13 +204,14 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     const query = b.query(), key = `${matches.length}:${query}`
     if (key === seen.search) return
     seen.search = key
-    const mine = searched && searched.epoch === b.epoch && searched.query === query
+    const mine = query ? searched && searched.epoch === b.epoch && searched.query === query : cleared === b.epoch
+    cleared = undefined
     emit({ type: 'search', query, total: matches.length, source: mine ? 'controller' : 'user' })
   }
 
   return {
     async outline() {
-      const b = await ready(ref.current?.epoch, false)
+      const b = fresh(await ready(ref.current?.epoch, false))
       if ('error' in b) return b
       const doc = b.document, kind = kindOf(doc), copy = b.copyAllowed()
       const out: ViewerOutline = { kind, count: b.pageCount(), copyAllowed: copy }
@@ -187,7 +222,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     },
 
     async text(target, opts = {}) {
-      const b = await ready(ref.current?.epoch, !!opts.reveal)
+      const b = fresh(await ready(ref.current?.epoch, !!opts.reveal))
       if ('error' in b) return b
       if (!b.copyAllowed()) return unavailable()
       const page = pageOf(b, target)
@@ -202,24 +237,42 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
         ? textForRange(index, { start: { pageIndex: page, lineIndex: 0, charIndex: 0 }, end: { pageIndex: page, lineIndex: lines.length - 1, charIndex: last.text.length } })
         : ''
       if (opts.reveal) {
-        const moved = await reach(now, page)
+        const moved = fresh(await reach(now, page))
         if ('error' in moved) return moved
-        const after = live(moved)
-        if (!after) return changed()
-        if (!after.copyAllowed()) return unavailable()
+        if (!moved.copyAllowed()) return unavailable()
       }
       return { text }
     },
 
+    async cells(sheet, range, opts = {}) {
+      const b = fresh(await ready(ref.current?.epoch, !!opts.reveal))
+      if ('error' in b) return b
+      if (kindOf(b.document) !== 'sheets') return notSheets()
+      if (!b.copyAllowed()) return unavailable()
+      const page = sheetPage(b, sheet)
+      if (typeof page !== 'number') return page
+      const rect = rangeOf(range)
+      if (!rect) return fail('bad-range', `"${range}" is not an A1 cell or range such as B2 or A1:C10`)
+      const read = readCells((b.document as XlsxDocument).sheets[page], rect)
+      if (opts.reveal) {
+        const moved = fresh(await reach(b, page))
+        if ('error' in moved) return moved
+        if (!moved.copyAllowed()) return unavailable()
+      }
+      return read
+    },
+
     async search(query, opts = {}) {
       if (!query.trim()) return fail('empty-query', 'the query is empty')
-      const b = await ready(ref.current?.epoch, false)
+      // The find state when the call starts: a query the person commits before the call writes is theirs.
+      const start = ref.current
+      const before = start?.query(), beforeCase = start?.caseSensitive()
+      const b = fresh(await ready(start?.epoch, false))
       if ('error' in b) return b
-      const before = b.query(), beforeCase = b.caseSensitive()
       const index = await b.ensureIndex()
       let now = live(b)
       if (!now) return changed()
-      // A query the person typed while the index was built is theirs: never overwrite it.
+      // A query the person typed while the viewer readied or the index was built is theirs: never overwrite it.
       if (now.query() !== before || now.caseSensitive() !== beforeCase) return fail('search-changed', `the find query was changed to "${now.query()}" during the search; search again`)
       const caseSensitive = !!opts.caseSensitive
       const found = findMatches(index, query, { caseSensitive })
@@ -227,7 +280,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if (now.query() !== query || now.caseSensitive() !== caseSensitive) {
         const prior = now.query()
         // The viewer reveals the first match: a page change that follows is the controller's.
-        if (found.length) asked = { page: found[0].pageIndex, at: Date.now(), first: true }
+        const own = found.length ? (asked = move(found[0].pageIndex)) : undefined
         now.setQuery(query, caseSensitive)
         // The viewer resets its active match when its matches for the query arrive: wait for them (a new list
         // after the first commit that shows the query), so a following showMatch is not undone. A query that is
@@ -241,16 +294,21 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
         }, READY_MS)
         now = live(b)
         if (!now) return changed()
-        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return lost(now)
+        if (now.query() !== query || now.caseSensitive() !== caseSensitive) return lost(now, own)
       }
       const copy = now.copyAllowed()
-      const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch =>
-        copy ? { index: i, page: m.pageIndex, snippet: snippet(index, m) } : { index: i, page: m.pageIndex })
+      const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch => {
+        const match: ViewerMatch = { index: i, page: m.pageIndex }
+        const sheet = sheetName(now, m.pageIndex)
+        if (sheet !== undefined) match.sheet = sheet
+        if (copy) match.snippet = snippet(index, m)
+        return match
+      })
       return { query, total: found.length, matches }
     },
 
     async showMatch(n) {
-      const b = await ready(ref.current?.epoch, false)
+      const b = fresh(await ready(ref.current?.epoch, false))
       if ('error' in b) return b
       if (!searched) return fail('no-such-match', 'there is no search to show a match from; call search first')
       if (searched.epoch !== b.epoch) return changed()
@@ -261,29 +319,33 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       const at = (v: SearchMatch) => v.pageIndex === m.pageIndex && v.lineIndex === m.lineIndex && v.start === m.start
       const i = b.matches().findIndex(at)
       if (i < 0) return fail('search-changed', 'the viewer no longer lists that match; search again')
-      asked = { page: m.pageIndex, at: Date.now(), first: true }
+      const own = asked = move(m.pageIndex)
       b.setActive(i)
       const { query, caseSensitive } = searched
       const same = (x: LegacyBridge) => x.query() === query && x.caseSensitive() === caseSensitive
       // The requested match by identity, never by index: the list may be another search's by now.
       const shown = (x: LegacyBridge) => { const v = x.matches().find(at); return !!v && x.matchInView(v) }
-      const now = await until((x) => x.epoch !== b.epoch || !same(x) || shown(x), SETTLE_MS)
-      if (!now || now.epoch !== b.epoch) return changed()
-      if (!same(now)) return lost(now)
+      await until((x) => x.epoch !== b.epoch || !same(x) || shown(x), SETTLE_MS)
+      const now = live(b)
+      if (!now) return changed()
+      if (!same(now)) return lost(now, own)
       return shown(now) ? { page: m.pageIndex } : stuck(m.pageIndex)
     },
 
     clearSearch() {
       searched = undefined
-      ref.current?.setQuery('')
+      const b = ref.current
+      if (!b) return
+      cleared = b.query() ? b.epoch : undefined
+      b.setQuery('')
     },
 
     async goTo(target) {
-      const b = await ready(ref.current?.epoch, true)
+      const b = fresh(await ready(ref.current?.epoch, true))
       if ('error' in b) return b
       const page = pageOf(b, target)
       if (typeof page !== 'number') return page
-      const now = await reach(b, page)
+      const now = fresh(await reach(b, page))
       return 'error' in now ? now : where()
     },
 

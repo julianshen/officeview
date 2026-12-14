@@ -14,6 +14,9 @@ import { textForRange } from '../src/core/selection'
 import { pageOffsets } from '../src/components/scrollPan'
 import type { DocxDocument } from '../src/docx/types'
 import { docxModel, fakePaintables, mockViewerLayout, type FakePage } from './helpers/paged-viewer'
+import { colName, repeat, xlsxBytes } from './helpers/xlsx-package'
+import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
+import type { XlsxDocument } from '../src/xlsx/types'
 
 // Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
 // holds every getPaintables call until it settles.
@@ -83,15 +86,14 @@ describe('the viewer handle controller()', () => {
     utils.unmount()
   })
 
-  test('controller() on an interactive sheet rejects not-supported until stage 2', async () => {
+  test('controller() on an interactive sheet resolves the sheet controller (tests/sheet-controller.test.tsx)', async () => {
     h.pages = null
     const book = await parseXlsx(await OfficePackage.load(await buildXlsx([{ name: 'S1', rows: [{ r: 1, cells: [{ ref: 'A1', v: 'x' }] }] }])))
     const ref = createRef<OfficeViewerHandle>()
     const utils = render(<OfficeDoc ref={ref} document={book} interactiveSheets />)
     await waitFor(() => expect(ref.current).toBeTruthy())
-    const failure = await ref.current!.controller().then(() => null, (e: unknown) => e)
-    expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message.startsWith('not-supported')).toBe(true)
+    const controller = await ref.current!.controller()
+    expect(await controller.outline()).toMatchObject({ kind: 'sheets', sheets: ['S1'] })
     utils.unmount()
   })
 })
@@ -135,6 +137,55 @@ describe('legacy controller subscription', () => {
       { type: 'navigate', page: 2, source: 'user' },
       { type: 'search', query: 'gamma', total: 1, source: 'user' },
     ])
+  })
+})
+
+/** A hand-made legacy bridge over PAGES whose state the test drives: `set` republishes it (a commit). */
+async function legacyStub() {
+  const { createLegacyController } = await import('../src/components/controller/legacy')
+  type Bridge = import('../src/components/controller/bridge').LegacyBridge
+  const viewerListeners = new Set<() => void>()
+  const subscribe = (fn: () => void) => (viewerListeners.add(fn), () => { viewerListeners.delete(fn) })
+  const index = indexOf()
+  const state = { query: '', matches: [] as ReturnType<typeof findMatches>, page: 0 }
+  const ref: { current: Bridge | null } = { current: null }
+  const setQuery = vi.fn((q: string) => { state.query = q })
+  const goTo = vi.fn()
+  const make = (): Bridge => ({
+    epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => state.page, tracking: () => true,
+    goTo, ensureIndex: async () => index, query: () => state.query, caseSensitive: () => false,
+    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, presenting: () => false, subscribe,
+  })
+  ref.current = make()
+  const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); viewerListeners.forEach((fn) => fn()) }) }
+  return { c: createLegacyController(ref, subscribe), set, setQuery, goTo, index, ref, viewerListeners }
+}
+
+describe('legacy controller races (stub bridge)', () => {
+  test('a search that loses to the person\'s query leaves a concurrent goTo\'s page change the controller\'s', async () => {
+    const { c, set, setQuery, goTo } = await legacyStub()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const searching = c.search('omega')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('omega', false))
+    set({})
+    const moving = c.goTo({ page: 1 })
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith(1))
+    set({ query: 'gamma' })
+    expect(await searching).toMatchObject({ error: 'search-changed' })
+    set({ page: 1 })
+    expect(await moving).toMatchObject({ page: 1 })
+    expect(events.filter((e) => e.type === 'navigate')).toEqual([{ type: 'navigate', page: 1, source: 'controller' }])
+  })
+})
+
+describe('legacy controller search readiness (stub bridge)', () => {
+  test('the person commits a query before search resumes: search-changed, nothing written', async () => {
+    const { c, set, setQuery } = await legacyStub()
+    const pending = c.search('agent')
+    set({ query: 'person' })
+    expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('person') })
+    expect(setQuery).not.toHaveBeenCalled()
   })
 })
 
@@ -282,7 +333,7 @@ describe('legacy controller', () => {
     expect(ui.c.where()).toEqual({ kind: 'document', page: 2, count: 3, presenting: false })
     expect(result).toMatchObject({ kind: 'document', count: 3, presenting: false })
     for (const page of [-1, 3]) expect(await ui.c.goTo({ page })).toMatchObject({ error: 'no-such-page' })
-    expect(await ui.c.goTo({ sheet: 'x' })).toMatchObject({ error: 'not-supported' })
+    expect(await ui.c.goTo({ sheet: 'x' })).toMatchObject({ error: 'not-a-spreadsheet' })
     expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
     ui.unmount()
   })
@@ -304,6 +355,29 @@ describe('legacy controller', () => {
     const seen = events.length
     await scrollTo(ui.region, 0)
     expect(events).toHaveLength(seen)
+    ui.unmount()
+  })
+
+  test('clearSearch: its search event is the controller\'s; the person clearing later is the person\'s', async () => {
+    const ui = await mount()
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    await ui.c.search('gamma')
+    act(() => ui.c.clearSearch())
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: '', total: 0, source: 'controller' }))
+    // A clear of an empty query changes nothing, so it claims nothing.
+    act(() => ui.c.clearSearch())
+    fireEvent.change(box, { target: { value: 'omega' } })
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' }))
+    fireEvent.change(box, { target: { value: '' } })
+    await waitFor(() => expect(events.filter((e) => e.type === 'search' && e.query === '')).toHaveLength(2))
+    expect(events.filter((e) => e.type === 'search')).toEqual([
+      { type: 'search', query: 'gamma', total: 1, source: 'controller' },
+      { type: 'search', query: '', total: 0, source: 'controller' },
+      { type: 'search', query: 'omega', total: 1, source: 'user' },
+      { type: 'search', query: '', total: 0, source: 'user' },
+    ])
     ui.unmount()
   })
 
@@ -633,4 +707,276 @@ describe('legacy controller', () => {
     expect(await pending).toMatchObject({ error: 'document-changed' })
     ui.unmount()
   })
+})
+
+/**
+ * "Data": A1 "Name" B1 "Amount", A2 "Rent" B2 1234.5 (shown "1,234.50"), A3 "Hidden" B3 7 on a hidden row,
+ * C2 "x" and D2 "secret" (D a hidden column), C1 a blank cell with a number format; "Notes": A1 "hello".
+ */
+async function sheetsBook() {
+  const book = await parseXlsx(await OfficePackage.load(await buildXlsx([
+    {
+      name: 'Data',
+      cols: '<col min="4" max="4" width="9" hidden="1"/>',
+      rows: [
+        { r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }, { ref: 'B1', v: 1, t: 's' }, { ref: 'C1', style: 2 }] },
+        { r: 2, cells: [{ ref: 'A2', v: 2, t: 's' }, { ref: 'B2', v: 1234.5, style: 2 }, { ref: 'C2', v: 5, t: 's' }, { ref: 'D2', v: 6, t: 's' }] },
+        { r: 3, cells: [{ ref: 'A3', v: 3, t: 's' }, { ref: 'B3', v: 7 }] },
+        { r: 4, cells: [{ ref: 'C4', v: 4, t: 's' }] },
+      ],
+    },
+    { name: 'Notes', rows: [{ r: 1, cells: [{ ref: 'A1', v: 4, t: 's' }] }] },
+  ], ['Name', 'Amount', 'Rent', 'Hidden', 'hello', 'x', 'secret'])))
+  const data = book.sheets[0]
+  data.rows.find((r) => r.index === 2)!.hidden = true
+  const amount = data.rows.find((r) => r.index === 1)!.cells.find((c) => c.ref === 'B2')!
+  amount.style = { ...amount.style!, numFmtId: 4 }
+  return book
+}
+/** Every formula cell of the book with no value, as a file saved without cached values reads. */
+const uncached = (book: XlsxDocument) => {
+  for (const sheet of book.sheets) for (const row of sheet.rows) for (const cell of row.cells) if (cell.formula !== undefined) { cell.value = null; cell.hasCachedValue = false }
+}
+/** Row 1: `max - 1` value cells, then two formula cells with no cached value. */
+const boundRow = (max: number) => `<row r="1">${repeat(max - 1, (i) => `<c r="${colName(i)}1"><v>1</v></c>`)}<c r="${colName(max - 1)}1"><f>A1*2</f></c><c r="${colName(max)}1"><f>A1*3</f></c></row>`
+const SHEET_PAGES: FakePage[] = [{ w: 600, h: 800, text: 'Name Amount' }, { w: 600, h: 800, text: 'hello' }]
+
+describe('legacy controller on a spreadsheet', () => {
+  test('outline lists the sheets', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    expect(await ui.c.outline()).toEqual({ kind: 'sheets', count: 2, sheets: ['Data', 'Notes'], copyAllowed: true })
+    ui.unmount()
+  })
+
+  test('goTo a sheet by name or index', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    expect(await ui.c.goTo({ sheet: 'Notes' })).toMatchObject({ kind: 'sheets', page: 1, sheet: 'Notes' })
+    expect(ui.c.where()).toMatchObject({ page: 1, sheet: 'Notes' })
+    expect(await ui.c.goTo({ sheet: 0 })).toMatchObject({ page: 0, sheet: 'Data' })
+    expect(await ui.c.goTo({ sheet: 1 })).toMatchObject({ page: 1, sheet: 'Notes' })
+    const at = ui.region.scrollTop
+    expect(await ui.c.goTo({ sheet: 'Nope' })).toMatchObject({ error: 'no-such-sheet' })
+    expect(await ui.c.goTo({ sheet: 2 })).toMatchObject({ error: 'no-such-sheet' })
+    expect(await ui.c.goTo({ sheet: -1 })).toMatchObject({ error: 'no-such-sheet' })
+    expect(ui.region.scrollTop).toBe(at)
+    ui.unmount()
+  })
+
+  test('cells reads the displayed text of visible, non-empty cells in row-major order', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    expect(await ui.c.cells('Data', 'A1:C4')).toEqual({
+      sheet: 'Data', range: 'A1:C4', truncated: false,
+      cells: [
+        { ref: 'A1', text: 'Name' }, { ref: 'B1', text: 'Amount' },
+        { ref: 'A2', text: 'Rent' }, { ref: 'B2', text: '1,234.50' }, { ref: 'C2', text: 'x' },
+        { ref: 'C4', text: 'hello' },
+      ],
+    })
+    expect(await ui.c.cells('Data', 'C4:A1')).toMatchObject({ range: 'A1:C4' })
+    expect(await ui.c.cells(0, 'B2')).toEqual({ sheet: 'Data', range: 'B2', truncated: false, cells: [{ ref: 'B2', text: '1,234.50' }] })
+    expect(await ui.c.cells('Data', 'D2')).toEqual({ sheet: 'Data', range: 'D2', truncated: false, cells: [] })
+    expect(await ui.c.cells('Data', 'A3:B3')).toMatchObject({ cells: [] })
+    expect(await ui.c.cells('Notes', 'A1:XFD1048576')).toMatchObject({ cells: [{ ref: 'A1', text: 'hello' }] })
+    for (const range of ['Z', '', 'A1:B2:C3', 'A0']) expect(await ui.c.cells('Data', range)).toMatchObject({ error: 'bad-range' })
+    expect(await ui.c.cells(5, 'A1')).toMatchObject({ error: 'no-such-sheet' })
+    expect(await ui.c.cells('Nope', 'A1')).toMatchObject({ error: 'no-such-sheet' })
+    ui.unmount()
+  })
+
+  test('cells stops at CELLS_MAX and says it was truncated', async () => {
+    const { CELLS_MAX } = await import('../src/components/controller/cells')
+    expect(CELLS_MAX).toBe(5000)
+    const width = 100, rows = Math.ceil((CELLS_MAX + 1) / width)
+    const big = await parseXlsx(await OfficePackage.load(await buildXlsx([{
+      name: 'Big',
+      rows: Array.from({ length: rows }, (_, r) => ({ r: r + 1, cells: Array.from({ length: width }, (_, c) => ({ ref: `${c < 26 ? '' : String.fromCharCode(64 + Math.floor(c / 26))}${String.fromCharCode(65 + (c % 26))}${r + 1}`, v: r * width + c })) })),
+    }])))
+    h.pages = [{ w: 600, h: 800 }]
+    const ui = await mount({ document: big })
+    const all = await ui.c.cells('Big', 'A1:CV100')
+    if ('error' in all) throw new Error(all.message)
+    expect(all.truncated).toBe(true)
+    expect(all.cells).toHaveLength(CELLS_MAX)
+    expect(all.cells[0]).toEqual({ ref: 'A1', text: '0' })
+    expect(all.cells[CELLS_MAX - 1]).toEqual({ ref: `CV${CELLS_MAX / width}`, text: String(CELLS_MAX - 1) })
+    const exact = await ui.c.cells('Big', `A1:CV${CELLS_MAX / width}`)
+    if ('error' in exact) throw new Error(exact.message)
+    expect(exact.truncated).toBe(false)
+    expect(exact.cells).toHaveLength(CELLS_MAX)
+    ui.unmount()
+  })
+
+  test('cells: a formula whose value is unavailable is listed, not dropped', async () => {
+    h.pages = [{ w: 600, h: 800 }]
+    const book = await parseXlsx(await OfficePackage.load(xlsxBytes({ sheetData: '<row r="1"><c r="A1" t="inlineStr"><is><t>gamma</t></is></c><c r="B1"><f>C1*2</f></c><c r="C1"><v>3</v></c></row>' })))
+    uncached(book)
+    const ui = await mount({ document: book })
+    expect(await ui.c.cells(0, 'A1:C1')).toEqual({ sheet: 'S', range: 'A1:C1', truncated: false, cells: [{ ref: 'A1', text: 'gamma' }, { ref: 'C1', text: '3' }], unavailable: ['B1'] })
+    ui.unmount()
+  })
+
+  test('cells: unavailable formulas count toward CELLS_MAX', async () => {
+    const { CELLS_MAX } = await import('../src/components/controller/cells')
+    h.pages = [{ w: 600, h: 800 }]
+    const book = await parseXlsx(await OfficePackage.load(xlsxBytes({ sheetData: boundRow(CELLS_MAX) })))
+    uncached(book)
+    const ui = await mount({ document: book })
+    const at = await ui.c.cells(0, `A1:${colName(CELLS_MAX - 1)}1`)
+    if ('error' in at) throw new Error(at.message)
+    expect(at).toMatchObject({ truncated: false, unavailable: [`${colName(CELLS_MAX - 1)}1`] })
+    expect(at.cells).toHaveLength(CELLS_MAX - 1)
+    const over = await ui.c.cells(0, `A1:${colName(CELLS_MAX)}1`)
+    if ('error' in over) throw new Error(over.message)
+    expect(over).toMatchObject({ truncated: true, unavailable: [`${colName(CELLS_MAX - 1)}1`] })
+    expect(over.cells).toHaveLength(CELLS_MAX - 1)
+    ui.unmount()
+  })
+
+  test('on a docx, cells and a sheet target are not-a-spreadsheet', async () => {
+    const ui = await mount()
+    expect(await ui.c.cells('x', 'A1')).toMatchObject({ error: 'not-a-spreadsheet' })
+    expect(await ui.c.goTo({ sheet: 'x' })).toMatchObject({ error: 'not-a-spreadsheet' })
+    expect(await ui.c.text({ sheet: 0 })).toMatchObject({ error: 'not-a-spreadsheet' })
+    ui.unmount()
+  })
+
+  test('allowCopy=false: cells is text-unavailable, the outline still lists the sheets', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook(), allowCopy: false })
+    expect(await ui.c.cells('Data', 'A1:B2')).toMatchObject({ error: 'text-unavailable' })
+    expect(await ui.c.outline()).toEqual({ kind: 'sheets', count: 2, sheets: ['Data', 'Notes'], copyAllowed: false })
+    ui.unmount()
+  })
+
+  test('cells moves the view only with reveal', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    const before = ui.region.scrollTop
+    expect(await ui.c.cells('Notes', 'A1')).toMatchObject({ cells: [{ ref: 'A1', text: 'hello' }] })
+    expect(ui.region.scrollTop).toBe(before)
+    expect(ui.c.where()).toMatchObject({ page: 0, sheet: 'Data' })
+    expect(await ui.c.cells('Notes', 'A1', { reveal: true })).toMatchObject({ cells: [{ ref: 'A1', text: 'hello' }] })
+    expect(ui.c.where()).toMatchObject({ page: 1, sheet: 'Notes' })
+    ui.unmount()
+  })
+
+  test('cells with reveal answers text-unavailable when copying is turned off while the view moves', async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ui = await mount({ document: book })
+    const scrollTo = ui.region.scrollTo?.bind(ui.region)
+    Object.defineProperty(ui.region, 'scrollTo', {
+      configurable: true,
+      value: (o: ScrollToOptions) => { ui.rerender(<OfficeDoc ref={ui.ref} document={book} allowCopy={false} />); if (scrollTo) scrollTo(o); else ui.region.scrollTop = o.top ?? 0 },
+    })
+    expect(await ui.c.cells('Notes', 'A1', { reveal: true })).toMatchObject({ error: 'text-unavailable' })
+    ui.unmount()
+  })
+
+  test('a document swapped while cells waits for the viewer resolves document-changed', async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ui = await mount({ document: book })
+    let open!: () => void
+    h.gate = new Promise<void>((resolve) => { open = resolve })
+    ui.rerender(<OfficeDoc ref={ui.ref} document={await sheetsBook()} />)
+    const pending = ui.c.cells('Data', 'A1')
+    ui.rerender(<OfficeDoc ref={ui.ref} document={book} />)
+    open()
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    ui.unmount()
+  })
+
+  test('a workbook replaced before a call resumes: document-changed, the old one is not read and the new one does not move', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    const other = await sheetsBook()
+    const reading = ui.c.cells('Data', 'A1')
+    const revealing = ui.c.cells('Notes', 'A1', { reveal: true })
+    const outlining = ui.c.outline()
+    const at = ui.region.scrollTop
+    ui.rerender(<OfficeDoc ref={ui.ref} document={other} />)
+    expect(await reading).toMatchObject({ error: 'document-changed' })
+    expect(await revealing).toMatchObject({ error: 'document-changed' })
+    expect(await outlining).toMatchObject({ error: 'document-changed' })
+    expect(ui.region.scrollTop).toBe(at)
+    ui.unmount()
+  })
+
+  test('search matches on a spreadsheet name their sheet', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    const result = await ui.c.search('hello')
+    if ('error' in result) throw new Error(result.message)
+    expect(result.matches).toEqual([{ index: 0, page: 1, sheet: 'Notes', snippet: 'hello' }])
+    ui.unmount()
+  })
+})
+
+describe('a held controller when the viewer switches path', () => {
+  test('interactive sheet to paged: the sheet controller emits document once and its calls answer document-changed', FIRST_PAINT_TEST, async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ref = createRef<OfficeViewerHandle>()
+    const ui = render(<OfficeDoc ref={ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    const c = await ref.current!.controller()
+    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    ui.rerender(<OfficeDoc ref={ref} document={book} />)
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]))
+    expect(await c.cells(0, 'A1')).toMatchObject({ error: 'document-changed' })
+    const paged = await ref.current!.controller()
+    expect(paged).not.toBe(c)
+    expect(await paged.cells('Notes', 'A1')).toMatchObject({ cells: [{ ref: 'A1', text: 'hello' }] })
+    // Back on the sheet path the same controller serves the new viewer, without replaying the old one's state.
+    ui.rerender(<OfficeDoc ref={ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    expect(await ref.current!.controller()).toBe(c)
+    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+    ui.unmount()
+  })
+
+  test('paged to interactive sheet: the paged controller emits document once and its calls answer document-changed', FIRST_PAINT_TEST, async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ui = await mount({ document: book })
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    ui.rerender(<OfficeDoc ref={ui.ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]))
+    const started = Date.now()
+    expect(await ui.c.goTo({ sheet: 1 })).toMatchObject({ error: 'document-changed' })
+    expect(Date.now() - started).toBeLessThan(500)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    expect(await (await ui.ref.current!.controller()).outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+    ui.unmount()
+  })
+
+  test('a controller that only listened, never called, still answers document-changed once its viewer is gone', async () => {
+    const ui = await mount()
+    const events: ViewerEvent[] = []
+    ui.c.on((e) => events.push(e))
+    ui.unmount()
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]))
+    expect(await ui.c.outline()).toMatchObject({ error: 'document-changed' })
+  })
+})
+
+describe('legacy controller readiness', () => {
+  test('a call on a viewer that never lays out pages answers not-ready', async () => {
+    h.gate = new Promise<void>(() => {})
+    const ref = createRef<OfficeViewerHandle>()
+    const ui = render(<OfficeDoc ref={ref} document={docxModel(['x'])} />)
+    await waitFor(() => expect(ref.current).toBeTruthy())
+    const c = await ref.current!.controller()
+    expect(await c.outline()).toMatchObject({ error: 'not-ready' })
+    ui.unmount()
+  }, 10_000)
 })
