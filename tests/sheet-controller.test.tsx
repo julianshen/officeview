@@ -192,6 +192,17 @@ describe('controller() on an interactive sheet', () => {
     expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
   })
 
+  test('a call made inside the document event of a workbook swap answers the new workbook', FIRST_PAINT_TEST, async () => {
+    const { ui, ref, c } = await mountBook()
+    let got: Promise<unknown> | undefined
+    c.on((e) => { if (e.type === 'document' && !got) got = c.outline() })
+    const next = await sheetsBook('swapped')
+    next.sheets[0].name = 'Fresh'
+    ui.rerender(<OfficeDoc ref={ref} document={next} interactiveSheets />)
+    expect(got).toBeDefined()
+    expect(await got).toMatchObject({ kind: 'sheets', sheets: ['Fresh', 'Notes'] })
+  })
+
   test('a switch to the paged viewer moves the host\'s viewer generation', FIRST_PAINT_TEST, async () => {
     const { ui, ref, book } = await mountBook()
     const generation = cap.host!.n

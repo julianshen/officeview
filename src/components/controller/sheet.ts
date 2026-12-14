@@ -75,14 +75,16 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
    * The current bridge. While the host shows the sheet path and its viewer has not published yet (the chunk or the
    * worker still loading, the first time or after the path returned), it waits up to READY_MS for it. A viewer the host
    * left meanwhile (another document, even the same one again, an unmount, the paged viewer), whether or not it ever
-   * published, is document-changed, and so is a call while the sheet path is gone.
+   * published, is document-changed, and so is a call while the sheet path is gone. A published bridge is the committed
+   * viewer's (a leaving viewer clears its own before the next publishes), so it answers for the path even inside the
+   * commit, before the host's own effect marks the path up.
    */
   const ready = async (): Promise<SheetBridge | ViewerError> => {
     const want = host.n
     if (!ref.current && host.up) await until((b) => !!b || host.n !== want, READY_MS)
     const b = ref.current
-    if (host.n !== want || !host.up) return changed()
-    return b ?? notReady()
+    if (host.n !== want) return changed()
+    return b ?? (host.up ? notReady() : changed())
   }
   /** The current bridge if it still shows the document of `epoch`. */
   const live = (epoch: number) => (ref.current?.epoch === epoch ? ref.current : null)
