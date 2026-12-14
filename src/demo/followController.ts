@@ -9,11 +9,14 @@ export function followController(acquire: () => Promise<ViewerController | undef
   let stopped = false
   let current: ViewerController | undefined
   let off: (() => void) | undefined
+  // Only the latest acquisition may subscribe: an older one that resolves later answers for a viewer already gone.
+  let latest = 0
   const follow = async () => {
+    const turn = ++latest
     let next: ViewerController | undefined
     // A viewer that has no controller (a streamed document, a load that failed) leaves the subscription as it is.
     try { next = await acquire() } catch { return }
-    if (stopped || !next || next === current) return
+    if (stopped || turn !== latest || !next || next === current) return
     off?.()
     current = next
     // The handle is updated in the commit that emitted the event: ask for it once that commit is done.

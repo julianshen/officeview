@@ -44,6 +44,26 @@ describe('followController', () => {
     stop()
   })
 
+  test('a slower, older acquisition is dropped: the latest one keeps the subscription', async () => {
+    const a = fake(), b = fake(), latest = fake()
+    let release!: (c: ViewerController) => void
+    const slow = new Promise<ViewerController>((resolve) => { release = resolve })
+    const answers = [Promise.resolve(a.c), slow, Promise.resolve(latest.c)]
+    const stop = followController(() => answers.shift(), () => {})
+    await settle()
+    // The viewer switched path twice: the first re-acquisition is still loading when the second resolves.
+    a.emit({ type: 'document', source: 'user' })
+    await settle()
+    a.emit({ type: 'document', source: 'user' })
+    await settle()
+    expect(latest.count()).toBe(1)
+    release(b.c)
+    await settle()
+    expect(b.count()).toBe(0)
+    expect(latest.count()).toBe(1)
+    stop()
+  })
+
   test('a controller() that rejects or a stop before it resolves subscribes nothing', async () => {
     const a = fake()
     followController(async () => { throw new Error('not-ready: loading') }, () => {})

@@ -342,7 +342,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
   useEffect(() => {
     if (loaded === null) return
     return followController(() => viewer.current?.controller(), (e) => setEvents((prev) => [...prev, e].slice(-5)))
-  }, [viewer, loaded])
+  }, [viewer, loaded, interactive])
 
   const num = (v: string) => Math.max(0, (Number.parseInt(v, 10) || 1) - 1)
   /** The sheet input: all digits is a 1-based number, anything else a name; empty is the current sheet, else the first. */
