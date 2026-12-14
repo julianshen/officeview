@@ -119,11 +119,32 @@ describe('footnotes continue onto the next page', () => {
     for (const line of lines.slice(0, own)) expect(line.yPx).toBeLessThan(lines[own].yPx)
   })
 
-  it('a footnote with no room moves wholly to the next page', async () => {
-    const { pages } = await continued(0)
+  it('a footnote that starts with a table and has no room moves wholly to the next page', async () => {
+    const k = await fillerEndingWithRoom(0)
+    const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2].map(row).join('')}</w:tbl>`
+    const doc = await load(body(k + 1 + AFTER, { [k]: 1 }, k + 1), 624, `<w:footnote w:id="1">${table}${p(r('after table'))}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
     expect(pages[0].footnotes).toBeUndefined()
-    expect(lineWords(pages[1].footnotes!.lines)).toEqual(noteText)
-    expect(pages[1].diagnostics ?? []).not.toContain('footnote-overflow')
+    expect(lineWords(pages[1].footnotes!.lines)).toEqual(['row1', 'row2', 'after', 'table'])
+    // moved, not continued: the ordinary short separator
+    expect(pages[1].footnotes!.separator!.widthPx).toBe(144)
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+
+  it('a short footnote on each full page stays on its own page', async () => {
+    const perPage = (await layoutDocx(await load(body(FILLERS)), measure()))[0].lines.length
+    // the last body line of each of 6 full pages references a one-word note
+    const refs: Record<number, number> = {}
+    for (let i = 0; i < 6; i++) refs[(i + 1) * perPage - 1] = i + 1
+    const doc = await load(body(perPage * 6 + 2, refs))
+    doc.footnotes = Array.from({ length: 6 }, (_, i) => note(i + 1, para(r(`note${i + 1}`))))
+    const pages = layoutDocx(doc, measure())
+    for (let i = 0; i < 6; i++) {
+      const own = pages.findIndex(page => page.lines.some(line => line.segs.some(seg => seg.run.footnoteReference?.id === i + 1)))
+      expect(lineWords(pages[own].footnotes?.lines ?? []), `note${i + 1}`).toContain(`note${i + 1}`)
+    }
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
   })
 
   it('a continuation off the last page reports overflow', async () => {
@@ -172,23 +193,28 @@ describe('footnotes continue onto the next page', () => {
     const pages = layoutDocx(doc, measure())
     expect(pages.length).toBeGreaterThan(6)
     const overflowAt = pages.map(page => (page.diagnostics ?? []).includes('footnote-overflow'))
-    // carried from page 1 and stalled on pages 2, 3 and 4: dropped there, never reported again
-    expect(overflowAt.indexOf(true)).toBe(3)
-    expect(overflowAt.lastIndexOf(true)).toBe(3)
-    expect(pages.every(page => !page.footnotes)).toBe(true)
+    // its first line stays on page 1; the rest stalls on pages 2, 3 and 4 and is dropped, reported on page 1
+    expect(overflowAt.indexOf(true)).toBe(0)
+    expect(overflowAt.lastIndexOf(true)).toBe(0)
+    expect(lineWords(pages[0].footnotes!.lines)[0]).toBe('f001')
+    expect(pages.slice(1).every(page => !page.footnotes)).toBe(true)
   })
 
-  it('a footnote table that does not fit is dropped, not split', async () => {
+  it('a footnote table that does not fit moves whole to the next page', async () => {
     const k = await fillerEndingWithRoom(45)
     const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
     const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2, 3, 4, 5, 6].map(row).join('')}</w:tbl>`
-    const doc = await load(body(k + 1 + AFTER, { [k]: 1 }, k + 1), 624, `<w:footnote w:id="1">${table}</w:footnote>`)
+    const doc = await load(body(k + 1 + AFTER, { [k]: 1 }, k + 1), 624, `<w:footnote w:id="1">${p(r(noteText.join(' ')))}${table}</w:footnote>`)
     const pages = layoutDocx(doc, measure())
     const rowsOn = (page: PageLayout) => (page.footnotes?.lines ?? []).filter(line => line.segs.some(seg => /row\d/.test(seg.text))).length
-    expect(rowsOn(pages[1])).toBe(0)
-    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
-    const noteTop = pages[0].footnotes?.lines[0]?.yPx ?? pages[0].heightPx
-    expect(pages[1].tables.filter(t => t.yPx >= noteTop)).toHaveLength(0)
+    expect(rowsOn(pages[0])).toBe(0)
+    expect(rowsOn(pages[1])).toBe(6)
+    const area = pages[1].footnotes!.lines
+    const tables = pages[1].tables.filter(t => t.yPx >= area[0].yPx - 1e-6)
+    expect(tables).toHaveLength(1)
+    const rowLines = area.filter(line => line.segs.some(seg => /row\d/.test(seg.text)))
+    expect(rowLines[0].yPx).toBeGreaterThanOrEqual(tables[0].yPx - 1e-6)
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
   })
 
   it('body lines are unchanged by footnote continuation', async () => {
