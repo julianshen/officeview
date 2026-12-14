@@ -308,7 +308,8 @@ function stub(ref: RefObject<SheetBridge | null>, epoch: number, over: Partial<S
     activeSheet: () => 's1', activate: vi.fn(), activeCell: () => undefined, copyAllowed: () => true,
     readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'a' }], truncated: false }),
     reveal: vi.fn(), cellInView: () => true,
-    query: () => '', setQuery: vi.fn(), hits: () => [], totalKnown: () => 0, complete: () => true, activeHit: () => -1, setActiveHit: vi.fn(),
+    query: () => '', setQuery: vi.fn(), searchSettled: () => true, searchError: () => undefined,
+    hits: () => [], totalKnown: () => 0, complete: () => true, activeHit: () => -1, setActiveHit: vi.fn(),
     subscribe: hubOf(ref).subscribe,
     ...over,
   }
@@ -427,20 +428,21 @@ async function mountBytes(mode: Mode, bytes: Uint8Array, props: Record<string, u
   const rerender = async (b: Uint8Array, p: Record<string, unknown>) => { const next = await el(b, p); return () => ui.rerender(next) }
   return { ui, ref, c, port, rerender }
 }
-/** workerPort, with `hold()` keeping scan reads back until `release()`. */
+/** workerPort, with `hold()` keeping scan reads (and `hold('search')` find pages) back until `release()`. */
 function gatedPort() {
   const port = workerPort()
   const post = port.postMessage.bind(port)
   const held: Array<() => void> = []
-  let holding = false
+  let holding: 'scan' | 'search' | undefined
   return Object.assign(port, {
     postMessage(message: unknown, transfer: Transferable[]) {
       const m = message as { kind: string; query?: { op: string } }
-      if (holding && m.kind === 'read' && m.query?.op === 'scan') { held.push(() => post(message, transfer)); port.posted.push(message as WorkerCommand); return }
+      const gated = holding === 'scan' ? m.kind === 'read' && m.query?.op === 'scan' : holding === 'search' && m.kind === 'search'
+      if (gated) { held.push(() => post(message, transfer)); port.posted.push(message as WorkerCommand); return }
       post(message, transfer)
     },
-    hold() { holding = true },
-    release() { holding = false; for (const go of held.splice(0)) go() },
+    hold(what: 'scan' | 'search' = 'scan') { holding = what },
+    release() { holding = undefined; for (const go of held.splice(0)) go() },
     heldCount: () => held.length,
   })
 }
@@ -613,5 +615,237 @@ describe('sheet controller: the person switches sheets during a reveal', () => {
     active = 's1'
     publish(stub(ref, 1, { activeSheet: () => active, cellInView: () => false }))
     expect(await pending).toMatchObject({ error: 'not-moved' })
+  })
+})
+
+/** "Main": A1 "apple pie", A3 "banana"; "Side": A1 "side apple", AO500 "far apple". */
+const FIND = () => buildXlsx([
+  { name: 'Main', rows: [{ r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }] }, { r: 3, cells: [{ ref: 'A3', v: 1, t: 's' }] }] },
+  { name: 'Side', rows: [{ r: 1, cells: [{ ref: 'A1', v: 2, t: 's' }] }, { r: 500, cells: [{ ref: 'AO500', v: 3, t: 's' }] }] },
+], ['apple pie', 'banana', 'side apple', 'far apple'])
+const findBox = (ui: ReturnType<typeof render>) => ui.getByLabelText('Search document') as HTMLInputElement
+
+describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller search (%s)', (mode) => {
+  test('search sets the find query as typed, waits for the first page and lists the matches', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, await FIND())
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    expect(await c.search('apple')).toEqual({
+      query: 'apple', total: 3,
+      matches: [
+        { index: 0, page: 0, sheet: 'Main', cell: 'A1', snippet: 'apple pie' },
+        { index: 1, page: 1, sheet: 'Side', cell: 'A1', snippet: 'side apple' },
+        { index: 2, page: 1, sheet: 'Side', cell: 'AO500', snippet: 'far apple' },
+      ],
+    })
+    expect(findBox(ui).value).toBe('apple')
+    expect(bridge().hits()).toHaveLength(3)
+    expect(events).toContainEqual({ type: 'search', query: 'apple', total: 3, source: 'controller' })
+    expect(await c.search('apple', { limit: 1 })).toMatchObject({ total: 3, matches: [{ index: 0, cell: 'A1' }] })
+  })
+
+  test('allowCopy={false}: matches without snippets', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, await FIND(), { allowCopy: false })
+    const got = await c.search('apple')
+    expect(got).toMatchObject({ total: 3, matches: [{ index: 0, page: 0, sheet: 'Main', cell: 'A1' }, { cell: 'A1' }, { cell: 'AO500' }] })
+    expect(JSON.stringify(got)).not.toMatch(/pie|side apple|far/)
+    expect('matches' in got && got.matches.every((m) => !('snippet' in m))).toBe(true)
+  })
+
+  test('showMatch across sheets reveals the cell, without a toolbar; navigate is the controller\'s', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, await FIND(), { showToolbar: false })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    expect(await c.search('apple')).toMatchObject({ total: 3 })
+    expect(await c.showMatch(2)).toEqual({ page: 1 })
+    expect(c.where()).toMatchObject({ sheet: 'Side', cell: 'AO500' })
+    const side = bridge().sheets()[1].id
+    expect(bridge().cellInView(side, 499, 40)).toBe(true)
+    expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' })
+    expect(events.filter((e) => e.type === 'navigate' && e.source === 'user')).toEqual([])
+    expect(await c.showMatch(3)).toMatchObject({ error: 'no-such-match', message: expect.stringContaining('3') })
+    expect(await c.showMatch(-1)).toMatchObject({ error: 'no-such-match' })
+  })
+
+  test('showMatch of the match already active reveals it again after the person moved away', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, await FIND())
+    expect(await c.search('apple')).toMatchObject({ total: 3 })
+    expect(bridge().activeHit()).toBe(0)
+    fireEvent.click(ui.getByRole('tab', { name: 'Side' }))
+    await waitFor(() => expect(c.where()).toMatchObject({ sheet: 'Side' }))
+    expect(await c.showMatch(0)).toEqual({ page: 0 })
+    expect(c.where()).toMatchObject({ sheet: 'Main', cell: 'A1' })
+  })
+
+  test('the person typing a query: a search event labelled user; clearSearch empties the find bar', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, await FIND())
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    fireEvent.change(findBox(ui), { target: { value: 'banana' } })
+    await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'banana', total: 1, source: 'user' }))
+    c.clearSearch()
+    await waitFor(() => expect(findBox(ui).value).toBe(''))
+    expect(await c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
+  })
+
+  test('input errors: empty query, caseSensitive', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, await FIND())
+    expect(await c.search('   ')).toMatchObject({ error: 'empty-query' })
+    expect(await c.search('apple', { caseSensitive: true })).toMatchObject({ error: 'not-supported' })
+    expect(bridge().query()).toBe('')
+  })
+})
+
+describe('sheet controller search: the person types while the worker searches', () => {
+  test('search-changed, and the person\'s query is kept', FIRST_PAINT_TEST, async () => {
+    const { ui, c, port } = await mountBytes('worker-backed', await FIND())
+    port.hold('search')
+    const pending = c.search('apple')
+    await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
+    fireEvent.change(findBox(ui), { target: { value: 'banana' } })
+    port.release()
+    expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('banana') })
+    expect(findBox(ui).value).toBe('banana')
+    expect(bridge().query()).toBe('banana')
+  })
+})
+
+type StubHit = ReturnType<SheetBridge['hits']>[number]
+const hit = (sheetId: string, row: number, col: number, text: string, start: number, end: number): StubHit => ({ sheetId, row, col, text, start, end })
+/** A stub whose find state the test drives: `set` republishes it (a commit). */
+function finding(over: Partial<SheetBridge> = {}) {
+  const state = { query: '', settled: true, hits: [] as StubHit[], active: -1, sheet: 's1', inView: true }
+  const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
+  const setQuery = vi.fn((q: string) => { state.query = q; state.settled = false })
+  const setActiveHit = vi.fn((i: number) => { state.active = i })
+  const make = () => stub(ref, 1, {
+    query: () => state.query, setQuery, searchSettled: () => state.settled, hits: () => state.hits,
+    totalKnown: () => state.settled ? state.hits.length : undefined, activeHit: () => state.active, setActiveHit,
+    activeSheet: () => state.sheet, cellInView: () => state.inView, ...over,
+  })
+  ref.current = make()
+  const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); hubOf(ref).notify() }) }
+  return { ref, c: createSheetController(ref), state, set, setQuery, setActiveHit }
+}
+const APPLES = [hit('s1', 0, 0, 'apple pie', 0, 5), hit('s2', 0, 0, 'side apple', 5, 10)]
+
+describe('sheet controller search races (stub bridge)', () => {
+  test('the person types during the search wait: search-changed, the person\'s query kept, their later move is theirs', async () => {
+    const { c, set, setQuery, state } = finding()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const pending = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('apple'))
+    set({})
+    set({ query: 'omega', settled: false })
+    expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('omega') })
+    expect(setQuery).toHaveBeenCalledTimes(1)
+    expect(state.query).toBe('omega')
+    set({ settled: true, hits: [hit('s2', 0, 0, 'omega', 0, 5)], active: 0 })
+    set({ sheet: 's2' })
+    expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'user' })
+    expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' })
+    expect(events.filter((e) => 'source' in e && e.source === 'controller')).toEqual([])
+  })
+
+  test('the first page settles: the viewer\'s reveal of the first match is the controller\'s move', async () => {
+    const { c, set, setQuery } = finding()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const pending = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalled())
+    set({ settled: true, hits: [APPLES[1], APPLES[0]], active: 0 })
+    set({ sheet: 's2' })
+    expect(await pending).toMatchObject({ total: 2, matches: [{ index: 0, page: 1, sheet: 'Two', cell: 'A1', snippet: 'side apple' }, { index: 1, page: 0, cell: 'A1', snippet: 'apple pie' }] })
+    expect(events).toEqual([{ type: 'search', query: 'apple', total: 2, source: 'controller' }, { type: 'navigate', page: 1, source: 'controller' }])
+  })
+
+  test('a search that does not settle in time is not-ready; one that failed says why', async () => {
+    vi.useFakeTimers()
+    try {
+      const { c } = finding({ searchSettled: () => false, query: () => 'apple' })
+      const pending = c.search('apple')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await pending).toMatchObject({ error: 'not-ready' })
+    } finally { vi.useRealTimers() }
+    const failed = finding({ searchError: () => 'resource limit', query: () => 'apple' })
+    expect(await failed.c.search('apple')).toMatchObject({ error: 'not-ready', message: expect.stringContaining('resource limit') })
+  })
+
+  test('the person types during the showMatch wait: search-changed, nothing written after', async () => {
+    const { c, set, setQuery, setActiveHit } = finding()
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    set({ inView: false })
+    const pending = c.showMatch(1)
+    await waitFor(() => expect(setActiveHit).toHaveBeenCalledWith(1))
+    set({ query: 'omega', settled: false, hits: [] })
+    expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('omega') })
+    expect(setQuery).not.toHaveBeenCalled()
+    expect(setActiveHit).toHaveBeenCalledTimes(1)
+  })
+
+  test('showMatch finds its match by identity when the page was rebuilt in another order', async () => {
+    const { c, set, setActiveHit } = finding()
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    set({ hits: [APPLES[1], APPLES[0]] })
+    const pending = c.showMatch(1)
+    await waitFor(() => expect(setActiveHit).toHaveBeenCalledWith(0))
+    set({ active: 0, sheet: 's2' })
+    expect(await pending).toEqual({ page: 1 })
+  })
+
+  test('a showMatch whose match left the loaded page: search-changed; one not loaded: no-such-match with the count', async () => {
+    const { c, set } = finding()
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    expect(await c.showMatch(2)).toMatchObject({ error: 'no-such-match', message: expect.stringContaining('2 matches') })
+    set({ hits: [hit('s2', 9, 9, 'apple', 0, 5)] })
+    expect(await c.showMatch(0)).toMatchObject({ error: 'search-changed' })
+  })
+
+  test('the person steps to another match during showMatch: not-moved', async () => {
+    const { c, set, setActiveHit } = finding()
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    set({ inView: false })
+    const pending = c.showMatch(1)
+    await waitFor(() => expect(setActiveHit).toHaveBeenCalledWith(1))
+    set({ active: 0, sheet: 's1', inView: true })
+    vi.useFakeTimers()
+    try {
+      const done = pending
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await done).toMatchObject({ error: 'not-moved' })
+    } finally { vi.useRealTimers() }
+  })
+
+  test('a swap during the search wait: document-changed, nothing set in the new document', async () => {
+    const { ref, c, setQuery } = finding()
+    const pending = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalled())
+    const fresh = stub(ref, 2, { setQuery: vi.fn(), setActiveHit: vi.fn() })
+    act(() => { ref.current = fresh; hubOf(ref).notify() })
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    expect(fresh.setQuery).not.toHaveBeenCalled()
+    expect(await c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
+  })
+
+  test('two concurrent moves each label their own tab change', async () => {
+    let active = 's1'
+    const three = () => [{ id: 's1', name: 'One' }, { id: 's2', name: 'Two' }, { id: 's3', name: 'Three' }]
+    const { ref, c, publish } = stubbed({ sheets: three, activeSheet: () => active })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    const a = c.goTo({ sheet: 'Two' })
+    const b = c.goTo({ sheet: 'Three' })
+    await waitFor(() => expect(ref.current!.activate).toHaveBeenCalledTimes(2))
+    active = 's2'
+    publish(stub(ref, 1, { sheets: three, activeSheet: () => active }))
+    active = 's3'
+    publish(stub(ref, 1, { sheets: three, activeSheet: () => active }))
+    await Promise.all([a, b])
+    expect(events).toEqual([{ type: 'navigate', page: 1, source: 'controller' }, { type: 'navigate', page: 2, source: 'controller' }])
   })
 })

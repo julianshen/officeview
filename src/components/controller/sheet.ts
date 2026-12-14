@@ -9,28 +9,42 @@ import type { RefObject } from 'react'
 import { formatA1 } from '../../xlsx/view/coordinates'
 import type { SheetBridge } from './bridge'
 import { CELLS_MAX, rangeOf, rangeText } from './cells'
+import { around, DEFAULT_LIMIT } from './find'
 import { hubOf } from './sheetHub'
-import type { ViewerCells, ViewerController, ViewerError, ViewerEvent, ViewerPosition, ViewerTarget } from './types'
+import type { ViewerCells, ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
 const READY_MS = 2000
 /** How long a move waits for the sheet to show or the cell to come into view. */
 const SETTLE_MS = 2000
+/** How long search waits for the viewer's first find page (a worker-backed workbook is scanned off the main thread). */
+const FIND_MS = 10_000
 
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
 const notReady = () => fail('not-ready', 'the viewer is still loading; try again')
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
-const later = () => fail('not-supported', 'the interactive sheet viewer does not offer this call yet')
+
+type Hit = ReturnType<SheetBridge['hits']>[number]
+/** A match's identity: the same cell and offset, wherever the page lists it. */
+const sameHit = (a: Hit, b: Hit) => a.sheetId === b.sheetId && a.row === b.row && a.col === b.col && a.start === b.start
+/**
+ * A controller move in flight: the next tab change onto sheet `id`, or (for a search) onto the sheet of the viewer's
+ * active hit for `query`, is the controller's. Each move deletes its own claim when its wait ends.
+ */
+type Claim = { epoch: number; id?: string; query?: string }
 
 export function createSheetController(ref: RefObject<SheetBridge | null>): ViewerController {
   const hub = hubOf(ref)
   const listeners = new Set<(e: ViewerEvent) => void>()
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
   let attached = !!ref.current
-  // The sheet the controller last asked to show: the next tab change onto it is the controller's.
-  let asked: { epoch: number; id: string } | undefined
-  let seen: { epoch: number; active: string } | undefined
+  const claims = new Set<Claim>()
+  // The query the controller last set: the viewer's search events for it are the controller's.
+  let mine: { epoch: number; query: string } | undefined
+  // The last search's loaded page, as returned: showMatch(n) indexes it.
+  let searched: { epoch: number; query: string; hits: Hit[] } | undefined
+  let seen: { epoch: number; active: string; search: string } | undefined
   let unsubscribe: (() => void) | undefined
 
   /** Resolves at the first viewer notification where `ok` holds for the current bridge (or null), or after `ms`. */
@@ -66,11 +80,12 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
     const b = live(epoch)
     if (!b) return changed()
     if (b.activeSheet() === id) return b
-    const mine = asked = { epoch, id }
+    const claim: Claim = { epoch, id }
+    claims.add(claim)
     b.activate(id)
     await until((x) => x?.epoch !== epoch || x.activeSheet() === id, SETTLE_MS)
     // A listener heard the change inside the notify that ended the wait; any later change is not this move's.
-    if (asked === mine) asked = undefined
+    claims.delete(claim)
     const now = live(epoch)
     if (!now) return changed()
     return now.activeSheet() === id ? now : fail('not-moved', 'the sheet could not be shown')
@@ -91,13 +106,14 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
 
   /** Reads through the bridge; resolves document-changed (and aborts the read) as soon as the document goes. */
   const read = async (b: SheetBridge, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
-    if (!live(b.epoch)) return changed()
+    const now = live(b.epoch)
+    if (!now) return changed()
     const abort = new AbortController()
     let off = () => {}
     const gone = new Promise<ViewerError>((resolve) => {
       off = hub.subscribe(() => { if (!live(b.epoch)) { abort.abort(); resolve(changed()) } })
     })
-    const reading = b.readCells(id, rect, CELLS_MAX, abort.signal).catch((e: unknown): ViewerError => {
+    const reading = now.readCells(id, rect, CELLS_MAX, abort.signal).catch((e: unknown): ViewerError => {
       if (abort.signal.aborted || !live(b.epoch)) return changed()
       return fail('not-ready', `the sheet could not be read: ${e instanceof Error ? e.message : String(e)}; try again`)
     })
@@ -116,25 +132,46 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
     return at
   }
 
+  /** The person's query replaced the controller's mid-call: the view moves that follow are theirs. */
+  const lost = (b: SheetBridge, claim?: Claim) => {
+    if (claim) claims.delete(claim)
+    mine = undefined
+    return fail('search-changed', `the find query was changed to "${b.query()}" during the call; search again`)
+  }
+
+  /** A settled search, as a key: a new key is a search event. Undefined while the query's search runs. */
+  const searchKey = (b: SheetBridge) => {
+    const q = b.query()
+    if (!q) return ''
+    return b.searchSettled() ? `${b.totalKnown() ?? 'partial'}:${q}` : undefined
+  }
+  const baseline = (b: SheetBridge) => ({ epoch: b.epoch, active: b.activeSheet(), search: searchKey(b) ?? '' })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
   const observe = () => {
     const b = ref.current
     if (!b) return
-    if (!seen) { seen = { epoch: b.epoch, active: b.activeSheet() }; return }
+    if (!seen) { seen = baseline(b); return }
     if (b.epoch !== seen.epoch) {
-      seen = { epoch: b.epoch, active: b.activeSheet() }
-      asked = undefined
+      seen = baseline(b)
+      claims.clear()
       emit({ type: 'document', source: 'user' })
       return
+    }
+    const key = searchKey(b)
+    if (key !== undefined && key !== seen.search) {
+      seen.search = key
+      const query = b.query()
+      emit({ type: 'search', query, total: query ? b.totalKnown() ?? b.hits().length : 0, source: mine?.epoch === b.epoch && mine.query === query ? 'controller' : 'user' })
     }
     const active = b.activeSheet()
     if (active === seen.active) return
     seen.active = active
     const index = b.sheets().findIndex((s) => s.id === active)
     if (index < 0) return
-    const mine = asked?.epoch === b.epoch && asked.id === active
-    asked = undefined
-    emit({ type: 'navigate', page: index, source: mine ? 'controller' : 'user' })
+    const shown = b.hits()[b.activeHit()]
+    const claim = [...claims].find((c) => c.epoch === b.epoch && (c.id === active || (c.query !== undefined && c.query === b.query() && shown?.sheetId === active)))
+    if (claim) claims.delete(claim)
+    emit({ type: 'navigate', page: index, source: claim ? 'controller' : 'user' })
   }
 
   const targetSheet = (t: ViewerTarget): string | number | ViewerError => {
@@ -181,9 +218,87 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
       return out
     },
 
-    async search() { return later() },
-    async showMatch() { return later() },
-    clearSearch() { ref.current?.setQuery('') },
+    async search(query, opts = {}) {
+      if (opts.caseSensitive) return fail('not-supported', 'the sheet find is not case-sensitive; search without caseSensitive')
+      if (!query.trim()) return fail('empty-query', 'the query is empty')
+      const b = await ready()
+      if ('error' in b) return b
+      const epoch = b.epoch, prior = b.query()
+      searched = undefined
+      mine = { epoch, query }
+      // The viewer reveals its active hit when the page arrives: a tab change onto its sheet is this search's.
+      const claim: Claim = { epoch, query }
+      claims.add(claim)
+      if (prior !== query) b.setQuery(query)
+      // Until the viewer shows our query, a query other than the one before is the person's; once it has, any other is.
+      let ours = prior === query
+      await until((x) => {
+        if (x?.epoch !== epoch) return true
+        if (x.query() !== query) return ours || x.query() !== prior
+        ours = true
+        return x.searchSettled()
+      }, FIND_MS)
+      let now = live(epoch)
+      if (!now) { claims.delete(claim); return changed() }
+      if (now.query() !== query) return lost(now, claim)
+      if (!now.searchSettled()) { claims.delete(claim); return fail('not-ready', 'the search is still running; call search again') }
+      const stopped = now.searchError()
+      if (stopped && !now.hits().length) { claims.delete(claim); return fail('not-ready', `the ${stopped}; try again`) }
+      const first = now.hits()[now.activeHit()]
+      if (prior !== query && first && now.activeSheet() !== first.sheetId) {
+        // Wait for that reveal, so a showMatch that follows is not undone by it.
+        await until((x) => x?.epoch !== epoch || x.query() !== query || x.activeSheet() === first.sheetId, SETTLE_MS)
+        now = live(epoch)
+        if (!now) { claims.delete(claim); return changed() }
+        if (now.query() !== query) return lost(now, claim)
+      }
+      claims.delete(claim)
+      const hits = [...now.hits()], sheets = now.sheets(), copy = now.copyAllowed()
+      searched = { epoch, query, hits }
+      const matches = hits.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((h, index): ViewerMatch => {
+        const page = sheets.findIndex((s) => s.id === h.sheetId)
+        const match: ViewerMatch = { index, page: Math.max(0, page), cell: formatA1(h) }
+        if (page >= 0) match.sheet = sheets[page].name
+        if (copy) match.snippet = around(h.text, h.start, h.end)
+        return match
+      })
+      return { query, total: now.totalKnown() ?? hits.length, matches }
+    },
+
+    async showMatch(n) {
+      const b = await ready()
+      if ('error' in b) return b
+      if (!searched) return fail('no-such-match', 'there is no search to show a match from; call search first')
+      if (searched.epoch !== b.epoch) return changed()
+      const { epoch, query, hits } = searched
+      if (b.query() !== query) return fail('search-changed', `the find query is now "${b.query()}", not the one searched; search again`)
+      const want = Number.isInteger(n) ? hits[n] : undefined
+      if (!want) return fail('no-such-match', hits.length ? `match ${n} is not loaded; ${hits.length} matches are loaded (0 to ${hits.length - 1})` : 'the search found no matches')
+      const i = b.hits().findIndex((h) => sameHit(h, want))
+      if (i < 0) return fail('search-changed', 'the viewer no longer lists that match (its find page changed); search again')
+      const claim: Claim = { epoch, id: want.sheetId }
+      claims.add(claim)
+      b.setActiveHit(i)
+      // The requested match by identity, never by index: the page may be rebuilt meanwhile.
+      const active = (x: SheetBridge) => { const h = x.hits()[x.activeHit()]; return !!h && sameHit(h, want) }
+      const shown = (x: SheetBridge) => active(x) && x.activeSheet() === want.sheetId && x.cellInView(want.sheetId, want.row, want.col)
+      await until((x) => x?.epoch !== epoch || x.query() !== query || shown(x), SETTLE_MS)
+      claims.delete(claim)
+      const now = live(epoch)
+      if (!now) return changed()
+      if (now.query() !== query) return lost(now)
+      if (!active(now)) return fail('not-moved', 'another match was made active during the call')
+      if (!shown(now)) return fail('not-moved', `the view could not bring ${formatA1(want)} into view (it may be hidden)`)
+      return { page: Math.max(0, now.sheets().findIndex((s) => s.id === want.sheetId)) }
+    },
+
+    clearSearch() {
+      searched = undefined
+      const b = ref.current
+      if (!b) return
+      mine = { epoch: b.epoch, query: '' }
+      b.setQuery('')
+    },
 
     async goTo(t) {
       const b = await ready()
@@ -202,7 +317,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
       listeners.add(listener)
       if (!unsubscribe) {
         const b = ref.current
-        seen = b ? { epoch: b.epoch, active: b.activeSheet() } : undefined
+        seen = b ? baseline(b) : undefined
         unsubscribe = hub.subscribe(observe)
       }
       return () => {

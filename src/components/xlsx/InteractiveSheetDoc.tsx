@@ -1917,6 +1917,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const [page, setPage] = useState<FindPublication | null>(null)
   const [activeHit, setActiveHit] = useState(-1)
   const [searching, setSearching] = useState(false)
+  // The find generation (searchGen) whose search last published a page or failed: the controller's "settled".
+  const [settledGeneration, setSettledGeneration] = useState(-1)
   const [announcement, setAnnouncement] = useState('')
   const [inspection, setInspection] = useState<HiddenCellInspection | undefined>(undefined)
   const inspectHidden = (sheetId: string, target: SourceCell, reason: string) =>
@@ -1961,6 +1963,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // Only an empty query cancels: whitespace is a literal search (core/search parity).
     if (query.length === 0) { finder.cancel(); runArgs.current = null; setPage(null); setActiveHit(-1); setSearching(false); return }
     let cancelled = false, run: Promise<FindPublication | null> | undefined, searched: Array<() => void> = []
+    const generation = searchGen.current
     setSearching(true)
     const start = () => {
       const input = findInput()
@@ -1997,9 +2000,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         setPage(published)
         setActiveHit(activeRef.current)
         setSearching(false)
+        setSettledGeneration(generation)
       }).catch(error => {
         if (cancelled) return
         setSearching(false)
+        setSettledGeneration(generation)
         pageRef.current = null
         activeRef.current = -1
         setPage(null)
@@ -2137,6 +2142,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
   /** The `onSelection` seam: called after each committed selection change. */
   const selectionCommitted = (sheetId: string) => props.onSelection?.(sheetId, session.get(sheetId).selection)
+  /** The find bar's input: steps queued for the old query are dropped at once. */
+  const typeQuery = (text: string) => { searchGen.current++; setQuery(text) }
   const goToHit = (hit: FindHit) => {
     if (!sheetIds.includes(hit.sheetId)) return
     cancelCopy()
@@ -3620,12 +3627,21 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       reveal: controllerReveal,
       cellInView: controllerInView,
       query: () => query,
-      setQuery,
-      hits: () => (page?.hits ?? []).map(hit => ({ sheetId: hit.sheetId, row: hit.source.row, col: hit.source.col, text: hit.text })),
+      setQuery: (text) => { if (text !== query) typeQuery(text) },
+      searchSettled: () => query.length === 0 || settledGeneration === searchGen.current,
+      searchError: () => searchFailure,
+      hits: () => (page?.hits ?? []).map(hit => ({ sheetId: hit.sheetId, row: hit.source.row, col: hit.source.col, text: hit.text, start: hit.start, end: hit.end })),
       totalKnown: () => page?.totalKnown,
       complete: () => !!page?.complete,
       activeHit: () => activeHit,
-      setActiveHit: (index) => { activeRef.current = index; setActiveHit(index) },
+      // The reveal effect runs on a change only: an active hit asked for again is revealed here.
+      setActiveHit: (index) => {
+        const hit = page?.hits[index]
+        if (!hit) return
+        if (index === activeRef.current && pageRef.current === page) { goToHit(hit); return }
+        activeRef.current = index
+        setActiveHit(index)
+      },
       subscribe: hub.subscribe,
     }
     controllerRef.current = publishedBridge.current = bridge
@@ -3721,7 +3737,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         {showZoomControls && dockZoom && !menuZoom && !popup && <DockedZoomControls {...zoomProps} touch={touchControls} />}
         {showSearch && (
           <div data-officeview-ui="sheet-search" className="ov:flex ov:items-center ov:justify-end ov:grow ov:basis-[min-content] ov:min-w-0 ov:max-w-full">
-            <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={text => { searchGen.current++; setQuery(text) }} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
+            <SearchBar variant="inline" inputRef={inputRef} query={query} onQuery={typeQuery} count={matchCount} active={activeHit < 0 ? -1 : pageOffset + activeHit}
               countLabel={countLabel} note={searchNote}
               failure={!page ? searchFailure : undefined}
               indexing={searching} onPrev={() => void stepHit(-1)} onNext={() => void stepHit(1)} />

@@ -55,11 +55,19 @@ export interface SheetBridge {
   reveal(id: string, row: number, col: number): void
   cellInView(id: string, row: number, col: number): boolean
   query(): string
+  /** Sets the find query as the find bar does (the viewer finds case-insensitively). */
   setQuery(q: string): void
-  hits(): ReadonlyArray<{ sheetId: string; row: number; col: number; text: string }>
+  /** Whether hits() answer query(): its search has published a page (or failed). True for an empty query. */
+  searchSettled(): boolean
+  /** Why the current query's search stopped, if it did. */
+  searchError(): string | undefined
+  /** The loaded find page only (at most one page of hits); `start`/`end` are the match's offsets in the cell's `text`. */
+  hits(): ReadonlyArray<{ sheetId: string; row: number; col: number; text: string; start: number; end: number }>
   totalKnown(): number | undefined
   complete(): boolean
+  /** Index into hits(), or -1. */
   activeHit(): number
+  /** Makes hit i active and brings it into view, even when it already was active. */
   setActiveHit(i: number): void
   /** Called after each commit, and when the viewer unmounts. */
   subscribe(fn: () => void): () => void

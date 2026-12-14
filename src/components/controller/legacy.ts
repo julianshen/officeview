@@ -15,6 +15,7 @@ import type { XlsxDocument } from '../../xlsx/types'
 import type { LocalDocSource } from '../OfficeDoc'
 import type { LegacyBridge } from './bridge'
 import { rangeOf, readCells } from './cells'
+import { around, DEFAULT_LIMIT } from './find'
 import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
@@ -26,8 +27,6 @@ const SETTLE_MS = 250
  * settle on a neighbouring page), and so is any change onto the page it asked for.
  */
 const SOURCE_MS = 1000
-const SNIPPET_CHARS = 80
-const DEFAULT_LIMIT = 20
 
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
@@ -71,15 +70,8 @@ const titles = (deck: PptxDocument) => deck.slides.flatMap((s, slide) => {
   return text ? [{ slide, text }] : []
 })
 
-/** The match's own line, centred on the match, at most SNIPPET_CHARS long. */
-function snippet(index: TextIndex, m: SearchMatch): string {
-  const text = index.pages[m.pageIndex]?.lines[m.lineIndex]?.text ?? ''
-  const room = Math.max(0, SNIPPET_CHARS - (m.end - m.start))
-  let from = Math.max(0, m.start - Math.floor(room / 2))
-  const to = Math.min(text.length, from + SNIPPET_CHARS)
-  from = Math.max(0, to - SNIPPET_CHARS)
-  return squash(text.slice(from, to))
-}
+/** The match's own line, centred on the match. */
+const snippet = (index: TextIndex, m: SearchMatch) => around(index.pages[m.pageIndex]?.lines[m.lineIndex]?.text ?? '', m.start, m.end)
 
 /**
  * `subscribe` is the viewer's own listener set, stable for the viewer's life: a listener added before the
