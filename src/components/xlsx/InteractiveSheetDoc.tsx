@@ -59,7 +59,7 @@ import { LayoutCache, type CellLayoutHost, type LayoutAdmission } from '../../xl
 import { SharedMeasureContext } from './measureContext'
 import { createFrameHostSource } from '../../xlsx/view/frameHosts'
 import { cellDisplayText } from '../../xlsx/render'
-import type { SheetBridge } from '../controller/bridge'
+import type { SheetBridge } from '../controller/sheetBridge'
 import { hubOf } from '../controller/sheetHub'
 import { SemanticPresentationCache, cfTextKeyFor, liveScopeFor, withCfDescription } from './formatPresentation'
 import { mainFormatBudget } from './mainFormatBudget'

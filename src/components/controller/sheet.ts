@@ -7,7 +7,7 @@
  */
 import type { RefObject } from 'react'
 import { formatA1 } from '../../xlsx/view/coordinates'
-import type { SheetBridge, SheetHost } from './bridge'
+import type { SheetBridge, SheetHost } from './sheetBridge'
 import { CELLS_MAX, rangeOf, rangeText } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
 import { hubOf } from './sheetHub'
