@@ -48,6 +48,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
   const claims = new Set<Claim>()
   // The query the controller last set: the viewer's search events for it are the controller's until any later edit.
   let mine: Asked | undefined
+  // The order of the controller's find commands (search, clearSearch), as called: only the latest may set the query.
+  let order = 0
   // The last search's loaded page, as returned, and the query revision it answered: showMatch(n) indexes it.
   let searched: { epoch: number; rev: number; hits: Hit[] } | undefined
   let seen: { epoch: number; active: string; search: string } | undefined
@@ -259,6 +261,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     async search(query, opts = {}) {
       if (opts.caseSensitive) return fail('not-supported', 'the sheet find is not case-sensitive; search without caseSensitive')
       if (!query.trim()) return fail('empty-query', 'the query is empty')
+      const turn = ++order
+      const superseded = () => fail('search-changed', 'a later search or clearSearch replaced this search; use its result')
       // An edit made before the call resumes wins, unless it is the controller's own latest query (committed or not).
       const start = ref.current?.queryRev() ?? 0
       let b = fresh(await ready())
@@ -275,6 +279,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
         if (b.queryRev() !== pending.rev) return lost(b)
         if (b.query() !== pending.query) return fail('not-ready', 'the viewer has not shown the previous query yet; call search again')
       }
+      if (turn !== order) return superseded()
       searched = undefined
       // A query already showing is whoever set it: only a query this call sets, and the viewer's reveal of its first
       // hit (a tab change onto that hit's sheet), are this search's.
@@ -345,6 +350,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     },
 
     clearSearch() {
+      order++
       searched = undefined
       const b = ref.current
       if (!b) return

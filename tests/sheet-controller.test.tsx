@@ -937,6 +937,19 @@ describe('sheet controller search after its own query that has not shown yet', (
     expect(bridge().searchSettled()).toBe(true)
   })
 
+  test('three searches in one tick: only the last sets its query; the others are search-changed', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBook()
+    expect(await c.search('Rent')).toMatchObject({ total: 1 })
+    const first = c.search('hello')
+    const second = c.search('Name')
+    const third = c.search('Amount')
+    expect(await first).toMatchObject({ error: 'search-changed' })
+    expect(await second).toMatchObject({ error: 'search-changed' })
+    expect(await third).toMatchObject({ total: 1, matches: [{ cell: 'B1' }] })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(bridge().query()).toBe('Amount')
+  })
+
   test('two searches in one tick, the later for the query showing: the later wins', FIRST_PAINT_TEST, async () => {
     const { c } = await mountBook()
     expect(await c.search('Rent')).toMatchObject({ total: 1 })
@@ -1047,6 +1060,16 @@ describe('sheet controller search races (stub bridge)', () => {
     expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('person') })
     expect(setQuery).not.toHaveBeenCalled()
     expect(state.query).toBe('person')
+  })
+
+  test('a clearSearch made while an earlier search waits for the viewer: the clear stands, the search is search-changed', async () => {
+    const { c, set, setQuery, state } = finding()
+    set({ query: 'x', settled: true })
+    const pending = c.search('apple')
+    c.clearSearch()
+    expect(await pending).toMatchObject({ error: 'search-changed' })
+    expect(setQuery.mock.calls).toEqual([['']])
+    expect(state.query).toBe('')
   })
 
   test('the person retypes the controller\'s query during the search wait: search-changed', async () => {
