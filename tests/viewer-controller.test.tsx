@@ -637,7 +637,7 @@ describe('legacy controller', () => {
 
 /**
  * "Data": A1 "Name" B1 "Amount", A2 "Rent" B2 1234.5 (shown "1,234.50"), A3 "Hidden" B3 7 on a hidden row,
- * C2 "x" and D2 "secret" (D a hidden column); "Notes": A1 "hello".
+ * C2 "x" and D2 "secret" (D a hidden column), C1 a blank cell with a number format; "Notes": A1 "hello".
  */
 async function sheetsBook() {
   const book = await parseXlsx(await OfficePackage.load(await buildXlsx([
@@ -645,7 +645,7 @@ async function sheetsBook() {
       name: 'Data',
       cols: '<col min="4" max="4" width="9" hidden="1"/>',
       rows: [
-        { r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }, { ref: 'B1', v: 1, t: 's' }] },
+        { r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }, { ref: 'B1', v: 1, t: 's' }, { ref: 'C1', style: 2 }] },
         { r: 2, cells: [{ ref: 'A2', v: 2, t: 's' }, { ref: 'B2', v: 1234.5, style: 2 }, { ref: 'C2', v: 5, t: 's' }, { ref: 'D2', v: 6, t: 's' }] },
         { r: 3, cells: [{ ref: 'A3', v: 3, t: 's' }, { ref: 'B3', v: 7 }] },
         { r: 4, cells: [{ ref: 'C4', v: 4, t: 's' }] },
