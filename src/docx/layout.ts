@@ -1649,8 +1649,16 @@ function attachFootnotesToPages(
     }
     // Table records come back only for tables that are placed.
     page.tables.splice(tablesBefore)
-    const carriedUnits = unitsOf(carry, true)
-    const ownUnits = unitsOf(own, false)
+    // Taller than this page's note area: it cannot overhang here. Taller than every area from here on: dropped
+    // now, so it takes no room in the area's height or the reserve below.
+    const tooTallHere = (u: Unit) => u.heightPx > bottomY - topMargin - 12
+    const tooTall = (u: Unit) => u.heightPx > roomFromHere[pageIndex]
+    const placeable = (list: Unit[]) => list.filter((u) => {
+      if (tooTall(u)) dropped(u.entries)
+      return !tooTall(u)
+    })
+    const carriedUnits = placeable(unitsOf(carry, true))
+    const ownUnits = placeable(unitsOf(own, false))
     const units = [...carriedUnits, ...ownUnits]
     const total = units.reduce((h, u) => h + u.heightPx, 0)
     // The page's own note starts on its page (as Word does): continued lines leave room for its first unit.
@@ -1658,9 +1666,6 @@ function attachFootnotesToPages(
     let y = Math.max(bottomY - total, areaTop)
     const kept: Unit[] = []
     const next: NoteEntry[] = []
-    // Taller than this page's note area: it cannot overhang here. Taller than every area from here on: dropped.
-    const tooTallHere = (u: Unit) => u.heightPx > bottomY - topMargin - 12
-    const tooTall = (u: Unit) => u.heightPx > roomFromHere[pageIndex]
     for (const unit of units) {
       const whole = y + unit.heightPx <= bottomY + 1e-6
       // A line may overhang the bottom, as before this change, when it is the page's own first unit or nothing follows.
@@ -1691,9 +1696,6 @@ function attachFootnotesToPages(
           kept.push({ ...unit, entries: part.entries, top: y, heightPx: part.table.heightPx, table: part.table })
           y += part.table.heightPx
         }
-      } else if (tooTall(unit)) {
-        // never fits on any page: dropped
-        dropped(unit.entries)
       } else {
         // carried whole (a table with its record), so it is placed with its lines on a later page
         next.push(...unit.entries)

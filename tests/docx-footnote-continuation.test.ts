@@ -273,3 +273,22 @@ describe('footnotes across sections of different page heights', () => {
     for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
   })
 })
+
+describe('footnotes that can never be placed', () => {
+  it('an own footnote too tall for any page leaves no room reserved for it', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    // a 9.5 inch picture: taller than the note area of any Letter page
+    const tall = `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="8686800"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="8686800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    const k = await fillerEndingWithRoom(45)
+    // page 2 is the last page; it references note 2 (the tall picture) and has room for the continued lines
+    const doc = await load(body(k + 1 + AFTER, { [k]: 1, [k + 3]: 2 }, k + 1), 624,
+      `<w:footnote w:id="1">${p(r(noteText.join(' ')))}</w:footnote><w:footnote w:id="2">${tall}</w:footnote>`,
+      { 'word/_rels/footnotes.xml.rels': `${REL_HEAD}<Relationship Id="rImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/note.png"/></Relationships>`, 'word/media/note.png': png })
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(2)
+    expect([...lineWords(pages[0].footnotes!.lines), ...lineWords(pages[1].footnotes!.lines)]).toEqual(noteText)
+    expect(pages[0].diagnostics ?? []).not.toContain('footnote-overflow')
+    expect(pages[1].diagnostics ?? []).toContain('footnote-overflow')
+    expect(pages.flatMap(page => page.images)).toHaveLength(0)
+  })
+})
