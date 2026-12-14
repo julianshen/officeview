@@ -28,11 +28,14 @@ const unavailable = () => fail('text-unavailable', 'copying is not allowed for t
 type Hit = ReturnType<SheetBridge['hits']>[number]
 /** A match's identity: the same cell and offset, wherever the page lists it. */
 const sameHit = (a: Hit, b: Hit) => a.sheetId === b.sheetId && a.row === b.row && a.col === b.col && a.start === b.start
+/** A find query the controller set: its text and the query revision its edit made (SheetBridge.queryRev). */
+type Asked = { epoch: number; query: string; rev: number }
 /**
  * A controller move in flight: the next tab change onto sheet `id`, or (for a search) onto the sheet of the viewer's
- * active hit for `query`, is the controller's. Each move deletes its own claim when its wait ends.
+ * active hit while the query is still the one `asked`, is the controller's. Each move deletes its own claim when its
+ * wait ends.
  */
-type Claim = { epoch: number; id?: string; query?: string }
+type Claim = { epoch: number; id?: string; asked?: Asked }
 
 /** `doc` is the host's committed document: a call belongs to the document committed when it starts. */
 export function createSheetController(ref: RefObject<SheetBridge | null>, doc: RefObject<object | null>): ViewerController {
@@ -41,11 +44,10 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
   // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
   let attached = !!ref.current
   const claims = new Set<Claim>()
-  // The query the controller last set: the viewer's search events for it are the controller's, until the viewer,
-  // having shown it, shows another query.
-  let mine: { epoch: number; query: string; shown: boolean } | undefined
-  // The last search's loaded page, as returned: showMatch(n) indexes it.
-  let searched: { epoch: number; query: string; hits: Hit[] } | undefined
+  // The query the controller last set: the viewer's search events for it are the controller's until any later edit.
+  let mine: Asked | undefined
+  // The last search's loaded page, as returned, and the query revision it answered: showMatch(n) indexes it.
+  let searched: { epoch: number; rev: number; hits: Hit[] } | undefined
   let seen: { epoch: number; active: string; search: string } | undefined
   let unsubscribe: (() => void) | undefined
 
@@ -141,12 +143,13 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     return at
   }
 
-  type Mine = NonNullable<typeof mine>
+  /** Whether the query is still the one `asked` set: no edit since, the person's or another call's. */
+  const still = (x: SheetBridge, asked: Asked) => x.queryRev() === asked.rev && x.query() === asked.query
   /**
    * The person's query replaced the one a call relied on: the view moves that follow are theirs. A call drops only its
    * own claim and its own query; another call's stay.
    */
-  const lost = (b: SheetBridge, own: { claim?: Claim; mine?: Mine } = {}, message = `the find query was changed to "${b.query()}" during the call; search again`) => {
+  const lost = (b: SheetBridge, own: { claim?: Claim; mine?: Asked } = {}, message = `the find query was changed to "${b.query()}" during the call; search again`) => {
     if (own.claim) claims.delete(own.claim)
     if (own.mine && mine === own.mine) mine = undefined
     return fail('search-changed', message)
@@ -183,13 +186,12 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       emit({ type: 'document', source: 'user' })
       return
     }
-    if (mine && (mine.epoch !== b.epoch || (mine.shown && b.query() !== mine.query))) mine = undefined
-    else if (mine && b.query() === mine.query) mine.shown = true
+    if (mine && (mine.epoch !== b.epoch || b.queryRev() !== mine.rev)) mine = undefined
     const key = searchKey(b)
     if (key !== undefined && key !== seen.search) {
       seen.search = key
       const query = b.query()
-      emit({ type: 'search', query, total: query ? b.totalKnown() ?? b.hits().length : 0, source: mine?.epoch === b.epoch && mine.query === query ? 'controller' : 'user' })
+      emit({ type: 'search', query, total: query ? b.totalKnown() ?? b.hits().length : 0, source: mine && still(b, mine) ? 'controller' : 'user' })
     }
     const active = b.activeSheet()
     if (active === seen.active) return
@@ -197,7 +199,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     const index = b.sheets().findIndex((s) => s.id === active)
     if (index < 0) return
     const shown = b.hits()[b.activeHit()]
-    const claim = [...claims].find((c) => c.epoch === b.epoch && (c.id === active || (c.query !== undefined && c.query === b.query() && b.searchSettled() && shown?.sheetId === active)))
+    const claim = [...claims].find((c) => c.epoch === b.epoch && (c.id === active || (!!c.asked && still(b, c.asked) && b.searchSettled() && shown?.sheetId === active)))
     if (claim) claims.delete(claim)
     emit({ type: 'navigate', page: index, source: claim ? 'controller' : 'user' })
   }
@@ -249,44 +251,43 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     async search(query, opts = {}) {
       if (opts.caseSensitive) return fail('not-supported', 'the sheet find is not case-sensitive; search without caseSensitive')
       if (!query.trim()) return fail('empty-query', 'the query is empty')
+      // An edit made before the call resumes wins, unless it is the controller's own latest query (committed or not).
+      const start = ref.current?.queryRev() ?? 0
       const b = fresh(await ready())
       if ('error' in b) return b
-      const epoch = b.epoch, prior = b.query()
+      const epoch = b.epoch
+      if (b.queryRev() !== start && !(mine?.epoch === epoch && mine.rev === b.queryRev())) return lost(b)
       searched = undefined
       // A query already showing is whoever set it: only a query this call sets, and the viewer's reveal of its first
       // hit (a tab change onto that hit's sheet), are this search's.
-      const own: { claim?: Claim; mine?: Mine } = {}
-      if (prior !== query) {
-        mine = own.mine = { epoch, query, shown: false }
-        claims.add(own.claim = { epoch, query })
-        b.setQuery(query)
+      const own: { claim?: Claim; mine?: Asked } = {}
+      const before = b.queryRev()
+      if (b.query() !== query) b.setQuery(query)
+      const rev = b.queryRev()
+      if (rev !== before) {
+        mine = own.mine = { epoch, query, rev }
+        claims.add(own.claim = { epoch, asked: own.mine })
       }
       const drop = () => { if (own.claim) claims.delete(own.claim) }
-      // Until the viewer shows our query, a query other than the one before is the person's; once it has, any other is.
-      let ours = prior === query
-      await until((x) => {
-        if (x?.epoch !== epoch) return true
-        if (x.query() !== query) return ours || x.query() !== prior
-        ours = true
-        return x.searchSettled()
-      }, FIND_MS)
+      // Any edit after this call's (the person's, or a later call's) wins, even one back to the same text.
+      await until((x) => x?.epoch !== epoch || x.queryRev() !== rev || (x.query() === query && x.searchSettled()), FIND_MS)
       let now = live(epoch)
       if (!now) { drop(); return changed() }
-      if (now.query() !== query) return lost(now, own)
-      if (!now.searchSettled()) { drop(); return fail('not-ready', 'the search is still running; call search again') }
+      if (now.queryRev() !== rev) return lost(now, own)
+      if (now.query() !== query || !now.searchSettled()) { drop(); return fail('not-ready', 'the search is still running; call search again') }
       const stopped = now.searchError()
       if (stopped && !now.hits().length) { drop(); return fail('not-ready', `the ${stopped}; try again`) }
       const first = now.hits()[now.activeHit()]
-      if (prior !== query && first && now.activeSheet() !== first.sheetId) {
+      if (own.claim && first && now.activeSheet() !== first.sheetId) {
         // Wait for that reveal, so a showMatch that follows is not undone by it.
-        await until((x) => x?.epoch !== epoch || x.query() !== query || x.activeSheet() === first.sheetId, SETTLE_MS)
+        await until((x) => x?.epoch !== epoch || x.queryRev() !== rev || x.activeSheet() === first.sheetId, SETTLE_MS)
         now = live(epoch)
         if (!now) { drop(); return changed() }
-        if (now.query() !== query) return lost(now, own)
+        if (now.queryRev() !== rev) return lost(now, own)
       }
       drop()
       const hits = [...now.hits()], sheets = now.sheets(), copy = now.copyAllowed()
-      searched = { epoch, query, hits }
+      searched = { epoch, rev, hits }
       const matches = hits.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((h, index): ViewerMatch => {
         const page = sheets.findIndex((s) => s.id === h.sheetId)
         const match: ViewerMatch = { index, page: Math.max(0, page), cell: formatA1(h) }
@@ -302,8 +303,9 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       if ('error' in b) return b
       if (!searched) return fail('no-such-match', 'there is no search to show a match from; call search first')
       if (searched.epoch !== b.epoch) return changed()
-      const { epoch, query, hits } = searched
-      if (b.query() !== query) return lost(b, {}, `the find query is now "${b.query()}", not the one searched; search again`)
+      const { epoch, rev, hits } = searched
+      // Any edit since the search, even one back to the same text, is a new search the person made.
+      if (b.queryRev() !== rev) return lost(b, {}, `the find query is now "${b.query()}", not the one searched; search again`)
       const want = Number.isInteger(n) ? hits[n] : undefined
       if (!want) return fail('no-such-match', hits.length ? `match ${n} is not loaded; ${hits.length} matches are loaded (0 to ${hits.length - 1})` : 'the search found no matches')
       const i = b.hits().findIndex((h) => sameHit(h, want))
@@ -314,11 +316,11 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       // The requested match by identity, never by index: the page may be rebuilt meanwhile.
       const active = (x: SheetBridge) => { const h = x.hits()[x.activeHit()]; return !!h && sameHit(h, want) }
       const shown = (x: SheetBridge) => active(x) && x.activeSheet() === want.sheetId && x.cellInView(want.sheetId, want.row, want.col)
-      await until((x) => x?.epoch !== epoch || x.query() !== query || shown(x), SETTLE_MS)
+      await until((x) => x?.epoch !== epoch || x.queryRev() !== rev || shown(x), SETTLE_MS)
       claims.delete(claim)
       const now = live(epoch)
       if (!now) return changed()
-      if (now.query() !== query) return lost(now)
+      if (now.queryRev() !== rev) return lost(now)
       if (!active(now)) return fail('not-moved', 'another match was made active during the call')
       if (!shown(now)) return fail('not-moved', `the view could not bring ${formatA1(want)} into view (it may be hidden)`)
       return { page: Math.max(0, now.sheets().findIndex((s) => s.id === want.sheetId)) }
@@ -328,9 +330,10 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       searched = undefined
       const b = ref.current
       if (!b) return
-      // Clearing an empty query changes nothing, so it claims nothing.
-      if (b.query()) mine = { epoch: b.epoch, query: '', shown: false }
+      const before = b.queryRev()
       b.setQuery('')
+      // Clearing a query already asked to be empty is no edit, so it claims nothing.
+      if (b.queryRev() !== before) mine = { epoch: b.epoch, query: '', rev: b.queryRev() }
     },
 
     async goTo(t) {

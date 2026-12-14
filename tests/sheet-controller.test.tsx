@@ -197,6 +197,22 @@ describe('the sheet bridge', () => {
     expect(bridge().activeSheet()).toBe(data.id)
   })
 
+  test('setQuery compares with the query last asked for; the query revision counts every edit, a retype of the same text included', FIRST_PAINT_TEST, async () => {
+    const { ui } = await mountBook()
+    // A query asked for and cleared in one batch, before it commits, ends empty: the clear is not skipped as redundant.
+    act(() => { const b = bridge(); b.setQuery('apple'); b.setQuery('') })
+    expect(bridge().query()).toBe('')
+    const rev = bridge().queryRev()
+    fireEvent.change(findBox(ui), { target: { value: 'Rent' } })
+    fireEvent.change(findBox(ui), { target: { value: 'Re' } })
+    fireEvent.change(findBox(ui), { target: { value: 'Rent' } })
+    expect(bridge().query()).toBe('Rent')
+    expect(bridge().queryRev()).toBe(rev + 3)
+    // Asking for the query already asked for is no edit.
+    act(() => { bridge().setQuery('Rent') })
+    expect(bridge().queryRev()).toBe(rev + 3)
+  })
+
   test('readCells rejects once its signal is aborted', FIRST_PAINT_TEST, async () => {
     await mountBook()
     const b = bridge(), abort = new AbortController()
@@ -333,7 +349,7 @@ function stub(ref: RefObject<SheetBridge | null>, epoch: number, over: Partial<S
     activeSheet: () => 's1', activate: vi.fn(), activeCell: () => undefined, copyAllowed: () => true,
     readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'a' }], truncated: false }),
     reveal: vi.fn(), cellInView: () => true,
-    query: () => '', setQuery: vi.fn(), searchSettled: () => true, searchError: () => undefined,
+    query: () => '', queryRev: () => 0, setQuery: vi.fn(), searchSettled: () => true, searchError: () => undefined,
     hits: () => [], totalKnown: () => 0, complete: () => true, activeHit: () => -1, setActiveHit: vi.fn(),
     subscribe: hubOf(ref).subscribe,
     ...over,
@@ -831,19 +847,22 @@ describe('sheet controller search: the person types while the worker searches', 
 
 type StubHit = ReturnType<SheetBridge['hits']>[number]
 const hit = (sheetId: string, row: number, col: number, text: string, start: number, end: number): StubHit => ({ sheetId, row, col, text, start, end })
-/** A stub whose find state the test drives: `set` republishes it (a commit). */
+/**
+ * A stub whose find state the test drives: `set` republishes it (a commit). A `query` given to `set` is the person's
+ * edit, so it bumps the query revision even when the text is the same; the controller's setQuery bumps it as well.
+ */
 function finding(over: Partial<SheetBridge> = {}) {
-  const state = { query: '', settled: true, hits: [] as StubHit[], active: -1, sheet: 's1', inView: true }
+  const state = { query: '', settled: true, hits: [] as StubHit[], active: -1, sheet: 's1', inView: true, rev: 0 }
   const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
-  const setQuery = vi.fn((q: string) => { state.query = q; state.settled = false })
+  const setQuery = vi.fn((q: string) => { if (q !== state.query) { state.query = q; state.settled = false; state.rev++ } })
   const setActiveHit = vi.fn((i: number) => { state.active = i })
   const make = () => stub(ref, 1, {
-    query: () => state.query, setQuery, searchSettled: () => state.settled, hits: () => state.hits,
+    query: () => state.query, queryRev: () => state.rev, setQuery, searchSettled: () => state.settled, hits: () => state.hits,
     totalKnown: () => state.settled ? state.hits.length : undefined, activeHit: () => state.active, setActiveHit,
     activeSheet: () => state.sheet, cellInView: () => state.inView, ...over,
   })
   ref.current = make()
-  const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); hubOf(ref).notify() }) }
+  const set = (next: Partial<Omit<typeof state, 'rev'>>) => { act(() => { if ('query' in next) state.rev++; Object.assign(state, next); ref.current = make(); hubOf(ref).notify() }) }
   return { ref, c: createSheetController(ref, { current: STUB_DOC }), state, set, setQuery, setActiveHit }
 }
 const APPLES = [hit('s1', 0, 0, 'apple pie', 0, 5), hit('s2', 0, 0, 'side apple', 5, 10)]
@@ -858,7 +877,7 @@ describe('sheet controller search races (stub bridge)', () => {
     set({ query: 'omega', settled: true, hits: [] })
     set({ query: 'apple', settled: true, hits: APPLES })
     c.clearSearch()
-    set({ query: '', hits: [], active: -1 })
+    set({ hits: [], active: -1 })
     set({ query: 'kiwi', settled: true, hits: [] })
     set({ query: '' })
     const searches = events.filter((e) => e.type === 'search')
@@ -917,6 +936,24 @@ describe('sheet controller search races (stub bridge)', () => {
     expect(events.filter((e) => 'source' in e && e.source === 'controller')).toEqual([])
   })
 
+  test('the person commits a query before search resumes: search-changed, the person\'s query kept', async () => {
+    const { c, set, setQuery, state } = finding()
+    const pending = c.search('agent')
+    set({ query: 'person', settled: false })
+    expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('person') })
+    expect(setQuery).not.toHaveBeenCalled()
+    expect(state.query).toBe('person')
+  })
+
+  test('the person retypes the controller\'s query during the search wait: search-changed', async () => {
+    const { c, set, setQuery } = finding()
+    const pending = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('apple'))
+    set({ query: 'pear' })
+    set({ query: 'apple', settled: true, hits: APPLES, active: 0 })
+    expect(await pending).toMatchObject({ error: 'search-changed' })
+  })
+
   test('the first page settles: the viewer\'s reveal of the first match is the controller\'s move', async () => {
     const { c, set, setQuery } = finding()
     const events: ViewerEvent[] = []
@@ -952,6 +989,28 @@ describe('sheet controller search races (stub bridge)', () => {
     expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('omega') })
     expect(setQuery).not.toHaveBeenCalled()
     expect(setActiveHit).toHaveBeenCalledTimes(1)
+  })
+
+  test('showMatch after the person retyped the searched query: search-changed, nothing moved', async () => {
+    const { c, set, setActiveHit } = finding()
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    set({ query: 'pear', hits: [] })
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.showMatch(1)).toMatchObject({ error: 'search-changed' })
+    expect(setActiveHit).not.toHaveBeenCalled()
+  })
+
+  test('the person retypes the query during the showMatch wait: search-changed', async () => {
+    const { c, set, setActiveHit } = finding()
+    set({ query: 'apple', hits: APPLES, active: 0 })
+    expect(await c.search('apple')).toMatchObject({ total: 2 })
+    set({ inView: false })
+    const pending = c.showMatch(1)
+    await waitFor(() => expect(setActiveHit).toHaveBeenCalledWith(1))
+    set({ query: 'pear', hits: [] })
+    set({ query: 'apple', hits: APPLES, active: 1, sheet: 's2', inView: true })
+    expect(await pending).toMatchObject({ error: 'search-changed' })
   })
 
   test('showMatch finds its match by identity when the page was rebuilt in another order', async () => {
@@ -1016,6 +1075,16 @@ describe('sheet controller search races (stub bridge)', () => {
     set({ sheet: 's2' })
     expect(await second).toMatchObject({ total: 2 })
     expect(events).toEqual([{ type: 'search', query: 'apple', total: 2, source: 'controller' }, { type: 'navigate', page: 1, source: 'controller' }])
+  })
+
+  test('two searches started together: the later one is not the person\'s edit; it wins and the earlier is search-changed', async () => {
+    const { c, set, setQuery } = finding()
+    const first = c.search('pear')
+    const second = c.search('apple')
+    await waitFor(() => expect(setQuery).toHaveBeenCalledWith('apple'))
+    set({ settled: true, hits: APPLES, active: 0 })
+    expect(await first).toMatchObject({ error: 'search-changed' })
+    expect(await second).toMatchObject({ total: 2 })
   })
 
   test('a showMatch that loses to a newer controller search leaves that search\'s events the controller\'s', async () => {

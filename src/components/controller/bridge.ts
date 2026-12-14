@@ -57,7 +57,15 @@ export interface SheetBridge {
   reveal(id: string, row: number, col: number): void
   cellInView(id: string, row: number, col: number): boolean
   query(): string
-  /** Sets the find query as the find bar does (the viewer finds case-insensitively). */
+  /**
+   * Counts the find query edits, the find bar's and setQuery's, read live (it moves before the edit commits): a call
+   * compares it to tell an edit made during its wait, even one back to the same text.
+   */
+  queryRev(): number
+  /**
+   * Sets the find query as the find bar does (the viewer finds case-insensitively). The query last asked for, committed
+   * or not, asked for again is no edit.
+   */
   setQuery(q: string): void
   /** Whether hits() answer query(): its search has published a page (or failed). True for an empty query. */
   searchSettled(): boolean

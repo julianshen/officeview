@@ -2142,8 +2142,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
   /** The `onSelection` seam: called after each committed selection change. */
   const selectionCommitted = (sheetId: string) => props.onSelection?.(sheetId, session.get(sheetId).selection)
+  // The query last asked for (committed or not) and how many edits asked for one: the controller's query revision.
+  const typed = useRef({ text: '', rev: 0 })
   /** The find bar's input: steps queued for the old query are dropped at once. */
-  const typeQuery = (text: string) => { searchGen.current++; setQuery(text) }
+  const typeQuery = (text: string) => { searchGen.current++; typed.current = { text, rev: typed.current.rev + 1 }; setQuery(text) }
   const goToHit = (hit: FindHit) => {
     if (!sheetIds.includes(hit.sheetId)) return
     cancelCopy()
@@ -3628,7 +3630,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       reveal: controllerReveal,
       cellInView: controllerInView,
       query: () => query,
-      setQuery: (text) => { if (text !== query) typeQuery(text) },
+      queryRev: () => typed.current.rev,
+      setQuery: (text) => { if (text !== typed.current.text) typeQuery(text) },
       searchSettled: () => query.length === 0 || settledGeneration === searchGen.current,
       searchError: () => searchFailure,
       hits: () => (page?.hits ?? []).map(hit => ({ sheetId: hit.sheetId, row: hit.source.row, col: hit.source.col, text: hit.text, start: hit.start, end: hit.end })),
