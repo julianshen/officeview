@@ -5,24 +5,24 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * below the pages), page tracking, the word count and the Find bar. Zoom
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
-import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { Paintable } from '../../render/paint'
 import { stepMatch, type SearchMatch } from '../../core/search'
 import type { Transform } from '../../core/zoom'
 import type { OfficeDocSource } from '../OfficeDoc'
-import { contentYAt, pageOffsets } from '../scrollPan'
 import { SearchBar } from '../viewerControls'
 import { MotionRoot } from '../motion/presets'
 import { warnIfStylesMissing } from '../styleWarning'
 import { X } from 'lucide-react'
 import { Icon } from '../Icon'
 import { alertCls, iconButtonCls } from '../ui/kit'
-import { PAGE_PADDING_PX, PAGED_STATUS_HEIGHT } from './metrics'
+import { PAGED_STATUS_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
 import { PageCharts } from './PageCharts'
-import { usePageTracking, type PagedLayout } from './usePageTracking'
+import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
+import { matchInView, useMatchReveal } from './useMatchReveal'
 import { useWordCount } from './useWordCount'
 
 export { PagedToolbar } from './PagedToolbar'
@@ -39,6 +39,14 @@ export interface PagedChromeProps {
   statusSlot: HTMLElement | null
   containerRef: RefObject<HTMLDivElement | null>
   layout: PagedLayout
+  /** Receives the page tracking, which runs here even with the toolbar hidden. */
+  trackingRef?: MutableRefObject<PublishedTracking | null>
+  /** Called after page tracking is published and whenever its current page changes. */
+  onTracking?(): void
+  /** Bumped to bring the active match into view again even when it has not changed. */
+  revealRequest?: number
+  /** The active find match, revealed when it changes; set even with the find bar off (a controller search). */
+  activeMatch?: SearchMatch
   transform: Transform
   setTransform(t: Transform): void
   /** The zoom shown in the readout (z0 while fit mode is on). */
@@ -83,6 +91,18 @@ const honoured = new WeakMap<object, number>()
 
 export default function PagedChrome(p: PagedChromeProps): ReactElement {
   const { containerRef, search } = p
+  // Page tracking and the active-match reveal outlive the toolbar: only
+  // VisibleChrome unmounts with showToolbar={false}.
+  const tracking = usePageTracking(containerRef, p.layout, p.transform, p.setTransform)
+  useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest)
+  const { trackingRef } = p
+  // Published in an effect, never during render, so a StrictMode remount restores it.
+  useEffect(() => {
+    if (!trackingRef) return
+    trackingRef.current = { ...tracking, inView: (m) => !!containerRef.current && matchInView(containerRef.current, p.layout, p.transform, m) }
+    return () => { trackingRef.current = null }
+  })
+  useEffect(() => { p.onTracking?.() }, [tracking.current])
   const themeRoot = useMemo(() => ({ get current() { return containerRef.current?.closest('[data-ov-theme-root]') ?? null } }), [containerRef])
   // Root attribute observation handles prop-driven theme changes too.
   const palette = useCanvasColors(themeRoot, 'system')
@@ -139,7 +159,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
 
   const kind = kindOf(p.document)
   return <>
-    {p.showToolbar && <VisibleChrome {...p} focusSearchRequest={request} beginPrint={beginPrint} />}
+    {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} />}
     <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
     <div data-ov-print-notice="" data-officeview-chrome=""
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_STATUS_HEIGHT : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
@@ -151,33 +171,15 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
   </>
 }
 
-// The headless print/guard service never mounts these observers or the word
-// counter. Hiding the toolbar unmounts this subtree and runs their cleanups.
-function VisibleChrome(p: PagedChromeProps & { beginPrint(): void }): ReactElement {
-  const { containerRef, layout, transform, search, beginPrint } = p
-  const tracking = usePageTracking(containerRef, layout, transform, p.setTransform)
+// The headless print/guard service never mounts the word counter. Hiding the
+// toolbar unmounts this subtree and runs its cleanup. Page tracking and match
+// reveal stay in PagedChrome, which the visible viewer mounts either way.
+function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void }): ReactElement {
+  const { containerRef, layout, search, tracking, beginPrint } = p
   const words = useWordCount(p.document, p.officeMath)
   const kind = kindOf(p.document)
   const total = layout.specs.length
   const current = Math.min(tracking.current, Math.max(0, total - 1)) + 1
-
-  // Bring the active match into view inside the viewer (never scrollIntoView).
-  const match = search?.matches[search.active]
-  useEffect(() => {
-    const el = containerRef.current
-    const spec = match && layout.specs[match.pageIndex]
-    if (!el || !match || !spec) return
-    const o = pageOffsets(layout.specs, layout.displayWidth, layout.gap)
-    const scale = layout.displayWidth / spec.widthPx
-    const rect = match.rects[0]
-    const y = o.top[match.pageIndex] + (rect ? rect.y * scale : 0)
-    const s = { scrollTop: el.scrollTop, panY: transform.panY, zoom: transform.zoom, padding: PAGE_PADDING_PX }
-    const top = contentYAt(0, s)
-    const bottom = contentYAt(el.clientHeight, s)
-    if (y >= top && y + (rect ? rect.height * scale : 0) <= bottom) return
-    tracking.reveal(Math.max(o.top[match.pageIndex], y - (bottom - top) / 3))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [match])
 
   const go = (index: number) => tracking.goTo(Math.max(0, Math.min(total - 1, index)))
   return (

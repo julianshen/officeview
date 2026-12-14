@@ -26,6 +26,9 @@ import {
 import { isViewerUiTarget } from './xlsx/gridEvents'
 import type { PageOverlay } from '../core/overlay'
 import type { PagedChromeProps } from './paged/PagedChrome'
+import type { PublishedTracking } from './paged/usePageTracking'
+import type { LegacyBridge } from './controller/bridge'
+import type { ViewerController } from './controller/types'
 import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
@@ -321,11 +324,14 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     gen.current++
     return () => c.abort()
   }, [document, allowPresent])
+  // A running show, for the controller (where().presenting and its slideshow events).
+  const showing = useRef(false)
+  const shown = (on: boolean, then?: () => void) => { showing.current = on; notify(); then?.() }
   const present = (opts?: PresentOptions) => {
     setNotice('')
     const run = startPresent({
       doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
-      callbacks: { onStart: onSlideShowStart, onEnd: onSlideShowEnd, onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
+      callbacks: { onStart: () => shown(true, onSlideShowStart), onEnd: () => shown(false, onSlideShowEnd), onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
     })
     run.catch((e) => e.code == 'load-failed' && setNotice(e.message))
     return run
@@ -333,7 +339,14 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // The Present button and F5 both start here. Everything about its offer
   // (preload hint, busy state) lives in the lazy toolbar; see PagedToolbar.
   const onPresent = (from: 'beginning' | 'current', presenterView?: boolean) => void present({ from, presenterView }).catch(() => {})
-  useImperativeHandle(ref, () => ({ present }))
+  const bridgeRef = useRef<LegacyBridge>(null)
+  // The controller's listeners: they hear each commit and each page change (notify, below).
+  const [listeners] = useState(() => new Set<() => void>())
+  const [subscribe] = useState(() => (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn)))
+  // One controller per viewer, so every caller shares its search; a failed chunk load is retried.
+  const ctrlRef = useRef<Promise<ViewerController>>(null)
+  const controller = () => ctrlRef.current ??= import('./controller/legacy').then((m) => m.createLegacyController(bridgeRef, subscribe), (e) => { ctrlRef.current = null; throw e })
+  useImperativeHandle(ref, () => ({ present, controller }))
   // getPaintables is async (docx measurement resolves a 2D ctx); hold in state.
   const [pages, setPages] = useState<Paintable[]>([])
   // The watermark is painted into the page bitmap, so changing it has to repaint.
@@ -663,6 +676,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 
   // ---- search ----
   const [query, setQuery] = useState('')
+  // Only a controller search is case-sensitive; the find bar resets it.
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  // Bumped to bring the active match into view again (controller showMatch).
+  const [revealRequest, setRevealRequest] = useState(0)
   const [matches, setMatches] = useState<SearchMatch[]>([])
   const [active, setActive] = useState(-1)
   const [indexing, setIndexing] = useState(false)
@@ -714,7 +731,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     let cancelled = false
     ensureIndex().then((index) => {
       if (cancelled) return
-      const found = findMatches(index, query)
+      const found = findMatches(index, query, { caseSensitive })
       setMatches(found)
       setActive(found.length > 0 ? 0 : -1)
     })
@@ -722,7 +739,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, pages, owner])
+  }, [query, caseSensitive, pages, owner])
 
   // ---- text selection ----
   const [selection, setSelection] = useState<SelectionRange | undefined>(undefined)
@@ -826,6 +843,28 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // Unmeasured (0) counts as regular: jsdom and display:none panes have no width.
   const compact = isCompact(containerWidth || COMPACT_PANE_PX, useCoarsePointer())
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
+  // The lazy chrome publishes page tracking here, so it outlives the toolbar.
+  const trackingRef = useRef<PublishedTracking | null>(null)
+  // The controller's view of this viewer (controller/legacy.ts), replaced in
+  // every commit, so a call made in a later layout effect sees this document.
+  const notify = () => listeners.forEach((fn) => fn())
+  const epochRef = useRef({ owner: null as object | null, n: 0 })
+  useLayoutEffect(() => {
+    const e = epochRef.current
+    if (e.owner !== owner) { e.owner = owner; e.n++ }
+    bridgeRef.current = {
+      epoch: e.n, document, copyAllowed: () => copyAllowed.current, pageCount: () => pages.length,
+      current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
+      ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
+      matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
+      presenting: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),
+      subscribe,
+    }
+    notify()
+    return () => { bridgeRef.current = null }
+  })
+  // On unmount a waiting controller call hears that the bridge is gone.
+  useEffect(() => () => { bridgeRef.current = null; notify() }, [])
   const chrome: PagedChromeProps = {
     onPalette: setPalette,
     document,
@@ -834,6 +873,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     compact,
     statusSlot,
     containerRef,
+    trackingRef,
+    onTracking: notify,
     layout: { specs, displayWidth, gap: pageGapPx },
     transform,
     setTransform: commit,
@@ -843,7 +884,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     fitActive: fitMode,
     onFit: toggleFit,
     showZoom: showZoomControls,
-    search: showSearch ? { inputRef, query, onQuery: setQuery, matches, active, setActive, indexing } : null,
+    revealRequest,
+    activeMatch: matches[active],
+    search: showSearch ? { inputRef, query, onQuery: (q) => { setCaseSensitive(false); setQuery(q) }, matches, active, setActive, indexing } : null,
     copy: allowCopy ? { state: copied, enabled: !!selection && !isEmptyRange(selection), onCopy: () => void doCopy() } : undefined,
     allowPrint,
     present: allowPresent && 'slides' in document ? { start: onPresent } : undefined,
@@ -958,11 +1001,14 @@ const SLOT = 'ov:shrink-0 ov:bg-chrome'
 const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 
 // A spreadsheet viewer is never presentable: the ref still gets a handle that says so (PR #18 review 3).
-const SHEET: OfficeViewerHandle = { present: () => Promise.reject(new SlideShowError('not-presentable')) }
+const SHEET: OfficeViewerHandle = {
+  present: () => Promise.reject(new SlideShowError('not-presentable')),
+  controller: () => Promise.reject(new Error('not-supported: controller for sheets and streamed documents arrives in stage 2')),
+}
 
 // §6.3 dispatch: a remote document never reaches the local painters.
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
-type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
+export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const { interactiveSheets = false, document: source, ...rest } = props
@@ -975,7 +1021,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   // A streamed deck presents through its (lazy) view while mounted; until then, and
   // for a spreadsheet, the handle says not-presentable. The legacy viewer sets its own.
   const remoteStart = useRef<OfficeViewerHandle['present']>(null)
-  useImperativeHandle(sheet || remote ? ref : null, () => ({ present: (o) => remoteStart.current?.(o) ?? SHEET.present() }), [])
+  useImperativeHandle(sheet || remote ? ref : null, () => ({ present: (o) => remoteStart.current?.(o) ?? SHEET.present(), controller: SHEET.controller }), [])
   if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} /></Suspense>
   if (sheet) {
     return (

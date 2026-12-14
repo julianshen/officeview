@@ -2,9 +2,11 @@
  * Browser demo for officeview: open any .docx/.xlsx/.pptx/.odt, or click a
  * generated sample. Mobile-first: touch scroll, responsive width, safe areas.
  */
-import { useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OfficeFile } from '../components/OfficeFile'
+import type { OfficeViewerHandle } from '../components/present'
+import type { ViewerController, ViewerEvent } from '../components/controller/types'
 import '../styles/officeview.css'
 import { buildDocx, buildXlsx, buildPptx, type DocxCellSpec, type DocxParaSpec, type DocxTableSpec } from '../testdata/ooxml-builders'
 import { buildOdt, odfDecimalListStyle, odfWriterHeadingStyles } from '../testdata/odf-builders'
@@ -303,12 +305,96 @@ const SAMPLES: Sample[] = [
   { label: 'PowerPoint (.pptx)', emoji: '📽️', load: samplePptx },
 ]
 
+const CONTROLLER_PANEL = new URLSearchParams(window.location.search).has('controller')
+
+/** Developer panel (`?controller`): drives OfficeViewerHandle.controller() for runtime checks. UI page/match numbers are 1-based, the controller's are 0-based. */
+function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar, onHideFind }: {
+  viewer: RefObject<OfficeViewerHandle | null>
+  loaded: unknown
+  hideToolbar: boolean
+  hideFind: boolean
+  onHideToolbar: (v: boolean) => void
+  onHideFind: (v: boolean) => void
+}) {
+  const [result, setResult] = useState<unknown>(null)
+  const [events, setEvents] = useState<ViewerEvent[]>([])
+  const [page, setPage] = useState('1')
+  const [query, setQuery] = useState('')
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  const [match, setMatch] = useState('1')
+  const [reveal, setReveal] = useState(false)
+
+  const withController = async (fn: (c: ViewerController) => unknown) => {
+    try {
+      const c = await viewer.current?.controller()
+      if (!c) { setResult({ error: 'no viewer' }); return }
+      setResult(await fn(c))
+    } catch (e) {
+      setResult({ thrown: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  useEffect(() => {
+    if (loaded === null) return
+    let off: (() => void) | undefined
+    let live = true
+    void (async () => {
+      try {
+        const c = await viewer.current?.controller()
+        if (!c || !live) return
+        off = c.on((e) => setEvents((prev) => [...prev, e].slice(-5)))
+      } catch { /* no controller yet: the next load re-subscribes */ }
+    })()
+    return () => { live = false; off?.() }
+  }, [viewer, loaded])
+
+  const num = (v: string) => Math.max(0, (Number.parseInt(v, 10) || 1) - 1)
+  const show = JSON.stringify(result, (k, v: unknown) => (k === 'text' && typeof v === 'string' && v.length > 300 ? `${v.slice(0, 300)}… (${v.length} chars)` : v), 1)
+  const box = { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' as const }
+  const inp = { width: 70, font: 'inherit' }
+  return (
+    <div data-testid="controller-panel" style={{ position: 'fixed', left: 8, bottom: 8, zIndex: 1000, width: 340, maxHeight: '45dvh', overflow: 'auto', padding: 8, background: 'rgba(20,22,28,0.95)', border: '1px solid #3a4150', borderRadius: 8, font: '11px/1.4 ui-monospace, monospace', color: '#e8eaf0', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={box}>
+        <button data-testid="ctl-outline" onClick={() => void withController((c) => c.outline())}>Outline</button>
+        <button data-testid="ctl-clear" onClick={() => void withController((c) => { c.clearSearch(); return { cleared: true } })}>Clear search</button>
+      </div>
+      <div style={box}>
+        <input data-testid="ctl-goto-input" aria-label="page" type="number" min={1} value={page} onChange={(e) => setPage(e.target.value)} style={inp} />
+        <button data-testid="ctl-goto" onClick={() => void withController((c) => c.goTo({ page: num(page) }))}>Go to page</button>
+      </div>
+      <div style={box}>
+        <input data-testid="ctl-search-input" aria-label="query" value={query} onChange={(e) => setQuery(e.target.value)} style={{ ...inp, width: 110 }} />
+        <label><input data-testid="ctl-case" type="checkbox" checked={caseSensitive} onChange={(e) => setCaseSensitive(e.target.checked)} /> case</label>
+        <button data-testid="ctl-search" onClick={() => void withController((c) => c.search(query, { caseSensitive }))}>Search</button>
+      </div>
+      <div style={box}>
+        <input data-testid="ctl-showmatch-input" aria-label="match" type="number" min={1} value={match} onChange={(e) => setMatch(e.target.value)} style={inp} />
+        <button data-testid="ctl-showmatch" onClick={() => void withController((c) => c.showMatch(num(match)))}>Show match</button>
+      </div>
+      <div style={box}>
+        <label><input data-testid="ctl-reveal" type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} /> reveal</label>
+        <button data-testid="ctl-text" onClick={() => void withController((c) => c.text({ page: num(page) }, { reveal }))}>Text of page</button>
+      </div>
+      <div style={box}>
+        <label><input data-testid="ctl-hide-toolbar" type="checkbox" checked={hideToolbar} onChange={(e) => onHideToolbar(e.target.checked)} /> Hide toolbar</label>
+        <label><input data-testid="ctl-hide-find" type="checkbox" checked={hideFind} onChange={(e) => onHideFind(e.target.checked)} /> Hide find bar</label>
+      </div>
+      <pre data-testid="controller-log" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+        {`result: ${show ?? 'undefined'}\nevents (last 5):\n${events.map((e) => JSON.stringify(e)).join('\n')}`}
+      </pre>
+    </div>
+  )
+}
+
 function App() {
   const [data, setData] = useState<Uint8Array | ReadableStream<Uint8Array> | null>(null)
   const [protectedMode, setProtectedMode] = useState(false)
   const [watermarkMode, setWatermarkMode] = useState(false)
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
+  const viewerRef = useRef<OfficeViewerHandle>(null)
+  const [hideToolbar, setHideToolbar] = useState(false)
+  const [hideFind, setHideFind] = useState(false)
 
   const openSample = async (s: Sample) => {
     setBusy(true)
@@ -362,6 +448,7 @@ function App() {
           </p>
         ) : (
           <OfficeFile
+            ref={viewerRef}
             data={data}
             loading={(p) => (
               <p style={{ textAlign: 'center', color: '#8b93a7' }}>
@@ -375,11 +462,15 @@ function App() {
             {...(watermarkMode
               ? { watermark: { text: 'CONFIDENTIAL', placement: 'tile' as const, rotate: -45, opacity: 0.18 } }
               : {})}
+            {...(CONTROLLER_PANEL ? { showToolbar: !hideToolbar, showSearch: !hideFind } : {})}
             background="#22252d"
             style={{ minHeight: '60dvh' }}
           />
         )}
       </main>
+      {CONTROLLER_PANEL && (
+        <ControllerPanel viewer={viewerRef} loaded={data} hideToolbar={hideToolbar} hideFind={hideFind} onHideToolbar={setHideToolbar} onHideFind={setHideFind} />
+      )}
     </div>
   )
 }

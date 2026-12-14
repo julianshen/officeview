@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { PageSpec } from '../../render/paint'
+import type { SearchMatch } from '../../core/search'
 import { clampPan, type Transform } from '../../core/zoom'
 import { contentYAt, pageOffsets, panYForContentTop, type ScrollPanState } from '../scrollPan'
 import { PAGE_PADDING_PX } from './metrics'
@@ -15,12 +16,17 @@ import { mostVisiblePage } from './pageTracking'
 
 export interface PagedLayout { specs: readonly PageSpec[]; displayWidth: number; gap: number }
 
+export interface PageTracking { current: number; goTo(index: number): void; reveal(contentY: number, contentX?: number): void }
+
+/** What the chrome publishes to its viewer: tracking, plus whether a match is in view now. */
+export interface PublishedTracking extends PageTracking { inView(match: SearchMatch): boolean }
+
 export function usePageTracking(
   container: RefObject<HTMLElement | null>,
   layout: PagedLayout,
   transform: Transform,
   setTransform: (t: Transform) => void,
-): { current: number; goTo(index: number): void; reveal(contentY: number): void } {
+): PageTracking {
   const { specs, displayWidth, gap } = layout
   const [current, setCurrent] = useState(0)
   const latest = useRef({ specs, displayWidth, gap, transform, setTransform })
@@ -61,8 +67,8 @@ export function usePageTracking(
     }
   }, [container])
 
-  /** Put content y at the viewport top. */
-  const reveal = (y: number) => {
+  /** Put content y at the viewport top and, while zoomed, centre content x (when given) across. */
+  const reveal = (y: number, x?: number) => {
     const el = container.current
     if (!el) return
     const { transform: t, setTransform: set } = latest.current
@@ -70,9 +76,12 @@ export function usePageTracking(
       const o = offsets.current
       const n = o.top.length
       const contentHeight = n > 0 ? o.top[n - 1] + o.height[n - 1] : 0
-      set(clampPan({ ...t, panY: panYForContentTop(y, state(el)) }, { width: el.clientWidth, height: el.clientHeight, contentWidth: latest.current.displayWidth, contentHeight }))
+      const panX = x === undefined ? t.panX : panYForContentTop(x, { scrollTop: el.scrollLeft, panY: t.panX, zoom: t.zoom, padding: PAGE_PADDING_PX }) + el.clientWidth / 2
+      set(clampPan({ ...t, panX, panY: panYForContentTop(y, state(el)) }, { width: el.clientWidth, height: el.clientHeight, contentWidth: latest.current.displayWidth, contentHeight }))
     } else if (typeof el.scrollTo === 'function') el.scrollTo({ top: PAGE_PADDING_PX + y })
     else el.scrollTop = PAGE_PADDING_PX + y
+    // Recompute even if no scroll event follows (nothing moved, or the host fires none).
+    schedule()
   }
   const goTo = (index: number) => {
     const top = offsets.current.top[index]

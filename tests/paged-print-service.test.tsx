@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { StrictMode } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { cleanup, render } from '@testing-library/react'
 import PagedChrome, { type PagedChromeProps } from '../src/components/paged/PagedChrome'
-import * as tracking from '../src/components/paged/usePageTracking'
 import * as words from '../src/components/paged/useWordCount'
 import { docxModel } from './helpers/paged-viewer'
 
@@ -51,17 +53,16 @@ it('uses the stylesheet guard when the sentinel is present', () => {
   render(<PagedChrome {...props} />)
   expect(guards()).toHaveLength(0)
 })
-it('never mounts page tracking or word counting while headless, including after toggling', () => {
-  const track = vi.spyOn(tracking, 'usePageTracking')
+it('never mounts word counting while headless, including after toggling', () => {
   const count = vi.spyOn(words, 'useWordCount')
   const {props} = fixture('1')
   const ui = render(<PagedChrome {...props} />)
-  expect(track).not.toHaveBeenCalled(); expect(count).not.toHaveBeenCalled()
+  expect(count).not.toHaveBeenCalled()
   ui.rerender(<PagedChrome {...props} showToolbar />)
-  expect(track).toHaveBeenCalled(); expect(count).toHaveBeenCalled()
-  track.mockClear(); count.mockClear()
+  expect(count).toHaveBeenCalled()
+  count.mockClear()
   ui.rerender(<PagedChrome {...props} />)
-  expect(track).not.toHaveBeenCalled(); expect(count).not.toHaveBeenCalled()
+  expect(count).not.toHaveBeenCalled()
 })
 it('does not replay a Find request made while the toolbar was hidden', () => {
   const {props} = fixture('1')
@@ -72,4 +73,24 @@ it('does not replay a Find request made while the toolbar was hidden', () => {
   const ui = render(<PagedChrome {...props} search={search} focusSearchRequest={1} />)
   ui.rerender(<PagedChrome {...props} search={search} focusSearchRequest={1} showToolbar />)
   expect(document.activeElement).not.toBe(ui.getByRole('searchbox'))
+})
+it('publishes page tracking through trackingRef with the toolbar hidden, and clears it on unmount', () => {
+  const {props} = fixture('1')
+  const trackingRef: NonNullable<PagedChromeProps['trackingRef']> = {current: null}
+  const ui = render(<PagedChrome {...props} trackingRef={trackingRef} />)
+  expect(trackingRef.current).toMatchObject({current: 0})
+  expect(typeof trackingRef.current?.goTo).toBe('function')
+  ui.unmount()
+  expect(trackingRef.current).toBeNull()
+})
+it('keeps trackingRef published after a StrictMode mount-cleanup-mount', () => {
+  const {props, root} = fixture('1')
+  const trackingRef: NonNullable<PagedChromeProps['trackingRef']> = {current: null}
+  const mount = document.createElement('div')
+  root.append(mount)
+  const reactRoot = createRoot(mount)
+  // Read straight after the first commit, before any later re-render could republish the ref.
+  flushSync(() => reactRoot.render(<StrictMode><PagedChrome {...props} trackingRef={trackingRef} /></StrictMode>))
+  expect(trackingRef.current).not.toBeNull()
+  flushSync(() => reactRoot.unmount())
 })
