@@ -22,6 +22,7 @@ import type { WorkerCommand, WorkerReply } from '../src/xlsx/view/contracts'
 import type { RemoteOfficeDoc } from '../src/stream/remote/remote-doc'
 import { colName, repeat, valueCells, xlsxBytes } from './helpers/xlsx-package'
 import * as cfText from '../src/xlsx/cf/text'
+import * as overlay from '../src/components/xlsx/selectionOverlay'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 
 // The bridge ref the handle hands the sheet controller, so the tests can drive the bridge itself.
@@ -59,7 +60,7 @@ vi.mock('../src/xlsx/view/unavailableFormulas', async (original) => {
   }
 })
 
-afterEach(() => { cleanup(); cap.ref = null; cap.splitScan = false })
+afterEach(() => { cleanup(); cap.ref = null; cap.splitScan = false; vi.restoreAllMocks() })
 
 /**
  * "Data": A1 "Name" B1 "Amount", A2 "Rent" B2 1234.5 (shown "1,234.50"), A3 "Hidden" B3 7 on a hidden row,
@@ -571,8 +572,9 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller moves (%s)
     expect(events.filter((e) => e.type === 'navigate' && e.source === 'controller')).toEqual([])
   })
 
-  test('cells with reveal switches the sheet and brings the cell into view; reads never move', FIRST_PAINT_TEST, async () => {
-    const { c } = await mountBytes(mode, await TWO(), { showToolbar: false })
+  test('cells with reveal switches the sheet and brings the cell into view, with find hidden; reads never move', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, await TWO(), { showSearch: false })
+    expect(ui.queryByLabelText('Search document')).toBeNull()
     expect(await c.cells('Side', 'AO500')).toMatchObject({ cells: [{ ref: 'AO500', text: 'far' }] })
     expect(c.where()).toMatchObject({ sheet: 'Main' })
     expect(await c.cells('Side', 'AO500:AP501', { reveal: true })).toMatchObject({ cells: [{ ref: 'AO500', text: 'far' }] })
@@ -669,11 +671,19 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller search (%s
     expect('matches' in got && got.matches.every((m) => !('snippet' in m))).toBe(true)
   })
 
-  test('showMatch across sheets reveals the cell, without a toolbar; navigate is the controller\'s', FIRST_PAINT_TEST, async () => {
-    const { c } = await mountBytes(mode, await FIND(), { showToolbar: false })
+  test('search and showMatch across sheets with find hidden: highlights, reveal and events still happen', FIRST_PAINT_TEST, async () => {
+    const paints = vi.spyOn(overlay, 'paintFindOverlay')
+    const { ui, c } = await mountBytes(mode, await FIND(), { showSearch: false })
+    expect(ui.queryByLabelText('Search document')).toBeNull()
     const events: ViewerEvent[] = []
     c.on((e) => events.push(e))
-    expect(await c.search('apple')).toMatchObject({ total: 3 })
+    expect(await c.search('apple')).toMatchObject({ total: 3, matches: [{ cell: 'A1' }, { cell: 'A1' }, { cell: 'AO500' }] })
+    expect(bridge().query()).toBe('apple')
+    expect(bridge().hits()).toHaveLength(3)
+    expect(bridge().activeHit()).toBe(0)
+    expect(events).toContainEqual({ type: 'search', query: 'apple', total: 3, source: 'controller' })
+    // The find overlay paints every loaded hit on the shown sheet and the active one.
+    await waitFor(() => expect(paints.mock.calls.some(([, all, active]) => all.length > 0 && active.length > 0)).toBe(true))
     expect(await c.showMatch(2)).toEqual({ page: 1 })
     expect(c.where()).toMatchObject({ sheet: 'Side', cell: 'AO500' })
     const side = bridge().sheets()[1].id
