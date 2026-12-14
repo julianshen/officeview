@@ -24,6 +24,11 @@ import { colName, repeat, valueCells, xlsxBytes } from './helpers/xlsx-package'
 import * as cfText from '../src/xlsx/cf/text'
 import * as overlay from '../src/components/xlsx/selectionOverlay'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import JSZip from 'jszip'
+import { cellDisplayText } from '../src/xlsx/render'
+import { ensureTableStyleEngine } from '../src/xlsx/tableStyleLoader'
 
 // The bridge ref the handle hands the sheet controller, so the tests can drive the bridge itself.
 const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null, doc: null as RefObject<object | null> | null, splitScan: false }))
@@ -349,7 +354,7 @@ function stub(ref: RefObject<SheetBridge | null>, epoch: number, over: Partial<S
     activeSheet: () => 's1', activate: vi.fn(), activeCell: () => undefined, copyAllowed: () => true,
     readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'a' }], truncated: false }),
     reveal: vi.fn(), cellInView: () => true,
-    query: () => '', queryRev: () => 0, setQuery: vi.fn(), searchSettled: () => true, searchError: () => undefined,
+    stylesReady: () => true, query: () => '', queryRev: () => 0, setQuery: vi.fn(), searchSettled: () => true, searchError: () => undefined,
     hits: () => [], totalKnown: () => 0, complete: () => true, activeHit: () => -1, setActiveHit: vi.fn(),
     subscribe: hubOf(ref).subscribe,
     ...over,
@@ -426,6 +431,18 @@ describe('sheet controller races (stub bridge)', () => {
     expect(JSON.stringify(got)).not.toContain('secret')
   })
 
+  test('a sheet whose table and pivot styles do not load in time: not-ready, nothing read', async () => {
+    vi.useFakeTimers()
+    try {
+      const readCells = vi.fn(async () => ({ cells: [], truncated: false }))
+      const { c } = stubbed({ stylesReady: () => false, readCells })
+      const pending = c.cells(0, 'A1')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await pending).toMatchObject({ error: 'not-ready', message: expect.stringContaining('styles') })
+      expect(readCells).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
   test('a failed read resolves not-ready, never throws', async () => {
     const { c } = stubbed({ readCells: async () => { throw new Error('the sheet is still loading') } })
     expect(await c.cells(0, 'A1')).toMatchObject({ error: 'not-ready', message: expect.stringContaining('still loading') })
@@ -499,20 +516,23 @@ async function mountBytes(mode: Mode, bytes: Uint8Array, props: Record<string, u
   const rerender = async (b: Uint8Array, p: Record<string, unknown>) => { const next = await el(b, p); return () => ui.rerender(next) }
   return { ui, ref, c, port, rerender }
 }
-/** workerPort, with `hold()` keeping scan reads (and `hold('search')` find pages) back until `release()`. */
+/**
+ * workerPort, with `hold()` keeping scan reads (`hold('search')` find pages, `hold('pivotDisplay')` a pivot's display
+ * metadata) back until `release()`.
+ */
 function gatedPort() {
   const port = workerPort()
   const post = port.postMessage.bind(port)
   const held: Array<() => void> = []
-  let holding: 'scan' | 'search' | undefined
+  let holding: 'scan' | 'search' | 'pivotDisplay' | undefined
   return Object.assign(port, {
     postMessage(message: unknown, transfer: Transferable[]) {
       const m = message as { kind: string; query?: { op: string } }
-      const gated = holding === 'scan' ? m.kind === 'read' && m.query?.op === 'scan' : holding === 'search' && m.kind === 'search'
+      const gated = holding === 'search' ? m.kind === 'search' : !!holding && m.kind === 'read' && m.query?.op === holding
       if (gated) { held.push(() => post(message, transfer)); port.posted.push(message as WorkerCommand); return }
       post(message, transfer)
     },
-    hold(what: 'scan' | 'search' = 'scan') { holding = what },
+    hold(what: 'scan' | 'search' | 'pivotDisplay' = 'scan') { holding = what },
     release() { holding = undefined; for (const go of held.splice(0)) go() },
     heldCount: () => held.length,
   })
@@ -606,6 +626,53 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goT
     await waitFor(() => expect(cap.ref !== first || (cap.ref?.current?.epoch ?? 0) > epoch).toBe(true), FIRST_PAINT_WAIT)
     await waitFor(() => expect(cap.ref?.current).toBeTruthy(), FIRST_PAINT_WAIT)
     expect(bridge().activeCell() ?? { row: 0, col: 0 }).toEqual({ row: 0, col: 0 })
+  })
+})
+
+/** pivot-formats-override with its `formats` dxf also carrying a percent number format (as xlsx-pivots-paged-find-format). */
+async function percentPivot(): Promise<Uint8Array> {
+  const archive = await JSZip.loadAsync(readFileSync(resolve(process.cwd(), 'tests/fixtures/xlsx-pivots/pivot-formats-override.xlsx')))
+  const styles = await archive.file('xl/styles.xml')!.async('string')
+  const edited = styles.replace('<dxf><fill>', '<dxf><numFmt numFmtId="10" formatCode="0.00%"/><fill>')
+  expect(edited).not.toBe(styles)
+  archive.file('xl/styles.xml', edited)
+  return new Uint8Array(await archive.generateAsync({ type: 'uint8array' }))
+}
+
+describe('a worker-backed pivot sheet whose display metadata is still loading', () => {
+  test('cells waits for the region styles and answers the painted text, never the base format', FIRST_PAINT_TEST, async () => {
+    const bytes = await percentPivot()
+    // Resident reference: a value the pivot's `formats` dxf paints as a percent.
+    const doc = await parseXlsx(await OfficePackage.load(bytes))
+    await ensureTableStyleEngine(doc.sheets)
+    const sheet = doc.sheets.find((item) => item.pivotTables?.length)!
+    let target: { ref: string; row: number; col: number; painted: string; own: string } | undefined
+    for (const row of sheet.rows) for (const cell of row.cells) {
+      if (target || typeof cell.value !== 'number') continue
+      const style = sheet.regionStyles?.styleAt(cell.row, cell.col, cell.style, 'screen')
+      if (style?.formatCode !== '0.00%') continue
+      target = { ref: cell.ref, row: cell.row, col: cell.col, painted: cellDisplayText(sheet, { value: cell.value, style }), own: cellDisplayText(sheet, { value: cell.value, style: cell.style }) }
+    }
+    expect(target).toBeDefined()
+    expect(target!.painted).not.toBe(target!.own)
+    const ref = createRef<OfficeViewerHandle>()
+    const port = gatedPort()
+    port.hold('pivotDisplay')
+    const ui = render(<OfficeFile ref={ref} data={new Blob([bytes as BlobPart])} interactiveSheets viewerWorker={() => port} />)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
+    const c = await ref.current!.controller()
+    // The bridge itself refuses to read in base formats.
+    const id = bridge().sheets().find((s) => s.name === sheet.name)!.id
+    expect(bridge().stylesReady(id)).toBe(false)
+    await expect(read(bridge(), id, { top: target!.row, left: target!.col, bottom: target!.row, right: target!.col })).rejects.toThrow(/styles of the sheet are still loading/)
+    const pending = c.cells(sheet.name, target!.ref)
+    let settled = false
+    void pending.then(() => { settled = true })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(settled).toBe(false)
+    port.release()
+    expect(await pending).toMatchObject({ cells: [{ ref: target!.ref, text: target!.painted }] })
   })
 })
 

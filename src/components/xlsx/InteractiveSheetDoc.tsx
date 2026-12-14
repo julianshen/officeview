@@ -112,7 +112,7 @@ import { sheetSourceOf, type ViewerSheetSource } from './viewerSource'
 import { streamSheetGeometry } from '../../xlsx/view/streamGeometry'
 import { documentWithDrawings, drawingNotices, sheetWithDrawings } from '../../worker/viewerRemoteDrawings'
 import { documentWithSparklines, sheetWithSparklines, sheetWithoutResolvedSparklines, sparklineNotices } from '../../worker/viewerRemoteSparklines'
-import { sheetWithRegionStyles, sheetWithoutRegionStyles } from '../../worker/viewerRemoteRegionStyles'
+import { regionStylesSettled, sheetWithRegionStyles, sheetWithoutRegionStyles } from '../../worker/viewerRemoteRegionStyles'
 import { pagedSheetGeometry } from './pagedGeometry'
 import type { LedgerHold } from '../../xlsx/view/mainLedger'
 import { DisplayHolds } from './displayHolds'
@@ -3543,9 +3543,18 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     }
     throw new Error('the conditional formats of the sheet could not be prepared')
   }
+  /** A worker-backed sheet's table and pivot styles are what the painter applies now (asking starts their load). */
+  const controllerStylesReady = (sheetId: string) => {
+    const layout = remote?.layout(sheetId)
+    return !remote || !layout || ((!layout.hasRegionStyles || regionStylesSettled(remote.regionStyles(sheetId))) && (!layout.hasPivotDisplay || regionStylesSettled(remote.pivotDisplay(sheetId))))
+  }
   /** Displayed text of the non-empty cells of `rect` that the person can see, row-major, as copy formats them. */
   const controllerRead: SheetBridge['readCells'] = async (sheetId, rect, max, signal) => {
+    // Never base formats in place of a table or pivot style still loading, or evicted during the read.
+    const stale = () => new Error('the table and pivot styles of the sheet are still loading')
+    if (!controllerStylesReady(sheetId)) throw stale()
     const sheetEntry = entryFor(sheetId)
+    const styled = sheetEntry.sheet
     // The read uses this entry's order and mask across awaits.
     const release = holds.extra(sheetEntry)
     const budget = mainFormatBudget(mainLedger, MAIN_THREAD_BUDGETS[budgetProfile])
@@ -3573,6 +3582,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
           const scope = !shown.length || !hasCf ? undefined : await controllerScope(sheetEntry, sheetId, coverCellsToRects(shown), signal, budget)
           try {
             stop()
+            if (sheetEntry.sheet !== styled) throw stale()
             for (const cell of seen) {
               if (cell.unavailable) {
                 if (cells.length + unavailable.length === max) return result(true)
@@ -3627,6 +3637,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
       copyAllowed: () => allowCopy,
       readCells: controllerRead,
+      stylesReady: controllerStylesReady,
       reveal: controllerReveal,
       cellInView: controllerInView,
       query: () => query,

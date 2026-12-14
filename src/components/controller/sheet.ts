@@ -19,6 +19,8 @@ const READY_MS = 2000
 const SETTLE_MS = 2000
 /** How long search waits for the viewer's first find page (a worker-backed workbook is scanned off the main thread). */
 const FIND_MS = 10_000
+/** How long a read waits for a worker-backed sheet's table and pivot styles to load. */
+const STYLES_MS = 10_000
 
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
@@ -115,17 +117,23 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     return now.cellInView(id, row, col) ? now : fail('not-moved', `the view could not bring ${formatA1({ row, col })} into view (it may be hidden)`)
   }
 
-  /** Reads through the bridge; resolves document-changed (and aborts the read) as soon as the document goes. */
-  const read = async (b: SheetBridge, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
-    const now = live(b.epoch)
+  /**
+   * Reads through the bridge once the sheet's table and pivot styles have loaded (a worker-backed sheet loads them on
+   * first use), so no text comes back in base formats; resolves document-changed (and aborts the read) as soon as the
+   * document goes.
+   */
+  const read = async (epoch: number, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
+    await until((x) => x?.epoch !== epoch || x.stylesReady(id), STYLES_MS)
+    const now = live(epoch)
     if (!now) return changed()
+    if (!now.stylesReady(id)) return fail('not-ready', 'the table and pivot styles of the sheet are still loading; try again')
     const abort = new AbortController()
     let off = () => {}
     const gone = new Promise<ViewerError>((resolve) => {
-      off = hub.subscribe(() => { if (!live(b.epoch)) { abort.abort(); resolve(changed()) } })
+      off = hub.subscribe(() => { if (!live(epoch)) { abort.abort(); resolve(changed()) } })
     })
     const reading = now.readCells(id, rect, CELLS_MAX, abort.signal).catch((e: unknown): ViewerError => {
-      if (abort.signal.aborted || !live(b.epoch)) return changed()
+      if (abort.signal.aborted || !live(epoch)) return changed()
       return fail('not-ready', `the sheet could not be read: ${e instanceof Error ? e.message : String(e)}; try again`)
     })
     return Promise.race([reading, gone]).finally(() => off())
@@ -233,7 +241,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       if ('error' in target) return target
       const r = rangeOf(range)
       if (!r) return fail('bad-range', `"${range}" is not an A1 cell or range such as B2 or A1:C10`)
-      const got = await read(b, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
+      const got = await read(b.epoch, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
       if ('error' in got) return got
       const now = live(b.epoch)
       if (!now) return changed()

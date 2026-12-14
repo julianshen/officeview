@@ -53,6 +53,11 @@ export interface SheetBridge {
    * The text is read whatever copy permission is: the caller checks it.
    */
   readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; unavailable?: Array<{ row: number; col: number }>; truncated: boolean }>
+  /**
+   * Whether readCells of sheet `id` formats as the painter does now: a worker-backed sheet's table and pivot styles have
+   * loaded (asking starts their load). Always true in memory.
+   */
+  stylesReady(id: string): boolean
   /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */
   reveal(id: string, row: number, col: number): void
   cellInView(id: string, row: number, col: number): boolean
