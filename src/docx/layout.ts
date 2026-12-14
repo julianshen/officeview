@@ -1444,6 +1444,18 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
   return pages
 }
 
+/** A copy of a laid-out note line moved down by `dy` (its baseline, transformed segments and inline images too). */
+function shiftNoteLine(line: LineBox, dy: number): LineBox {
+  if (dy === 0) return line
+  return {
+    ...line,
+    yPx: line.yPx + dy,
+    baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + dy,
+    segs: line.segs.map((seg) => (seg.transform ? { ...seg, transform: { ...seg.transform, f: seg.transform.f + dy } } : seg)),
+    ...(line.inlineImages ? { inlineImages: line.inlineImages.map((box) => ({ ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) })) } : {}),
+  }
+}
+
 /**
  * Notes laid out past the note-area bottom (the footer line, or the page
  * bottom margin when no footer exists) would overlap the footer or spill
@@ -1578,12 +1590,18 @@ function attachFootnotesToPages(
     }
     if (noteBlocks.length === 0) continue
     if (!(contentWidth > 0)) { pushNoteOverflow(page, 'footnote-overflow'); continue }
-    const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
-    const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
     const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : margin
-    const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
+    const areaTop = lowestBodyY + 12
     const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
-    const laid = layoutNoteBlocks(noteBlocks, page, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
+    const tablesBefore = page.tables.length
+    const laid = layoutNoteBlocks(noteBlocks, page, margin, contentWidth, bottomY, areaTop, measure, noteDefaults, imageIndex, math)
+    // Laid out from the highest possible top; move down so the measured block ends at the bottom when there is room.
+    const dy = Math.max(bottomY - (laid.endY - areaTop), areaTop) - areaTop
+    for (const e of laid.entries) {
+      e.line = shiftNoteLine(e.line, dy)
+      e.images = e.images.map((box) => ({ ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) }))
+    }
+    for (const table of page.tables.slice(tablesBefore)) table.yPx += dy
     for (const e of laid.entries) fnLines.push(e.line)
     const { kept, truncated } = clampNoteLines(fnLines, bottomY)
     const keptSet = new Set(kept)
