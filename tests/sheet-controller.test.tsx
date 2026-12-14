@@ -385,6 +385,31 @@ describe('sheet controller races (stub bridge)', () => {
     expect(JSON.stringify(got)).not.toContain('secret')
   })
 
+  test('a document replaced before a call resumes: document-changed, nothing read from the old one', async () => {
+    const { ref, c, publish } = stubbed()
+    const outlining = c.outline()
+    const reading = c.cells(0, 'A1')
+    const going = c.goTo({ sheet: 'Two' })
+    publish(stub(ref, 2, { sheets: () => [{ id: 'x', name: 'Other' }], activate: vi.fn() }))
+    expect(await outlining).toMatchObject({ error: 'document-changed' })
+    expect(await reading).toMatchObject({ error: 'document-changed' })
+    expect(await going).toMatchObject({ error: 'document-changed' })
+    expect(ref.current!.activate).not.toHaveBeenCalled()
+  })
+
+  test('copy turned off as a reveal ends: text-unavailable, no text', async () => {
+    const { ref, c, publish } = stubbed({ cellInView: () => false, readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'secret' }], truncated: false }) })
+    const pending = c.cells(0, 'A1', { reveal: true })
+    await waitFor(() => expect(ref.current!.reveal).toHaveBeenCalled())
+    // The cell comes into view; a commit that turns copying off lands after the reveal's last check, before the call resumes.
+    let checks = 0
+    const off = stub(ref, 1, { copyAllowed: () => false })
+    publish(stub(ref, 1, { cellInView: () => { if (++checks === 2) queueMicrotask(() => publish(off)); return true } }))
+    const got = await pending
+    expect(got).toMatchObject({ error: 'text-unavailable' })
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
   test('a failed read resolves not-ready, never throws', async () => {
     const { c } = stubbed({ readCells: async () => { throw new Error('the sheet is still loading') } })
     expect(await c.cells(0, 'A1')).toMatchObject({ error: 'not-ready', message: expect.stringContaining('still loading') })

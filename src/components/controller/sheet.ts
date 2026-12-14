@@ -72,6 +72,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
   }
   /** The current bridge if it still shows the document of `epoch`. */
   const live = (epoch: number) => (ref.current?.epoch === epoch ? ref.current : null)
+  /** A bridge handed across an await, re-acquired: the current bridge of the same document, or document-changed. */
+  const fresh = (x: SheetBridge | ViewerError): SheetBridge | ViewerError => ('error' in x ? x : live(x.epoch) ?? changed())
 
   /** A sheet by name or 0-based index. */
   const sheetOf = (b: SheetBridge, sheet: string | number): { id: string; index: number; name: string } | ViewerError => {
@@ -100,7 +102,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
 
   /** Shows sheet `id` and brings the cell into view; a hidden cell, or a sheet the person left meanwhile, is not-moved. */
   const reveal = async (epoch: number, id: string, row: number, col: number): Promise<SheetBridge | ViewerError> => {
-    const b = await show(epoch, id)
+    const b = fresh(await show(epoch, id))
     if ('error' in b) return b
     if (!b.cellInView(id, row, col)) {
       b.reveal(id, row, col)
@@ -208,21 +210,21 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
 
   return {
     async outline() {
-      const b = await ready()
+      const b = fresh(await ready())
       if ('error' in b) return b
       const sheets = b.sheets().map((s) => s.name)
       return { kind: 'sheets', count: sheets.length, sheets, copyAllowed: b.copyAllowed() }
     },
 
     async text() {
-      const b = await ready()
+      const b = fresh(await ready())
       if ('error' in b) return b
       if (!b.copyAllowed()) return unavailable()
       return fail('not-supported', 'an interactive sheet has no page text; read it with cells(sheet, range)')
     },
 
     async cells(sheet, range, opts = {}) {
-      const b = await ready()
+      const b = fresh(await ready())
       if ('error' in b) return b
       if (!b.copyAllowed()) return unavailable()
       const target = sheetOf(b, sheet)
@@ -237,7 +239,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       const out: ViewerCells = { sheet: target.name, range: rangeText(r), cells: got.cells.map((c) => ({ ref: formatA1(c), text: c.text })), truncated: got.truncated }
       if (got.unavailable?.length) out.unavailable = got.unavailable.map((c) => formatA1(c))
       if (opts.reveal) {
-        const moved = await reveal(b.epoch, target.id, r.r0, r.c0)
+        const moved = fresh(await reveal(b.epoch, target.id, r.r0, r.c0))
         if ('error' in moved) return moved
         if (!moved.copyAllowed()) return unavailable()
       }
@@ -247,7 +249,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     async search(query, opts = {}) {
       if (opts.caseSensitive) return fail('not-supported', 'the sheet find is not case-sensitive; search without caseSensitive')
       if (!query.trim()) return fail('empty-query', 'the query is empty')
-      const b = await ready()
+      const b = fresh(await ready())
       if ('error' in b) return b
       const epoch = b.epoch, prior = b.query()
       searched = undefined
@@ -296,7 +298,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     },
 
     async showMatch(n) {
-      const b = await ready()
+      const b = fresh(await ready())
       if ('error' in b) return b
       if (!searched) return fail('no-such-match', 'there is no search to show a match from; call search first')
       if (searched.epoch !== b.epoch) return changed()
@@ -332,13 +334,13 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
     },
 
     async goTo(t) {
-      const b = await ready()
+      const b = fresh(await ready())
       if ('error' in b) return b
       const sheet = targetSheet(t)
       if (typeof sheet === 'object') return sheet
       const target = sheetOf(b, sheet)
       if ('error' in target) return target
-      const now = await show(b.epoch, target.id)
+      const now = fresh(await show(b.epoch, target.id))
       return 'error' in now ? now : where()
     },
 

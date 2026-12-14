@@ -880,6 +880,22 @@ describe('legacy controller on a spreadsheet', () => {
     ui.unmount()
   })
 
+  test('a workbook replaced before a call resumes: document-changed, the old one is not read and the new one does not move', async () => {
+    h.pages = SHEET_PAGES
+    const ui = await mount({ document: await sheetsBook() })
+    const other = await sheetsBook()
+    const reading = ui.c.cells('Data', 'A1')
+    const revealing = ui.c.cells('Notes', 'A1', { reveal: true })
+    const outlining = ui.c.outline()
+    const at = ui.region.scrollTop
+    ui.rerender(<OfficeDoc ref={ui.ref} document={other} />)
+    expect(await reading).toMatchObject({ error: 'document-changed' })
+    expect(await revealing).toMatchObject({ error: 'document-changed' })
+    expect(await outlining).toMatchObject({ error: 'document-changed' })
+    expect(ui.region.scrollTop).toBe(at)
+    ui.unmount()
+  })
+
   test('search matches on a spreadsheet name their sheet', async () => {
     h.pages = SHEET_PAGES
     const ui = await mount({ document: await sheetsBook() })
