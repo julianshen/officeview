@@ -141,8 +141,14 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
     if (!now.stylesReady(id)) return fail('not-ready', 'the table and pivot styles of the sheet are still loading; try again')
     const abort = new AbortController()
     let off = () => {}
+    // The host leaving its viewer (its layout cleanup) can come a task before the viewer's own notification: either
+    // aborts the read, so nothing it was preparing is installed for a viewer already gone.
+    const gen = host.n
     const gone = new Promise<ViewerError>((resolve) => {
-      off = hub.subscribe(() => { if (!live(epoch)) { abort.abort(); resolve(changed()) } })
+      const check = () => { if (!live(epoch) || host.n !== gen) { abort.abort(); resolve(changed()) } }
+      const unhub = hub.subscribe(check)
+      waits.add(check)
+      off = () => { unhub(); waits.delete(check) }
     })
     const reading = now.readCells(id, rect, CELLS_MAX, abort.signal).catch((e: unknown): ViewerError => {
       if (abort.signal.aborted || !live(epoch)) return changed()

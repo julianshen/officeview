@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { createRef, StrictMode, type RefObject } from 'react'
+import { createRef, StrictMode, useLayoutEffect, useState, type RefObject } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficeFile } from '../src/components/OfficeFile'
 import type { OfficeViewerHandle } from '../src/components/present'
@@ -31,7 +31,16 @@ import { cellDisplayText } from '../src/xlsx/render'
 import { ensureTableStyleEngine } from '../src/xlsx/tableStyleLoader'
 
 // The bridge ref the handle hands the sheet controller, so the tests can drive the bridge itself.
-const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null, host: null as SheetHost | null, splitScan: false }))
+const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null, host: null as SheetHost | null, splitScan: false, pivotGate: null as Promise<void> | null, pivotWaits: 0 }))
+// With pivotGate set, a pivot engine load waits for it (a resident sheet's table and pivot layer build in flight).
+vi.mock('../src/xlsx/pivotLoader', async (original) => {
+  const m = await original<typeof import('../src/xlsx/pivotLoader')>()
+  return { ...m, ensurePivotEngine: (sheets: Parameters<typeof m.ensurePivotEngine>[0]) => {
+    if (!cap.pivotGate) return m.ensurePivotEngine(sheets)
+    cap.pivotWaits++
+    return cap.pivotGate.then(() => m.ensurePivotEngine(sheets))
+  } }
+})
 vi.mock('../src/components/controller/sheet', async (original) => {
   const m = await original<typeof import('../src/components/controller/sheet')>()
   return { ...m, createSheetController: (ref: RefObject<SheetBridge | null>, host: SheetHost) => { cap.ref = ref; cap.host = host; return m.createSheetController(ref, host) } }
@@ -65,7 +74,7 @@ vi.mock('../src/xlsx/view/unavailableFormulas', async (original) => {
   }
 })
 
-afterEach(() => { cleanup(); cap.ref = null; cap.host = null; cap.splitScan = false; vi.restoreAllMocks() })
+afterEach(() => { cleanup(); cap.ref = null; cap.host = null; cap.splitScan = false; cap.pivotGate = null; cap.pivotWaits = 0; vi.restoreAllMocks() })
 
 /**
  * "Data": A1 "Name" B1 "Amount", A2 "Rent" B2 1234.5 (shown "1,234.50"), A3 "Hidden" B3 7 on a hidden row,
@@ -758,6 +767,42 @@ describe('an in-memory pivot sheet that was never shown', () => {
     expect(c.where().sheet).toBe('Data')
     expect(await c.cells('Pivot', target!.ref)).toMatchObject({ cells: [{ ref: target!.ref, text: target!.painted }] })
     expect(c.where().sheet).toBe('Data')
+  })
+
+  test('the viewer leaves while the read builds the styles: document-changed, and no layer is installed', FIRST_PAINT_TEST, async () => {
+    const bytes = await percentPivot(true)
+    const { target } = await percentTarget(bytes)
+    const book = await parseXlsx(await OfficePackage.load(bytes))
+    const pivot = book.sheets.find((item) => item.pivotTables?.length)!
+    const ref = createRef<OfficeViewerHandle>()
+    let release!: () => void
+    cap.pivotGate = new Promise<void>((resolve) => { release = resolve })
+    let hide!: () => void
+    // Its layout effect runs in the commit that removes the viewer, after the host's layout cleanup and before the
+    // deferred passive cleanup that tells the bridge's listeners.
+    function Probe({ shown }: { shown: boolean }) {
+      useLayoutEffect(() => { if (!shown) release() }, [shown])
+      return null
+    }
+    function Shell() {
+      const [shown, setShown] = useState(true)
+      hide = () => setShown(false)
+      return <>{shown ? <OfficeDoc ref={ref} document={book} interactiveSheets /> : null}<Probe shown={shown} /></>
+    }
+    const ui = render(<Shell />)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    const c = await ref.current!.controller()
+    const pending = c.cells('Pivot', target!.ref)
+    await waitFor(() => expect(cap.pivotWaits).toBeGreaterThan(0))
+    // The viewer's passive cleanup, which tells the bridge's listeners it left, can run a task after the commit (React
+    // defers passive effects of a non-sync update); here it would be flushed with the commit, so it is held back a task.
+    const hub = hubOf(cap.ref!), notify = hub.notify
+    hub.notify = () => { setTimeout(notify, 0) }
+    try { act(() => hide()) } finally { hub.notify = notify }
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(pivot.regionStylesResolved).toBeFalsy()
+    expect(pivot.regionStyles).toBeUndefined()
   })
 })
 
