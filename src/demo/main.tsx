@@ -330,7 +330,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
       if (!c) { setResult({ error: 'no viewer' }); return }
       setResult(await fn(c))
     } catch (e) {
-      setResult({ thrown: e instanceof Error ? e.message : String(e) })
+      setResult({ thrown: e instanceof Error ? e.message : e })
     }
   }
 

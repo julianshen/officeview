@@ -72,6 +72,15 @@ async function mountBook(props: Record<string, unknown> = {}, wrap = false) {
 }
 
 describe('controller() on an interactive sheet', () => {
+  test('controller() asked for before the viewer chunk publishes resolves, and outline waits for the bridge', FIRST_PAINT_TEST, async () => {
+    const ref = createRef<OfficeViewerHandle>()
+    render(<OfficeDoc ref={ref} document={await sheetsBook()} interactiveSheets />)
+    const c = await ref.current!.controller()
+    // First test in the file: the lazy viewer chunk has not published yet, so outline waits on the hub.
+    expect(cap.ref!.current).toBeNull()
+    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+  })
+
   test('resolves one controller; outline lists the sheets and where() names the active one', FIRST_PAINT_TEST, async () => {
     const { ref, c } = await mountBook()
     expect(await ref.current!.controller()).toBe(c)
@@ -83,13 +92,6 @@ describe('controller() on an interactive sheet', () => {
     const { c } = await mountBook({ allowCopy: false })
     expect(await c.outline()).toEqual({ kind: 'sheets', count: 2, sheets: ['Data', 'Notes'], copyAllowed: false })
     expect(bridge().copyAllowed()).toBe(false)
-  })
-
-  test('controller() asked for before the viewer chunk publishes resolves, and outline waits for the bridge', FIRST_PAINT_TEST, async () => {
-    const ref = createRef<OfficeViewerHandle>()
-    render(<OfficeDoc ref={ref} document={await sheetsBook()} interactiveSheets />)
-    const c = await ref.current!.controller()
-    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
   })
 
   test('StrictMode remount keeps the bridge', FIRST_PAINT_TEST, async () => {
@@ -181,12 +183,15 @@ describe('the sheet bridge', () => {
 function workerPort() {
   const kernel = new ViewerKernel({ parse: async (bytes: Uint8Array) => parseXlsx(await OfficePackage.load(bytes)) }, { yield: async () => {} })
   const listeners = new Set<(event: MessageEvent) => void>()
+  const posted: WorkerCommand[] = []
   return {
+    posted,
     postMessage(message: unknown, transfer: Transferable[]) {
       const open = message as { kind: string; source?: { kind: string; blob?: Blob } }
       const blob = open.kind === 'open' && open.source?.kind === 'blob' ? open.source.blob : undefined
       const command = structuredClone(blob ? { ...open, source: { kind: 'blob' } } : message, { transfer: transfer as ArrayBuffer[] }) as WorkerCommand
       if (blob && command.kind === 'open') command.source = { kind: 'blob', blob }
+      posted.push(command)
       void kernel.handle(command, (out: WorkerReply, replyTransfer) => {
         const data = structuredClone(out, { transfer: replyTransfer })
         for (const listener of [...listeners]) listener({ data } as MessageEvent)
@@ -219,6 +224,32 @@ describe('a worker-backed sheet', () => {
       cells: [{ row: 0, col: 0, text: 'alpha' }, { row: 0, col: 1, text: '3.00' }, { row: 2, col: 0, text: 'gamma' }, { row: 2, col: 1, text: '2' }],
     })
     expect(await read(b, b.sheets()[0].id, { top: 0, left: 0, bottom: 2, right: 1 }, 3)).toMatchObject({ truncated: true })
+  })
+})
+
+describe('a worker-backed workbook with two sheets', () => {
+  test('readCells of the sheet that is not shown reads it through the worker and moves nothing', FIRST_PAINT_TEST, async () => {
+    const ref = createRef<OfficeViewerHandle>()
+    const bytes = await buildXlsx([
+      { name: 'Main', rows: [{ r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }] }, { r: 2, cells: [{ ref: 'A2', v: 1, t: 's' }] }] },
+      { name: 'Side', rows: [{ r: 1, cells: [{ ref: 'A1', v: 2, t: 's' }, { ref: 'B1', v: 1234.5, style: 2 }] }, { r: 2, cells: [{ ref: 'A2', v: 3, t: 's' }] }] },
+    ], ['first', 'second', 'side', 'more'])
+    const port = workerPort()
+    const ui = render(<OfficeFile ref={ref} data={new Blob([bytes as BlobPart])} interactiveSheets viewerWorker={() => port} />)
+    await waitFor(() => expect(ui.getByRole('gridcell', { name: /first/ })).toBeTruthy(), FIRST_PAINT_WAIT)
+    const c = await ref.current!.controller()
+    expect(await c.outline()).toMatchObject({ sheets: ['Main', 'Side'] })
+    const b = bridge()
+    const [main, side] = b.sheets()
+    expect(port.posted.some((x) => x.kind === 'open')).toBe(true)
+    const before = port.posted.length
+    const got = await read(b, side.id, { top: 0, left: 0, bottom: 1, right: 1 })
+    expect(port.posted.length).toBeGreaterThan(before)
+    expect(got.truncated).toBe(false)
+    expect(got.cells.map((x) => [x.row, x.col])).toEqual([[0, 0], [0, 1], [1, 0]])
+    expect(got.cells[0].text).toBe('side')
+    expect(got.cells[2].text).toBe('more')
+    expect(bridge().activeSheet()).toBe(main.id)
   })
 })
 
