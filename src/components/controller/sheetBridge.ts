@@ -26,12 +26,13 @@ export interface SheetBridge {
   /**
    * Displayed text of non-empty visible cells in rect, row-major; `unavailable` lists visible formula cells whose value
    * is unavailable (present only when there are some). Both count toward `max`. In-memory and worker-backed alike.
-   * The text is read whatever copy permission is: the caller checks it.
+   * The text is read whatever copy permission is: the caller checks it. In memory, a sheet never shown has its table
+   * and pivot styles built first; one whose styles cannot load rejects.
    */
   readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; unavailable?: Array<{ row: number; col: number }>; truncated: boolean }>
   /**
    * Whether readCells of sheet `id` formats as the painter does now: a worker-backed sheet's table and pivot styles have
-   * loaded (asking starts their load). Always true in memory.
+   * loaded (asking starts their load). Always true in memory, where readCells builds them.
    */
   stylesReady(id: string): boolean
   /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */

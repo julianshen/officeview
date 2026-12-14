@@ -128,7 +128,8 @@ import { tileLogicalBox, tileRangeFor, TILE_PREFETCH_RING } from '../../xlsx/vie
 import { sparklineInvalidationBox } from '../../xlsx/view/sparklineInvalidation'
 import type { ValueOverlay } from '../../xlsx/view/contracts'
 import { cfRulesVersion } from '../../xlsx/view/pagedSource'
-import { invalidateRegionStyles, regionStylesFor } from '../../xlsx/tableStyleLoader'
+import { ensureTableStyleEngine, invalidateRegionStyles, regionStylesFor } from '../../xlsx/tableStyleLoader'
+import { sheetHasRegionStyles } from '../../xlsx/pivots/stub'
 import { pivotRuntimeFor } from '../../xlsx/pivotLoader'
 // Type-only: the pivot controls (client, layer, menus) are a lazy chunk loaded on a sheet with pivots (Task 28).
 import type * as PivotUi from './pivot/PivotButtonLayer'
@@ -3572,6 +3573,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const stop = () => { if (signal.aborted) throw new DOMException('the read was cancelled', 'AbortError') }
     const range = { r0: rect.top, r1: rect.bottom, c0: rect.left, c1: rect.right }
     try {
+      // A resident sheet's table and pivot layer is built when its assets load, which a never-shown sheet's have not.
+      if (!remote && sheetHasRegionStyles(styled) && !styled.regionStylesResolved) {
+        await ensureTableStyleEngine([styled])
+        stop()
+        if (!styled.regionStylesResolved) throw stale()
+      }
       // A store may end an iteration with a continuation cursor (contracts §4.1): follow it, as find does.
       let cursor: string | undefined
       for (;;) {

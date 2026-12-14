@@ -705,22 +705,38 @@ async function percentPivot(dataFirst: boolean): Promise<Uint8Array> {
   return new Uint8Array(await archive.generateAsync({ type: 'uint8array' }))
 }
 
+/** Resident reference: the pivot sheet and a value its `formats` dxf paints as a percent (and its base text). */
+async function percentTarget(bytes: Uint8Array) {
+  const doc = await parseXlsx(await OfficePackage.load(bytes))
+  await ensureTableStyleEngine(doc.sheets)
+  const sheet = doc.sheets.find((item) => item.pivotTables?.length)!
+  let target: { ref: string; row: number; col: number; painted: string; own: string } | undefined
+  for (const row of sheet.rows) for (const cell of row.cells) {
+    if (target || typeof cell.value !== 'number') continue
+    const style = sheet.regionStyles?.styleAt(cell.row, cell.col, cell.style, 'screen')
+    if (style?.formatCode !== '0.00%') continue
+    target = { ref: cell.ref, row: cell.row, col: cell.col, painted: cellDisplayText(sheet, { value: cell.value, style }), own: cellDisplayText(sheet, { value: cell.value, style: cell.style }) }
+  }
+  expect(target).toBeDefined()
+  expect(target!.painted).not.toBe(target!.own)
+  return { sheet, target }
+}
+
+describe('an in-memory pivot sheet that was never shown', () => {
+  test('cells answers the text its pivot format paints, not the base format', FIRST_PAINT_TEST, async () => {
+    const bytes = await percentPivot(true)
+    const { target } = await percentTarget(bytes)
+    const { c } = await mountBytes('in-memory', bytes)
+    expect(c.where().sheet).toBe('Data')
+    expect(await c.cells('Pivot', target!.ref)).toMatchObject({ cells: [{ ref: target!.ref, text: target!.painted }] })
+    expect(c.where().sheet).toBe('Data')
+  })
+})
+
 describe.each([['shown', false], ['never shown', true]] as const)('a worker-backed pivot sheet (%s) whose display metadata is still loading', (_, dataFirst) => {
   test('cells waits for the region styles and answers the painted text, never the base format', FIRST_PAINT_TEST, async () => {
     const bytes = await percentPivot(dataFirst)
-    // Resident reference: a value the pivot's `formats` dxf paints as a percent.
-    const doc = await parseXlsx(await OfficePackage.load(bytes))
-    await ensureTableStyleEngine(doc.sheets)
-    const sheet = doc.sheets.find((item) => item.pivotTables?.length)!
-    let target: { ref: string; row: number; col: number; painted: string; own: string } | undefined
-    for (const row of sheet.rows) for (const cell of row.cells) {
-      if (target || typeof cell.value !== 'number') continue
-      const style = sheet.regionStyles?.styleAt(cell.row, cell.col, cell.style, 'screen')
-      if (style?.formatCode !== '0.00%') continue
-      target = { ref: cell.ref, row: cell.row, col: cell.col, painted: cellDisplayText(sheet, { value: cell.value, style }), own: cellDisplayText(sheet, { value: cell.value, style: cell.style }) }
-    }
-    expect(target).toBeDefined()
-    expect(target!.painted).not.toBe(target!.own)
+    const { sheet, target } = await percentTarget(bytes)
     const ref = createRef<OfficeViewerHandle>()
     const port = gatedPort()
     port.hold('pivotDisplay')
