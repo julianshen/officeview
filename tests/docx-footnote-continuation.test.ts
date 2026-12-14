@@ -252,3 +252,24 @@ describe('footnote tables on the last page', () => {
     expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
   })
 })
+
+describe('footnotes across sections of different page heights', () => {
+  it('a picture too tall for a short page waits for a taller page', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    // a 4 inch (384 px) picture: taller than a 400 px page's note area, shorter than a Letter page's
+    const pic = `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="3657600"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="3657600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    const shortSect = `<w:sectPr><w:pgSz w:w="12240" w:h="6000"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`
+    const first = `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${shortSect}</w:pPr>${r('short page')}${ref(1)}</w:p>`
+    const doc = await load(first + body(3), 624,
+      `<w:footnote w:id="1">${pic}</w:footnote>`,
+      { 'word/_rels/footnotes.xml.rels': `${REL_HEAD}<Relationship Id="rImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/note.png"/></Relationships>`, 'word/media/note.png': png })
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(2)
+    expect(pages[0].heightPx).toBeLessThan(pages[1].heightPx)
+    expect(pages[0].images).toHaveLength(0)
+    expect(pages[1].images).toHaveLength(1)
+    const image = pages[1].images[0]
+    expect(image.yPx + image.heightPx).toBeLessThanOrEqual(pages[1].heightPx - 96 + 1e-6)
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+})

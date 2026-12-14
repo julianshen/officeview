@@ -1604,6 +1604,17 @@ function attachFootnotesToPages(
   // Pages in a row on which carried lines found no room; past the limit they are dropped, which bounds the work.
   let stalled = 0
   const STALL_LIMIT = 3
+  const noteArea = (page: PageLayout) => {
+    const margin = page.footer?.margins?.left ?? 96
+    const contentWidth = page.widthPx - margin - (page.footer?.margins?.right ?? 96)
+    const bottomY = page.footer ? page.footer.yPx - 20 : page.heightPx - 96
+    // The section's top margin; without header/footer blocks the first body line is the best measure of it.
+    const topMargin = page.footer?.margins?.top ?? page.header?.margins?.top ?? page.lines[0]?.yPx ?? 96
+    return { margin, contentWidth, bottomY, topMargin, roomPx: contentWidth > 0 ? bottomY - topMargin - 12 : 0 }
+  }
+  // The tallest note area on each page or any later one: a unit taller than that can never be placed.
+  const roomFromHere: number[] = new Array(pages.length)
+  for (let i = pages.length - 1; i >= 0; i--) roomFromHere[i] = Math.max(noteArea(pages[i]).roomPx, roomFromHere[i + 1] ?? 0)
   for (const [pageIndex, page] of pages.entries()) {
     const lastPage = pageIndex === pages.length - 1
     const pageNoteIds = new Set<number>()
@@ -1616,17 +1627,13 @@ function attachFootnotesToPages(
     }
     const notes = [...pageNoteIds].map((id) => noteMap.get(id)).filter((n): n is NonNullable<typeof n> => !!n && (n.type === 'normal' || !n.type) && n.blocks.length > 0)
     if (notes.length === 0 && carry.length === 0) continue
-    const margin = page.footer?.margins?.left ?? 96
-    const contentWidth = page.widthPx - margin - (page.footer?.margins?.right ?? 96)
-    const bottomY = page.footer ? page.footer.yPx - 20 : page.heightPx - 96
+    const { margin, contentWidth, bottomY, topMargin } = noteArea(page)
     if (!(contentWidth > 0)) {
       dropped(carry)
       if (notes.length > 0) pushNoteOverflow(page, 'footnote-overflow')
       carry = []
       continue
     }
-    // The section's top margin; without header/footer blocks the first body line is the best measure of it.
-    const topMargin = page.footer?.margins?.top ?? page.header?.margins?.top ?? page.lines[0]?.yPx ?? 96
     const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : topMargin
     const areaTop = lowestBodyY + 12
     const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
@@ -1651,11 +1658,13 @@ function attachFootnotesToPages(
     let y = Math.max(bottomY - total, areaTop)
     const kept: Unit[] = []
     const next: NoteEntry[] = []
-    const tooTall = (u: Unit) => u.heightPx > bottomY - topMargin - 12
+    // Taller than this page's note area: it cannot overhang here. Taller than every area from here on: dropped.
+    const tooTallHere = (u: Unit) => u.heightPx > bottomY - topMargin - 12
+    const tooTall = (u: Unit) => u.heightPx > roomFromHere[pageIndex]
     for (const unit of units) {
       const whole = y + unit.heightPx <= bottomY + 1e-6
       // A line may overhang the bottom, as before this change, when it is the page's own first unit or nothing follows.
-      const overhang = !unit.table && !tooTall(unit) && y < bottomY - 1e-6 && (lastPage || unit === ownUnits[0])
+      const overhang = !unit.table && !tooTallHere(unit) && y < bottomY - 1e-6 && (lastPage || unit === ownUnits[0])
       const fits = unit.carried
         ? next.length === 0 && y + unit.heightPx + reserve <= bottomY + 1e-6
         : (next.length === 0 || unit === ownUnits[0]) && (whole || overhang)
