@@ -11,8 +11,8 @@ export interface ViewerOutline {
 export interface ViewerMatch { index: number; page: number; sheet?: string; cell?: string; snippet?: string }
 export interface ViewerSearchResult { query: string; total: number; matches: ViewerMatch[] }
 export interface ViewerPosition { kind: ViewerKind; page: number; count: number; presenting: boolean; sheet?: string; cell?: string }
-/** Non-empty visible cells in row-major order: `ref` in A1, `text` as displayed. */
-export interface ViewerCells { sheet: string; range: string; cells: Array<{ ref: string; text: string }>; truncated: boolean }
+/** Non-empty visible cells in row-major order: `ref` in A1, `text` as displayed; `unavailable` lists formula cells (A1) whose value cannot be shown. */
+export interface ViewerCells { sheet: string; range: string; cells: Array<{ ref: string; text: string }>; unavailable?: string[]; truncated: boolean }
 export type ViewerError = { error: 'no-such-page' | 'no-such-match' | 'search-changed' | 'text-unavailable' | 'not-supported' | 'document-changed' | 'empty-query' | 'not-moved' | 'not-ready' | 'not-a-spreadsheet' | 'no-such-sheet' | 'bad-range'; message: string }
 export type ViewerEvent =
   | { type: 'navigate'; page: number; source: 'user' | 'controller' }

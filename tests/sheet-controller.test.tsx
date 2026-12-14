@@ -3,23 +3,28 @@
  * interactive or worker-backed sheet, and the SheetBridge InteractiveSheetDoc publishes for it.
  */
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { createRef, StrictMode, type RefObject } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficeFile } from '../src/components/OfficeFile'
 import type { OfficeViewerHandle } from '../src/components/present'
 import type { SheetBridge } from '../src/components/controller/bridge'
+import { createSheetController } from '../src/components/controller/sheet'
+import { hubOf } from '../src/components/controller/sheetHub'
+import { CELLS_MAX } from '../src/components/controller/cells'
+import type { ViewerEvent } from '../src/components/controller/types'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
+import type { XlsxDocument } from '../src/xlsx/types'
 import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { ViewerKernel } from '../src/worker/viewerKernel'
 import type { WorkerCommand, WorkerReply } from '../src/xlsx/view/contracts'
 import type { RemoteOfficeDoc } from '../src/stream/remote/remote-doc'
-import { xlsxBytes } from './helpers/xlsx-package'
+import { colName, valueCells, xlsxBytes } from './helpers/xlsx-package'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 
 // The bridge ref the handle hands the sheet controller, so the tests can drive the bridge itself.
-const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null }))
+const cap = vi.hoisted(() => ({ ref: null as RefObject<SheetBridge | null> | null, splitScan: false }))
 vi.mock('../src/components/controller/sheet', async (original) => {
   const m = await original<typeof import('../src/components/controller/sheet')>()
   return { ...m, createSheetController: (ref: RefObject<SheetBridge | null>) => { cap.ref = ref; return m.createSheetController(ref) } }
@@ -30,7 +35,30 @@ vi.mock('../src/xlsx/storage/importSession', async (original) => {
   return { ...actual, importLimitsFor: (profile: 'D' | 'M', overrides?: Parameters<typeof actual.importLimitsFor>[1]) => actual.importLimitsFor(profile, { ...overrides, object: { ...overrides?.object, rows: 1 } }) }
 })
 
-afterEach(() => { cleanup(); cap.ref = null })
+// With splitScan, a store ends its first iteration halfway with a continuation cursor (allowed by contracts §4.1).
+vi.mock('../src/xlsx/view/unavailableFormulas', async (original) => {
+  const m = await original<typeof import('../src/xlsx/view/unavailableFormulas')>()
+  return {
+    ...m,
+    withUnavailableFormulas: (store: Parameters<typeof m.withUnavailableFormulas>[0]) => {
+      const marked = m.withUnavailableFormulas(store)
+      return Object.assign(Object.create(marked) as typeof marked, {
+        scanPopulated(request: Parameters<typeof marked.scanPopulated>[0], options: Parameters<typeof marked.scanPopulated>[1]) {
+          if (!cap.splitScan) return marked.scanPopulated(request, options)
+          return (async function* () {
+            const pages = []
+            for await (const page of marked.scanPopulated({ range: request.range, limit: request.limit }, options)) pages.push(page)
+            const items = pages.flatMap((p) => p.items), half = Math.ceil(items.length / 2), last = pages[pages.length - 1]
+            if (request.cursor === undefined) yield { ...last, items: items.slice(0, half), nextCursor: 'rest' }
+            else if (request.cursor === 'rest') yield { ...last, items: items.slice(half) }
+          })()
+        },
+      })
+    },
+  }
+})
+
+afterEach(() => { cleanup(); cap.ref = null; cap.splitScan = false })
 
 /**
  * "Data": A1 "Name" B1 "Amount", A2 "Rent" B2 1234.5 (shown "1,234.50"), A3 "Hidden" B3 7 on a hidden row,
@@ -72,13 +100,13 @@ async function mountBook(props: Record<string, unknown> = {}, wrap = false) {
 }
 
 describe('controller() on an interactive sheet', () => {
-  test('controller() asked for before the viewer chunk publishes resolves, and outline waits for the bridge', FIRST_PAINT_TEST, async () => {
-    const ref = createRef<OfficeViewerHandle>()
-    render(<OfficeDoc ref={ref} document={await sheetsBook()} interactiveSheets />)
-    const c = await ref.current!.controller()
-    // First test in the file: the lazy viewer chunk has not published yet, so outline waits on the hub.
-    expect(cap.ref!.current).toBeNull()
-    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
+  test('outline asked for before the viewer publishes its bridge waits for it', async () => {
+    const ref = createRef<SheetBridge>() as RefObject<SheetBridge | null>
+    const c = createSheetController(ref)
+    const pending = c.outline()
+    ;(ref as { current: SheetBridge | null }).current = stub(ref, 1)
+    hubOf(ref).notify()
+    expect(await pending).toMatchObject({ kind: 'sheets', sheets: ['One', 'Two'] })
   })
 
   test('resolves one controller; outline lists the sheets and where() names the active one', FIRST_PAINT_TEST, async () => {
@@ -268,5 +296,286 @@ describe('controller() on a streamed document', () => {
     const e = await outcome(ref.current!.controller())
     expect(e).toMatchObject({ error: 'not-supported' })
     expect(typeof (e as { message: unknown }).message).toBe('string')
+  })
+})
+
+/** A hand-made bridge for the controller's own races: sheets "One" (s1, active) and "Two" (s2). */
+function stub(ref: RefObject<SheetBridge | null>, epoch: number, over: Partial<SheetBridge> = {}): SheetBridge {
+  return {
+    epoch,
+    sheets: () => [{ id: 's1', name: 'One' }, { id: 's2', name: 'Two' }],
+    activeSheet: () => 's1', activate: vi.fn(), activeCell: () => undefined, copyAllowed: () => true,
+    readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'a' }], truncated: false }),
+    reveal: vi.fn(), cellInView: () => true,
+    query: () => '', setQuery: vi.fn(), hits: () => [], totalKnown: () => 0, complete: () => true, activeHit: () => -1, setActiveHit: vi.fn(),
+    subscribe: hubOf(ref).subscribe,
+    ...over,
+  }
+}
+function stubbed(over: Partial<SheetBridge> = {}) {
+  const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
+  ref.current = stub(ref, 1, over)
+  const publish = (b: SheetBridge | null) => { act(() => { ref.current = b; hubOf(ref).notify() }) }
+  return { ref, c: createSheetController(ref), publish }
+}
+function deferred<T>() {
+  let resolve!: (v: T) => void, reject!: (e: unknown) => void
+  const promise = new Promise<T>((a, b) => { resolve = a; reject = b })
+  return { promise, resolve, reject }
+}
+
+describe('sheet controller races (stub bridge)', () => {
+  test('a document swap during a read resolves document-changed, aborts the read and touches nothing in the new document', async () => {
+    let signal: AbortSignal | undefined
+    const { ref, c, publish } = stubbed({ readCells: (_id, _rect, _max, s) => { signal = s; return new Promise(() => {}) } })
+    const pending = c.cells('One', 'A1', { reveal: true })
+    await waitFor(() => expect(signal).toBeDefined())
+    const fresh = stub(ref, 2, { activate: vi.fn(), reveal: vi.fn() })
+    publish(fresh)
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    expect(signal!.aborted).toBe(true)
+    expect(fresh.activate).not.toHaveBeenCalled()
+    expect(fresh.reveal).not.toHaveBeenCalled()
+  })
+
+  test('an unmount during a read resolves document-changed', async () => {
+    const { c, publish } = stubbed({ readCells: () => new Promise(() => {}) })
+    const pending = c.cells(0, 'A1')
+    await Promise.resolve()
+    publish(null)
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+  })
+
+  test('copy turned off during a read: text-unavailable, no text', async () => {
+    const read = deferred<Awaited<ReturnType<SheetBridge['readCells']>>>()
+    const { ref, c, publish } = stubbed({ readCells: () => read.promise })
+    const pending = c.cells(0, 'A1')
+    await Promise.resolve()
+    publish(stub(ref, 1, { copyAllowed: () => false }))
+    read.resolve({ cells: [{ row: 0, col: 0, text: 'secret' }], truncated: false })
+    const got = await pending
+    expect(got).toMatchObject({ error: 'text-unavailable' })
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
+  test('a failed read resolves not-ready, never throws', async () => {
+    const { c } = stubbed({ readCells: async () => { throw new Error('the sheet is still loading') } })
+    expect(await c.cells(0, 'A1')).toMatchObject({ error: 'not-ready', message: expect.stringContaining('still loading') })
+  })
+
+  test('where() names no sheet when the active sheet is unknown', () => {
+    const { c } = stubbed({ activeSheet: () => 'gone' })
+    const at = c.where()
+    expect(at.sheet).toBeUndefined()
+    expect(at.count).toBe(2)
+  })
+
+  test('input errors: unknown sheet, bad range, slide target', async () => {
+    const { c } = stubbed()
+    expect(await c.cells('Nope', 'A1')).toMatchObject({ error: 'no-such-sheet' })
+    expect(await c.cells(2, 'A1')).toMatchObject({ error: 'no-such-sheet' })
+    expect(await c.cells(0, 'not a range')).toMatchObject({ error: 'bad-range' })
+    expect(await c.goTo({ sheet: -1 })).toMatchObject({ error: 'no-such-sheet' })
+    expect(await c.goTo({ page: 1.5 })).toMatchObject({ error: 'no-such-sheet' })
+    expect(await c.goTo({ slide: 0 })).toMatchObject({ error: 'not-supported' })
+  })
+})
+
+/**
+ * Sheet "S": A1 1.25 and B1 0.5 in format "0.0" under a cellIs>1 rule whose DXF is "0.00" (A1 shows "1.25", B1 "0.5"),
+ * C1 "alpha"; row 2 hidden (A2 "secret"); A3 "gamma".
+ */
+const CF_BYTES = () => xlsxBytes({
+  sheetData: '<row r="1"><c r="A1" s="1"><v>1.25</v></c><c r="B1" s="1"><v>0.5</v></c><c r="C1" t="inlineStr"><is><t>alpha</t></is></c></row>'
+    + '<row r="2" hidden="1"><c r="A2" t="inlineStr"><is><t>secret</t></is></c></row>'
+    + '<row r="3"><c r="A3" t="inlineStr"><is><t>gamma</t></is></c></row>',
+  styles: '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs><dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="0.00"/></dxf></dxfs>',
+  afterSheetData: '<conditionalFormatting sqref="A1:B1"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>1</formula></cfRule></conditionalFormatting>',
+})
+/**
+ * A1 "gamma", B1 `C1*2` with no cached value, C1 3; a second row makes the worker import paged, where saved values
+ * are shown and B1 is unavailable. In memory the engine computes B1, so the test clears its value.
+ */
+const UNCACHED_BYTES = () => xlsxBytes({ sheetData: '<row r="1"><c r="A1" t="inlineStr"><is><t>gamma</t></is></c><c r="B1"><f>C1*2</f></c><c r="C1"><v>3</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>' })
+const uncached = (book: XlsxDocument) => {
+  const b1 = book.sheets[0].rows[0].cells.find((c) => c.ref === 'B1')!
+  b1.value = null
+  b1.hasCachedValue = false
+}
+const WIDE_BYTES = () => xlsxBytes({ sheetData: valueCells(CELLS_MAX + 1) })
+
+type Mode = 'in-memory' | 'worker-backed'
+/** Mounts `bytes` in-memory (OfficeDoc) or worker-backed (OfficeFile over a gated in-process worker). */
+async function mountBytes(mode: Mode, bytes: Uint8Array, props: Record<string, unknown> = {}, prep: (book: XlsxDocument) => void = () => {}) {
+  const ref = createRef<OfficeViewerHandle>()
+  const port = gatedPort()
+  // One document per bytes: a rerender with the same bytes changes props only.
+  const books = new Map<Uint8Array, XlsxDocument>(), blobs = new Map<Uint8Array, Blob>()
+  const parsed = async (b: Uint8Array) => {
+    if (!books.has(b)) { const book = await parseXlsx(await OfficePackage.load(b)); prep(book); books.set(b, book) }
+    return books.get(b)!
+  }
+  const blob = (b: Uint8Array) => blobs.get(b) ?? blobs.set(b, new Blob([b as BlobPart])).get(b)!
+  const el = async (b: Uint8Array, p: Record<string, unknown>) => mode === 'in-memory'
+    ? <OfficeDoc ref={ref} document={await parsed(b)} interactiveSheets {...p} />
+    : <OfficeFile ref={ref} data={blob(b)} interactiveSheets viewerWorker={() => port} {...p} />
+  const ui = render(await el(bytes, props))
+  await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+  const c = await ref.current!.controller()
+  /** Builds the next element now; the returned function swaps it in synchronously. */
+  const rerender = async (b: Uint8Array, p: Record<string, unknown>) => { const next = await el(b, p); return () => ui.rerender(next) }
+  return { ui, ref, c, port, rerender }
+}
+/** workerPort, with `hold()` keeping scan reads back until `release()`. */
+function gatedPort() {
+  const port = workerPort()
+  const post = port.postMessage.bind(port)
+  const held: Array<() => void> = []
+  let holding = false
+  return Object.assign(port, {
+    postMessage(message: unknown, transfer: Transferable[]) {
+      const m = message as { kind: string; query?: { op: string } }
+      if (holding && m.kind === 'read' && m.query?.op === 'scan') { held.push(() => post(message, transfer)); port.posted.push(message as WorkerCommand); return }
+      post(message, transfer)
+    },
+    hold() { holding = true },
+    release() { holding = false; for (const go of held.splice(0)) go() },
+    heldCount: () => held.length,
+  })
+}
+
+describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goTo and events (%s)', (mode) => {
+  test('cells: a formula whose value is unavailable is listed, not dropped', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, UNCACHED_BYTES(), {}, uncached)
+    expect(await c.cells(0, 'A1:B1')).toEqual({ sheet: 'S', range: 'A1:B1', truncated: false, cells: [{ ref: 'A1', text: 'gamma' }], unavailable: ['B1'] })
+  })
+
+  test('cells: displayed text with the CF number format, hidden row skipped', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, CF_BYTES())
+    // The painted cell first: vitest's module runner can hand two concurrent first imports of the CF chunk a module still initialising.
+    await waitFor(() => expect(ui.getAllByRole('gridcell').map((g) => g.getAttribute('aria-label') ?? g.textContent).join(' | ')).toMatch(/A1, value 1\.25/), FIRST_PAINT_WAIT)
+    expect(await c.cells('S', 'A1:C3')).toEqual({
+      sheet: 'S', range: 'A1:C3', truncated: false,
+      cells: [{ ref: 'A1', text: '1.25' }, { ref: 'B1', text: '0.5' }, { ref: 'C1', text: 'alpha' }, { ref: 'A3', text: 'gamma' }],
+    })
+  })
+
+  test('cells: truncated beyond CELLS_MAX, not at it', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, WIDE_BYTES())
+    const over = await c.cells(0, `A1:${colName(CELLS_MAX)}1`)
+    expect(over).toMatchObject({ truncated: true })
+    expect('cells' in over && over.cells.length).toBe(CELLS_MAX)
+    const at = await c.cells(0, `A1:${colName(CELLS_MAX - 1)}1`)
+    expect(at).toMatchObject({ truncated: false })
+    expect('cells' in at && at.cells.length).toBe(CELLS_MAX)
+  })
+
+  test('cells follows a scan that ends with a continuation cursor', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, CF_BYTES())
+    cap.splitScan = true
+    const got = await c.cells('S', 'A1:C3')
+    expect('cells' in got && got.cells.map((x) => x.ref)).toEqual(['A1', 'B1', 'C1', 'A3'])
+  })
+
+  test('allowCopy={false}: cells and text are text-unavailable', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, CF_BYTES(), { allowCopy: false })
+    expect(await c.cells('S', 'A1:C3')).toMatchObject({ error: 'text-unavailable' })
+    expect(await c.text({ sheet: 0 })).toMatchObject({ error: 'text-unavailable' })
+  })
+
+  test('copy turned off during the read: text-unavailable', FIRST_PAINT_TEST, async () => {
+    const bytes = CF_BYTES()
+    const { c, port, rerender } = await mountBytes(mode, bytes)
+    const epoch = bridge().epoch
+    const swap = await rerender(bytes, { allowCopy: false })
+    port.hold()
+    const pending = c.cells('S', 'A1:C3')
+    if (mode === 'worker-backed') await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
+    swap()
+    expect(bridge().epoch).toBe(epoch)
+    port.release()
+    expect(await pending).toMatchObject({ error: 'text-unavailable' })
+  })
+
+  test('a document swapped during the read: document-changed, the new document untouched', FIRST_PAINT_TEST, async () => {
+    const { ref, c, port, rerender } = await mountBytes(mode, CF_BYTES())
+    const first = cap.ref, epoch = bridge().epoch
+    const swap = await rerender(UNCACHED_BYTES(), {})
+    port.hold()
+    const pending = c.cells('S', 'C3', { reveal: true })
+    if (mode === 'worker-backed') await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
+    swap()
+    port.release()
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    // OfficeFile remounts its viewer (and handle) for new data; OfficeDoc keeps both and bumps the epoch.
+    await ref.current!.controller()
+    await waitFor(() => expect(cap.ref !== first || (cap.ref?.current?.epoch ?? 0) > epoch).toBe(true), FIRST_PAINT_WAIT)
+    await waitFor(() => expect(cap.ref?.current).toBeTruthy(), FIRST_PAINT_WAIT)
+    expect(bridge().activeCell() ?? { row: 0, col: 0 }).toEqual({ row: 0, col: 0 })
+  })
+})
+
+describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller moves (%s)', (mode) => {
+  const TWO = () => buildXlsx([
+    { name: 'Main', rows: [{ r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }] }, { r: 3, cells: [{ ref: 'A3', v: 1, t: 's' }] }] },
+    { name: 'Side', rows: [{ r: 1, cells: [{ ref: 'A1', v: 2, t: 's' }] }, { r: 500, cells: [{ ref: 'AO500', v: 3, t: 's' }] }] },
+  ], ['first', 'second', 'side', 'far'])
+
+  test('goTo a sheet by name or page: the sheet shows, navigate is the controller\'s; unknown sheets error', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, await TWO())
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    expect(await c.goTo({ sheet: 'Side' })).toMatchObject({ page: 1, sheet: 'Side' })
+    expect(ui.getByRole('tab', { name: 'Side' }).getAttribute('aria-selected')).toBe('true')
+    expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' })
+    expect(await c.goTo({ page: 0 })).toMatchObject({ page: 0, sheet: 'Main' })
+    expect(await c.goTo({ sheet: 'Nope' })).toMatchObject({ error: 'no-such-sheet' })
+    expect(await c.goTo({ page: 2 })).toMatchObject({ error: 'no-such-sheet' })
+    expect(c.where()).toMatchObject({ page: 0, sheet: 'Main' })
+  })
+
+  test('the person clicking a tab: navigate with source user', FIRST_PAINT_TEST, async () => {
+    const { ui, c } = await mountBytes(mode, await TWO())
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    fireEvent.click(ui.getByRole('tab', { name: 'Side' }))
+    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'user' }))
+    expect(events.filter((e) => e.type === 'navigate' && e.source === 'controller')).toEqual([])
+  })
+
+  test('cells with reveal switches the sheet and brings the cell into view; reads never move', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, await TWO(), { showToolbar: false })
+    expect(await c.cells('Side', 'AO500')).toMatchObject({ cells: [{ ref: 'AO500', text: 'far' }] })
+    expect(c.where()).toMatchObject({ sheet: 'Main' })
+    expect(await c.cells('Side', 'AO500:AP501', { reveal: true })).toMatchObject({ cells: [{ ref: 'AO500', text: 'far' }] })
+    expect(c.where()).toMatchObject({ sheet: 'Side', cell: 'AO500' })
+    const side = bridge().sheets()[1].id
+    expect(bridge().cellInView(side, 499, 40)).toBe(true)
+  })
+
+  test('text on an interactive sheet points to cells', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBytes(mode, await TWO())
+    expect(await c.text({ sheet: 0 })).toMatchObject({ error: 'not-supported', message: expect.stringContaining('cells') })
+  })
+})
+
+describe('sheet controller reveal of a hidden cell', () => {
+  test('a hidden top-left cell: not-moved', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBook()
+    expect(await c.cells('Data', 'A3', { reveal: true })).toMatchObject({ error: 'not-moved' })
+  })
+})
+
+describe('sheet controller: the person switches sheets during a reveal', () => {
+  test('a reveal whose sheet the person leaves resolves not-moved', async () => {
+    let active = 's1'
+    const { ref, c, publish } = stubbed({ activeSheet: () => active, cellInView: () => false })
+    const pending = c.cells('Two', 'A1', { reveal: true })
+    await waitFor(() => expect((ref.current!.activate as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('s2'))
+    active = 's2'
+    publish(stub(ref, 1, { activeSheet: () => active, cellInView: () => false }))
+    active = 's1'
+    publish(stub(ref, 1, { activeSheet: () => active, cellInView: () => false }))
+    expect(await pending).toMatchObject({ error: 'not-moved' })
   })
 })

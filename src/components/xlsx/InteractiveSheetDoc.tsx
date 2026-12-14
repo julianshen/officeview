@@ -3526,31 +3526,47 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const store = withUnavailableFormulas(source.store(sheetId))
     const stamp = store.stamp
     const cells: Array<{ row: number; col: number; text: string }> = []
+    const unavailable: Array<{ row: number; col: number }> = []
+    const result = (truncated: boolean) => ({ cells, ...(unavailable.length ? { unavailable } : {}), truncated })
     const stop = () => { if (signal.aborted) throw new DOMException('the read was cancelled', 'AbortError') }
+    const range = { r0: rect.top, r1: rect.bottom, c0: rect.left, c1: rect.right }
     try {
-      for await (const page of store.scanPopulated({ range: { r0: rect.top, r1: rect.bottom, c0: rect.left, c1: rect.right }, limit: FIND_SCAN_LIMIT }, { signal, stamp })) {
-        stop()
-        if (page.error) throw new Error(page.error.message)
-        if (page.completeness !== 'complete') throw new Error('the sheet is still loading')
-        if (page.stamp.valueGen !== stamp.valueGen) throw new Error('the sheet changed during the read')
-        const shown = page.items.filter(cell => !cell.unavailable && sheetEntry.view.visibility.visible(sheetEntry.view.order.sourceToDisplay(cell.row)) && sheetEntry.metrics.cols.size(cell.col) > 0)
-        if (!shown.length) continue
-        const rects = coverCellsToRects(shown)
-        const scope = !hasCf ? undefined : remote
-          ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget)
-          : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
-        try {
+      // A store may end an iteration with a continuation cursor (contracts §4.1): follow it, as find does.
+      let cursor: string | undefined
+      for (;;) {
+        let next: string | undefined
+        for await (const page of store.scanPopulated({ range, limit: FIND_SCAN_LIMIT, ...(cursor !== undefined ? { cursor } : {}) }, { signal, stamp })) {
           stop()
-          for (const cell of shown) {
-            const base = styleForCell(sheetEntry, { ...cell, style: cellAt(sheetEntry, cell)?.style })
-            const text = cellDisplayText(sheetEntry.sheet, { value: cell.value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base })
-            if (!text) continue
-            if (cells.length === max) return { cells, truncated: true }
-            cells.push({ row: cell.row, col: cell.col, text })
-          }
-        } finally { scope?.dispose() }
+          if (page.error) throw new Error(page.error.message)
+          if (page.completeness !== 'complete') throw new Error('the sheet is still loading')
+          if (page.stamp.valueGen !== stamp.valueGen) throw new Error('the sheet changed during the read')
+          next = page.nextCursor
+          const seen = page.items.filter(cell => sheetEntry.view.visibility.visible(sheetEntry.view.order.sourceToDisplay(cell.row)) && sheetEntry.metrics.cols.size(cell.col) > 0)
+          const shown = seen.filter(cell => !cell.unavailable)
+          const rects = coverCellsToRects(shown)
+          const scope = !shown.length || !hasCf ? undefined : remote
+            ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget)
+            : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
+          try {
+            stop()
+            for (const cell of seen) {
+              if (cell.unavailable) {
+                if (cells.length + unavailable.length === max) return result(true)
+                unavailable.push({ row: cell.row, col: cell.col })
+                continue
+              }
+              const base = styleForCell(sheetEntry, { ...cell, style: cellAt(sheetEntry, cell)?.style })
+              const text = cellDisplayText(sheetEntry.sheet, { value: cell.value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base })
+              if (!text) continue
+              if (cells.length + unavailable.length === max) return result(true)
+              cells.push({ row: cell.row, col: cell.col, text })
+            }
+          } finally { scope?.dispose() }
+        }
+        if (next === undefined) return result(false)
+        if (next === cursor) throw new Error('the sheet read made no progress')
+        cursor = next
       }
-      return { cells, truncated: false }
     } finally { release() }
   }
   const controllerReveal = (sheetId: string, row: number, col: number) => {

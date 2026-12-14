@@ -45,8 +45,12 @@ export interface SheetBridge {
   activate(id: string): void
   activeCell(): { row: number; col: number } | undefined
   copyAllowed(): boolean
-  /** Displayed text of non-empty visible cells in rect, row-major, stopping at `max`; in-memory and worker-backed alike. */
-  readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; truncated: boolean }>
+  /**
+   * Displayed text of non-empty visible cells in rect, row-major; `unavailable` lists visible formula cells whose value
+   * is unavailable (present only when there are some). Both count toward `max`. In-memory and worker-backed alike.
+   * The text is read whatever copy permission is: the caller checks it.
+   */
+  readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; unavailable?: Array<{ row: number; col: number }>; truncated: boolean }>
   /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */
   reveal(id: string, row: number, col: number): void
   cellInView(id: string, row: number, col: number): boolean
