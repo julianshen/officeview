@@ -14,6 +14,7 @@ import type { PptxDocument, PptxShape } from '../../pptx/types'
 import type { XlsxDocument } from '../../xlsx/types'
 import type { LocalDocSource } from '../OfficeDoc'
 import type { LegacyBridge } from './bridge'
+import { rangeOf, readCells } from './cells'
 import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
@@ -30,9 +31,10 @@ const DEFAULT_LIMIT = 20
 
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
-const notReady = () => fail('not-supported', 'viewer not ready')
+const notReady = () => fail('not-ready', 'the viewer is still loading; try again')
 const stuck = (page: number) => fail('not-moved', `the view could not move to page ${page}: the viewer has no room to scroll (a host may size it to its content)`)
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
+const notSheets = () => fail('not-a-spreadsheet', 'this document is not a spreadsheet')
 
 const kindOf = (doc: LocalDocSource): ViewerKind => ('slides' in doc ? 'slides' : 'sections' in doc ? 'document' : 'sheets')
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -113,7 +115,18 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   }
   const live = (b: LegacyBridge) => (ref.current?.epoch === b.epoch ? ref.current : null)
 
+  /** The page of a sheet, by name or 0-based index: one page per sheet. */
+  const sheetPage = (b: LegacyBridge, sheet: string | number): number | ViewerError => {
+    if (kindOf(b.document) !== 'sheets') return notSheets()
+    const names = (b.document as XlsxDocument).sheets.map((s) => s.name)
+    const n = typeof sheet === 'number' ? sheet : names.indexOf(sheet)
+    if (!Number.isInteger(n) || n < 0 || n >= names.length || n >= b.pageCount()) return fail('no-such-sheet', `sheet ${typeof sheet === 'number' ? sheet : `"${sheet}"`} does not exist; sheets are ${names.map((x) => `"${x}"`).join(', ')} (0 to ${names.length - 1})`)
+    return n
+  }
+  const sheetName = (b: LegacyBridge, page: number) => kindOf(b.document) === 'sheets' ? (b.document as XlsxDocument).sheets[page]?.name : undefined
+
   const pageOf = (b: LegacyBridge, t: ViewerTarget): number | ViewerError => {
+    if ('sheet' in t) return sheetPage(b, t.sheet)
     const n = 'page' in t ? t.page : 'slide' in t && kindOf(b.document) === 'slides' ? t.slide : undefined
     if (n === undefined) return fail('not-supported', `this viewer shows ${kindOf(b.document) === 'sheets' ? 'sheet pages' : 'pages'}; use { page }`)
     const count = b.pageCount()
@@ -138,7 +151,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   const where = (): ViewerPosition => {
     const b = ref.current
     if (!b) return { kind: 'document', page: 0, count: 0, presenting: false }
-    return { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
+    const at: ViewerPosition = { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
+    const sheet = sheetName(b, at.page)
+    if (sheet !== undefined) at.sheet = sheet
+    return at
   }
 
   const baseline = (b: LegacyBridge) => ({ presenting: b.presenting(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
@@ -211,6 +227,26 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       return { text }
     },
 
+    async cells(sheet, range, opts = {}) {
+      const b = await ready(ref.current?.epoch, !!opts.reveal)
+      if ('error' in b) return b
+      if (kindOf(b.document) !== 'sheets') return notSheets()
+      if (!b.copyAllowed()) return unavailable()
+      const page = sheetPage(b, sheet)
+      if (typeof page !== 'number') return page
+      const rect = rangeOf(range)
+      if (!rect) return fail('bad-range', `"${range}" is not an A1 cell or range such as B2 or A1:C10`)
+      const read = readCells((b.document as XlsxDocument).sheets[page], rect)
+      if (opts.reveal) {
+        const moved = await reach(b, page)
+        if ('error' in moved) return moved
+        const after = live(moved)
+        if (!after) return changed()
+        if (!after.copyAllowed()) return unavailable()
+      }
+      return read
+    },
+
     async search(query, opts = {}) {
       if (!query.trim()) return fail('empty-query', 'the query is empty')
       const b = await ready(ref.current?.epoch, false)
@@ -244,8 +280,13 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
         if (now.query() !== query || now.caseSensitive() !== caseSensitive) return lost(now)
       }
       const copy = now.copyAllowed()
-      const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch =>
-        copy ? { index: i, page: m.pageIndex, snippet: snippet(index, m) } : { index: i, page: m.pageIndex })
+      const matches = found.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((m, i): ViewerMatch => {
+        const match: ViewerMatch = { index: i, page: m.pageIndex }
+        const sheet = sheetName(now, m.pageIndex)
+        if (sheet !== undefined) match.sheet = sheet
+        if (copy) match.snippet = snippet(index, m)
+        return match
+      })
       return { query, total: found.length, matches }
     },
 
