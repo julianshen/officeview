@@ -1023,7 +1023,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   const remoteStart = useRef<OfficeViewerHandle['present']>(null)
   const sheetRef = useRef<SheetBridge>(null)
   const host = useRef<SheetHost>({ n: 0 }).current
-  useLayoutEffect(() => () => { host.n++; host.on?.() }, [document, sheet])
+  useLayoutEffect(() => { host.up = sheet; return () => { host.up = false; host.n++; host.on?.() } }, [document, sheet])
   const ctrlRef = useRef<Promise<ViewerController>>(null)
   useImperativeHandle(sheet || remote ? ref : null, () => ({
     present: (o) => remoteStart.current?.(o) ?? SHEET.present(),

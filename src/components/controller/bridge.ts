@@ -34,10 +34,10 @@ export interface LegacyBridge {
 
 /**
  * The host's committed sheet viewer generation (OfficeDoc): `n` moves when the document changes or the sheet viewer
- * leaves (unmount, or the paged viewer instead), before any new bridge publishes; `on` is the controller's wake-up.
- * A call that waits for the first bridge is bound to it.
+ * leaves (unmount, or the paged viewer instead), before any new bridge publishes; `up` says whether the sheet path is
+ * committed; `on` is the controller's wake-up. A call that waits for the first bridge is bound to it.
  */
-export interface SheetHost { n: number; on?: () => void }
+export interface SheetHost { n: number; up?: boolean; on?: () => void }
 
 /**
  * What InteractiveSheetDoc hands its lazy controller, replaced every commit. Sheet ids are the viewer's

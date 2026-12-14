@@ -47,8 +47,6 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
   const waits = new Set<() => void>()
   host.on = () => { for (const fn of [...waits]) fn() }
   const listeners = new Set<(e: ViewerEvent) => void>()
-  // Whether this controller ever saw its viewer: a missing bridge afterwards means the viewer unmounted.
-  let attached = !!ref.current
   const claims = new Set<Claim>()
   // The query the controller last set: the viewer's search events for it are the controller's until any later edit.
   let mine: Asked | undefined
@@ -74,18 +72,17 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
   })
 
   /**
-   * The current bridge, waiting up to READY_MS for the first one while the viewer chunk loads. A viewer the host left
-   * meanwhile (another document, even the same one again, an unmount, the paged viewer), whether or not it ever
-   * published, is document-changed.
+   * The current bridge. While the host shows the sheet path and its viewer has not published yet (the chunk or the
+   * worker still loading, the first time or after the path returned), it waits up to READY_MS for it. A viewer the host
+   * left meanwhile (another document, even the same one again, an unmount, the paged viewer), whether or not it ever
+   * published, is document-changed, and so is a call while the sheet path is gone.
    */
   const ready = async (): Promise<SheetBridge | ViewerError> => {
     const want = host.n
-    if (!ref.current && !attached) await until((b) => !!b || host.n !== want, READY_MS)
+    if (!ref.current && host.up) await until((b) => !!b || host.n !== want, READY_MS)
     const b = ref.current
-    if (b) attached = true
-    if (host.n !== want) return changed()
-    if (b) return b
-    return attached ? changed() : notReady()
+    if (host.n !== want || !host.up) return changed()
+    return b ?? notReady()
   }
   /** The current bridge if it still shows the document of `epoch`. */
   const live = (epoch: number) => (ref.current?.epoch === epoch ? ref.current : null)
@@ -199,7 +196,6 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
   const observe = () => {
     const b = ref.current
     if (!b) { if (seen) queueMicrotask(departed); return }
-    attached = true
     if (!seen) { seen = baseline(b); return }
     if (b.epoch !== seen.epoch) {
       seen = baseline(b)

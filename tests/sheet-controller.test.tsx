@@ -109,7 +109,7 @@ async function mountBook(props: Record<string, unknown> = {}, wrap = false) {
 describe('controller() on an interactive sheet', () => {
   test('outline asked for before the viewer publishes its bridge waits for it', async () => {
     const ref = createRef<SheetBridge>() as RefObject<SheetBridge | null>
-    const c = createSheetController(ref, { n: 0 })
+    const c = createSheetController(ref, { n: 0, up: true })
     const pending = c.outline()
     ;(ref as { current: SheetBridge | null }).current = stub(ref, 1)
     hubOf(ref).notify()
@@ -118,7 +118,7 @@ describe('controller() on an interactive sheet', () => {
 
   test('a call waiting for the first bridge does not act on a viewer the host replaced meanwhile, even with the same document', async () => {
     const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
-    const host: SheetHost = { n: 0 }
+    const host: SheetHost = { n: 0, up: true }
     const c = createSheetController(ref, host)
     const searching = c.search('apple')
     const outlining = c.outline()
@@ -134,9 +134,27 @@ describe('controller() on an interactive sheet', () => {
     expect(await c.outline()).toMatchObject({ sheets: ['One', 'Two'] })
   })
 
+  test('after the viewer left and the sheet path returned, a call waits for the new viewer to publish', async () => {
+    const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
+    const host: SheetHost = { n: 0, up: true }
+    ref.current = stub(ref, 1)
+    const c = createSheetController(ref, host)
+    expect(await c.outline()).toMatchObject({ sheets: ['One', 'Two'] })
+    // A call in flight when the viewer leaves (the paged viewer instead) answers document-changed, as does one while it is gone.
+    const inFlight = c.outline()
+    act(() => { ref.current = null; host.up = false; host.n++; host.on?.(); hubOf(ref).notify() })
+    expect(await inFlight).toMatchObject({ error: 'document-changed' })
+    expect(await c.outline()).toMatchObject({ error: 'document-changed' })
+    // The sheet path returns; its viewer has not published yet (the chunk or the worker still loading).
+    act(() => { host.up = true; host.n++; host.on?.() })
+    const pending = c.outline()
+    act(() => { ref.current = stub(ref, 2); hubOf(ref).notify() })
+    expect(await pending).toMatchObject({ kind: 'sheets', sheets: ['One', 'Two'] })
+  })
+
   test('a call waiting for the first bridge hears the viewer leave before it ever published: document-changed at once', async () => {
     const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
-    const host: SheetHost = { n: 0 }
+    const host: SheetHost = { n: 0, up: true }
     const c = createSheetController(ref, host)
     const at = Date.now()
     const pending = c.outline()
@@ -163,6 +181,15 @@ describe('controller() on an interactive sheet', () => {
     expect(bridge()).toBeTruthy()
     expect(await c.outline()).toMatchObject({ sheets: ['Data', 'Notes'] })
     expect(c.where()).toMatchObject({ sheet: 'Data' })
+  })
+
+  test('a call on the reused controller right after the sheet path returns waits for the new viewer', FIRST_PAINT_TEST, async () => {
+    const { ui, ref, c, book } = await mountBook()
+    ui.rerender(<OfficeDoc ref={ref} document={book} />)
+    expect(await c.outline()).toMatchObject({ error: 'document-changed' })
+    ui.rerender(<OfficeDoc ref={ref} document={book} interactiveSheets />)
+    expect(await ref.current!.controller()).toBe(c)
+    expect(await c.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data', 'Notes'] })
   })
 
   test('a switch to the paged viewer moves the host\'s viewer generation', FIRST_PAINT_TEST, async () => {
@@ -382,7 +409,8 @@ function stubbed(over: Partial<SheetBridge> = {}) {
   const ref = createRef<SheetBridge>() as { current: SheetBridge | null }
   ref.current = stub(ref, 1, over)
   const publish = (b: SheetBridge | null) => { act(() => { ref.current = b; hubOf(ref).notify() }) }
-  return { ref, c: createSheetController(ref, { n: 0 }), publish }
+  const host: SheetHost = { n: 0, up: true }
+  return { ref, host, c: createSheetController(ref, host), publish }
 }
 function deferred<T>() {
   let resolve!: (v: T) => void, reject!: (e: unknown) => void
@@ -792,7 +820,7 @@ describe('sheet controller events (stub bridge)', () => {
   })
 
   test('a bridge gone and republished in the same commit (StrictMode) is no departure; gone then a new epoch is one document event', async () => {
-    const { ref, c, publish } = stubbed()
+    const { ref, host, c, publish } = stubbed()
     const events: ViewerEvent[] = []
     c.on((e) => events.push(e))
     act(() => { ref.current = null; hubOf(ref).notify(); ref.current = stub(ref, 1); hubOf(ref).notify() })
@@ -802,6 +830,9 @@ describe('sheet controller events (stub bridge)', () => {
     publish(stub(ref, 2))
     await Promise.resolve()
     expect(events).toEqual([{ type: 'document', source: 'user' }])
+    // The host unmounts the viewer: its sheet path is gone.
+    host.up = false
+    host.n++
     publish(null)
     await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }, { type: 'document', source: 'user' }]))
     expect(await c.outline()).toMatchObject({ error: 'document-changed' })
@@ -996,7 +1027,7 @@ function finding(over: Partial<SheetBridge> = {}) {
   })
   ref.current = make()
   const set = (next: Partial<Omit<typeof state, 'rev'>>) => { act(() => { if ('query' in next) state.rev++; Object.assign(state, next); ref.current = make(); hubOf(ref).notify() }) }
-  return { ref, c: createSheetController(ref, { n: 0 }), state, set, setQuery, setActiveHit }
+  return { ref, c: createSheetController(ref, { n: 0, up: true }), state, set, setQuery, setActiveHit }
 }
 const APPLES = [hit('s1', 0, 0, 'apple pie', 0, 5), hit('s2', 0, 0, 'side apple', 5, 10)]
 
