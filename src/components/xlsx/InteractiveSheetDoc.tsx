@@ -3575,7 +3575,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     try {
       // A resident sheet's table and pivot layer is built when its assets load, which a never-shown sheet's have not.
       if (!remote && sheetHasRegionStyles(styled) && !styled.regionStylesResolved) {
-        await ensureTableStyleEngine([styled])
+        await ensureTableStyleEngine([styled], signal)
         stop()
         if (!styled.regionStylesResolved) throw stale()
       }

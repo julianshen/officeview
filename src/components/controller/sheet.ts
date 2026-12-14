@@ -253,10 +253,11 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
       const r = rangeOf(range)
       if (!r) return fail('bad-range', `"${range}" is not an A1 cell or range such as B2 or A1:C10`)
       const got = await read(b.epoch, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
-      if ('error' in got) return got
+      // Whatever the read answered, a document gone or copying turned off meanwhile answers first.
       const now = live(b.epoch)
       if (!now) return changed()
       if (!now.copyAllowed()) return unavailable()
+      if ('error' in got) return got
       const out: ViewerCells = { sheet: target.name, range: rangeText(r), cells: got.cells.map((c) => ({ ref: formatA1(c), text: c.text })), truncated: got.truncated }
       if (got.unavailable?.length) out.unavailable = got.unavailable.map((c) => formatA1(c))
       if (opts.reveal) {

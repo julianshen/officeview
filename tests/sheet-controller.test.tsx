@@ -500,6 +500,17 @@ describe('sheet controller races (stub bridge)', () => {
     } finally { vi.useRealTimers() }
   })
 
+  test('copy turned off while a read waits, then the read fails: text-unavailable, not not-ready', async () => {
+    const read = deferred<Awaited<ReturnType<SheetBridge['readCells']>>>()
+    const { ref, c, publish } = stubbed({ readCells: () => read.promise })
+    const pending = c.cells(0, 'A1')
+    await waitFor(() => expect(ref.current).toBeTruthy())
+    await Promise.resolve()
+    publish(stub(ref, 1, { copyAllowed: () => false }))
+    read.reject(new Error('the table and pivot styles of the sheet are still loading'))
+    expect(await pending).toMatchObject({ error: 'text-unavailable' })
+  })
+
   test('a failed read resolves not-ready, never throws', async () => {
     const { c } = stubbed({ readCells: async () => { throw new Error('the sheet is still loading') } })
     expect(await c.cells(0, 'A1')).toMatchObject({ error: 'not-ready', message: expect.stringContaining('still loading') })
@@ -721,6 +732,23 @@ async function percentTarget(bytes: Uint8Array) {
   expect(target!.painted).not.toBe(target!.own)
   return { sheet, target }
 }
+
+describe('ensureTableStyleEngine with a signal', () => {
+  test('a call aborted while the engine loads installs no region layer; one without a signal still does', async () => {
+    const bytes = await percentPivot(true)
+    const doc = await parseXlsx(await OfficePackage.load(bytes))
+    const sheet = doc.sheets.find((item) => item.pivotTables?.length)!
+    expect(sheet.regionStylesResolved).toBeFalsy()
+    const abort = new AbortController()
+    const pending = ensureTableStyleEngine([sheet], abort.signal)
+    abort.abort()
+    await pending
+    expect(sheet.regionStylesResolved).toBeFalsy()
+    expect(sheet.regionStyles).toBeUndefined()
+    await ensureTableStyleEngine([sheet])
+    expect(sheet.regionStylesResolved).toBe(true)
+  })
+})
 
 describe('an in-memory pivot sheet that was never shown', () => {
   test('cells answers the text its pivot format paints, not the base format', FIRST_PAINT_TEST, async () => {
