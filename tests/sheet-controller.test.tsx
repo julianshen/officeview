@@ -544,6 +544,21 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goT
   })
 })
 
+describe('a worker-backed sheet: OfficeFile loading new data', () => {
+  test('the held controller emits one document event and its calls answer document-changed', FIRST_PAINT_TEST, async () => {
+    const { ui, ref, c, rerender } = await mountBytes('worker-backed', CF_BYTES())
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    ;(await rerender(UNCACHED_BYTES(), {}))()
+    await waitFor(() => expect(events).toEqual([{ type: 'document', source: 'user' }]), FIRST_PAINT_WAIT)
+    await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+    const next = await ref.current!.controller()
+    await waitFor(async () => expect(await next.cells(0, 'A1')).toMatchObject({ cells: [{ ref: 'A1', text: 'gamma' }] }), FIRST_PAINT_WAIT)
+    if (next !== c) expect(await c.cells(0, 'A1')).toMatchObject({ error: 'document-changed' })
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+  })
+})
+
 describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller moves (%s)', (mode) => {
   const TWO = () => buildXlsx([
     { name: 'Main', rows: [{ r: 1, cells: [{ ref: 'A1', v: 0, t: 's' }] }, { r: 3, cells: [{ ref: 'A3', v: 1, t: 's' }] }] },
@@ -803,6 +818,19 @@ describe('sheet controller search races (stub bridge)', () => {
       { type: 'search', query: 'omega', total: 0, source: 'user' },
       { type: 'search', query: 'apple', total: 2, source: 'user' },
       { type: 'search', query: '', total: 0, source: 'controller' },
+      { type: 'search', query: 'kiwi', total: 0, source: 'user' },
+      { type: 'search', query: '', total: 0, source: 'user' },
+    ])
+  })
+
+  test('clearSearch of an empty query claims nothing: the person typing and clearing later is the person\'s', async () => {
+    const { c, set } = finding()
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    act(() => c.clearSearch())
+    set({ query: 'kiwi', settled: true })
+    set({ query: '' })
+    expect(events.filter((e) => e.type === 'search')).toEqual([
       { type: 'search', query: 'kiwi', total: 0, source: 'user' },
       { type: 'search', query: '', total: 0, source: 'user' },
     ])

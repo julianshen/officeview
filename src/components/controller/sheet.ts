@@ -320,7 +320,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>): Viewe
       searched = undefined
       const b = ref.current
       if (!b) return
-      mine = { epoch: b.epoch, query: '', shown: false }
+      // Clearing an empty query changes nothing, so it claims nothing.
+      if (b.query()) mine = { epoch: b.epoch, query: '', shown: false }
       b.setQuery('')
     },
 
