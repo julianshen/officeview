@@ -3543,10 +3543,15 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     }
     throw new Error('the conditional formats of the sheet could not be prepared')
   }
-  /** A worker-backed sheet's table and pivot styles are what the painter applies now (asking starts their load). */
+  /**
+   * A worker-backed sheet's table and pivot styles are what the painter applies now. Asking starts their load, and
+   * first the sheet's structure load: until it completes, the layout that says whether the sheet has any is a placeholder.
+   */
   const controllerStylesReady = (sheetId: string) => {
-    const layout = remote?.layout(sheetId)
-    return !remote || !layout || ((!layout.hasRegionStyles || regionStylesSettled(remote.regionStyles(sheetId))) && (!layout.hasPivotDisplay || regionStylesSettled(remote.pivotDisplay(sheetId))))
+    if (!remote) return true
+    if (remote.loadState(sheetId).completeness === 'loading') return false
+    const layout = remote.layout(sheetId)
+    return (!layout.hasRegionStyles || regionStylesSettled(remote.regionStyles(sheetId))) && (!layout.hasPivotDisplay || regionStylesSettled(remote.pivotDisplay(sheetId)))
   }
   /** Displayed text of the non-empty cells of `rect` that the person can see, row-major, as copy formats them. */
   const controllerRead: SheetBridge['readCells'] = async (sheetId, rect, max, signal) => {

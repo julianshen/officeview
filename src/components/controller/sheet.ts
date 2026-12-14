@@ -261,10 +261,20 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, doc: R
       if (!query.trim()) return fail('empty-query', 'the query is empty')
       // An edit made before the call resumes wins, unless it is the controller's own latest query (committed or not).
       const start = ref.current?.queryRev() ?? 0
-      const b = fresh(await ready())
+      let b = fresh(await ready())
       if ('error' in b) return b
       const epoch = b.epoch
       if (b.queryRev() !== start && !(mine?.epoch === epoch && mine.rev === b.queryRev())) return lost(b)
+      // The controller's own latest query, asked for but not shown yet: this call decides whether to set its query on
+      // what the viewer shows, so it waits for that one to commit.
+      const pending = mine?.epoch === epoch && mine.rev === b.queryRev() && mine.query !== b.query() ? mine : undefined
+      if (pending) {
+        await until((x) => x?.epoch !== epoch || x.queryRev() !== pending.rev || x.query() === pending.query, SETTLE_MS)
+        b = fresh(b)
+        if ('error' in b) return b
+        if (b.queryRev() !== pending.rev) return lost(b)
+        if (b.query() !== pending.query) return fail('not-ready', 'the viewer has not shown the previous query yet; call search again')
+      }
       searched = undefined
       // A query already showing is whoever set it: only a query this call sets, and the viewer's reveal of its first
       // hit (a tab change onto that hit's sheet), are this search's.

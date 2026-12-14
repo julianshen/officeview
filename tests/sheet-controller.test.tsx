@@ -315,8 +315,10 @@ describe('a worker-backed workbook with two sheets', () => {
     const b = bridge()
     const [main, side] = b.sheets()
     expect(port.posted.some((x) => x.kind === 'open')).toBe(true)
+    // Until its structure loads, the sheet's layout cannot say whether table or pivot styles apply: the read waits.
+    await waitFor(() => expect(bridge().stylesReady(side.id)).toBe(true))
     const before = port.posted.length
-    const got = await read(b, side.id, { top: 0, left: 0, bottom: 1, right: 1 })
+    const got = await read(bridge(), side.id, { top: 0, left: 0, bottom: 1, right: 1 })
     expect(port.posted.length).toBeGreaterThan(before)
     expect(got.truncated).toBe(false)
     expect(got.cells.map((x) => [x.row, x.col])).toEqual([[0, 0], [0, 1], [1, 0]])
@@ -629,19 +631,28 @@ describe.each<Mode>(['in-memory', 'worker-backed'])('sheet controller cells, goT
   })
 })
 
-/** pivot-formats-override with its `formats` dxf also carrying a percent number format (as xlsx-pivots-paged-find-format). */
-async function percentPivot(): Promise<Uint8Array> {
+/**
+ * pivot-formats-override with its `formats` dxf also carrying a percent number format (as xlsx-pivots-paged-find-format);
+ * `dataFirst` puts the plain "Data" sheet first, so the pivot sheet is never shown.
+ */
+async function percentPivot(dataFirst: boolean): Promise<Uint8Array> {
   const archive = await JSZip.loadAsync(readFileSync(resolve(process.cwd(), 'tests/fixtures/xlsx-pivots/pivot-formats-override.xlsx')))
   const styles = await archive.file('xl/styles.xml')!.async('string')
   const edited = styles.replace('<dxf><fill>', '<dxf><numFmt numFmtId="10" formatCode="0.00%"/><fill>')
   expect(edited).not.toBe(styles)
   archive.file('xl/styles.xml', edited)
+  if (dataFirst) {
+    const book = await archive.file('xl/workbook.xml')!.async('string')
+    const pivot = '<sheet name="Pivot" sheetId="2" r:id="rId1"/>', data = '<sheet name="Data" sheetId="1" r:id="rId2"/>'
+    expect(book).toContain(pivot + data)
+    archive.file('xl/workbook.xml', book.replace(pivot + data, data + pivot))
+  }
   return new Uint8Array(await archive.generateAsync({ type: 'uint8array' }))
 }
 
-describe('a worker-backed pivot sheet whose display metadata is still loading', () => {
+describe.each([['shown', false], ['never shown', true]] as const)('a worker-backed pivot sheet (%s) whose display metadata is still loading', (_, dataFirst) => {
   test('cells waits for the region styles and answers the painted text, never the base format', FIRST_PAINT_TEST, async () => {
-    const bytes = await percentPivot()
+    const bytes = await percentPivot(dataFirst)
     // Resident reference: a value the pivot's `formats` dxf paints as a percent.
     const doc = await parseXlsx(await OfficePackage.load(bytes))
     await ensureTableStyleEngine(doc.sheets)
@@ -660,8 +671,10 @@ describe('a worker-backed pivot sheet whose display metadata is still loading', 
     port.hold('pivotDisplay')
     const ui = render(<OfficeFile ref={ref} data={new Blob([bytes as BlobPart])} interactiveSheets viewerWorker={() => port} />)
     await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
-    await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
     const c = await ref.current!.controller()
+    expect(c.where().sheet).toBe(dataFirst ? 'Data' : 'Pivot')
+    // The shown pivot sheet asked for its display metadata; a never-shown one is asked for by the controller's read.
+    if (!dataFirst) await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
     // The bridge itself refuses to read in base formats.
     const id = bridge().sheets().find((s) => s.name === sheet.name)!.id
     expect(bridge().stylesReady(id)).toBe(false)
@@ -669,6 +682,7 @@ describe('a worker-backed pivot sheet whose display metadata is still loading', 
     const pending = c.cells(sheet.name, target!.ref)
     let settled = false
     void pending.then(() => { settled = true })
+    await waitFor(() => expect(port.heldCount()).toBeGreaterThan(0))
     await new Promise((r) => setTimeout(r, 100))
     expect(settled).toBe(false)
     port.release()
@@ -909,6 +923,29 @@ describe('sheet controller search: the person types while the worker searches', 
     expect(await pending).toMatchObject({ error: 'search-changed', message: expect.stringContaining('banana') })
     expect(findBox(ui).value).toBe('banana')
     expect(bridge().query()).toBe('banana')
+  })
+})
+
+describe('sheet controller search after its own query that has not shown yet', () => {
+  test('clearSearch then a search for the query still showing: the search is what shows', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBook()
+    expect(await c.search('Rent')).toMatchObject({ total: 1 })
+    c.clearSearch()
+    expect(await c.search('Rent')).toMatchObject({ total: 1, matches: [{ cell: 'A2' }] })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(bridge().query()).toBe('Rent')
+    expect(bridge().searchSettled()).toBe(true)
+  })
+
+  test('two searches in one tick, the later for the query showing: the later wins', FIRST_PAINT_TEST, async () => {
+    const { c } = await mountBook()
+    expect(await c.search('Rent')).toMatchObject({ total: 1 })
+    const first = c.search('hello')
+    const second = c.search('Rent')
+    expect(await first).toMatchObject({ error: 'search-changed' })
+    expect(await second).toMatchObject({ total: 1 })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(bridge().query()).toBe('Rent')
   })
 })
 
