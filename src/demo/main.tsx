@@ -8,6 +8,8 @@ import { OfficeFile } from '../components/OfficeFile'
 import type { OfficeViewerHandle } from '../components/present'
 import type { ViewerController, ViewerEvent } from '../components/controller/types'
 import { followController } from './followController'
+import { streamSourceFromSearch } from './streamSource'
+import type { StreamSource } from '../stream/source'
 import '../styles/officeview.css'
 import { buildDocx, buildXlsx, buildPptx, type DocxCellSpec, type DocxParaSpec, type DocxTableSpec } from '../testdata/ooxml-builders'
 import { buildOdt, odfDecimalListStyle, odfWriterHeadingStyles } from '../testdata/odf-builders'
@@ -307,6 +309,7 @@ const SAMPLES: Sample[] = [
 ]
 
 const CONTROLLER_PANEL = new URLSearchParams(window.location.search).has('controller')
+const STREAM = streamSourceFromSearch(window.location.search)
 
 /** Developer panel (`?controller`): drives OfficeViewerHandle.controller() for runtime checks. UI page/match numbers are 1-based, the controller's are 0-based. */
 function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar, onHideFind, interactive, onInteractive }: {
@@ -398,10 +401,10 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
 }
 
 function App() {
-  const [data, setData] = useState<Uint8Array | ReadableStream<Uint8Array> | null>(null)
+  const [data, setData] = useState<Uint8Array | ReadableStream<Uint8Array> | StreamSource | null>(STREAM)
   const [protectedMode, setProtectedMode] = useState(false)
   const [watermarkMode, setWatermarkMode] = useState(false)
-  const [label, setLabel] = useState('')
+  const [label, setLabel] = useState(STREAM ? `stream ${STREAM.url}` : '')
   const [busy, setBusy] = useState(false)
   const viewerRef = useRef<OfficeViewerHandle>(null)
   const [hideToolbar, setHideToolbar] = useState(false)

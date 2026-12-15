@@ -41,6 +41,12 @@ describe('demo hooks', () => {
     expect((await demoHooks({ docDir: corpusDir, demo: true }).authorize(req('relaxed=1')))?.policy).toEqual({ projection: 'relaxed' })
     expect((await demoHooks({ docDir: corpusDir, demo: false }).authorize(req('relaxed=1')))?.policy).toEqual({})
   })
+  it('?copy=1 allows copy only with --demo, alone or with ?relaxed=1', async () => {
+    expect((await demoHooks({ docDir: corpusDir, demo: true }).authorize(req('copy=1')))?.policy).toEqual({ copy: 'full' })
+    expect((await demoHooks({ docDir: corpusDir, demo: true }).authorize(req('copy=1&relaxed=1')))?.policy).toEqual({ projection: 'relaxed', copy: 'full' })
+    expect((await demoHooks({ docDir: corpusDir, demo: false }).authorize(req('copy=1&relaxed=1')))?.policy).toEqual({})
+    expect((await demoHooks({ docDir: corpusDir, demo: true }).authorize(req('copy=0')))?.policy).toEqual({})
+  })
 })
 
 describe('demo server end to end', () => {

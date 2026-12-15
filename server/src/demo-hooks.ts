@@ -1,7 +1,8 @@
 /**
  * Demo `authorize` / `resolveDocument` (§6.1 hooks). Every viewer is `demo`
  * with the protected defaults; `?relaxed=1` asks for an audited commands
- * session ONLY when the server runs with `--demo`. Documents come from one
+ * session and `?copy=1` for uncapped text copy, each ONLY when the server runs
+ * with `--demo`. Documents come from one
  * directory by bare file name (`?doc=deck.pptx`); anything else resolves to
  * nothing. A real deployment replaces both hooks with its own auth and store.
  */
@@ -19,10 +20,13 @@ export function safeDocPath(docDir: string, name: string | null): string | undef
 
 export function demoHooks(o: { docDir: string; demo: boolean }): { authorize: Authorize; resolveDocument: ResolveDocument } {
   return {
-    authorize: async (req) => ({
-      viewerId: 'demo',
-      policy: o.demo && req.url.searchParams.get('relaxed') === '1' ? { projection: 'relaxed' } : {},
-    }),
+    authorize: async (req) => {
+      const asked = (flag: string) => o.demo && req.url.searchParams.get(flag) === '1'
+      return {
+        viewerId: 'demo',
+        policy: { ...(asked('relaxed') ? { projection: 'relaxed' as const } : {}), ...(asked('copy') ? { copy: 'full' as const } : {}) },
+      }
+    },
     resolveDocument: async (req) => {
       const name = req.url.searchParams.get('doc')
       const at = safeDocPath(o.docDir, name)
