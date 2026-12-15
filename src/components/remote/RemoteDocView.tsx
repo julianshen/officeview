@@ -352,7 +352,10 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       copyAllowed: () => doc.manifest.can.copy && view.hostCopy,
       copy: (range) => doc.copy(range),
       currentUnit: () => mostVisibleUnit(scroller.current, canvases.current.slice(0, doc.manifest.units.list.length)),
-      scrollToUnit: (i) => { view.scrollToUnit(i); hub.notify() },
+      scrollToUnit: (i) => {
+        if (at.current !== mine) return
+        view.scrollToUnit(i); hub.notify()
+      },
       unitInView: (i) => {
         const r = scroller.current, c = canvases.current[i]
         if (!r || !c) return false
@@ -371,6 +374,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       searchError: find.searchError,
       activeHit: find.activeHit,
       setActiveHit: (i) => {
+        if (at.current !== mine) return
         find.setActive(i)
         const box = boxOf(i), r = scroller.current
         // Its own scroll position only, the hit centred (sideways only when it is off screen sideways): never

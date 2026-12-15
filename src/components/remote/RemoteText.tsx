@@ -15,7 +15,7 @@ import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../stream
 import { TEXT_LIMITS } from '../../stream/remote/text-wire'
 import { MAX_QUERY_UNITS } from '../controller/remoteBridge'
 import { SearchBar } from '../viewerControls'
-import { createFindStore, shownFor, type FindAnswer, type FindOwner } from './findStore'
+import { createFindStore, shownFor, visitFor, type FindAnswer, type FindOwner } from './findStore'
 
 /** A drag issues at most one `select` per this many ms (≤ 5 per second); the final position is always sent. */
 export const SELECT_INTERVAL_MS = 200
@@ -128,7 +128,10 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   // ── search ──
   /** The find state: this viewer's store (findStore.ts), always current; `s` is what this render's document shows. */
   const [store] = useState(() => createFindStore<RemoteSearchHit>())
-  const s = shownFor(useSyncExternalStore(store.subscribe, store.get, store.get), doc)
+  const held = useSyncExternalStore(store.subscribe, store.get, store.get)
+  const s = shownFor(held, doc)
+  /** This render's visit: every write below is made for it, and the store refuses it in any other. */
+  const visit = visitFor(held, doc)
   // The store takes the document over at its commit, before the bridge publishes (useRemoteBridge comes later).
   useLayoutEffect(() => { store.adopt(doc) }, [store, doc])
   const now = () => store.get().state
@@ -145,14 +148,13 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
    * query's pending debounce, which could otherwise fire before this edit commits.
    */
   const edit = (q: string, cs: boolean, owner: FindOwner, open?: boolean) => {
+    if (!store.edit(visit, q, cs, owner, open)) return
     clearTimeout(searchTimer.current); searchTimer.current = undefined
     searchAc.current?.abort(); searchAc.current = undefined
-    store.edit(q, cs, owner, open)
   }
   useEffect(() => {
     // A query change aborts the search in flight; an empty query clears without a request.
     searchAc.current?.abort(); searchAc.current = undefined
-    const visit = store.get().visit
     const answer = (a: FindAnswer<RemoteSearchHit>) => store.answer(visit, rev, a)
     answer({ failure: undefined })
     if (!open || query === '') { answer({ hits: [], done: undefined, settled: rev }); return }
@@ -168,7 +170,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
         .then((d) => { if (!ac.signal.aborted) answer({ done: d, settled: rev }) }, (e) => { if (!ac.signal.aborted && !isAbort(e)) answer({ failure: searchFailure(e), settled: rev }) })
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [store, doc, open, query, cs, rev])
+  }, [store, visit, doc, open, query, cs, rev])
   useEffect(() => {
     if (open && grab.current) inputRef.current?.focus()
     grab.current = false
@@ -177,8 +179,8 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const current = hits.length ? Math.min(s.active, hits.length - 1) : 0
   const step = (d: 1 | -1) => {
     const { hits, active } = now()
-    if (!hits.length) return
-    store.setActive((Math.min(active, hits.length - 1) + d + hits.length) % hits.length)
+    if (!hits.length || !store.current(visit)) return
+    store.setActive(visit, (Math.min(active, hits.length - 1) + d + hits.length) % hits.length)
     setNav((n) => n + 1)
   }
   useEffect(() => {
@@ -191,29 +193,33 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     edit('', false, 'person', false)
     root.current?.focus({ preventScroll: true })
   }
-  /** The controller's side. Its writes are for this render's document: they land at once, or not at all once the store is another's. */
+  /**
+   * The controller's side. Its writes are for this render's visit: they land at once, or not at all in another visit.
+   * A write comes before any call that can run host code (a focus handler may commit another document).
+   */
   const find: RemoteFind = {
     query: () => now().query,
     queryRev: () => now().rev,
     caseSensitive: () => now().cs,
     setQuery(q, cs) {
-      if (store.get().doc !== doc) return
+      if (!store.current(visit)) return
       const l = now()
       const same = q === l.query && cs === l.cs && !(l.settled === l.rev && l.failure)
       // The same query is no edit; clearing still closes a bar the person opened and left empty.
       if (same && (q !== '' || !l.open)) return
-      // A controller closing the bar keeps focus in the view when it was in the bar.
-      const input = inputRef.current
-      if (!q && input && input.ownerDocument.activeElement === input) root.current?.focus({ preventScroll: true })
-      if (same) store.setOpen(q !== '')
+      const input = inputRef.current, scroller = root.current
+      const inBar = !q && !!input && input.ownerDocument.activeElement === input
+      if (same) store.setOpen(visit, q !== '')
       else edit(q, cs, 'controller', q !== '')
+      // A controller closing the bar keeps focus in the view when it was in the bar.
+      if (inBar) scroller?.focus({ preventScroll: true })
     },
     searchSettled: () => now().settled === now().rev,
     hits: () => now().hits,
     searchDone: () => now().done,
     searchError: () => now().failure?.code,
     activeHit: () => { const { hits, active } = now(); return hits.length ? Math.min(active, hits.length - 1) : -1 },
-    setActive: (i) => { if (store.get().doc === doc) store.setActive(i) },
+    setActive: (i) => store.setActive(visit, i),
   }
 
   // ── selection ──
@@ -269,7 +275,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     setSel([])
   }
   useEffect(() => {
-    const ac = new AbortController(), visit = store.get().visit
+    const ac = new AbortController()
     life.current = ac; selAc.current = new AbortController()
     return () => {
       // End of this lifetime (unmount, StrictMode replay, document change):
@@ -282,7 +288,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       searchAc.current?.abort(); searchAc.current = undefined
       setSel([]); setMessage(undefined); store.answer(visit, undefined, { hits: [], done: undefined })
     }
-  }, [store, doc])
+  }, [store, visit, doc])
   // Copy turned off by a resume: the selection goes and nothing in flight may copy.
   const canCopy = can.copy
   useEffect(() => {
@@ -444,7 +450,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     const k = e.key.toLowerCase()
     if (k === 'f' && can.search) {
       e.preventDefault()
-      if (now().open) { inputRef.current?.focus(); inputRef.current?.select() } else { grab.current = true; store.setOpen(true) }
+      if (now().open) { inputRef.current?.focus(); inputRef.current?.select() } else { grab.current = true; store.setOpen(visit, true) }
       return true
     }
     if (!can.copy || inField(e.target)) return false

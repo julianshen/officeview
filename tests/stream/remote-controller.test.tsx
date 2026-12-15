@@ -1856,4 +1856,57 @@ describe('Round 4 (units): the find state is a synchronous store; no controller 
       expect(b.search).not.toHaveBeenCalled()
     } finally { r.done() }
   })
+
+  it('Codex round 4, 1: a bridge held from the first visit to A writes nothing into the returning visit', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50), hit(1, 50), hit(2, 50)] })
+    const r = await rooted(a)
+    try {
+      const held = r.bridge()
+      await act(async () => { r.root.render(r.show(b)) })
+      await act(async () => { r.root.render(r.show(a)) })
+      expect(r.bridge()).not.toBe(held)
+      held.setQuery('alpha', false)
+      await r.settle()
+      expect(a.search).not.toHaveBeenCalled()
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      await r.type('mine')
+      expect(r.bridge().activeHit()).toBe(0)
+      const top = (r.host.querySelector('[data-officeview-root]') as HTMLElement).scrollTop
+      held.setActiveHit(2)
+      held.scrollToUnit(2)
+      held.setQuery('', false)
+      await r.settle()
+      expect(r.bridge().activeHit()).toBe(0)
+      expect((r.host.querySelector('[data-officeview-root]') as HTMLElement).scrollTop).toBe(top)
+      expect(box(r.host)?.value).toBe('mine')
+      expect(r.bridge().query()).toBe('mine')
+      expect(a.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+    } finally { r.done() }
+  })
+
+  it('Codex round 4, 2: a clear with focus in A\'s bar, the host committing B from its focus handler: the clear is A\'s, and B never shows what it cleared', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      expect(r.host.ownerDocument.activeElement).toBe(box(r.host))
+      const bridge = r.bridge(), epochA = bridge.epoch
+      r.log.length = 0
+      const onFocus = () => flushSync(() => { r.root.render(r.show(b)) })
+      r.host.addEventListener('focusin', onFocus, { once: true })
+      bridge.setQuery('', false)
+      expect(r.bridge().epoch).not.toBe(epochA)
+      await r.settle()
+      // The clear landed on A before the host's handler ran, so B was never published with the cleared query.
+      expect(r.log.filter((l) => l.epoch !== epochA && (l.bridge !== '' || l.bar !== null))).toEqual([])
+      expect(r.agreed()).toBe(true)
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      expect(b.search).not.toHaveBeenCalled()
+    } finally { r.done() }
+  })
 })

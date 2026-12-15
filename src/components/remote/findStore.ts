@@ -5,6 +5,9 @@
  *
  * The state belongs to one visit of one document. `carried` is the one rule for a document change: the render that
  * sees another document shows its result, and `adopt` commits the same result when that document commits.
+ *
+ * Every write names the visit it is for and is refused in any other: a handler or a controller bridge of an earlier
+ * visit (the same document object shown again included) changes nothing.
  */
 
 /** Who made the query's last edit. */
@@ -40,11 +43,16 @@ export interface FindStore<H> {
   subscribe(listener: () => void): () => void
   /** `doc` committed: the state becomes that visit's (a no-op while the same visit lasts). */
   adopt(doc: unknown): void
-  /** A query or case edit: a new revision, its answer cleared at once. `open`, when given, moves in the same write. */
-  edit(query: string, cs: boolean, owner: FindOwner, open?: boolean): void
-  setOpen(open: boolean): void
-  setActive(i: number): void
-  /** Writes answer fields if `visit` is still the current one and, when given, `rev` the current revision. */
+  /** True while `visit` is the current one. */
+  current(visit: number): boolean
+  /**
+   * A query or case edit: a new revision, its answer cleared at once. `open`, when given, moves in the same write.
+   * False when refused (another visit).
+   */
+  edit(visit: number, query: string, cs: boolean, owner: FindOwner, open?: boolean): boolean
+  setOpen(visit: number, open: boolean): void
+  setActive(visit: number, i: number): void
+  /** Writes answer fields; `rev`, when given, must be the current revision too. */
   answer(visit: number, rev: number | undefined, patch: FindAnswer<H>): void
 }
 
@@ -66,6 +74,11 @@ export function shownFor<H>(held: FindHeld<H>, doc: unknown): FindState<H> {
   return held.doc === doc ? held.state : carried(held.state)
 }
 
+/** The visit a render of `doc` belongs to: the held one, else the one `adopt` will start. */
+export function visitFor<H>(held: FindHeld<H>, doc: unknown): number {
+  return held.doc === doc ? held.visit : held.visit + 1
+}
+
 const equal = (a: unknown, b: unknown) => Object.is(a, b) || (Array.isArray(a) && Array.isArray(b) && a.length === 0 && b.length === 0)
 
 export function createFindStore<H>(): FindStore<H> {
@@ -75,12 +88,13 @@ export function createFindStore<H>(): FindStore<H> {
     held = next
     for (const l of [...listeners]) l()
   }
-  /** A snapshot is replaced only by a real change. */
-  const patch = (p: Partial<FindState<H>>) => {
+  /** The one write path besides `adopt`: refused outside `visit`; a snapshot is replaced only by a real change. */
+  const write = (visit: number, p: Partial<FindState<H>>): boolean => {
+    if (visit !== held.visit) return false
     const s = held.state
     const keys = Object.keys(p) as Array<keyof FindState<H>>
-    if (keys.every((k) => equal(s[k], p[k]))) return
-    put({ ...held, state: { ...s, ...p } })
+    if (!keys.every((k) => equal(s[k], p[k]))) put({ ...held, state: { ...s, ...p } })
+    return true
   }
   return {
     get: () => held,
@@ -92,15 +106,12 @@ export function createFindStore<H>(): FindStore<H> {
       if (held.doc === doc) return
       put({ doc, visit: held.visit + 1, state: carried(held.state) })
     },
-    edit(query, cs, owner, open) {
-      const s = held.state
-      put({ ...held, state: { ...s, open: open ?? s.open, query, cs, rev: s.rev + 1, owner, hits: NONE, done: undefined, failure: undefined, active: 0 } })
-    },
-    setOpen: (open) => patch({ open }),
-    setActive: (active) => patch({ active }),
+    current: (visit) => visit === held.visit,
+    edit: (visit, query, cs, owner, open) => write(visit, { open: open ?? held.state.open, query, cs, rev: held.state.rev + 1, owner, hits: NONE, done: undefined, failure: undefined, active: 0 }),
+    setOpen: (visit, open) => { write(visit, { open }) },
+    setActive: (visit, active) => { write(visit, { active }) },
     answer(visit, rev, p) {
-      if (visit !== held.visit || (rev !== undefined && rev !== held.state.rev)) return
-      patch(p)
+      if (rev === undefined || rev === held.state.rev) write(visit, p)
     },
   }
 }
