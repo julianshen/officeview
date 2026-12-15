@@ -1,5 +1,8 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
+import { getCells } from './tools/cells'
+import { getOutline } from './tools/outline'
+import { getText } from './tools/text'
 import { show, validateInput } from './validate'
 
 export interface ToolContext {
@@ -13,9 +16,9 @@ export type ToolHandlers = { [K in ToolName]: (ctx: ToolContext, input: ToolInpu
 const notReady = async (): Promise<ToolError> => ({ error: 'not-ready', message: 'not implemented', retry: true })
 
 export const HANDLERS: ToolHandlers = {
-  get_outline: notReady,
-  get_text: notReady,
-  get_cells: notReady,
+  get_outline: getOutline,
+  get_text: getText,
+  get_cells: getCells,
   search: notReady,
   show_match: notReady,
   go_to: notReady,

@@ -135,7 +135,7 @@ describe('tool definitions', () => {
     delete (tools.definitions.find((d) => d.name === 'get_text')!.input_schema as Record<string, unknown>).additionalProperties
     expect(props('go_to').page.type).toBe('integer')
     expect(props('go_to').page.minimum).toBe(1)
-    expect(await tools.run('get_text', { page: 1 })).toEqual({ error: 'not-ready', message: 'not implemented', retry: true })
+    expect(await tools.run('get_text', { page: 1 })).toMatchObject({ error: 'no-viewer' })
     expect(await tools.run('get_text', { page: 1, extra: 1 })).toMatchObject({ error: 'bad-input' })
     expect(createDocumentTools({ current: null }).definitions).toEqual(definitions)
   })

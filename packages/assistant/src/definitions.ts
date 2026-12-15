@@ -16,7 +16,7 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
       description:
         `Lists the open document: its kind, how many pages, slides or sheets it has, and its headings, slide titles or sheet names (at most ${limits.outlineItems}, with a truncated flag). ` +
         `Reads text but does not move the person's view. Call it first to learn the numbers and names the other tools take. ` +
-        `copyAllowed false means the document's text is protected and no tool will return it.`,
+        `copy_allowed false means the document's text is protected and no tool will return it.`,
       input_schema: schema({}),
     },
     {

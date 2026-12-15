@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { createDefinitions } from '../src/definitions'
-import { createDocumentTools } from '../src/index'
 import { DEFAULT_LIMITS } from '../src/limits'
 import { createRun, type ToolHandlers } from '../src/run'
 
-const tools = createDocumentTools({ current: null })
 const NAMES = ['get_outline', 'get_text', 'get_cells', 'search', 'show_match', 'go_to', 'slideshow']
+const reachedHandler = { error: 'not-ready', message: 'not implemented', retry: true }
+const stubs = Object.fromEntries(NAMES.map((n) => [n, async () => reachedHandler])) as unknown as ToolHandlers
+const tools = { run: createRun({ viewerRef: { current: null }, limits: DEFAULT_LIMITS, options: {} }, createDefinitions(DEFAULT_LIMITS), stubs) }
 
 const valid: Record<string, unknown[]> = {
   get_outline: [{}],
@@ -28,7 +29,7 @@ describe('valid input passes validation', () => {
   for (const name of NAMES) {
     it(`${name}: reaches the handler`, async () => {
       for (const input of valid[name]) {
-        expect(await tools.run(name, input), JSON.stringify(input)).toEqual({ error: 'not-ready', message: 'not implemented', retry: true })
+        expect(await tools.run(name, input), JSON.stringify(input)).toEqual(reachedHandler)
       }
     })
   }
