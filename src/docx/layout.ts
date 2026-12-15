@@ -304,6 +304,9 @@ function tokenSourceText(token: Omit<Token, 'sourceStart'>): string {
   }
 }
 
+/** For a line ended by a line break: the source offset just after that break. */
+const lineBreakEnds = new WeakMap<LineBox, number>()
+
 /** A paragraph's searchable text, from its tokens: every painted piece's `logical` range indexes it. */
 export function paragraphSourceText(tokens: Token[]): string {
   return tokens.map(tokenSourceText).join('')
@@ -961,6 +964,8 @@ function layoutParagraph(
       breakStyle = token.style
       flush(false)
       firstLine = false
+      // the line consumed the break: the rest of the paragraph starts after it
+      if (!token.sourceless) lineBreakEnds.set(lines[lines.length - 1], sourceBase + token.sourceStart + 1)
       continue
     }
     if (token.kind === 'tab') {
@@ -1502,6 +1507,8 @@ interface NoteLineStart {
   /** The paragraph's search source, shared by every part of it. */
   source?: LogicalTextSource
   column: NoteColumn
+  /** The paragraph's first line: nothing of the paragraph shown before it. */
+  first: boolean
   textFrom: number
   imagesFrom: number
 }
@@ -1541,14 +1548,15 @@ function noteParagraphEntries(
   lines: LineBox[],
   paragraph: DocxParagraph,
   column: NoteColumn,
-  from: { textFrom: number; imagesFrom: number },
+  from: { first: boolean; textFrom: number; imagesFrom: number },
   imageIndex: Map<CollectedDocImage, number>,
 ): NoteEntry[] {
   const source = lines.flatMap((line) => line.segs).find((seg) => seg.logical)?.logical?.source
   let { textFrom, imagesFrom } = from
-  return lines.map((line) => {
-    const entry: NoteEntry = { line, images: noteImageBoxes([line], 0, 0, imageIndex), start: { paragraph, source, column, textFrom, imagesFrom } }
+  return lines.map((line, i) => {
+    const entry: NoteEntry = { line, images: noteImageBoxes([line], 0, 0, imageIndex), start: { paragraph, source, column, first: from.first && i === 0, textFrom, imagesFrom } }
     for (const seg of line.segs) if (seg.logical) textFrom = Math.max(textFrom, seg.logical.end)
+    textFrom = Math.max(textFrom, lineBreakEnds.get(line) ?? 0)
     imagesFrom += line.inlineImages?.length ?? 0
     return entry
   })
@@ -1590,7 +1598,7 @@ function layoutNoteBlocks(
         defaults: noteDefaults,
         math,
       })
-      entries.push(...noteParagraphEntries(laid.lines, block.paragraph, column, { textFrom: 0, imagesFrom: 0 }, imageIndex))
+      entries.push(...noteParagraphEntries(laid.lines, block.paragraph, column, { first: true, textFrom: 0, imagesFrom: 0 }, imageIndex))
       curY += laid.lines.reduce((h, l) => h + l.heightPx, 0)
     } else {
       const docTable = block.table
@@ -1745,7 +1753,8 @@ function attachFootnotesToPages(
           defaults: noteDefaults,
           math,
           ...(start.source ? { source: { source: start.source, start: 0 } } : {}),
-          resume: { textFrom: start.textFrom, imagesFrom: start.imagesFrom },
+          // a paragraph moved whole is laid out from its start: its first line keeps its indent and list marker
+          ...(start.first ? {} : { resume: { textFrom: start.textFrom, imagesFrom: start.imagesFrom } }),
         })
         for (const entry of noteParagraphEntries(laid.lines, start.paragraph, column, start, imageIndex)) {
           rewrapped.push({ ...entry, start: entry.start && { ...entry.start, source: start.source }, fromPage: e.fromPage, noteId: e.noteId })

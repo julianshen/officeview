@@ -356,4 +356,33 @@ describe('footnotes continued into a narrower column', () => {
     expect(lineWords(pages[1].footnotes!.lines).filter(word => /^row\d$/.test(word))).toEqual(['row1', 'row2', 'row3'])
     for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
   })
+  const landscapeCount = async () => {
+    const probe = layoutDocx(await load(twoSections(60, 1)), measure())
+    const bottom = probe[0].heightPx - 96
+    let count = 0
+    probe[0].lines.forEach((line, i) => { if (line.yPx + line.heightPx + 12 <= bottom - 45) count = i + 1 })
+    return count
+  }
+  it('a footnote continued after a line break adds no blank line in the next column', async () => {
+    // one word per line, each ended by a line break: the continuation starts just after a break already shown
+    const broken = words('b', 30)
+    const runs = broken.map((w, i) => `<w:r><w:rPr>${FONT}</w:rPr><w:t>${w}</w:t>${i < broken.length - 1 ? '<w:br/>' : ''}</w:r>`).join('')
+    const doc = await load(twoSections(await landscapeCount(), AFTER), 624, `<w:footnote w:id="1">${p(runs)}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    const first = pages[0].footnotes!.lines, rest = pages[1].footnotes!.lines
+    expect(first.length).toBeGreaterThan(0)
+    expect([...lineWords(first), ...lineWords(rest)]).toEqual(broken)
+    for (const line of rest) expect(lineWords([line])).toHaveLength(1)
+  })
+  it('a footnote paragraph moved whole into the next column keeps its first-line indent', async () => {
+    const indented = `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:ind w:firstLine="720"/></w:pPr>${r(words('g', 30).join(' '))}</w:p>`
+    const doc = await load(twoSections(await landscapeCount(), AFTER), 624, `<w:footnote w:id="1">${p(r(noteText.join(' ')))}${indented}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    expect(lineWords(pages[0].footnotes!.lines)).not.toContain('g001')
+    const rest = pages[1].footnotes!.lines
+    const start = rest.findIndex(line => lineWords([line])[0] === 'g001')
+    expect(start).toBeGreaterThan(0)
+    expect(rest[start].xPx).toBeCloseTo(96 + 48)
+    expect(rest[start + 1].xPx).toBeCloseTo(96)
+  })
 })
