@@ -1776,8 +1776,9 @@ function attachFootnotesToPages(
     const units = [...carriedUnits, ...ownUnits]
     const total = units.reduce((h, u) => h + u.heightPx, 0)
     // The page's own note starts on its page (as Word does): continued lines leave room for its first unit. A table
-    // on the last page needs none kept: it shows the rows that fit below the continued lines.
-    const reserve = ownUnits.length > 0 && !(lastPage && ownUnits[0].table) ? ownUnits[0].heightPx : 0
+    // on the last page shows the rows that fit below the continued lines, so room for its first row is enough.
+    const firstOwn = ownUnits[0]
+    const reserve = !firstOwn ? 0 : lastPage && firstOwn.table ? Math.min(firstOwn.heightPx, firstOwn.table.box.rows[0]?.heightPx ?? 0) : firstOwn.heightPx
     let y = Math.max(bottomY - total, areaTop)
     const kept: Unit[] = []
     const next: NoteEntry[] = []
@@ -1899,7 +1900,11 @@ function attachEndnotesToPages(
   }
   const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
   for (const e of laid.entries) enLines.push(e.line)
-  const { kept, truncated } = clampNoteLines(enLines, bottomY)
+  const clamped = clampNoteLines(enLines, bottomY)
+  // Above footnotes a line may not hang past the bound (it would run into them): it and the lines after it are left out.
+  const past = footnoteTop === undefined ? -1 : clamped.kept.findIndex((line) => line.yPx + line.heightPx > bottomY + 1e-6)
+  const kept = past < 0 ? clamped.kept : clamped.kept.slice(0, past)
+  const truncated = clamped.truncated || past >= 0
   const keptSet = new Set(kept)
   for (const e of laid.entries) if (keptSet.has(e.line)) for (const box of e.images) lastPage.images.push(box)
   if (truncated || laid.tableOverflow || (noteBlocks.length > 0 && kept.length === 0)) pushNoteOverflow(lastPage, 'endnote-overflow')

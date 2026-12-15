@@ -463,3 +463,60 @@ describe('footnotes and endnotes on the same last page', () => {
     expect(bottomOf(page.endnotes!.lines)).toBeGreaterThan(page.heightPx - 96 - 12)
   })
 })
+
+describe('endnotes with little or no room above the footnotes', () => {
+  const endRef = (id: number) => `<w:r><w:rPr>${FONT}</w:rPr><w:endnoteReference w:id="${id}"/></w:r>`
+  const bottomOf = (lines: LineBox[]) => Math.max(...lines.map(line => line.yPx + line.heightPx))
+  it('endnote lines that do not fit above the footnotes are left out and reported', async () => {
+    // the body ends 90 px above the note bottom: two footnote lines fit, eight endnote lines above them do not
+    const k = await fillerEndingWithRoom(90)
+    const doc = await load(body(k, { 0: 1 }) + p(r('last') + endRef(1)))
+    doc.footnotes = [note(1, para(r('foot one')), para(r('foot two')))]
+    doc.endnotes = [note(1, ...words('e', 8).map(w => para(r(w))))]
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(1)
+    const page = pages[0]
+    expect(lineWords(page.footnotes!.lines)).toEqual(['foot', 'one', 'foot', 'two'])
+    const shown = lineWords(page.endnotes?.lines ?? [])
+    expect(shown.length).toBeLessThan(8)
+    expect(shown).toEqual(words('e', 8).slice(0, shown.length))
+    if (page.endnotes) expect(bottomOf(page.endnotes.lines)).toBeLessThanOrEqual(page.footnotes!.separator!.yPx - 6 + 1e-6)
+    expect(page.diagnostics ?? []).toContain('endnote-overflow')
+    expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+  it('an endnote table above the footnotes is drawn once, above them', async () => {
+    const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2, 3].map(row).join('')}</w:tbl>`
+    const rels = `${REL_HEAD}<Relationship Id="rIdEn" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>`
+    const doc = await load(p(r('Body one') + ref(1)) + p(r('Body two') + endRef(1)), 624, undefined,
+      { 'word/_rels/document.xml.rels': rels, 'word/endnotes.xml': `<w:endnotes ${NS}><w:endnote w:id="1">${table}</w:endnote></w:endnotes>` })
+    doc.footnotes = [note(1, para(r('foot one')))]
+    const page = layoutDocx(doc, measure())[0]
+    expect(lineWords(page.endnotes!.lines)).toEqual(['row1', 'row2', 'row3'])
+    expect(page.tables).toHaveLength(1)
+    const tableBottom = page.tables[0].yPx + page.tables[0].rows.reduce((h, r) => h + r.heightPx, 0)
+    expect(tableBottom).toBeLessThanOrEqual(page.footnotes!.separator!.yPx - 6 + 1e-6)
+    expect(page.diagnostics ?? []).toEqual([])
+  })
+})
+
+describe('a continued footnote that fills the last page, with a footnote table', () => {
+  it('the table still shows its first row', async () => {
+    const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2, 3, 4, 5, 6].map(row).join('')}</w:tbl>`
+    const long = words('f', 300)
+    const k = await fillerEndingWithRoom(45)
+    // page 2, the last, has room for about four note lines: fewer than the rest of note 1
+    const k2 = await fillerEndingWithRoom(60)
+    const doc = await load(body(k + 1 + k2 + 1, { [k]: 1, [k + 1]: 2 }, k + 1), 624,
+      `<w:footnote w:id="1">${p(r(long.join(' ')))}</w:footnote><w:footnote w:id="2">${table}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(2)
+    const area = lineWords(pages[1].footnotes!.lines)
+    expect(area.filter(word => /^f\d+$/.test(word)).length).toBeGreaterThan(0)
+    expect(area.filter(word => /^row\d$/.test(word))[0]).toBe('row1')
+    const last = pages[1].footnotes!.lines.at(-1)!
+    expect(last.yPx + last.heightPx).toBeLessThanOrEqual(pages[1].heightPx - 96 + 1e-6)
+    expect(pages[1].diagnostics ?? []).toContain('footnote-overflow')
+  })
+})
