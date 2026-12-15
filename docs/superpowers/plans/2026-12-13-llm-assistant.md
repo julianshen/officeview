@@ -43,7 +43,7 @@ Each stage is its own PR. Stage 1 is detailed below; Stages 2–5 get detailed t
 |---|---|---|
 | 1 | `controller()` on the handle; legacy viewer controller (docx/odt/rtf, pptx): outline, text, search, showMatch, clearSearch, goTo, where, on | A, C (local) |
 | 2a | Controller for default xlsx pages and interactive/worker-backed sheets: `cells`, `{ sheet }` targets, workbook find, `not-ready` | A, C (local sheets) |
-| 2b | Controller for streamed docs: units (server search, policy-gated copy, page/slide navigation) and tiles-mode sheets | A, C (streamed) |
+| 2b | Controller for streamed docs: units (server search, policy-gated copy, page/slide navigation) and tiles-mode sheets (detailed below) | A, C (streamed) |
 | 3 | `packages/assistant` (`@officeview/assistant`): `createDocumentTools`, definitions, `run`, caps, errors, protection; build/publish setup copied from `packages/omml` | B, C |
 | 4 | `<OfficeAssistant>`: floating pencil + chat popover, docked option, history with tool steps, Stop, start-slideshow button; placeholder pencil stills; runtime-verify evidence | D, E |
 | 5 | Codex pencil (design note + SVG/CSS states, owner approval) and the in-show summon: corner menu, `A` key, callout inside the show host | E2, F |
@@ -287,3 +287,128 @@ export interface SheetBridge {
 - [ ] **Step 1:** `?controller` panel gains a sheet input (name or index) for Go to, and a "Cells" button with a range input; works with the xlsx sample and `interactiveSheets`.
 - [ ] **Step 2:** runtime-verify: default xlsx (outline, goTo sheet, cells), interactive xlsx (search across sheets + showMatch, cells with reveal, protected sample), console clean.
 - [ ] **Step 3:** evidence-pr: verifier pass, Codex review (w9:pJ), Not verified (streamed = 2b; CF formats on the default-xlsx path; case-sensitive sheet find).
+
+---
+
+## Stage 2b: streamed documents (units mode and tiles-mode sheets)
+
+A streamed document (`RemoteOfficeDoc`, painted by the lazy `RemoteDocView`) gets a controller. Two viewer paths:
+- **Units mode** (docx, pptx, and xlsx opened with `streamSheets: 'units'`): `RemoteUnitsView` + `useRemoteText` (`src/components/remote/`). Pages/slides are units (`manifest.units.list`); search is the server's (`doc.search`, positions only); text is the server `copy` op (`doc.copy(range)`). There is no page tracking and no toolbar today.
+- **Tiles mode** (`doc.sheets` set): `RemoteSheetView` mounts `InteractiveSheetDoc` over a `StreamWorkbook`, so the Stage 2a sheet controller and `SheetBridge` apply, except cell reads (the stream store has no cells; text comes only from the server `copy`, as TSV).
+
+**Files:**
+- Create: `src/components/controller/remoteBridge.ts` (`RemoteBridge` type; **no imports at all**, like `sheetBridge.ts`)
+- Create: `src/components/controller/remoteText.ts` (pure helpers: page range, TSV → cells, stream error mapping; imports only types from `remoteBridge.ts`/`types.ts`)
+- Create: `src/components/controller/remote.ts` (lazy units controller; delegates tiles sessions to `createSheetController`)
+- Modify: `src/components/controller/types.ts` (error codes)
+- Modify: `src/components/remote/RemoteDocView.tsx`, `src/components/remote/RemoteText.tsx` (publish a `RemoteBridge`; `scrollToUnit`/`currentUnit` lifted out of `useRemotePresent`; presenting flag)
+- Modify: `src/components/remote/RemoteSheetView.tsx` (pass `controllerRef` to `InteractiveSheetDoc`)
+- Modify: `src/components/xlsx/InteractiveSheetDoc.tsx` (stream branch of `controllerRead` through `source.copy`)
+- Modify: `src/components/controller/sheet.ts` (no snippet from an empty hit text)
+- Modify: `src/components/OfficeDoc.tsx` (remote `controller()`; ref pass-through; host flag for remote)
+- Modify: `src/demo/main.tsx` (`?controller` panel on a streamed sample, if the demo can open one; else the stream harness page)
+- Test: Create `tests/stream/remote-controller.test.tsx`, extend `tests/sheet-controller.test.tsx` or Create `tests/stream/remote-sheet-controller.test.tsx`, extend `tests/office-file-stream.test.tsx`; Create `server/test/client-controller.test.ts` (real server)
+
+**Stage-wide rules (on top of Global Constraints and the Stage 2a rules):**
+- **Purity:** nothing under `src/stream/remote` or `src/components/remote` may statically reach `src/core/search.ts` or `src/core/selection.ts`, type imports included (`server/test/client-text.test.ts` "remote path purity"). The remote views import only `controller/remoteBridge.ts`, `controller/sheetBridge.ts`, `controller/sheetHub.ts` (import-free) and `controller/types.ts`. `remote.ts` is reached only by dynamic `import()` from `OfficeDoc.tsx`. Run **both** `npx vitest run` and `cd server && bun test` before every push.
+- **Await audit up front** (lesson from #183's seven Codex rounds): before the first commit of each task, write the await table (line, what can change, what is rechecked) into the report, and test each row. What can change during a streamed wait: the `doc` identity (swap), `doc.ended` (revoked/expired/closed), a resume (`onManifestChange`: `can.copy` may flip; in-flight copies reject `session-rotated`), the person's find query/case (by revision, not text), the active hit, the scroll position.
+- **One search owner:** the server silently supersedes a sid's running units-mode search (the older one resolves as a normal `truncated` result). The controller never calls `doc.search` itself; it sets the view's find state through the bridge, and the view's existing effect issues the one search.
+- **Every agent read is a person's copy:** `text`/`cells` call the same `copy` op (audited, counted against `caps.copy` and the 60 text ops/minute rate). One copy op per `text` or `cells` call, never more; no extra copy to build snippets or titles.
+- `copyAllowed` is read live from `doc.manifest.can.copy` (tiles: `can.copy && sheetView === 1`), never cached across an await.
+- Page indices are **unit indices** (what the view lays out, hidden slides included), everywhere in the controller: outline count, `goTo`, `where`, matches. The slideshow's own slide numbering (shown slides only) is not the controller's concern.
+- Eager: `OfficeDoc.tsx` gains at most the remote `controller()` branch and one ref pass-through; budget ≤ 38720 (`OV_MODULE_MAP=1 bun run build && bun scripts/eager-budget.ts && bun scripts/check-eager.ts`) in every task touching it. Headroom at start: ~161 B.
+
+**Rulings for this stage** (record in the ledger; the PR's Rulings section):
+- New error codes `too-large` (`copy-too-large`), `quota-exhausted` (`copy-quota-exhausted`), `rate-limited` (`rate-limited`). `copy-timeout` and `session-rotated` → `not-ready` (retry). A terminal session end (`doc.ended` settled, or any `StreamSessionError` whose code is a close code) → `document-changed`. `text-unavailable` passes through. Anything else → `not-ready` with the server's code in the message.
+- Streamed outlines carry no titles or headings (the wire has none; reading them would spend copy quota).
+- Units-mode xlsx (`streamSheets: 'units'`): kind `sheets`, pages are the server's per-sheet units, no sheet names; `cells` and `{ sheet }` targets → `not-supported` ("this stream serves sheets as pages; use text").
+- Tiles mode without `sheetView === 1`: `cells`, `search` → `not-supported` ("this stream does not serve sheet text"); outline/goTo/where work.
+- Tiles `cells` under an active 4c sort → `not-supported` ("clear the sort first"): a source A1 rect is not contiguous in a sorted view. Filters (hidden rows) are fine.
+- Tiles `caseSensitive: true` → `not-supported`, as in 2a (the viewer's find is case-insensitive). Units mode supports it (the server does), via a case flag in the view's find state that a person's typing resets (Stage 1 pattern).
+
+### Task 1: Units bridge, outline/where/goTo/text, events, handle
+
+**Interfaces (Produces):**
+```ts
+// controller/remoteBridge.ts — no imports
+export interface RemoteHit { unit: number; rects: ReadonlyArray<{ x: number; y: number; w: number; h: number }> }
+export interface RemoteBridge {
+  epoch: number
+  kind(): 'docx' | 'pptx' | 'xlsx'
+  units(): ReadonlyArray<{ w: number; h: number; hidden?: true }>
+  ended(): boolean
+  copyAllowed(): boolean
+  /** The server copy op (doc.copy); rejects with the session's error object. */
+  copy(range: { anchor: { unit: number; x: number; y: number }; focus: { unit: number; x: number; y: number } }): Promise<string>
+  currentUnit(): number
+  scrollToUnit(unit: number): void
+  unitInView(unit: number): boolean
+  presenting(): boolean
+  // find (Task 2)
+  query(): string
+  queryRev(): number
+  caseSensitive(): boolean
+  setQuery(q: string, caseSensitive: boolean): void   // opens the bar with q, as if typed
+  hits(): ReadonlyArray<RemoteHit>                     // sorted by unit, as the bar's "n of m"
+  searchDone(): { total: number; truncated: boolean } | undefined
+  searchError(): string | undefined
+  activeHit(): number
+  setActiveHit(i: number): void                        // the bar's next/prev path (reveals)
+  hitInView(i: number): boolean
+  subscribe(fn: () => void): () => void
+}
+```
+- `remoteText.ts`: `pageRange(units, n): RemoteRange` (`{anchor:{unit:n,x:0,y:0}, focus:{unit:n,x:w,y:h}}`); `viewerErrorOf(e: unknown): ViewerError` (the ruling's mapping).
+- `remote.ts`: `createRemoteController(ref: RefObject<RemoteBridge | SheetBridge | null>, host: SheetHost): ViewerController`. A published `SheetBridge` (tiles) → delegates to `createSheetController(ref, host)` (Task 3 fills tiles behaviour); a `RemoteBridge` → the units controller. Waiting for the first bridge uses the Stage 2a host-generation rules.
+- `RemoteUnitsView` publishes the bridge in a layout effect after each commit through `hubOf(controllerRef)` (epoch per `doc`, bumped when `doc.ended` settles too; cleared on unmount); `RemoteDocViewProps` gains `/** @internal */ controllerRef?`. `currentUnit`/`scrollToUnit` are the existing `currentSlide`/`scrollToSlide` logic lifted to the view (own scroller only, never `scrollIntoView`). `presenting` follows the show's `onStart`/`onEnd` (and resets on `doc.ended`).
+- `OfficeDoc.tsx`: remote `controller()` lazy-imports `controller/remote.ts` with the shared ref and host; `host.up` is true while a remote or sheet viewer is mounted.
+
+- [ ] **Step 1: failing tests** `tests/stream/remote-controller.test.tsx` (reuse `fakeDoc` from `tests/stream/remote-text.test.tsx` / `remote-present-start.test.tsx`; mount through `<OfficeDoc document={fakeDoc} ref>`):
+  - `controller()` resolves on a docx stream; `outline()` → `{ kind: 'document', count: 3, copyAllowed: true }` with no `titles`/`headings`; pptx with one hidden unit → `kind: 'slides'`, `count` = all units.
+  - `where()` → `{ kind, page: 0, count, presenting: false }`; after the scroller scrolls to unit 2 → `page: 2` and a `navigate` event `source: 'user'`.
+  - `goTo({ page: 2 })` → scroller's own `scrollTop` moves, `navigate` `source: 'controller'`, no `user` event for it; `goTo({ page: 9 })` → `no-such-page`; `goTo({ sheet: 'x' })` on docx → `not-a-spreadsheet`; a scroller that cannot scroll → `not-moved`.
+  - `text({ page: 1 })` → `doc.copy` called once with `pageRange` of unit 1, returns `{ text }`; the view did not scroll; `{ reveal: true }` scrolls to unit 1.
+  - `can.copy: false` → `text` → `text-unavailable` without calling `doc.copy`; `outline().copyAllowed === false`.
+  - `can.copy` flips to false by a resume while `doc.copy` is pending → `text-unavailable`, text not returned.
+  - Error mapping: `doc.copy` rejects `copy-too-large` / `copy-quota-exhausted` / `rate-limited` / `session-rotated` → `too-large` / `quota-exhausted` / `rate-limited` / `not-ready`.
+  - Swap `document` to another fake during a pending `copy` → `document-changed` and one `document` event; `doc.ended` resolving during a call → `document-changed`.
+  - A show started through the handle (fake platform) → `slideshow` `started`, `where().presenting === true`; its end → `ended`.
+  - `cells(...)` on docx → `not-a-spreadsheet`; on a units-mode xlsx → `not-supported`.
+  - `<OfficeFile>` over a stream (`tests/office-file-stream.test.tsx` rig): `controller()` resolves to a working units controller.
+- [ ] **Step 2: failing real-server test** `server/test/client-controller.test.ts` (harness from `client-text.test.ts`: `start`, `open`, `paragraphsDoc`, `capped`): `doc.copy(pageRange(units, n))` returns exactly page n's text for a multi-page docx; pin what a paragraph continuing from page n−1 returns (record the observed behaviour in the test name and in Not verified); `capped(maxParagraphs)` → `viewerErrorOf` gives `too-large`; policy `copy: false` → `text-unavailable`.
+- [ ] **Step 3:** run, see them fail.
+- [ ] **Step 4: implement.** Await table in the report.
+- [ ] **Step 5:** both suites, `tsc --noEmit -p .`, eager budget + `check-eager`, purity test passes.
+- [ ] **Step 6:** commit.
+
+### Task 2: Units search, showMatch, clearSearch
+
+- `search(query, { caseSensitive, limit })`: `setQuery` (opens the bar; highlights as if typed), wait until `searchDone()` for this query revision (or `searchError()`), return matches `{ index, page: unit }` (no `snippet`; positions only) in the bar's order, `total` from `searchDone().total`. Empty query → `empty-query`; over 256 UTF-16 units (the bar's `MAX_QUERY_UNITS`) → `not-supported` with "query too long". `!can.search` → `text-unavailable`.
+- `showMatch(n)`: hit identity is `(unit, first rect)` captured at `search` time, never the array index alone; `setActiveHit(n)` (the bar's next/prev path); verify `hitInView(n)` else `not-moved`; `n` out of range → `no-such-match`.
+- Person-wins by revision: a query or case typed by the person during any wait → `search-changed`, their query kept; only the controller's latest `search`/`clearSearch` writes the query (per-controller sequence, as 2a).
+- `clearSearch()`: closes the bar and clears the query (labelled `controller`).
+- `search` events: `user` for the person's typed queries, `controller` for the controller's.
+- The bar's reveal today uses `scrollIntoView`, which may scroll host ancestors. `setActiveHit` from the controller reveals through the view's own scroller instead (scroll so the hit's unit rect is centred); the person's next/prev keeps its current behaviour.
+
+- [ ] **Step 1: failing tests** (same file): result shape and order match the bar's "n of m"; `caseSensitive: true` passes `caseSensitive` to `doc.search` and the person's typing resets it; `doc.search` called exactly once per controller search (no parallel request: the one-owner rule); the person types during the search wait → `search-changed`; the person retypes the **same** text during the wait → `search-changed` (revision, not text); the person types during the `showMatch` wait → `search-changed`; `showMatch(1)` scrolls hit 1 into the scroller's view and the status shows "2 of N"; a `clearSearch` after an older pending `search` → that search answers `search-changed`; `can.search` false → `text-unavailable`; `doc.search` rejecting `rate-limited` → `rate-limited`.
+- [ ] **Step 2–4:** fail, implement, pass. Await table in the report.
+- [ ] **Step 5:** commit.
+
+### Task 3: Tiles-mode sheets
+
+- `RemoteSheetView` passes `controllerRef` (the same ref `OfficeDoc` hands `RemoteDocView`) to `InteractiveSheetDoc`; `createRemoteController` delegates to `createSheetController` when the published bridge is a `SheetBridge`.
+- `controllerRead` stream branch (when the source is a `StreamWorkbook`): clip the rect to the layout's `used` extent and to at most `CELLS_MAX` visible cells (rows × visible columns, whole rows; `truncated: true` when clipped); one `source.copy(sheetId, selection)` with a single range; parse the TSV with `parseSheetTsv` in `remoteText.ts`; map fields back to source cells using the same visibility the local branch uses (hidden rows, zero-width columns are absent from the TSV); empty fields are dropped; no `unavailable`. An active sort → `not-supported` (ruling).
+- `parseSheetTsv(tsv: string): string[][]`: rows split on `\n`, fields on `\t`, a field starting with `"` is quoted with `""` escapes and may contain tabs and newlines (the format `src/xlsx/view/copy.ts` `serializeSelection` writes).
+- `sheet.ts`: a hit with empty `text` gets no `snippet` (stream hits are positions only).
+- `copyAllowed` on the stream: `can.copy && sheetView === 1`, re-read live (the view already re-renders on manifest change).
+
+- [ ] **Step 1: failing tests** (`remote-sheet-view.test.tsx` rig with `sheetView = 1` and `sheets.view = { find, copy, ... }` mocks): `controller()` on a tiles stream resolves; `outline()` lists sheet names; `goTo({ sheet: 1 })` switches tab; `cells('Sheet2', 'A1:C3')` calls `view.copy` once with one range and returns refs/texts mapped from the TSV, a hidden row and a zero-width column skipped, a quoted field with a tab and a newline kept whole; a range larger than `CELLS_MAX` → `truncated: true` and the request clipped; `can.copy: false` → `text-unavailable` without sending; `sheetView` absent → `cells`/`search` `not-supported`; `search('x')` → matches with `sheet`/`cell`, no `snippet`; `showMatch` reveals across sheets; sorted view → `not-supported`; swap during `copy` → `document-changed`.
+- [ ] **Step 2: failing real-server test** (`server/test/client-controller.test.ts`): a tiles session on a fixture workbook with a hidden row, a hidden column and a cell containing a tab and a newline: `parseSheetTsv` + the mapping returns the same refs/texts the person's copy would.
+- [ ] **Step 3–4:** fail, implement, pass. Await table in the report.
+- [ ] **Step 5:** both suites, purity, eager budget; commit.
+
+### Task 4: Demo and Stage 2b evidence
+
+- [ ] **Step 1:** the `?controller` panel works on a streamed document (demo stream mode if the demo has one; otherwise the stream harness page served with the dev server). Buttons as in 2a plus the error text.
+- [ ] **Step 2:** runtime-verify against a local server: streamed docx (outline, goTo, text with policy `copy: true`, text-unavailable with the default policy, search + showMatch), streamed pptx with a hidden slide (goTo, where while presenting started by a real click), tiles xlsx (outline, goTo sheet, cells, search + showMatch). Console clean.
+- [ ] **Step 3:** evidence-pr: verifier pass, Codex review (w9:pJ), Not verified (units-mode xlsx sheet names; sorted tiles `cells`; the server audit row not distinguishing agent reads, by design; page-boundary paragraphs per the Task 1 server test).
