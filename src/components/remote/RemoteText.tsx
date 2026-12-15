@@ -7,7 +7,7 @@
  * is the visually-hidden screen-reader layer (Task 8), and only when the
  * server grants `can.textA11y` (`RemoteOfficeDoc.a11y`).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type SetStateAction, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { copyText } from '../../core/clipboard'
 import type { HighlightRect } from '../../core/overlay'
 import type { Manifest } from '../../stream/manifest'
@@ -112,6 +112,16 @@ interface A11yPeriod {
 /** What the layer shows, tagged with the mode it was fetched in. */
 interface A11yState { mode: A11yMode; units: ReadonlyMap<number, ReadonlyArray<string | undefined>>; texts: ReadonlyMap<string, string> }
 
+/** A setState action, applied to the state as React finds it. */
+const applied = <T,>(prev: T, action: SetStateAction<T>): T => (typeof action === 'function' ? (action as (p: T) => T)(prev) : action)
+/**
+ * useState whose functional updates run when React applies them, in render: useState may run one as soon as it is
+ * queued (its eager bailout), which would judge a controller edit (RemoteFind) before a document committed meanwhile.
+ */
+function useApplied<T>(init: T): [T, (action: SetStateAction<T>) => void] {
+  return useReducer(applied<T>, init)
+}
+
 /**
  * Search, selection and copy state for one remote document. `root` is the
  * scroller: it takes focus on a drag and when the search bar closes, and the
@@ -125,38 +135,50 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const units = doc.manifest.units.list
 
   // ── search ──
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useApplied(false)
   /**
    * The find query and case asked for, and the revision of the edit that asked (the search effect runs per edit);
-   * `agent` is the document the viewer controller made that edit on (find.setQuery); absent for the person's edits.
+   * `agent` when the viewer controller made that edit (find.setQuery), not the person.
    */
-  type Asked = { query: string; cs: boolean; rev: number; agent?: RemoteOfficeDoc }
-  const [asked, setAsked] = useState<Asked>({ query: '', cs: false, rev: 0 })
-  /** The same, moved by every edit before it commits: what the controller compares across its waits. */
-  const latest = useRef<Asked>(asked)
+  type Asked = { query: string; cs: boolean; rev: number; agent?: true }
+  const [asked, setAsked] = useApplied<Asked>({ query: '', cs: false, rev: 0 })
+  /**
+   * The viewer generation: it moves at every commit of another document (a return to the same object included). A
+   * controller edit is queued with the generation it was made in, and is a no-op if React applies it in another: its
+   * updates return the state as they find it.
+   */
+  const gen = useRef(0)
+  useLayoutEffect(() => { gen.current++ }, [doc])
+  /** The same as `asked`, moved by every edit before it commits (what the controller compares across its waits), with
+   * the generation the edit was made in. */
+  const latest = useRef<Asked & { gen: number }>({ ...asked, gen: 0 })
   const query = asked.query
-  const [hits, setHits] = useState<RemoteSearchHit[]>([])
-  const [done, setDone] = useState<{ total: number; truncated: boolean }>()
-  const [failure, setFailure] = useState<{ code: string; message: string }>()
+  const [hits, setHits] = useApplied<RemoteSearchHit[]>([])
+  const [done, setDone] = useApplied<{ total: number; truncated: boolean } | undefined>(undefined)
+  const [failure, setFailure] = useApplied<{ code: string; message: string } | undefined>(undefined)
   /** The revision whose search has its final answer (or failed), for this document. */
   const [settled, setSettled] = useState<{ doc: RemoteOfficeDoc; rev: number }>()
   const [settledFor, setSettledFor] = useState(doc)
-  const [active, setActive] = useState(0)
+  const [active, setActive] = useApplied(0)
   const [nav, setNav] = useState(0)
   // Another document drops it in the same render, before the bridge publishes: back on a document shown before (A, B,
   // then A), an answer of A's earlier visit is not this visit's.
-  if (settledFor !== doc) { setSettledFor(doc); setSettled(undefined) }
-  // A query the controller set belongs to the document it was set on: shown with any other (after a swap, or applied
-  // late, after another document committed first), the bar closes and nothing is searched. A query the person typed
-  // stays, and is searched on the new document. Computed from state, so a repeated render asks the same; `latest`
-  // follows at commit (below), so a render never committed changes nothing.
-  if (asked.agent && asked.agent !== doc && asked.query) {
-    setAsked({ query: '', cs: false, rev: asked.rev + 1 }); setOpen(false)
-    setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
+  if (settledFor !== doc) {
+    setSettledFor(doc); setSettled(undefined)
+    // A query the controller set (and that was applied) belongs to its document: on another one the bar closes, and
+    // nothing is searched there. A query the person typed stays, and is searched on the new document. Computed from
+    // state, so a repeated render asks the same.
+    if (asked.agent && asked.query) {
+      setAsked({ query: '', cs: false, rev: asked.rev + 1 }); setOpen(false)
+      setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
+    }
   }
-  // A committed drop of the controller's query (above) moves `latest` before this commit's bridge publishes; any other
-  // edit moved it already, when it was asked for.
-  useLayoutEffect(() => { if (asked.rev > latest.current.rev) latest.current = asked }, [asked])
+  // `latest` follows the committed query before this commit's bridge publishes: after the drop above, and after an edit
+  // of an earlier generation (a controller edit that became a no-op); an edit of this generation not yet committed
+  // stays ahead.
+  useLayoutEffect(() => {
+    if (asked.rev > latest.current.rev || latest.current.gen !== gen.current) latest.current = { ...asked, gen: gen.current }
+  })
   const inputRef = useRef<HTMLInputElement | null>(null)
   /** Set by the person's Ctrl/Cmd+F: only they move focus into the bar as it opens. */
   const grab = useRef(false)
@@ -164,15 +186,25 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   /** The pending debounce of the committed query's search. */
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   /**
+   * The controller's updates, bound to the generation it called in: each is a functional update that leaves the state
+   * as it finds it when React applies it in another generation (another document committed meanwhile).
+   */
+  const ours = () => {
+    const at = gen.current
+    return <T,>(v: T) => (prev: T): T => (gen.current === at ? v : prev)
+  }
+  /**
    * A query or case edit: the search in flight stops and its hits go at once, before the debounce; so does the previous
    * query's pending debounce, which could otherwise fire before this edit commits.
    */
-  const edit = (q: string, cs: boolean, agent?: RemoteOfficeDoc) => {
-    latest.current = { query: q, cs, rev: latest.current.rev + 1, ...(agent ? { agent } : {}) }
+  const edit = (q: string, cs: boolean, agent = false) => {
+    const next: Asked = { query: q, cs, rev: latest.current.rev + 1, ...(agent ? { agent: true as const } : {}) }
+    latest.current = { ...next, gen: gen.current }
     clearTimeout(searchTimer.current); searchTimer.current = undefined
     searchAc.current?.abort(); searchAc.current = undefined
-    setAsked(latest.current)
-    setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
+    const to = agent ? ours() : <T,>(v: T) => () => v
+    setAsked(to(next))
+    setHits(to<RemoteSearchHit[]>([])); setDone(to<typeof done>(undefined)); setFailure(to<typeof failure>(undefined)); setActive(to(0))
   }
   useEffect(() => {
     // A query change aborts the search in flight; an empty query clears without a request.
@@ -227,15 +259,15 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       // A controller closing the bar keeps focus in the view when it was in the bar.
       const input = inputRef.current
       if (!q && input && input.ownerDocument.activeElement === input) root.current?.focus({ preventScroll: true })
-      setOpen(q !== '')
-      if (!same) edit(q, cs, doc)
+      setOpen(ours()(q !== ''))
+      if (!same) edit(q, cs, true)
     },
     searchSettled: () => settled?.doc === doc && settled.rev === latest.current.rev,
     hits: () => hits,
     searchDone: () => done,
     searchError: () => failure?.code,
     activeHit: () => (hits.length ? current : -1),
-    setActive,
+    setActive: (i) => setActive(ours()(i)),
   }
 
   // ── selection ──

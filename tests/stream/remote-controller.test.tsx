@@ -1608,3 +1608,103 @@ describe('Codex round 2 (units)', () => {
     }
   })
 })
+
+describe('Codex round 3 (units): a stale controller find edit is a no-op when React applies it', () => {
+  const box = (host: HTMLElement) => host.querySelector('input[aria-label="Search document"]') as HTMLInputElement | null
+  /** A units view on its own root, so the host can commit synchronously (flushSync) while a controller edit waits. */
+  async function rooted(first: Fake) {
+    const link: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const show = (d: Fake) => <RemoteDocView document={asRemote(d)} controllerRef={link} />
+    await act(async () => { root.render(show(first)) })
+    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 100)) })
+    /** The person opens the bar and types `q`, and its search answers. */
+    const type = async (q: string) => {
+      fireEvent.keyDown(host.querySelector('[data-officeview-root]')!, { key: 'f', ctrlKey: true })
+      await waitFor(() => expect(box(host)).not.toBeNull())
+      fireEvent.change(box(host)!, { target: { value: q } })
+      await settle()
+    }
+    return {
+      host, link, type, settle,
+      bridge: () => link.current as RemoteBridge,
+      swap: (d: Fake) => flushSync(() => { root.render(show(d)) }),
+      done: () => { act(() => root.unmount()); host.remove() },
+    }
+  }
+
+  it('(1) A to B to A, the same document object: the queued agent query lands on nothing; A is not searched', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    const r = await rooted(a)
+    try {
+      const bridge = r.bridge()
+      startTransition(() => bridge.setQuery('alpha', false))
+      r.swap(b)
+      r.swap(a)
+      await act(async () => {})
+      await r.settle()
+      expect(a.search).not.toHaveBeenCalled()
+      expect(b.search).not.toHaveBeenCalled()
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+    } finally { r.done() }
+  })
+
+  it('(2a) the person\'s query on A, a queued agent search, then B: B keeps the person\'s bar and query; the agent\'s query is never sent', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      expect(a.search).toHaveBeenCalledTimes(1)
+      const bridge = r.bridge()
+      startTransition(() => bridge.setQuery('alpha', false))
+      r.swap(b)
+      await act(async () => {})
+      await r.settle()
+      expect(box(r.host)?.value).toBe('mine')
+      expect(r.bridge().query()).toBe('mine')
+      expect(b.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+      expect(a.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+    } finally { r.done() }
+  })
+
+  it('(2b) the same with a queued clearSearch: B keeps the person\'s bar and query', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      const bridge = r.bridge()
+      startTransition(() => bridge.setQuery('', false))
+      r.swap(b)
+      await act(async () => {})
+      await r.settle()
+      expect(box(r.host)?.value).toBe('mine')
+      expect(r.bridge().query()).toBe('mine')
+      expect(b.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+    } finally { r.done() }
+  })
+
+  it('(3) a late setActive from A does not change B: B\'s first hit is the active one once its search answers', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50), hit(1, 50), hit(2, 50)] })
+    answers(b, { mine: [hit(0, 60), hit(1, 60), hit(2, 60)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      expect(r.bridge().activeHit()).toBe(0)
+      const bridge = r.bridge()
+      startTransition(() => bridge.setActiveHit(2))
+      r.swap(b)
+      await act(async () => {})
+      await r.settle()
+      expect(r.bridge().hits()).toHaveLength(3)
+      expect(r.bridge().activeHit()).toBe(0)
+    } finally { r.done() }
+  })
+})
