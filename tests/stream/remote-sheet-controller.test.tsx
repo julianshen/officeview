@@ -440,3 +440,18 @@ describe('Codex round 1 on a tiles-mode stream', { timeout: 30_000 }, () => {
     expect(view.copy).not.toHaveBeenCalled()
   })
 })
+
+describe('Codex round 1 on a tiles-mode stream: a controller query does not follow the document (F4)', { timeout: 30_000 }, () => {
+  it('a settled controller search on A, then the host swaps to B: B is never searched and its find box is empty', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    a.view.find.mockImplementation(async () => ({ hits: [{ sheetIndex: 0, row: 0, col: 1 }], total: 1, truncated: false }))
+    const { v, c, ref } = await mount(a.doc)
+    expect(await c.search('x')).toMatchObject({ total: 1 })
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(b.doc)} />)
+    await waitFor(async () => expect(await c.outline()).not.toHaveProperty('error'), { timeout: 20_000 })
+    await act(async () => { await new Promise((r) => setTimeout(r, 500)) })
+    expect(b.view.find).not.toHaveBeenCalled()
+    const box = v.queryByLabelText('Search document') as HTMLInputElement | null
+    expect(box?.value ?? '').toBe('')
+  })
+})

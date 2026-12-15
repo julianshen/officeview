@@ -7,7 +7,7 @@
  * is the visually-hidden screen-reader layer (Task 8), and only when the
  * server grants `can.textA11y` (`RemoteOfficeDoc.a11y`).
  */
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { copyText } from '../../core/clipboard'
 import type { HighlightRect } from '../../core/overlay'
 import type { Manifest } from '../../stream/manifest'
@@ -149,13 +149,15 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     setSettledFor(doc); setSettled(undefined)
     // A query the controller set belongs to its document: on another one the bar closes, and nothing is searched there.
     // A query the person typed stays, and is searched on the new document. Computed from state, so a repeated render
-    // of this same change asks the same.
+    // of this same change asks the same; `latest` follows at commit (below), so a render never committed changes nothing.
     if (asked.agent && asked.query) {
-      latest.current = { query: '', cs: false, rev: asked.rev + 1 }
-      setAsked(latest.current); setOpen(false)
+      setAsked({ query: '', cs: false, rev: asked.rev + 1 }); setOpen(false)
       setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
     }
   }
+  // A committed drop of the controller's query (above) moves `latest` before this commit's bridge publishes; any other
+  // edit moved it already, when it was asked for.
+  useLayoutEffect(() => { if (asked.rev > latest.current.rev) latest.current = asked }, [asked])
   const inputRef = useRef<HTMLInputElement | null>(null)
   /** Set by the person's Ctrl/Cmd+F: only they move focus into the bar as it opens. */
   const grab = useRef(false)
