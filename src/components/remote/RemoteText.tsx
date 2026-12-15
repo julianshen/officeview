@@ -7,7 +7,7 @@
  * is the visually-hidden screen-reader layer (Task 8), and only when the
  * server grants `can.textA11y` (`RemoteOfficeDoc.a11y`).
  */
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type SetStateAction, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { copyText } from '../../core/clipboard'
 import type { HighlightRect } from '../../core/overlay'
 import type { Manifest } from '../../stream/manifest'
@@ -15,6 +15,7 @@ import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../stream
 import { TEXT_LIMITS } from '../../stream/remote/text-wire'
 import { MAX_QUERY_UNITS } from '../controller/remoteBridge'
 import { SearchBar } from '../viewerControls'
+import { createFindStore, shownFor, type FindAnswer, type FindOwner } from './findStore'
 
 /** A drag issues at most one `select` per this many ms (≤ 5 per second); the final position is always sent. */
 export const SELECT_INTERVAL_MS = 200
@@ -112,16 +113,6 @@ interface A11yPeriod {
 /** What the layer shows, tagged with the mode it was fetched in. */
 interface A11yState { mode: A11yMode; units: ReadonlyMap<number, ReadonlyArray<string | undefined>>; texts: ReadonlyMap<string, string> }
 
-/** A setState action, applied to the state as React finds it. */
-const applied = <T,>(prev: T, action: SetStateAction<T>): T => (typeof action === 'function' ? (action as (p: T) => T)(prev) : action)
-/**
- * useState whose functional updates run when React applies them, in render: useState may run one as soon as it is
- * queued (its eager bailout), which would judge a controller edit (RemoteFind) before a document committed meanwhile.
- */
-function useApplied<T>(init: T): [T, (action: SetStateAction<T>) => void] {
-  return useReducer(applied<T>, init)
-}
-
 /**
  * Search, selection and copy state for one remote document. `root` is the
  * scroller: it takes focus on a drag and when the search bar closes, and the
@@ -135,50 +126,14 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const units = doc.manifest.units.list
 
   // ── search ──
-  const [open, setOpen] = useApplied(false)
-  /**
-   * The find query and case asked for, and the revision of the edit that asked (the search effect runs per edit);
-   * `agent` when the viewer controller made that edit (find.setQuery), not the person.
-   */
-  type Asked = { query: string; cs: boolean; rev: number; agent?: true }
-  const [asked, setAsked] = useApplied<Asked>({ query: '', cs: false, rev: 0 })
-  /**
-   * The viewer generation: it moves at every commit of another document (a return to the same object included). A
-   * controller edit is queued with the generation it was made in, and is a no-op if React applies it in another: its
-   * updates return the state as they find it.
-   */
-  const gen = useRef(0)
-  useLayoutEffect(() => { gen.current++ }, [doc])
-  /** The same as `asked`, moved by every edit before it commits (what the controller compares across its waits), with
-   * the generation the edit was made in. */
-  const latest = useRef<Asked & { gen: number }>({ ...asked, gen: 0 })
-  const query = asked.query
-  const [hits, setHits] = useApplied<RemoteSearchHit[]>([])
-  const [done, setDone] = useApplied<{ total: number; truncated: boolean } | undefined>(undefined)
-  const [failure, setFailure] = useApplied<{ code: string; message: string } | undefined>(undefined)
-  /** The revision whose search has its final answer (or failed), for this document. */
-  const [settled, setSettled] = useState<{ doc: RemoteOfficeDoc; rev: number }>()
-  const [settledFor, setSettledFor] = useState(doc)
-  const [active, setActive] = useApplied(0)
+  /** The find state: this viewer's store (findStore.ts), always current; `s` is what this render's document shows. */
+  const [store] = useState(() => createFindStore<RemoteSearchHit>())
+  const s = shownFor(useSyncExternalStore(store.subscribe, store.get, store.get), doc)
+  // The store takes the document over at its commit, before the bridge publishes (useRemoteBridge comes later).
+  useLayoutEffect(() => { store.adopt(doc) }, [store, doc])
+  const now = () => store.get().state
+  const { open, query, cs, rev, hits, done, failure } = s
   const [nav, setNav] = useState(0)
-  // Another document drops it in the same render, before the bridge publishes: back on a document shown before (A, B,
-  // then A), an answer of A's earlier visit is not this visit's.
-  if (settledFor !== doc) {
-    setSettledFor(doc); setSettled(undefined)
-    // A query the controller set (and that was applied) belongs to its document: on another one the bar closes, and
-    // nothing is searched there. A query the person typed stays, and is searched on the new document. Computed from
-    // state, so a repeated render asks the same.
-    if (asked.agent && asked.query) {
-      setAsked({ query: '', cs: false, rev: asked.rev + 1 }); setOpen(false)
-      setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
-    }
-  }
-  // `latest` follows the committed query before this commit's bridge publishes: after the drop above, and after an edit
-  // of an earlier generation (a controller edit that became a no-op); an edit of this generation not yet committed
-  // stays ahead.
-  useLayoutEffect(() => {
-    if (asked.rev > latest.current.rev || latest.current.gen !== gen.current) latest.current = { ...asked, gen: gen.current }
-  })
   const inputRef = useRef<HTMLInputElement | null>(null)
   /** Set by the person's Ctrl/Cmd+F: only they move focus into the bar as it opens. */
   const grab = useRef(false)
@@ -186,55 +141,44 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   /** The pending debounce of the committed query's search. */
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   /**
-   * The controller's updates, bound to the generation it called in: each is a functional update that leaves the state
-   * as it finds it when React applies it in another generation (another document committed meanwhile).
-   */
-  const ours = () => {
-    const at = gen.current
-    return <T,>(v: T) => (prev: T): T => (gen.current === at ? v : prev)
-  }
-  /**
    * A query or case edit: the search in flight stops and its hits go at once, before the debounce; so does the previous
    * query's pending debounce, which could otherwise fire before this edit commits.
    */
-  const edit = (q: string, cs: boolean, agent = false) => {
-    const next: Asked = { query: q, cs, rev: latest.current.rev + 1, ...(agent ? { agent: true as const } : {}) }
-    latest.current = { ...next, gen: gen.current }
+  const edit = (q: string, cs: boolean, owner: FindOwner, open?: boolean) => {
     clearTimeout(searchTimer.current); searchTimer.current = undefined
     searchAc.current?.abort(); searchAc.current = undefined
-    const to = agent ? ours() : <T,>(v: T) => () => v
-    setAsked(to(next))
-    setHits(to<RemoteSearchHit[]>([])); setDone(to<typeof done>(undefined)); setFailure(to<typeof failure>(undefined)); setActive(to(0))
+    store.edit(q, cs, owner, open)
   }
   useEffect(() => {
     // A query change aborts the search in flight; an empty query clears without a request.
     searchAc.current?.abort(); searchAc.current = undefined
-    setFailure(undefined)
-    const { query, cs, rev } = asked
-    const settle = () => setSettled({ doc, rev })
-    if (!open || query === '') { setHits([]); setDone(undefined); settle(); return }
-    if (query.length > MAX_QUERY_UNITS) { setHits([]); setDone(undefined); setFailure({ code: 'query-too-long', message: 'query too long' }); settle(); return }
+    const visit = store.get().visit
+    const answer = (a: FindAnswer<RemoteSearchHit>) => store.answer(visit, rev, a)
+    answer({ failure: undefined })
+    if (!open || query === '') { answer({ hits: [], done: undefined, settled: rev }); return }
+    if (query.length > MAX_QUERY_UNITS) { answer({ hits: [], done: undefined, failure: { code: 'query-too-long', message: 'query too long' }, settled: rev }); return }
     const t = searchTimer.current = setTimeout(() => {
       searchTimer.current = undefined
       const ac = new AbortController()
       searchAc.current = ac
-      setHits([]); setDone(undefined); setActive(0)
+      answer({ hits: [], done: undefined, active: 0 })
       // Each onHits call carries every hit so far: replace, in document order
       // (unit, then arrival within the unit — Array#sort is stable).
-      doc.search(query, { ...(cs ? { caseSensitive: true } : {}), signal: ac.signal, onHits: (h) => { if (!ac.signal.aborted) setHits([...h].sort((a, b) => a.unit - b.unit)) } })
-        .then((d) => { if (!ac.signal.aborted) { setDone(d); settle() } }, (e) => { if (!ac.signal.aborted && !isAbort(e)) { setFailure(searchFailure(e)); settle() } })
+      doc.search(query, { ...(cs ? { caseSensitive: true } : {}), signal: ac.signal, onHits: (h) => { if (!ac.signal.aborted) answer({ hits: [...h].sort((a, b) => a.unit - b.unit) }) } })
+        .then((d) => { if (!ac.signal.aborted) answer({ done: d, settled: rev }) }, (e) => { if (!ac.signal.aborted && !isAbort(e)) answer({ failure: searchFailure(e), settled: rev }) })
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [doc, open, asked])
+  }, [store, doc, open, query, cs, rev])
   useEffect(() => {
     if (open && grab.current) inputRef.current?.focus()
     grab.current = false
   }, [open])
   const count = done ? done.total : hits.length
-  const current = hits.length ? Math.min(active, hits.length - 1) : 0
+  const current = hits.length ? Math.min(s.active, hits.length - 1) : 0
   const step = (d: 1 | -1) => {
+    const { hits, active } = now()
     if (!hits.length) return
-    setActive((current + d + hits.length) % hits.length)
+    store.setActive((Math.min(active, hits.length - 1) + d + hits.length) % hits.length)
     setNav((n) => n + 1)
   }
   useEffect(() => {
@@ -244,30 +188,32 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     el?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
   }, [nav, root])
   const close = () => {
-    setOpen(false); edit('', false)
+    edit('', false, 'person', false)
     root.current?.focus({ preventScroll: true })
   }
+  /** The controller's side. Its writes are for this render's document: they land at once, or not at all once the store is another's. */
   const find: RemoteFind = {
-    query: () => latest.current.query,
-    queryRev: () => latest.current.rev,
-    caseSensitive: () => latest.current.cs,
+    query: () => now().query,
+    queryRev: () => now().rev,
+    caseSensitive: () => now().cs,
     setQuery(q, cs) {
-      const l = latest.current
-      const same = q === l.query && cs === l.cs && !(settled?.doc === doc && settled.rev === l.rev && failure)
+      if (store.get().doc !== doc) return
+      const l = now()
+      const same = q === l.query && cs === l.cs && !(l.settled === l.rev && l.failure)
       // The same query is no edit; clearing still closes a bar the person opened and left empty.
-      if (same && (q !== '' || !open)) return
+      if (same && (q !== '' || !l.open)) return
       // A controller closing the bar keeps focus in the view when it was in the bar.
       const input = inputRef.current
       if (!q && input && input.ownerDocument.activeElement === input) root.current?.focus({ preventScroll: true })
-      setOpen(ours()(q !== ''))
-      if (!same) edit(q, cs, true)
+      if (same) store.setOpen(q !== '')
+      else edit(q, cs, 'controller', q !== '')
     },
-    searchSettled: () => settled?.doc === doc && settled.rev === latest.current.rev,
-    hits: () => hits,
-    searchDone: () => done,
-    searchError: () => failure?.code,
-    activeHit: () => (hits.length ? current : -1),
-    setActive: (i) => setActive(ours()(i)),
+    searchSettled: () => now().settled === now().rev,
+    hits: () => now().hits,
+    searchDone: () => now().done,
+    searchError: () => now().failure?.code,
+    activeHit: () => { const { hits, active } = now(); return hits.length ? Math.min(active, hits.length - 1) : -1 },
+    setActive: (i) => { if (store.get().doc === doc) store.setActive(i) },
   }
 
   // ── selection ──
@@ -323,7 +269,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     setSel([])
   }
   useEffect(() => {
-    const ac = new AbortController()
+    const ac = new AbortController(), visit = store.get().visit
     life.current = ac; selAc.current = new AbortController()
     return () => {
       // End of this lifetime (unmount, StrictMode replay, document change):
@@ -334,9 +280,9 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       drag.current?.detach(); drag.current = undefined
       range.current = undefined
       searchAc.current?.abort(); searchAc.current = undefined
-      setSel([]); setMessage(undefined); setHits([]); setDone(undefined)
+      setSel([]); setMessage(undefined); store.answer(visit, undefined, { hits: [], done: undefined })
     }
-  }, [doc])
+  }, [store, doc])
   // Copy turned off by a resume: the selection goes and nothing in flight may copy.
   const canCopy = can.copy
   useEffect(() => {
@@ -493,12 +439,12 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   }
 
   const onKeyDown = (e: KeyboardEvent): boolean => {
-    if (e.key === 'Escape' && open) { e.preventDefault(); close(); return true }
+    if (e.key === 'Escape' && now().open) { e.preventDefault(); close(); return true }
     if (!(e.metaKey || e.ctrlKey) || e.altKey) return false
     const k = e.key.toLowerCase()
     if (k === 'f' && can.search) {
       e.preventDefault()
-      if (open) { inputRef.current?.focus(); inputRef.current?.select() } else { grab.current = true; setOpen(true) }
+      if (now().open) { inputRef.current?.focus(); inputRef.current?.select() } else { grab.current = true; store.setOpen(true) }
       return true
     }
     if (!can.copy || inField(e.target)) return false
@@ -508,7 +454,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   }
 
   const bar = open ? (
-    <SearchBar inputRef={inputRef} query={query} onQuery={(q) => edit(q, false)} count={count} active={current} indexing={false}
+    <SearchBar inputRef={inputRef} query={query} onQuery={(q) => edit(q, false, 'person')} count={count} active={current} indexing={false}
       onPrev={() => step(-1)} onNext={() => step(1)}
       {...(done?.truncated ? { countLabel: `${done.total}+` } : {})} {...(failure ? { failure: failure.message } : {})} />
   ) : null

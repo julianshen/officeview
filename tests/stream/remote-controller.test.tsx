@@ -1609,7 +1609,7 @@ describe('Codex round 2 (units)', () => {
   })
 })
 
-describe('Codex round 3 (units): a stale controller find edit is a no-op when React applies it', () => {
+describe('Codex round 3 (units): a controller find edit made on A, then the host commits another document', () => {
   const box = (host: HTMLElement) => host.querySelector('input[aria-label="Search document"]') as HTMLInputElement | null
   /** A units view on its own root, so the host can commit synchronously (flushSync) while a controller edit waits. */
   async function rooted(first: Fake) {
@@ -1635,7 +1635,7 @@ describe('Codex round 3 (units): a stale controller find edit is a no-op when Re
     }
   }
 
-  it('(1) A to B to A, the same document object: the queued agent query lands on nothing; A is not searched', async () => {
+  it('(1) A to B to A, the same document object: the query made on the first visit is dropped; A is not searched', async () => {
     const a = fakeDoc(), b = fakeDoc()
     const r = await rooted(a)
     try {
@@ -1652,7 +1652,9 @@ describe('Codex round 3 (units): a stale controller find edit is a no-op when Re
     } finally { r.done() }
   })
 
-  it('(2a) the person\'s query on A, a queued agent search, then B: B keeps the person\'s bar and query; the agent\'s query is never sent', async () => {
+  // Round 4: the find state is a store, so an edit made under startTransition lands on A at once (it replaces the
+  // person's query there, as a committed controller search always did); B then drops it by the carry rule (F4).
+  it('(2a) the person\'s query on A, a controller search made in a transition, then B: the search took A\'s bar; B closes it and is sent nothing', async () => {
     const a = fakeDoc(), b = fakeDoc()
     answers(a, { mine: [hit(0, 50)] })
     answers(b, { mine: [hit(1, 50)] })
@@ -1662,17 +1664,18 @@ describe('Codex round 3 (units): a stale controller find edit is a no-op when Re
       expect(a.search).toHaveBeenCalledTimes(1)
       const bridge = r.bridge()
       startTransition(() => bridge.setQuery('alpha', false))
+      expect(bridge.query()).toBe('alpha')
       r.swap(b)
       await act(async () => {})
       await r.settle()
-      expect(box(r.host)?.value).toBe('mine')
-      expect(r.bridge().query()).toBe('mine')
-      expect(b.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      expect(b.search).not.toHaveBeenCalled()
       expect(a.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
     } finally { r.done() }
   })
 
-  it('(2b) the same with a queued clearSearch: B keeps the person\'s bar and query', async () => {
+  it('(2b) the same with a clearSearch made in a transition: the bar closed on A; B shows and searches nothing', async () => {
     const a = fakeDoc(), b = fakeDoc()
     answers(a, { mine: [hit(0, 50)] })
     answers(b, { mine: [hit(1, 50)] })
@@ -1681,16 +1684,17 @@ describe('Codex round 3 (units): a stale controller find edit is a no-op when Re
       await r.type('mine')
       const bridge = r.bridge()
       startTransition(() => bridge.setQuery('', false))
+      expect(bridge.query()).toBe('')
       r.swap(b)
       await act(async () => {})
       await r.settle()
-      expect(box(r.host)?.value).toBe('mine')
-      expect(r.bridge().query()).toBe('mine')
-      expect(b.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      expect(b.search).not.toHaveBeenCalled()
     } finally { r.done() }
   })
 
-  it('(3) a late setActive from A does not change B: B\'s first hit is the active one once its search answers', async () => {
+  it('(3) a setActive made on A in a transition does not change B: B\'s first hit is the active one once its search answers', async () => {
     const a = fakeDoc(), b = fakeDoc()
     answers(a, { mine: [hit(0, 50), hit(1, 50), hit(2, 50)] })
     answers(b, { mine: [hit(0, 60), hit(1, 60), hit(2, 60)] })
@@ -1705,6 +1709,151 @@ describe('Codex round 3 (units): a stale controller find edit is a no-op when Re
       await r.settle()
       expect(r.bridge().hits()).toHaveLength(3)
       expect(r.bridge().activeHit()).toBe(0)
+    } finally { r.done() }
+  })
+})
+
+describe('Round 4 (units): the find state is a synchronous store; no controller edit waits in React\'s queue', () => {
+  const box = (host: HTMLElement) => host.querySelector('input[aria-label="Search document"]') as HTMLInputElement | null
+  /** A units view on its own root. Every publish of its bridge is logged with what the bar shows at that commit. */
+  async function rooted(first: Fake) {
+    const link: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const show = (d: Fake) => <RemoteDocView document={asRemote(d)} controllerRef={link} />
+    await act(async () => { root.render(show(first)) })
+    const bridge = () => link.current as RemoteBridge
+    const log: Array<{ epoch: number; bridge: string; bar: string | null }> = []
+    const stop = hubOf(link).subscribe(() => { if (link.current) log.push({ epoch: bridge().epoch, bridge: bridge().query(), bar: box(host)?.value ?? null }) })
+    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 100)) })
+    /** The person opens the bar and types `q`, and its search answers. */
+    const type = async (q: string) => {
+      fireEvent.keyDown(host.querySelector('[data-officeview-root]')!, { key: 'f', ctrlKey: true })
+      await waitFor(() => expect(box(host)).not.toBeNull())
+      fireEvent.change(box(host)!, { target: { value: q } })
+      await settle()
+    }
+    return {
+      host, link, type, settle, bridge, log, root, show,
+      /** Every commit so far showed in the bar what its bridge reported. */
+      agreed: () => log.every((l) => (l.bar ?? '') === l.bridge),
+      done: () => { stop(); act(() => root.unmount()); host.remove() },
+    }
+  }
+
+  it('a controller write inside a host startTransition is visible through the bridge at once', async () => {
+    const a = fakeDoc()
+    answers(a, { mine: [hit(0, 50), hit(1, 50), hit(2, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      const bridge = r.bridge()
+      expect(bridge.hits()).toHaveLength(3)
+      startTransition(() => bridge.setActiveHit(2))
+      expect(bridge.activeHit()).toBe(2)
+      const rev = bridge.queryRev()
+      startTransition(() => bridge.setQuery('alpha', true))
+      expect(bridge.query()).toBe('alpha')
+      expect(bridge.caseSensitive()).toBe(true)
+      expect(bridge.queryRev()).toBe(rev + 1)
+      expect(bridge.hits()).toEqual([])
+      expect(bridge.activeHit()).toBe(-1)
+      expect(bridge.searchSettled()).toBe(false)
+      await act(async () => {})
+      expect(box(r.host)?.value).toBe('alpha')
+    } finally { r.done() }
+  })
+
+  it('a controller search and the swap to B in one transition, the person\'s query on A: the search commits on A first; B is sent nothing of it', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)], alpha: [hit(2, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      const bridge = r.bridge(), epochA = bridge.epoch
+      r.log.length = 0
+      startTransition(() => { bridge.setQuery('alpha', false); r.root.render(r.show(b)) })
+      await act(async () => {})
+      await r.settle()
+      // The edit was made on A and is seen there, in the bar and through the bridge alike, before B exists.
+      expect(r.log.some((l) => l.epoch === epochA && l.bridge === 'alpha' && l.bar === 'alpha')).toBe(true)
+      expect(r.agreed()).toBe(true)
+      expect(r.bridge().epoch).not.toBe(epochA)
+      // On B the controller's query is dropped by the carry rule (round 1, F4): nothing is searched there.
+      expect(b.search).not.toHaveBeenCalled()
+      expect(a.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      expect(r.bridge().hits()).toEqual([])
+    } finally { r.done() }
+  })
+
+  it('the same with a controller clear: the bar closes on A first; B shows and searches nothing, and bar and bridge agree', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      const bridge = r.bridge(), epochA = bridge.epoch
+      r.log.length = 0
+      startTransition(() => { bridge.setQuery('', false); r.root.render(r.show(b)) })
+      await act(async () => {})
+      await r.settle()
+      expect(r.log.some((l) => l.epoch === epochA && l.bridge === '' && l.bar === null)).toBe(true)
+      expect(r.agreed()).toBe(true)
+      expect(r.bridge().epoch).not.toBe(epochA)
+      expect(b.search).not.toHaveBeenCalled()
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+    } finally { r.done() }
+  })
+
+  it('a transition search, then the person closing the bar on A, then B: nothing of A reappears on B, and bar and bridge agree', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)], alpha: [hit(2, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      const bridge = r.bridge()
+      startTransition(() => bridge.setQuery('alpha', false))
+      // The person's Escape is a discrete event: React commits it on A ahead of the transition, which stays pending.
+      r.host.querySelector('[data-officeview-root]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(bridge.query()).toBe('')
+      await Promise.resolve()
+      expect(box(r.host)).toBeNull()
+      r.root.render(r.show(b))
+      await act(async () => {})
+      await r.settle()
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      expect(r.agreed()).toBe(true)
+      expect(b.search).not.toHaveBeenCalled()
+      expect(a.search.mock.calls.map((c) => c[0])).toEqual(['mine'])
+    } finally { r.done() }
+  })
+
+  it('the same with a controller clear committed on A while the transition search is pending', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { mine: [hit(0, 50)] })
+    answers(b, { mine: [hit(1, 50)], alpha: [hit(2, 50)] })
+    const r = await rooted(a)
+    try {
+      await r.type('mine')
+      const bridge = r.bridge()
+      startTransition(() => bridge.setQuery('alpha', false))
+      flushSync(() => bridge.setQuery('', false))
+      expect(box(r.host)).toBeNull()
+      r.root.render(r.show(b))
+      await act(async () => {})
+      await r.settle()
+      expect(box(r.host)).toBeNull()
+      expect(r.bridge().query()).toBe('')
+      expect(r.agreed()).toBe(true)
+      expect(b.search).not.toHaveBeenCalled()
     } finally { r.done() }
   })
 })
