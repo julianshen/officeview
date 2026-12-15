@@ -14,7 +14,7 @@ import { createRoot } from 'react-dom/client'
 import { OfficeDoc } from '../../src/components/OfficeDoc'
 import RemoteDocView from '../../src/components/remote/RemoteDocView'
 import { SEARCH_DEBOUNCE_MS } from '../../src/components/remote/RemoteText'
-import type { OfficeViewerHandle, PresentPlatform, SlideShowSession } from '../../src/components/present'
+import type { OfficeViewerHandle, PresentPlatform, RunningShow } from '../../src/components/present'
 import { remoteShowLoader } from '../../src/stream/remote/present-start'
 import type { RemoteShowStart } from '../../src/stream/remote/show'
 import { CLOSE_NAMES, StreamSessionError } from '../../src/stream/remote/errors'
@@ -341,9 +341,9 @@ describe('cells on a streamed units document', () => {
 describe('a show on a streamed deck', () => {
   it('started through the handle: slideshow started, where().presenting; its end: ended', async () => {
     let start: RemoteShowStart | undefined
-    const session = { slideIndex: 0 } as unknown as SlideShowSession
+    const session = { slideIndex: 0, state: { order: [0, 1, 2] } } as unknown as RunningShow
     vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
-      runRemoteShow: async (s: RemoteShowStart) => { start = s; s.token.release(); s.callbacks.onStart?.(); return session },
+      runRemoteShow: async (s: RemoteShowStart) => { start = s; s.token.release(); s.callbacks.onStart?.(session); return session },
     } as unknown as typeof import('../../src/stream/remote/show'))
     const onSlideShowStart = vi.fn()
     const { ref, c, events } = await mount(fakeDoc({ kind: 'pptx', present: true }), { onSlideShowStart })
@@ -410,7 +410,7 @@ function unitsBridge(ref: { current: RemoteBridge | SheetBridge | null }, epoch:
   return {
     type: 'units', epoch, kind: () => 'docx', units: () => [{ w: W, h: H }, { w: W, h: H }, { w: W, h: H }],
     ended: () => false, copyAllowed: () => true, copy: async (r) => ('anchor' in r ? `unit ${r.anchor.unit}` : ''),
-    currentUnit: () => 0, scrollToUnit: () => {}, unitInView: (u) => u === 0, presenting: () => false,
+    currentUnit: () => 0, scrollToUnit: () => {}, unitInView: (u) => u === 0, presenting: () => false, show: () => null,
     searchAllowed: () => true, query: () => '', queryRev: () => 0, caseSensitive: () => false, setQuery: () => {},
     searchSettled: () => true, hits: () => [], searchDone: () => undefined, searchError: () => undefined,
     activeHit: () => -1, setActiveHit: () => {}, hitInView: () => false,
@@ -969,7 +969,7 @@ describe('Task 1 review follow-ups', () => {
 
   it('M6: where().presenting resets when the session ends during a show', async () => {
     vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
-      runRemoteShow: async (s: RemoteShowStart) => { s.token.release(); s.callbacks.onStart?.(); return { slideIndex: 0 } as unknown as SlideShowSession },
+      runRemoteShow: async (s: RemoteShowStart) => { const session = { slideIndex: 0, state: { order: [0, 1, 2] } } as unknown as RunningShow; s.token.release(); s.callbacks.onStart?.(session); return session },
     } as unknown as typeof import('../../src/stream/remote/show'))
     const doc = fakeDoc({ kind: 'pptx', present: true })
     const { ref, c } = await mount(doc)
@@ -1908,5 +1908,114 @@ describe('Round 4 (units): the find state is a synchronous store; no controller 
       expect(r.bridge().query()).toBe('')
       expect(b.search).not.toHaveBeenCalled()
     } finally { r.done() }
+  })
+})
+
+/**
+ * Stage 3 Task 1: slideshow() on a streamed deck. The show stands in for show.ts: it counts the shown slides only
+ * (hidden units left out), refuses an index outside them, and at exit scrolls the view to the unit it ended on.
+ */
+describe('slideshow() on a streamed deck', () => {
+  function fakeShow(doc: Fake) {
+    const unitOf = doc.manifest.units.list.flatMap((u, i) => ('hidden' in u ? [] : [i]))
+    let start!: RemoteShowStart
+    let i = 0, done = false
+    const ended = deferred<void>()
+    const end = () => {
+      if (done) return
+      done = true
+      start.callbacks.scrollToSlide(unitOf[i])
+      start.callbacks.onEnd?.()
+      ended.resolve()
+    }
+    const session = {
+      get slideIndex() { return i }, buildIndex: 0, surface: 'in-window', presenter: 'none',
+      next() { if (!done && i + 1 < unitOf.length) i++ },
+      previous() { if (!done && i > 0) i-- },
+      goTo(n: number) { if (!done && Number.isInteger(n) && n >= 0 && n < unitOf.length) i = n },
+      exit: end,
+      ended: ended.promise,
+      state: { order: unitOf.map((_, k) => k) },
+    } as unknown as RunningShow
+    vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
+      runRemoteShow: async (s: RemoteShowStart) => {
+        start = s
+        s.token.release()
+        s.signal.addEventListener('abort', end)
+        s.callbacks.onStart?.(session)
+        return session
+      },
+    } as unknown as typeof import('../../src/stream/remote/show'))
+    return session
+  }
+  async function presenting(hidden: number[] = []) {
+    const doc = fakeDoc({ kind: 'pptx', present: true, hidden })
+    fakeShow(doc)
+    const m = await mount(doc)
+    expect(m.c.slideshow()).toBeNull()
+    await act(async () => { await m.ref.current!.present() })
+    return { ...m, doc }
+  }
+
+  it('null before a show; during it page and where().page follow next(); after exit() and ended, null and where() is the view again', async () => {
+    const { c } = await presenting()
+    const show = c.slideshow()!
+    expect(show).not.toBeNull()
+    expect(c.slideshow()).toBe(show)
+    expect(show.page).toBe(0)
+    expect(c.where()).toMatchObject({ kind: 'slides', page: 0, presenting: true })
+    act(() => show.next())
+    expect(show.page).toBe(1)
+    expect(c.where()).toMatchObject({ page: 1, presenting: true })
+    act(() => show.exit())
+    await show.ended
+    expect(c.slideshow()).toBeNull()
+    expect(c.where()).toMatchObject({ page: 1, presenting: false })
+  })
+
+  it('a hidden second slide: next() from the first lands on page 2; goTo refuses the hidden page and out-of-range pages', async () => {
+    const { c } = await presenting([1])
+    const show = c.slideshow()!
+    expect(show.page).toBe(0)
+    act(() => show.next())
+    expect(show.page).toBe(2)
+    expect(c.where().page).toBe(2)
+    act(() => show.previous())
+    expect(show.page).toBe(0)
+    expect(show.goTo(1)).toMatchObject({ error: 'no-such-page' })
+    expect(show.page).toBe(0)
+    expect(show.goTo(2)).toBeUndefined()
+    expect(show.page).toBe(2)
+    for (const bad of [99, 3, -1, 1.5]) expect(show.goTo(bad)).toMatchObject({ error: 'no-such-page' })
+    expect(show.page).toBe(2)
+    act(() => show.exit())
+  })
+
+  it('a show that ended: the held ViewerShow does nothing, goTo answers not-ready, page keeps its last value', async () => {
+    const { c } = await presenting()
+    const show = c.slideshow()!
+    act(() => show.next())
+    act(() => show.exit())
+    await show.ended
+    act(() => { show.next(); show.previous(); show.exit() })
+    expect(show.goTo(0)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    expect(show.page).toBe(1)
+  })
+
+  it('after a document swap the held controller answers null and a held ViewerShow does nothing (goTo: document-changed)', async () => {
+    const { c, v, ref } = await presenting()
+    const show = c.slideshow()!
+    act(() => show.next())
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(fakeDoc({ kind: 'pptx', present: true }))} __presentPlatform={platform()} />)
+    await waitFor(() => expect(c.where().presenting).toBe(false))
+    expect(c.slideshow()).toBeNull()
+    act(() => { show.next(); show.previous(); show.exit() })
+    expect(show.goTo(0)).toMatchObject({ error: 'document-changed' })
+    expect(show.page).toBe(1)
+  })
+
+  it('a docx stream answers null', async () => {
+    const { c } = await mount(fakeDoc())
+    expect(c.slideshow()).toBeNull()
   })
 })

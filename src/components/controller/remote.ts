@@ -20,7 +20,8 @@ import { pageRange, viewerErrorOf } from './remoteText'
 import { sheetController } from './sheet'
 import type { SheetBridge, SheetHost } from './sheetBridge'
 import { hubOf } from './sheetHub'
-import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerTarget } from './types'
+import { viewerShow } from './show'
+import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerShow, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
 const READY_MS = 2000
@@ -253,7 +254,37 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     return Promise.race([reading, gone]).finally(() => off())
   }
 
-  const position = (b: RemoteBridge): ViewerPosition => ({ kind: KIND[b.kind()], page: b.currentUnit(), count: b.units().length, presenting: b.presenting() })
+  /** The units a show plays, by its index: the shown slides, hidden units left out (as show.ts maps them). */
+  const shownUnits = (b: RemoteBridge) => b.units().flatMap((u, i) => (u.hidden ? [] : [i]))
+  const running = (b: RemoteBridge) => (b.presenting() ? b.show() : null)
+  const position = (b: RemoteBridge): ViewerPosition => {
+    const show = running(b)
+    const page = show ? shownUnits(b)[show.slideIndex] ?? b.currentUnit() : b.currentUnit()
+    return { kind: KIND[b.kind()], page, count: b.units().length, presenting: b.presenting() }
+  }
+  // One ViewerShow per session, so a caller holding it and one asking again see the same show.
+  const sessions = new WeakMap<object, ViewerShow>()
+  const slideshow = (): ViewerShow | null => {
+    const b = ref.current
+    const session = b?.type === 'units' ? running(b) : null
+    if (b?.type !== 'units' || !session) return null
+    let show = sessions.get(session)
+    if (!show) {
+      const epoch = b.epoch, units = shownUnits(b)
+      show = viewerShow({
+        session,
+        page: (i) => units[i] ?? 0,
+        index: (page) => units.indexOf(page),
+        state: () => {
+          const now = ref.current
+          if (now?.type !== 'units' || now.epoch !== epoch) return 'changed'
+          return running(now) !== session ? 'ended' : 'live'
+        },
+      })
+      sessions.set(session, show)
+    }
+    return show
+  }
   const where = (): ViewerPosition => {
     const b = ref.current
     if (b?.type === 'sheet') return sheets.where()
@@ -399,6 +430,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     },
 
     where,
+    slideshow,
 
     on(listener) {
       listeners.add(listener)

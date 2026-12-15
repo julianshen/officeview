@@ -1594,7 +1594,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     host.append(notice)
   })
 
-  cb.onStart?.()
+  cb.onStart?.(session)
   if (slide !== 'end') cb.onSlideChange?.(slide, 0)
   return session
 }

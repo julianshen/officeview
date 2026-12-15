@@ -13,6 +13,16 @@ export interface RemoteSpan { anchor: RemotePoint; focus: RemotePoint }
 /** A server search hit: positions only, never text. */
 export interface RemoteHit { unit: number; rects: ReadonlyArray<{ x: number; y: number; w: number; h: number }> }
 
+/** A running show of the view, in its own indices: the shown slides only (hidden units left out). */
+export interface RemoteShow {
+  readonly slideIndex: number
+  next(): void
+  previous(): void
+  goTo(index: number): void
+  exit(): void
+  readonly ended: Promise<void>
+}
+
 export interface RemoteBridge {
   /** Tells a streamed units view from a tiles-mode sheet's SheetBridge in the same ref. */
   type: 'units'
@@ -35,6 +45,8 @@ export interface RemoteBridge {
   unitInView(unit: number): boolean
   /** Whether a show of this document is running. */
   presenting(): boolean
+  /** The running show while presenting(), else null. */
+  show(): RemoteShow | null
   /** The manifest's `can.search`, read live. */
   searchAllowed(): boolean
   /** The find query, read live (it moves before the edit commits). */

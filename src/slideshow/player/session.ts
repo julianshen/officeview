@@ -898,7 +898,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
     host.append(notice)
   })
 
-  cb.onStart?.()
+  cb.onStart?.(session)
   // The first slide is reported after onStart (its metadata, and any start-time diagnostic, came first).
   const firstVisit = driver?.visit
   if (firstVisit) cb.onSlideChange?.(firstVisit.index, firstVisit.cursor?.step ?? 0)

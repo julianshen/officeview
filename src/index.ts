@@ -12,7 +12,7 @@ export type { OfficeFileProps } from './components/OfficeFile'
 export type { OfficeDocProps, OfficeDocSource } from './components/OfficeDoc'
 export { SlideShowError } from './components/present'
 export type { OfficeViewerHandle, SlideShowSession, SlideShowErrorCode, SlideShowDiagnostic } from './components/present'
-export type { ViewerCells, ViewerController, ViewerEvent, ViewerError, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerSearchResult, ViewerTarget } from './components/controller/types'
+export type { ViewerCells, ViewerController, ViewerEvent, ViewerError, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerSearchResult, ViewerShow, ViewerTarget } from './components/controller/types'
 
 // Low-level access
 export { OfficePackage } from './core/zip'

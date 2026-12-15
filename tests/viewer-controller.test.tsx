@@ -2,7 +2,10 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, fireEvent, act, type RenderResult } from '@testing-library/react'
 import { createRef, useLayoutEffect } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
-import type { OfficeViewerHandle } from '../src/components/present'
+import type { OfficeViewerHandle, PresentPlatform } from '../src/components/present'
+import { sessionDeps } from '../src/slideshow/player/session'
+import { ManualClock } from '../src/slideshow/clock'
+import type { Stage } from '../src/slideshow/player/stage'
 import type { ViewerController, ViewerEvent } from '../src/components/controller/types'
 import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
@@ -122,7 +125,7 @@ describe('legacy controller subscription', () => {
     const bridge = (): Bridge => ({
       epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => page, tracking: () => true,
       goTo: () => {}, ensureIndex: () => Promise.reject(new Error('unused')), query: () => query, caseSensitive: () => false,
-      setQuery: () => {}, matches: () => matches, setActive: () => {}, matchInView: () => false, presenting: () => false, subscribe,
+      setQuery: () => {}, matches: () => matches, setActive: () => {}, matchInView: () => false, show: () => null, subscribe,
     })
     // The viewer publishes its first bridge, then the person scrolls and searches.
     ref.current = bridge()
@@ -154,7 +157,7 @@ async function legacyStub() {
   const make = (): Bridge => ({
     epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => state.page, tracking: () => true,
     goTo, ensureIndex: async () => index, query: () => state.query, caseSensitive: () => false,
-    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, presenting: () => false, subscribe,
+    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, show: () => null, subscribe,
   })
   ref.current = make()
   const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); viewerListeners.forEach((fn) => fn()) }) }
@@ -979,4 +982,128 @@ describe('legacy controller readiness', () => {
     expect(await c.outline()).toMatchObject({ error: 'not-ready' })
     ui.unmount()
   }, 10_000)
+})
+
+/**
+ * Stage 3 Task 1: slideshow() over the real local show (runShow with the slideshow-session test's stage, clock and
+ * frame seams). Canvas rects follow the region's scrollTop, so the show's exit scroll (viewerCallbacks) lands.
+ */
+describe('legacy controller slideshow()', () => {
+  const DECK_PAGES: FakePage[] = [{ w: 600, h: 800 }, { w: 600, h: 800 }, { w: 600, h: 800 }]
+  const showPlatform = (): PresentPlatform => ({
+    hasActivation: () => true, requestFullscreen: async () => {}, exitFullscreen: async () => {}, fullscreenElement: () => null, open: () => null,
+  })
+  const stage = (): Stage => ({
+    leave() {}, async enter() {}, slideTime: (t) => t, frame: () => undefined, stateAt: () => new Map(),
+    plan: undefined, toSlide: () => undefined, runAt: () => undefined, resize() {}, level: 'full', backend: 'canvas2d', backingStore: { w: 1, h: 1, dpr: 1 }, transition: undefined, inspect: () => ({ current: undefined, slides: [], lastDraws: [] }), dispose() {},
+  })
+  const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)) })
+  beforeEach(() => {
+    h.pages = DECK_PAGES
+    vi.spyOn(sessionDeps, 'clock').mockImplementation(() => new ManualClock())
+    vi.spyOn(sessionDeps, 'stage').mockImplementation(() => stage())
+    vi.spyOn(sessionDeps, 'frames').mockImplementation(() => () => {})
+    const rect = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const region = this.closest('[aria-label="Document viewer"]') as HTMLElement | null
+      if (this.tagName !== 'CANVAS' || !region) return rect.call(this)
+      const i = [...region.querySelectorAll('canvas')].indexOf(this as HTMLCanvasElement)
+      const top = PAD + offsets.top[i] - region.scrollTop
+      return { top, bottom: top + offsets.height[i], left: 0, right: 600, width: 600, height: offsets.height[i], x: 0, y: top, toJSON() {} } as DOMRect
+    })
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** Three slides; `hidden` lists the hidden ones. */
+  const deck = async (hidden: number[] = []) => parsePptx(await OfficePackage.load(await buildPptxDeck({
+    slides: [0, 1, 2].map((i) => ({ shapes: [], ...(hidden.includes(i) ? { hidden: true } : {}) })),
+  })))
+  async function presenting(hidden: number[] = []) {
+    const ui = await mount({ document: await deck(hidden), __presentPlatform: showPlatform() })
+    expect(ui.c.slideshow()).toBeNull()
+    await act(async () => { await ui.ref.current!.present() })
+    await settle()
+    return ui
+  }
+
+  test('null before a show; during it page and where().page follow next(); after exit() and ended, null and where() is the viewer again', async () => {
+    const ui = await presenting()
+    const show = ui.c.slideshow()!
+    expect(show).not.toBeNull()
+    expect(ui.c.slideshow()).toBe(show)
+    expect(show.page).toBe(0)
+    expect(ui.c.where()).toMatchObject({ kind: 'slides', page: 0, presenting: true })
+    act(() => show.next())
+    await settle()
+    expect(show.page).toBe(1)
+    expect(ui.c.where()).toMatchObject({ page: 1, presenting: true })
+    act(() => show.exit())
+    await show.ended
+    await settle()
+    await scrollTo(ui.region, ui.region.scrollTop)
+    expect(ui.c.slideshow()).toBeNull()
+    expect(ui.c.where()).toMatchObject({ page: 1, presenting: false })
+    ui.unmount()
+  })
+
+  test('a hidden second slide: next() from the first lands on page 2; goTo refuses the hidden page and out-of-range pages', async () => {
+    const ui = await presenting([1])
+    const show = ui.c.slideshow()!
+    expect(show.page).toBe(0)
+    act(() => show.next())
+    await settle()
+    expect(show.page).toBe(2)
+    expect(ui.c.where().page).toBe(2)
+    act(() => show.previous())
+    await settle()
+    expect(show.page).toBe(0)
+    let got: unknown
+    act(() => { got = show.goTo(1) })
+    expect(got).toMatchObject({ error: 'no-such-page' })
+    await settle()
+    expect(show.page).toBe(0)
+    act(() => { got = show.goTo(2) })
+    expect(got).toBeUndefined()
+    await settle()
+    expect(show.page).toBe(2)
+    for (const bad of [99, -1, 1.5]) expect(show.goTo(bad)).toMatchObject({ error: 'no-such-page' })
+    expect(show.page).toBe(2)
+    act(() => show.exit())
+    await show.ended
+    ui.unmount()
+  })
+
+  test('a show that ended: the held ViewerShow does nothing, goTo answers not-ready, page keeps its last value', async () => {
+    const ui = await presenting()
+    const show = ui.c.slideshow()!
+    act(() => show.next())
+    await settle()
+    act(() => show.exit())
+    await show.ended
+    await settle()
+    act(() => { show.next(); show.previous(); show.exit() })
+    expect(show.goTo(0)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    expect(show.page).toBe(1)
+    ui.unmount()
+  })
+
+  test('after a document swap the held controller answers null and a held ViewerShow does nothing (goTo: document-changed)', async () => {
+    const ui = await presenting()
+    const show = ui.c.slideshow()!
+    act(() => show.next())
+    await settle()
+    ui.rerender(<OfficeDoc ref={ui.ref} document={await deck()} __presentPlatform={showPlatform()} />)
+    await settle()
+    expect(ui.c.slideshow()).toBeNull()
+    act(() => { show.next(); show.previous(); show.exit() })
+    expect(show.goTo(0)).toMatchObject({ error: 'document-changed' })
+    expect(show.page).toBe(1)
+    ui.unmount()
+  })
+
+  test('a docx controller answers null', async () => {
+    const ui = await mount()
+    expect(ui.c.slideshow()).toBeNull()
+    ui.unmount()
+  })
 })

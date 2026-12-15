@@ -176,6 +176,7 @@ describe('controller() on an interactive sheet', () => {
     expect(await ref.current!.controller()).toBe(c)
     expect(await c.outline()).toEqual({ kind: 'sheets', count: 2, sheets: ['Data', 'Notes'], copyAllowed: true })
     expect(c.where()).toMatchObject({ kind: 'sheets', page: 0, count: 2, presenting: false, sheet: 'Data' })
+    expect(c.slideshow()).toBeNull()
   })
 
   test('copy protection keeps the sheet names', FIRST_PAINT_TEST, async () => {

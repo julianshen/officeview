@@ -16,7 +16,8 @@ import type { LocalDocSource } from '../OfficeDoc'
 import type { LegacyBridge } from './bridge'
 import { rangeOf, readCells } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
-import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerTarget } from './types'
+import { viewerShow } from './show'
+import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerShow, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
 const READY_MS = 2000
@@ -157,13 +158,15 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   const where = (): ViewerPosition => {
     const b = ref.current
     if (!b) return { kind: 'document', page: 0, count: 0, presenting: false }
-    const at: ViewerPosition = { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
+    // A local show counts deck slides, as the viewer's pages do.
+    const show = b.show()
+    const at: ViewerPosition = { kind: kindOf(b.document), page: show ? show.slideIndex : b.current(), count: b.pageCount(), presenting: !!show }
     const sheet = sheetName(b, at.page)
     if (sheet !== undefined) at.sheet = sheet
     return at
   }
 
-  const baseline = (b: LegacyBridge) => ({ presenting: b.presenting(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
+  const baseline = (b: LegacyBridge) => ({ presenting: !!b.show(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
   /**
    * The viewer went away (unmounted, or the host switched to another viewer path): its document is over for this
@@ -182,8 +185,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     attached = true
     // The first bridge seen is the baseline: nothing before it is news.
     if (!seen) { seen = baseline(b); return }
-    if (b.presenting() !== seen.presenting) {
-      seen.presenting = b.presenting()
+    if (!!b.show() !== seen.presenting) {
+      seen.presenting = !!b.show()
       emit({ type: 'slideshow', state: seen.presenting ? 'started' : 'ended' })
     }
     if (b.epoch !== seen.epoch) {
@@ -207,6 +210,29 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     const mine = query ? searched && searched.epoch === b.epoch && searched.query === query : cleared === b.epoch
     cleared = undefined
     emit({ type: 'search', query, total: matches.length, source: mine ? 'controller' : 'user' })
+  }
+
+  // One ViewerShow per session, so a caller holding it and one asking again see the same show.
+  const sessions = new WeakMap<object, ViewerShow>()
+  const slideshow = (): ViewerShow | null => {
+    const b = ref.current, session = b?.show()
+    if (!b || !session) return null
+    let show = sessions.get(session)
+    if (!show) {
+      const epoch = b.epoch
+      // The session counts deck slides; its play order leaves out hidden slides and slides outside the show's range.
+      show = viewerShow({
+        session,
+        page: (i) => i,
+        index: (page) => (session.state.order.includes(page) ? page : -1),
+        state: () => {
+          const now = ref.current
+          return now?.epoch !== epoch ? 'changed' : now.show() !== session ? 'ended' : 'live'
+        },
+      })
+      sessions.set(session, show)
+    }
+    return show
   }
 
   return {
@@ -350,6 +376,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     },
 
     where,
+    slideshow,
 
     on(listener) {
       listeners.add(listener)

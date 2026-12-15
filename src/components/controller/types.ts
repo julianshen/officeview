@@ -19,6 +19,20 @@ export type ViewerEvent =
   | { type: 'search'; query: string; total: number; source: 'user' | 'controller' }
   | { type: 'slideshow'; state: 'started' | 'ended' }
   | { type: 'document'; source: 'user' }
+/** The running slideshow of this viewer, in the controller's page numbers (0-based, hidden slides counted). */
+export interface ViewerShow {
+  /** After the show ended, or the viewer opened another document, the last page seen. */
+  readonly page: number
+  next(): void
+  previous(): void
+  /**
+   * A hidden page, one outside the show's range, or one out of range answers `no-such-page` and does not move the
+   * show. After the show ended it answers `not-ready`; after the viewer opened another document, `document-changed`.
+   */
+  goTo(page: number): ViewerError | undefined
+  exit(): void
+  readonly ended: Promise<void>
+}
 export interface ViewerController {
   outline(): Promise<ViewerOutline | ViewerError>
   /** Not capped: a caller feeding the text to a model should cap it. */
@@ -29,6 +43,9 @@ export interface ViewerController {
   showMatch(index: number): Promise<{ page: number } | ViewerError>
   clearSearch(): void
   goTo(target: ViewerTarget): Promise<ViewerPosition | ViewerError>
+  /** While a show runs, `page` is the show's page; the view itself moves to it when the show exits. */
   where(): ViewerPosition
+  /** The running show of this viewer, or null; next, previous, goTo and exit are not gated by a user gesture. */
+  slideshow(): ViewerShow | null
   on(listener: (e: ViewerEvent) => void): () => void
 }
