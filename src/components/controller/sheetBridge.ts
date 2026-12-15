@@ -17,7 +17,7 @@ export interface SheetHost { n: number; up?: boolean; on?: () => void }
 export interface SheetBridge {
   /** Tells a sheet viewer from a streamed units view (RemoteBridge) in the same ref. */
   type: 'sheet'
-  /** Bumps when the document or its source changes. */
+  /** Bumps when the document or its source changes, and when a tiles-mode stream's session ends. */
   epoch: number
   sheets(): Array<{ id: string; name: string }>
   activeSheet(): string
@@ -30,6 +30,8 @@ export interface SheetBridge {
    * Absent on in-memory and worker-backed viewers, which always do.
    */
   sheetText?(): boolean
+  /** A tiles-mode stream only: whether its session has ended (its source closed), read live. */
+  ended?(): boolean
   /**
    * Displayed text of non-empty visible cells in rect, row-major; `unavailable` lists visible formula cells whose value
    * is unavailable (present only when there are some). Both count toward `max`. In-memory and worker-backed alike.

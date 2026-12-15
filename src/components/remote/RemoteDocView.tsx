@@ -98,7 +98,10 @@ function RemoteUnitsView({
   const text = useRemoteText(doc, scroller)
   const root = useRef<HTMLDivElement | null>(null)
   const instance = useId()
-  /** The unit under the middle of the view (the last when the view is past every unit's bottom). */
+  /**
+   * The slideshow's `from: 'current'` slide: the unit under the middle of the view (the last when the view is past every
+   * unit's bottom). The controller's current unit is the most visible one (useRemoteBridge).
+   */
   const currentUnit = () => {
     const r = scroller.current
     if (!r) return 0
@@ -122,7 +125,7 @@ function RemoteUnitsView({
       onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic,
     },
   })
-  useRemoteBridge(controllerRef, doc, scroller, canvases, { currentUnit, scrollToUnit, presenting: showing === doc, find: text.find })
+  useRemoteBridge(controllerRef, doc, scroller, canvases, { scrollToUnit, presenting: showing === doc, find: text.find })
   useLayoutEffect(() => {
     if (!presentRef) return
     presentRef.current = present.start
@@ -262,12 +265,28 @@ function useFindBelowBar(active: boolean) {
 }
 
 /**
+ * The controller's current unit: the one with the most pixels in the view, ties to the first, as the paged viewer's
+ * page tracking (paged/pageTracking.ts). A unit shorter than half the view scrolled to the top is the current one.
+ */
+function mostVisibleUnit(view: HTMLElement | null, list: ReadonlyArray<HTMLCanvasElement | null>): number {
+  if (!view) return 0
+  const box = view.getBoundingClientRect()
+  let best = 0, bestPx = 0
+  list.forEach((c, i) => {
+    if (!c) return
+    const r = c.getBoundingClientRect(), px = Math.min(box.bottom, r.bottom) - Math.max(box.top, r.top)
+    if (px > bestPx) { best = i; bestPx = px }
+  })
+  return best
+}
+
+/**
  * The units view's controller link (controller/remoteBridge.ts), published after each commit through the host's
  * `controllerRef` and its hub. The view is not remounted per document, so the epoch comes from the document's
  * identity, and bumps again when its session ends. A scroll of the view, and a controller move, notify the hub.
  */
 function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | null> | undefined, doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, canvases: MutableRefObject<Array<HTMLCanvasElement | null>>, view: {
-  currentUnit(): number; scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind
+  scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind
 }) {
   const at = useRef<{ doc: RemoteOfficeDoc; epoch: number; ended: boolean }>(null)
   useLayoutEffect(() => {
@@ -307,7 +326,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       ended: () => mine.ended,
       copyAllowed: () => doc.manifest.can.copy,
       copy: (range) => doc.copy(range),
-      currentUnit: view.currentUnit,
+      currentUnit: () => mostVisibleUnit(scroller.current, canvases.current.slice(0, doc.manifest.units.list.length)),
       scrollToUnit: (i) => { view.scrollToUnit(i); hub.notify() },
       unitInView: (i) => {
         const r = scroller.current, c = canvases.current[i]

@@ -152,7 +152,8 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     await until((x) => x?.epoch !== epoch || x.stylesReady(id), STYLES_MS)
     const now = live(epoch)
     if (!now) return changed()
-    if (!now.stylesReady(id)) return fail('not-ready', 'the table and pivot styles of the sheet are still loading; try again')
+    // A stream's sheet waits for its layout only (the server formats its text).
+    if (!now.stylesReady(id)) return fail('not-ready', now.sheetText ? 'the sheet is still loading; try again' : 'the table and pivot styles of the sheet are still loading; try again')
     const abort = new AbortController()
     let off = () => {}
     // The host leaving its viewer (its layout cleanup) can come a task before the viewer's own notification: either

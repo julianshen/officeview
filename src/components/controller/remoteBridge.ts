@@ -27,7 +27,7 @@ export interface RemoteBridge {
   copyAllowed(): boolean
   /** The server copy op (doc.copy); rejects with the session's error object. */
   copy(range: RemoteSpan): Promise<string>
-  /** The unit under the middle of the view (the show's "current slide"). */
+  /** The unit with the most pixels in the view, ties to the first (the paged viewer's page tracking). */
   currentUnit(): number
   /** Scrolls the view's own scroller (never its ancestors) so the unit's top meets the top of the view. */
   scrollToUnit(unit: number): void

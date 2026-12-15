@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
-import { createRef } from 'react'
+import { createRef, StrictMode } from 'react'
 import { OfficeDoc } from '../../src/components/OfficeDoc'
 import type { OfficeViewerHandle } from '../../src/components/present'
 import { streamShellFor } from '../../src/components/remote/RemoteSheetView'
@@ -189,11 +189,12 @@ describe('controller() on a tiles-mode stream', { timeout: 30_000 }, () => {
   })
 
   it('no sheetView: cells and search are not-supported, nothing sent; outline and goTo work', async () => {
-    const { doc, sheets } = fakeDoc({ sheetView: false })
+    const { doc } = fakeDoc({ sheetView: false })
     const { c } = await mount(doc)
     expect(await c.cells('First', 'A1')).toEqual({ error: 'not-supported', message: 'this stream does not serve sheet text' })
     expect(await c.search('x')).toEqual({ error: 'not-supported', message: 'this stream does not serve sheet text' })
-    expect(sheets).not.toHaveProperty('view')
+    expect(doc.copy).not.toHaveBeenCalled()
+    expect(doc.search).not.toHaveBeenCalled()
     expect(await c.outline()).toMatchObject({ sheets: ['First', 'Second'], copyAllowed: false })
     expect(await c.goTo({ sheet: 'Second' })).toMatchObject({ sheet: 'Second' })
   })
@@ -310,5 +311,66 @@ describe('controller() on a tiles-mode stream', { timeout: 30_000 }, () => {
     const got = await c.cells('First', 'A1:B3')
     expect(view.copy).toHaveBeenCalledWith('0', 2, one([0, 2], [0, 1]))
     expect(got).toEqual({ sheet: 'First', range: 'A1:B3', truncated: false, cells: [{ ref: 'A1', text: 'A1' }, { ref: 'B1', text: 'B1' }, { ref: 'A3', text: 'A3' }, { ref: 'B3', text: 'B3' }] })
+  })
+})
+
+describe('final review fix wave on a tiles-mode stream', { timeout: 30_000 }, () => {
+  it('I2: search then clearSearch in the same tick: the search is search-changed and the find bar stays empty', async () => {
+    const { doc, view } = fakeDoc()
+    view.find.mockImplementation(async () => ({ hits: [{ sheetIndex: 0, row: 0, col: 1 }], total: 1, truncated: false }))
+    const { v, c } = await mount(doc)
+    const p = c.search('x')
+    c.clearSearch()
+    expect(await p).toMatchObject({ error: 'search-changed' })
+    await act(async () => {})
+    const box = v.queryByLabelText('Search document') as HTMLInputElement | null
+    expect(box?.value ?? '').toBe('')
+    expect(view.find).not.toHaveBeenCalled()
+  })
+
+  it('Minor 2: the session ending emits one document event; calls then say the session ended', async () => {
+    const { doc, view } = fakeDoc()
+    const { c, events } = await mount(doc)
+    await doc.end(new StreamSessionError('revoked'))
+    await act(async () => {})
+    expect(events).toEqual([{ type: 'document', source: 'user' }])
+    const ended = { error: 'document-changed', message: 'the stream session ended; the host must reopen the document' }
+    for (const got of [await c.outline(), await c.goTo({ sheet: 1 }), await c.cells('First', 'A1'), await c.search('x'), await c.showMatch(0)]) expect(got).toEqual(ended)
+    expect(view.copy).not.toHaveBeenCalled()
+    expect(view.find).not.toHaveBeenCalled()
+    expect(events).toHaveLength(1)
+  })
+
+  it('Minor 2: a cells call in flight when the session ends says the session ended', async () => {
+    const { doc, view } = fakeDoc()
+    view.copy.mockImplementation(() => new Promise(() => {}))
+    const { c } = await mount(doc)
+    const pending = c.cells('First', 'A1:B2')
+    await waitFor(() => expect(view.copy).toHaveBeenCalled())
+    await doc.end(new StreamSessionError('revoked'))
+    expect(await Promise.race([pending, soon()])).toEqual({ error: 'document-changed', message: 'the stream session ended; the host must reopen the document' })
+  })
+
+  it('Minor 2: under StrictMode, mounting emits nothing and the end emits one document event', async () => {
+    const { doc } = fakeDoc()
+    const ref = createRef<OfficeViewerHandle>()
+    render(<StrictMode><OfficeDoc ref={ref} document={asRemote(doc)} /></StrictMode>)
+    const c = await ref.current!.controller()
+    await waitFor(async () => expect(await c.outline()).not.toHaveProperty('error'), { timeout: 20_000 })
+    const events: ViewerEvent[] = []
+    c.on((e) => events.push(e))
+    await act(async () => {})
+    expect(await c.goTo({ sheet: 1 })).toMatchObject({ sheet: 'Second' })
+    expect(events).toEqual([{ type: 'navigate', page: 1, source: 'controller' }])
+    await doc.end(new StreamSessionError('revoked'))
+    await act(async () => {})
+    expect(events).toEqual([{ type: 'navigate', page: 1, source: 'controller' }, { type: 'document', source: 'user' }])
+  })
+
+  it('Minor 9: a range entirely outside the used extent: no copy op, no cells, not truncated', async () => {
+    const { doc, view } = fakeDoc()
+    const { c } = await mount(doc)
+    expect(await c.cells('First', 'Z100:AB120')).toEqual({ sheet: 'First', range: 'Z100:AB120', cells: [], truncated: false })
+    expect(view.copy).not.toHaveBeenCalled()
   })
 })

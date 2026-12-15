@@ -30,16 +30,19 @@ const FIND_MS = 10_000
 const KIND = { docx: 'document', pptx: 'slides', xlsx: 'sheets' } as const
 
 const fail = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
-const changed = () => fail('document-changed', 'the viewer opened another document during the call')
+const swapped = () => fail('document-changed', 'the viewer opened another document during the call')
+const over = () => fail('document-changed', 'the stream session ended; the host must reopen the document')
 const notReady = () => fail('not-ready', 'the viewer is still loading; try again')
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
 const notSheets = () => fail('not-a-spreadsheet', 'this document is not a spreadsheet')
 const sheetPages = () => fail('not-supported', 'this stream serves sheets as pages; use text')
 const stuck = (page: number) => fail('not-moved', `the view could not move to page ${page}: the viewer has no room to scroll (a host may size it to its content)`)
-const atEnd = (page: number) => fail('not-moved', `page ${page} is in view, as close as the view can scroll; the page above it stays the current one`)
+const atEnd = (page: number) => fail('not-moved', `page ${page} is in view, as close as the view can scroll; another page shows more of the view and stays the current one`)
 const superseded = () => fail('search-changed', 'a later search or clearSearch replaced this search; use its result')
 
 type Bridge = RemoteBridge | SheetBridge
+/** Whether the bridge's stream session has ended (a units view, or a tiles-mode sheet viewer over a stream). */
+const ended = (b: Bridge | null) => !!b && (b.type === 'units' ? b.ended() : !!b.ended?.())
 /** A match's identity: its unit and first box, wherever the bar lists it. */
 const sameHit = (a: RemoteHit, b: RemoteHit) => {
   const p = a.rects[0], q = b.rects[0]
@@ -55,6 +58,8 @@ type Asked = { epoch: number; rev: number }
  */
 export function createRemoteController(ref: RefObject<Bridge | null>, host: SheetHost): ViewerController {
   const hub = hubOf(ref)
+  /** Document-changed, saying why: the view now shows a session that ended, or another document. */
+  const changed = () => (ended(ref.current) ? over() : swapped())
   const tiles = sheetController({ get current() { const b = ref.current; return b?.type === 'sheet' ? b : null } }, hub, host)
   const sheets = tiles.controller
   // The units half's waits, woken at each viewer notification and when the host leaves its viewer, as the sheet half's.
@@ -67,7 +72,8 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
   let unsubscribe: (() => void) | undefined
   // The query the controller last set: the view's search events for it are the controller's until any later edit.
   let mine: Asked | undefined
-  // The order of the controller's units find commands (search, clearSearch), as called: only the latest sets the query.
+  // The order of the controller's find commands (search, clearSearch), as called, whichever bridge each meets: only the
+  // latest sets the query. The sheet half keeps its own order too, for the calls dispatched to it.
   let order = 0
   // The last search's hits, as returned, and the query revision it answered: showMatch(n) picks hit n by identity.
   let searched: { epoch: number; rev: number; hits: RemoteHit[] } | undefined
@@ -98,10 +104,18 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     if (host.n !== want) return changed()
     return b ?? (host.up ? notReady() : changed())
   }
-  /** The current bridge if it still shows the document of `epoch` and, in units mode, its session has not ended. */
+  /** The current bridge if it still shows the document of `epoch` and its session has not ended. */
   const live = (epoch: number): Bridge | null => {
     const b = ref.current
-    return b?.epoch === epoch && !(b.type === 'units' && b.ended()) ? b : null
+    return b?.epoch === epoch && !ended(b) ? b : null
+  }
+  /**
+   * A call the sheet half answered: its document-changed while the view shows a session that ended says so (the sheet
+   * half does not know of sessions).
+   */
+  const via = async <T,>(p: Promise<T | ViewerError>): Promise<T | ViewerError> => {
+    const r = await p
+    return typeof r === 'object' && r !== null && 'error' in r && r.error === 'document-changed' && ended(ref.current) ? over() : r
   }
   /** A bridge handed across an await, re-acquired: the current bridge of the same document, or document-changed. */
   const fresh = (x: Bridge | ViewerError): Bridge | ViewerError => ('error' in x ? x : live(x.epoch) ?? changed())
@@ -167,7 +181,10 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     if (!now.searchAllowed()) return fail('text-unavailable', 'search is not allowed for this document')
     if (!now.searchSettled()) return fail('not-ready', 'the search is still running; call search again')
     const failed = now.searchError()
-    if (failed !== undefined) return viewerErrorOf({ code: failed })
+    if (failed !== undefined) {
+      const e = viewerErrorOf({ code: failed })
+      return e.error === 'text-unavailable' ? fail('text-unavailable', 'search is not allowed for this document') : e
+    }
     const hits = [...now.hits()]
     searched = { epoch, rev, hits }
     const matches = hits.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((h, index): ViewerMatch => ({ index, page: h.unit }))
@@ -275,7 +292,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     async outline() {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return sheets.outline()
+      if (b.type === 'sheet') return via(sheets.outline())
       // No titles or headings: the wire has none, and reading them would spend the session's copy quota.
       return { kind: KIND[b.kind()], count: b.units().length, copyAllowed: b.copyAllowed() }
     },
@@ -283,51 +300,57 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     async text(target, opts = {}) {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return sheets.text(target, opts)
+      if (b.type === 'sheet') return via(sheets.text(target, opts))
       const page = pageOf(b, target)
       if (typeof page !== 'number') return page
       if (!b.copyAllowed()) return unavailable()
-      const got = await copy(b, page)
+      let at: RemoteBridge = b
+      // The reveal comes first: a page the view cannot bring in spends no copy op.
+      if (opts.reveal) {
+        const moved = await reach(b, page)
+        if ('error' in moved) return moved
+        if (!moved.copyAllowed()) return unavailable()
+        at = moved
+      }
+      const got = await copy(at, page)
       // Whatever the op answered, a document gone or copying turned off meanwhile answers first.
-      const now = again(b)
+      const now = again(at)
       if ('error' in now) return now
       if (!now.copyAllowed()) return unavailable()
       if (typeof got !== 'string') return got
-      if (opts.reveal) {
-        const moved = await reach(now, page)
-        if ('error' in moved) return moved
-        if (!moved.copyAllowed()) return unavailable()
-      }
       return { text: got }
     },
 
     async cells(sheet, range, opts) {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return sheets.cells(sheet, range, opts)
+      if (b.type === 'sheet') return via(sheets.cells(sheet, range, opts))
       return KIND[b.kind()] === 'sheets' ? sheetPages() : notSheets()
     },
 
     async search(query, opts = {}) {
       const turn = ++order
-      const start = ref.current?.queryRev() ?? 0
+      const at = ref.current
+      // A published sheet viewer gets the call in this tick: its own order then numbers it before any later command.
+      if (at?.type === 'sheet') return live(at.epoch) ? via(sheets.search(query, opts)) : changed()
+      const start = at?.queryRev() ?? 0
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return sheets.search(query, opts)
+      if (b.type === 'sheet') return turn !== order ? superseded() : via(sheets.search(query, opts))
       return unitsSearch(b, query, opts, turn, start)
     },
 
     async showMatch(n) {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return sheets.showMatch(n)
+      if (b.type === 'sheet') return via(sheets.showMatch(n))
       return unitsShowMatch(b, n)
     },
 
     clearSearch() {
+      order++
       const b = ref.current
       if (b?.type === 'sheet') return sheets.clearSearch()
-      order++
       searched = undefined
       if (!b || live(b.epoch) !== b) return
       const before = b.queryRev()
@@ -339,7 +362,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     async goTo(target) {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return sheets.goTo(target)
+      if (b.type === 'sheet') return via(sheets.goTo(target))
       const page = pageOf(b, target)
       if (typeof page !== 'number') return page
       const now = await reach(b, page)

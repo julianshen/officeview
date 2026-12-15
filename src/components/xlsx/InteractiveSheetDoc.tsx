@@ -3683,21 +3683,34 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
   const controllerRef = props.controllerRef
   const hub = controllerRef ? hubOf(controllerRef) : null
-  // One epoch per mounted viewer: the wrapper remounts it for each document and source.
-  const [controllerEpoch] = useState(() => hub ? ++hub.epoch : 0)
+  // One epoch per mounted viewer (the wrapper remounts it for each document and source), and one more when a stream's
+  // session ends: a held controller then hears one document event, and its calls answer document-changed.
+  const [controllerEpoch] = useState(() => ({ n: hub ? ++hub.epoch : 0, ended: false }))
   const publishedBridge = useRef<SheetBridge | null>(null)
+  // The source is closed when the session ends, never on unmount (RemoteSheetView's streamShellFor).
+  useEffect(() => {
+    if (!stream || !hub) return
+    const end = () => {
+      if (!stream.isClosed || controllerEpoch.ended) return
+      controllerEpoch.ended = true
+      controllerEpoch.n = ++hub.epoch
+      hub.notify()
+    }
+    end()
+    return stream.subscribe(end)
+  }, [stream, hub, controllerEpoch])
   useLayoutEffect(() => {
     if (!controllerRef || !hub) return
     const bridge: SheetBridge = {
       type: 'sheet',
-      epoch: controllerEpoch,
+      get epoch() { return controllerEpoch.n },
       sheets: () => sheetTabs,
       activeSheet: () => activeSheetId,
       activate: onSheetChange,
       activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
       // A stream's permission is read live from its manifest: never the value of the last render.
       copyAllowed: () => (stream && props.remoteChrome?.copyAllowed ? props.remoteChrome.copyAllowed() : allowCopy),
-      ...(stream ? { sheetText: () => !!streamText } : {}),
+      ...(stream ? { sheetText: () => !!streamText, ended: () => controllerEpoch.ended } : {}),
       readCells: controllerRead,
       stylesReady: controllerStylesReady,
       reveal: controllerReveal,

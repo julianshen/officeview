@@ -137,6 +137,10 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const [failure, setFailure] = useState<{ code: string; message: string }>()
   /** The revision whose search has its final answer (or failed), for this document. */
   const [settled, setSettled] = useState<{ doc: RemoteOfficeDoc; rev: number }>()
+  // Another document drops it in the same render, before the bridge publishes: back on a document shown before (A, B,
+  // then A), an answer of A's earlier visit is not this visit's.
+  const [settledFor, setSettledFor] = useState(doc)
+  if (settledFor !== doc) { setSettledFor(doc); setSettled(undefined) }
   const [active, setActive] = useState(0)
   const [nav, setNav] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
