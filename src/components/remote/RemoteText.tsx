@@ -128,9 +128,9 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const [open, setOpen] = useState(false)
   /**
    * The find query and case asked for, and the revision of the edit that asked (the search effect runs per edit);
-   * `agent` when the viewer controller made that edit (find.setQuery), not the person.
+   * `agent` is the document the viewer controller made that edit on (find.setQuery); absent for the person's edits.
    */
-  type Asked = { query: string; cs: boolean; rev: number; agent?: true }
+  type Asked = { query: string; cs: boolean; rev: number; agent?: RemoteOfficeDoc }
   const [asked, setAsked] = useState<Asked>({ query: '', cs: false, rev: 0 })
   /** The same, moved by every edit before it commits: what the controller compares across its waits. */
   const latest = useRef<Asked>(asked)
@@ -145,15 +145,14 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const [nav, setNav] = useState(0)
   // Another document drops it in the same render, before the bridge publishes: back on a document shown before (A, B,
   // then A), an answer of A's earlier visit is not this visit's.
-  if (settledFor !== doc) {
-    setSettledFor(doc); setSettled(undefined)
-    // A query the controller set belongs to its document: on another one the bar closes, and nothing is searched there.
-    // A query the person typed stays, and is searched on the new document. Computed from state, so a repeated render
-    // of this same change asks the same; `latest` follows at commit (below), so a render never committed changes nothing.
-    if (asked.agent && asked.query) {
-      setAsked({ query: '', cs: false, rev: asked.rev + 1 }); setOpen(false)
-      setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
-    }
+  if (settledFor !== doc) { setSettledFor(doc); setSettled(undefined) }
+  // A query the controller set belongs to the document it was set on: shown with any other (after a swap, or applied
+  // late, after another document committed first), the bar closes and nothing is searched. A query the person typed
+  // stays, and is searched on the new document. Computed from state, so a repeated render asks the same; `latest`
+  // follows at commit (below), so a render never committed changes nothing.
+  if (asked.agent && asked.agent !== doc && asked.query) {
+    setAsked({ query: '', cs: false, rev: asked.rev + 1 }); setOpen(false)
+    setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
   }
   // A committed drop of the controller's query (above) moves `latest` before this commit's bridge publishes; any other
   // edit moved it already, when it was asked for.
@@ -168,7 +167,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
    * A query or case edit: the search in flight stops and its hits go at once, before the debounce; so does the previous
    * query's pending debounce, which could otherwise fire before this edit commits.
    */
-  const edit = (q: string, cs: boolean, agent?: true) => {
+  const edit = (q: string, cs: boolean, agent?: RemoteOfficeDoc) => {
     latest.current = { query: q, cs, rev: latest.current.rev + 1, ...(agent ? { agent } : {}) }
     clearTimeout(searchTimer.current); searchTimer.current = undefined
     searchAc.current?.abort(); searchAc.current = undefined
@@ -229,7 +228,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       const input = inputRef.current
       if (!q && input && input.ownerDocument.activeElement === input) root.current?.focus({ preventScroll: true })
       setOpen(q !== '')
-      if (!same) edit(q, cs, true)
+      if (!same) edit(q, cs, doc)
     },
     searchSettled: () => settled?.doc === doc && settled.rev === latest.current.rev,
     hits: () => hits,

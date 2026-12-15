@@ -163,6 +163,8 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     if (!now) return changed()
     // A stream's sheet waits for its layout only (the server formats its text).
     if (!now.stylesReady(id)) return fail('not-ready', now.sheetText ? 'the sheet is still loading; try again' : 'the table and pivot styles of the sheet are still loading; try again')
+    // Copying may have been turned off during the wait (the server's or the host's): no read, so no copy op, starts then.
+    if (!now.copyAllowed()) return unavailable()
     const abort = new AbortController()
     let off = () => {}
     // The host leaving its viewer (its layout cleanup) can come a task before the viewer's own notification: either

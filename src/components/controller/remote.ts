@@ -40,6 +40,7 @@ const notSheets = () => fail('not-a-spreadsheet', 'this document is not a spread
 const sheetPages = () => fail('not-supported', 'this stream serves sheets as pages; use text')
 const NO_HEIGHT = 'a viewer sized to its content does not scroll: the host must give the viewer a height'
 const stuck = (page: number) => fail('not-moved', `the view could not bring page ${page} into sight; ${NO_HEIGHT}`)
+const movedAway = (page: number) => fail('not-moved', `the view moved away from page ${page} during the call (a move the person made wins); call again to bring it back`)
 const atEnd = (page: number) => fail('not-moved', `page ${page} is in view, as close as the view can scroll; another page shows more of the view and stays the current one`)
 const superseded = () => fail('search-changed', 'a later search or clearSearch replaced this search; use its result')
 
@@ -115,12 +116,16 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
   /**
    * A call the sheet half answered, for the document of `epoch` (captured at dispatch): whatever it answered, a
    * document gone or a session ended meanwhile answers instead (document-changed, saying why), and so does its own
-   * document-changed while the view shows a session that ended.
+   * document-changed while the view shows a session that ended. A read's text (`reads`) is handed back only while
+   * copying is still allowed.
    */
-  const via = async <T,>(epoch: number, p: Promise<T | ViewerError>): Promise<T | ViewerError> => {
+  const via = async <T,>(epoch: number, p: Promise<T | ViewerError>, reads = false): Promise<T | ViewerError> => {
     const r = await p
-    if (!live(epoch)) return changed()
-    return typeof r === 'object' && r !== null && 'error' in r && r.error === 'document-changed' && ended(ref.current) ? over() : r
+    const now = live(epoch)
+    if (!now) return changed()
+    const failed = typeof r === 'object' && r !== null && 'error' in r
+    if (reads && !failed && !now.copyAllowed()) return unavailable()
+    return failed && (r as ViewerError).error === 'document-changed' && ended(ref.current) ? over() : r
   }
   /** A bridge handed across an await, re-acquired: the current bridge of the same document, or document-changed. */
   const fresh = (x: Bridge | ViewerError): Bridge | ViewerError => ('error' in x ? x : live(x.epoch) ?? changed())
@@ -315,7 +320,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     async text(target, opts = {}) {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return via(b.epoch, sheets.text(target, opts))
+      if (b.type === 'sheet') return via(b.epoch, sheets.text(target, opts), true)
       const epoch = b.epoch
       const page = pageOf(b, target)
       if (typeof page !== 'number') return page
@@ -325,9 +330,11 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
         const moved = await reach(b, page)
         if ('error' in moved) return moved
       }
-      // The copy goes to the call's document only, re-acquired after the reveal's wait.
+      // The copy goes to the call's document only, re-acquired after the reveal's wait, and only while the page it
+      // revealed still shows.
       const from = unitsAt(epoch)
       if ('error' in from) return from
+      if (opts.reveal && !shows(from, page)) return movedAway(page)
       if (!from.copyAllowed()) return unavailable()
       const got = await copy(from, epoch, page)
       // Whatever the op answered, a document gone or copying turned off meanwhile answers first.
@@ -341,7 +348,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     async cells(sheet, range, opts) {
       const b = fresh(await ready())
       if ('error' in b) return b
-      if (b.type === 'sheet') return via(b.epoch, sheets.cells(sheet, range, opts))
+      if (b.type === 'sheet') return via(b.epoch, sheets.cells(sheet, range, opts), true)
       return KIND[b.kind()] === 'sheets' ? sheetPages() : notSheets()
     },
 
@@ -387,7 +394,8 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
       if ('error' in moved) return moved
       // The position is the call's document's, re-acquired after the wait.
       const now = unitsAt(epoch)
-      return 'error' in now ? now : position(now)
+      if ('error' in now) return now
+      return shows(now, page) ? position(now) : movedAway(page)
     },
 
     where,

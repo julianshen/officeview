@@ -8,7 +8,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { createRef, StrictMode } from 'react'
+import { createRef, startTransition, StrictMode } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { OfficeDoc } from '../../src/components/OfficeDoc'
 import RemoteDocView from '../../src/components/remote/RemoteDocView'
 import { SEARCH_DEBOUNCE_MS } from '../../src/components/remote/RemoteText'
@@ -1510,5 +1512,99 @@ describe('Codex round 1 (units): a controller query does not follow the document
     await waitFor(() => expect(b.search).toHaveBeenCalledTimes(1))
     expect(b.search.mock.calls[0]![0]).toBe('mine')
     expect(input(v)!.value).toBe('mine')
+  })
+})
+
+describe('Codex round 2 (units)', () => {
+  function rig() {
+    const ref: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const c: ViewerController = createRemoteController(ref, { n: 0, up: true })
+    const publish = (b: RemoteBridge | SheetBridge | null) => act(() => { ref.current = b; hubOf(ref).notify() })
+    return { ref, c, publish }
+  }
+  /** Reaches unit 1 once scrolled; reach's own last read queues `gap`, which runs before the caller resumes. */
+  function reaching(ref: { current: RemoteBridge | SheetBridge | null }, gap: (s: { away: boolean }) => void) {
+    const state = { scrolled: false, reads: 0, away: false }
+    const b = unitsBridge(ref, 1, {
+      scrollToUnit: () => { state.scrolled = true },
+      currentUnit: () => {
+        if (!state.scrolled || state.away) return 0
+        if (++state.reads === 2) queueMicrotask(() => gap(state))
+        return 1
+      },
+      unitInView: (u) => (state.scrolled && !state.away ? u === 1 : u === 0),
+      copy: vi.fn(async (r: RemoteRange) => ('anchor' in r ? `unit ${r.anchor.unit}` : '')),
+    })
+    return b
+  }
+
+  it('Minor 1: the person scrolling away after goTo reached its page, before goTo resumes: not-moved, not their page', async () => {
+    const { ref, c, publish } = rig()
+    publish(reaching(ref, (s) => { s.away = true }))
+    const got = await c.goTo({ page: 1 })
+    expect(got).toMatchObject({ error: 'not-moved' })
+    expect((got as { message: string }).message).toContain('moved away from page 1')
+  })
+
+  it('Minor 1: the same before a text reveal resumes: not-moved, no copy op', async () => {
+    const { ref, c, publish } = rig()
+    const b = reaching(ref, (s) => { s.away = true })
+    publish(b)
+    expect(await c.text({ page: 1 }, { reveal: true })).toMatchObject({ error: 'not-moved' })
+    expect(b.copy).not.toHaveBeenCalled()
+  })
+
+  it('Important 1: copy turned off after the sheet half\'s last check, before the result is handed back: text-unavailable', async () => {
+    const { ref, c, publish } = rig()
+    const state = { allowed: true, read: false, queued: false }
+    const b: SheetBridge = {
+      ...sheetBridge(ref, 1),
+      copyAllowed: () => {
+        if (state.read && !state.queued) { state.queued = true; queueMicrotask(() => { state.allowed = false }) }
+        return state.allowed
+      },
+      readCells: async () => { state.read = true; return { cells: [{ row: 0, col: 0, text: 'secret' }], truncated: false } },
+    }
+    publish(b)
+    const got = await c.cells('Tiles', 'A1')
+    expect(got).toMatchObject({ error: 'text-unavailable' })
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
+  it('Minor 2: a scroller entirely left of the window: a wide canvas straddling the window edge is not in view, goTo is not-moved', async () => {
+    const { c, v } = await mount(fakeDoc())
+    const base = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      const r = base.call(this)
+      const el = this as HTMLElement
+      if (el === scroller(v)) return rect(r.top, r.bottom, -500, 200)
+      if (el.dataset?.unit !== undefined) return rect(r.top, r.bottom, -100, 400)
+      return r
+    })
+    expect(await c.goTo({ page: 0 })).toMatchObject({ error: 'not-moved' })
+  })
+
+  it('Important 2: a controller query on A not yet committed when B commits first: B is never searched', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    const link: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<RemoteDocView document={asRemote(a)} controllerRef={link} />) })
+      const bridge = link.current as RemoteBridge
+      expect(bridge.type).toBe('units')
+      // The controller's edit is queued at a lower priority (a transition); the host commits B synchronously first.
+      startTransition(() => bridge.setQuery('alpha', false))
+      flushSync(() => { root.render(<RemoteDocView document={asRemote(b)} controllerRef={link} />) })
+      await act(async () => {})
+      await act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 100)) })
+      expect(b.search).not.toHaveBeenCalled()
+      expect(a.search).not.toHaveBeenCalled()
+      expect(host.querySelector('input[aria-label="Search document"]')).toBeNull()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
   })
 })

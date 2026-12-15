@@ -282,6 +282,12 @@ function seenBox(view: HTMLElement) {
   return { top, bottom, left, right, height: bottom - top, width: right - left }
 }
 
+/** Whether two client boxes share an area: a positive width and height (a box of zero width, such as the visible part
+ * of a view entirely outside the window, shares none). */
+function overlaps(a: { top: number; bottom: number; left: number; right: number }, b: { top: number; bottom: number; left: number; right: number }): boolean {
+  return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0
+}
+
 /**
  * The controller's current unit: the one with the most pixels the person can see, ties to the first, as the paged
  * viewer's page tracking (paged/pageTracking.ts). A unit shorter than half the view scrolled to the top is the current one.
@@ -335,7 +341,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       const top = cr.top + (b ? b.y * sy : 0), left = cr.left + (b ? b.x * sx : 0)
       return { view: seenBox(r), top, bottom: b ? top + b.height * sy : cr.bottom, left, right: b ? left + b.width * sx : cr.right }
     }
-    const across = (box: NonNullable<ReturnType<typeof boxOf>>) => box.right > box.view.left && box.left < box.view.right
+    const across = (box: NonNullable<ReturnType<typeof boxOf>>) => Math.min(box.right, box.view.right) - Math.max(box.left, box.view.left) > 0
     const bridge: RemoteBridge = {
       type: 'units',
       get epoch() { return mine.epoch },
@@ -351,7 +357,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
         const r = scroller.current, c = canvases.current[i]
         if (!r || !c) return false
         const a = seenBox(r), b = c.getBoundingClientRect()
-        return b.bottom > a.top && b.top < a.bottom && b.right > a.left && b.left < a.right
+        return overlaps(a, b)
       },
       presenting: () => view.presenting && !mine.ended,
       searchAllowed: () => doc.manifest.can.search,
@@ -377,7 +383,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       },
       hitInView: (i) => {
         const box = boxOf(i)
-        return !!box && box.bottom > box.view.top && box.top < box.view.bottom && across(box)
+        return !!box && Math.min(box.bottom, box.view.bottom) - Math.max(box.top, box.view.top) > 0 && across(box)
       },
       subscribe: hub.subscribe,
     }

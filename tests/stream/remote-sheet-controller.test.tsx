@@ -455,3 +455,30 @@ describe('Codex round 1 on a tiles-mode stream: a controller query does not foll
     expect(box?.value ?? '').toBe('')
   })
 })
+
+describe('Codex round 2 on a tiles-mode stream', { timeout: 30_000 }, () => {
+  it('Important 1: the host turning allowCopy off while a never-shown sheet\'s layout loads: text-unavailable, no copy op', async () => {
+    const gate = deferred<StreamSheetLayout>()
+    const { doc, view } = fakeDoc({ layout: (id) => (id === '1' ? gate.promise : Promise.resolve(wire(id))) })
+    view.copy.mockImplementation(async () => tsvOf([['a', 'b'], ['c', 'd']]))
+    const { v, c, ref } = await mount(doc)
+    const pending = c.cells('Second', 'A1:C3')
+    await waitFor(() => expect(doc.sheets.layout).toHaveBeenCalledWith('1', expect.anything()))
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(doc)} allowCopy={false} />)
+    await act(async () => { gate.resolve(wire('1')) })
+    expect(await pending).toMatchObject({ error: 'text-unavailable' })
+    expect(view.copy).not.toHaveBeenCalled()
+  })
+
+  it('Important 1: the server turning copy off (no re-render) while the layout loads: text-unavailable, no copy op', async () => {
+    const gate = deferred<StreamSheetLayout>()
+    const { doc, view } = fakeDoc({ layout: (id) => (id === '1' ? gate.promise : Promise.resolve(wire(id))) })
+    const { c } = await mount(doc)
+    const pending = c.cells('Second', 'A1:C3')
+    await waitFor(() => expect(doc.sheets.layout).toHaveBeenCalledWith('1', expect.anything()))
+    doc.manifest = { ...doc.manifest, can: { ...doc.manifest.can, copy: false } }
+    await act(async () => { gate.resolve(wire('1')) })
+    expect(await pending).toMatchObject({ error: 'text-unavailable' })
+    expect(view.copy).not.toHaveBeenCalled()
+  })
+})

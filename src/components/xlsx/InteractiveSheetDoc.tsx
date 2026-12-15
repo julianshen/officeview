@@ -3589,6 +3589,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       active: first, anchor: first,
       ranges: [{ rows: { kind: 'intervals', intervals: [{ r0: first.row, r1: before.rows[before.rows.length - 1]! }] }, cols: [{ c0: first.col, c1: before.cols[before.cols.length - 1]! }] }],
     }
+    // The op is the person's copy (audited, counted): never sent once the controller's permission is gone.
+    if (props.remoteChrome?.copyAllowed && !props.remoteChrome.copyAllowed()) throw refuse('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
     let tsv: string
     try { tsv = await ops.copy(sheetId, selection) } catch (error) { throw viewerErrorOf(error) }
     if (signal.aborted) throw new DOMException('the read was cancelled', 'AbortError')
