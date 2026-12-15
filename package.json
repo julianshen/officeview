@@ -88,7 +88,9 @@
     "smoke:omml": "bun packages/omml/scripts/smoke-pack.ts",
     "test:omml": "vitest run --config packages/omml/vitest.config.ts",
     "test:omml:golden": "OMML_GOLDEN=1 vitest run --config packages/omml/vitest.config.ts tests/golden.test.ts",
-    "typecheck:omml": "tsc -p packages/omml/tsconfig.json && tsc -p packages/omml/tsconfig.test.json"
+    "typecheck:omml": "tsc -p packages/omml/tsconfig.json && tsc -p packages/omml/tsconfig.test.json",
+    "test:assistant": "vitest run --config packages/assistant/vitest.config.ts",
+    "typecheck:assistant": "tsc -p packages/assistant/tsconfig.json && tsc -p packages/assistant/tsconfig.test.json"
   },
   "peerDependencies": {
     "react": ">=18"

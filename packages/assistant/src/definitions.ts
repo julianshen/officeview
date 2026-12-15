@@ -1,0 +1,98 @@
+import type { DocumentToolsLimits, ToolDefinition } from './types'
+
+const pageNumber = { type: 'integer', minimum: 1, description: 'Page number, counting from 1.' }
+const slideNumber = { type: 'integer', minimum: 1, description: 'Slide number, counting from 1.' }
+const sheetName = { type: 'string', description: 'Sheet name, exactly as get_outline lists it.' }
+const sheetNumber = { type: 'integer', minimum: 1, description: 'Sheet number, counting from 1 in the order get_outline lists them.' }
+
+function schema(properties: Record<string, unknown>, required?: string[]): Record<string, unknown> {
+  return required ? { type: 'object', properties, required, additionalProperties: false } : { type: 'object', properties, additionalProperties: false }
+}
+
+export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[] {
+  return [
+    {
+      name: 'get_outline',
+      description:
+        `Lists the open document: its kind, how many pages, slides or sheets it has, and its headings, slide titles or sheet names (at most ${limits.outlineItems}, with a truncated flag). ` +
+        `Reads text but does not move the person's view. Call it first to learn the numbers and names the other tools take. ` +
+        `copyAllowed false means the document's text is protected and no tool will return it.`,
+      input_schema: schema({}),
+    },
+    {
+      name: 'get_text',
+      description:
+        `Returns the text of one page of a document or one slide of a deck. Pass exactly one of page or slide. ` +
+        `Reads text and does not move the person's view unless reveal is true, which scrolls to it. ` +
+        `Returns at most ${limits.textChars} characters; when truncated is true, call again with offset set to next_offset. ` +
+        `Each call reads the page again and, on a streamed document, counts against the server's copy quota. ` +
+        `To find a word, use \`search\` before reading pages one by one. For sheets use \`get_cells\`.`,
+      input_schema: schema(
+        {
+          page: pageNumber,
+          slide: slideNumber,
+          offset: { type: 'integer', minimum: 0, description: 'Character position to continue from, taken from a previous next_offset. Default 0.' },
+          reveal: { type: 'boolean', description: "Set true to also move the person's view to this page. Default false." },
+        },
+      ),
+    },
+    {
+      name: 'get_cells',
+      description:
+        `Returns the non-empty cells of a range in a spreadsheet, as displayed, in row order, with cell references like B2. Pass exactly one of sheet (name) or sheet_number, and a range such as A1:D20. ` +
+        `Reads cell text and does not move the person's view unless reveal is true. Returns at most ${limits.cells} cells; when truncated is true, ask for a smaller range. ` +
+        `Formula cells whose value cannot be shown are listed as unavailable. To find a value, use \`search\` first.`,
+      input_schema: schema(
+        {
+          sheet: sheetName,
+          sheet_number: sheetNumber,
+          range: { type: 'string', description: 'An A1 cell or range, for example B2 or A1:D20.' },
+          reveal: { type: 'boolean', description: "Set true to also move the person's view to this range. Default false." },
+        },
+        ['range'],
+      ),
+    },
+    {
+      name: 'search',
+      description:
+        `Searches the whole document for text and returns the total and up to ${limits.searchMatches} matches, each with a 1-based match number, its page, sheet or cell, and a short snippet. ` +
+        `Reads text and moves the person's view: the matches are highlighted for them. ` +
+        `Use it to locate a word before reading anything, then \`show_match\` to bring one match into view or \`get_text\` to read its page.`,
+      input_schema: schema(
+        {
+          query: { type: 'string', description: 'The text to look for. Plain text, not a pattern.' },
+          case_sensitive: { type: 'boolean', description: 'Set true to match case. Default false.' },
+        },
+        ['query'],
+      ),
+    },
+    {
+      name: 'show_match',
+      description:
+        `Scrolls the person's view to one match of the last \`search\` and highlights it. Takes the 1-based match number from that search. ` +
+        `Moves the person's view and reads no text. If the document or the search has changed since, it says so and you should search again.`,
+      input_schema: schema({ match: { type: 'integer', minimum: 1, description: 'Match number from the last search, counting from 1.' } }, ['match']),
+    },
+    {
+      name: 'go_to',
+      description:
+        `Moves the person's view to a page, slide or sheet. Pass exactly one of page, slide, sheet (name) or sheet_number. ` +
+        `Moves the person's view and reads no text. To read a page without moving the view, use \`get_text\`.`,
+      input_schema: schema({ page: pageNumber, slide: slideNumber, sheet: sheetName, sheet_number: sheetNumber }),
+    },
+    {
+      name: 'slideshow',
+      description:
+        `Controls the slideshow of a presentation: start, next, previous, go_to (needs slide) or exit. ` +
+        `Moves the person's view and reads no text. Starting may need the person to press Present; the result says so. ` +
+        `next, previous, go_to and exit work only while a show is running. Slide numbers count from 1.`,
+      input_schema: schema(
+        {
+          action: { type: 'string', enum: ['start', 'next', 'previous', 'go_to', 'exit'], description: 'What to do. go_to needs slide; start may take slide to begin there.' },
+          slide: { type: 'integer', minimum: 1, description: 'Slide number, counting from 1. Required for go_to, optional for start.' },
+        },
+        ['action'],
+      ),
+    },
+  ]
+}
