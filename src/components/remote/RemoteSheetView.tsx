@@ -10,10 +10,12 @@
  * - **Stage 4b** (`manifest.sheetView === 1`): the viewer selects, resizes and fits as local mode does; search is always
  *   on, copy follows `can.copy` and the grid's text follows `caps.a11y` (both re-read on every manifest change), each
  *   answered by the server (S4 §6.7, P10, P15).
+ * - **Controller** (LLM assistant Stage 2b): the host's controller ref reaches the viewer, which publishes its
+ *   SheetBridge; `cells` reads through the server copy op, as the person's copy (InteractiveSheetDoc `streamRead`).
  * - **Print** is the server's static per-sheet units through `RemoteOfficeDoc.print` (the Stage 3b flow; the range
  *   picker counts sheets), started from the viewer's toolbar or Ctrl/Cmd+P; the viewer's screen never prints.
  */
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from 'react'
 import InteractiveSheetDoc, { type SheetFrameStats } from '../xlsx/InteractiveSheetDoc'
 import { StreamWorkbook, streamShellDoc } from '../xlsx/streamWorkbook'
 import type { XlsxDocument } from '../../xlsx/types'
@@ -22,6 +24,8 @@ import type { ThemeMode } from '../theme'
 import { useRemotePrint } from './RemotePrint'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 import { copyFailure } from './RemoteText'
+import type { RemoteBridge } from '../controller/remoteBridge'
+import type { SheetBridge } from '../controller/sheetBridge'
 
 export interface RemoteSheetViewProps {
   document: RemoteOfficeDoc
@@ -33,6 +37,8 @@ export interface RemoteSheetViewProps {
   title?: string
   /** @internal The viewer's frame stats (the stream harness page). */
   onFrame?: (stats: SheetFrameStats) => void
+  /** @internal The host's controller link (OfficeDoc): the sheet viewer publishes its SheetBridge on it. */
+  controllerRef?: RefObject<RemoteBridge | SheetBridge | null>
 }
 
 interface StreamShell { doc: XlsxDocument; source: StreamWorkbook }
@@ -52,7 +58,7 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 }
 
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
-  const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame } = props
+  const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame, controllerRef } = props
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
@@ -75,7 +81,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
       {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
-        allowCopy={allowCopy} showSearch={sheetView}
+        allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
         remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y }} />
     </div>
   )

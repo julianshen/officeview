@@ -143,9 +143,15 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   /** Set by the person's Ctrl/Cmd+F: only they move focus into the bar as it opens. */
   const grab = useRef(false)
   const searchAc = useRef<AbortController | undefined>(undefined)
-  /** A query or case edit: the search in flight stops and its hits go at once, before the debounce. */
+  /** The pending debounce of the committed query's search. */
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /**
+   * A query or case edit: the search in flight stops and its hits go at once, before the debounce; so does the previous
+   * query's pending debounce, which could otherwise fire before this edit commits.
+   */
   const edit = (q: string, cs: boolean) => {
     latest.current = { query: q, cs, rev: latest.current.rev + 1 }
+    clearTimeout(searchTimer.current); searchTimer.current = undefined
     searchAc.current?.abort(); searchAc.current = undefined
     setAsked(latest.current)
     setHits([]); setDone(undefined); setFailure(undefined); setActive(0)
@@ -158,7 +164,8 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     const settle = () => setSettled({ doc, rev })
     if (!open || query === '') { setHits([]); setDone(undefined); settle(); return }
     if (query.length > MAX_QUERY_UNITS) { setHits([]); setDone(undefined); setFailure({ code: 'query-too-long', message: 'query too long' }); settle(); return }
-    const t = setTimeout(() => {
+    const t = searchTimer.current = setTimeout(() => {
+      searchTimer.current = undefined
       const ac = new AbortController()
       searchAc.current = ac
       setHits([]); setDone(undefined); setActive(0)
@@ -196,12 +203,14 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     caseSensitive: () => latest.current.cs,
     setQuery(q, cs) {
       const l = latest.current
-      if (q === l.query && cs === l.cs && !(settled?.doc === doc && settled.rev === l.rev && failure)) return
+      const same = q === l.query && cs === l.cs && !(settled?.doc === doc && settled.rev === l.rev && failure)
+      // The same query is no edit; clearing still closes a bar the person opened and left empty.
+      if (same && (q !== '' || !open)) return
       // A controller closing the bar keeps focus in the view when it was in the bar.
       const input = inputRef.current
       if (!q && input && input.ownerDocument.activeElement === input) root.current?.focus({ preventScroll: true })
       setOpen(q !== '')
-      edit(q, cs)
+      if (!same) edit(q, cs)
     },
     searchSettled: () => settled?.doc === doc && settled.rev === latest.current.rev,
     hits: () => hits,

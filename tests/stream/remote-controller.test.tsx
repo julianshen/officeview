@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { createRef, StrictMode } from 'react'
 import { OfficeDoc } from '../../src/components/OfficeDoc'
 import RemoteDocView from '../../src/components/remote/RemoteDocView'
+import { SEARCH_DEBOUNCE_MS } from '../../src/components/remote/RemoteText'
 import type { OfficeViewerHandle, PresentPlatform, SlideShowSession } from '../../src/components/present'
 import { remoteShowLoader } from '../../src/stream/remote/present-start'
 import type { RemoteShowStart } from '../../src/stream/remote/show'
@@ -81,14 +82,17 @@ const platform = (): PresentPlatform => ({
   open: () => null,
 })
 
-const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top, left: 0, right: W, width: W, x: 0, y: top, toJSON() {} }) as DOMRect
+const rect = (top: number, bottom: number, left = 0, width = W) => ({ top, bottom, height: bottom - top, left, right: left + width, width, x: left, y: top, toJSON() {} }) as DOMRect
+/** The view's width: as wide as a unit unless a test narrows it (units then scroll sideways by scrollLeft). */
+let viewW = W
 beforeEach(() => {
+  viewW = W
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const el = this as HTMLElement
     const root = el.closest('[data-officeview-root]') as HTMLElement | null
-    if (el.dataset?.unit === undefined || !root) return rect(0, VIEW)
+    if (el.dataset?.unit === undefined || !root) return rect(0, VIEW, 0, viewW)
     const top = GAP + Number(el.dataset.unit) * (H + GAP) - root.scrollTop
-    return rect(top, top + H)
+    return rect(top, top + H, -root.scrollLeft)
   })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -962,5 +966,64 @@ describe('Task 1 review follow-ups', () => {
     const m = await mount(doc)
     await doc.end(new StreamSessionError('revoked'))
     expect(m.c.where()).toEqual({ kind: 'slides', page: 0, count: 3, presenting: false })
+  })
+})
+
+describe('Task 2 review follow-ups', () => {
+  it('m1: clearSearch closes a find bar the person opened and left empty', async () => {
+    const { v, c } = await mount(fakeDoc())
+    fireEvent.keyDown(scroller(v), { key: 'f', ctrlKey: true })
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    expect(input(v)!.value).toBe('')
+    act(() => c.clearSearch())
+    await waitFor(() => expect(input(v)).toBeNull())
+  })
+
+  it('m2: an edit before the next commit cancels the previous query\'s pending debounce: no search for the old query', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    const { v, c } = await mount(doc)
+    fireEvent.keyDown(scroller(v), { key: 'f', ctrlKey: true })
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    fireEvent.change(input(v)!, { target: { value: 'alpha' } })
+    // The clear's edit has not committed when alpha's debounce would fire.
+    await act(async () => { c.clearSearch(); await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 50)) })
+    await act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 50)) })
+    expect(doc.search).not.toHaveBeenCalled()
+    expect(input(v)).toBeNull()
+  })
+
+  it('m6: showMatch scrolls a hit off screen sideways into the view, centred; one it cannot reach is not-moved', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50), { unit: 0, rects: [{ x: 150, y: 60, width: 20, height: 10 }] }] })
+    const { v, c } = await mount(doc)
+    viewW = 100
+    await c.search('alpha')
+    expect(await c.showMatch(1)).toEqual({ page: 0 })
+    // Hit 1's box (x 150..170) is centred in the 100 px wide view.
+    expect(scroller(v).scrollLeft).toBe(160 - 50)
+    expect(await c.showMatch(0)).toEqual({ page: 0 })
+    expect(scroller(v).scrollLeft).toBe(0)
+    Object.defineProperty(scroller(v), 'scrollLeft', { configurable: true, get: () => 0, set: () => {} })
+    expect(await c.showMatch(1)).toMatchObject({ error: 'not-moved' })
+  })
+
+  it('m7: a resume restarting the search during the search wait: the re-delivered result, not an empty one', async () => {
+    const doc = fakeDoc()
+    const gate = deferred<void>()
+    doc.search.mockImplementation(async (_q: string, o?: SearchOpts) => {
+      o?.onHits?.([hit(0, 50)])
+      await gate.promise
+      // The session resumed: the server restarts the search and delivers its hits again.
+      o?.onHits?.([])
+      o?.onHits?.([hit(0, 50), hit(1, 50)])
+      return { total: 2, truncated: false }
+    })
+    const { c } = await mount(doc)
+    const pending = c.search('alpha')
+    await waitFor(() => expect(doc.search).toHaveBeenCalled())
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    gate.resolve()
+    expect(await pending).toEqual({ query: 'alpha', total: 2, matches: [{ index: 0, page: 0 }, { index: 1, page: 1 }] })
   })
 })

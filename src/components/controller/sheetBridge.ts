@@ -26,15 +26,25 @@ export interface SheetBridge {
   activeCell(): { row: number; col: number } | undefined
   copyAllowed(): boolean
   /**
+   * A tiles-mode stream only: whether its session serves sheet text (find and copy, `manifest.sheetView === 1`).
+   * Absent on in-memory and worker-backed viewers, which always do.
+   */
+  sheetText?(): boolean
+  /**
    * Displayed text of non-empty visible cells in rect, row-major; `unavailable` lists visible formula cells whose value
    * is unavailable (present only when there are some). Both count toward `max`. In-memory and worker-backed alike.
    * The text is read whatever copy permission is: the caller checks it. In memory, a sheet never shown has its table
    * and pivot styles built first; one whose styles cannot load rejects.
+   *
+   * A tiles-mode stream reads through one server copy op: `max` bounds the area asked (visible rows × visible columns,
+   * whole rows, within the used extent), not the non-empty cells; there is no `unavailable`. It rejects with the
+   * controller's error itself (`{ error, message }`): `sorted-view` under a sort, the copy op's refusals mapped.
    */
   readCells(id: string, rect: { top: number; left: number; bottom: number; right: number }, max: number, signal: AbortSignal): Promise<{ cells: Array<{ row: number; col: number; text: string }>; unavailable?: Array<{ row: number; col: number }>; truncated: boolean }>
   /**
    * Whether readCells of sheet `id` formats as the painter does now: a worker-backed sheet's table and pivot styles have
-   * loaded (asking starts their load). Always true in memory, where readCells builds them.
+   * loaded (asking starts their load). Always true in memory, where readCells builds them. A tiles-mode stream has no
+   * local styles (the server formats its text): true once the sheet's layout has loaded (asking starts its load).
    */
   stylesReady(id: string): boolean
   /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */

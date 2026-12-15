@@ -59,9 +59,12 @@ export interface RemoteBridge {
   searchError(): string | undefined
   /** Index into hits(), or -1. */
   activeHit(): number
-  /** Makes hit i active, as the bar's next/prev, and centres it in the view's own scroller (never its ancestors). */
+  /**
+   * Makes hit i active, as the bar's next/prev, and centres it in the view's own scroller (never its ancestors):
+   * vertically, and sideways when it is off screen sideways.
+   */
   setActiveHit(i: number): void
-  /** Whether hit i's first box is inside the view. */
+  /** Whether hit i's first box is inside the view, vertically and sideways. */
   hitInView(i: number): boolean
   /** Called after each commit, each scroll of the view, and when the viewer unmounts. */
   subscribe(fn: () => void): () => void

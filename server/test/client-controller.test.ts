@@ -3,15 +3,22 @@
  * page's corner points (controller/remoteText.ts pageRange), against the real server. Pins the spike's findings: a
  * page's text exactly, a paragraph crossing a page break split at the break, a slide's boxes top to bottom, a table's
  * cells in reading order; and the error mapping of the copy op's refusals.
+ *
+ * Task 3 (tiles-mode sheets): a `cells` read is one `sheet-copy` of the clipped rectangle (clipSheetArea), its TSV
+ * mapped back to source cells (sheetCellsOf) by the visible rows and columns: a hidden row, a hidden column, a merged
+ * range and a field holding a tab and a newline.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { buildDocx, buildPptx } from '../../src/testdata/ooxml-builders'
+import { buildDocx, buildPptx, buildXlsx } from '../../src/testdata/ooxml-builders'
 import { openRemoteDocument } from '../../src/stream/remote/open'
 import type { RemoteOfficeDoc } from '../../src/stream/remote/remote-doc'
-import { pageRange, viewerErrorOf } from '../../src/components/controller/remoteText'
+import { clipSheetArea, pageRange, sheetCellsOf, viewerErrorOf } from '../../src/components/controller/remoteText'
+import { CELLS_MAX } from '../../src/components/controller/cells'
+import type { StreamSheetLayout } from '../../src/stream/sheet-wire'
 import type { AuthDecision } from '../src/hooks'
 import { serverBackend } from '../src/backend'
 import { ORIGIN, disposePool, start } from './harness'
+import { patchSheetXml, patchXlsx, setRowAttrs } from './sheet-fixtures'
 
 afterAll(async () => { await disposePool() })
 const backend = serverBackend()
@@ -97,6 +104,49 @@ describe('viewerErrorOf over the real refusals', () => {
     expect(doc.manifest.can.copy).toBe(false)
     const e = await pageText(doc, 0).then(() => undefined, viewerErrorOf)
     expect(e?.error).toBe('text-unavailable')
+    stop()
+  }, 60_000)
+})
+
+describe('a tiles-mode cells read through the server copy op (clipSheetArea, sheetCellsOf)', () => {
+  /**
+   * Sheet "Data", A1:E4: row 2 hidden, column B hidden (zero width), C1:D1 merged. A3 holds a tab, C3 a newline, D3
+   * quotes; A4 a number.
+   */
+  async function workbook() {
+    const strings = ['alpha', 'secret-b1', 'merged', 'e1', 'secret-a2', 'secret-c2', 'tab\there', 'secret-b3', 'line\nbreak', 'quote "q"', 'end']
+    const s = (text: string) => ({ t: 's' as const, v: strings.indexOf(text) })
+    const bytes = await buildXlsx([{
+      name: 'Data',
+      cols: '<col min="2" max="2" width="12" hidden="1" customWidth="1"/>',
+      merges: ['C1:D1'],
+      rows: [
+        { r: 1, cells: [{ ref: 'A1', ...s('alpha') }, { ref: 'B1', ...s('secret-b1') }, { ref: 'C1', ...s('merged') }, { ref: 'E1', ...s('e1') }] },
+        { r: 2, cells: [{ ref: 'A2', ...s('secret-a2') }, { ref: 'C2', ...s('secret-c2') }] },
+        { r: 3, cells: [{ ref: 'A3', ...s('tab\there') }, { ref: 'B3', ...s('secret-b3') }, { ref: 'C3', ...s('line\nbreak') }, { ref: 'D3', ...s('quote "q"') }] },
+        { r: 4, cells: [{ ref: 'A4', v: 42 }, { ref: 'E4', ...s('end') }] },
+      ],
+    }], strings)
+    return patchXlsx(bytes, (zip) => patchSheetXml(zip, 0, (xml) => setRowAttrs(xml, [2], { hidden: '1' })))
+  }
+  const inRuns = (runs: StreamSheetLayout['collapsedRows'], i: number) => runs.some((r) => i >= r.start && i <= r.end)
+
+  test('the mapped cells are the visible cells the person would copy, by source ref', async () => {
+    const { doc, stop } = await open({ doc: await workbook(), policy: FULL })
+    const sheets = doc.sheets!
+    expect(doc.manifest.sheetView).toBe(1)
+    const sheetId = sheets.list[0]!.sheetId
+    const layout = await sheets.layout(sheetId)
+    const area = clipSheetArea({ top: 0, left: 0, bottom: 9, right: 9 }, layout.used, (r) => !inRuns(layout.collapsedRows, r), (c) => !inRuns(layout.collapsedCols, c), CELLS_MAX)
+    expect(area).toEqual({ rows: [0, 2, 3], cols: [0, 2, 3, 4], truncated: false })
+    // The person's copy of the same rectangle: one range, the hidden row and column inside it.
+    const tsv = await sheets.view!.copy(sheetId, layout.viewGen, { active: [0, 0], anchor: [0, 0], ranges: [{ rows: [[0, 3]], cols: [[0, 4]] }] })
+    const cells = sheetCellsOf(tsv, area.rows, area.cols)
+    expect(cells).toEqual([
+      { row: 0, col: 0, text: 'alpha' }, { row: 0, col: 2, text: 'merged' }, { row: 0, col: 4, text: 'e1' },
+      { row: 2, col: 0, text: 'tab\there' }, { row: 2, col: 2, text: 'line\nbreak' }, { row: 2, col: 3, text: 'quote "q"' },
+      { row: 3, col: 0, text: '42' }, { row: 3, col: 4, text: 'end' },
+    ])
     stop()
   }, 60_000)
 })

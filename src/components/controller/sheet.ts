@@ -26,6 +26,10 @@ const fail = (error: ViewerError['error'], message: string): ViewerError => ({ e
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
 const notReady = () => fail('not-ready', 'the viewer is still loading; try again')
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
+/** A tiles-mode stream whose session serves no sheet text. */
+const noSheetText = (b: SheetBridge) => (b.sheetText && !b.sheetText() ? fail('not-supported', 'this stream does not serve sheet text') : undefined)
+/** A stream read's own rejection: the controller's error, as the viewer mapped it. */
+const isViewerError = (e: unknown): e is ViewerError => typeof (e as { error?: unknown } | null)?.error === 'string' && typeof (e as { message?: unknown }).message === 'string'
 
 type Hit = ReturnType<SheetBridge['hits']>[number]
 /** A match's identity: the same cell and offset, wherever the page lists it. */
@@ -162,6 +166,7 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     })
     const reading = now.readCells(id, rect, CELLS_MAX, abort.signal).catch((e: unknown): ViewerError => {
       if (abort.signal.aborted || !live(epoch)) return changed()
+      if (isViewerError(e)) return e
       return fail('not-ready', `the sheet could not be read: ${e instanceof Error ? e.message : String(e)}; try again`)
     })
     return Promise.race([reading, gone]).finally(() => off())
@@ -263,6 +268,8 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     async cells(sheet, range, opts = {}) {
       const b = fresh(await ready())
       if ('error' in b) return b
+      const refused = noSheetText(b)
+      if (refused) return refused
       if (!b.copyAllowed()) return unavailable()
       const target = sheetOf(b, sheet)
       if ('error' in target) return target
@@ -293,6 +300,8 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
       const start = ref.current?.queryRev() ?? 0
       let b = fresh(await ready())
       if ('error' in b) return b
+      const refused = noSheetText(b)
+      if (refused) return refused
       const epoch = b.epoch
       if (b.queryRev() !== start && !(mine?.epoch === epoch && mine.rev === b.queryRev())) return lost(b)
       // The controller's own latest query, asked for but not shown yet: this call decides whether to set its query on
@@ -341,7 +350,8 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
         const page = sheets.findIndex((s) => s.id === h.sheetId)
         const match: ViewerMatch = { index, page: Math.max(0, page), cell: formatA1(h) }
         if (page >= 0) match.sheet = sheets[page].name
-        if (copy) match.snippet = around(h.text, h.start, h.end)
+        // A stream's hits are positions only: no text, no snippet.
+        if (copy && h.text) match.snippet = around(h.text, h.start, h.end)
         return match
       })
       return { query, total: now.totalKnown() ?? hits.length, matches }

@@ -294,10 +294,11 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
     const boxOf = (i: number) => {
       const hit = find.hits()[i], r = scroller.current, c = hit && canvases.current[hit.unit], u = hit && doc.manifest.units.list[hit.unit]
       if (!r || !c || !u) return undefined
-      const cr = c.getBoundingClientRect(), s = u.h ? cr.height / u.h : 1, b = hit.rects[0]
-      const top = cr.top + (b ? b.y * s : 0)
-      return { view: r.getBoundingClientRect(), top, bottom: b ? top + b.height * s : cr.bottom }
+      const cr = c.getBoundingClientRect(), sy = u.h ? cr.height / u.h : 1, sx = u.w ? cr.width / u.w : 1, b = hit.rects[0]
+      const top = cr.top + (b ? b.y * sy : 0), left = cr.left + (b ? b.x * sx : 0)
+      return { view: r.getBoundingClientRect(), top, bottom: b ? top + b.height * sy : cr.bottom, left, right: b ? left + b.width * sx : cr.right }
     }
+    const across = (box: NonNullable<ReturnType<typeof boxOf>>) => box.right > box.view.left && box.left < box.view.right
     const bridge: RemoteBridge = {
       type: 'units',
       get epoch() { return mine.epoch },
@@ -328,13 +329,17 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       setActiveHit: (i) => {
         find.setActive(i)
         const box = boxOf(i), r = scroller.current
-        // Its own scrollTop only, the hit centred: never scrollIntoView, so host ancestors never scroll.
-        if (box && r) r.scrollTop = Math.max(0, r.scrollTop + (box.top + box.bottom) / 2 - (box.view.top + box.view.height / 2))
+        // Its own scroll position only, the hit centred (sideways only when it is off screen sideways): never
+        // scrollIntoView, so host ancestors never scroll.
+        if (box && r) {
+          r.scrollTop = Math.max(0, r.scrollTop + (box.top + box.bottom) / 2 - (box.view.top + box.view.height / 2))
+          if (!across(box)) r.scrollLeft = Math.max(0, r.scrollLeft + (box.left + box.right) / 2 - (box.view.left + box.view.width / 2))
+        }
         hub.notify()
       },
       hitInView: (i) => {
         const box = boxOf(i)
-        return !!box && box.bottom > box.view.top && box.top < box.view.bottom
+        return !!box && box.bottom > box.view.top && box.top < box.view.bottom && across(box)
       },
       subscribe: hub.subscribe,
     }

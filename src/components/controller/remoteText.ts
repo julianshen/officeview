@@ -1,6 +1,7 @@
 /**
- * The streamed controller's pure helpers: a page's copy range, and the controller error for a stream session's
- * failure. Types only from the bridge and the controller types: the server tests import it too.
+ * The streamed controller's pure helpers: a page's copy range, a tiles-mode sheet's read area and its TSV mapped back
+ * to cells, and the controller error for a stream session's failure. Types only from the bridge and the controller
+ * types: the server tests import it too, and the sheet viewer (which the remote sheet view reaches) imports it.
  */
 import type { RemoteSpan } from './remoteBridge'
 import type { ViewerError } from './types'
@@ -39,4 +40,73 @@ export function viewerErrorOf(e: unknown): ViewerError {
   if (typeof code === 'string' && TERMINAL.has(code)) return fail('document-changed', `the stream session ended (${code})`)
   const why = typeof code === 'string' ? code : e instanceof Error ? e.message : String(e)
   return fail('not-ready', `the server could not answer (${why}); try again`)
+}
+
+/**
+ * The server copy's TSV (`serializeSelection`, src/xlsx/view/copy.ts) as rows of fields: rows split on `\n`, fields on
+ * `\t`; a field starting with `"` is quoted, with `""` for a quote, and may hold tabs and line breaks.
+ */
+export function parseSheetTsv(tsv: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = [], i = 0
+  for (;;) {
+    let field = ''
+    if (tsv[i] === '"') {
+      i++
+      for (;;) {
+        const q = tsv.indexOf('"', i)
+        if (q < 0) { field += tsv.slice(i); i = tsv.length; break }
+        field += tsv.slice(i, q)
+        if (tsv[q + 1] === '"') { field += '"'; i = q + 2 } else { i = q + 1; break }
+      }
+    }
+    let end = i
+    while (end < tsv.length && tsv[end] !== '\t' && tsv[end] !== '\n') end++
+    field += tsv.slice(i, end)
+    row.push(field)
+    if (end >= tsv.length) { rows.push(row); return rows }
+    if (tsv[end] === '\n') { rows.push(row); row = [] }
+    i = end + 1
+  }
+}
+
+/**
+ * The visible source rows and columns a tiles-mode `cells` read asks for: the rectangle within the sheet's used extent,
+ * then whole rows from the top while rows × visible columns stay within `max` (a single row wider than `max` keeps its
+ * first `max` visible columns). `truncated` when a visible cell of the rectangle inside the used extent is left out.
+ */
+export function clipSheetArea(
+  rect: { top: number; left: number; bottom: number; right: number }, used: { r0: number; c0: number; r1: number; c1: number } | undefined,
+  rowShown: (row: number) => boolean, colShown: (col: number) => boolean, max: number,
+): { rows: number[]; cols: number[]; truncated: boolean } {
+  const none = { rows: [], cols: [], truncated: false }
+  if (!used) return none
+  const top = Math.max(rect.top, used.r0), bottom = Math.min(rect.bottom, used.r1), left = Math.max(rect.left, used.c0), right = Math.min(rect.right, used.c1)
+  if (top > bottom || left > right) return none
+  const cols: number[] = []
+  let truncated = false
+  for (let c = left; c <= right; c++) {
+    if (!colShown(c)) continue
+    if (cols.length === max) { truncated = true; break }
+    cols.push(c)
+  }
+  const rows: number[] = []
+  for (let r = top; r <= bottom && cols.length; r++) {
+    if (!rowShown(r)) continue
+    if ((rows.length + 1) * cols.length > max) { truncated = true; break }
+    rows.push(r)
+  }
+  return rows.length && cols.length ? { rows, cols, truncated } : none
+}
+
+/**
+ * The non-empty fields of a copy TSV as cells: field j of line i is source cell (`rows[i]`, `cols[j]`). Undefined when
+ * the TSV is not `rows` × `cols` fields (the view the server copied is not the one the rows and columns came from).
+ */
+export function sheetCellsOf(tsv: string, rows: readonly number[], cols: readonly number[]): Array<{ row: number; col: number; text: string }> | undefined {
+  const grid = parseSheetTsv(tsv)
+  if (grid.length !== rows.length || grid.some((fields) => fields.length !== cols.length)) return undefined
+  const cells: Array<{ row: number; col: number; text: string }> = []
+  grid.forEach((fields, i) => fields.forEach((text, j) => { if (text) cells.push({ row: rows[i]!, col: cols[j]!, text }) }))
+  return cells
 }
