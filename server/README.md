@@ -13,6 +13,7 @@ browser side" at the end of this file and the main README's "Server streaming".
 bun run stream:demo                 # --demo, serves ./corpus, ephemeral key
 # ws://localhost:8787/stream?doc=pypptx-test.pptx            protected (final-raster)
 # ws://localhost:8787/stream?doc=pypptx-test.pptx&relaxed=1  audited commands session (--demo only)
+# ...&copy=1                                                 text copy uncapped (--demo only; runtime checks of the controller's text/cells)
 bun run test:server                 # bun test (napi preload via bunfig)
 ```
 

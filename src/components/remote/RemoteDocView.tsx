@@ -15,14 +15,17 @@
  */
 import { Presentation } from 'lucide-react'
 import { flushSync } from 'react-dom'
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
+import type { RemoteBridge } from '../controller/remoteBridge'
+import type { SheetBridge } from '../controller/sheetBridge'
 import { presentRemote } from '../../stream/remote/present-start'
 import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type SlideShowDiagnostic, type SlideShowMotion } from '../present'
 import { themeRootProps, type ThemeMode } from '../theme'
 import { Icon } from '../Icon'
 import { remoteButtonCls, useRemotePrint } from './RemotePrint'
-import { UnitWrap, useRemoteText } from './RemoteText'
+import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
+import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 
 export interface RemoteDocViewProps {
@@ -33,6 +36,11 @@ export interface RemoteDocViewProps {
   background?: string
   pageGapPx?: number
   allowPrint?: boolean
+  /**
+   * The host's effective copy setting (<OfficeDoc>'s, <OfficeFile>'s after a protection header): `false` stops the
+   * viewer controller's text reads. The person's own copy follows the server's `can.copy`.
+   */
+  allowCopy?: boolean
   title?: string
   /** As on <OfficeDoc>: the host may withhold presenting; the server's `can.present` decides too. */
   allowPresent?: boolean
@@ -47,6 +55,8 @@ export interface RemoteDocViewProps {
   presentRef?: MutableRefObject<OfficeViewerHandle['present'] | null>
   /** @internal Tests inject the full-screen/popup platform. */
   __presentPlatform?: PresentPlatform
+  /** @internal <OfficeDoc>'s controller link: the view publishes its bridge here. */
+  controllerRef?: RefObject<RemoteBridge | SheetBridge | null>
 }
 
 export { TEXT_UNAVAILABLE }
@@ -73,7 +83,8 @@ const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown
 })))
 
 /** Host props that do not apply to a remote document are ignored: the baked
- * mark is authoritative (no `watermark`), copy follows the server's `can.copy`,
+ * mark is authoritative (no `watermark`), the person's copy follows the server's
+ * `can.copy` (the host's `allowCopy={false}` stops only the controller's reads),
  * and print follows the server's `can.print`. A tiles-mode session
  * (`document.sheets`, fixed for the sid) opens in the sheet viewer; every other
  * prop, the viewer's @internal ones included, passes through to it. */
@@ -85,7 +96,7 @@ export default function RemoteDocView(props: RemoteDocViewProps): ReactElement {
 function RemoteUnitsView({
   document: doc, theme, className, style, background, pageGapPx = 16, allowPrint = true, title,
   allowPresent = true, presentShortcuts = true, slideShowMotion = 'auto', onSlideShowStart, onSlideShowEnd, onSlideShowSlideChange, onSlideShowDiagnostic,
-  presentRef, __presentPlatform = defaultPlatform,
+  presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy,
 }: RemoteDocViewProps): ReactElement {
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
@@ -93,10 +104,34 @@ function RemoteUnitsView({
   const text = useRemoteText(doc, scroller)
   const root = useRef<HTMLDivElement | null>(null)
   const instance = useId()
-  const present = useRemotePresent(doc, scroller, canvases, pageGapPx, {
+  /**
+   * The slideshow's `from: 'current'` slide: the unit under the middle of the view (the last when the view is past every
+   * unit's bottom). The controller's current unit is the most visible one (useRemoteBridge).
+   */
+  const currentUnit = () => {
+    const r = scroller.current
+    if (!r) return 0
+    const box = r.getBoundingClientRect(), mid = box.top + box.height / 2
+    const list = canvases.current.slice(0, doc.manifest.units.list.length)
+    const i = list.findIndex((c) => c && c.getBoundingClientRect().bottom > mid)
+    return i < 0 ? Math.max(0, list.length - 1) : i
+  }
+  const scrollToUnit = (i: number) => {
+    const r = scroller.current, c = canvases.current[i]
+    // Its own scrollTop only: never scrollIntoView, so host ancestors never scroll.
+    if (r && c) r.scrollTop += c.getBoundingClientRect().top - r.getBoundingClientRect().top - pageGapPx
+  }
+  // The document whose show is running (its onStart came, its onEnd not yet).
+  const [showing, setShowing] = useState<RemoteOfficeDoc>()
+  const present = useRemotePresent(doc, scroller, { currentUnit, scrollToUnit }, {
     allowPresent, slideShowMotion, platform: __presentPlatform,
-    callbacks: { onStart: onSlideShowStart, onEnd: onSlideShowEnd, onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
+    callbacks: {
+      onStart: () => { setShowing(doc); onSlideShowStart?.() },
+      onEnd: () => { setShowing((s) => (s === doc ? undefined : s)); onSlideShowEnd?.() },
+      onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic,
+    },
   })
+  useRemoteBridge(controllerRef, doc, scroller, canvases, { scrollToUnit, presenting: showing === doc, find: text.find, hostCopy: allowCopy !== false })
   useLayoutEffect(() => {
     if (!presentRef) return
     presentRef.current = present.start
@@ -236,6 +271,144 @@ function useFindBelowBar(active: boolean) {
 }
 
 /**
+ * The part of the view the person can see, in client px: the scroller's box within the window's layout viewport. A host
+ * that sizes the viewer to its content gives a scroller as tall as the document, of which the window shows only part.
+ */
+function seenBox(view: HTMLElement) {
+  const r = view.getBoundingClientRect(), win = view.ownerDocument.defaultView
+  const top = Math.max(r.top, 0), left = Math.max(r.left, 0)
+  const bottom = Math.max(top, win ? Math.min(r.bottom, win.innerHeight) : r.bottom)
+  const right = Math.max(left, win ? Math.min(r.right, win.innerWidth) : r.right)
+  return { top, bottom, left, right, height: bottom - top, width: right - left }
+}
+
+/** Whether two client boxes share an area: a positive width and height (a box of zero width, such as the visible part
+ * of a view entirely outside the window, shares none). */
+function overlaps(a: { top: number; bottom: number; left: number; right: number }, b: { top: number; bottom: number; left: number; right: number }): boolean {
+  return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0
+}
+
+/**
+ * The controller's current unit: the one with the most pixels the person can see, ties to the first, as the paged
+ * viewer's page tracking (paged/pageTracking.ts). A unit shorter than half the view scrolled to the top is the current one.
+ */
+function mostVisibleUnit(view: HTMLElement | null, list: ReadonlyArray<HTMLCanvasElement | null>): number {
+  if (!view) return 0
+  const box = seenBox(view)
+  let best = 0, bestPx = 0
+  list.forEach((c, i) => {
+    if (!c) return
+    const r = c.getBoundingClientRect(), px = Math.min(box.bottom, r.bottom) - Math.max(box.top, r.top)
+    if (px > bestPx) { best = i; bestPx = px }
+  })
+  return best
+}
+
+/**
+ * The units view's controller link (controller/remoteBridge.ts), published after each commit through the host's
+ * `controllerRef` and its hub. The view is not remounted per document, so the epoch comes from the document's
+ * identity, and bumps again when its session ends. A scroll of the view, and a controller move, notify the hub.
+ */
+function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | null> | undefined, doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, canvases: MutableRefObject<Array<HTMLCanvasElement | null>>, view: {
+  scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind; hostCopy: boolean
+}) {
+  const at = useRef<{ doc: RemoteOfficeDoc; epoch: number; ended: boolean }>(null)
+  useLayoutEffect(() => {
+    if (!controllerRef) return
+    const hub = hubOf(controllerRef)
+    // A replayed effect (StrictMode) keeps the document's epoch.
+    if (at.current?.doc !== doc) at.current = { doc, epoch: ++hub.epoch, ended: false }
+    const mine = at.current
+    let live = true
+    void doc.ended.then(() => {
+      if (!live || mine.ended) return
+      mine.ended = true
+      mine.epoch = ++hub.epoch
+      hub.notify()
+    })
+    return () => { live = false }
+  }, [doc, controllerRef])
+  useLayoutEffect(() => {
+    const mine = at.current
+    if (!controllerRef || !mine) return
+    const hub = hubOf(controllerRef)
+    const { find } = view
+    /** Hit i's first box (the whole unit when it has none) in client px, with the view's box. */
+    const boxOf = (i: number) => {
+      const hit = find.hits()[i], r = scroller.current, c = hit && canvases.current[hit.unit], u = hit && doc.manifest.units.list[hit.unit]
+      if (!r || !c || !u) return undefined
+      const cr = c.getBoundingClientRect(), sy = u.h ? cr.height / u.h : 1, sx = u.w ? cr.width / u.w : 1, b = hit.rects[0]
+      const top = cr.top + (b ? b.y * sy : 0), left = cr.left + (b ? b.x * sx : 0)
+      return { view: seenBox(r), top, bottom: b ? top + b.height * sy : cr.bottom, left, right: b ? left + b.width * sx : cr.right }
+    }
+    const across = (box: NonNullable<ReturnType<typeof boxOf>>) => Math.min(box.right, box.view.right) - Math.max(box.left, box.view.left) > 0
+    const bridge: RemoteBridge = {
+      type: 'units',
+      get epoch() { return mine.epoch },
+      kind: () => doc.manifest.kind,
+      units: () => doc.manifest.units.list,
+      ended: () => mine.ended,
+      // The server's permission, read live, and the host's, as of this commit (a host change re-renders).
+      copyAllowed: () => doc.manifest.can.copy && view.hostCopy,
+      copy: (range) => doc.copy(range),
+      currentUnit: () => mostVisibleUnit(scroller.current, canvases.current.slice(0, doc.manifest.units.list.length)),
+      scrollToUnit: (i) => {
+        if (at.current !== mine) return
+        view.scrollToUnit(i); hub.notify()
+      },
+      unitInView: (i) => {
+        const r = scroller.current, c = canvases.current[i]
+        if (!r || !c) return false
+        const a = seenBox(r), b = c.getBoundingClientRect()
+        return overlaps(a, b)
+      },
+      presenting: () => view.presenting && !mine.ended,
+      searchAllowed: () => doc.manifest.can.search,
+      query: find.query,
+      queryRev: find.queryRev,
+      caseSensitive: find.caseSensitive,
+      setQuery: find.setQuery,
+      searchSettled: find.searchSettled,
+      hits: () => find.hits().map((h) => ({ unit: h.unit, rects: h.rects.map((b) => ({ x: b.x, y: b.y, w: b.width, h: b.height })) })),
+      searchDone: find.searchDone,
+      searchError: find.searchError,
+      activeHit: find.activeHit,
+      setActiveHit: (i) => {
+        if (at.current !== mine) return
+        find.setActive(i)
+        const box = boxOf(i), r = scroller.current
+        // Its own scroll position only, the hit centred (sideways only when it is off screen sideways): never
+        // scrollIntoView, so host ancestors never scroll.
+        if (box && r) {
+          r.scrollTop = Math.max(0, r.scrollTop + (box.top + box.bottom) / 2 - (box.view.top + box.view.height / 2))
+          if (!across(box)) r.scrollLeft = Math.max(0, r.scrollLeft + (box.left + box.right) / 2 - (box.view.left + box.view.width / 2))
+        }
+        hub.notify()
+      },
+      hitInView: (i) => {
+        const box = boxOf(i)
+        return !!box && Math.min(box.bottom, box.view.bottom) - Math.max(box.top, box.view.top) > 0 && across(box)
+      },
+      subscribe: hub.subscribe,
+    }
+    controllerRef.current = bridge
+    hub.notify()
+    return () => { if (controllerRef.current === bridge) controllerRef.current = null }
+  })
+  useEffect(() => {
+    const r = scroller.current
+    if (!controllerRef || !r) return
+    const hub = hubOf(controllerRef)
+    const onScroll = () => hub.notify()
+    // The view's own scroll, and any scroll around it (the window, a host ancestor): what the person sees moves with both.
+    const win = r.ownerDocument.defaultView
+    win?.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    // On unmount a waiting controller call hears that this view's bridge is gone (its layout cleanup cleared it).
+    return () => { win?.removeEventListener('scroll', onScroll, { capture: true }); hub.notify() }
+  }, [controllerRef, scroller])
+}
+
+/**
  * Presenting a streamed deck: offered while the server's `can.present`, the
  * host's `allowPresent` and the session all allow it (re-read on a resume).
  * `start` calls `presentRemote` (the eager prologue) synchronously (the
@@ -244,7 +417,7 @@ function useFindBelowBar(active: boolean) {
  * while the show module is still loading, or ends the show). The navigation
  * callbacks speak unit (page) indices.
  */
-function useRemotePresent(doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, canvases: MutableRefObject<Array<HTMLCanvasElement | null>>, gap: number, o: {
+function useRemotePresent(doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, nav: { currentUnit(): number; scrollToUnit(i: number): void }, o: {
   allowPresent: boolean; slideShowMotion: SlideShowMotion; platform: PresentPlatform
   callbacks: Parameters<typeof presentRemote>[0]['callbacks']
 }) {
@@ -276,18 +449,8 @@ function useRemotePresent(doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLD
       doc, host: host.current!, opts, platform: o.platform, generation: gen.current, allow, motion: o.slideShowMotion, signal: epoch.current!.signal,
       callbacks: {
         ...o.callbacks,
-        currentSlide() {
-          if (!r) return 0
-          const box = r.getBoundingClientRect(), mid = box.top + box.height / 2
-          const list = canvases.current.slice(0, doc.manifest.units.list.length)
-          const i = list.findIndex((c) => c && c.getBoundingClientRect().bottom > mid)
-          return i < 0 ? Math.max(0, list.length - 1) : i
-        },
-        scrollToSlide(i) {
-          const c = canvases.current[i]
-          // Its own scrollTop only: never scrollIntoView, so host ancestors never scroll.
-          if (r && c) r.scrollTop += c.getBoundingClientRect().top - r.getBoundingClientRect().top - gap
-        },
+        currentSlide: nav.currentUnit,
+        scrollToSlide: nav.scrollToUnit,
         restoreFocus() {
           const own = back?.ownerDocument
           const el = back?.isConnected && back !== own?.body && back !== own?.documentElement ? back : r

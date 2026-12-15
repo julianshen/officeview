@@ -10,7 +10,7 @@ import { formatA1 } from '../../xlsx/view/coordinates'
 import type { SheetBridge, SheetHost } from './sheetBridge'
 import { CELLS_MAX, rangeOf, rangeText } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
-import { hubOf } from './sheetHub'
+import { hubOf, type SheetHub } from './sheetHub'
 import type { ViewerCells, ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
@@ -26,6 +26,10 @@ const fail = (error: ViewerError['error'], message: string): ViewerError => ({ e
 const changed = () => fail('document-changed', 'the viewer opened another document during the call')
 const notReady = () => fail('not-ready', 'the viewer is still loading; try again')
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
+/** A tiles-mode stream whose session serves no sheet text. */
+const noSheetText = (b: SheetBridge) => (b.sheetText && !b.sheetText() ? fail('not-supported', 'this stream does not serve sheet text') : undefined)
+/** A stream read's own rejection: the controller's error, as the viewer mapped it. */
+const isViewerError = (e: unknown): e is ViewerError => typeof (e as { error?: unknown } | null)?.error === 'string' && typeof (e as { message?: unknown }).message === 'string'
 
 type Hit = ReturnType<SheetBridge['hits']>[number]
 /** A match's identity: the same cell and offset, wherever the page lists it. */
@@ -41,11 +45,21 @@ type Claim = { epoch: number; id?: string; asked?: Asked }
 
 /** `host` is the host's committed viewer generation: a call belongs to the viewer committed when it starts. */
 export function createSheetController(ref: RefObject<SheetBridge | null>, host: SheetHost): ViewerController {
-  const hub = hubOf(ref)
+  const { controller, wake } = sheetController(ref, hubOf(ref), host)
+  host.on = wake
+  return controller
+}
+
+/**
+ * The sheet controller over any source of sheet bridges: `ref.current` is the published sheet bridge or null, `hub`
+ * the viewer's notifications. The caller wires `wake` to the host leaving its viewer (createSheetController sets it
+ * as `host.on`; the streamed controller calls it from its own).
+ */
+export function sheetController(ref: { readonly current: SheetBridge | null }, hub: SheetHub, host: SheetHost): { controller: ViewerController; wake: () => void } {
   // The controller's waits: woken at each viewer notification, and when the host leaves its viewer (which may
   // never have published a bridge). Hub listeners hear only the viewer.
   const waits = new Set<() => void>()
-  host.on = () => { for (const fn of [...waits]) fn() }
+  const wake = () => { for (const fn of [...waits]) fn() }
   const listeners = new Set<(e: ViewerEvent) => void>()
   const claims = new Set<Claim>()
   // The query the controller last set: the viewer's search events for it are the controller's until any later edit.
@@ -86,8 +100,14 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
     if (host.n !== want) return changed()
     return b ?? (host.up ? notReady() : changed())
   }
-  /** The current bridge if it still shows the document of `epoch`. */
-  const live = (epoch: number) => (ref.current?.epoch === epoch ? ref.current : null)
+  /**
+   * The current bridge if it still shows the document of `epoch` and (a tiles-mode stream) its session has not ended.
+   * A bridge's epoch is read live and moves when its session ends: a call compares the number it captured.
+   */
+  const live = (epoch: number) => {
+    const b = ref.current
+    return b?.epoch === epoch && !b.ended?.() ? b : null
+  }
   /** A bridge handed across an await, re-acquired: the current bridge of the same document, or document-changed. */
   const fresh = (x: SheetBridge | ViewerError): SheetBridge | ViewerError => ('error' in x ? x : live(x.epoch) ?? changed())
 
@@ -118,8 +138,10 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
 
   /** Shows sheet `id` and brings the cell into view; a hidden cell, or a sheet the person left meanwhile, is not-moved. */
   const reveal = async (epoch: number, id: string, row: number, col: number): Promise<SheetBridge | ViewerError> => {
-    const b = fresh(await show(epoch, id))
-    if ('error' in b) return b
+    const shown = await show(epoch, id)
+    if ('error' in shown) return shown
+    const b = live(epoch)
+    if (!b) return changed()
     if (!b.cellInView(id, row, col)) {
       b.reveal(id, row, col)
       await until((x) => x?.epoch !== epoch || x.cellInView(id, row, col), SETTLE_MS)
@@ -135,10 +157,14 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
    * document goes.
    */
   const read = async (epoch: number, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
+    live(epoch)?.reload?.(id)
     await until((x) => x?.epoch !== epoch || x.stylesReady(id), STYLES_MS)
     const now = live(epoch)
     if (!now) return changed()
-    if (!now.stylesReady(id)) return fail('not-ready', 'the table and pivot styles of the sheet are still loading; try again')
+    // A stream's sheet waits for its layout only (the server formats its text).
+    if (!now.stylesReady(id)) return fail('not-ready', now.sheetText ? 'the sheet is still loading; try again' : 'the table and pivot styles of the sheet are still loading; try again')
+    // Copying may have been turned off during the wait (the server's or the host's): no read, so no copy op, starts then.
+    if (!now.copyAllowed()) return unavailable()
     const abort = new AbortController()
     let off = () => {}
     // The host leaving its viewer (its layout cleanup) can come a task before the viewer's own notification: either
@@ -152,6 +178,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
     })
     const reading = now.readCells(id, rect, CELLS_MAX, abort.signal).catch((e: unknown): ViewerError => {
       if (abort.signal.aborted || !live(epoch)) return changed()
+      if (isViewerError(e)) return e
       return fail('not-ready', `the sheet could not be read: ${e instanceof Error ? e.message : String(e)}; try again`)
     })
     return Promise.race([reading, gone]).finally(() => off())
@@ -235,7 +262,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
     return fail('not-supported', 'this viewer shows sheets; use { sheet } or { page }')
   }
 
-  return {
+  const controller: ViewerController = {
     async outline() {
       const b = fresh(await ready())
       if ('error' in b) return b
@@ -253,23 +280,28 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
     async cells(sheet, range, opts = {}) {
       const b = fresh(await ready())
       if ('error' in b) return b
+      const refused = noSheetText(b)
+      if (refused) return refused
       if (!b.copyAllowed()) return unavailable()
       const target = sheetOf(b, sheet)
       if ('error' in target) return target
       const r = rangeOf(range)
       if (!r) return fail('bad-range', `"${range}" is not an A1 cell or range such as B2 or A1:C10`)
-      const got = await read(b.epoch, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
+      const epoch = b.epoch
+      const got = await read(epoch, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
       // Whatever the read answered, a document gone or copying turned off meanwhile answers first.
-      const now = live(b.epoch)
+      const now = live(epoch)
       if (!now) return changed()
       if (!now.copyAllowed()) return unavailable()
       if ('error' in got) return got
       const out: ViewerCells = { sheet: target.name, range: rangeText(r), cells: got.cells.map((c) => ({ ref: formatA1(c), text: c.text })), truncated: got.truncated }
       if (got.unavailable?.length) out.unavailable = got.unavailable.map((c) => formatA1(c))
       if (opts.reveal) {
-        const moved = fresh(await reveal(b.epoch, target.id, r.r0, r.c0))
+        const moved = await reveal(epoch, target.id, r.r0, r.c0)
         if ('error' in moved) return moved
-        if (!moved.copyAllowed()) return unavailable()
+        const after = live(epoch)
+        if (!after) return changed()
+        if (!after.copyAllowed()) return unavailable()
       }
       return out
     },
@@ -283,6 +315,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
       const start = ref.current?.queryRev() ?? 0
       let b = fresh(await ready())
       if ('error' in b) return b
+      const refused = noSheetText(b)
+      if (refused) return refused
       const epoch = b.epoch
       if (b.queryRev() !== start && !(mine?.epoch === epoch && mine.rev === b.queryRev())) return lost(b)
       // The controller's own latest query, asked for but not shown yet: this call decides whether to set its query on
@@ -290,7 +324,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
       const pending = mine?.epoch === epoch && mine.rev === b.queryRev() && mine.query !== b.query() ? mine : undefined
       if (pending) {
         await until((x) => x?.epoch !== epoch || x.queryRev() !== pending.rev || x.query() === pending.query, SETTLE_MS)
-        b = fresh(b)
+        b = live(epoch) ?? changed()
         if ('error' in b) return b
         if (b.queryRev() !== pending.rev) return lost(b)
         if (b.query() !== pending.query) return fail('not-ready', 'the viewer has not shown the previous query yet; call search again')
@@ -331,7 +365,8 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
         const page = sheets.findIndex((s) => s.id === h.sheetId)
         const match: ViewerMatch = { index, page: Math.max(0, page), cell: formatA1(h) }
         if (page >= 0) match.sheet = sheets[page].name
-        if (copy) match.snippet = around(h.text, h.start, h.end)
+        // A stream's hits are positions only: no text, no snippet.
+        if (copy && h.text) match.snippet = around(h.text, h.start, h.end)
         return match
       })
       return { query, total: now.totalKnown() ?? hits.length, matches }
@@ -383,8 +418,10 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
       if (typeof sheet === 'object') return sheet
       const target = sheetOf(b, sheet)
       if ('error' in target) return target
-      const now = fresh(await show(b.epoch, target.id))
-      return 'error' in now ? now : where()
+      const epoch = b.epoch
+      const moved = await show(epoch, target.id)
+      if ('error' in moved) return moved
+      return live(epoch) ? where() : changed()
     },
 
     where,
@@ -404,4 +441,5 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
       }
     },
   }
+  return { controller, wake }
 }

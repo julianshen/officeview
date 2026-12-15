@@ -60,6 +60,8 @@ import { SharedMeasureContext } from './measureContext'
 import { createFrameHostSource } from '../../xlsx/view/frameHosts'
 import { cellDisplayText } from '../../xlsx/render'
 import type { SheetBridge } from '../controller/sheetBridge'
+import type { ViewerError } from '../controller/types'
+import { clipSheetArea, sheetCellsOf, viewerErrorOf } from '../controller/remoteText'
 import { hubOf } from '../controller/sheetHub'
 import { SemanticPresentationCache, cfTextKeyFor, liveScopeFor, withCfDescription } from './formatPresentation'
 import { mainFormatBudget } from './mainFormatBudget'
@@ -228,8 +230,9 @@ export interface InteractiveSheetDocProps {
    * notice, shown once in its own status region; `print` starts the server's print (`RemoteOfficeDoc.print`) from
    * Ctrl/Cmd+P, and `toolbar` holds its controls. Read only when the source is a stream. Stage 4b: `copyFailure` words
    * a refused stream copy (S3 item 10's strings, which need the manifest's copy caps); `a11y` is the manifest's
-   * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). */
-  remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode }
+   * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). `copyAllowed` reads the stream's copy
+   * permission from its manifest at call time, for the viewer controller (a resume may change it before a re-render). */
+  remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
   /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
@@ -3549,13 +3552,61 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
    * first the sheet's structure load: until it completes, the layout that says whether the sheet has any is a placeholder.
    */
   const controllerStylesReady = (sheetId: string) => {
+    // A stream's server formats the text, so it has no local styles to wait for: only the sheet's layout (asking starts
+    // its load), which says what is used and visible.
+    if (stream) {
+      if (layoutRetries.current.has(sheetId)) return false
+      if (stream.loadState(sheetId).completeness !== 'loading') return true
+      void stream.activate(sheetId)
+      return false
+    }
     if (!remote) return true
     if (remote.loadState(sheetId).completeness === 'loading') return false
     const layout = remote.layout(sheetId)
     return (!layout.hasRegionStyles || regionStylesSettled(remote.regionStyles(sheetId))) && (!layout.hasPivotDisplay || regionStylesSettled(remote.pivotDisplay(sheetId)))
   }
+  /**
+   * A tiles-mode stream's read: one server copy op (the person's copy, audited and counted) of the rectangle clipped to
+   * the used extent and to `max` visible cells, its TSV mapped back to source cells by the visible rows and columns.
+   * The view (viewGen, visible rows and columns) is read in the tick the op is sent, and again after its answer: a view
+   * that moved, or a TSV of another shape, is not-ready, never shifted refs. Rejects with the controller's error.
+   */
+  const streamRead = async (ops: NonNullable<typeof streamText>, sheetId: string, rect: Parameters<SheetBridge['readCells']>[1], max: number, signal: AbortSignal): ReturnType<SheetBridge['readCells']> => {
+    const refuse = (error: ViewerError['error'], message: string): ViewerError => ({ error, message })
+    const load = ops.loadState(sheetId)
+    if (load.completeness !== 'complete') throw refuse('not-ready', `the sheet's layout has not loaded${load.failure ? ` (${load.failure})` : ''}; try again`)
+    // A sorted view shows source rows out of order: a source rectangle is not one block of it.
+    if (ops.view(sheetId).order.bands.length) throw refuse('sorted-view', 'the sheet is sorted in the view, so a range is not one block of it; clear the sort first')
+    const area = () => {
+      const e = entryFor(sheetId), layout = ops.wireLayout(sheetId)
+      const clip = clipSheetArea(rect, layout.used, row => e.view.visibility.visible(e.view.order.sourceToDisplay(row)), col => e.metrics.cols.size(col) > 0, max)
+      return { viewGen: layout.viewGen, ...clip }
+    }
+    const before = area()
+    if (!before.rows.length) return { cells: [], truncated: before.truncated }
+    const first = { row: before.rows[0]!, col: before.cols[0]! }
+    const selection: GridSelection = {
+      active: first, anchor: first,
+      ranges: [{ rows: { kind: 'intervals', intervals: [{ r0: first.row, r1: before.rows[before.rows.length - 1]! }] }, cols: [{ c0: first.col, c1: before.cols[before.cols.length - 1]! }] }],
+    }
+    // The op is the person's copy (audited, counted): never sent once the controller's permission is gone.
+    if (props.remoteChrome?.copyAllowed && !props.remoteChrome.copyAllowed()) throw refuse('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
+    let tsv: string
+    try { tsv = await ops.copy(sheetId, selection) } catch (error) { throw viewerErrorOf(error) }
+    if (signal.aborted) throw new DOMException('the read was cancelled', 'AbortError')
+    const after = area()
+    const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i])
+    if (after.viewGen !== before.viewGen || !same(after.rows, before.rows) || !same(after.cols, before.cols)) throw refuse('not-ready', 'the sheet view changed during the read; try again')
+    const cells = sheetCellsOf(tsv, before.rows, before.cols)
+    if (!cells) throw refuse('not-ready', "the server's text does not match the sheet's view; try again")
+    return { cells, truncated: before.truncated }
+  }
   /** Displayed text of the non-empty cells of `rect` that the person can see, row-major, as copy formats them. */
   const controllerRead: SheetBridge['readCells'] = async (sheetId, rect, max, signal) => {
+    if (stream) {
+      if (!streamText) throw { error: 'not-supported', message: 'this stream does not serve sheet text' } satisfies ViewerError
+      return streamRead(streamText, sheetId, rect, max, signal)
+    }
     // Never base formats in place of a table or pivot style still loading, or evicted during the read.
     const stale = () => new Error('the table and pivot styles of the sheet are still loading')
     if (!controllerStylesReady(sheetId)) throw stale()
@@ -3635,18 +3686,42 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
   const controllerRef = props.controllerRef
   const hub = controllerRef ? hubOf(controllerRef) : null
-  // One epoch per mounted viewer: the wrapper remounts it for each document and source.
-  const [controllerEpoch] = useState(() => hub ? ++hub.epoch : 0)
+  /** A stream's sheet layouts asked for again by the controller after a failed load: the call waits for the answer. */
+  const layoutRetries = useRef(new Set<string>())
+  const controllerReload = (sheetId: string) => {
+    if (!stream || layoutRetries.current.has(sheetId) || stream.loadState(sheetId).completeness !== 'incomplete') return
+    layoutRetries.current.add(sheetId)
+    void stream.activate(sheetId).then(() => { layoutRetries.current.delete(sheetId); hub?.notify() })
+  }
+  // One epoch per mounted viewer (the wrapper remounts it for each document and source), and one more when a stream's
+  // session ends: a held controller then hears one document event, and its calls answer document-changed.
+  // A viewer mounted over a stream already closed is ended from its first publish: one epoch, one document event.
+  const [controllerEpoch] = useState(() => ({ n: hub ? ++hub.epoch : 0, ended: !!stream?.isClosed }))
   const publishedBridge = useRef<SheetBridge | null>(null)
+  // The source is closed when the session ends, never on unmount (RemoteSheetView's streamShellFor).
+  useEffect(() => {
+    if (!stream || !hub) return
+    const end = () => {
+      if (!stream.isClosed || controllerEpoch.ended) return
+      controllerEpoch.ended = true
+      controllerEpoch.n = ++hub.epoch
+      hub.notify()
+    }
+    end()
+    return stream.subscribe(end)
+  }, [stream, hub, controllerEpoch])
   useLayoutEffect(() => {
     if (!controllerRef || !hub) return
     const bridge: SheetBridge = {
-      epoch: controllerEpoch,
+      type: 'sheet',
+      get epoch() { return controllerEpoch.n },
       sheets: () => sheetTabs,
       activeSheet: () => activeSheetId,
       activate: onSheetChange,
       activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
-      copyAllowed: () => allowCopy,
+      // A stream's permission is read live from its manifest: never the value of the last render.
+      copyAllowed: () => (stream && props.remoteChrome?.copyAllowed ? props.remoteChrome.copyAllowed() : allowCopy),
+      ...(stream ? { sheetText: () => !!streamText, ended: () => controllerEpoch.ended || stream.isClosed, reload: controllerReload } : {}),
       readCells: controllerRead,
       stylesReady: controllerStylesReady,
       reveal: controllerReveal,
