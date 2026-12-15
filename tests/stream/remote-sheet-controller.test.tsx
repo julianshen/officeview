@@ -273,4 +273,42 @@ describe('controller() on a tiles-mode stream', { timeout: 30_000 }, () => {
       expect(await c.cells('First', 'A1')).toMatchObject({ error })
     }
   })
+
+  it('fix round 1 I1: copy permission is read live from the manifest, without waiting for a re-render', async () => {
+    const { doc, view } = fakeDoc({ copy: false })
+    view.copy.mockImplementation(async () => tsvOf([['a', 'b']]))
+    const { c } = await mount(doc)
+    // A resume replaced the manifest; its listeners have not run, so nothing re-rendered.
+    doc.manifest = { ...doc.manifest, can: { ...doc.manifest.can, copy: true } }
+    expect(await c.outline()).toMatchObject({ copyAllowed: true })
+    expect(await c.cells('First', 'A1:B1')).toMatchObject({ cells: [{ ref: 'A1', text: 'a' }, { ref: 'B1', text: 'b' }] })
+    const gate = deferred<string>()
+    view.copy.mockImplementation(() => gate.promise)
+    const pending = c.cells('First', 'A1:B1')
+    await waitFor(() => expect(view.copy).toHaveBeenCalledTimes(2))
+    doc.manifest = { ...doc.manifest, can: { ...doc.manifest.can, copy: false } }
+    gate.resolve(tsvOf([['a', 'b']]))
+    expect(await pending).toMatchObject({ error: 'text-unavailable' })
+    expect(await c.cells('First', 'A1')).toMatchObject({ error: 'text-unavailable' })
+    expect(view.copy).toHaveBeenCalledTimes(2)
+  })
+
+  it('fix round 1 A: a filter applied just before cells, before any re-render: the filtered view\'s refs, never shifted ones', async () => {
+    const { doc, view } = fakeDoc({ sortOps: true })
+    view.copy.mockImplementation(async (_id, _gen, sel) => {
+      const [r0, r1] = sel.ranges[0]!.rows[0]!
+      // The server's view at viewGen 2: row 2 (source row 1) hidden by the filter.
+      return tsvOf(Array.from({ length: r1 - r0 + 1 }, (_, i) => r0 + i).filter((r) => r !== 1).map((r) => [`A${r + 1}`, `B${r + 1}`]))
+    })
+    const { c } = await mount(doc)
+    const order: SheetOrder = {
+      head: { sheetId: '0', viewGen: 2, counts: { visible: 39, total: 40 }, sort: null, filterSummary: [{ col: 0, kind: 'values' }], filterRange: { r0: 0, r1: 2, c0: 0, c1: 1, header: 0, totals: 0 } },
+      bands: [], mask: { r0: 0, r1: 2, words: Uint32Array.from([0b101]) },
+    }
+    // Not inside act: the viewer has not re-rendered when the call reads the view.
+    streamShellFor(asRemote(doc)).source.applyOrder(order)
+    const got = await c.cells('First', 'A1:B3')
+    expect(view.copy).toHaveBeenCalledWith('0', 2, one([0, 2], [0, 1]))
+    expect(got).toEqual({ sheet: 'First', range: 'A1:B3', truncated: false, cells: [{ ref: 'A1', text: 'A1' }, { ref: 'B1', text: 'B1' }, { ref: 'A3', text: 'A3' }, { ref: 'B3', text: 'B3' }] })
+  })
 })

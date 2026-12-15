@@ -82,7 +82,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
-        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y }} />
+        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>
   )
 }

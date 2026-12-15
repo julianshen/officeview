@@ -230,8 +230,9 @@ export interface InteractiveSheetDocProps {
    * notice, shown once in its own status region; `print` starts the server's print (`RemoteOfficeDoc.print`) from
    * Ctrl/Cmd+P, and `toolbar` holds its controls. Read only when the source is a stream. Stage 4b: `copyFailure` words
    * a refused stream copy (S3 item 10's strings, which need the manifest's copy caps); `a11y` is the manifest's
-   * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). */
-  remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode }
+   * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). `copyAllowed` reads the stream's copy
+   * permission from its manifest at call time, for the viewer controller (a resume may change it before a re-render). */
+  remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
   /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
@@ -3694,7 +3695,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       activeSheet: () => activeSheetId,
       activate: onSheetChange,
       activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
-      copyAllowed: () => allowCopy,
+      // A stream's permission is read live from its manifest: never the value of the last render.
+      copyAllowed: () => (stream && props.remoteChrome?.copyAllowed ? props.remoteChrome.copyAllowed() : allowCopy),
       ...(stream ? { sheetText: () => !!streamText } : {}),
       readCells: controllerRead,
       stylesReady: controllerStylesReady,
