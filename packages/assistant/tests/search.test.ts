@@ -72,6 +72,15 @@ describe('search', () => {
     expect(result.matches).toEqual([{ match: 1, sheet: 'Data', sheet_number: 1, cell: 'A1' }])
   })
 
+  it('gives sheet_number only for a match without a sheet name on a sheets document', async () => {
+    const v = fakeViewer({
+      where: () => at({ kind: 'sheets' }),
+      search: async (query) => ({ query, total: 1, matches: [{ index: 0, page: 2, cell: 'A1' }] }),
+    })
+    const result = (await tools(v).run('search', { query: 'q' })) as { matches: Array<Record<string, unknown>> }
+    expect(result.matches).toEqual([{ match: 1, sheet_number: 3, cell: 'A1' }])
+  })
+
   it('does not call outline', async () => {
     const v = fakeViewer({ search: async (query) => ({ query, total: 1, matches: [{ index: 0, page: 0 }] }) })
     await tools(v).run('search', { query: 'q' })
@@ -170,6 +179,12 @@ describe('show_match', () => {
   it('names the sheet and its 1-based number on a workbook', async () => {
     const v = fakeViewer({ showMatch: async () => ({ page: 2 }), where: () => at({ kind: 'sheets', page: 2, sheet: 'Totals', cell: 'B2' }) })
     expect(await tools(v).run('show_match', { match: 4 })).toEqual({ match: 4, sheet: 'Totals', sheet_number: 3 })
+  })
+
+  it('gives the sheet number only when where() reports another page than the match', async () => {
+    const v = fakeViewer({ showMatch: async () => ({ page: 2 }), where: () => at({ kind: 'sheets', page: 1, sheet: 'Sheet2', cell: 'B2' }) })
+    const result = await tools(v).run('show_match', { match: 4 })
+    expect(result).toEqual({ match: 4, sheet_number: 3 })
   })
 
   it('passes no-such-match and search-changed through', async () => {

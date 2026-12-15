@@ -9,7 +9,8 @@ export function showMatch(ctx: ToolContext, input: ToolInputs['show_match']): Pr
     const shown = await controller.showMatch(input.match - 1)
     if ('error' in shown) return shown
     const position = controller.where()
-    return { match: input.match, ...locate(position.kind, shown.page, position.sheet) }
+    const sheet = position.page === shown.page ? position.sheet : undefined
+    return { match: input.match, ...locate(position.kind, shown.page, sheet) }
   })
 }
 

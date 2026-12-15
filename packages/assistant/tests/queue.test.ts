@@ -60,6 +60,20 @@ describe('createQueue', () => {
     expect(await second).toBe('ok')
   })
 
+  it('releases the next waiter when a task throws synchronously', async () => {
+    const queue = createQueue(8)
+    const gate = deferred<void>()
+    const first = queue.enqueue(() => {
+      throw new Error('sync boom')
+    })
+    const second = queue.enqueue(async () => gate.promise.then(() => 'second'))
+    const third = queue.enqueue(async () => 'third')
+    await expect(first).rejects.toThrow('sync boom')
+    gate.resolve()
+    expect(await second).toBe('second')
+    expect(await third).toBe('third')
+  })
+
   it('answers busy at once when eight calls are waiting behind the running one', async () => {
     const queue = createQueue(8)
     const gate = deferred<void>()
