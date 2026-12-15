@@ -151,9 +151,17 @@ describe('slideshow next, previous and go_to', () => {
   })
 
   it('returns the no-such-page answer of a hidden or missing slide, without moving', async () => {
-    const answer: ViewerError = { error: 'no-such-page', message: 'slide 4 is hidden' }
+    const answer: ViewerError = {
+      error: 'no-such-page',
+      message: "page 3 is not in the slideshow: it is hidden, outside the show's range, or not a page of this deck",
+    }
     const fake = fakeShow(1, { goTo: () => answer })
-    expect(await tools(deck(fake.show)).run('slideshow', { action: 'go_to', slide: 4 })).toEqual(answer)
+    const result = (await tools(deck(fake.show)).run('slideshow', { action: 'go_to', slide: 4 })) as { error: string; message: string }
+    expect(result.error).toBe('no-such-page')
+    expect(result).not.toHaveProperty('retry')
+    expect(result.message).toContain('slide 4')
+    expect(result.message).toContain('10 slides')
+    expect(result.message).not.toContain('page 3')
   })
 
   it('answers not-presenting, not not-ready, when go_to finds the show ended', async () => {
@@ -291,6 +299,15 @@ describe('slideshow start', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('does not count a show that has already ended as appeared', async () => {
+    vi.useFakeTimers()
+    const gone = fakeShow(0)
+    gone.end()
+    const pending = tools(deck(gone.show), { requestSlideshow: async () => 'started' }).run('slideshow', { action: 'start' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await pending).toMatchObject({ error: 'needs-user' })
+  })
+
   it('answers the slide of the freshly acquired controller after a document swap', async () => {
     const old = deck(null)
     const fake = fakeShow(2)
@@ -329,9 +346,19 @@ describe('slideshow start', () => {
       tools(deck(null), { requestSlideshow: () => Promise.reject(failure) }).run('slideshow', { action: 'start' })
 
     it('answers the code and message of a SlideShowError', async () => {
-      for (const code of ['not-presentable', 'already-presenting', 'load-failed', 'invalid-slide']) {
+      for (const code of ['not-presentable', 'already-presenting', 'load-failed']) {
         expect(await failing({ code, message: `msg ${code}` })).toEqual({ error: code, message: `msg ${code}` })
       }
+    })
+
+    it('answers no-such-page with a 1-based message for invalid-slide', async () => {
+      const t = tools(deck(null), { requestSlideshow: () => Promise.reject({ code: 'invalid-slide', message: 'slide 3 is hidden' }) })
+      const result = (await t.run('slideshow', { action: 'start', slide: 4 })) as { error: string; message: string }
+      expect(result.error).toBe('no-such-page')
+      expect(result.message).toContain('slide 4')
+      expect(result.message).not.toContain('slide 3')
+      const bare = (await tools(deck(null), { requestSlideshow: () => Promise.reject({ code: 'invalid-slide', message: 'x' }) }).run('slideshow', { action: 'start' })) as { error: string }
+      expect(bare.error).toBe('no-such-page')
     })
 
     it('answers needs-user for gesture-required and cancelled', async () => {

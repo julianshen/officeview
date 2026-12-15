@@ -93,13 +93,28 @@ describe('a docx', () => {
     expect(await tools.run('show_match', { match: 3 })).toMatchObject({ error: 'no-such-match' })
   })
 
-  // Known failure: the controller's 0-based message passes through, "page 98 does not exist; pages are 0 to 1".
-  test.fails('go_to past the end: the no-such-page message speaks the 1-based numbers the model used', FIRST_PAINT_TEST, async () => {
+  test('go_to past the end: the no-such-page message speaks the 1-based numbers the model used', FIRST_PAINT_TEST, async () => {
     const { ref } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
-    const answer = await createDocumentTools(ref).run('go_to', { page: 99 }) as { error: string; message: string }
+    const tools = createDocumentTools(ref)
+    const answer = await tools.run('go_to', { page: 99 }) as { error: string; message: string }
     expect(answer.error).toBe('no-such-page')
     expect(answer.message).toContain('page 99')
-    expect(answer.message).not.toMatch(/\b0 to\b/)
+    expect(answer.message).not.toMatch(/\b0 to\b|\b98\b/)
+    const text = await tools.run('get_text', { page: 99 }) as { error: string; message: string }
+    expect(text.error).toBe('no-such-page')
+    expect(text.message).toContain('page 99')
+    expect(text.message).not.toMatch(/\b0 to\b|\b98\b/)
+  })
+
+  test('show_match beyond the total: the message names the match the model sent and the numbers that exist', FIRST_PAINT_TEST, async () => {
+    const { ref } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
+    const tools = createDocumentTools(ref)
+    await tools.run('search', { query: 'fox' })
+    const answer = await tools.run('show_match', { match: 7 }) as { error: string; message: string }
+    expect(answer.error).toBe('no-such-match')
+    expect(answer.message).toContain('match 7')
+    expect(answer.message).toContain('matches 1 to 2')
+    expect(answer.message).not.toMatch(/\b0 to\b|\b6\b/)
   })
 
   test('get_text with a small textChars walks a page to its end by next_offset, and the pieces rejoin to the full text', FIRST_PAINT_TEST, async () => {
@@ -218,6 +233,21 @@ describe('a pptx', () => {
     await settle()
     expect((await ref.current!.controller()).slideshow()).toBeNull()
     expect(await tools.run('slideshow', { action: 'next' })).toMatchObject({ error: 'not-presenting' })
+  })
+
+  test('slideshow go_to beyond the deck: the message names the slide the model sent', FIRST_PAINT_TEST, async () => {
+    const { ref } = await mountDeck()
+    const tools = createDocumentTools(ref)
+    await act(async () => { await ref.current!.present() })
+    await settle()
+    let answer: unknown
+    await act(async () => { answer = await tools.run('slideshow', { action: 'go_to', slide: 99 }) })
+    const { error, message } = answer as { error: string; message: string }
+    expect(error).toBe('no-such-page')
+    expect(message).toContain('slide 99')
+    expect(message).toContain('3 slides')
+    expect(message).not.toMatch(/\bpage 98\b/)
+    await act(async () => { await tools.run('slideshow', { action: 'exit' }) })
   })
 
   test('start with a requestSlideshow hook that calls present() answers the slide and presenting: true', FIRST_PAINT_TEST, async () => {

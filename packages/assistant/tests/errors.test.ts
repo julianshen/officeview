@@ -252,3 +252,67 @@ describe('the outer safety net', () => {
     expect(await run('get_outline', { extra: 1 })).toMatchObject({ error: 'bad-input' })
   })
 })
+
+describe('reading a failure once', () => {
+  it('uses the error value it tested, even if a getter answers differently the second time', async () => {
+    let reads = 0
+    const shape = {
+      get error() {
+        reads += 1
+        return reads === 1 ? 'not-supported' : 42
+      },
+      message: 'x',
+    }
+    const v = fakeViewer({ outline: () => Promise.reject(shape) })
+    expect(await createDocumentTools(v.asRef()).run('get_outline', {})).toEqual({ error: 'not-supported', message: 'x' })
+  })
+
+  it('uses the message value it tested', async () => {
+    let reads = 0
+    const shape = {
+      error: 'not-supported',
+      get message() {
+        reads += 1
+        return reads === 1 ? 'first' : 42
+      },
+    }
+    const v = fakeViewer({ outline: () => Promise.reject(shape) })
+    const result = (await createDocumentTools(v.asRef()).run('get_outline', {})) as { message: unknown }
+    expect(typeof result.message).toBe('string')
+  })
+})
+
+describe('the message of a failure', () => {
+  const run = async (failure: unknown) => {
+    const v = fakeViewer({ outline: () => Promise.reject(failure) })
+    return (await createDocumentTools(v.asRef()).run('get_outline', {})) as { error: string; message: string }
+  }
+
+  it('is capped at 400 characters for a thrown Error and for an error shape', async () => {
+    const long = 'x'.repeat(5000)
+    expect((await run(new Error(long))).message.length).toBeLessThanOrEqual(400)
+    expect((await run({ error: 'not-supported', message: long })).message.length).toBeLessThanOrEqual(400)
+    expect((await run(long)).message.length).toBeLessThanOrEqual(400)
+  })
+
+  it('keeps a short message whole', async () => {
+    expect((await run(new Error('short'))).message).toBe('short')
+  })
+
+  it('does not print the source of a function', async () => {
+    const failure = function secretName() {
+      return 'secret source'
+    }
+    const result = await run(failure)
+    expect(result.error).toBe('viewer-error')
+    expect(result.message).not.toContain('secret')
+    expect(result.message.length).toBeGreaterThan(0)
+  })
+
+  it('is replaced by a default when it is empty', async () => {
+    expect((await run(new Error(''))).message.length).toBeGreaterThan(0)
+    expect((await run('')).message.length).toBeGreaterThan(0)
+    const shape = await run({ error: 'not-supported', message: '' })
+    expect(shape.message).toContain('not-supported')
+  })
+})

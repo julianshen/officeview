@@ -233,9 +233,12 @@ describe('go_to', () => {
     expect(result).toEqual({ kind: 'sheets', sheet_number: 1, count: 1, presenting: false })
   })
 
-  it('passes controller errors through', async () => {
-    const v = fakeViewer({ goTo: async () => ({ error: 'no-such-page', message: 'page 40 does not exist' }) })
-    expect(await tools(v).run('go_to', { page: 41 })).toEqual({ error: 'no-such-page', message: 'page 40 does not exist' })
+  it('answers a controller no-such-page in 1-based numbers', async () => {
+    const v = fakeViewer({
+      goTo: async () => ({ error: 'no-such-page', message: 'page 40 does not exist; pages are 0 to 4' }),
+      where: () => ({ kind: 'document', page: 0, count: 5, presenting: false }),
+    })
+    expect(await tools(v).run('go_to', { page: 41 })).toEqual({ error: 'no-such-page', message: 'page 41 does not exist; there are 5 pages, numbered from 1.' })
   })
 
   it('is JSON-clean', async () => {

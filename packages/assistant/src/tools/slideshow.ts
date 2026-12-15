@@ -2,6 +2,7 @@ import type { ViewerController, ViewerError, ViewerShow } from 'officeview'
 import { describeFailure, readMember, withController } from '../errors'
 import type { ToolContext } from '../run'
 import type { ToolError, ToolInputs } from '../types'
+import { noSuchSlide } from './messages'
 
 const EXIT_WAIT_MS = 2000
 const APPEAR_POLL_MS = 50
@@ -51,11 +52,14 @@ async function runningShow(controller: ViewerController): Promise<ViewerShow | n
   return show && !(await hasEnded(show)) ? show : null
 }
 
-async function step(controller: ViewerController, move: (show: ViewerShow) => ViewerError | undefined | void): Promise<unknown> {
+async function step(controller: ViewerController, count: number, slide: number | undefined, move: (show: ViewerShow) => ViewerError | undefined | void): Promise<unknown> {
   const show = await runningShow(controller)
   if (!show) return NOT_PRESENTING
   const refused = move(show)
-  if (refused) return refused.error === 'not-ready' ? NOT_PRESENTING : refused
+  if (refused) {
+    if (refused.error === 'not-ready') return NOT_PRESENTING
+    return refused.error === 'no-such-page' && slide !== undefined ? noSuchSlide(refused, slide, count) : refused
+  }
   if (await hasEnded(show)) return { presenting: false }
   return { slide: show.page + 1, presenting: true }
 }
@@ -71,9 +75,13 @@ async function exit(controller: ViewerController): Promise<unknown> {
   return { presenting: false }
 }
 
-function hookFailure(failure: unknown): ToolError {
+function hookFailure(failure: unknown, slide: number | undefined): ToolError {
   const code = typeof failure === 'object' && failure !== null ? readMember(failure, 'code') : undefined
   const message = describeFailure(failure)
+  if (code === 'invalid-slide') {
+    const which = slide === undefined ? 'that slide' : `slide ${slide}`
+    return { error: 'no-such-page', message: `${which} cannot be shown: it is hidden or not a slide of this deck.` }
+  }
   if (typeof code === 'string' && !PERSON_ACTS.has(code)) return { error: code, message }
   return needsUser(message)
 }
@@ -81,7 +89,7 @@ function hookFailure(failure: unknown): ToolError {
 async function showAppears(ctx: ToolContext): Promise<unknown> {
   return withController(ctx, async (fresh) => {
     for (let poll = 0; poll <= APPEAR_POLLS; poll += 1) {
-      const show = fresh.slideshow()
+      const show = await runningShow(fresh)
       if (show) return { slide: show.page + 1, presenting: true }
       if (poll < APPEAR_POLLS) await pause(APPEAR_POLL_MS)
     }
@@ -102,7 +110,7 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
   try {
     outcome = await withTimeout(asked, ctx.limits.slideshowStartMs)
   } catch (failure) {
-    return hookFailure(failure)
+    return hookFailure(failure, slide)
   }
   if (outcome === TIMED_OUT) {
     return pressPresent(`Nobody started the slideshow within ${Math.round(ctx.limits.slideshowStartMs / 1000)} seconds.`)
@@ -124,11 +132,11 @@ export function slideshow(ctx: ToolContext, input: ToolInputs['slideshow']): Pro
       case 'exit':
         return exit(controller)
       case 'go_to':
-        return step(controller, (show) => show.goTo((input.slide as number) - 1))
+        return step(controller, outline.count, input.slide, (show) => show.goTo((input.slide as number) - 1))
       case 'next':
-        return step(controller, (show) => show.next())
+        return step(controller, outline.count, undefined, (show) => show.next())
       default:
-        return step(controller, (show) => show.previous())
+        return step(controller, outline.count, undefined, (show) => show.previous())
     }
   })
 }

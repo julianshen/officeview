@@ -6,6 +6,7 @@ const RETRYABLE = new Set(['not-ready', 'rate-limited'])
 const NOT_READY_PREFIX = /^not-ready:\s*/
 
 const UNDESCRIBED = 'The viewer failed in a way that cannot be described.'
+const MAX_MESSAGE = 400
 
 export function readMember(source: object, key: string): unknown {
   try {
@@ -15,29 +16,35 @@ export function readMember(source: object, key: string): unknown {
   }
 }
 
-function isErrorShape(value: unknown): value is { error: string; message?: unknown } {
-  return typeof value === 'object' && value !== null && typeof readMember(value, 'error') === 'string'
+function clip(text: string): string {
+  if (text.length <= MAX_MESSAGE) return text
+  const end = text.charCodeAt(MAX_MESSAGE - 2) >= 0xd800 && text.charCodeAt(MAX_MESSAGE - 2) <= 0xdbff ? MAX_MESSAGE - 2 : MAX_MESSAGE - 1
+  return `${text.slice(0, end)}…`
 }
 
 export function describeFailure(failure: unknown): string {
   try {
-    if (typeof failure === 'object' && failure !== null) {
-      const message = readMember(failure, 'message')
-      return typeof message === 'string' ? message : UNDESCRIBED
-    }
-    return String(failure)
+    let text: unknown = UNDESCRIBED
+    if (typeof failure === 'object' && failure !== null) text = readMember(failure, 'message')
+    else if (typeof failure !== 'function') text = String(failure)
+    return typeof text === 'string' && text.length > 0 ? clip(text) : UNDESCRIBED
   } catch {
     return UNDESCRIBED
   }
 }
 
-function fromShape(shape: { error: string; message?: unknown }): ToolError {
-  const message = typeof shape.message === 'string' ? shape.message : `The viewer answered ${shape.error}.`
-  return RETRYABLE.has(shape.error) ? { error: shape.error, message, retry: true } : { error: shape.error, message }
+function shapeOf(value: unknown): ToolError | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const code = readMember(value, 'error')
+  if (typeof code !== 'string') return undefined
+  const said = readMember(value, 'message')
+  const message = typeof said === 'string' && said.length > 0 ? clip(said) : `The viewer answered ${code}.`
+  return RETRYABLE.has(code) ? { error: code, message, retry: true } : { error: code, message }
 }
 
 export function toToolError(failure: unknown): ToolError {
-  if (isErrorShape(failure)) return fromShape({ error: readMember(failure, 'error') as string, message: readMember(failure, 'message') })
+  const shape = shapeOf(failure)
+  if (shape) return shape
   const message = describeFailure(failure)
   if (typeof failure === 'object' && failure !== null && NOT_READY_PREFIX.test(message)) {
     return { error: 'not-ready', message: message.replace(NOT_READY_PREFIX, '') || message, retry: true }
@@ -53,7 +60,7 @@ export async function withController<R>(ctx: ToolContext, use: (controller: View
     }
     const controller = await handle.controller()
     const result = await use(controller)
-    return isErrorShape(result) ? toToolError(result) : result
+    return shapeOf(result) ?? result
   } catch (failure) {
     return toToolError(failure)
   }
