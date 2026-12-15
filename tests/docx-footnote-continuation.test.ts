@@ -422,3 +422,22 @@ describe('a continued footnote and a footnote table on the last page', () => {
     expect(area.at(-1)!.yPx + area.at(-1)!.heightPx).toBeLessThanOrEqual(pages[1].heightPx - 96 + 1e-6)
   })
 })
+
+describe('the body layout with and without footnote text', () => {
+  /** What a body line paints and where, without the run objects (each parse makes its own). */
+  const bodyOf = (pages: PageLayout[]) => pages.map(page => ({
+    lines: page.lines.map(line => ({
+      xPx: line.xPx, yPx: line.yPx, heightPx: line.heightPx, baselinePx: line.baselinePx,
+      segs: line.segs.map(seg => ({ text: seg.text, widthPx: seg.widthPx, penOffset: seg.penOffset })),
+    })),
+    tables: page.tables.filter(t => !page.footnotes || t.yPx < page.footnotes.lines[0].yPx - 1e-6).length,
+  }))
+  it('every body line is the same whether or not the referenced footnotes have text', async () => {
+    const { pages, k } = await continued(45, { secondNote: true })
+    // the same body, references included, in a document whose footnotes part is missing
+    const bare = layoutDocx(await load(body(k + 1 + AFTER, { [k]: 1, [k + 3]: 2 }, k + 1)), measure())
+    expect(pages.some(page => page.footnotes)).toBe(true)
+    expect(bare.every(page => !page.footnotes)).toBe(true)
+    expect(bodyOf(pages)).toEqual(bodyOf(bare))
+  })
+})
