@@ -7,6 +7,5 @@ export type { DocumentTools, DocumentToolsLimits, DocumentToolsOptions, ToolDefi
 
 export function createDocumentTools(viewerRef: ViewerRef, options: DocumentToolsOptions = {}): DocumentTools {
   const limits = resolveLimits(options.limits)
-  const definitions = createDefinitions(limits)
-  return { definitions, run: createRun({ viewerRef, limits, options }, definitions) }
+  return { definitions: createDefinitions(limits), run: createRun({ viewerRef, limits, options }, createDefinitions(limits)) }
 }

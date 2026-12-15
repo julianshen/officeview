@@ -58,12 +58,44 @@ describe('tool definitions', () => {
     expect(JSON.parse(JSON.stringify(definitions))).toEqual(definitions)
   })
 
-  it('describes each tool in 1 to 600 characters and says what it costs', () => {
+  it('describes each tool in 1 to 600 characters', () => {
     for (const d of definitions) {
       expect(d.description.length, d.name).toBeGreaterThanOrEqual(1)
       expect(d.description.length, d.name).toBeLessThanOrEqual(600)
-      expect(d.description, d.name).toMatch(/reads (the )?(page |document |cell )?text|reads cells|moves the person's view|does not move the person's view/i)
     }
+  })
+
+  it('says what each tool costs, in the words of its own cost class', () => {
+    const READS = /reads (cell )?text/i
+    const MOVES = /moves the person's view/i
+    const STAYS = /does not move the person's view/i
+    const cost: Record<string, RegExp[]> = {
+      get_outline: [READS, STAYS],
+      get_text: [READS, STAYS],
+      get_cells: [READS, STAYS],
+      search: [READS, MOVES],
+      show_match: [MOVES, /reads no text/i],
+      go_to: [MOVES, /reads no text/i],
+      slideshow: [MOVES, /reads no text/i],
+    }
+    for (const d of definitions) {
+      for (const phrase of cost[d.name]) expect(d.description, d.name).toMatch(phrase)
+    }
+  })
+
+  it('warns that text may be refused, and that slideshow start may wait', () => {
+    const byName = Object.fromEntries(definitions.map((d) => [d.name, d.description]))
+    expect(byName.get_text).toMatch(/copy-protected|restricted/i)
+    expect(byName.get_text).toMatch(/error/i)
+    expect(byName.get_cells).toMatch(/copy-protected|restricted/i)
+    expect(byName.get_cells).toMatch(/error/i)
+    expect(byName.slideshow).toContain('120 seconds')
+    expect(byName.slideshow).toContain('needs-user')
+  })
+
+  it('interpolates the start wait into the slideshow description', () => {
+    const tools = createDocumentTools({ current: null }, { limits: { slideshowStartMs: 30000 } })
+    expect(tools.definitions.find((d) => d.name === 'slideshow')!.description).toContain('30 seconds')
   })
 
   it('states the default caps and the preferred alternative', () => {
@@ -91,5 +123,20 @@ describe('tool definitions', () => {
       expect(props(name).sheet_number.type).toBe('integer')
       expect(props(name).sheet_number.minimum).toBe(1)
     }
+  })
+
+  it('hands the host its own copy: editing a definition changes nothing else', async () => {
+    const tools = createDocumentTools({ current: null })
+    const props = (name: string) => tools.definitions.find((d) => d.name === name)!.input_schema.properties as Record<string, Record<string, unknown>>
+    expect(props('get_text').page).not.toBe(props('go_to').page)
+    expect(props('get_text').page).not.toBe(props('get_text').slide)
+    props('get_text').page.type = 'string'
+    props('get_text').page.minimum = 99
+    delete (tools.definitions.find((d) => d.name === 'get_text')!.input_schema as Record<string, unknown>).additionalProperties
+    expect(props('go_to').page.type).toBe('integer')
+    expect(props('go_to').page.minimum).toBe(1)
+    expect(await tools.run('get_text', { page: 1 })).toEqual({ error: 'not-ready', message: 'not implemented', retry: true })
+    expect(await tools.run('get_text', { page: 1, extra: 1 })).toMatchObject({ error: 'bad-input' })
+    expect(createDocumentTools({ current: null }).definitions).toEqual(definitions)
   })
 })

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { createDefinitions } from '../src/definitions'
 import { createDocumentTools } from '../src/index'
+import { DEFAULT_LIMITS } from '../src/limits'
+import { createRun, type ToolHandlers } from '../src/run'
 
 const tools = createDocumentTools({ current: null })
 const NAMES = ['get_outline', 'get_text', 'get_cells', 'search', 'show_match', 'go_to', 'slideshow']
@@ -142,5 +145,116 @@ describe('results are plain JSON', () => {
     for (const result of [await tools.run('nope', {}), await tools.run('get_text', {}), await tools.run('get_outline', {})]) {
       expect(JSON.parse(JSON.stringify(result))).toEqual(result)
     }
+  })
+})
+
+describe('values the formatter could choke on', () => {
+  const hostile = [Symbol('s'), () => 1, 10n, { a: 1 }, [1], new Map(), Object.create(null)]
+  it('never rejects, whatever sits in a field', async () => {
+    for (const value of hostile) {
+      for (const field of ['page', 'slide', 'offset', 'reveal', 'query', 'range', 'sheet', 'sheet_number', 'match', 'action', 'case_sensitive', 'extra']) {
+        for (const name of NAMES) {
+          const result = (await tools.run(name, { [field]: value })) as { error: string }
+          expect(typeof result.error, `${name}.${field}`).toBe('string')
+        }
+      }
+    }
+  })
+
+  it('answers unknown-tool for names that are not strings', async () => {
+    for (const name of [Symbol('x'), 10n, () => 1, {}, null, undefined, 3]) {
+      const result = (await tools.run(name as unknown as string, {})) as { error: string }
+      expect(result.error).toBe('unknown-tool')
+    }
+  })
+
+  it('answers bad-input for a field whose getter throws', async () => {
+    const input = Object.defineProperty({}, 'page', { enumerable: true, get() { throw new Error('boom') } })
+    const result = (await tools.run('get_text', input)) as { error: string; message: string }
+    expect(result.error).toBe('bad-input')
+    expect(result.message).toContain('get_text')
+  })
+})
+
+describe('integers and plain objects', () => {
+  it('refuses integers beyond the safe range and non-finite numbers', async () => {
+    await badInput('get_text', { page: 2 ** 60 }, 'page')
+    await badInput('get_text', { page: 1e21 }, 'page')
+    await badInput('get_text', { page: Infinity }, 'page')
+    await badInput('get_text', { page: -Infinity }, 'page')
+    await badInput('get_text', { page: Number.NaN }, 'page')
+    await badInput('get_text', { page: -0 }, 'page')
+    await badInput('show_match', { match: 2 ** 53 }, 'match')
+  })
+
+  it('accepts the largest safe integer', async () => {
+    expect(await tools.run('get_text', { page: Number.MAX_SAFE_INTEGER })).toMatchObject({ error: 'not-ready' })
+  })
+
+  it('refuses objects that are not plain', async () => {
+    await badInput('get_text', new Map([['page', 1]]), 'object')
+    await badInput('get_text', new (class Box { page = 1 })(), 'object')
+    await badInput('get_text', Object.create({ page: 1 }), 'object')
+    await badInput('get_text', { __proto__: { page: 1 } }, 'object')
+    expect(await tools.run('get_text', Object.assign(Object.create(null), { page: 1 }))).toMatchObject({ error: 'not-ready' })
+  })
+
+  it('treats __proto__ and constructor as unknown fields', async () => {
+    await badInput('get_text', JSON.parse('{"page":1,"__proto__":{"slide":1}}'), '__proto__')
+    await badInput('get_outline', JSON.parse('{"__proto__":{}}'), '__proto__')
+    await badInput('get_text', { page: 1, constructor: 'x' }, 'constructor')
+    await badInput('search', { query: 'x', toString: 1 }, 'toString')
+  })
+
+  it('accepts {} for get_outline and refuses extra keys on the other tools', async () => {
+    expect(await tools.run('get_outline', {})).toMatchObject({ error: 'not-ready' })
+    await badInput('get_cells', { sheet: 'S', range: 'A1', page: 1 }, 'page')
+    await badInput('show_match', { match: 1, page: 1 }, 'page')
+    await badInput('go_to', { page: 1, extra: 1 }, 'extra')
+  })
+})
+
+describe('handlers only see validated input', () => {
+  const ctx = { viewerRef: { current: null }, limits: DEFAULT_LIMITS, options: {} }
+  const defs = createDefinitions(DEFAULT_LIMITS)
+
+  function spied() {
+    const seen: Array<{ name: string; input: unknown }> = []
+    const handler = (name: string) => async (_ctx: unknown, input: unknown) => {
+      await Promise.resolve()
+      seen.push({ name, input: { ...(input as object) } })
+      return { ok: name }
+    }
+    const handlers = Object.fromEntries(NAMES.map((n) => [n, handler(n)])) as unknown as ToolHandlers
+    return { seen, run: createRun(ctx, defs, handlers) }
+  }
+
+  it('never calls a handler for bad input or an unknown tool', async () => {
+    const { seen, run } = spied()
+    const bad: Array<[string, unknown]> = [
+      ['get_text', { page: '1' }], ['get_text', { page: 1, slide: 1 }], ['get_text', {}], ['get_text', null], ['get_text', [1]],
+      ['get_cells', { sheet: 'S' }], ['search', { query: 3 }], ['show_match', { match: 0 }], ['go_to', {}], ['slideshow', { action: 'go_to' }],
+      ['get_outline', { x: 1 }], ['get_text', { page: 2 ** 60 }], ['nope', {}], ['toString', {}],
+    ]
+    for (const [name, input] of bad) expect(await run(name, input), name).toMatchObject({ error: expect.any(String) })
+    expect(seen).toEqual([])
+  })
+
+  it('passes one validated copy built from own fields', async () => {
+    const { seen, run } = spied()
+    const caller = { page: 3, offset: -0, reveal: true }
+    const pending = run('get_text', caller)
+    caller.page = 99
+    ;(caller as Record<string, unknown>).slide = 5
+    expect(await pending).toEqual({ ok: 'get_text' })
+    expect(seen).toHaveLength(1)
+    expect(seen[0].input).toEqual({ page: 3, offset: 0, reveal: true })
+    expect(Object.is((seen[0].input as { offset: number }).offset, 0)).toBe(true)
+  })
+
+  it('reaches the handler named by the call', async () => {
+    const { seen, run } = spied()
+    for (const name of NAMES) for (const input of valid[name]) await run(name, input)
+    expect(seen.map((s) => s.name)).toEqual(NAMES.flatMap((n) => valid[n].map(() => n)))
   })
 })

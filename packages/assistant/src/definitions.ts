@@ -1,9 +1,9 @@
 import type { DocumentToolsLimits, ToolDefinition } from './types'
 
-const pageNumber = { type: 'integer', minimum: 1, description: 'Page number, counting from 1.' }
-const slideNumber = { type: 'integer', minimum: 1, description: 'Slide number, counting from 1.' }
-const sheetName = { type: 'string', description: 'Sheet name, exactly as get_outline lists it.' }
-const sheetNumber = { type: 'integer', minimum: 1, description: 'Sheet number, counting from 1 in the order get_outline lists them.' }
+const pageNumber = () => ({ type: 'integer', minimum: 1, description: 'Page number, counting from 1.' })
+const slideNumber = () => ({ type: 'integer', minimum: 1, description: 'Slide number, counting from 1.' })
+const sheetName = () => ({ type: 'string', description: 'Sheet name, exactly as get_outline lists it.' })
+const sheetNumber = () => ({ type: 'integer', minimum: 1, description: 'Sheet number, counting from 1 in the order get_outline lists them.' })
 
 function schema(properties: Record<string, unknown>, required?: string[]): Record<string, unknown> {
   return required ? { type: 'object', properties, required, additionalProperties: false } : { type: 'object', properties, additionalProperties: false }
@@ -25,12 +25,12 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
         `Returns the text of one page of a document or one slide of a deck. Pass exactly one of page or slide. ` +
         `Reads text and does not move the person's view unless reveal is true, which scrolls to it. ` +
         `Returns at most ${limits.textChars} characters; when truncated is true, call again with offset set to next_offset. ` +
-        `Each call reads the page again and, on a streamed document, counts against the server's copy quota. ` +
+        `A copy-protected or restricted document answers an error instead of text. Each call reads the page again and, on a streamed document, counts against the server's copy quota. ` +
         `To find a word, use \`search\` before reading pages one by one. For sheets use \`get_cells\`.`,
       input_schema: schema(
         {
-          page: pageNumber,
-          slide: slideNumber,
+          page: pageNumber(),
+          slide: slideNumber(),
           offset: { type: 'integer', minimum: 0, description: 'Character position to continue from, taken from a previous next_offset. Default 0.' },
           reveal: { type: 'boolean', description: "Set true to also move the person's view to this page. Default false." },
         },
@@ -41,11 +41,11 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
       description:
         `Returns the non-empty cells of a range in a spreadsheet, as displayed, in row order, with cell references like B2. Pass exactly one of sheet (name) or sheet_number, and a range such as A1:D20. ` +
         `Reads cell text and does not move the person's view unless reveal is true. Returns at most ${limits.cells} cells; when truncated is true, ask for a smaller range. ` +
-        `Formula cells whose value cannot be shown are listed as unavailable. To find a value, use \`search\` first.`,
+        `A copy-protected or restricted document answers an error instead of text. Formula cells that cannot be shown are listed as unavailable. To find a value, use \`search\` first.`,
       input_schema: schema(
         {
-          sheet: sheetName,
-          sheet_number: sheetNumber,
+          sheet: sheetName(),
+          sheet_number: sheetNumber(),
           range: { type: 'string', description: 'An A1 cell or range, for example B2 or A1:D20.' },
           reveal: { type: 'boolean', description: "Set true to also move the person's view to this range. Default false." },
         },
@@ -78,14 +78,14 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
       description:
         `Moves the person's view to a page, slide or sheet. Pass exactly one of page, slide, sheet (name) or sheet_number. ` +
         `Moves the person's view and reads no text. To read a page without moving the view, use \`get_text\`.`,
-      input_schema: schema({ page: pageNumber, slide: slideNumber, sheet: sheetName, sheet_number: sheetNumber }),
+      input_schema: schema({ page: pageNumber(), slide: slideNumber(), sheet: sheetName(), sheet_number: sheetNumber() }),
     },
     {
       name: 'slideshow',
       description:
         `Controls the slideshow of a presentation: start, next, previous, go_to (needs slide) or exit. ` +
-        `Moves the person's view and reads no text. Starting may need the person to press Present; the result says so. ` +
-        `next, previous, go_to and exit work only while a show is running. Slide numbers count from 1.`,
+        `Moves the person's view and reads no text. start may wait up to ${Math.round(limits.slideshowStartMs / 1000)} seconds for the person to press Present, and answers needs-user if nobody does. ` +
+        `next, previous, go_to and exit work only while a show is running. Slides count from 1.`,
       input_schema: schema(
         {
           action: { type: 'string', enum: ['start', 'next', 'previous', 'go_to', 'exit'], description: 'What to do. go_to needs slide; start may take slide to begin there.' },
