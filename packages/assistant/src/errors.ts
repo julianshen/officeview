@@ -7,7 +7,7 @@ const NOT_READY_PREFIX = /^not-ready:\s*/
 
 const UNDESCRIBED = 'The viewer failed in a way that cannot be described.'
 
-function read(source: object, key: string): unknown {
+export function readMember(source: object, key: string): unknown {
   try {
     return (source as Record<string, unknown>)[key]
   } catch {
@@ -16,13 +16,13 @@ function read(source: object, key: string): unknown {
 }
 
 function isErrorShape(value: unknown): value is { error: string; message?: unknown } {
-  return typeof value === 'object' && value !== null && typeof read(value, 'error') === 'string'
+  return typeof value === 'object' && value !== null && typeof readMember(value, 'error') === 'string'
 }
 
 export function describeFailure(failure: unknown): string {
   try {
     if (typeof failure === 'object' && failure !== null) {
-      const message = read(failure, 'message')
+      const message = readMember(failure, 'message')
       return typeof message === 'string' ? message : UNDESCRIBED
     }
     return String(failure)
@@ -37,7 +37,7 @@ function fromShape(shape: { error: string; message?: unknown }): ToolError {
 }
 
 export function toToolError(failure: unknown): ToolError {
-  if (isErrorShape(failure)) return fromShape({ error: read(failure, 'error') as string, message: read(failure, 'message') })
+  if (isErrorShape(failure)) return fromShape({ error: readMember(failure, 'error') as string, message: readMember(failure, 'message') })
   const message = describeFailure(failure)
   if (typeof failure === 'object' && failure !== null && NOT_READY_PREFIX.test(message)) {
     return { error: 'not-ready', message: message.replace(NOT_READY_PREFIX, '') || message, retry: true }

@@ -84,8 +84,10 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
       name: 'slideshow',
       description:
         `Controls the slideshow of a presentation: start, next, previous, go_to (needs slide) or exit. ` +
-        `Moves the person's view and reads no text. start may wait up to ${Math.round(limits.slideshowStartMs / 1000)} seconds for the person to press Present, and answers needs-user if nobody does. ` +
-        `next, previous, go_to and exit work only while a show is running. Slides count from 1.`,
+        `Moves the person's view and reads no text. Slide numbers are the deck's, counting from 1 with hidden slides included; go_to a hidden or missing slide answers no-such-page. ` +
+        `start needs the person to press Present: it waits up to ${Math.round(limits.slideshowStartMs / 1000)} seconds, then answers needs-user. ` +
+        `start, next, previous and go_to answer the slide and presenting: true (start adds already: true if a show was running); exit answers presenting: false. ` +
+        `next, previous, go_to and exit answer not-presenting when no show runs.`,
       input_schema: schema(
         {
           action: { type: 'string', enum: ['start', 'next', 'previous', 'go_to', 'exit'], description: 'What to do. go_to needs slide; start may take slide to begin there.' },

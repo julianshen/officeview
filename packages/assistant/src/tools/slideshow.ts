@@ -1,0 +1,134 @@
+import type { ViewerController, ViewerError, ViewerShow } from 'officeview'
+import { describeFailure, readMember, withController } from '../errors'
+import type { ToolContext } from '../run'
+import type { ToolError, ToolInputs } from '../types'
+
+const EXIT_WAIT_MS = 2000
+const APPEAR_POLL_MS = 50
+const APPEAR_POLLS = 20
+const PERSON_ACTS = new Set(['gesture-required', 'cancelled'])
+const TIMED_OUT = Symbol('timed-out')
+
+const NOT_PRESENTING: ToolError = {
+  error: 'not-presenting',
+  message: 'No slideshow is running. Use action "start" first, or ask the person to press Present.',
+}
+
+function needsUser(message: string): ToolError {
+  return { error: 'needs-user', message }
+}
+
+function pressPresent(prefix: string): ToolError {
+  return needsUser(`${prefix} Ask the person to press Present on the toolbar, then try again.`)
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(TIMED_OUT), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (failure) => {
+        clearTimeout(timer)
+        reject(failure)
+      },
+    )
+  })
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function hasEnded(show: ViewerShow): Promise<boolean> {
+  return Promise.race([show.ended.then(() => true, () => true), Promise.resolve().then(() => false)])
+}
+
+async function runningShow(controller: ViewerController): Promise<ViewerShow | null> {
+  const show = controller.slideshow()
+  return show && !(await hasEnded(show)) ? show : null
+}
+
+async function step(controller: ViewerController, move: (show: ViewerShow) => ViewerError | undefined | void): Promise<unknown> {
+  const show = await runningShow(controller)
+  if (!show) return NOT_PRESENTING
+  const refused = move(show)
+  if (refused) return refused.error === 'not-ready' ? NOT_PRESENTING : refused
+  if (await hasEnded(show)) return { presenting: false }
+  return { slide: show.page + 1, presenting: true }
+}
+
+async function exit(controller: ViewerController): Promise<unknown> {
+  const show = await runningShow(controller)
+  if (!show) return NOT_PRESENTING
+  show.exit()
+  const ended = await withTimeout(show.ended.then(() => true, () => true), EXIT_WAIT_MS)
+  if (ended === TIMED_OUT) {
+    return { error: 'not-ready', message: 'The slideshow has not finished closing yet. Check again in a moment.', retry: true }
+  }
+  return { presenting: false }
+}
+
+function hookFailure(failure: unknown): ToolError {
+  const code = typeof failure === 'object' && failure !== null ? readMember(failure, 'code') : undefined
+  const message = describeFailure(failure)
+  if (typeof code === 'string' && !PERSON_ACTS.has(code)) return { error: code, message }
+  return needsUser(message)
+}
+
+async function showAppears(ctx: ToolContext): Promise<unknown> {
+  return withController(ctx, async (fresh) => {
+    for (let poll = 0; poll <= APPEAR_POLLS; poll += 1) {
+      const show = fresh.slideshow()
+      if (show) return { slide: show.page + 1, presenting: true }
+      if (poll < APPEAR_POLLS) await pause(APPEAR_POLL_MS)
+    }
+    return pressPresent('The slideshow did not start.')
+  })
+}
+
+async function start(ctx: ToolContext, controller: ViewerController, count: number, slide: number | undefined): Promise<unknown> {
+  const running = await runningShow(controller)
+  if (running) return { slide: running.page + 1, presenting: true, already: true }
+  if (slide !== undefined && slide > count) {
+    return { error: 'no-such-page', message: `The deck has ${count} slides, so there is no slide ${slide}.` }
+  }
+  const request = ctx.options.requestSlideshow
+  if (!request) return pressPresent('This page cannot start a slideshow by itself.')
+  const asked = new Promise<unknown>((resolve) => resolve(request(slide === undefined ? {} : { from: slide - 1 })))
+  let outcome: unknown
+  try {
+    outcome = await withTimeout(asked, ctx.limits.slideshowStartMs)
+  } catch (failure) {
+    return hookFailure(failure)
+  }
+  if (outcome === TIMED_OUT) {
+    return pressPresent(`Nobody started the slideshow within ${Math.round(ctx.limits.slideshowStartMs / 1000)} seconds.`)
+  }
+  if (outcome !== 'started') return pressPresent('The person did not start the slideshow.')
+  return showAppears(ctx)
+}
+
+export function slideshow(ctx: ToolContext, input: ToolInputs['slideshow']): Promise<unknown> {
+  return withController(ctx, async (controller) => {
+    const outline = await controller.outline()
+    if ('error' in outline) return outline
+    if (outline.kind !== 'slides') {
+      return { error: 'not-a-presentation', message: 'This document is not a presentation, so it has no slideshow.' }
+    }
+    switch (input.action) {
+      case 'start':
+        return start(ctx, controller, outline.count, input.slide)
+      case 'exit':
+        return exit(controller)
+      case 'go_to':
+        return step(controller, (show) => show.goTo((input.slide as number) - 1))
+      case 'next':
+        return step(controller, (show) => show.next())
+      default:
+        return step(controller, (show) => show.previous())
+    }
+  })
+}

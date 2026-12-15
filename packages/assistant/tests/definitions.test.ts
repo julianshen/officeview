@@ -93,6 +93,16 @@ describe('tool definitions', () => {
     expect(byName.slideshow).toContain('needs-user')
   })
 
+  it('states what each slideshow action needs and answers', () => {
+    const text = definitions.find((d) => d.name === 'slideshow')!.description
+    expect(text).toMatch(/press Present/)
+    expect(text).toMatch(/hidden slides included/)
+    expect(text).toContain('no-such-page')
+    expect(text).toContain('not-presenting')
+    expect(text).toContain('already: true')
+    expect(text).toContain('presenting: false')
+  })
+
   it('interpolates the start wait into the slideshow description', () => {
     const tools = createDocumentTools({ current: null }, { limits: { slideshowStartMs: 30000 } })
     expect(tools.definitions.find((d) => d.name === 'slideshow')!.description).toContain('30 seconds')

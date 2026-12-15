@@ -6,6 +6,7 @@ import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
 import { getOutline } from './tools/outline'
 import { search } from './tools/search'
+import { slideshow } from './tools/slideshow'
 import { getText } from './tools/text'
 import { show, validateInput } from './validate'
 
@@ -17,8 +18,6 @@ export interface ToolContext {
 
 export type ToolHandlers = { [K in ToolName]: (ctx: ToolContext, input: ToolInputs[K]) => Promise<unknown> }
 
-const notReady = async (): Promise<ToolError> => ({ error: 'not-ready', message: 'not implemented', retry: true })
-
 export const HANDLERS: ToolHandlers = {
   get_outline: getOutline,
   get_text: getText,
@@ -26,7 +25,7 @@ export const HANDLERS: ToolHandlers = {
   search,
   show_match: showMatch,
   go_to: goTo,
-  slideshow: notReady,
+  slideshow,
 }
 
 const ALWAYS_MOVES_VIEW: ReadonlySet<string> = new Set<ToolName>(['go_to', 'show_match', 'search', 'slideshow'])
