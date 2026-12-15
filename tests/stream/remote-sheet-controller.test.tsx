@@ -391,3 +391,52 @@ describe('final review fix wave on a tiles-mode stream', { timeout: 30_000 }, ()
     expect(view.copy).not.toHaveBeenCalled()
   })
 })
+
+describe('Codex round 1 on a tiles-mode stream', { timeout: 30_000 }, () => {
+  it('F1: a copy-enabled stream under allowCopy={false}: outline says no copy, cells is text-unavailable, no copy op', async () => {
+    const { doc, view } = fakeDoc()
+    view.copy.mockImplementation(async () => tsvOf([['a', 'b']]))
+    const ref = createRef<OfficeViewerHandle>()
+    render(<OfficeDoc ref={ref} document={asRemote(doc)} allowCopy={false} />)
+    const c = await ref.current!.controller()
+    await waitFor(async () => expect(await c.outline()).not.toHaveProperty('error'), { timeout: 20_000 })
+    expect(await c.outline()).toMatchObject({ copyAllowed: false })
+    expect(await c.cells('First', 'A1:B1')).toMatchObject({ error: 'text-unavailable' })
+    expect(view.copy).not.toHaveBeenCalled()
+  })
+
+  it('F1: the host turning allowCopy off during a cells copy: text-unavailable, the text is not returned', async () => {
+    const { doc, view } = fakeDoc()
+    const gate = deferred<string>()
+    view.copy.mockImplementation(() => gate.promise)
+    const { v, c, ref } = await mount(doc)
+    const pending = c.cells('First', 'A1:B2')
+    await waitFor(() => expect(view.copy).toHaveBeenCalled())
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(doc)} allowCopy={false} />)
+    gate.resolve(tsvOf([['secret', 'b'], ['c', 'd']]))
+    const got = await pending
+    expect(got).toMatchObject({ error: 'text-unavailable' })
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
+  it('F6: a never-shown sheet whose layout failed: a later cells call asks for the layout again and reads', async () => {
+    const ok = { v: false }
+    const { doc, view, sheets } = fakeDoc({ layout: (id) => (id === '1' && !ok.v ? Promise.reject(new StreamSessionError('layout-failed' as never, 'transient')) : Promise.resolve(wire(id))) })
+    view.copy.mockImplementation(async () => tsvOf([['a1', 'c1'], ['', '']]))
+    const { c } = await mount(doc)
+    expect(await Promise.race([c.cells('Second', 'A1:C3'), soon()])).toMatchObject({ error: 'not-ready' })
+    expect(view.copy).not.toHaveBeenCalled()
+    ok.v = true
+    expect(await Promise.race([c.cells('Second', 'A1:C3'), soon()])).toMatchObject({ sheet: 'Second', cells: [{ ref: 'A1', text: 'a1' }, { ref: 'C1', text: 'c1' }] })
+    expect(sheets.layout.mock.calls.filter(([id]) => id === '1').length).toBe(2)
+  })
+
+  it('F6: a layout still failing: one new request per call, then not-ready (no request loop)', async () => {
+    const { doc, view, sheets } = fakeDoc({ layout: (id) => (id === '1' ? Promise.reject(new StreamSessionError('layout-failed' as never, 'down')) : Promise.resolve(wire(id))) })
+    const { c } = await mount(doc)
+    expect(await Promise.race([c.cells('Second', 'A1:B2'), soon()])).toMatchObject({ error: 'not-ready' })
+    expect(await Promise.race([c.cells('Second', 'A1:B2'), soon()])).toMatchObject({ error: 'not-ready' })
+    expect(sheets.layout.mock.calls.filter(([id]) => id === '1').length).toBe(2)
+    expect(view.copy).not.toHaveBeenCalled()
+  })
+})

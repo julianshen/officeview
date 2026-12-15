@@ -3555,6 +3555,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // A stream's server formats the text, so it has no local styles to wait for: only the sheet's layout (asking starts
     // its load), which says what is used and visible.
     if (stream) {
+      if (layoutRetries.current.has(sheetId)) return false
       if (stream.loadState(sheetId).completeness !== 'loading') return true
       void stream.activate(sheetId)
       return false
@@ -3683,6 +3684,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   }
   const controllerRef = props.controllerRef
   const hub = controllerRef ? hubOf(controllerRef) : null
+  /** A stream's sheet layouts asked for again by the controller after a failed load: the call waits for the answer. */
+  const layoutRetries = useRef(new Set<string>())
+  const controllerReload = (sheetId: string) => {
+    if (!stream || layoutRetries.current.has(sheetId) || stream.loadState(sheetId).completeness !== 'incomplete') return
+    layoutRetries.current.add(sheetId)
+    void stream.activate(sheetId).then(() => { layoutRetries.current.delete(sheetId); hub?.notify() })
+  }
   // One epoch per mounted viewer (the wrapper remounts it for each document and source), and one more when a stream's
   // session ends: a held controller then hears one document event, and its calls answer document-changed.
   // A viewer mounted over a stream already closed is ended from its first publish: one epoch, one document event.
@@ -3711,7 +3719,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
       // A stream's permission is read live from its manifest: never the value of the last render.
       copyAllowed: () => (stream && props.remoteChrome?.copyAllowed ? props.remoteChrome.copyAllowed() : allowCopy),
-      ...(stream ? { sheetText: () => !!streamText, ended: () => controllerEpoch.ended || stream.isClosed } : {}),
+      ...(stream ? { sheetText: () => !!streamText, ended: () => controllerEpoch.ended || stream.isClosed, reload: controllerReload } : {}),
       readCells: controllerRead,
       stylesReady: controllerStylesReady,
       reveal: controllerReveal,

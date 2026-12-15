@@ -505,7 +505,7 @@ describe('the remote controller dispatches per call on the published bridge', ()
   /** A units bridge whose view moves only when the test says so: `at` is the unit in view. */
   function slow(ref: { current: RemoteBridge | SheetBridge | null }, epoch: number) {
     const state = { at: 0, allowed: true, ended: false }
-    const b = unitsBridge(ref, epoch, { currentUnit: () => state.at, scrollToUnit: vi.fn(), copyAllowed: () => state.allowed, ended: () => state.ended })
+    const b = unitsBridge(ref, epoch, { currentUnit: () => state.at, unitInView: (u) => u === state.at, scrollToUnit: vi.fn(), copyAllowed: () => state.allowed, ended: () => state.ended })
     return { b, state, move: (at: number) => act(() => { state.at = at; hubOf(ref).notify() }) }
   }
 
@@ -1250,11 +1250,31 @@ describe('final review fix wave: A to B to A (Minor 3)', () => {
     b.search.mockImplementation(() => new Promise(() => {}))
     const { v, c } = await mount(a)
     expect(await c.search('alpha')).toMatchObject({ total: 2 })
+    // The person retypes the query: it is theirs now, so it is searched on the next document too (Codex round 1, F4).
+    fireEvent.change(input(v)!, { target: { value: 'alph' } })
+    fireEvent.change(input(v)!, { target: { value: 'alpha' } })
+    await waitFor(() => expect(a.search).toHaveBeenCalledTimes(2))
     v.rerender(<OfficeDoc document={asRemote(b)} __presentPlatform={platform()} />)
     await waitFor(() => expect(b.search).toHaveBeenCalledTimes(1))
     v.rerender(<OfficeDoc document={asRemote(a)} __presentPlatform={platform()} />)
     expect(await c.search('alpha')).toEqual({ query: 'alpha', total: 2, matches: [{ index: 0, page: 1 }, { index: 1, page: 2 }] })
+    expect(a.search).toHaveBeenCalledTimes(3)
+  })
+
+  it('Codex round 1 F4: a controller query, A to B to A: B is never searched, and back on A a search answers in full', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { alpha: [hit(1, 50), hit(2, 50)] })
+    const { v, c } = await mount(a)
+    expect(await c.search('alpha')).toMatchObject({ total: 2 })
+    v.rerender(<OfficeDoc document={asRemote(b)} __presentPlatform={platform()} />)
+    await act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 50)) })
+    expect(b.search).not.toHaveBeenCalled()
+    v.rerender(<OfficeDoc document={asRemote(a)} __presentPlatform={platform()} />)
+    await act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 50)) })
+    expect(a.search).toHaveBeenCalledTimes(1)
+    expect(await c.search('alpha')).toEqual({ query: 'alpha', total: 2, matches: [{ index: 0, page: 1 }, { index: 1, page: 2 }] })
     expect(a.search).toHaveBeenCalledTimes(2)
+    expect(b.search).not.toHaveBeenCalled()
   })
 })
 
@@ -1307,5 +1327,188 @@ describe('browser-run fix: an auto-height host (the scroller is as tall as its c
     windowY = 700
     expect(await c.goTo({ page: 2 })).toMatchObject({ page: 2 })
     expect(window.scrollY).toBe(0)
+  })
+})
+
+describe('Codex round 1 (units)', () => {
+  it('F1: a copy-enabled stream under allowCopy={false}: outline says no copy, text is text-unavailable, no copy op', async () => {
+    const doc = fakeDoc()
+    const { c } = await mount(doc, { allowCopy: false })
+    expect(await c.outline()).toEqual({ kind: 'document', count: 3, copyAllowed: false })
+    expect(await c.text({ page: 0 })).toMatchObject({ error: 'text-unavailable' })
+    expect(await c.text({ page: 1 }, { reveal: true })).toMatchObject({ error: 'text-unavailable' })
+    expect(doc.copy).not.toHaveBeenCalled()
+  })
+
+  it('F1: the host turning allowCopy off while a copy is pending: text-unavailable, the text is not returned', async () => {
+    const doc = fakeDoc()
+    const gate = deferred<string>()
+    doc.copy.mockImplementation(() => gate.promise)
+    const { v, c, ref } = await mount(doc)
+    const pending = c.text({ page: 0 })
+    await waitFor(() => expect(doc.copy).toHaveBeenCalled())
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(doc)} __presentPlatform={platform()} allowCopy={false} />)
+    gate.resolve('secret')
+    const got = await pending
+    expect(got).toMatchObject({ error: 'text-unavailable' })
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
+  function rig() {
+    const ref: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const host: SheetHost = { n: 0, up: true }
+    const c: ViewerController = createRemoteController(ref, host)
+    const publish = (b: RemoteBridge | SheetBridge | null) => act(() => { ref.current = b; hubOf(ref).notify() })
+    return { ref, host, c, publish }
+  }
+  /**
+   * A units bridge whose view reaches unit 1 once scrolled; `gap` runs in a microtask queued by reach's last read of the
+   * view, so it lands after reach() resolves and before its caller resumes.
+   */
+  function reaching(ref: { current: RemoteBridge | SheetBridge | null }, gap: () => void) {
+    const state = { scrolled: false, reads: 0 }
+    const b = unitsBridge(ref, 1, {
+      scrollToUnit: () => { state.scrolled = true },
+      currentUnit: () => {
+        if (!state.scrolled) return 0
+        // The wait's predicate reads first; reach's own check after the wait reads second.
+        if (++state.reads === 2) queueMicrotask(gap)
+        return 1
+      },
+      unitInView: (u) => (state.scrolled ? u === 1 : u === 0),
+      copy: vi.fn(async (r: RemoteRange) => ('anchor' in r ? `unit ${r.anchor.unit}` : '')),
+    })
+    return b
+  }
+
+  it('F2: a swap after a units reveal reached its page, before text resumes: document-changed, no copy op on either', async () => {
+    const { ref, c, publish } = rig()
+    const next = unitsBridge(ref, 2, { copy: vi.fn(async () => 'B text') })
+    const a = reaching(ref, () => { ref.current = next })
+    publish(a)
+    const got = await c.text({ page: 1 }, { reveal: true })
+    expect(got).toMatchObject({ error: 'document-changed' })
+    expect(a.copy).not.toHaveBeenCalled()
+    expect(next.copy).not.toHaveBeenCalled()
+  })
+
+  it('F2: a swap after goTo reached its page, before goTo resumes: document-changed, never the other document\'s position', async () => {
+    const { ref, c, publish } = rig()
+    const next = unitsBridge(ref, 2, { units: () => [{ w: W, h: H }], currentUnit: () => 0 })
+    publish(reaching(ref, () => { ref.current = next }))
+    expect(await c.goTo({ page: 1 })).toMatchObject({ error: 'document-changed' })
+  })
+
+  it('F2: the session ending after a units reveal reached its page: the ended message, no copy op', async () => {
+    const { ref, c, publish } = rig()
+    const state = { ended: false }
+    const a = reaching(ref, () => { state.ended = true })
+    const b = { ...a, ended: () => state.ended }
+    publish(b)
+    expect(await c.text({ page: 1 }, { reveal: true })).toEqual({ error: 'document-changed', message: 'the stream session ended; the host must reopen the document' })
+    expect(a.copy).not.toHaveBeenCalled()
+  })
+
+  /** A tiles bridge whose epoch is read live (as the viewer's getter) and whose session can end without a notify. */
+  function endable(ref: { current: RemoteBridge | SheetBridge | null }) {
+    const state = { epoch: 1, ended: false, armed: false }
+    const end = () => { state.ended = true; state.epoch++ }
+    const b: SheetBridge = {
+      ...sheetBridge(ref, 1),
+      get epoch() { return state.epoch },
+      sheetText: () => true,
+      ended: () => {
+        // The remote half's dispatch check reads this: the session then ends before the sheet half resumes.
+        if (state.armed) { state.armed = false; queueMicrotask(end) }
+        return state.ended
+      },
+    }
+    return { b, state, end }
+  }
+
+  it('F3: the session ending after dispatch, before the sheet half resumes: outline is the ended message, not success', async () => {
+    const { ref, c, publish } = rig()
+    const t = endable(ref)
+    publish(t.b)
+    expect(await c.outline()).toMatchObject({ kind: 'sheets' })
+    t.state.armed = true
+    expect(await c.outline()).toEqual({ error: 'document-changed', message: 'the stream session ended; the host must reopen the document' })
+  })
+
+  it('F3: the session ending during a tiles read (no notify): the ended message, the cells are not returned', async () => {
+    const { ref, c, publish } = rig()
+    const t = endable(ref)
+    const b: SheetBridge = { ...t.b, get epoch() { return t.state.epoch }, ended: () => t.state.ended, readCells: async () => { t.end(); return { cells: [{ row: 0, col: 0, text: 'secret' }], truncated: false } } }
+    publish(b)
+    const got = await c.cells('Tiles', 'A1')
+    expect(got).toEqual({ error: 'document-changed', message: 'the stream session ended; the host must reopen the document' })
+  })
+})
+
+describe('Codex round 1 (units): an auto-height viewer entirely below the window (F5)', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: WINDOW_H })
+  })
+  afterEach(() => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 })
+  })
+
+  it('goTo({ page: 0 }) and a text reveal of page 0 are not-moved; no copy op is spent', async () => {
+    const doc = fakeDoc()
+    const m = await mount(doc)
+    // The viewer's top is 1000 px below the window's top: nothing of it is visible.
+    windowY = -1000
+    Object.defineProperty(scroller(m.v), 'scrollTop', { configurable: true, get: () => 0, set: () => {} })
+    expect(m.c.where().page).toBe(0)
+    expect(await m.c.goTo({ page: 0 })).toMatchObject({ error: 'not-moved' })
+    expect(await m.c.text({ page: 0 }, { reveal: true })).toMatchObject({ error: 'not-moved' })
+    expect(doc.copy).not.toHaveBeenCalled()
+  })
+})
+
+describe('Codex round 1 (units): a controller query does not follow the document (F4)', () => {
+  const wait = () => act(async () => { await new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 50)) })
+
+  it('a search in flight on A when the host swaps to B: document-changed, the bar closes, B is never searched', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    a.search.mockImplementation(() => new Promise(() => {}))
+    const { v, c } = await mount(a)
+    const pending = c.search('alpha')
+    await waitFor(() => expect(a.search).toHaveBeenCalledTimes(1))
+    v.rerender(<OfficeDoc document={asRemote(b)} __presentPlatform={platform()} />)
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    await wait()
+    expect(b.search).not.toHaveBeenCalled()
+    expect(input(v)).toBeNull()
+    expect(c.where()).toMatchObject({ page: 0 })
+  })
+
+  it('under StrictMode: the same, and a later controller search on B is searched once', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    answers(a, { alpha: [hit(0, 50)] })
+    answers(b, { beta: [hit(1, 50)] })
+    const ref = createRef<OfficeViewerHandle>()
+    const v = render(<StrictMode><OfficeDoc ref={ref} document={asRemote(a)} __presentPlatform={platform()} /></StrictMode>)
+    const c = await ref.current!.controller()
+    expect(await c.search('alpha')).toMatchObject({ total: 1 })
+    v.rerender(<StrictMode><OfficeDoc ref={ref} document={asRemote(b)} __presentPlatform={platform()} /></StrictMode>)
+    await wait()
+    expect(b.search).not.toHaveBeenCalled()
+    expect(input(v)).toBeNull()
+    expect(await c.search('beta')).toEqual({ query: 'beta', total: 1, matches: [{ index: 0, page: 1 }] })
+    expect(b.search).toHaveBeenCalledTimes(1)
+  })
+
+  it('a query the person typed on A is searched on B (unchanged)', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    const { v } = await mount(a)
+    fireEvent.keyDown(scroller(v), { key: 'f', ctrlKey: true })
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    fireEvent.change(input(v)!, { target: { value: 'mine' } })
+    await waitFor(() => expect(a.search).toHaveBeenCalledTimes(1))
+    v.rerender(<OfficeDoc document={asRemote(b)} __presentPlatform={platform()} />)
+    await waitFor(() => expect(b.search).toHaveBeenCalledTimes(1))
+    expect(b.search.mock.calls[0]![0]).toBe('mine')
+    expect(input(v)!.value).toBe('mine')
   })
 })

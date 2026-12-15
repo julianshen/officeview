@@ -34,6 +34,8 @@ export interface RemoteSheetViewProps {
   style?: CSSProperties
   background?: string
   allowPrint?: boolean
+  /** The host's effective copy setting (RemoteDocView's): `false` stops the viewer controller's reads only. */
+  allowCopy?: boolean
   title?: string
   /** @internal The viewer's frame stats (the stream harness page). */
   onFrame?: (stats: SheetFrameStats) => void
@@ -58,7 +60,7 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 }
 
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
-  const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame, controllerRef } = props
+  const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame, controllerRef, allowCopy: hostCopy } = props
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
@@ -70,6 +72,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
     return () => { live = false }
   }, [doc])
   // A resume may change `can.copy` and `caps.a11y` (S3 item 2): the copy controls and grid text follow the manifest.
+  // The person's copy follows the server only; the controller's reads also need the host's `allowCopy` (hostCopy).
   const [, setManifestRev] = useState(0)
   useEffect(() => doc.onManifestChange?.(() => setManifestRev((n) => n + 1)), [doc])
   const sheetView = doc.manifest.sheetView === 1
@@ -82,7 +85,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
-        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
+        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>
   )
 }

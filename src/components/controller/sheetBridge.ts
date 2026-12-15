@@ -49,6 +49,11 @@ export interface SheetBridge {
    * local styles (the server formats its text): true once the sheet's layout has loaded (asking starts its load).
    */
   stylesReady(id: string): boolean
+  /**
+   * A tiles-mode stream only: asks again for sheet `id`'s layout when its last load failed (stylesReady is false until
+   * that request answers). The controller calls it once per read, so a retry recovers a transient failure.
+   */
+  reload?(id: string): void
   /** Brings a cell into view on the active sheet (the Go To path, without selecting hidden targets). */
   reveal(id: string, row: number, col: number): void
   cellInView(id: string, row: number, col: number): boolean

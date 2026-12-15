@@ -36,6 +36,11 @@ export interface RemoteDocViewProps {
   background?: string
   pageGapPx?: number
   allowPrint?: boolean
+  /**
+   * The host's effective copy setting (<OfficeDoc>'s, <OfficeFile>'s after a protection header): `false` stops the
+   * viewer controller's text reads. The person's own copy follows the server's `can.copy`.
+   */
+  allowCopy?: boolean
   title?: string
   /** As on <OfficeDoc>: the host may withhold presenting; the server's `can.present` decides too. */
   allowPresent?: boolean
@@ -78,7 +83,8 @@ const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown
 })))
 
 /** Host props that do not apply to a remote document are ignored: the baked
- * mark is authoritative (no `watermark`), copy follows the server's `can.copy`,
+ * mark is authoritative (no `watermark`), the person's copy follows the server's
+ * `can.copy` (the host's `allowCopy={false}` stops only the controller's reads),
  * and print follows the server's `can.print`. A tiles-mode session
  * (`document.sheets`, fixed for the sid) opens in the sheet viewer; every other
  * prop, the viewer's @internal ones included, passes through to it. */
@@ -90,7 +96,7 @@ export default function RemoteDocView(props: RemoteDocViewProps): ReactElement {
 function RemoteUnitsView({
   document: doc, theme, className, style, background, pageGapPx = 16, allowPrint = true, title,
   allowPresent = true, presentShortcuts = true, slideShowMotion = 'auto', onSlideShowStart, onSlideShowEnd, onSlideShowSlideChange, onSlideShowDiagnostic,
-  presentRef, __presentPlatform = defaultPlatform, controllerRef,
+  presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy,
 }: RemoteDocViewProps): ReactElement {
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
@@ -125,7 +131,7 @@ function RemoteUnitsView({
       onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic,
     },
   })
-  useRemoteBridge(controllerRef, doc, scroller, canvases, { scrollToUnit, presenting: showing === doc, find: text.find })
+  useRemoteBridge(controllerRef, doc, scroller, canvases, { scrollToUnit, presenting: showing === doc, find: text.find, hostCopy: allowCopy !== false })
   useLayoutEffect(() => {
     if (!presentRef) return
     presentRef.current = present.start
@@ -298,7 +304,7 @@ function mostVisibleUnit(view: HTMLElement | null, list: ReadonlyArray<HTMLCanva
  * identity, and bumps again when its session ends. A scroll of the view, and a controller move, notify the hub.
  */
 function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | null> | undefined, doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, canvases: MutableRefObject<Array<HTMLCanvasElement | null>>, view: {
-  scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind
+  scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind; hostCopy: boolean
 }) {
   const at = useRef<{ doc: RemoteOfficeDoc; epoch: number; ended: boolean }>(null)
   useLayoutEffect(() => {
@@ -336,7 +342,8 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       kind: () => doc.manifest.kind,
       units: () => doc.manifest.units.list,
       ended: () => mine.ended,
-      copyAllowed: () => doc.manifest.can.copy,
+      // The server's permission, read live, and the host's, as of this commit (a host change re-renders).
+      copyAllowed: () => doc.manifest.can.copy && view.hostCopy,
       copy: (range) => doc.copy(range),
       currentUnit: () => mostVisibleUnit(scroller.current, canvases.current.slice(0, doc.manifest.units.list.length)),
       scrollToUnit: (i) => { view.scrollToUnit(i); hub.notify() },
@@ -344,7 +351,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
         const r = scroller.current, c = canvases.current[i]
         if (!r || !c) return false
         const a = seenBox(r), b = c.getBoundingClientRect()
-        return b.bottom > a.top && b.top < a.bottom
+        return b.bottom > a.top && b.top < a.bottom && b.right > a.left && b.left < a.right
       },
       presenting: () => view.presenting && !mine.ended,
       searchAllowed: () => doc.manifest.can.search,

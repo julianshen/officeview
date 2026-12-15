@@ -100,8 +100,14 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     if (host.n !== want) return changed()
     return b ?? (host.up ? notReady() : changed())
   }
-  /** The current bridge if it still shows the document of `epoch`. */
-  const live = (epoch: number) => (ref.current?.epoch === epoch ? ref.current : null)
+  /**
+   * The current bridge if it still shows the document of `epoch` and (a tiles-mode stream) its session has not ended.
+   * A bridge's epoch is read live and moves when its session ends: a call compares the number it captured.
+   */
+  const live = (epoch: number) => {
+    const b = ref.current
+    return b?.epoch === epoch && !b.ended?.() ? b : null
+  }
   /** A bridge handed across an await, re-acquired: the current bridge of the same document, or document-changed. */
   const fresh = (x: SheetBridge | ViewerError): SheetBridge | ViewerError => ('error' in x ? x : live(x.epoch) ?? changed())
 
@@ -132,8 +138,10 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
 
   /** Shows sheet `id` and brings the cell into view; a hidden cell, or a sheet the person left meanwhile, is not-moved. */
   const reveal = async (epoch: number, id: string, row: number, col: number): Promise<SheetBridge | ViewerError> => {
-    const b = fresh(await show(epoch, id))
-    if ('error' in b) return b
+    const shown = await show(epoch, id)
+    if ('error' in shown) return shown
+    const b = live(epoch)
+    if (!b) return changed()
     if (!b.cellInView(id, row, col)) {
       b.reveal(id, row, col)
       await until((x) => x?.epoch !== epoch || x.cellInView(id, row, col), SETTLE_MS)
@@ -149,6 +157,7 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
    * document goes.
    */
   const read = async (epoch: number, id: string, rect: { top: number; left: number; bottom: number; right: number }): Promise<Awaited<ReturnType<SheetBridge['readCells']>> | ViewerError> => {
+    live(epoch)?.reload?.(id)
     await until((x) => x?.epoch !== epoch || x.stylesReady(id), STYLES_MS)
     const now = live(epoch)
     if (!now) return changed()
@@ -276,18 +285,21 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
       if ('error' in target) return target
       const r = rangeOf(range)
       if (!r) return fail('bad-range', `"${range}" is not an A1 cell or range such as B2 or A1:C10`)
-      const got = await read(b.epoch, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
+      const epoch = b.epoch
+      const got = await read(epoch, target.id, { top: r.r0, left: r.c0, bottom: r.r1, right: r.c1 })
       // Whatever the read answered, a document gone or copying turned off meanwhile answers first.
-      const now = live(b.epoch)
+      const now = live(epoch)
       if (!now) return changed()
       if (!now.copyAllowed()) return unavailable()
       if ('error' in got) return got
       const out: ViewerCells = { sheet: target.name, range: rangeText(r), cells: got.cells.map((c) => ({ ref: formatA1(c), text: c.text })), truncated: got.truncated }
       if (got.unavailable?.length) out.unavailable = got.unavailable.map((c) => formatA1(c))
       if (opts.reveal) {
-        const moved = fresh(await reveal(b.epoch, target.id, r.r0, r.c0))
+        const moved = await reveal(epoch, target.id, r.r0, r.c0)
         if ('error' in moved) return moved
-        if (!moved.copyAllowed()) return unavailable()
+        const after = live(epoch)
+        if (!after) return changed()
+        if (!after.copyAllowed()) return unavailable()
       }
       return out
     },
@@ -310,7 +322,7 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
       const pending = mine?.epoch === epoch && mine.rev === b.queryRev() && mine.query !== b.query() ? mine : undefined
       if (pending) {
         await until((x) => x?.epoch !== epoch || x.queryRev() !== pending.rev || x.query() === pending.query, SETTLE_MS)
-        b = fresh(b)
+        b = live(epoch) ?? changed()
         if ('error' in b) return b
         if (b.queryRev() !== pending.rev) return lost(b)
         if (b.query() !== pending.query) return fail('not-ready', 'the viewer has not shown the previous query yet; call search again')
@@ -404,8 +416,10 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
       if (typeof sheet === 'object') return sheet
       const target = sheetOf(b, sheet)
       if ('error' in target) return target
-      const now = fresh(await show(b.epoch, target.id))
-      return 'error' in now ? now : where()
+      const epoch = b.epoch
+      const moved = await show(epoch, target.id)
+      if ('error' in moved) return moved
+      return live(epoch) ? where() : changed()
     },
 
     where,
