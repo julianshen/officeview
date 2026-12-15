@@ -493,6 +493,12 @@ function layoutParagraph(
      * in parts shares one). Without it the paragraph gets a source of its own, starting at 0.
      */
     source?: { source: LogicalTextSource; start: number }
+    /**
+     * Lay out only the rest of the paragraph, as continuation lines (no first-line indent, no list marker): text from
+     * source offset `textFrom` on, and inline pictures after the first `imagesFrom`. A continued footnote re-wraps this
+     * way on a page whose column differs.
+     */
+    resume?: { textFrom: number; imagesFrom: number }
   }
 ): { lines: LineBox[]; endY: number; sourceEnd: number } {
   const lines: LineBox[] = []
@@ -874,10 +880,18 @@ function layoutParagraph(
   const ownText = paragraphSourceText(tokens)
   const source: LogicalTextSource = opts.source?.source ?? { text: ownText }
   const sourceBase = opts.source?.start ?? 0
-  let firstLine = true
+  const resume = opts.resume
+  let firstLine = !resume
+  let imagesSeen = 0
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]
+    if (resume) {
+      // already shown: pictures before `imagesFrom`, and every other piece that starts before `textFrom`
+      if (token.kind === 'image') {
+        if (imagesSeen++ < resume.imagesFrom) continue
+      } else if (token.kind !== 'text' && token.sourceStart < resume.textFrom) continue
+    }
     // A display equation line stands alone: whatever follows it (other than the break that ends it) starts a new line.
     if (displayOnLine && token.kind !== 'break') {
       flush(false)
@@ -969,6 +983,11 @@ function layoutParagraph(
     for (let c = 0; c < token.text.length; c++) {
       const ch = token.text[c]
       const at = token.sourceStart + c - softHyphens
+      // resuming: skip the shown text (a word broken at a soft hyphen resumes with its unshown part)
+      if (resume && at < resume.textFrom) {
+        if (ch === '\u00AD') softHyphens++
+        continue
+      }
       if (ch === ' ') {
         if (word) {
           if (!pushWord(word, token.run, token.style, wordAt)) {
@@ -1461,11 +1480,30 @@ function pushNoteOverflow(page: PageLayout, kind: 'footnote-overflow' | 'endnote
   if (!page.diagnostics.includes(kind)) page.diagnostics.push(kind)
 }
 
-/** A note table as laid out: its record, its height, and a way to lay it out again at `atY` in `maxHeightPx` of room. */
+/** The text column a note block was laid out in. */
+interface NoteColumn { xPx: number; widthPx: number }
+
+/**
+ * A note table as laid out: its record, its height, its column, and a way to lay it out again at `atY` in
+ * `maxHeightPx` of room (in `column`, by default its own).
+ */
 interface NoteTable {
   box: TableBox
   heightPx: number
-  relayout: (atY: number, maxHeightPx: number) => { entries: NoteEntry[]; table: NoteTable; truncated: boolean } | undefined
+  column: NoteColumn
+  /** Rows were left out for want of room. */
+  truncated: boolean
+  relayout: (atY: number, maxHeightPx: number, column?: NoteColumn) => { entries: NoteEntry[]; table: NoteTable; truncated: boolean } | undefined
+}
+
+/** Where a note paragraph's line starts in it, so the rest of the paragraph can be wrapped again in another column. */
+interface NoteLineStart {
+  paragraph: DocxParagraph
+  /** The paragraph's search source, shared by every part of it. */
+  source?: LogicalTextSource
+  column: NoteColumn
+  textFrom: number
+  imagesFrom: number
 }
 
 /** A laid-out note line, its inline image boxes, and the table it belongs to (placed and kept as one unit). */
@@ -1473,9 +1511,47 @@ interface NoteEntry {
   line: LineBox
   images: ImageBox[]
   table?: NoteTable
+  /** A paragraph line: where it starts in its paragraph. */
+  start?: NoteLineStart
   /** Footnote pass only: the page whose reference brought the note, and the note's id. */
   fromPage?: number
   noteId?: number
+}
+
+/** Page image boxes for the inline pictures on `lines`, moved by (dx, dy). */
+function noteImageBoxes(lines: LineBox[], dx: number, dy: number, imageIndex: Map<CollectedDocImage, number>): ImageBox[] {
+  const boxes: ImageBox[] = []
+  for (const line of lines) {
+    for (const box of line.inlineImages ?? []) {
+      boxes.push({
+        ...box,
+        xPx: box.xPx + dx,
+        yPx: box.yPx + dy,
+        clip: shiftedImageClip(box.clip, dx, dy),
+        imageIndex: imageIndex.get(box.image) ?? -1,
+        drawing: box.image.drawing, chartFallback: box.image.chartFallback,
+      })
+    }
+  }
+  return boxes
+}
+
+/** Entries for a note paragraph's laid-out `lines`, the first of which starts at `from` in the paragraph. */
+function noteParagraphEntries(
+  lines: LineBox[],
+  paragraph: DocxParagraph,
+  column: NoteColumn,
+  from: { textFrom: number; imagesFrom: number },
+  imageIndex: Map<CollectedDocImage, number>,
+): NoteEntry[] {
+  const source = lines.flatMap((line) => line.segs).find((seg) => seg.logical)?.logical?.source
+  let { textFrom, imagesFrom } = from
+  return lines.map((line) => {
+    const entry: NoteEntry = { line, images: noteImageBoxes([line], 0, 0, imageIndex), start: { paragraph, source, column, textFrom, imagesFrom } }
+    for (const seg of line.segs) if (seg.logical) textFrom = Math.max(textFrom, seg.logical.end)
+    imagesFrom += line.inlineImages?.length ?? 0
+    return entry
+  })
 }
 
 /**
@@ -1499,26 +1575,12 @@ function layoutNoteBlocks(
   noteDefaults: { fontFamily: string; fontSizePt: number },
   imageIndex: Map<CollectedDocImage, number>,
   math: DocxMathContext | undefined,
-): { entries: NoteEntry[]; endY: number; tableOverflow: boolean } {
+): { entries: NoteEntry[]; endY: number; tableOverflow: boolean; tableDropped: boolean } {
   const entries: NoteEntry[] = []
   let curY = startY
   let tableOverflow = false
-  const collectImages = (boxLines: LineBox[], dx: number, dy: number): ImageBox[] => {
-    const boxes: ImageBox[] = []
-    for (const line of boxLines) {
-      for (const box of line.inlineImages ?? []) {
-        boxes.push({
-          ...box,
-          xPx: box.xPx + dx,
-          yPx: box.yPx + dy,
-          clip: shiftedImageClip(box.clip, dx, dy),
-          imageIndex: imageIndex.get(box.image) ?? -1,
-          drawing: box.image.drawing, chartFallback: box.image.chartFallback,
-        })
-      }
-    }
-    return boxes
-  }
+  let tableDropped = false
+  const column: NoteColumn = { xPx: margin, widthPx: contentWidth }
   for (const block of blocks) {
     if (block.kind === 'p') {
       const laid = layoutParagraph(block.paragraph, measure, {
@@ -1528,11 +1590,12 @@ function layoutNoteBlocks(
         defaults: noteDefaults,
         math,
       })
-      for (const line of laid.lines) entries.push({ line, images: collectImages([line], 0, 0) })
+      entries.push(...noteParagraphEntries(laid.lines, block.paragraph, column, { textFrom: 0, imagesFrom: 0 }, imageIndex))
       curY += laid.lines.reduce((h, l) => h + l.heightPx, 0)
     } else {
-      const sized = autoWidthTable(block.table, measure, noteDefaults, contentWidth)
-      const layTable = (atY: number, maxHeightPx: number): { entries: NoteEntry[]; table: NoteTable; consumedRows: number; truncated: boolean } | undefined => {
+      const docTable = block.table
+      const layTable = (atY: number, maxHeightPx: number, at: NoteColumn): { entries: NoteEntry[]; table: NoteTable; truncated: boolean } | undefined => {
+        const sized = autoWidthTable(docTable, measure, noteDefaults, at.widthPx)
         const chunk = layoutTableRows(sized, measure, noteDefaults, {
           fromRow: 0,
           repeatHeader: false,
@@ -1542,35 +1605,40 @@ function layoutNoteBlocks(
         })
         if (chunk.consumedRows === 0) return undefined
         const table: NoteTable = {
-          box: { xPx: margin, yPx: atY, widthPx: chunk.widthPx, rows: chunk.rows },
+          box: { xPx: at.xPx, yPx: atY, widthPx: chunk.widthPx, rows: chunk.rows },
           heightPx: chunk.heightPx,
-          relayout: (y, room) => layTable(y, room),
+          column: at,
+          truncated: chunk.consumedRows < sized.rows.length,
+          relayout: (y, room, other = at) => layTable(y, room, other),
         }
         const laidEntries = chunk.lines.map((line) => ({
           line: {
             ...line,
-            xPx: line.xPx + margin,
+            xPx: line.xPx + at.xPx,
             yPx: line.yPx + atY,
             baselinePx: line.baselinePx === undefined ? undefined : line.baselinePx + atY,
             segs: line.segs.map((seg) =>
-              seg.transform ? { ...seg, transform: { ...seg.transform, e: seg.transform.e + margin, f: seg.transform.f + atY } } : seg
+              seg.transform ? { ...seg, transform: { ...seg.transform, e: seg.transform.e + at.xPx, f: seg.transform.f + atY } } : seg
             ),
           },
-          images: collectImages([line], margin, atY),
+          images: noteImageBoxes([line], at.xPx, atY, imageIndex),
           table,
         }))
-        return { entries: laidEntries, table, consumedRows: chunk.consumedRows, truncated: chunk.consumedRows < sized.rows.length }
+        return { entries: laidEntries, table, truncated: table.truncated }
       }
-      const laid = layTable(curY, bottomY - curY)
-      if ((laid?.consumedRows ?? 0) < sized.rows.length) tableOverflow = true
-      if (!laid) continue
+      const laid = layTable(curY, bottomY - curY, column)
+      if (laid ? laid.truncated : docTable.rows.length > 0) tableOverflow = true
+      if (!laid) {
+        tableDropped ||= docTable.rows.length > 0
+        continue
+      }
       const { table } = laid
       entries.push(...laid.entries)
       page.tables.push(table.box)
       curY += table.heightPx
     }
   }
-  return { entries, endY: curY, tableOverflow }
+  return { entries, endY: curY, tableOverflow, tableDropped }
 }
 
 function attachFootnotesToPages(
@@ -1645,10 +1713,47 @@ function attachFootnotesToPages(
       // their own tops, so placement below moves them wherever they land.
       const laid = layoutNoteBlocks(note.blocks, page, margin, contentWidth, bottomY, topMargin + 12, measure, noteDefaults, imageIndex, math)
       for (const e of laid.entries) own.push({ ...e, fromPage: pageIndex, noteId: note.id })
-      overflow ||= laid.tableOverflow
+      // a table cut short is reported where it is placed (another page's column may show all of it); one with no row
+      // that fits at all is reported here
+      overflow ||= laid.tableDropped
     }
     // Table records come back only for tables that are placed.
     page.tables.splice(tablesBefore)
+    // Carried lines were wrapped for the column they were laid out in: on a page whose column differs, the rest of
+    // each paragraph is wrapped again (and each table laid out again) in this page's column.
+    const column: NoteColumn = { xPx: margin, widthPx: contentWidth }
+    const sameColumn = (other: NoteColumn) => other.xPx === column.xPx && other.widthPx === column.widthPx
+    const rewrapped: NoteEntry[] = []
+    for (let i = 0; i < carry.length;) {
+      const e = carry[i]
+      let j = i + 1
+      if (e.table) {
+        while (j < carry.length && carry[j].table === e.table) j++
+        if (sameColumn(e.table.column)) rewrapped.push(...carry.slice(i, j))
+        else {
+          const part = e.table.relayout(topMargin + 12, bottomY - topMargin - 12, column)
+          if (!part || part.truncated) dropped(carry.slice(i, j))
+          if (part) rewrapped.push(...part.entries.map((p) => ({ ...p, fromPage: e.fromPage, noteId: e.noteId })))
+        }
+      } else if (e.start && !sameColumn(e.start.column)) {
+        const start = e.start
+        while (j < carry.length && !carry[j].table && carry[j].start?.paragraph === start.paragraph) j++
+        const laid = layoutParagraph(start.paragraph, measure, {
+          contentX: margin,
+          contentWidth,
+          startY: topMargin + 12,
+          defaults: noteDefaults,
+          math,
+          ...(start.source ? { source: { source: start.source, start: 0 } } : {}),
+          resume: { textFrom: start.textFrom, imagesFrom: start.imagesFrom },
+        })
+        for (const entry of noteParagraphEntries(laid.lines, start.paragraph, column, start, imageIndex)) {
+          rewrapped.push({ ...entry, start: entry.start && { ...entry.start, source: start.source }, fromPage: e.fromPage, noteId: e.noteId })
+        }
+      } else rewrapped.push(e)
+      i = j
+    }
+    carry = rewrapped
     // Taller than this page's note area: it cannot overhang here. Taller than every area from here on: dropped
     // now, so it takes no room in the area's height or the reserve below.
     const tooTallHere = (u: Unit) => u.heightPx > bottomY - topMargin - 12
@@ -1680,7 +1785,10 @@ function attachFootnotesToPages(
           e.images = e.images.map((box) => ({ ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) }))
           for (const box of e.images) page.images.push(box)
         }
-        if (unit.table) page.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
+        if (unit.table) {
+          page.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
+          if (unit.table.truncated) dropped(unit.entries)
+        }
         kept.push(unit)
         y += unit.heightPx
       } else if (lastPage && unit.table && (next.length === 0 || unit === ownUnits[0]) && y < bottomY - 1e-6) {

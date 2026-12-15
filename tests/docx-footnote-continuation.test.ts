@@ -292,3 +292,68 @@ describe('footnotes that can never be placed', () => {
     expect(pages.flatMap(page => page.images)).toHaveLength(0)
   })
 })
+
+describe('footnotes continued into a narrower column', () => {
+  const landscape = `<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`
+  /** Landscape paragraphs l001.. (the last ends the landscape section, with a reference to note 1), then portrait ones. */
+  const twoSections = (count: number, after: number) => words('l', count).map((w, i) => {
+    const last = i === count - 1
+    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${last ? landscape : ''}</w:pPr>${r(w)}${last ? ref(1) : ''}</w:p>`
+  }).join('') + body(after)
+
+  it('the rest of a footnote is wrapped again in the next page’s column', async () => {
+    // the landscape page ends 45 px short of its note bottom
+    const probe = layoutDocx(await load(twoSections(60, 1)), measure())
+    const bottom = probe[0].heightPx - 96
+    let count = 0
+    probe[0].lines.forEach((line, i) => { if (line.yPx + line.heightPx + 12 <= bottom - 45) count = i + 1 })
+    const doc = await load(twoSections(count, AFTER), 624, `<w:footnote w:id="1">${p(r(noteText.join(' ')))}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    expect(pages[0].widthPx).toBeGreaterThan(pages[1].widthPx)
+    const first = pages[0].footnotes!.lines, rest = pages[1].footnotes!.lines
+    expect(first.length).toBeGreaterThan(0)
+    expect([...lineWords(first), ...lineWords(rest)]).toEqual(noteText)
+    const columnRight = pages[1].widthPx - 96
+    for (const line of rest) {
+      expect(line.xPx).toBeCloseTo(96)
+      expect(line.xPx + line.segs.reduce((w, seg) => w + seg.widthPx, 0)).toBeLessThanOrEqual(columnRight + 1e-6)
+    }
+    expect(pages[1].footnotes!.separator!.widthPx).toBeCloseTo(columnRight - 96)
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+    const a = lineWords(first).at(-1)!, b = lineWords(rest)[0]
+    const found = findMatches(await indexOf(pages), `${a} ${b}`)
+    expect(found).toHaveLength(1)
+    expect(found[0].pages!.map(page => page.pageIndex)).toEqual([0, 1])
+  })
+  it('a footnote table carried into a narrower column is laid out again in it', async () => {
+    const probe = layoutDocx(await load(twoSections(60, 1)), measure())
+    const bottom = probe[0].heightPx - 96
+    let count = 0
+    probe[0].lines.forEach((line, i) => { if (line.yPx + line.heightPx + 12 <= bottom - 45) count = i + 1 })
+    // an auto-width table (no grid) whose text wants more than the portrait column: it fills the column it is laid out in
+    const row = (i: number) => `<w:tr><w:tc>${p(r(`row${i} ${words('w', 30).join(' ')}`))}</w:tc></w:tr>`
+    const table = `<w:tbl>${[1, 2, 3].map(row).join('')}</w:tbl>`
+    const doc = await load(twoSections(count, AFTER), 624, `<w:footnote w:id="1">${p(r(noteText.join(' ')))}${table}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    const area = pages[1].footnotes!.lines
+    const tables = pages[1].tables.filter(t => t.yPx >= area[0].yPx - 1e-6)
+    expect(tables).toHaveLength(1)
+    expect(tables[0].xPx).toBeCloseTo(96)
+    expect(tables[0].xPx + tables[0].widthPx).toBeLessThanOrEqual(pages[1].widthPx - 96 + 1e-6)
+    expect(lineWords(area).filter(word => /^row\d$/.test(word))).toEqual(['row1', 'row2', 'row3'])
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+  it('a table cut only by the first page’s room is not reported when the next page shows all of it', async () => {
+    const probe = layoutDocx(await load(twoSections(60, 1)), measure())
+    const bottom = probe[0].heightPx - 96
+    let count = 0
+    probe[0].lines.forEach((line, i) => { if (line.yPx + line.heightPx + 12 <= bottom - 45) count = i + 1 })
+    // a narrow 3-row table whose rows wrap word by word: taller than the landscape page's note area, not the portrait one's
+    const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i} ${words('w', 30).join(' ')}`))}</w:tc></w:tr>`
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2, 3].map(row).join('')}</w:tbl>`
+    const doc = await load(twoSections(count, AFTER), 624, `<w:footnote w:id="1">${p(r(noteText.join(' ')))}${table}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    expect(lineWords(pages[1].footnotes!.lines).filter(word => /^row\d$/.test(word))).toEqual(['row1', 'row2', 'row3'])
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+})
