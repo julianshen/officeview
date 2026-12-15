@@ -1,5 +1,6 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
+import { toToolError } from './errors'
 import { createQueue } from './queue'
 import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
@@ -51,6 +52,10 @@ export function createRun(
     const checked = validateInput(def, input)
     if (!checked.ok) return checked.error
     const handler = handlers[def.name as ToolName] as (ctx: ToolContext, input: unknown) => Promise<unknown>
-    return movesView(def.name, checked.input) ? queue.enqueue(() => handler(ctx, checked.input)) : handler(ctx, checked.input)
+    try {
+      return await (movesView(def.name, checked.input) ? queue.enqueue(() => handler(ctx, checked.input)) : handler(ctx, checked.input))
+    } catch (failure) {
+      return toToolError(failure)
+    }
   }
 }

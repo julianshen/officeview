@@ -5,26 +5,41 @@ import type { ToolError } from './types'
 const RETRYABLE = new Set(['not-ready', 'rate-limited'])
 const NOT_READY_PREFIX = /^not-ready:\s*/
 
-function isErrorShape(value: unknown): value is { error: string; message: string } {
-  if (typeof value !== 'object' || value === null) return false
-  const candidate = value as { error?: unknown; message?: unknown }
-  return typeof candidate.error === 'string' && typeof candidate.message === 'string'
+const UNDESCRIBED = 'The viewer failed in a way that cannot be described.'
+
+function read(source: object, key: string): unknown {
+  try {
+    return (source as Record<string, unknown>)[key]
+  } catch {
+    return undefined
+  }
 }
 
-function describeFailure(failure: unknown): string {
-  if (failure instanceof Error) return failure.message
-  if (typeof failure === 'object' && failure !== null && typeof (failure as { message?: unknown }).message === 'string') {
-    return (failure as { message: string }).message
+function isErrorShape(value: unknown): value is { error: string; message?: unknown } {
+  return typeof value === 'object' && value !== null && typeof read(value, 'error') === 'string'
+}
+
+export function describeFailure(failure: unknown): string {
+  try {
+    if (typeof failure === 'object' && failure !== null) {
+      const message = read(failure, 'message')
+      return typeof message === 'string' ? message : UNDESCRIBED
+    }
+    return String(failure)
+  } catch {
+    return UNDESCRIBED
   }
-  return String(failure)
+}
+
+function fromShape(shape: { error: string; message?: unknown }): ToolError {
+  const message = typeof shape.message === 'string' ? shape.message : `The viewer answered ${shape.error}.`
+  return RETRYABLE.has(shape.error) ? { error: shape.error, message, retry: true } : { error: shape.error, message }
 }
 
 export function toToolError(failure: unknown): ToolError {
-  if (isErrorShape(failure)) {
-    return RETRYABLE.has(failure.error) ? { error: failure.error, message: failure.message, retry: true } : { error: failure.error, message: failure.message }
-  }
+  if (isErrorShape(failure)) return fromShape({ error: read(failure, 'error') as string, message: read(failure, 'message') })
   const message = describeFailure(failure)
-  if (failure instanceof Error && NOT_READY_PREFIX.test(message)) {
+  if (typeof failure === 'object' && failure !== null && NOT_READY_PREFIX.test(message)) {
     return { error: 'not-ready', message: message.replace(NOT_READY_PREFIX, '') || message, retry: true }
   }
   return { error: 'viewer-error', message }

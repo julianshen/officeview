@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { createDocumentTools } from '../src/index'
 import type { ViewerError } from 'officeview'
+import { createDefinitions } from '../src/definitions'
+import { DEFAULT_LIMITS } from '../src/limits'
+import { createRun, type ToolHandlers } from '../src/run'
+import { TOOL_NAMES } from '../src/types'
 import { fakeViewer } from './fake'
 
 const CODES: ViewerError['error'][] = [
@@ -120,5 +124,131 @@ describe('a controller method that fails', () => {
   it('maps a rejected ViewerError object like a returned one', async () => {
     const v = fakeViewer({ outline: () => Promise.reject({ error: 'rate-limited', message: 'slow' }) })
     expect(await createDocumentTools(v.asRef()).run('get_outline', {})).toEqual({ error: 'rate-limited', message: 'slow', retry: true })
+  })
+})
+
+describe('describing an exotic failure', () => {
+  const exotic: Array<[string, () => unknown]> = [
+    ['an object without a prototype', () => Object.create(null)],
+    [
+      'an object whose toString throws',
+      () => ({
+        toString() {
+          throw new Error('no string for you')
+        },
+      }),
+    ],
+    [
+      'an object whose message getter throws',
+      () => ({
+        get message(): string {
+          throw new Error('no message for you')
+        },
+      }),
+    ],
+    ['a symbol', () => Symbol('x')],
+  ]
+
+  for (const [label, make] of exotic) {
+    it(`answers viewer-error for a controller() rejection with ${label}`, async () => {
+      const v = fakeViewer()
+      v.ref.current = { controller: () => Promise.reject(make()) } as never
+      const result = (await createDocumentTools(v.asRef()).run('get_outline', {})) as { error: string; message: string }
+      expect(result.error).toBe('viewer-error')
+      expect(result.message.length).toBeGreaterThan(0)
+    })
+
+    it(`answers viewer-error for a method that throws ${label}`, async () => {
+      const v = fakeViewer({
+        outline: () => {
+          throw make()
+        },
+      })
+      const result = (await createDocumentTools(v.asRef()).run('get_outline', {})) as { error: string; message: string }
+      expect(result.error).toBe('viewer-error')
+      expect(result.message.length).toBeGreaterThan(0)
+    })
+  }
+})
+
+describe('error shapes', () => {
+  it('accepts an object with an error code and no message, with a message built from the code', async () => {
+    const v = fakeViewer({ outline: () => Promise.reject({ error: 'not-supported' }) })
+    const result = (await createDocumentTools(v.asRef()).run('get_outline', {})) as { error: string; message: string }
+    expect(result.error).toBe('not-supported')
+    expect(result.message).toContain('not-supported')
+  })
+
+  it('replaces a non-string message and still adds retry', async () => {
+    const v = fakeViewer({ outline: async () => ({ error: 'rate-limited', message: 42 }) as never })
+    const result = (await createDocumentTools(v.asRef()).run('get_outline', {})) as { error: string; message: string; retry?: boolean }
+    expect(result.error).toBe('rate-limited')
+    expect(result.retry).toBe(true)
+    expect(result.message).toContain('rate-limited')
+  })
+
+  it('accepts a rejected controller() shape without a message', async () => {
+    const v = fakeViewer()
+    v.ref.current = { controller: () => Promise.reject({ error: 'not-ready' }) } as never
+    const result = (await createDocumentTools(v.asRef()).run('get_outline', {})) as { error: string; message: string; retry?: boolean }
+    expect(result).toMatchObject({ error: 'not-ready', retry: true })
+    expect(result.message).toContain('not-ready')
+  })
+})
+
+describe('the not-ready prefix', () => {
+  it('is recognised on a plain object with a message', async () => {
+    const v = fakeViewer()
+    v.ref.current = { controller: () => Promise.reject({ message: 'not-ready: still loading' }) } as never
+    expect(await createDocumentTools(v.asRef()).run('get_outline', {})).toEqual({ error: 'not-ready', message: 'still loading', retry: true })
+  })
+
+  it('is recognised on a thrown object from a controller method', async () => {
+    const v = fakeViewer({
+      cells: () => {
+        throw { message: 'not-ready: worker starting' }
+      },
+    })
+    expect(await createDocumentTools(v.asRef()).run('get_cells', { sheet: 'S', range: 'A1' })).toEqual({
+      error: 'not-ready',
+      message: 'worker starting',
+      retry: true,
+    })
+  })
+})
+
+describe('the outer safety net', () => {
+  const ctx = { viewerRef: { current: null }, limits: DEFAULT_LIMITS, options: {} }
+  const defs = createDefinitions(DEFAULT_LIMITS)
+  const throwing = (failure: () => unknown): ToolHandlers => {
+    const handlers = Object.fromEntries(TOOL_NAMES.map((n) => [n, async () => 'ok'])) as unknown as ToolHandlers
+    handlers.get_outline = async () => {
+      throw failure()
+    }
+    handlers.go_to = () => {
+      throw failure()
+    }
+    return handlers
+  }
+
+  it('turns a rejecting handler into viewer-error', async () => {
+    const run = createRun(ctx, defs, throwing(() => new Error('handler broke')))
+    expect(await run('get_outline', {})).toEqual({ error: 'viewer-error', message: 'handler broke' })
+  })
+
+  it('turns a synchronously throwing view-moving handler into viewer-error and frees the queue', async () => {
+    const run = createRun(ctx, defs, throwing(() => new Error('sync broke')))
+    expect(await run('go_to', { page: 1 })).toEqual({ error: 'viewer-error', message: 'sync broke' })
+    expect(await run('go_to', { page: 1 })).toEqual({ error: 'viewer-error', message: 'sync broke' })
+  })
+
+  it('survives a handler that throws a prototype-less object', async () => {
+    const run = createRun(ctx, defs, throwing(() => Object.create(null)))
+    expect(await run('get_outline', {})).toMatchObject({ error: 'viewer-error' })
+  })
+
+  it('still reports bad input as bad-input, outside the net', async () => {
+    const run = createRun(ctx, defs, throwing(() => new Error('x')))
+    expect(await run('get_outline', { extra: 1 })).toMatchObject({ error: 'bad-input' })
   })
 })
