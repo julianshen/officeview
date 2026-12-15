@@ -8,6 +8,7 @@ import { OfficeFile } from '../components/OfficeFile'
 import type { OfficeViewerHandle } from '../components/present'
 import type { ViewerController, ViewerEvent } from '../components/controller/types'
 import { followController } from './followController'
+import { ToolsPanel } from './ToolsPanel'
 import { streamSourceFromSearch } from './streamSource'
 import type { StreamSource } from '../stream/source'
 import '../styles/officeview.css'
@@ -331,6 +332,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
   const [reveal, setReveal] = useState(false)
   const [sheet, setSheet] = useState('')
   const [range, setRange] = useState('A1:C5')
+  const [toolsMode, setToolsMode] = useState(false)
 
   const withController = async (fn: (c: ViewerController) => unknown) => {
     try {
@@ -392,7 +394,9 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
         <label><input data-testid="ctl-hide-toolbar" type="checkbox" checked={hideToolbar} onChange={(e) => onHideToolbar(e.target.checked)} /> Hide toolbar</label>
         <label><input data-testid="ctl-hide-find" type="checkbox" checked={hideFind} onChange={(e) => onHideFind(e.target.checked)} /> Hide find bar</label>
         <label><input data-testid="ctl-interactive" type="checkbox" checked={interactive} onChange={(e) => onInteractive(e.target.checked)} /> Interactive sheets</label>
+        <label><input data-testid="ctl-tools" type="checkbox" checked={toolsMode} onChange={(e) => setToolsMode(e.target.checked)} /> Tools</label>
       </div>
+      {toolsMode && <ToolsPanel viewer={viewer} />}
       <pre data-testid="controller-log" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {`result: ${show ?? 'undefined'}\nevents (last 5):\n${events.map((e) => JSON.stringify(e)).join('\n')}`}
       </pre>

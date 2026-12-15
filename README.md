@@ -6,6 +6,8 @@ React components that render Office documents (Word `.docx`, Excel `.xlsx`, Powe
 
 Standalone [Vite](examples/vite-react) and [Next.js](examples/nextjs) projects are in [`examples/`](examples).
 
+To let a language model read and move the viewer, [`@officeview/assistant`](packages/assistant) turns a viewer `ref` into seven tools (outline, text, cells, search, show a match, go to, slideshow) with JSON Schema definitions and one `run(name, input)` function. It makes no model call itself and has no runtime dependency; you pass its definitions to your own model and its calls back to `run`. It is not published yet.
+
 ## Architecture
 
 ```

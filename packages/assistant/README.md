@@ -122,9 +122,9 @@ const tools = createDocumentTools(viewerRef, {
 })
 ```
 
-`from` is a 0-based deck index with hidden slides counted. That is what `present({ from })` takes on a local deck, but
-on a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from`
-must map the index itself.
+`from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
+a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from` must
+map the index itself.
 
 `start` waits up to `slideshowStartMs` for the hook. If it has not settled by then, or it resolves `'dismissed'`,
 `start` answers `needs-user`, and a late `'started'` is ignored by that call.
