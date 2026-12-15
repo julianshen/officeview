@@ -367,6 +367,23 @@ describe('final review fix wave on a tiles-mode stream', { timeout: 30_000 }, ()
     expect(events).toEqual([{ type: 'navigate', page: 1, source: 'controller' }, { type: 'document', source: 'user' }])
   })
 
+  it('browser-run B: a viewer mounted over a stream already ended gives one document event and the ended message', async () => {
+    const a = fakeDoc(), b = fakeDoc()
+    const { v, c, ref, events } = await mount(a.doc)
+    await a.doc.end(new StreamSessionError('revoked'))
+    await act(async () => {})
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(b.doc)} />)
+    await waitFor(async () => expect(await c.outline()).not.toHaveProperty('error'), { timeout: 20_000 })
+    expect(events).toEqual([{ type: 'document', source: 'user' }, { type: 'document', source: 'user' }])
+    v.rerender(<OfficeDoc ref={ref} document={asRemote(a.doc)} />)
+    const ended = { error: 'document-changed', message: 'the stream session ended; the host must reopen the document' }
+    await waitFor(() => expect(events).toHaveLength(3), { timeout: 20_000 })
+    expect(await c.outline()).toEqual(ended)
+    expect(await c.cells('First', 'A1')).toEqual(ended)
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(events).toEqual([{ type: 'document', source: 'user' }, { type: 'document', source: 'user' }, { type: 'document', source: 'user' }])
+  })
+
   it('Minor 9: a range entirely outside the used extent: no copy op, no cells, not truncated', async () => {
     const { doc, view } = fakeDoc()
     const { c } = await mount(doc)

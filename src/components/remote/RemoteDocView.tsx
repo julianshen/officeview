@@ -265,12 +265,24 @@ function useFindBelowBar(active: boolean) {
 }
 
 /**
- * The controller's current unit: the one with the most pixels in the view, ties to the first, as the paged viewer's
- * page tracking (paged/pageTracking.ts). A unit shorter than half the view scrolled to the top is the current one.
+ * The part of the view the person can see, in client px: the scroller's box within the window's layout viewport. A host
+ * that sizes the viewer to its content gives a scroller as tall as the document, of which the window shows only part.
+ */
+function seenBox(view: HTMLElement) {
+  const r = view.getBoundingClientRect(), win = view.ownerDocument.defaultView
+  const top = Math.max(r.top, 0), left = Math.max(r.left, 0)
+  const bottom = Math.max(top, win ? Math.min(r.bottom, win.innerHeight) : r.bottom)
+  const right = Math.max(left, win ? Math.min(r.right, win.innerWidth) : r.right)
+  return { top, bottom, left, right, height: bottom - top, width: right - left }
+}
+
+/**
+ * The controller's current unit: the one with the most pixels the person can see, ties to the first, as the paged
+ * viewer's page tracking (paged/pageTracking.ts). A unit shorter than half the view scrolled to the top is the current one.
  */
 function mostVisibleUnit(view: HTMLElement | null, list: ReadonlyArray<HTMLCanvasElement | null>): number {
   if (!view) return 0
-  const box = view.getBoundingClientRect()
+  const box = seenBox(view)
   let best = 0, bestPx = 0
   list.forEach((c, i) => {
     if (!c) return
@@ -315,7 +327,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       if (!r || !c || !u) return undefined
       const cr = c.getBoundingClientRect(), sy = u.h ? cr.height / u.h : 1, sx = u.w ? cr.width / u.w : 1, b = hit.rects[0]
       const top = cr.top + (b ? b.y * sy : 0), left = cr.left + (b ? b.x * sx : 0)
-      return { view: r.getBoundingClientRect(), top, bottom: b ? top + b.height * sy : cr.bottom, left, right: b ? left + b.width * sx : cr.right }
+      return { view: seenBox(r), top, bottom: b ? top + b.height * sy : cr.bottom, left, right: b ? left + b.width * sx : cr.right }
     }
     const across = (box: NonNullable<ReturnType<typeof boxOf>>) => box.right > box.view.left && box.left < box.view.right
     const bridge: RemoteBridge = {
@@ -331,7 +343,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
       unitInView: (i) => {
         const r = scroller.current, c = canvases.current[i]
         if (!r || !c) return false
-        const a = r.getBoundingClientRect(), b = c.getBoundingClientRect()
+        const a = seenBox(r), b = c.getBoundingClientRect()
         return b.bottom > a.top && b.top < a.bottom
       },
       presenting: () => view.presenting && !mine.ended,
@@ -371,9 +383,11 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
     if (!controllerRef || !r) return
     const hub = hubOf(controllerRef)
     const onScroll = () => hub.notify()
-    r.addEventListener('scroll', onScroll, { passive: true })
+    // The view's own scroll, and any scroll around it (the window, a host ancestor): what the person sees moves with both.
+    const win = r.ownerDocument.defaultView
+    win?.addEventListener('scroll', onScroll, { passive: true, capture: true })
     // On unmount a waiting controller call hears that this view's bridge is gone (its layout cleanup cleared it).
-    return () => { r.removeEventListener('scroll', onScroll); hub.notify() }
+    return () => { win?.removeEventListener('scroll', onScroll, { capture: true }); hub.notify() }
   }, [controllerRef, scroller])
 }
 

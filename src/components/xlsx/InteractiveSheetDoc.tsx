@@ -3685,7 +3685,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const hub = controllerRef ? hubOf(controllerRef) : null
   // One epoch per mounted viewer (the wrapper remounts it for each document and source), and one more when a stream's
   // session ends: a held controller then hears one document event, and its calls answer document-changed.
-  const [controllerEpoch] = useState(() => ({ n: hub ? ++hub.epoch : 0, ended: false }))
+  // A viewer mounted over a stream already closed is ended from its first publish: one epoch, one document event.
+  const [controllerEpoch] = useState(() => ({ n: hub ? ++hub.epoch : 0, ended: !!stream?.isClosed }))
   const publishedBridge = useRef<SheetBridge | null>(null)
   // The source is closed when the session ends, never on unmount (RemoteSheetView's streamShellFor).
   useEffect(() => {
@@ -3710,7 +3711,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       activeCell: () => session.get(activeSheetId).selection.active ?? undefined,
       // A stream's permission is read live from its manifest: never the value of the last render.
       copyAllowed: () => (stream && props.remoteChrome?.copyAllowed ? props.remoteChrome.copyAllowed() : allowCopy),
-      ...(stream ? { sheetText: () => !!streamText, ended: () => controllerEpoch.ended } : {}),
+      ...(stream ? { sheetText: () => !!streamText, ended: () => controllerEpoch.ended || stream.isClosed } : {}),
       readCells: controllerRead,
       stylesReady: controllerStylesReady,
       reveal: controllerReveal,

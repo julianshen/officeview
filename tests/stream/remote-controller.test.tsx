@@ -87,12 +87,27 @@ const platform = (): PresentPlatform => ({
 const rect = (top: number, bottom: number, left = 0, width = W) => ({ top, bottom, height: bottom - top, left, right: left + width, width, x: left, y: top, toJSON() {} }) as DOMRect
 /** The view's width: as wide as a unit unless a test narrows it (units then scroll sideways by scrollLeft). */
 let viewW = W
+/**
+ * An auto-height host: when set, the scroller is as tall as its content (it never scrolls) and the window is scrolled
+ * by this many px; the window is WINDOW_H tall.
+ */
+let windowY: number | undefined
+const WINDOW_H = 600
 beforeEach(() => {
   viewW = W
   unitH = H
+  windowY = undefined
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const el = this as HTMLElement
     const root = el.closest('[data-officeview-root]') as HTMLElement | null
+    if (windowY !== undefined && root) {
+      const count = root.querySelectorAll('canvas[data-unit]').length
+      if (el === root) return rect(-windowY, -windowY + GAP + count * (unitH + GAP), 0, viewW)
+      if (el.dataset?.unit !== undefined) {
+        const top = GAP + Number(el.dataset.unit) * (unitH + GAP) - windowY
+        return rect(top, top + unitH)
+      }
+    }
     if (el.dataset?.unit === undefined || !root) return rect(0, VIEW, 0, viewW)
     const top = GAP + Number(el.dataset.unit) * (unitH + GAP) - root.scrollTop
     return rect(top, top + unitH, -root.scrollLeft)
@@ -104,9 +119,17 @@ const scroller = (v: ReturnType<typeof render>) => v.container.querySelector('[d
 /** The scrollTop that puts unit i at the top of the view. */
 const topOf = (i: number) => i * (unitH + GAP)
 
+/** As a browser does, the scroller's scrollTop stops at its bottom: content (padding, units, gaps) less the view. */
+function clampScroll(el: HTMLElement, count: number) {
+  let at = 0
+  Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => at, set: (y: number) => { at = Math.max(0, Math.min(y, GAP + count * (unitH + GAP) - VIEW)) } })
+}
+
 async function mount(doc: Fake, props: Partial<Parameters<typeof OfficeDoc>[0]> = {}) {
   const ref = createRef<OfficeViewerHandle>()
   const v = render(<OfficeDoc ref={ref} document={asRemote(doc)} __presentPlatform={platform()} {...props} />)
+  await waitFor(() => expect(scroller(v)).not.toBeNull())
+  clampScroll(scroller(v), doc.manifest.units.count)
   const c = await ref.current!.controller()
   // The first call waits for the lazy view to publish its bridge.
   expect(await c.outline()).not.toHaveProperty('error')
@@ -1035,14 +1058,22 @@ describe('final review fix wave: units shorter than half the view (I1)', () => {
   // 100 px units in a 300 px view: two units and part of a third show at once.
   beforeEach(() => { unitH = 100 })
 
-  it('goTo a middle unit and the last unit: each succeeds and where().page is the target', async () => {
+  it('goTo a middle unit succeeds and where().page is the target', async () => {
     const { v, c, events } = await mount(fakeDoc({ count: 6 }))
     expect(await c.goTo({ page: 2 })).toEqual({ kind: 'document', page: 2, count: 6, presenting: false })
     expect(scroller(v).scrollTop).toBe(topOf(2))
     expect(c.where().page).toBe(2)
-    expect(await c.goTo({ page: 5 })).toMatchObject({ page: 5 })
-    expect(c.where().page).toBe(5)
-    expect(events).toEqual([{ type: 'navigate', page: 2, source: 'controller' }, { type: 'navigate', page: 5, source: 'controller' }])
+    expect(events).toEqual([{ type: 'navigate', page: 2, source: 'controller' }])
+  })
+
+  it('the last unit, which cannot reach the top: the scroll stops at the bottom, units 4 and 5 tie, and goTo is not-moved at the end (accepted limit)', async () => {
+    const { v, c } = await mount(fakeDoc({ count: 6 }))
+    const got = await c.goTo({ page: 5 })
+    // 16 + 6 × 116 − 300: the browser's maximum scrollTop.
+    expect(scroller(v).scrollTop).toBe(412)
+    expect(got).toMatchObject({ error: 'not-moved' })
+    expect((got as { message: string }).message).toContain('as close as the view can scroll')
+    expect(c.where().page).toBe(4)
   })
 
   it('goTo a slide of a short deck succeeds', async () => {
@@ -1224,5 +1255,57 @@ describe('final review fix wave: A to B to A (Minor 3)', () => {
     v.rerender(<OfficeDoc document={asRemote(a)} __presentPlatform={platform()} />)
     expect(await c.search('alpha')).toEqual({ query: 'alpha', total: 2, matches: [{ index: 0, page: 1 }, { index: 1, page: 2 }] })
     expect(a.search).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('browser-run fix: an auto-height host (the scroller is as tall as its content; the window scrolls)', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: WINDOW_H })
+  })
+  afterEach(() => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 })
+  })
+  async function auto(doc: Fake) {
+    const m = await mount(doc)
+    windowY = 0
+    Object.defineProperty(scroller(m.v), 'scrollTop', { configurable: true, get: () => 0, set: () => {} })
+    return m
+  }
+
+  it('showMatch of a hit below the window is not-moved and says the host must give the viewer a height; one inside the window succeeds', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50), hit(2, 100)] })
+    const { c } = await auto(doc)
+    expect(await c.search('alpha')).toMatchObject({ total: 2 })
+    const got = await c.showMatch(1)
+    expect(got).toMatchObject({ error: 'not-moved' })
+    expect((got as { message: string }).message).toContain('the host must give the viewer a height')
+    expect(await c.showMatch(0)).toEqual({ page: 0 })
+  })
+
+  it('goTo a page below the window is not-moved, and the message does not claim the page is in view', async () => {
+    const { c, events } = await auto(fakeDoc())
+    const got = await c.goTo({ page: 2 })
+    expect(got).toMatchObject({ error: 'not-moved' })
+    expect((got as { message: string }).message).not.toContain('is in view')
+    expect((got as { message: string }).message).toContain('the host must give the viewer a height')
+    expect(events).toEqual([])
+  })
+
+  it('where().page is the unit most visible in the window, and follows the window\'s scroll', async () => {
+    const { c, events } = await auto(fakeDoc())
+    expect(c.where().page).toBe(0)
+    // Unit 1 shows 132 px, unit 2 its whole 400 px.
+    windowY = 700
+    fireEvent.scroll(window)
+    expect(c.where().page).toBe(2)
+    expect(events).toEqual([{ type: 'navigate', page: 2, source: 'user' }])
+  })
+
+  it('a page already in the window: goTo succeeds without scrolling anything', async () => {
+    const { c } = await auto(fakeDoc())
+    windowY = 700
+    expect(await c.goTo({ page: 2 })).toMatchObject({ page: 2 })
+    expect(window.scrollY).toBe(0)
   })
 })

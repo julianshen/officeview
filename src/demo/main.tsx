@@ -479,7 +479,8 @@ function App() {
               : {})}
             {...(CONTROLLER_PANEL ? { showToolbar: !hideToolbar, showSearch: !hideFind, interactiveSheets: interactive } : {})}
             background="#22252d"
-            style={{ minHeight: '60dvh' }}
+            // A streamed document gets a bounded, scrollable viewer (its view scrolls itself); local ones grow with content.
+            style={data !== null && data === STREAM ? { height: '80dvh' } : { minHeight: '60dvh' }}
           />
         )}
       </main>

@@ -36,7 +36,8 @@ const notReady = () => fail('not-ready', 'the viewer is still loading; try again
 const unavailable = () => fail('text-unavailable', 'copying is not allowed for this document, so its text cannot be read')
 const notSheets = () => fail('not-a-spreadsheet', 'this document is not a spreadsheet')
 const sheetPages = () => fail('not-supported', 'this stream serves sheets as pages; use text')
-const stuck = (page: number) => fail('not-moved', `the view could not move to page ${page}: the viewer has no room to scroll (a host may size it to its content)`)
+const NO_HEIGHT = 'a viewer sized to its content does not scroll: the host must give the viewer a height'
+const stuck = (page: number) => fail('not-moved', `the view could not bring page ${page} into sight; ${NO_HEIGHT}`)
 const atEnd = (page: number) => fail('not-moved', `page ${page} is in view, as close as the view can scroll; another page shows more of the view and stays the current one`)
 const superseded = () => fail('search-changed', 'a later search or clearSearch replaced this search; use its result')
 
@@ -213,7 +214,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     if ('error' in now) return now
     if (now.queryRev() !== rev) return fail('search-changed', `the find query was changed to "${now.query()}" during the call; search again`)
     if (!active(now)) return fail('not-moved', 'another match was made active during the call')
-    if (!now.hitInView(now.activeHit())) return fail('not-moved', `the view could not bring match ${n} into view`)
+    if (!now.hitInView(now.activeHit())) return fail('not-moved', `the view could not bring match ${n} into sight; ${NO_HEIGHT}`)
     return { page: want.unit }
   }
 
