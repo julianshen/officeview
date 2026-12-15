@@ -93,6 +93,15 @@ describe('a docx', () => {
     expect(await tools.run('show_match', { match: 3 })).toMatchObject({ error: 'no-such-match' })
   })
 
+  // Known failure: the controller's 0-based message passes through, "page 98 does not exist; pages are 0 to 1".
+  test.fails('go_to past the end: the no-such-page message speaks the 1-based numbers the model used', FIRST_PAINT_TEST, async () => {
+    const { ref } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
+    const answer = await createDocumentTools(ref).run('go_to', { page: 99 }) as { error: string; message: string }
+    expect(answer.error).toBe('no-such-page')
+    expect(answer.message).toContain('page 99')
+    expect(answer.message).not.toMatch(/\b0 to\b/)
+  })
+
   test('get_text with a small textChars walks a page to its end by next_offset, and the pieces rejoin to the full text', FIRST_PAINT_TEST, async () => {
     const { ref } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
     const c = await ref.current!.controller()
