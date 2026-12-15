@@ -1,0 +1,153 @@
+# @officeview/assistant
+
+Tools that let a language model read and move an [officeview](https://github.com/julianshen/officeview) viewer. You
+give the tool definitions to your model, and when it calls one you pass the call to `run`. The package makes no model
+call itself, has no runtime dependency and works with any provider that takes JSON Schema tool definitions.
+
+```ts
+import { createDocumentTools } from '@officeview/assistant'
+const tools = createDocumentTools(viewerRef)            // ref to <OfficeDoc> or <OfficeFile>
+const result = await tools.run('get_text', { page: 2 }) // tools.definitions: [{ name, description, input_schema }]
+```
+
+`viewerRef` is any `{ current: OfficeViewerHandle | null }`, for example a React ref passed to `<OfficeDoc ref>` or
+`<OfficeFile ref>`. Install it next to `officeview` (peer dependency, `>=0.13.0`).
+
+## Tools
+
+Page, slide, match and sheet numbers count from 1, in inputs and results. Slide numbers are the deck's, with hidden
+slides counted. A sheet is named by `sheet` (its name) or `sheet_number`.
+
+| Tool | Input | Result | Cost |
+| --- | --- | --- | --- |
+| `get_outline` | `{}` | `{ kind, count, copy_allowed, headings?: [{ level, text }], titles?: [{ slide, text }], sheets?: string[], truncated }` | reads text |
+| `get_text` | exactly one of `page` or `slide`; `offset?`, `reveal?` | `{ page \| slide, text, truncated, next_offset?, total_chars? }` | reads text; moves the view only with `reveal: true` |
+| `get_cells` | exactly one of `sheet` or `sheet_number`; `range` (`A1:D20`); `reveal?` | `{ sheet, range, cells: [{ ref, text }], unavailable?: string[], truncated }` | reads text; moves the view only with `reveal: true` |
+| `search` | `query`, `case_sensitive?` | `{ query, total, truncated, matches: [{ match, page \| slide \| sheet_number, sheet?, cell?, snippet? }] }` | reads text and moves the view (matches are highlighted) |
+| `show_match` | `match` | `{ match, page \| slide \| sheet_number, sheet? }` | moves the view |
+| `go_to` | exactly one of `page`, `slide`, `sheet` or `sheet_number` | `{ kind, page \| slide \| sheet_number, sheet?, cell?, count, presenting }` | moves the view |
+| `slideshow` | `action`: `start`, `next`, `previous`, `go_to` (needs `slide`) or `exit`; `slide?` | `{ slide, presenting: true, already? }`, or `{ presenting: false }` after `exit` | moves the view |
+
+`run` resolves with the result or with an error object `{ error, message, retry? }`. It does not reject for anything a
+model or a document can cause: unknown tools, bad input and viewer failures all come back as error objects you can
+hand straight back to the model.
+
+## Caps
+
+| Limit | Default | What it caps |
+| --- | --- | --- |
+| `textChars` | 8000 | characters per `get_text` call; continue with `offset: next_offset` |
+| `searchMatches` | 20 | matches per `search` call (`total` still counts all) |
+| `snippetChars` | 160 | characters per search snippet |
+| `cells` | 500 | cells per `get_cells` call |
+| `outlineItems` | 200 | headings or slide titles in `get_outline` |
+| `slideshowStartMs` | 120000 | how long `slideshow start` waits for the person |
+
+Override any of them: `createDocumentTools(viewerRef, { limits: { textChars: 4000 } })`. A value that is not a finite
+number of at least 1 is ignored. The tool descriptions quote the values in force.
+
+## Errors
+
+| Code | Meaning |
+| --- | --- |
+| `unknown-tool` | No tool has that name. |
+| `bad-input` | The input does not match the schema (the message names the field), or an `offset` is past the end of the text. |
+| `no-viewer` | The ref is empty: no viewer is mounted. |
+| `not-ready` | The viewer is still loading or a show is still closing. Carries `retry: true`. |
+| `rate-limited` | A streamed document's server asked for a pause. Carries `retry: true`. |
+| `quota-exhausted` | A streamed document's copy quota is used up. |
+| `viewer-error` | The viewer failed in a way that has no code. |
+| `busy` | 8 calls that move the view are already waiting. |
+| `needs-user` | The person has to act: press Present, or the `requestSlideshow` hook was dismissed or timed out. |
+| `not-a-presentation` | `slideshow` on a document or sheet. |
+| `not-presenting` | `next`, `previous`, `go_to` or `exit` with no show running. |
+| `no-such-page` | The page or slide does not exist, or the slide is hidden. |
+| `no-such-match` | No match with that number in the last search. |
+| `search-changed` | The search changed since the match numbers were given; search again. |
+| `document-changed` | The document changed during the call. |
+| `text-unavailable` | The document does not allow copying text, or the streamed policy withholds it. |
+| `not-supported` | This viewer cannot do that. |
+| `not-moved` | The view could not bring the target into sight: the viewer has no height, the person moved it during the call, or the cell is hidden. |
+| `empty-query` | The search query is empty. |
+| `bad-query` | The search query is longer than a streamed document's server accepts. |
+| `not-a-spreadsheet` | `get_cells` or a sheet target on a document or deck. |
+| `no-such-sheet` | No sheet with that name or number. |
+| `bad-range` | The range is not an A1 cell or range. |
+| `too-large` | The text is over a streamed document's copy limit. |
+| `sorted-view` | The sheet is sorted in the view, so a range is not one block of it; the person has to clear the sort. |
+| `not-presentable`, `already-presenting`, `load-failed` | A `requestSlideshow` hook rejected with this `SlideShowError` code. |
+
+Only `not-ready` and `rate-limited` carry `retry: true`.
+
+## A tool loop
+
+Written against a generic `callModel(messages, tools)` that returns either text or a list of tool calls. Adapt the
+message shapes to your provider.
+
+```ts
+import { createDocumentTools } from '@officeview/assistant'
+
+type ToolCall = { id: string; name: string; input: unknown }
+type Reply = { text?: string; toolCalls: ToolCall[] }
+declare function callModel(messages: unknown[], tools: unknown[]): Promise<Reply>
+
+export async function ask(viewerRef: Parameters<typeof createDocumentTools>[0], question: string): Promise<string> {
+  const tools = createDocumentTools(viewerRef)
+  const messages: unknown[] = [{ role: 'user', content: question }]
+  for (let turn = 0; turn < 10; turn++) {
+    const reply = await callModel(messages, [...tools.definitions])
+    messages.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls })
+    if (reply.toolCalls.length === 0) return reply.text ?? ''
+    // Calls that move the view run one at a time in this order; reads run alongside.
+    const results = await Promise.all(reply.toolCalls.map((call) => tools.run(call.name, call.input ?? {})))
+    reply.toolCalls.forEach((call, i) => {
+      messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify(results[i]) })
+    })
+  }
+  return 'Stopped after 10 turns.'
+}
+```
+
+## Starting a slideshow
+
+A browser starts a show only from a click, so the tools never call `present()`. Without a hook, `slideshow start`
+answers `needs-user` and asks the model to have the person press Present. With a hook, your page shows a button:
+
+```ts
+const tools = createDocumentTools(viewerRef, {
+  requestSlideshow: ({ from }) => new Promise((resolve) => showStartButton({
+    onStart: () => { void viewerRef.current?.present({ from }); resolve('started') }, // inside the click handler
+    onDismiss: () => resolve('dismissed'),
+  })),
+})
+```
+
+`from` is a 0-based deck index with hidden slides counted. That is what `present({ from })` takes on a local deck, but
+on a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from`
+must map the index itself.
+
+`start` waits up to `slideshowStartMs` for the hook. If it has not settled by then, or it resolves `'dismissed'`,
+`start` answers `needs-user`, and a late `'started'` is ignored by that call.
+
+## Notes
+
+- **Copy protection.** When the document does not allow copying (`allowCopy={false}`, a protected file, or a streamed
+  document whose policy withholds text), no tool returns its text: `get_text` and `get_cells` answer
+  `text-unavailable`, `search` returns matches without snippets, and `get_outline` reports `copy_allowed: false`.
+- **Streamed documents.** Each `get_text` or `get_cells` call on a streamed document, continuations included, is one
+  server copy operation: it counts against the copy quota and rate limit and is audited.
+- **The viewer needs a height.** `go_to` and `show_match` scroll the viewer; a viewer with no height cannot scroll, and
+  they answer `not-moved`.
+- **One at a time.** Calls that move the view (`go_to`, `show_match`, `search`, `slideshow`, and reads with `reveal`)
+  run one at a time in the order received. `slideshow start` holds that queue while it waits for the person.
+- **The hook must not call `tools.run`** for a tool that moves the view: it would wait behind the `start` that is
+  waiting for the hook.
+- **One tools object per viewer.** The queue belongs to the tools object; two objects on one viewer do not wait for
+  each other.
+- **Pass `{}`, not `undefined`.** `run('get_outline', undefined)` answers `bad-input`.
+- **Nothing is cached.** Every call asks the viewer again, so a swapped document, a revoked copy permission or a new
+  page count is seen on the next call. A long page read in pieces is read again for each piece.
+
+## License
+
+MIT

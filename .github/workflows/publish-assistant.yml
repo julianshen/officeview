@@ -1,0 +1,164 @@
+# Publishes @officeview/assistant to npm.
+#
+# Runs only when a GitHub release whose tag starts with assistant-v is
+# published (for example assistant-v0.1.0). The tag must match the version in
+# packages/assistant/package.json, so bump the version and merge that to main
+# before cutting the release. officeview's own releases (v*) are handled by
+# publish.yml and omml's (omml-v*) by publish-omml.yml; neither runs this
+# workflow's jobs.
+#
+# Guards, all before anything is published: the release must be a full release
+# (not a pre-release) whose commit is on main.
+#
+# What is published is the generated directory packages/assistant/dist (bun run
+# build:assistant), never the workspace folder (which stays private).
+#
+# Two jobs. `build` holds no credential: it checks, tests, builds and
+# smoke-tests, then uploads the publish directory. `publish` only downloads
+# that directory and runs `npm publish`, through npm trusted publishing (the
+# job's GitHub OIDC token, configured on npmjs.com for this repo and workflow
+# file once the package exists there). NPM_ORG_TOKEN is the fallback for the
+# first release, deleted once a release has gone through trusted publishing.
+# Never commit a token.
+
+name: publish-assistant
+
+on:
+  release:
+    types: [published]
+
+# One publish at a time; a second run waits rather than racing the first.
+concurrency:
+  group: publish-assistant
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: check, build and smoke-test @officeview/assistant
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'assistant-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the ancestor-of-main check needs history
+
+      - name: Set up bun (pinned, do not float)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check this run may publish
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "::error::Pre-releases are not supported; publish a full release"
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The release commit $GITHUB_SHA is not on main"
+            exit 1
+          fi
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck the package
+        run: bun run typecheck:assistant
+
+      - name: Test the package
+        run: bun run test:assistant
+
+      - name: Build the publish directory
+        run: bun run build:assistant
+
+      - name: Check the release tag matches packages/assistant/package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./packages/assistant/package.json').version")
+          if [ "${TAG#assistant-v}" != "$version" ]; then
+            echo "::error::Release tag $TAG does not match packages/assistant/package.json version $version"
+            exit 1
+          fi
+
+      - name: Skip if this version is already on npm
+        id: check
+        run: |
+          version=$(node -p "require('./packages/assistant/package.json').version")
+          if npm view "@officeview/assistant@$version" version >/dev/null 2>&1; then
+            echo "::notice::@officeview/assistant@$version is already published; nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Smoke-test the packed package
+        if: steps.check.outputs.skip != 'true'
+        run: bun run smoke:assistant packages/assistant/dist
+
+      - name: Upload the publish directory
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: assistant-pack
+          path: packages/assistant/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish @officeview/assistant to npm
+    needs: build
+    if: needs.build.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - name: Set up Node for npm publish
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later (Node 22 ships npm 10). Pinned exactly; bump it deliberately.
+      - name: Install the pinned npm for trusted publishing
+        run: npm install --global npm@11.21.3
+
+      - name: Download the publish directory
+        uses: actions/download-artifact@v4
+        with:
+          name: assistant-pack
+          path: packages/assistant/dist
+
+      # The generated manifest never has scripts; one here means the build output was tampered with. npm publish also
+      # runs with --ignore-scripts, so no package script can run while this job holds the OIDC token.
+      - name: Refuse a manifest that declares scripts
+        run: |
+          if ! { [ -f packages/assistant/dist/package.json ] && [ ! -L packages/assistant/dist/package.json ]; }; then
+            echo "::error::packages/assistant/dist/package.json is not a regular file; refusing to publish"
+            exit 1
+          fi
+          # Read as data, never through require() (which would run a .js reached through a symlink or directory).
+          if ! node -e "const m = JSON.parse(require('node:fs').readFileSync('packages/assistant/dist/package.json', 'utf8')); process.exit(m.scripts === undefined ? 0 : 1)"; then
+            echo "::error::packages/assistant/dist/package.json declares scripts or is not valid JSON; refusing to publish"
+            exit 1
+          fi
+
+      - name: Publish
+        env:
+          # Transitional fallback only: npm uses trusted publishing (OIDC) when it can. Once a release has published
+          # through it, the owner deletes the NPM_ORG_TOKEN secret, and this then evaluates to an empty string.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ORG_TOKEN }}
+        run: npm publish packages/assistant/dist --provenance --access public --ignore-scripts

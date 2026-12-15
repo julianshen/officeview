@@ -4,5 +4,5 @@
     "types": ["node"],
     "resolveJsonModule": true
   },
-  "include": ["src", "tests", "vitest.config.ts", "../../src/types/pako-zlib.d.ts"]
+  "include": ["src", "tests", "scripts", "vitest.config.ts", "../../src/types/pako-zlib.d.ts"]
 }
