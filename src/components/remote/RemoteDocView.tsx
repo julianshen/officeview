@@ -24,7 +24,7 @@ import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type Pre
 import { themeRootProps, type ThemeMode } from '../theme'
 import { Icon } from '../Icon'
 import { remoteButtonCls, useRemotePrint } from './RemotePrint'
-import { UnitWrap, useRemoteText } from './RemoteText'
+import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
 import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 
@@ -122,7 +122,7 @@ function RemoteUnitsView({
       onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic,
     },
   })
-  useRemoteBridge(controllerRef, doc, scroller, canvases, { currentUnit, scrollToUnit, presenting: showing === doc })
+  useRemoteBridge(controllerRef, doc, scroller, canvases, { currentUnit, scrollToUnit, presenting: showing === doc, find: text.find })
   useLayoutEffect(() => {
     if (!presentRef) return
     presentRef.current = present.start
@@ -267,7 +267,7 @@ function useFindBelowBar(active: boolean) {
  * identity, and bumps again when its session ends. A scroll of the view, and a controller move, notify the hub.
  */
 function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | null> | undefined, doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, canvases: MutableRefObject<Array<HTMLCanvasElement | null>>, view: {
-  currentUnit(): number; scrollToUnit(i: number): void; presenting: boolean
+  currentUnit(): number; scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind
 }) {
   const at = useRef<{ doc: RemoteOfficeDoc; epoch: number; ended: boolean }>(null)
   useLayoutEffect(() => {
@@ -289,6 +289,15 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
     const mine = at.current
     if (!controllerRef || !mine) return
     const hub = hubOf(controllerRef)
+    const { find } = view
+    /** Hit i's first box (the whole unit when it has none) in client px, with the view's box. */
+    const boxOf = (i: number) => {
+      const hit = find.hits()[i], r = scroller.current, c = hit && canvases.current[hit.unit], u = hit && doc.manifest.units.list[hit.unit]
+      if (!r || !c || !u) return undefined
+      const cr = c.getBoundingClientRect(), s = u.h ? cr.height / u.h : 1, b = hit.rects[0]
+      const top = cr.top + (b ? b.y * s : 0)
+      return { view: r.getBoundingClientRect(), top, bottom: b ? top + b.height * s : cr.bottom }
+    }
     const bridge: RemoteBridge = {
       type: 'units',
       get epoch() { return mine.epoch },
@@ -306,6 +315,27 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
         return b.bottom > a.top && b.top < a.bottom
       },
       presenting: () => view.presenting && !mine.ended,
+      searchAllowed: () => doc.manifest.can.search,
+      query: find.query,
+      queryRev: find.queryRev,
+      caseSensitive: find.caseSensitive,
+      setQuery: find.setQuery,
+      searchSettled: find.searchSettled,
+      hits: () => find.hits().map((h) => ({ unit: h.unit, rects: h.rects.map((b) => ({ x: b.x, y: b.y, w: b.width, h: b.height })) })),
+      searchDone: find.searchDone,
+      searchError: find.searchError,
+      activeHit: find.activeHit,
+      setActiveHit: (i) => {
+        find.setActive(i)
+        const box = boxOf(i), r = scroller.current
+        // Its own scrollTop only, the hit centred: never scrollIntoView, so host ancestors never scroll.
+        if (box && r) r.scrollTop = Math.max(0, r.scrollTop + (box.top + box.bottom) / 2 - (box.view.top + box.view.height / 2))
+        hub.notify()
+      },
+      hitInView: (i) => {
+        const box = boxOf(i)
+        return !!box && box.bottom > box.view.top && box.top < box.view.bottom
+      },
       subscribe: hub.subscribe,
     }
     controllerRef.current = bridge

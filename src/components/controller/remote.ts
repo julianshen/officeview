@@ -6,21 +6,26 @@
  *
  * Units mode: pages are units (hidden slides included). Text comes only from the server copy op of one page, the
  * same op (audited and counted) as a person's copy; `copyAllowed` is read live from the manifest after every wait.
+ * Search goes through the view's find bar, whose effect is the one caller of the server search (the server supersedes
+ * a session's running search): the controller sets the query and waits for its answer, positions only.
  * Reads never move the view. The bridge is rebuilt every commit, so after each wait the controller works on the
  * current bridge of the same epoch, never on one it held across the wait.
  */
 import type { RefObject } from 'react'
-import type { RemoteBridge } from './remoteBridge'
+import { DEFAULT_LIMIT } from './find'
+import { MAX_QUERY_UNITS, type RemoteBridge, type RemoteHit } from './remoteBridge'
 import { pageRange, viewerErrorOf } from './remoteText'
 import { sheetController } from './sheet'
 import type { SheetBridge, SheetHost } from './sheetBridge'
 import { hubOf } from './sheetHub'
-import type { ViewerController, ViewerError, ViewerEvent, ViewerPosition, ViewerTarget } from './types'
+import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
 const READY_MS = 2000
 /** How long a move waits for the unit to become the one in view. */
 const SETTLE_MS = 250
+/** How long search waits for the server's answer (after the bar's debounce). */
+const FIND_MS = 10_000
 
 const KIND = { docx: 'document', pptx: 'slides', xlsx: 'sheets' } as const
 
@@ -31,8 +36,17 @@ const unavailable = () => fail('text-unavailable', 'copying is not allowed for t
 const notSheets = () => fail('not-a-spreadsheet', 'this document is not a spreadsheet')
 const sheetPages = () => fail('not-supported', 'this stream serves sheets as pages; use text')
 const stuck = (page: number) => fail('not-moved', `the view could not move to page ${page}: the viewer has no room to scroll (a host may size it to its content)`)
+const atEnd = (page: number) => fail('not-moved', `page ${page} is in view, as close as the view can scroll; the page above it stays the current one`)
+const superseded = () => fail('search-changed', 'a later search or clearSearch replaced this search; use its result')
 
 type Bridge = RemoteBridge | SheetBridge
+/** A match's identity: its unit and first box, wherever the bar lists it. */
+const sameHit = (a: RemoteHit, b: RemoteHit) => {
+  const p = a.rects[0], q = b.rects[0]
+  return a.unit === b.unit && (p === q || (!!p && !!q && p.x === q.x && p.y === q.y && p.w === q.w && p.h === q.h))
+}
+/** A find query the controller set: the query revision its edit made. */
+type Asked = { epoch: number; rev: number }
 
 /**
  * `host` is the host's committed viewer generation: a call belongs to the viewer committed when it starts. A move in
@@ -49,8 +63,14 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
   const listeners = new Set<(e: ViewerEvent) => void>()
   type Claim = { epoch: number; page: number; first: boolean }
   const claims = new Set<Claim>()
-  let seen: { epoch: number; page: number; presenting: boolean } | undefined
+  let seen: { epoch: number; page: number; presenting: boolean; search: string } | undefined
   let unsubscribe: (() => void) | undefined
+  // The query the controller last set: the view's search events for it are the controller's until any later edit.
+  let mine: Asked | undefined
+  // The order of the controller's units find commands (search, clearSearch), as called: only the latest sets the query.
+  let order = 0
+  // The last search's hits, as returned, and the query revision it answered: showMatch(n) picks hit n by identity.
+  let searched: { epoch: number; rev: number; hits: RemoteHit[] } | undefined
 
   /**
    * Resolves at the first viewer notification or host departure where `ok` holds for the current bridge (or null), or
@@ -111,7 +131,73 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     claims.delete(claim)
     const now = again(b)
     if ('error' in now) return now
-    return now.currentUnit() === page ? now : stuck(page)
+    if (now.currentUnit() === page) return now
+    return now.unitInView(page) ? atEnd(page) : stuck(page)
+  }
+
+  /**
+   * The person's (or a later call's) edit replaced the query a call relied on: the view's moves that follow are theirs.
+   * A call drops only its own claim and its own query.
+   */
+  const lost = (b: RemoteBridge, turn: number, own: { claim?: Claim; mine?: Asked } = {}) => {
+    if (own.claim) claims.delete(own.claim)
+    if (own.mine && mine === own.mine) mine = undefined
+    return turn !== order ? superseded() : fail('search-changed', `the find query was changed to "${b.query()}" during the call; search again`)
+  }
+
+  const unitsSearch = async (b: RemoteBridge, query: string, opts: { caseSensitive?: boolean; limit?: number }, turn: number, start: number) => {
+    if (!query.trim()) return fail('empty-query', 'the query is empty')
+    if (query.length > MAX_QUERY_UNITS) return fail('bad-query', `the query is ${query.length} characters long; the server answers at most ${MAX_QUERY_UNITS}`)
+    if (!b.searchAllowed()) return fail('text-unavailable', 'search is not allowed for this document')
+    const epoch = b.epoch
+    // An edit made before the call resumes wins, unless it is the controller's own.
+    if (b.queryRev() !== start && !(mine?.epoch === epoch && mine.rev === b.queryRev())) return lost(b, turn)
+    if (turn !== order) return superseded()
+    searched = undefined
+    const own: { mine?: Asked } = {}
+    const before = b.queryRev()
+    b.setQuery(query, !!opts.caseSensitive)
+    const rev = b.queryRev()
+    if (rev !== before) mine = own.mine = { epoch, rev }
+    // Any edit after this call's (the person's, or a later call's) wins, even one back to the same text.
+    await until((x) => x?.epoch !== epoch || x.type !== 'units' || x.ended() || x.queryRev() !== rev || x.searchSettled(), FIND_MS)
+    const now = again(b)
+    if ('error' in now) return now
+    if (now.queryRev() !== rev) return lost(now, turn, own)
+    if (!now.searchAllowed()) return fail('text-unavailable', 'search is not allowed for this document')
+    if (!now.searchSettled()) return fail('not-ready', 'the search is still running; call search again')
+    const failed = now.searchError()
+    if (failed !== undefined) return viewerErrorOf({ code: failed })
+    const hits = [...now.hits()]
+    searched = { epoch, rev, hits }
+    const matches = hits.slice(0, Math.max(0, opts.limit ?? DEFAULT_LIMIT)).map((h, index): ViewerMatch => ({ index, page: h.unit }))
+    return { query, total: now.searchDone()?.total ?? hits.length, matches }
+  }
+
+  const unitsShowMatch = async (b: RemoteBridge, n: number) => {
+    if (!searched) return fail('no-such-match', 'there is no search to show a match from; call search first')
+    if (searched.epoch !== b.epoch) return changed()
+    const { epoch, rev, hits } = searched
+    // Any edit since the search, even one back to the same text, is a new search the person made.
+    if (b.queryRev() !== rev) return fail('search-changed', `the find query is now "${b.query()}", not the one searched; search again`)
+    const want = Number.isInteger(n) ? hits[n] : undefined
+    if (!want) return fail('no-such-match', hits.length ? `match ${n} does not exist; matches are 0 to ${hits.length - 1}` : 'the search found no matches')
+    const i = b.hits().findIndex((h) => sameHit(h, want))
+    if (i < 0) return fail('search-changed', 'the find bar no longer lists that match; search again')
+    const claim: Claim = { epoch, page: want.unit, first: true }
+    claims.add(claim)
+    b.setActiveHit(i)
+    claim.first = false
+    // The requested match by identity, never by index.
+    const active = (x: RemoteBridge) => { const h = x.hits()[x.activeHit()]; return !!h && sameHit(h, want) }
+    await until((x) => x?.epoch !== epoch || x.type !== 'units' || x.ended() || x.queryRev() !== rev || (active(x) && x.hitInView(x.activeHit())), SETTLE_MS)
+    claims.delete(claim)
+    const now = again(b)
+    if ('error' in now) return now
+    if (now.queryRev() !== rev) return fail('search-changed', `the find query was changed to "${now.query()}" during the call; search again`)
+    if (!active(now)) return fail('not-moved', 'another match was made active during the call')
+    if (!now.hitInView(now.activeHit())) return fail('not-moved', `the view could not bring match ${n} into view`)
+    return { page: want.unit }
   }
 
   /**
@@ -138,7 +224,9 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     return { kind: KIND[b.kind()], page: b.currentUnit(), count: b.units().length, presenting: b.presenting() }
   }
 
-  const baseline = (b: Bridge) => ({ epoch: b.epoch, page: b.type === 'units' ? b.currentUnit() : 0, presenting: b.type === 'units' && b.presenting() })
+  /** A settled search, as a key: a new key is a search event. Undefined while the query's search runs. */
+  const searchKey = (b: RemoteBridge) => (!b.query() ? '' : b.searchSettled() ? String(b.queryRev()) : undefined)
+  const baseline = (b: Bridge) => ({ epoch: b.epoch, page: b.type === 'units' ? b.currentUnit() : 0, presenting: b.type === 'units' && b.presenting(), search: b.type === 'units' ? searchKey(b) ?? '' : '' })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
   /**
    * The viewer went away (unmounted, or the host switched to another path): its document is over for this controller.
@@ -148,6 +236,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     if (ref.current || !seen) return
     seen = undefined
     claims.clear()
+    mine = searched = undefined
     emit({ type: 'document', source: 'user' })
   }
   /** The one `document` event for either half; a tiles bridge's navigation and search events are the sheet half's. */
@@ -158,10 +247,18 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     if (b.epoch !== seen.epoch) {
       seen = baseline(b)
       claims.clear()
+      mine = searched = undefined
       emit({ type: 'document', source: 'user' })
       return
     }
     if (b.type === 'sheet') return
+    if (mine && (mine.epoch !== b.epoch || b.queryRev() !== mine.rev)) mine = undefined
+    const key = searchKey(b)
+    if (key !== undefined && key !== seen.search) {
+      seen.search = key
+      const query = b.query()
+      emit({ type: 'search', query, total: query ? b.searchDone()?.total ?? b.hits().length : 0, source: mine ? 'controller' : 'user' })
+    }
     if (b.presenting() !== seen.presenting) {
       seen.presenting = b.presenting()
       emit({ type: 'slideshow', state: seen.presenting ? 'started' : 'ended' })
@@ -187,9 +284,9 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
       const b = fresh(await ready())
       if ('error' in b) return b
       if (b.type === 'sheet') return sheets.text(target, opts)
-      if (!b.copyAllowed()) return unavailable()
       const page = pageOf(b, target)
       if (typeof page !== 'number') return page
+      if (!b.copyAllowed()) return unavailable()
       const got = await copy(b, page)
       // Whatever the op answered, a document gone or copying turned off meanwhile answers first.
       const now = again(b)
@@ -211,22 +308,32 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
       return KIND[b.kind()] === 'sheets' ? sheetPages() : notSheets()
     },
 
-    async search(query, opts) {
+    async search(query, opts = {}) {
+      const turn = ++order
+      const start = ref.current?.queryRev() ?? 0
       const b = fresh(await ready())
       if ('error' in b) return b
       if (b.type === 'sheet') return sheets.search(query, opts)
-      return fail('not-ready', 'search arrives in the next task')
+      return unitsSearch(b, query, opts, turn, start)
     },
 
     async showMatch(n) {
       const b = fresh(await ready())
       if ('error' in b) return b
       if (b.type === 'sheet') return sheets.showMatch(n)
-      return fail('not-ready', 'search arrives in the next task')
+      return unitsShowMatch(b, n)
     },
 
     clearSearch() {
-      if (ref.current?.type === 'sheet') sheets.clearSearch()
+      const b = ref.current
+      if (b?.type === 'sheet') return sheets.clearSearch()
+      order++
+      searched = undefined
+      if (!b || live(b.epoch) !== b) return
+      const before = b.queryRev()
+      b.setQuery('', false)
+      // Clearing a query already empty is no edit, so it claims nothing.
+      if (b.queryRev() !== before) mine = { epoch: b.epoch, rev: b.queryRev() }
     },
 
     async goTo(target) {

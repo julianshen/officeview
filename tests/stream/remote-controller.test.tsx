@@ -14,10 +14,10 @@ import RemoteDocView from '../../src/components/remote/RemoteDocView'
 import type { OfficeViewerHandle, PresentPlatform, SlideShowSession } from '../../src/components/present'
 import { remoteShowLoader } from '../../src/stream/remote/present-start'
 import type { RemoteShowStart } from '../../src/stream/remote/show'
-import { StreamSessionError } from '../../src/stream/remote/errors'
-import type { RemoteOfficeDoc, RemoteRange } from '../../src/stream/remote/remote-doc'
+import { CLOSE_NAMES, StreamSessionError } from '../../src/stream/remote/errors'
+import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../src/stream/remote/remote-doc'
 import type { ViewerController, ViewerEvent } from '../../src/components/controller/types'
-import type { RemoteBridge } from '../../src/components/controller/remoteBridge'
+import type { RemoteBridge, RemoteHit } from '../../src/components/controller/remoteBridge'
 import type { SheetBridge, SheetHost } from '../../src/components/controller/sheetBridge'
 import { hubOf } from '../../src/components/controller/sheetHub'
 import { createRemoteController } from '../../src/components/controller/remote'
@@ -38,7 +38,8 @@ function deferred<T>() {
 }
 
 type Kind = 'docx' | 'pptx' | 'xlsx'
-function fakeDoc(o: { kind?: Kind; count?: number; hidden?: readonly number[]; copy?: boolean; present?: boolean } = {}) {
+type SearchOpts = { caseSensitive?: boolean; signal?: AbortSignal; onHits?: (h: RemoteSearchHit[]) => void }
+function fakeDoc(o: { kind?: Kind; count?: number; hidden?: readonly number[]; copy?: boolean; present?: boolean; search?: boolean } = {}) {
   const count = o.count ?? 3
   const list = Array.from({ length: count }, (_, i) => (o.hidden?.includes(i) ? { w: W, h: H, hidden: true as const } : { w: W, h: H }))
   const listeners = new Set<() => void>()
@@ -47,7 +48,7 @@ function fakeDoc(o: { kind?: Kind; count?: number; hidden?: readonly number[]; c
     kind: 'remote',
     manifest: {
       name: `doc.${o.kind ?? 'docx'}`, kind: o.kind ?? 'docx', units: { count, list },
-      can: { search: true, copy: o.copy ?? true, print: false, textA11y: false, present: o.present ?? false, notes: false, links: false },
+      can: { search: o.search ?? true, copy: o.copy ?? true, print: false, textA11y: false, present: o.present ?? false, notes: false, links: false },
       caps: { copy: null, a11y: 'off', print: null }, recorder: { scalesBuckets: [1, 2] }, notices: [],
     },
     onManifestChange: vi.fn((cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb) } }),
@@ -59,7 +60,7 @@ function fakeDoc(o: { kind?: Kind; count?: number; hidden?: readonly number[]; c
     units: async () => list.map((u) => ({ widthPx: u.w, heightPx: u.h })),
     paint: vi.fn(async () => {}),
     paintNotes: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ total: 0, truncated: false })),
+    search: vi.fn(async (_q: string, _o?: SearchOpts) => ({ total: 0, truncated: false })),
     select: vi.fn(async () => ({ units: [], paragraphs: 0 })),
     copy: vi.fn(async (r: RemoteRange) => ('anchor' in r ? `text of unit ${r.anchor.unit}` : '')),
     a11y: vi.fn(), print: vi.fn(),
@@ -310,7 +311,7 @@ describe('a show on a streamed deck', () => {
     let start: RemoteShowStart | undefined
     const session = { slideIndex: 0 } as unknown as SlideShowSession
     vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
-      runRemoteShow: async (s: RemoteShowStart) => { start = s; s.callbacks.onStart?.(); return session },
+      runRemoteShow: async (s: RemoteShowStart) => { start = s; s.token.release(); s.callbacks.onStart?.(); return session },
     } as unknown as typeof import('../../src/stream/remote/show'))
     const onSlideShowStart = vi.fn()
     const { ref, c, events } = await mount(fakeDoc({ kind: 'pptx', present: true }), { onSlideShowStart })
@@ -321,17 +322,6 @@ describe('a show on a streamed deck', () => {
     act(() => { start!.callbacks.onEnd?.() })
     expect(c.where().presenting).toBe(false)
     expect(events).toEqual([{ type: 'slideshow', state: 'started' }, { type: 'slideshow', state: 'ended' }])
-  })
-})
-
-describe('search on a streamed units document (Task 2)', () => {
-  it('is not-ready until the find bridge lands; clearSearch is a no-op', async () => {
-    const doc = fakeDoc()
-    const { c } = await mount(doc)
-    expect(await c.search('x')).toMatchObject({ error: 'not-ready' })
-    expect(await c.showMatch(0)).toMatchObject({ error: 'not-ready' })
-    c.clearSearch()
-    expect(doc.search).not.toHaveBeenCalled()
   })
 })
 
@@ -389,10 +379,36 @@ function unitsBridge(ref: { current: RemoteBridge | SheetBridge | null }, epoch:
     type: 'units', epoch, kind: () => 'docx', units: () => [{ w: W, h: H }, { w: W, h: H }, { w: W, h: H }],
     ended: () => false, copyAllowed: () => true, copy: async (r) => ('anchor' in r ? `unit ${r.anchor.unit}` : ''),
     currentUnit: () => 0, scrollToUnit: () => {}, unitInView: (u) => u === 0, presenting: () => false,
+    searchAllowed: () => true, query: () => '', queryRev: () => 0, caseSensitive: () => false, setQuery: () => {},
+    searchSettled: () => true, hits: () => [], searchDone: () => undefined, searchError: () => undefined,
+    activeHit: () => -1, setActiveHit: () => {}, hitInView: () => false,
     subscribe: hubOf(ref).subscribe,
     ...over,
   }
 }
+
+/**
+ * A units bridge's find state by hand: the test settles searches, types as the person, and says which hits are in
+ * view. `setQuery` behaves as the view's: the same text and case, not failed, is no edit; '' closes; the edit commits
+ * (and notifies) after the call.
+ */
+function finder(ref: { current: RemoteBridge | SheetBridge | null }) {
+  const s = { q: '', cs: false, rev: 0, settled: 0, hits: [] as RemoteHit[], done: undefined as { total: number; truncated: boolean } | undefined, error: undefined as string | undefined, active: 0, allowed: true, inView: new Set<number>() }
+  const edit = (q: string, cs: boolean) => { s.q = q; s.cs = cs; s.rev++; s.hits = []; s.done = undefined; s.error = undefined; s.active = 0; if (!q) s.settled = s.rev }
+  const notify = () => act(() => hubOf(ref).notify())
+  const members: Partial<RemoteBridge> = {
+    searchAllowed: () => s.allowed, query: () => s.q, queryRev: () => s.rev, caseSensitive: () => s.cs,
+    setQuery: vi.fn((q: string, cs: boolean) => { if (q === s.q && cs === s.cs && !(s.settled === s.rev && s.error)) return; edit(q, cs); queueMicrotask(() => hubOf(ref).notify()) }),
+    searchSettled: () => s.settled === s.rev, hits: () => s.hits, searchDone: () => s.done, searchError: () => s.error,
+    activeHit: () => (s.hits.length ? s.active : -1), setActiveHit: vi.fn((i: number) => { s.active = i }), hitInView: (i: number) => s.inView.has(i),
+  }
+  return {
+    s, members, notify,
+    settle(hits: RemoteHit[]) { s.hits = hits; s.done = { total: hits.length, truncated: false }; s.settled = s.rev; notify() },
+    type(q: string) { edit(q, false); notify() },
+  }
+}
+const rhit = (unit: number, y: number): RemoteHit => ({ unit, rects: [{ x: 10, y, w: 20, h: 10 }] })
 /** A tiles-mode sheet bridge by hand: one sheet "Tiles". */
 function sheetBridge(ref: { current: RemoteBridge | SheetBridge | null }, epoch: number): SheetBridge {
   return {
@@ -444,7 +460,7 @@ describe('the remote controller dispatches per call on the published bridge', ()
   })
 
   it('waits for the first bridge while the host is up; a host that leaves meanwhile is document-changed', async () => {
-    const { ref, host, c, publish } = rig()
+    const { ref, c, publish } = rig()
     const first = c.outline()
     publish(unitsBridge(ref, 1))
     expect(await first).toMatchObject({ kind: 'document', count: 3 })
@@ -454,7 +470,6 @@ describe('the remote controller dispatches per call on the published bridge', ()
     r2.host.on?.()
     // At the host's wake-up, not at READY_MS.
     expect(await Promise.race([waiting, soon()])).toMatchObject({ error: 'document-changed' })
-    host.up = false
   })
 
   /** A units bridge whose view moves only when the test says so: `at` is the unit in view. */
@@ -519,5 +534,433 @@ describe('the remote controller dispatches per call on the published bridge', ()
     host.n++
     host.on?.()
     expect(await Promise.race([pending, soon()])).toMatchObject({ error: 'document-changed' })
+  })
+})
+
+/** A hit on unit `unit` at page y `y`, as the server sends it. */
+const hit = (unit: number, y: number): RemoteSearchHit => ({ unit, rects: [{ x: 10, y, width: 20, height: 10 }] })
+/** The fake server answers each query from the table (case ignored by the table). */
+function answers(doc: Fake, table: Record<string, RemoteSearchHit[]>) {
+  doc.search.mockImplementation(async (q: string, o?: SearchOpts) => {
+    const h = table[q] ?? []
+    o?.onHits?.(h)
+    return { total: h.length, truncated: false }
+  })
+}
+const input = (v: ReturnType<typeof render>) => v.container.querySelector('input[aria-label="Search document"]') as HTMLInputElement | null
+const statusOf = (v: ReturnType<typeof render>) => v.getByTestId('officeview-search-status').textContent
+
+describe('search on a streamed units document', () => {
+  it('opens the bar with the query, highlights as if typed, and returns positions in the bar\'s order', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(2, 100), hit(0, 50), hit(1, 20)] })
+    const { v, c } = await mount(doc)
+    const got = await c.search('alpha')
+    expect(got).toEqual({ query: 'alpha', total: 3, matches: [{ index: 0, page: 0 }, { index: 1, page: 1 }, { index: 2, page: 2 }] })
+    expect(input(v)!.value).toBe('alpha')
+    expect(statusOf(v)).toBe('1 of 3')
+    expect(v.container.querySelectorAll('[data-hit]').length).toBe(3)
+    // The bar does not take the person's focus, and the view does not move.
+    expect(document.activeElement).not.toBe(input(v))
+    expect(scroller(v).scrollTop).toBe(0)
+    expect(await c.search('alpha', { limit: 1 })).toEqual({ query: 'alpha', total: 3, matches: [{ index: 0, page: 0 }] })
+  })
+
+  it('search B straight after a settled search A returns B\'s hits, never A\'s', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)], beta: [hit(1, 50), hit(2, 100)] })
+    const { c } = await mount(doc)
+    expect(await c.search('alpha')).toEqual({ query: 'alpha', total: 1, matches: [{ index: 0, page: 0 }] })
+    expect(await c.search('beta')).toEqual({ query: 'beta', total: 2, matches: [{ index: 0, page: 1 }, { index: 1, page: 2 }] })
+  })
+
+  it('a same-text repeat sends no second doc.search and returns the same result; a case flip sends a new one', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    const { c } = await mount(doc)
+    const first = await c.search('alpha')
+    expect(await c.search('alpha')).toEqual(first)
+    expect(doc.search).toHaveBeenCalledTimes(1)
+    expect(await c.search('alpha', { caseSensitive: true })).toEqual(first)
+    expect(doc.search).toHaveBeenCalledTimes(2)
+    expect(doc.search.mock.calls[1]![1]).toMatchObject({ caseSensitive: true })
+  })
+
+  it('caseSensitive reaches doc.search; the person\'s typing resets it', async () => {
+    const doc = fakeDoc()
+    answers(doc, { Alpha: [hit(0, 50)], Alph: [] })
+    const { v, c } = await mount(doc)
+    await c.search('Alpha', { caseSensitive: true })
+    expect(doc.search.mock.calls[0]![1]).toMatchObject({ caseSensitive: true })
+    fireEvent.change(input(v)!, { target: { value: 'Alph' } })
+    await waitFor(() => expect(doc.search).toHaveBeenCalledTimes(2))
+    expect(doc.search.mock.calls[1]![0]).toBe('Alph')
+    expect(doc.search.mock.calls[1]![1]!.caseSensitive).not.toBe(true)
+  })
+
+  it('doc.search is called exactly once per controller search: one search owner, no parallel request', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)], beta: [hit(1, 50)] })
+    const { c } = await mount(doc)
+    await c.search('alpha')
+    expect(doc.search).toHaveBeenCalledTimes(1)
+    await c.search('beta')
+    expect(doc.search).toHaveBeenCalledTimes(2)
+    expect(doc.search.mock.calls.map((x) => x[0])).toEqual(['alpha', 'beta'])
+  })
+
+  it('hits clear at once when the person changes the query, not after the debounce', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    const { v, c } = await mount(doc)
+    await c.search('alpha')
+    expect(v.container.querySelectorAll('[data-hit]').length).toBe(1)
+    fireEvent.change(input(v)!, { target: { value: 'alp' } })
+    expect(v.container.querySelectorAll('[data-hit]').length).toBe(0)
+    expect(statusOf(v)).not.toBe('1 of 1')
+  })
+
+  it('the person typing during the search wait: search-changed, their query kept', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)], mine: [hit(1, 50)] })
+    const { v, c } = await mount(doc)
+    const pending = c.search('alpha')
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    fireEvent.change(input(v)!, { target: { value: 'mine' } })
+    expect(await pending).toMatchObject({ error: 'search-changed' })
+    expect(input(v)!.value).toBe('mine')
+    await waitFor(() => expect(doc.search.mock.calls.map((x) => x[0])).toEqual(['mine']))
+  })
+
+  it('the person retyping the same text during the wait: search-changed (revision, not text)', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    const { v, c } = await mount(doc)
+    const pending = c.search('alpha')
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    fireEvent.change(input(v)!, { target: { value: 'alph' } })
+    fireEvent.change(input(v)!, { target: { value: 'alpha' } })
+    expect(await pending).toMatchObject({ error: 'search-changed' })
+    expect(input(v)!.value).toBe('alpha')
+  })
+
+  it('showMatch(1) brings hit 1 into the scroller\'s own view (centred), "2 of N"; never scrollIntoView; the person\'s Enter still uses it', async () => {
+    const into = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: into })
+    try {
+      const doc = fakeDoc()
+      answers(doc, { alpha: [hit(0, 50), hit(2, 200)] })
+      const { v, c, events } = await mount(doc)
+      await c.search('alpha')
+      expect(await c.showMatch(1)).toEqual({ page: 2 })
+      expect(statusOf(v)).toBe('2 of 2')
+      // Hit 1's rect (y 200..210 on unit 2) is centred in the 300 px view.
+      expect(scroller(v).scrollTop).toBe(GAP + 2 * (H + GAP) + 205 - VIEW / 2)
+      expect(v.container.querySelector('[data-hit-active]')!.closest('[data-unit-wrap]')!.getAttribute('data-unit-wrap')).toBe('2')
+      expect(into).not.toHaveBeenCalled()
+      expect(events.filter((e) => e.type === 'navigate')).toEqual([{ type: 'navigate', page: 2, source: 'controller' }])
+      fireEvent.keyDown(input(v)!, { key: 'Enter' })
+      expect(statusOf(v)).toBe('1 of 2')
+      expect(into).toHaveBeenCalledTimes(1)
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
+  })
+
+  it('showMatch out of range, or before any search, is no-such-match without moving', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    const { v, c } = await mount(doc)
+    expect(await c.showMatch(0)).toMatchObject({ error: 'no-such-match' })
+    await c.search('alpha')
+    expect(await c.showMatch(1)).toMatchObject({ error: 'no-such-match' })
+    expect(await c.showMatch(-1)).toMatchObject({ error: 'no-such-match' })
+    expect(scroller(v).scrollTop).toBe(0)
+  })
+
+  it('a showMatch after the person changed the query is search-changed', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50), hit(1, 50)] })
+    const { v, c } = await mount(doc)
+    await c.search('alpha')
+    fireEvent.change(input(v)!, { target: { value: 'alph' } })
+    fireEvent.change(input(v)!, { target: { value: 'alpha' } })
+    expect(await c.showMatch(1)).toMatchObject({ error: 'search-changed' })
+  })
+
+  it('clearSearch closes the bar and clears the query; an older pending search answers search-changed', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    const { v, c, events } = await mount(doc)
+    const before = c.search('alpha')
+    c.clearSearch()
+    expect(await before).toMatchObject({ error: 'search-changed' })
+    const during = c.search('alpha')
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    c.clearSearch()
+    expect(await during).toMatchObject({ error: 'search-changed' })
+    await waitFor(() => expect(input(v)).toBeNull())
+    expect(v.container.querySelectorAll('[data-hit]').length).toBe(0)
+    expect(events.filter((e) => e.type === 'search' && e.query === 'alpha')).toEqual([])
+  })
+
+  it('empty and over-long queries are refused without a request', async () => {
+    const doc = fakeDoc()
+    const { v, c } = await mount(doc)
+    expect(await c.search('')).toMatchObject({ error: 'empty-query' })
+    expect(await c.search('   ')).toMatchObject({ error: 'empty-query' })
+    expect(await c.search('x'.repeat(257))).toMatchObject({ error: 'bad-query' })
+    await new Promise((r) => setTimeout(r, 250))
+    expect(doc.search).not.toHaveBeenCalled()
+    expect(input(v)).toBeNull()
+  })
+
+  it('can.search false: text-unavailable, no request, no bar', async () => {
+    const doc = fakeDoc({ search: false })
+    const { v, c } = await mount(doc)
+    expect(await c.search('alpha')).toMatchObject({ error: 'text-unavailable' })
+    await new Promise((r) => setTimeout(r, 250))
+    expect(doc.search).not.toHaveBeenCalled()
+    expect(input(v)).toBeNull()
+  })
+
+  it('doc.search rejecting rate-limited answers rate-limited; the same query again searches again', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)] })
+    doc.search.mockRejectedValueOnce(new StreamSessionError('rate-limited'))
+    const { c } = await mount(doc)
+    expect(await c.search('alpha')).toMatchObject({ error: 'rate-limited' })
+    expect(await c.search('alpha')).toEqual({ query: 'alpha', total: 1, matches: [{ index: 0, page: 0 }] })
+    expect(doc.search).toHaveBeenCalledTimes(2)
+  })
+
+  it('search events: the controller\'s query is controller, the person\'s typed one user, a clear controller', async () => {
+    const doc = fakeDoc()
+    answers(doc, { alpha: [hit(0, 50)], mine: [hit(1, 50), hit(2, 50)] })
+    const { v, c, events } = await mount(doc)
+    await c.search('alpha')
+    fireEvent.change(input(v)!, { target: { value: 'mine' } })
+    await waitFor(() => expect(events.filter((e) => e.type === 'search')).toHaveLength(2))
+    c.clearSearch()
+    await waitFor(() => expect(events.filter((e) => e.type === 'search')).toHaveLength(3))
+    expect(events.filter((e) => e.type === 'search')).toEqual([
+      { type: 'search', query: 'alpha', total: 1, source: 'controller' },
+      { type: 'search', query: 'mine', total: 2, source: 'user' },
+      { type: 'search', query: '', total: 0, source: 'controller' },
+    ])
+  })
+
+  it('after a document swap, the same query again waits for the new document\'s answer', async () => {
+    const first = fakeDoc(), second = fakeDoc()
+    answers(first, { alpha: [hit(0, 50)] })
+    answers(second, { alpha: [hit(1, 50), hit(2, 50)] })
+    const { v, c } = await mount(first)
+    await c.search('alpha')
+    v.rerender(<OfficeDoc document={asRemote(second)} __presentPlatform={platform()} />)
+    expect(await c.search('alpha')).toEqual({ query: 'alpha', total: 2, matches: [{ index: 0, page: 1 }, { index: 1, page: 2 }] })
+    expect(second.search).toHaveBeenCalledTimes(1)
+  })
+
+  it('a document swapped during the search wait: document-changed', async () => {
+    const first = fakeDoc(), second = fakeDoc()
+    answers(first, { alpha: [hit(0, 50)] })
+    const { v, c } = await mount(first)
+    const pending = c.search('alpha')
+    await waitFor(() => expect(input(v)).not.toBeNull())
+    v.rerender(<OfficeDoc document={asRemote(second)} __presentPlatform={platform()} />)
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+  })
+})
+
+describe('search waits under a held controller (hand-made bridge)', () => {
+  function rig() {
+    const ref: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const c = createRemoteController(ref, { n: 0, up: true })
+    const f = finder(ref)
+    const state = { ended: false }
+    const b = unitsBridge(ref, 1, { ...f.members, ended: () => state.ended })
+    act(() => { ref.current = b; hubOf(ref).notify() })
+    const publish = (x: RemoteBridge | null) => act(() => { ref.current = x; hubOf(ref).notify() })
+    return { ref, c, f, b, state, publish }
+  }
+  /** A settled search of `alpha` with hits on units 0 and 2. */
+  async function searched(r: ReturnType<typeof rig>) {
+    const pending = r.c.search('alpha')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalled())
+    r.f.settle([rhit(0, 50), rhit(2, 100)])
+    expect(await pending).toMatchObject({ total: 2 })
+  }
+
+  it('the person retyping the same text during the search wait: search-changed', async () => {
+    const r = rig()
+    const pending = r.c.search('alpha')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalledWith('alpha', false))
+    r.f.type('alpha')
+    expect(await Promise.race([pending, soon()])).toMatchObject({ error: 'search-changed' })
+    expect(r.f.s.q).toBe('alpha')
+  })
+
+  it('the person typing before the call resumes from its ready wait: search-changed, nothing set', async () => {
+    const r = rig()
+    const pending = r.c.search('alpha')
+    r.f.type('mine')
+    expect(await pending).toMatchObject({ error: 'search-changed' })
+    expect(r.b.setQuery).not.toHaveBeenCalled()
+    expect(r.f.s.q).toBe('mine')
+  })
+
+  it('the person typing during the showMatch wait: search-changed', async () => {
+    const r = rig()
+    await searched(r)
+    const pending = r.c.showMatch(1)
+    await waitFor(() => expect(r.b.setActiveHit).toHaveBeenCalledWith(1))
+    r.f.type('mine')
+    expect(await Promise.race([pending, soon()])).toMatchObject({ error: 'search-changed' })
+  })
+
+  it('showMatch picks the hit by identity, not index: a match the view no longer lists is search-changed', async () => {
+    const r = rig()
+    await searched(r)
+    r.f.s.hits = [rhit(0, 50), rhit(2, 999)]
+    r.f.notify()
+    expect(await r.c.showMatch(1)).toMatchObject({ error: 'search-changed' })
+    expect(r.b.setActiveHit).not.toHaveBeenCalled()
+  })
+
+  it('showMatch finds its hit where the view lists it now', async () => {
+    const r = rig()
+    await searched(r)
+    r.f.s.hits = [rhit(1, 10), rhit(0, 50), rhit(2, 100)]
+    r.f.s.inView.add(2)
+    r.f.notify()
+    expect(await r.c.showMatch(1)).toEqual({ page: 2 })
+    expect(r.b.setActiveHit).toHaveBeenCalledWith(2)
+  })
+
+  it('the person stepping to another hit during the showMatch wait: not-moved', async () => {
+    const r = rig()
+    await searched(r)
+    const pending = r.c.showMatch(1)
+    await waitFor(() => expect(r.b.setActiveHit).toHaveBeenCalledWith(1))
+    r.f.s.active = 0
+    r.f.s.inView.add(0)
+    r.f.notify()
+    expect(await pending).toMatchObject({ error: 'not-moved' })
+  })
+
+  it('a hit the view cannot bring into view: not-moved', async () => {
+    const r = rig()
+    await searched(r)
+    expect(await r.c.showMatch(1)).toMatchObject({ error: 'not-moved' })
+  })
+
+  it('a document swap during the search wait, and during the showMatch wait: document-changed at once', async () => {
+    const r = rig()
+    const pending = r.c.search('alpha')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalled())
+    r.publish(unitsBridge(r.ref, 2))
+    expect(await Promise.race([pending, soon()])).toMatchObject({ error: 'document-changed' })
+    const s = rig()
+    await searched(s)
+    const move = s.c.showMatch(1)
+    await waitFor(() => expect(s.b.setActiveHit).toHaveBeenCalled())
+    s.publish(unitsBridge(s.ref, 2))
+    expect(await Promise.race([move, soon()])).toMatchObject({ error: 'document-changed' })
+  })
+
+  it('the session ending during the search wait, and during the showMatch wait: document-changed at once', async () => {
+    const r = rig()
+    const pending = r.c.search('alpha')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalled())
+    r.state.ended = true
+    r.f.notify()
+    expect(await Promise.race([pending, soon()])).toMatchObject({ error: 'document-changed' })
+    const s = rig()
+    await searched(s)
+    const move = s.c.showMatch(1)
+    await waitFor(() => expect(s.b.setActiveHit).toHaveBeenCalled())
+    s.state.ended = true
+    s.f.notify()
+    expect(await Promise.race([move, soon()])).toMatchObject({ error: 'document-changed' })
+  })
+
+  it('search turned off by a resume during the search wait: text-unavailable', async () => {
+    const r = rig()
+    const pending = r.c.search('alpha')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalled())
+    r.f.s.allowed = false
+    r.f.settle([rhit(0, 50)])
+    expect(await pending).toMatchObject({ error: 'text-unavailable' })
+  })
+
+  it('a search that never settles: not-ready after the wait', async () => {
+    vi.useFakeTimers()
+    try {
+      const r = rig()
+      const pending = r.c.search('alpha')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await pending).toMatchObject({ error: 'not-ready' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a later search wins over an earlier one still waiting: the earlier answers search-changed', async () => {
+    const r = rig()
+    const a = r.c.search('alpha')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalledWith('alpha', false))
+    const b = r.c.search('beta')
+    await waitFor(() => expect(r.b.setQuery).toHaveBeenCalledWith('beta', false))
+    expect(await a).toMatchObject({ error: 'search-changed' })
+    r.f.settle([rhit(1, 5)])
+    expect(await b).toEqual({ query: 'beta', total: 1, matches: [{ index: 0, page: 1 }] })
+  })
+})
+
+describe('Task 1 review follow-ups', () => {
+  it('M1: a target in view that cannot become the tracked page says the view is as close as it can scroll', async () => {
+    const ref: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const c = createRemoteController(ref, { n: 0, up: true })
+    act(() => { ref.current = unitsBridge(ref, 1, { unitInView: () => true }); hubOf(ref).notify() })
+    const got = await c.goTo({ page: 2 })
+    expect(got).toMatchObject({ error: 'not-moved' })
+    expect((got as { message: string }).message).toContain('as close as the view can scroll')
+    expect((got as { message: string }).message).not.toContain('host')
+  })
+
+  it('M3: every session close name is terminal (document-changed) except rate-limited and policy-refused', () => {
+    for (const name of Object.values(CLOSE_NAMES)) {
+      const want = name === 'rate-limited' ? 'rate-limited' : name === 'policy-refused' ? 'not-ready' : 'document-changed'
+      expect([name, viewerErrorOf(new StreamSessionError(name)).error]).toEqual([name, want])
+    }
+  })
+
+  it('M6: where().presenting resets when the session ends during a show', async () => {
+    vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
+      runRemoteShow: async (s: RemoteShowStart) => { s.token.release(); s.callbacks.onStart?.(); return { slideIndex: 0 } as unknown as SlideShowSession },
+    } as unknown as typeof import('../../src/stream/remote/show'))
+    const doc = fakeDoc({ kind: 'pptx', present: true })
+    const { ref, c } = await mount(doc)
+    await act(async () => { await ref.current!.present() })
+    expect(c.where().presenting).toBe(true)
+    await doc.end(new StreamSessionError('revoked'))
+    expect(c.where().presenting).toBe(false)
+  })
+
+  it('M7: text on a copy-off document checks the page first', async () => {
+    const doc = fakeDoc({ copy: false })
+    const { c } = await mount(doc)
+    expect(await c.text({ page: 9 })).toMatchObject({ error: 'no-such-page' })
+    expect(await c.text({ page: 0 })).toMatchObject({ error: 'text-unavailable' })
+  })
+
+  it('M9: where() before a bridge publishes, and after the session ended (pinned as is)', async () => {
+    const ref: { current: RemoteBridge | SheetBridge | null } = { current: null }
+    const c = createRemoteController(ref, { n: 0, up: true })
+    expect(c.where()).toEqual({ kind: 'document', page: 0, count: 0, presenting: false })
+    const doc = fakeDoc({ kind: 'pptx' })
+    const m = await mount(doc)
+    await doc.end(new StreamSessionError('revoked'))
+    expect(m.c.where()).toEqual({ kind: 'slides', page: 0, count: 3, presenting: false })
   })
 })
