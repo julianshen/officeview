@@ -2,7 +2,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, fireEvent, act, type RenderResult } from '@testing-library/react'
 import { createRef, useLayoutEffect } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
-import type { OfficeViewerHandle, PresentPlatform } from '../src/components/present'
+import { showLoader, type OfficeViewerHandle, type PresentPlatform } from '../src/components/present'
 import { sessionDeps } from '../src/slideshow/player/session'
 import { ManualClock } from '../src/slideshow/clock'
 import type { Stage } from '../src/slideshow/player/stage'
@@ -985,7 +985,7 @@ describe('legacy controller readiness', () => {
 })
 
 /**
- * Stage 3 Task 1: slideshow() over the real local show (runShow with the slideshow-session test's stage, clock and
+ * slideshow() over the real local show (runShow with the slideshow-session test's stage, clock and
  * frame seams). Canvas rects follow the region's scrollTop, so the show's exit scroll (viewerCallbacks) lands.
  */
 describe('legacy controller slideshow()', () => {
@@ -1104,6 +1104,51 @@ describe('legacy controller slideshow()', () => {
   test('a docx controller answers null', async () => {
     const ui = await mount()
     expect(ui.c.slideshow()).toBeNull()
+    ui.unmount()
+  })
+
+  test('slideshow() and where().presenting agree at once: right after present() resolves, and right after exit()', async () => {
+    const ui = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+    const session = await ui.ref.current!.present()
+    const show = ui.c.slideshow()
+    expect(show).not.toBeNull()
+    expect(ui.c.where().presenting).toBe(true)
+    session.exit()
+    expect(ui.c.slideshow()).toBeNull()
+    expect(ui.c.where().presenting).toBe(false)
+    await show!.ended
+    expect(show!.goTo(0)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    await settle()
+    ui.unmount()
+  })
+
+  test('a show that fails to start leaves slideshow() null', async () => {
+    const ui = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+    vi.spyOn(showLoader, 'load').mockRejectedValue(new Error('chunk failed'))
+    await act(async () => { await ui.ref.current!.present().catch(() => {}) })
+    expect(ui.c.slideshow()).toBeNull()
+    expect(ui.c.where().presenting).toBe(false)
+    ui.unmount()
+  })
+
+  test('a second show on the same viewer: a ViewerShow held from the first one is ended', async () => {
+    const ui = await presenting()
+    const first = ui.c.slideshow()!
+    act(() => first.next())
+    await settle()
+    act(() => first.exit())
+    await first.ended
+    await settle()
+    await act(async () => { await ui.ref.current!.present() })
+    await settle()
+    const second = ui.c.slideshow()!
+    expect(second).not.toBeNull()
+    expect(second).not.toBe(first)
+    act(() => { first.next(); first.exit() })
+    expect(first.goTo(2)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    expect(ui.c.slideshow()).toBe(second)
+    act(() => second.exit())
+    await second.ended
     ui.unmount()
   })
 })

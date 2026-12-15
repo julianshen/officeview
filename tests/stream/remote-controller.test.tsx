@@ -1912,41 +1912,38 @@ describe('Round 4 (units): the find state is a synchronous store; no controller 
 })
 
 /**
- * Stage 3 Task 1: slideshow() on a streamed deck. The show stands in for show.ts: it counts the shown slides only
- * (hidden units left out), refuses an index outside them, and at exit scrolls the view to the unit it ended on.
+ * slideshow() on a streamed deck. The show stands in for show.ts: each start makes a new session that counts the shown
+ * slides only (hidden units left out), refuses an index outside them, and at exit scrolls the view to the unit it
+ * ended on, then calls onEnd before `ended` resolves.
  */
 describe('slideshow() on a streamed deck', () => {
   function fakeShow(doc: Fake) {
-    const unitOf = doc.manifest.units.list.flatMap((u, i) => ('hidden' in u ? [] : [i]))
-    let start!: RemoteShowStart
-    let i = 0, done = false
-    const ended = deferred<void>()
-    const end = () => {
-      if (done) return
-      done = true
-      start.callbacks.scrollToSlide(unitOf[i])
-      start.callbacks.onEnd?.()
-      ended.resolve()
-    }
-    const session = {
-      get slideIndex() { return i }, buildIndex: 0, surface: 'in-window', presenter: 'none',
-      next() { if (!done && i + 1 < unitOf.length) i++ },
-      previous() { if (!done && i > 0) i-- },
-      goTo(n: number) { if (!done && Number.isInteger(n) && n >= 0 && n < unitOf.length) i = n },
-      exit: end,
-      ended: ended.promise,
-      state: { order: unitOf.map((_, k) => k) },
-    } as unknown as RunningShow
+    const unitOf = doc.manifest.units.list.flatMap((u: { hidden?: true }, i) => (u.hidden ? [] : [i]))
     vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
-      runRemoteShow: async (s: RemoteShowStart) => {
-        start = s
-        s.token.release()
-        s.signal.addEventListener('abort', end)
-        s.callbacks.onStart?.(session)
+      runRemoteShow: async (start: RemoteShowStart) => {
+        let i = 0, done = false
+        const ended = deferred<void>()
+        const end = () => {
+          if (done) return
+          done = true
+          start.callbacks.scrollToSlide(unitOf[i])
+          try { start.callbacks.onEnd?.() } finally { ended.resolve() }
+        }
+        const session = {
+          get slideIndex() { return i }, buildIndex: 0, surface: 'in-window', presenter: 'none',
+          next() { if (!done && i + 1 < unitOf.length) i++ },
+          previous() { if (!done && i > 0) i-- },
+          goTo(n: number) { if (!done && Number.isInteger(n) && n >= 0 && n < unitOf.length) i = n },
+          exit: end,
+          ended: ended.promise,
+          state: { order: unitOf.map((_, k) => k) },
+        } as unknown as RunningShow
+        start.token.release()
+        start.signal.addEventListener('abort', end)
+        start.callbacks.onStart?.(session)
         return session
       },
     } as unknown as typeof import('../../src/stream/remote/show'))
-    return session
   }
   async function presenting(hidden: number[] = []) {
     const doc = fakeDoc({ kind: 'pptx', present: true, hidden })
@@ -2017,5 +2014,50 @@ describe('slideshow() on a streamed deck', () => {
   it('a docx stream answers null', async () => {
     const { c } = await mount(fakeDoc())
     expect(c.slideshow()).toBeNull()
+  })
+
+  it('slideshow() and where().presenting agree at once: right after present() resolves, and right after exit(), with no commit between', async () => {
+    const doc = fakeDoc({ kind: 'pptx', present: true })
+    fakeShow(doc)
+    const { c, ref } = await mount(doc)
+    const session = await ref.current!.present()
+    const show = c.slideshow()
+    expect(show).not.toBeNull()
+    expect(c.where().presenting).toBe(true)
+    session.exit()
+    expect(c.slideshow()).toBeNull()
+    expect(c.where().presenting).toBe(false)
+    await show!.ended
+    expect(c.slideshow()).toBeNull()
+    expect(c.where().presenting).toBe(false)
+    expect(show!.goTo(0)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    await act(async () => {})
+  })
+
+  it('a show that fails to start leaves slideshow() null', async () => {
+    const doc = fakeDoc({ kind: 'pptx', present: true })
+    vi.spyOn(remoteShowLoader, 'load').mockRejectedValue(new Error('chunk failed'))
+    const { c, ref } = await mount(doc)
+    await act(async () => { await ref.current!.present().catch(() => {}) })
+    expect(c.slideshow()).toBeNull()
+    expect(c.where().presenting).toBe(false)
+  })
+
+  it('a second show on the same viewer: a ViewerShow held from the first one is ended', async () => {
+    const { c, ref } = await presenting()
+    const first = c.slideshow()!
+    act(() => first.next())
+    act(() => first.exit())
+    await first.ended
+    await act(async () => { await ref.current!.present() })
+    const second = c.slideshow()!
+    expect(second).not.toBeNull()
+    expect(second).not.toBe(first)
+    expect(second.page).toBe(0)
+    act(() => { first.next(); first.exit() })
+    expect(first.goTo(2)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    expect(second.page).toBe(0)
+    expect(c.slideshow()).toBe(second)
+    act(() => second.exit())
   })
 })

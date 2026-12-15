@@ -266,8 +266,9 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
   const sessions = new WeakMap<object, ViewerShow>()
   const slideshow = (): ViewerShow | null => {
     const b = ref.current
-    const session = b?.type === 'units' ? running(b) : null
-    if (b?.type !== 'units' || !session) return null
+    if (b?.type !== 'units') return null
+    const session = running(b)
+    if (!session) return null
     let show = sessions.get(session)
     if (!show) {
       const epoch = b.epoch, units = shownUnits(b)
