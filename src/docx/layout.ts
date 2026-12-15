@@ -1775,8 +1775,9 @@ function attachFootnotesToPages(
     const ownUnits = placeable(unitsOf(own, false))
     const units = [...carriedUnits, ...ownUnits]
     const total = units.reduce((h, u) => h + u.heightPx, 0)
-    // The page's own note starts on its page (as Word does): continued lines leave room for its first unit.
-    const reserve = ownUnits.length > 0 ? ownUnits[0].heightPx : 0
+    // The page's own note starts on its page (as Word does): continued lines leave room for its first unit. A table
+    // on the last page needs none kept: it shows the rows that fit below the continued lines.
+    const reserve = ownUnits.length > 0 && !(lastPage && ownUnits[0].table) ? ownUnits[0].heightPx : 0
     let y = Math.max(bottomY - total, areaTop)
     const kept: Unit[] = []
     const next: NoteEntry[] = []

@@ -386,3 +386,39 @@ describe('footnotes continued into a narrower column', () => {
     expect(rest[start + 1].xPx).toBeCloseTo(96)
   })
 })
+
+describe('a continued footnote and a footnote table on the last page', () => {
+  const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(r(`row${i}`))}</w:tc></w:tr>`
+  const table = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${[1, 2, 3, 4, 5, 6].map(row).join('')}</w:tbl>`
+  /** Page 1 continues note 1 onto page 2, the last page, which references note 2 (a 6-row table) and leaves `spare` px beyond the continued lines. */
+  async function lastPageWithTable(spare: number) {
+    const { pages: plain, k } = await continued()
+    const continuedHeight = plain[1].footnotes!.lines.reduce((h, line) => h + line.heightPx, 0)
+    const k2 = await fillerEndingWithRoom(continuedHeight + spare)
+    const doc = await load(body(k + 1 + k2 + 1, { [k]: 1, [k + 1]: 2 }, k + 1), 624,
+      `<w:footnote w:id="1">${p(r(noteText.join(' ')))}</w:footnote><w:footnote w:id="2">${table}</w:footnote>`)
+    const pages = layoutDocx(doc, measure())
+    expect(pages).toHaveLength(2)
+    return pages
+  }
+  const rowsOn = (page: PageLayout) => lineWords(page.footnotes?.lines ?? []).filter(word => /^row\d$/.test(word))
+  const noteWords = (pages: PageLayout[]) => pages.flatMap(page => lineWords(page.footnotes?.lines ?? [])).filter(word => /^f\d+$/.test(word))
+
+  it('with room for both, the table follows the continued lines', async () => {
+    const pages = await lastPageWithTable(200)
+    expect(noteWords(pages)).toEqual(noteText)
+    expect(rowsOn(pages[1])).toEqual(['row1', 'row2', 'row3', 'row4', 'row5', 'row6'])
+    for (const page of pages) expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
+  })
+  it('without room for the whole table, the continued lines stay and the table shows the rows that fit', async () => {
+    const pages = await lastPageWithTable(40)
+    expect(noteWords(pages)).toEqual(noteText)
+    const shown = rowsOn(pages[1])
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown.length).toBeLessThan(6)
+    expect(pages[0].diagnostics ?? []).not.toContain('footnote-overflow')
+    expect(pages[1].diagnostics ?? []).toContain('footnote-overflow')
+    const area = pages[1].footnotes!.lines
+    expect(area.at(-1)!.yPx + area.at(-1)!.heightPx).toBeLessThanOrEqual(pages[1].heightPx - 96 + 1e-6)
+  })
+})
