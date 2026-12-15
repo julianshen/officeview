@@ -55,7 +55,7 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
     {
       name: 'search',
       description:
-        `Searches the whole document for text and returns the total and up to ${limits.searchMatches} matches, each with a 1-based match number, its page, sheet or cell, and a short snippet. ` +
+        `Searches the whole document for text and returns the total and up to ${limits.searchMatches} matches (truncated says some were left out), each with a 1-based match number, its page, slide or sheet, the cell on a sheet, and a short snippet when the document allows copying text. ` +
         `Reads text and moves the person's view: the matches are highlighted for them. ` +
         `Use it to locate a word before reading anything, then \`show_match\` to bring one match into view or \`get_text\` to read its page.`,
       input_schema: schema(
@@ -70,14 +70,14 @@ export function createDefinitions(limits: DocumentToolsLimits): ToolDefinition[]
       name: 'show_match',
       description:
         `Scrolls the person's view to one match of the last \`search\` and highlights it. Takes the 1-based match number from that search. ` +
-        `Moves the person's view and reads no text. If the document or the search has changed since, it says so and you should search again.`,
+        `Moves the person's view and reads no text; answers the match number and the page, slide or sheet it is on. If the document or the search has changed since, it says so and you should search again.`,
       input_schema: schema({ match: { type: 'integer', minimum: 1, description: 'Match number from the last search, counting from 1.' } }, ['match']),
     },
     {
       name: 'go_to',
       description:
         `Moves the person's view to a page, slide or sheet. Pass exactly one of page, slide, sheet (name) or sheet_number. ` +
-        `Moves the person's view and reads no text. To read a page without moving the view, use \`get_text\`.`,
+        `Moves the person's view and reads no text; answers the new position (page, slide or sheet, how many there are, and whether a slideshow is running). To read a page without moving the view, use \`get_text\`.`,
       input_schema: schema({ page: pageNumber(), slide: slideNumber(), sheet: sheetName(), sheet_number: sheetNumber() }),
     },
     {

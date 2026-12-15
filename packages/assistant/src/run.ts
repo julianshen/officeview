@@ -1,7 +1,10 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
+import { createQueue } from './queue'
 import { getCells } from './tools/cells'
+import { goTo, showMatch } from './tools/navigate'
 import { getOutline } from './tools/outline'
+import { search } from './tools/search'
 import { getText } from './tools/text'
 import { show, validateInput } from './validate'
 
@@ -19,10 +22,17 @@ export const HANDLERS: ToolHandlers = {
   get_outline: getOutline,
   get_text: getText,
   get_cells: getCells,
-  search: notReady,
-  show_match: notReady,
-  go_to: notReady,
+  search,
+  show_match: showMatch,
+  go_to: goTo,
   slideshow: notReady,
+}
+
+const ALWAYS_MOVES_VIEW: ReadonlySet<string> = new Set<ToolName>(['go_to', 'show_match', 'search', 'slideshow'])
+const MOVES_VIEW_WITH_REVEAL: ReadonlySet<string> = new Set<ToolName>(['get_text', 'get_cells'])
+
+function movesView(name: string, input: Record<string, unknown>): boolean {
+  return ALWAYS_MOVES_VIEW.has(name) || (MOVES_VIEW_WITH_REVEAL.has(name) && input.reveal === true)
 }
 
 export function createRun(
@@ -31,6 +41,7 @@ export function createRun(
   handlers: ToolHandlers = HANDLERS,
 ): (name: string, input: unknown) => Promise<unknown> {
   const byName = new Map(definitions.map((d) => [d.name, d]))
+  const queue = createQueue()
   return async (name, input) => {
     const def = typeof name === 'string' ? byName.get(name) : undefined
     if (!def) {
@@ -40,6 +51,6 @@ export function createRun(
     const checked = validateInput(def, input)
     if (!checked.ok) return checked.error
     const handler = handlers[def.name as ToolName] as (ctx: ToolContext, input: unknown) => Promise<unknown>
-    return handler(ctx, checked.input)
+    return movesView(def.name, checked.input) ? queue.enqueue(() => handler(ctx, checked.input)) : handler(ctx, checked.input)
   }
 }
