@@ -441,3 +441,25 @@ describe('the body layout with and without footnote text', () => {
     expect(bodyOf(pages)).toEqual(bodyOf(bare))
   })
 })
+
+describe('footnotes and endnotes on the same last page', () => {
+  const endRef = (id: number) => `<w:r><w:rPr>${FONT}</w:rPr><w:endnoteReference w:id="${id}"/></w:r>`
+  const bottomOf = (lines: LineBox[]) => Math.max(...lines.map(line => line.yPx + line.heightPx))
+  it('the endnotes end above the footnote area', async () => {
+    const doc = await load(p(r('Body one') + ref(1)) + p(r('Body two') + endRef(1)))
+    doc.footnotes = [note(1, para(r('foot one')), para(r('foot two')))]
+    doc.endnotes = [note(1, para(r('end one')), para(r('end two')))]
+    const page = layoutDocx(doc, measure())[0]
+    expect(lineWords(page.footnotes!.lines)).toEqual(['foot', 'one', 'foot', 'two'])
+    expect(lineWords(page.endnotes!.lines)).toEqual(['end', 'one', 'end', 'two'])
+    expect(bottomOf(page.endnotes!.lines)).toBeLessThanOrEqual(page.footnotes!.separator!.yPx - 6 + 1e-6)
+    expect(bottomOf(page.footnotes!.lines)).toBeLessThanOrEqual(page.heightPx - 96 + 1e-6)
+    expect(page.diagnostics ?? []).toEqual([])
+  })
+  it('endnotes with no footnote on the page stay at the page bottom, as before', async () => {
+    const doc = await load(p(r('Body one')) + p(r('Body two') + endRef(1)))
+    doc.endnotes = [note(1, para(r('end one')), para(r('end two')))]
+    const page = layoutDocx(doc, measure())[0]
+    expect(bottomOf(page.endnotes!.lines)).toBeGreaterThan(page.heightPx - 96 - 12)
+  })
+})

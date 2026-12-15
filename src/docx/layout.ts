@@ -1869,7 +1869,10 @@ function attachEndnotesToPages(
   const lastPage = pages[pages.length - 1]
   const margin = lastPage.footer?.margins?.left ?? 96
   const contentWidth = lastPage.widthPx - margin - (lastPage.footer?.margins?.right ?? 96)
-  const bottomY = lastPage.footer ? lastPage.footer.yPx - 20 : lastPage.heightPx - 96
+  const pageBottomY = lastPage.footer ? lastPage.footer.yPx - 20 : lastPage.heightPx - 96
+  // The page's footnotes keep the bottom of the page: the endnotes end above their separator.
+  const footnoteTop = lastPage.footnotes?.separator?.yPx ?? lastPage.footnotes?.lines[0]?.yPx
+  const bottomY = footnoteTop === undefined ? pageBottomY : Math.min(pageBottomY, footnoteTop - 6)
   const noteBlocks: DocxBlock[] = []
   for (const id of targetIds) {
     const note = noteMap.get(id)
@@ -1884,8 +1887,16 @@ function attachEndnotesToPages(
   const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
   const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
   const lowestBodyY = lastPage.lines.length > 0 ? Math.max(...lastPage.lines.map((l) => l.yPx + l.heightPx)) : margin
-  const curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
   const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
+  let curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
+  if (footnoteTop !== undefined) {
+    // Above footnotes the estimate is not enough (a line too many would run into them): the endnotes are measured
+    // first, then laid out to end at the bound.
+    const tablesBefore = lastPage.tables.length
+    const measured = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, lowestBodyY + 12, measure, noteDefaults, imageIndex, math)
+    lastPage.tables.splice(tablesBefore)
+    curY = Math.max(bottomY - (measured.endY - (lowestBodyY + 12)), lowestBodyY + 12)
+  }
   const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
   for (const e of laid.entries) enLines.push(e.line)
   const { kept, truncated } = clampNoteLines(enLines, bottomY)
