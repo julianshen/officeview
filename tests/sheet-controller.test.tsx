@@ -19,7 +19,6 @@ import type { XlsxDocument } from '../src/xlsx/types'
 import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { ViewerKernel } from '../src/worker/viewerKernel'
 import type { WorkerCommand, WorkerReply } from '../src/xlsx/view/contracts'
-import type { RemoteOfficeDoc } from '../src/stream/remote/remote-doc'
 import { colName, repeat, valueCells, xlsxBytes } from './helpers/xlsx-package'
 import * as cfText from '../src/xlsx/cf/text'
 import * as overlay from '../src/components/xlsx/selectionOverlay'
@@ -393,28 +392,10 @@ describe('a worker-backed workbook with two sheets', () => {
   })
 })
 
-describe('controller() on a streamed document', () => {
-  test('rejects with a not-supported ViewerError', async () => {
-    const remote = {
-      kind: 'remote',
-      manifest: { name: 'deck.pptx', kind: 'pptx', units: { count: 1, list: [{ w: 100, h: 50 }] }, can: { search: false, copy: false, print: false, textA11y: false, present: false, notes: false, links: false }, caps: { copy: null, a11y: 'off', print: { maxPages: null, maxSessionPages: null } }, recorder: { scalesBuckets: [1] }, notices: [] },
-      units: async () => [{ widthPx: 100, heightPx: 50 }],
-      paint: async () => {},
-      close: () => {},
-      ended: new Promise(() => {}),
-    } as unknown as RemoteOfficeDoc
-    const ref = createRef<OfficeViewerHandle>()
-    render(<OfficeDoc ref={ref} document={remote} />)
-    const e = await outcome(ref.current!.controller())
-    expect(e).toMatchObject({ error: 'not-supported' })
-    expect(typeof (e as { message: unknown }).message).toBe('string')
-  })
-})
-
 /** A hand-made bridge for the controller's own races: sheets "One" (s1, active) and "Two" (s2). */
 function stub(ref: RefObject<SheetBridge | null>, epoch: number, over: Partial<SheetBridge> = {}): SheetBridge {
   return {
-    epoch,
+    type: 'sheet', epoch,
     sheets: () => [{ id: 's1', name: 'One' }, { id: 's2', name: 'Two' }],
     activeSheet: () => 's1', activate: vi.fn(), activeCell: () => undefined, copyAllowed: () => true,
     readCells: async () => ({ cells: [{ row: 0, col: 0, text: 'a' }], truncated: false }),

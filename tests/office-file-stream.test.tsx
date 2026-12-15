@@ -82,6 +82,20 @@ describe('<OfficeFile data={StreamSource}>', () => {
     await waitFor(() => expect(view.container.querySelectorAll('canvas').length).toBe(2))
     await expect(ref.current!.present()).rejects.toMatchObject({ code: 'not-presentable' })
   })
+  it('controller() over a stream resolves to a working units controller', async () => {
+    const doc = fakeDoc()
+    ;(doc.manifest.can as { copy: boolean }).copy = true
+    ;(doc as { copy: unknown }).copy = vi.fn(async () => 'page one')
+    h.open.mockReset(); h.open.mockResolvedValueOnce(doc)
+    const ref = createRef<OfficeViewerHandle>()
+    const view = render(<OfficeFile ref={ref} data={stream()} />)
+    await waitFor(() => expect(view.container.querySelectorAll('canvas').length).toBe(2))
+    const c = await ref.current!.controller()
+    expect(await c.outline()).toEqual({ kind: 'slides', count: 2, copyAllowed: true })
+    expect(await c.text({ slide: 1 })).toEqual({ text: 'page one' })
+    expect(doc.copy).toHaveBeenCalledWith({ anchor: { unit: 1, x: 0, y: 0 }, focus: { unit: 1, x: 100, y: 50 } })
+    expect(c.where()).toMatchObject({ kind: 'slides', count: 2, presenting: false })
+  })
   it('a typed session error becomes an error state carrying its code', async () => {
     h.open.mockReset(); h.open.mockRejectedValueOnce(new StreamSessionError('auth-failed'))
     let last: OfficeFileState | undefined

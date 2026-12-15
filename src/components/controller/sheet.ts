@@ -10,7 +10,7 @@ import { formatA1 } from '../../xlsx/view/coordinates'
 import type { SheetBridge, SheetHost } from './sheetBridge'
 import { CELLS_MAX, rangeOf, rangeText } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
-import { hubOf } from './sheetHub'
+import { hubOf, type SheetHub } from './sheetHub'
 import type { ViewerCells, ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
@@ -41,11 +41,21 @@ type Claim = { epoch: number; id?: string; asked?: Asked }
 
 /** `host` is the host's committed viewer generation: a call belongs to the viewer committed when it starts. */
 export function createSheetController(ref: RefObject<SheetBridge | null>, host: SheetHost): ViewerController {
-  const hub = hubOf(ref)
+  const { controller, wake } = sheetController(ref, hubOf(ref), host)
+  host.on = wake
+  return controller
+}
+
+/**
+ * The sheet controller over any source of sheet bridges: `ref.current` is the published sheet bridge or null, `hub`
+ * the viewer's notifications. The caller wires `wake` to the host leaving its viewer (createSheetController sets it
+ * as `host.on`; the streamed controller calls it from its own).
+ */
+export function sheetController(ref: { readonly current: SheetBridge | null }, hub: SheetHub, host: SheetHost): { controller: ViewerController; wake: () => void } {
   // The controller's waits: woken at each viewer notification, and when the host leaves its viewer (which may
   // never have published a bridge). Hub listeners hear only the viewer.
   const waits = new Set<() => void>()
-  host.on = () => { for (const fn of [...waits]) fn() }
+  const wake = () => { for (const fn of [...waits]) fn() }
   const listeners = new Set<(e: ViewerEvent) => void>()
   const claims = new Set<Claim>()
   // The query the controller last set: the viewer's search events for it are the controller's until any later edit.
@@ -235,7 +245,7 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
     return fail('not-supported', 'this viewer shows sheets; use { sheet } or { page }')
   }
 
-  return {
+  const controller: ViewerController = {
     async outline() {
       const b = fresh(await ready())
       if ('error' in b) return b
@@ -404,4 +414,5 @@ export function createSheetController(ref: RefObject<SheetBridge | null>, host: 
       }
     },
   }
+  return { controller, wake }
 }

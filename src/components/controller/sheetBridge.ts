@@ -15,6 +15,8 @@ export interface SheetHost { n: number; up?: boolean; on?: () => void }
  * (`sheetIdOf`); rows and columns are 0-based source coordinates.
  */
 export interface SheetBridge {
+  /** Tells a sheet viewer from a streamed units view (RemoteBridge) in the same ref. */
+  type: 'sheet'
   /** Bumps when the document or its source changes. */
   epoch: number
   sheets(): Array<{ id: string; name: string }>

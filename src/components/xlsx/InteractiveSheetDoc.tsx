@@ -3641,6 +3641,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   useLayoutEffect(() => {
     if (!controllerRef || !hub) return
     const bridge: SheetBridge = {
+      type: 'sheet',
       epoch: controllerEpoch,
       sheets: () => sheetTabs,
       activeSheet: () => activeSheetId,
