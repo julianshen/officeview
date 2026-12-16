@@ -66,6 +66,18 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : noun.endsWith('ch') ? 'es' : 's'}`
 }
 
+const DECLINED_LINE = 'You chose not to start the slideshow'
+const declinedResults = new WeakSet<object>()
+
+/** Records that `result` is a `slideshow start` the person turned down with "Not now": a choice, not a failure. */
+export function markDeclined(result: unknown): void {
+  if (typeof result === 'object' && result !== null) declinedResults.add(result)
+}
+
+export function isDeclined(result: unknown): boolean {
+  return typeof result === 'object' && result !== null && declinedResults.has(result)
+}
+
 /** The error code of a result that is an error, else undefined. */
 export function errorCode(result: unknown): string | undefined {
   const code = member(fields(result), 'error')
@@ -249,6 +261,7 @@ export function describeStep(step: AssistantStep, phase: 'running' | 'done'): st
   const tool = typeof step.tool === 'string' ? step.tool : ''
   const lines = linesFor(tool, fields(step.input))
   if (phase === 'running') return lines.running
+  if (isDeclined(step.result)) return DECLINED_LINE
   const code = errorCode(step.result)
   if (code !== undefined) return `Couldn't ${lines.attempt}: ${reason(tool, code)}`
   return lines.done(fields(step.result))

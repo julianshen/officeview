@@ -4,7 +4,7 @@ import { movesView } from '../run'
 import type { DocumentTools, DocumentToolsLimits, ToolError } from '../types'
 import { createWatch } from '../watch'
 import { INITIAL_PENCIL, nextPencil, type PencilEvent, type PencilState } from './pencilState'
-import { errorCode } from './steps'
+import { errorCode, isDeclined, markDeclined } from './steps'
 import type { Agent, AssistantMessage, AssistantPart, AssistantStep, SessionMessage, TurnStatus } from './types'
 
 export const FAILED_NOTICE = 'The assistant ran into a problem.'
@@ -63,7 +63,8 @@ type Entry =
 
 interface PromptEntry {
   readonly view: SlideshowPrompt
-  settle(outcome: 'dismissed'): void
+  /** Ends the prompt for the session (not the person's choice): the hook resolves 'dismissed' unless the show was started. */
+  settle(): void
 }
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
@@ -96,6 +97,19 @@ function historyOf(entry: Entry): AssistantMessage {
   return { role: 'assistant', text: textOf(entry.turn), steps: stepsOf(entry.turn), status }
 }
 
+/** Resolves when `work` settles or `signal` aborts, whichever comes first. */
+function untilAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => resolve()
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
 function quietly(run: () => unknown): void {
   try {
     const result = run()
@@ -123,6 +137,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let prompt: PromptEntry | null = null
   let disposed = false
   let reacquiring = 0
+  /** The user entry of the send whose controller acquisition is still pending. */
+  let sending: Entry | null = null
+  /** The person pressed "Not now" on the prompt of the `slideshow start` call now running. */
+  let declined = false
 
   function emit(): void {
     snapshot = undefined
@@ -164,9 +182,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
    */
   function documentChanged(): void {
     if (disposed || reacquiring > 0) return
-    const last = entries[entries.length - 1]
-    if (last !== undefined && last.role !== 'event') {
-      entries.push({ role: 'event' })
+    const at = sending ? entries.indexOf(sending) : entries.length
+    const before = entries[at - 1]
+    if (at > 0 && before !== undefined && before.role !== 'event') {
+      entries.splice(at, 0, { role: 'event' })
       emit()
     }
     reacquiring += 1
@@ -178,13 +197,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       })
   }
 
-  function follow(): void {
-    if (disposed) return
-    watch.acquire(viewer).catch(() => undefined)
-  }
-
   watch.onChange(documentChanged)
-  follow()
+  watch.acquire(viewer).catch(() => undefined)
 
   function clearPrompt(entry: PromptEntry): void {
     if (prompt !== entry) return
@@ -205,7 +219,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
         outcome()
       }
       const onAbort = () => finish(() => resolve('dismissed'))
-      if (disposed || signal.aborted) {
+      const asking = current
+      if (disposed || signal.aborted || !asking) {
         resolve('dismissed')
         return
       }
@@ -218,6 +233,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       handle.controller().then(
         (controller: ViewerController) => {
           if (settled) return
+          if (disposed || !live(asking)) {
+            finish(() => resolve('dismissed'))
+            return
+          }
           const mapped = from === undefined ? undefined : (controller.presentFrom?.(from) ?? from)
           if (typeof mapped === 'object') {
             finish(() => reject({ code: 'invalid-slide', message: mapped.message }))
@@ -248,15 +267,21 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
               )
             },
             dismiss() {
-              if (started) return
+              if (started || settled) return
+              declined = true
               finish(() => resolve('dismissed'))
             },
           }
-          const made: PromptEntry = { view, settle: () => view.dismiss() }
+          const made: PromptEntry = {
+            view,
+            settle() {
+              if (!started) finish(() => resolve('dismissed'))
+            },
+          }
           entry = made
           const previous = prompt
           prompt = made
-          previous?.settle('dismissed')
+          previous?.settle()
           dispatch({ type: 'prompt', shown: true })
           emit()
         },
@@ -297,6 +322,9 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       definitions: owned.definitions,
       async run(name, input) {
         if (retired || !live(turn)) return STOPPED
+        const record = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
+        const asksForShow = name === 'slideshow' && record.action === 'start'
+        if (asksForShow) declined = false
         const part: StepEntry = { kind: 'step', step: { tool: name, input, result: undefined }, phase: 'running' }
         turn.parts.push(part)
         changed(turn)
@@ -306,9 +334,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
         if (part.phase === 'running' && live(turn)) {
           part.step = { tool: name, input, result }
           part.phase = 'done'
+          if (asksForShow && declined && errorCode(result) === 'needs-user') markDeclined(result)
+          if (asksForShow) declined = false
           changed(turn)
-          const failed = errorCode(result) !== undefined
-          const record = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
+          const failed = errorCode(result) !== undefined && !isDeclined(result)
           const total = name === 'search' && typeof result === 'object' && result !== null ? (result as Record<string, unknown>).total : undefined
           const moved = !failed && movesView(name, record) && total !== 0
           dispatch({ type: 'step-end', at: now(), moved, failed })
@@ -335,22 +364,30 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       }
     }
     changed(turn)
+    const retired = status === 'stopped' || unfinished ? tools : null
+    if (retired) tools = null
+    const shown = prompt
+    if (shown) {
+      prompt = null
+      dispatch({ type: 'prompt', shown: false })
+    }
+    dispatch({ type: 'turn-end', at: now(), outcome: status })
+    snapshot = undefined
     if (status === 'stopped') {
       turn.signal.abort()
       const iterator = turn.iterator
       if (iterator?.return) quietly(() => iterator.return?.())
     }
-    if (status === 'stopped' || unfinished) {
-      const owned = tools
-      tools = null
-      owned?.dispose()
-    }
-    if (prompt) prompt.settle('dismissed')
-    dispatch({ type: 'turn-end', at: now(), outcome: status })
+    retired?.dispose()
+    shown?.settle()
     emit()
   }
 
-  async function drive(turn: Turn, message: string, history: readonly AssistantMessage[], owned: DocumentTools): Promise<void> {
+  async function drive(turn: Turn, user: Entry, acquired: Promise<void>, owned: DocumentTools): Promise<void> {
+    await untilAborted(acquired, turn.signal.signal)
+    if (!live(turn)) return
+    const message = user.role === 'user' ? user.text : ''
+    const history: AssistantMessage[] = entries.slice(0, entries.indexOf(user)).map(historyOf)
     try {
       const reply = agent({ message, history, tools: wrap(turn, owned), signal: turn.signal.signal })
       if (isAsyncIterable(reply)) {
@@ -390,14 +427,21 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     slideshowPrompt: () => prompt?.view ?? null,
     send(text) {
       if (disposed || current || typeof text !== 'string' || text.trim().length === 0) return
-      follow()
-      const history = entries.map(historyOf)
       const turn: Turn = { signal: new AbortController(), parts: [], status: 'running' }
+      const user: Entry = { role: 'user', text }
       current = turn
-      entries.push({ role: 'user', text }, { role: 'assistant', turn })
+      entries.push(user, { role: 'assistant', turn })
+      sending = user
+      const acquired = watch
+        .acquire(viewer)
+        .then(() => undefined, () => undefined)
+        .finally(() => {
+          if (sending === user) sending = null
+        })
+      const owned = toolsNow()
       dispatch({ type: 'turn-start' })
       emit()
-      void drive(turn, text, history, toolsNow())
+      void drive(turn, user, acquired, owned)
     },
     stop() {
       if (current) end(current, 'stopped')
@@ -414,8 +458,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     },
     dispose() {
       if (disposed) return
-      if (current) end(current, 'stopped')
       disposed = true
+      if (current) end(current, 'stopped')
       tools?.dispose()
       tools = null
       watch.dispose()

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { OfficeViewerHandle, ViewerController } from 'officeview'
-import { createAssistantSession, FAILED_NOTICE, type Agent, type AgentTurn, type AssistantSession, type SessionMessage } from '../../src/ui/index'
+import { createAssistantSession, describeStep, FAILED_NOTICE, type Agent, type AgentTurn, type AssistantSession, type SessionMessage } from '../../src/ui/index'
 import type { DocumentTools } from '../../src/types'
 import { fakeViewer, type FakeViewer } from '../fake'
 import { deckViewer, deferred, flush, manualClock, runningShow } from './helpers'
@@ -736,5 +736,164 @@ describe('lifetime', () => {
     listener.mockClear()
     session.setTyping(true)
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('re-entry while a turn ends', () => {
+  it('a send from the abort listener during Stop starts a turn with fresh tools and a thinking pencil', async () => {
+    let n = 0
+    const results: unknown[] = []
+    const gate = deferred<void>()
+    let session!: AssistantSession
+    ;({ session } = setup(fakeViewer(), async ({ tools, signal }) => {
+      n += 1
+      if (n === 1) {
+        signal.addEventListener('abort', () => session.send('again'))
+        await tools.run('get_outline', {})
+        await new Promise(() => undefined)
+      }
+      await gate.promise
+      results.push(await tools.run('get_outline', {}))
+      return 'two'
+    }))
+    session.send('one')
+    await flush()
+    session.stop()
+    expect(session.running()).toBe(true)
+    expect(session.pencil()).toBe('thinking')
+    gate.resolve()
+    await flush()
+    expect(results).toEqual([{ kind: 'document', count: 1, copy_allowed: true, truncated: false }])
+    expect(lastAssistant(session)).toMatchObject({ status: 'done', text: 'two' })
+  })
+
+  it('a subscriber that sends when running() turns false, while a prompt is up, gets a thinking pencil for the new turn', async () => {
+    const v = deckViewer()
+    const promptUp = deferred<void>()
+    const gate = deferred<void>()
+    let n = 0
+    const { session } = setup(v, async ({ tools }) => {
+      n += 1
+      if (n === 2) {
+        await gate.promise
+        return 'two'
+      }
+      void tools.run('slideshow', { action: 'start' })
+      await promptUp.promise
+      return 'one'
+    })
+    let sent = false
+    session.subscribe(() => {
+      if (!sent && n === 1 && !session.running()) {
+        sent = true
+        session.send('second')
+      }
+    })
+    session.send('first')
+    await flush()
+    expect(session.slideshowPrompt()).not.toBeNull()
+    promptUp.resolve()
+    await flush()
+    expect(sent).toBe(true)
+    expect(session.running()).toBe(true)
+    expect(session.pencil()).toBe('thinking')
+    gate.resolve()
+    await flush()
+    expect(session.pencil()).toBe('done')
+  })
+})
+
+describe('a hand-off with no document event', () => {
+  it('puts the marker before the new turn and into its history', async () => {
+    const a = fakeViewer()
+    const b = fakeViewer()
+    const histories: unknown[] = []
+    const { session } = setup(a, async ({ history }) => {
+      histories.push(history)
+      return 'ok'
+    })
+    session.send('one')
+    await flush()
+    a.ref.current = b.ref.current
+    session.send('two')
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant'])
+    expect(histories[1]).toEqual([
+      { role: 'user', text: 'one' },
+      { role: 'assistant', text: 'ok', steps: [], status: 'done' },
+      { role: 'event', event: 'document-changed' },
+    ])
+  })
+})
+
+describe('a prompt never flashes up after the turn is gone', () => {
+  for (const how of ['stop', 'dispose'] as const) {
+    it(`a controller() that resolves in the same tick as ${how}() shows no prompt and settles the hook`, async () => {
+      const v = deckViewer()
+      const handle = v.ref.current as unknown as { controller: () => Promise<ViewerController> }
+      const original = handle.controller
+      const slow = deferred<ViewerController>()
+      let asked = 0
+      handle.controller = () => {
+        asked += 1
+        return asked >= 4 ? slow.promise : original()
+      }
+      let answer: unknown
+      const { session } = setup(v, async ({ tools }) => {
+        answer = await tools.run('slideshow', { action: 'start' })
+        return ''
+      })
+      const prompts: boolean[] = []
+      session.subscribe(() => prompts.push(session.slideshowPrompt() !== null))
+      session.send('x')
+      await flush()
+      expect(asked).toBe(4)
+      session[how]()
+      slow.resolve(v.controller)
+      await flush()
+      expect(prompts).not.toContain(true)
+      expect(session.slideshowPrompt()).toBeNull()
+      expect(answer).toMatchObject({ error: expect.any(String) })
+      expect(v.presents).toEqual([])
+    })
+  }
+})
+
+describe('"Not now"', () => {
+  it('reads as the person choosing, and does not make the pencil unsure', async () => {
+    const v = deckViewer()
+    const { session, clock } = setup(v, async ({ tools }) => {
+      await tools.run('slideshow', { action: 'start', slide: 2 })
+      return 'ok'
+    })
+    session.send('x')
+    await flush()
+    session.slideshowPrompt()?.dismiss()
+    await flush()
+    const part = lastAssistant(session).parts.find((p) => p.type === 'step')
+    expect(part && part.type === 'step' && describeStep(part.step, part.phase)).toBe('You chose not to start the slideshow')
+    expect(lastAssistant(session).steps[0].result).toMatchObject({ error: 'needs-user' })
+    expect(session.pencil()).toBe('done')
+    clock.advance(2000)
+    expect(session.pencil()).toBe('idle')
+  })
+
+  it('a needs-user that is not the person choosing still reads as a failure', async () => {
+    const v = deckViewer()
+    const { session } = setup(
+      v,
+      async ({ tools }) => {
+        await tools.run('slideshow', { action: 'start', slide: 2 })
+        return 'ok'
+      },
+      { limits: { slideshowStartMs: 20 } },
+    )
+    session.send('x')
+    await flush()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await flush()
+    const part = lastAssistant(session).parts.find((p) => p.type === 'step')
+    expect(part && part.type === 'step' && describeStep(part.step, part.phase)).toBe("Couldn't start the slideshow: it needs you to start it")
+    expect(session.pencil()).toBe('unsure')
   })
 })
