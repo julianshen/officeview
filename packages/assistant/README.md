@@ -16,7 +16,9 @@ const result = await tools.run('get_text', { page: 2 }) // tools.definitions: [{
 ## Tools
 
 Page, slide, match and sheet numbers count from 1, in inputs and results. Slide numbers are the deck's, with hidden
-slides counted. A sheet is named by `sheet` (its name) or `sheet_number`.
+slides counted. A sheet is named by `sheet` (its name) or `sheet_number`. A workbook streamed in units mode
+(`streamSheets: 'units'`) has print pages, not named sheets: results label its places `page`, and `get_cells` and sheet
+targets answer `not-supported` there.
 
 | Tool | Input | Result | Cost |
 | --- | --- | --- | --- |
@@ -25,7 +27,7 @@ slides counted. A sheet is named by `sheet` (its name) or `sheet_number`.
 | `get_cells` | exactly one of `sheet` or `sheet_number`; `range` (`A1:D20`); `reveal?` | `{ sheet, range, cells: [{ ref, text }], unavailable?: string[], truncated }` | reads text; moves the view only with `reveal: true` |
 | `search` | `query`, `case_sensitive?` | `{ query, total, truncated, matches: [{ match, page \| slide \| sheet_number, sheet?, cell?, snippet? }] }` | reads text and moves the view (matches are highlighted) |
 | `show_match` | `match` | `{ match, page \| slide \| sheet_number, sheet? }` | moves the view |
-| `go_to` | exactly one of `page`, `slide`, `sheet` or `sheet_number` | `{ kind, page \| slide \| sheet_number, sheet?, cell?, count, presenting }` | moves the view |
+| `go_to` | exactly one of `page`, `slide`, `sheet` or `sheet_number` | `{ kind, page \| slide \| sheet_number, sheet?, cell?, count, presenting }`; during a slideshow it moves the view behind the show and reports the show's slide (use `slideshow` `go_to` to move the show) | moves the view |
 | `slideshow` | `action`: `start`, `next`, `previous`, `go_to` (needs `slide`) or `exit`; `slide?` | `{ slide, presenting: true, already? }`, or `{ presenting: false }` after `exit` or when `next`, `previous` or `go_to` ends the show | moves the view |
 
 `run` resolves with the result or with an error object `{ error, message, retry? }`. It does not reject for anything a
@@ -41,14 +43,14 @@ rewritten to the 1-based numbers the model used, and every message is cut to 400
 | --- | --- | --- |
 | `textChars` | 8000 | characters per `get_text` call; continue with `offset: next_offset` |
 | `searchMatches` | 20 | matches per `search` call (`total` still counts all) |
-| `snippetChars` | 160 | characters per search snippet |
-| `cells` | 500 | cells per `get_cells` call |
-| `outlineItems` | 200 | headings or slide titles in `get_outline` |
+| `snippetChars` | 160 | characters per search snippet, and per heading or slide title in `get_outline` (cut with `…`) |
+| `cells` | 500 | cells per `get_cells` call, and references in its `unavailable` list (only those before the cut are kept) |
+| `outlineItems` | 200 | headings, slide titles and sheet names in `get_outline`, each list on its own |
 | `slideshowStartMs` | 120000 | how long `slideshow start` waits for the person |
 
 Override any of them: `createDocumentTools(viewerRef, { limits: { textChars: 4000 } })`. Values are rounded down to
 whole numbers; a value that is not a finite number of at least 1 is ignored, and `slideshowStartMs` is capped at
-2147483647 (the longest timer delay). The tool descriptions quote the values in force.
+2147483647 (the longest timer delay). The tool descriptions quote the values in force. A result that was cut says `truncated: true`.
 
 ## Errors
 
@@ -119,19 +121,28 @@ answers `needs-user` and asks the model to have the person press Present. With a
 
 ```ts
 const tools = createDocumentTools(viewerRef, {
-  requestSlideshow: ({ from }) => new Promise((resolve, reject) => showStartButton({
-    // Runs in the button's click handler, so present() has the click it needs.
-    onStart: () => {
-      const viewer = viewerRef.current
-      if (!viewer) return resolve('dismissed')
-      viewer.present({ from }).then(() => resolve('started'), reject)
-    },
-    onDismiss: () => resolve('dismissed'),
-  })),
+  requestSlideshow: ({ from, signal }) => new Promise((resolve, reject) => {
+    const button = showStartButton({
+      // Runs in the button's click handler, so present() has the click it needs.
+      onStart: () => {
+        button.remove()
+        const viewer = viewerRef.current
+        if (!viewer) return resolve('dismissed')
+        viewer.present({ from }).then(() => resolve('started'), reject)
+      },
+      onDismiss: () => {
+        button.remove()
+        resolve('dismissed')
+      },
+    })
+    signal.addEventListener('abort', () => button.remove(), { once: true })
+  }),
 })
 ```
 
 A rejected `present()` passed to `reject` reaches the model by its `SlideShowError` code (see the error table).
+`signal` aborts when `start` stops waiting for the hook (it timed out, or a show started another way), so the page can
+take its button down.
 
 `from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
 a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from` must
@@ -139,7 +150,9 @@ map the index itself.
 
 `start` waits up to `slideshowStartMs` for the hook. If it has not settled by then, or it resolves `'dismissed'`,
 `start` answers `needs-user`, and a late `'started'` is ignored by that call. After `'started'`, `start` looks for the
-running show for about a second and answers `{ slide, presenting: true }`.
+running show for about a second and answers `{ slide, presenting: true }`. While it waits for the hook it also looks
+for a running show every 250 ms; if the person started one another way (the toolbar, F5), `start` answers
+`{ slide, presenting: true }` at once and aborts `signal`.
 
 `start` checks `slide` only against the deck's slide count. On a local deck `present({ from })` starts on that slide
 even when it is hidden, so `start { slide: <a hidden slide> }` answers `{ slide, presenting: true }`; `slideshow go_to`

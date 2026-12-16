@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { OfficeViewerHandle } from '../components/present'
+import { isStreamSource } from '../stream/source'
 import { createDocumentTools } from '../../packages/assistant/src/index'
 
 const EXAMPLES: Record<string, string> = {
@@ -16,7 +17,7 @@ const EXAMPLES: Record<string, string> = {
   slideshow: '{ "action": "start" }',
 }
 
-type PendingShow = { from?: number; resolve: (outcome: 'started' | 'dismissed') => void }
+type PendingShow = { from?: number; resolve: (outcome: 'started' | 'dismissed') => void; reject: (failure: unknown) => void }
 
 /** `document` changes identity when the demo opens another document; a pending slideshow request is then dismissed. */
 export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewerHandle | null>; document: unknown }) {
@@ -27,7 +28,13 @@ export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewe
     setPending(next)
   }
   const [tools] = useState(() => createDocumentTools(viewer, {
-    requestSlideshow: ({ from }) => new Promise((resolve) => ask({ from, resolve })),
+    requestSlideshow: ({ from, signal }) => new Promise((resolve, reject) => {
+      const request: PendingShow = { from, resolve, reject }
+      ask(request)
+      signal.addEventListener('abort', () => {
+        if (pendingRef.current === request) ask(null)
+      }, { once: true })
+    }),
   }))
   const [name, setName] = useState(tools.definitions[0].name)
   const [input, setInput] = useState(EXAMPLES[tools.definitions[0].name])
@@ -59,9 +66,19 @@ export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewe
   const settle = (outcome: 'started' | 'dismissed') => {
     if (!pending) return
     setPresentError('')
-    if (outcome === 'started') viewer.current?.present({ from: pending.from }).catch((e: unknown) => setPresentError(`present() failed: ${e instanceof Error ? e.message : String(e)}`))
-    pending.resolve(outcome)
     ask(null)
+    const view = viewer.current
+    if (outcome === 'dismissed' || !view) {
+      pending.resolve('dismissed')
+      return
+    }
+    view.present({ from: pending.from }).then(
+      () => pending.resolve('started'),
+      (e: unknown) => {
+        setPresentError(`present() failed: ${e instanceof Error ? e.message : String(e)}`)
+        pending.reject(e)
+      },
+    )
   }
 
   const box = { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' as const }
@@ -74,6 +91,9 @@ export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewe
         <button data-testid="tool-run" onClick={() => void runTool()}>Run</button>
       </div>
       <textarea data-testid="tool-input" aria-label="tool input" value={input} onChange={(e) => setInput(e.target.value)} rows={3} style={{ font: 'inherit', width: '100%', boxSizing: 'border-box' }} />
+      {isStreamSource(document) && (
+        <div data-testid="tool-stream-note">Streamed deck: the slideshow hook passes from as a deck index; with hidden slides before it the show may start elsewhere.</div>
+      )}
       {pending && (
         <div style={box}>
           <button data-testid="tool-start-show" onClick={() => settle('started')}>Start slideshow</button>

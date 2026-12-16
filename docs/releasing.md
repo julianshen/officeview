@@ -1,14 +1,16 @@
 # Releasing
 
-Two packages are published from this repository, each by its own workflow. Both run when a GitHub release is
-published (or by hand from the Actions tab), and the release tag's prefix decides which one runs.
+Three packages are published from this repository, each by its own workflow. They run when a GitHub release is
+published (officeview and omml also by hand from the Actions tab), and the release tag's prefix decides which one runs.
 
 | Package | Release tag | Workflow | npm credential |
 | --- | --- | --- | --- |
 | `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | npm trusted publishing (OIDC); no token |
 | `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | npm trusted publishing (OIDC); `NPM_ORG_TOKEN` as a transitional fallback |
+| `@officeview/assistant` | `assistant-v<version>` (for example `assistant-v0.1.0`) | `.github/workflows/publish-assistant.yml` | `NPM_ORG_TOKEN` for the first publish; npm trusted publishing (OIDC) after it |
 
-An `omml-v*` release does not run the officeview `publish` job, and a `v*` release does not run `publish-omml`.
+An `omml-v*` or `assistant-v*` release does not run the officeview `publish` job, and each package's workflow runs only
+for its own prefix.
 Never commit a token; the secrets live in the repository settings.
 
 ## officeview
@@ -67,6 +69,28 @@ To tell which credential a publish used, look at the version's publisher on npm:
 account, so it most likely went through the `NPM_ORG_TOKEN` fallback; keep the secret until a release shows "GitHub
 Actions".
 
+## @officeview/assistant
+
+The workspace folder `packages/assistant` stays `private: true`. What is published is the directory that
+`bun run build:assistant` generates, `packages/assistant/dist` (its own `package.json`, `README.md`, `LICENSE` and
+`dist/`). The package's peer dependency names the officeview version it needs (`>=0.13.0`); release officeview first.
+
+1. In a PR, bump `version` in `packages/assistant/package.json` and run `bun install` so `bun.lock` follows.
+2. Create a GitHub release on `main` with the tag `assistant-v<version>`. The tag must match
+   `packages/assistant/package.json`: the workflow fails with an error if it does not.
+3. Watch the `publish-assistant` workflow. It runs only for a published `assistant-v*` release (there is no manual run).
+   It checks the release is a full release whose commit is on `main`, typechecks and tests the package, builds it,
+   skips the publish if that version is already on npm, smoke-tests the packed build
+   (`bun run smoke:assistant packages/assistant/dist`) and only then runs
+   `npm publish packages/assistant/dist --provenance --access public --ignore-scripts`.
+4. Check the result: `npm view @officeview/assistant version`.
+
+The first publish needs a token: npm trusted publishing can only be set up once the package exists on npm. So
+`publish-assistant.yml`'s publish job keeps `registry-url` on `actions/setup-node` and passes `NPM_ORG_TOKEN` as
+`NODE_AUTH_TOKEN`. After the first publish, add `publish-assistant.yml` as a trusted publisher on the package's npm page,
+then remove both the `registry-url` line and the `NODE_AUTH_TOKEN` line together, as for omml: with `registry-url` left
+in, setup-node writes an `.npmrc` with a placeholder token that npm falls back to when the OIDC exchange is refused.
+
 ## What the on-main checks do and don't protect against
 
 The on-main checks in both workflows stop mistakes: a release cut from the wrong branch, or a manual run on a feature
@@ -85,3 +109,6 @@ owner's releases work as before. The protected environment below is still open.
 - Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing (its npm
   publisher reads "GitHub Actions"), then drop the fallback line from `publish-omml.yml`.
 - Delete the `NPM_TOKEN` repository secret: `publish.yml` no longer reads it.
+- Add `assistant-v*` to the **Release tags** ruleset, as `v*` and `omml-v*` are.
+- After the first `@officeview/assistant` publish, set up its trusted publisher and remove `registry-url` and the
+  `NPM_ORG_TOKEN` fallback from `publish-assistant.yml` together.
