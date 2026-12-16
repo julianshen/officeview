@@ -1352,7 +1352,11 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         for (const [partIndex, para] of parts.entries()) {
           const lastPart = partIndex === parts.length - 1
           // a manual break part starts a new page anyway
-          if (closedBySplit && partIndex === 0) commitPage()
+          if (closedBySplit && partIndex === 0) {
+            commitPage()
+            // the new page is the break this paragraph asks for: its spacing before goes as after any such break
+            if (para.pageBreakBefore) startedBy = 'pageBreakBefore'
+          }
           if (partIndex > 0) {
             commitPage()
             startedBy = 'pageBreak'
