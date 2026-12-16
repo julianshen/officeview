@@ -96,12 +96,10 @@ function checkTypes(consumer: string): string {
   writeFileSync(join(consumer, 'good.ts'), GOOD_TS)
   writeFileSync(join(consumer, 'bad.ts'), BAD_TS)
   for (const [mode, options] of TYPE_MODES) {
-    // skipLibCheck: officeview's declarations import React, which this consumer does not install.
     const tscRun = (file: string) => run(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', '--target', 'es2020', '--lib', 'es2020,dom', ...options, file], consumer)
     const good = tscRun('good.ts')
     if (good.status !== 0) throw new Error(`${mode}: good.ts did not compile:\n${good.out}`)
     const bad = tscRun('bad.ts')
-    // TS2322: 'many' is not a number. A missing module (TS2307) or an implicit any would not prove the types.
     if (bad.status === 0 || !/bad\.ts\(4,\d+\): error TS2322/.test(bad.out) || /TS2307|TS7016/.test(bad.out)) {
       throw new Error(`${mode}: bad.ts did not fail with the expected type error:\n${bad.out}`)
     }
@@ -131,8 +129,12 @@ function checkDeclarations(installed: string): string {
   }
   if (!/from 'officeview'/.test(readFileSync(join(dist, 'types.d.ts'), 'utf8'))) throw new Error(`dist/types.d.ts does not import from '${PEER}'`)
   const js = readFileSync(join(dist, 'index.js'), 'utf8')
-  if (/\bfrom\s*['"]|\bimport\s*\(/.test(js)) throw new Error('dist/index.js imports a module at run time')
-  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}'; dist/index.js imports nothing`
+  if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(/.test(js)) throw new Error('dist/index.js imports a module at run time')
+  if (/['"]bun:/.test(js)) throw new Error('dist/index.js names a bun: module')
+  const modules = [...js.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map(([, path]) => path)
+  const foreign = modules.filter(path => !path.startsWith('packages/assistant/src/'))
+  if (modules.length === 0 || foreign.length > 0) throw new Error(`dist/index.js bundles modules outside packages/assistant/src: ${foreign.join(', ') || '(no module markers found)'}`)
+  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}'; dist/index.js imports nothing and bundles only ${modules.length} package modules`
 }
 
 function checkFiles(packDir: string, temp: string): string {
@@ -142,7 +144,6 @@ function checkFiles(packDir: string, temp: string): string {
   if (leaked.length > 0) throw new Error(`the tarball lists ${leaked.join(', ')}`)
   const missing = ['dist/index.js', 'dist/index.d.ts', 'package.json', 'README.md'].filter(path => !paths.includes(path))
   if (missing.length > 0) throw new Error(`the tarball lacks ${missing.join(', ')}`)
-  // The marker is on disk in every build, so its absence from the listing is the files list at work.
   if (!existsSync(join(packDir, BUILD_MARKER))) throw new Error(`${packDir} has no ${BUILD_MARKER}; is it a build-package.ts build?`)
   if (paths.includes(BUILD_MARKER)) throw new Error(`the tarball lists the build marker ${BUILD_MARKER}`)
   return `${paths.length} files, none under src/, tests/ or scripts/, no ${BUILD_MARKER}`
@@ -173,7 +174,6 @@ async function main(before: string): Promise<number> {
     const packs = join(temp, 'packs')
     mkdirSync(packs)
     const packed = JSON.parse(must('npm', ['pack', packDir, '--pack-destination', packs, '--json'], temp)) as Array<{ unpackedSize: number }>
-    // The only file in a fresh directory, so npm versions that name scoped tarballs differently in --json don't matter.
     const tarballs = readdirSync(packs).filter(name => name.endsWith('.tgz'))
     if (tarballs.length !== 1) throw new Error(`npm pack wrote ${tarballs.length} tarballs: ${tarballs.join(', ')}`)
     const tarballFile = join(packs, tarballs[0])
@@ -182,8 +182,6 @@ async function main(before: string): Promise<number> {
     const consumer = join(temp, 'consumer')
     mkdirSync(consumer)
     writeFileSync(join(consumer, 'package.json'), `${JSON.stringify({ type: 'module', private: true }, null, 2)}\n`)
-    // A private, empty cache: the install must succeed with no registry and no previously cached packages.
-    // --legacy-peer-deps: the peer officeview >=0.13.0 is not on the registry yet; installPeer supplies its types.
     must('npm', ['install', tarballFile, '--offline', '--legacy-peer-deps', '--no-audit', '--no-fund', '--cache', join(temp, 'npm-cache')], consumer)
     installPeer(consumer, officeviewTypes)
     const installed = realpathSync(join(consumer, 'node_modules', '@officeview', 'assistant'))

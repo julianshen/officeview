@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    include: ['tests/**/*.test.{ts,tsx}', 'packages/assistant/tests/integration.test.tsx'],
+    include: ['tests/**/*.test.{ts,tsx}', 'packages/assistant/tests/**/*.test.tsx'],
     // Playwright browser specs live under tests/browser and run via
     // `bun run test:browser` — never through vitest.
     // Stage-0 streaming feasibility tests run via `bun run s0:test` /

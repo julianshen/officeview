@@ -1,5 +1,5 @@
 /**
- * Builds the publishable @officeview/assistant into one directory: dist/index.js (one ES module bundled by esbuild),
+ * Builds the publishable @officeview/assistant into one directory: dist/index.js (one ES module bundled by Bun.build),
  * dist/*.d.ts (tsc declarations whose relative imports carry .js and whose officeview types import from 'officeview'),
  * the README, the repo's MIT LICENSE and a generated manifest. The workspace package.json stays private; only this
  * directory is ever packed.
@@ -10,6 +10,8 @@
  *   2. the package's program is listed with --listFilesOnly first: every file in it that is not a .d.ts must be under
  *      packages/assistant/src, or the build stops before emitting anything;
  *   3. tsc emits the declarations into the work directory (rootDir src, noEmitOnError), and they are copied in.
+ *
+ * The build directory must be inside packages/assistant (not its src) or under os.tmpdir().
  *
  *   bun packages/assistant/scripts/build-package.ts [outDir]   (default: packages/assistant/dist)
  */
@@ -88,16 +90,22 @@ function isEarlierBuild(dir: string): boolean {
   }
 }
 
+const isInside = (dir: string, path: string): boolean => path.startsWith(dir.endsWith(sep) ? dir : dir + sep)
+
 /**
- * Throws, before anything is deleted, unless `outDir` is safe to clear: not the repo root, the package folder, its
- * src, or an ancestor of any of them, and either missing, an empty directory or an earlier build (it holds the marker).
+ * Throws, before anything is deleted, unless `outDir` is safe to clear. Its real path (symlinks resolved, through its
+ * nearest existing ancestor) must be inside the package directory but not inside src, or inside os.tmpdir(); and it
+ * must be missing, an empty directory or an earlier build (it holds the marker).
  */
 export function assertSafeOutDir(outDir: string): void {
   const out = realPath(resolve(outDir))
-  for (const guarded of [realPath(repoRoot), realPath(packageDir), realPath(srcDir)]) {
-    if (isSameOrAncestor(out, guarded)) throw new Error(`refusing to build into ${out}: it is or contains ${guarded}`)
+  const pkg = realPath(packageDir)
+  const src = realPath(srcDir)
+  const temp = realPath(tmpdir())
+  const inPackage = isInside(pkg, out) && !isSameOrAncestor(src, out)
+  if (!inPackage && !isInside(temp, out)) {
+    throw new Error(`refusing to build into ${out}: a build directory must be inside ${pkg} (not ${src}) or inside ${temp}`)
   }
-  if (isSameOrAncestor(realPath(srcDir), out)) throw new Error(`refusing to build into ${out}: it is inside ${srcDir}`)
   if (!existsSync(out)) return
   if (!statSync(out).isDirectory()) throw new Error(`refusing to build into ${out}: it is not a directory`)
   if (readdirSync(out).length > 0 && !isEarlierBuild(out)) throw new Error(`refusing to build into ${out}: it is a non-empty directory without the ${BUILD_MARKER} marker of an earlier build; delete it yourself or pick another directory`)
@@ -108,7 +116,6 @@ function tscPath(): string {
 }
 
 function tsc(args: string[]): string {
-  // The repo's own TypeScript, run by whichever runtime runs this script (Node under vitest, Bun from the CLI).
   const result = spawnSync(process.execPath, [tscPath(), ...args], { cwd: repoRoot, encoding: 'utf8' })
   if (result.status !== 0) throw new Error(`tsc ${args.join(' ')} failed (${result.status ?? result.signal}):\n${result.stdout}${result.stderr}${result.error?.message ?? ''}`)
   return result.stdout
@@ -153,8 +160,8 @@ function assertOnlyPackageSources(listing: string): number {
 const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"]+)\2/g
 
 /**
- * Gives each relative import in a declaration file the .js its emitted module has (Node ESM and nodenext consumers
- * need it), and throws on a relative import that leaves the declaration directory or a bare one other than the peer.
+ * Gives each relative import in a declaration file the .js its emitted module has, and throws on a relative import
+ * that leaves the declaration directory or a bare one other than the peer.
  */
 export function rewriteDeclaration(text: string, file: string, declarationDir: string): string {
   return text.replace(SPECIFIER, (whole, lead: string, quote: string, spec: string) => {
@@ -173,22 +180,30 @@ export function rewriteDeclaration(text: string, file: string, declarationDir: s
   })
 }
 
+interface BunBuild {
+  build(options: { entrypoints: string[]; root: string; target: 'browser'; format: 'esm'; external: string[]; minify: boolean }): Promise<{
+    success: boolean
+    logs: Array<{ message: string }>
+    outputs: Array<{ kind: string; text(): Promise<string> }>
+  }>
+}
+
+/** Bundles src/index.ts into one ES module with Bun.build; the only import it may keep is the peer, and it keeps none. */
 async function bundle(outFile: string): Promise<void> {
-  const { build } = await import('esbuild')
-  const result = await build({
-    entryPoints: [join(srcDir, 'index.ts')],
-    outfile: outFile,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    target: 'es2020',
-    external: [PEER],
-    logLevel: 'silent',
-    write: true,
+  const bun = (globalThis as { Bun?: BunBuild }).Bun
+  if (!bun) throw new Error('build-package.ts bundles with Bun.build: run it with bun')
+  const result = await bun.build({ entrypoints: [join(srcDir, 'index.ts')], root: repoRoot, target: 'browser', format: 'esm', external: [PEER], minify: false })
+  if (!result.success) throw new Error(`Bun.build failed:\n${result.logs.map(log => log.message).join('\n')}`)
+  const chunks = result.outputs.filter(output => output.kind === 'entry-point')
+  if (chunks.length !== 1 || result.outputs.length !== 1) throw new Error(`Bun.build wrote ${result.outputs.length} outputs; expected one entry point`)
+  const bundled = await chunks[0].text()
+  if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the bundle imports a module at run time; the package has no runtime dependency')
+  const js = bundled.replace(/^\/\/ (\S+\.tsx?)$/gm, (_line, path: string) => {
+    const source = relative(repoRoot, resolve(process.cwd(), path)).split(sep).join('/')
+    if (!source.startsWith('packages/assistant/src/')) throw new Error(`the bundle contains ${source}, which is not a source of the package`)
+    return `// ${source}`
   })
-  if (result.errors.length > 0) throw new Error(`esbuild: ${result.errors.map(e => e.text).join('\n')}`)
-  const js = readFileSync(outFile, 'utf8')
-  if (/\bfrom\s*['"]|\bimport\s*\(/.test(js)) throw new Error(`${outFile} imports a module at run time; the package has no runtime dependency`)
+  writeFileSync(outFile, js)
 }
 
 export async function buildPackage(outDir: string, opts: { officeviewTypes?: string } = {}): Promise<{ files: string[]; bytes: number }> {
@@ -204,7 +219,6 @@ export async function buildPackage(outDir: string, opts: { officeviewTypes?: str
 
     rmSync(out, { recursive: true, force: true })
     mkdirSync(out, { recursive: true })
-    // Before anything else, so an interrupted build still leaves a directory the next build may clear.
     writeFileSync(join(out, BUILD_MARKER), BUILD_MARKER_CONTENT)
     const dist = join(out, 'dist')
     const declarations = filesUnder(declarationDir)
