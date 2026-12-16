@@ -2,7 +2,7 @@
  * The `?controller` panel's Tools mode: runs @officeview/assistant's tools against the demo viewer, the way a host
  * hands them to a model. Numbers here are 1-based, as the tools take them.
  */
-import { useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { OfficeViewerHandle } from '../components/present'
 import { createDocumentTools } from '../../packages/assistant/src/index'
 
@@ -18,14 +18,28 @@ const EXAMPLES: Record<string, string> = {
 
 type PendingShow = { from?: number; resolve: (outcome: 'started' | 'dismissed') => void }
 
-export function ToolsPanel({ viewer }: { viewer: RefObject<OfficeViewerHandle | null> }) {
+/** `document` changes identity when the demo opens another document; a pending slideshow request is then dismissed. */
+export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewerHandle | null>; document: unknown }) {
   const [pending, setPending] = useState<PendingShow | null>(null)
+  const pendingRef = useRef<PendingShow | null>(null)
+  const ask = (next: PendingShow | null) => {
+    pendingRef.current = next
+    setPending(next)
+  }
   const [tools] = useState(() => createDocumentTools(viewer, {
-    requestSlideshow: ({ from }) => new Promise((resolve) => setPending({ from, resolve })),
+    requestSlideshow: ({ from }) => new Promise((resolve) => ask({ from, resolve })),
   }))
   const [name, setName] = useState(tools.definitions[0].name)
   const [input, setInput] = useState(EXAMPLES[tools.definitions[0].name])
   const [result, setResult] = useState('')
+  const [presentError, setPresentError] = useState('')
+
+  useEffect(() => () => {
+    const open = pendingRef.current
+    if (!open) return
+    open.resolve('dismissed')
+    ask(null)
+  }, [document])
 
   const choose = (next: string) => {
     setName(next)
@@ -44,9 +58,10 @@ export function ToolsPanel({ viewer }: { viewer: RefObject<OfficeViewerHandle | 
   }
   const settle = (outcome: 'started' | 'dismissed') => {
     if (!pending) return
-    if (outcome === 'started') viewer.current?.present({ from: pending.from }).catch((e: unknown) => setResult(`present() failed: ${e instanceof Error ? e.message : String(e)}`))
+    setPresentError('')
+    if (outcome === 'started') viewer.current?.present({ from: pending.from }).catch((e: unknown) => setPresentError(`present() failed: ${e instanceof Error ? e.message : String(e)}`))
     pending.resolve(outcome)
-    setPending(null)
+    ask(null)
   }
 
   const box = { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' as const }
@@ -65,6 +80,7 @@ export function ToolsPanel({ viewer }: { viewer: RefObject<OfficeViewerHandle | 
           <button data-testid="tool-dismiss-show" onClick={() => settle('dismissed')}>Dismiss</button>
         </div>
       )}
+      {presentError && <div data-testid="tool-present-error" role="alert">{presentError}</div>}
       <pre data-testid="tool-result" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{result}</pre>
     </div>
   )

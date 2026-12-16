@@ -396,7 +396,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
         <label><input data-testid="ctl-interactive" type="checkbox" checked={interactive} onChange={(e) => onInteractive(e.target.checked)} /> Interactive sheets</label>
         <label><input data-testid="ctl-tools" type="checkbox" checked={toolsMode} onChange={(e) => setToolsMode(e.target.checked)} /> Tools</label>
       </div>
-      {toolsMode && <ToolsPanel viewer={viewer} />}
+      {toolsMode && <ToolsPanel viewer={viewer} document={loaded} />}
       <pre data-testid="controller-log" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {`result: ${show ?? 'undefined'}\nevents (last 5):\n${events.map((e) => JSON.stringify(e)).join('\n')}`}
       </pre>

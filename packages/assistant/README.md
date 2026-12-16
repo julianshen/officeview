@@ -26,11 +26,14 @@ slides counted. A sheet is named by `sheet` (its name) or `sheet_number`.
 | `search` | `query`, `case_sensitive?` | `{ query, total, truncated, matches: [{ match, page \| slide \| sheet_number, sheet?, cell?, snippet? }] }` | reads text and moves the view (matches are highlighted) |
 | `show_match` | `match` | `{ match, page \| slide \| sheet_number, sheet? }` | moves the view |
 | `go_to` | exactly one of `page`, `slide`, `sheet` or `sheet_number` | `{ kind, page \| slide \| sheet_number, sheet?, cell?, count, presenting }` | moves the view |
-| `slideshow` | `action`: `start`, `next`, `previous`, `go_to` (needs `slide`) or `exit`; `slide?` | `{ slide, presenting: true, already? }`, or `{ presenting: false }` after `exit` | moves the view |
+| `slideshow` | `action`: `start`, `next`, `previous`, `go_to` (needs `slide`) or `exit`; `slide?` | `{ slide, presenting: true, already? }`, or `{ presenting: false }` after `exit` or when `next`, `previous` or `go_to` ends the show | moves the view |
 
 `run` resolves with the result or with an error object `{ error, message, retry? }`. It does not reject for anything a
 model or a document can cause: unknown tools, bad input and viewer failures all come back as error objects you can
 hand straight back to the model.
+
+Error messages are written for the model. A viewer message that names a page, slide, match or sheet number is
+rewritten to the 1-based numbers the model used, and every message is cut to 400 characters.
 
 ## Caps
 
@@ -43,8 +46,9 @@ hand straight back to the model.
 | `outlineItems` | 200 | headings or slide titles in `get_outline` |
 | `slideshowStartMs` | 120000 | how long `slideshow start` waits for the person |
 
-Override any of them: `createDocumentTools(viewerRef, { limits: { textChars: 4000 } })`. A value that is not a finite
-number of at least 1 is ignored. The tool descriptions quote the values in force.
+Override any of them: `createDocumentTools(viewerRef, { limits: { textChars: 4000 } })`. Values are rounded down to
+whole numbers; a value that is not a finite number of at least 1 is ignored, and `slideshowStartMs` is capped at
+2147483647 (the longest timer delay). The tool descriptions quote the values in force.
 
 ## Errors
 
@@ -53,21 +57,21 @@ number of at least 1 is ignored. The tool descriptions quote the values in force
 | `unknown-tool` | No tool has that name. |
 | `bad-input` | The input does not match the schema (the message names the field), or an `offset` is past the end of the text. |
 | `no-viewer` | The ref is empty: no viewer is mounted. |
-| `not-ready` | The viewer is still loading or a show is still closing. Carries `retry: true`. |
+| `not-ready` | The viewer is still loading (or `OfficeFile`'s load failed or it unmounted while `controller()` waited), or a show has not finished closing 2 seconds after `exit`. Carries `retry: true`. |
 | `rate-limited` | A streamed document's server asked for a pause. Carries `retry: true`. |
 | `quota-exhausted` | A streamed document's copy quota is used up. |
-| `viewer-error` | The viewer failed in a way that has no code. |
+| `viewer-error` | The viewer failed in a way that has no code; the message is the failure's own. |
 | `busy` | 8 calls that move the view are already waiting. |
-| `needs-user` | The person has to act: press Present, or the `requestSlideshow` hook was dismissed or timed out. |
+| `needs-user` | `slideshow start` needs the person: there is no `requestSlideshow` hook; the hook resolved `'dismissed'`, did not settle within `slideshowStartMs`, or rejected with `gesture-required`, `cancelled` or no code; or it resolved `'started'` and no show appeared within about a second. |
 | `not-a-presentation` | `slideshow` on a document or sheet. |
-| `not-presenting` | `next`, `previous`, `go_to` or `exit` with no show running. |
-| `no-such-page` | The page or slide does not exist, or the slide is hidden. |
+| `not-presenting` | `next`, `previous`, `go_to` or `exit` with no show running, or a show that ended during the call. |
+| `no-such-page` | The page or slide does not exist. For `slideshow go_to`, also a hidden slide or one outside the show's range. For `slideshow start`, a slide past the deck's end, or a hook that rejected with `invalid-slide`. |
 | `no-such-match` | No match with that number in the last search. |
 | `search-changed` | The search changed since the match numbers were given; search again. |
-| `document-changed` | The document changed during the call. |
+| `document-changed` | The viewer opened another document during the call, or a streamed document's session ended. |
 | `text-unavailable` | The document does not allow copying text, or the streamed policy withholds it. |
 | `not-supported` | This viewer cannot do that. |
-| `not-moved` | The view could not bring the target into sight: the viewer has no height, the person moved it during the call, or the cell is hidden. |
+| `not-moved` | The view could not bring the target into sight: the viewer has no height (or no room to scroll), the person moved the view during the call, another match was made active during the call, the target page is as close as the view can scroll but another page stays current, the sheet could not be shown, or the cell is hidden. |
 | `empty-query` | The search query is empty. |
 | `bad-query` | The search query is longer than a streamed document's server accepts. |
 | `not-a-spreadsheet` | `get_cells` or a sheet target on a document or deck. |
@@ -75,7 +79,7 @@ number of at least 1 is ignored. The tool descriptions quote the values in force
 | `bad-range` | The range is not an A1 cell or range. |
 | `too-large` | The text is over a streamed document's copy limit. |
 | `sorted-view` | The sheet is sorted in the view, so a range is not one block of it; the person has to clear the sort. |
-| `not-presentable`, `already-presenting`, `load-failed` | A `requestSlideshow` hook rejected with this `SlideShowError` code. |
+| `not-presentable`, `already-presenting`, `load-failed`, or any other string | A `requestSlideshow` hook rejected with an error whose `code` is this string. The three listed are the other `SlideShowError` codes `present()` can reject with; `gesture-required` and `cancelled` answer `needs-user`, and `invalid-slide` answers `no-such-page`. |
 
 Only `not-ready` and `rate-limited` carry `retry: true`.
 
@@ -115,19 +119,31 @@ answers `needs-user` and asks the model to have the person press Present. With a
 
 ```ts
 const tools = createDocumentTools(viewerRef, {
-  requestSlideshow: ({ from }) => new Promise((resolve) => showStartButton({
-    onStart: () => { void viewerRef.current?.present({ from }); resolve('started') }, // inside the click handler
+  requestSlideshow: ({ from }) => new Promise((resolve, reject) => showStartButton({
+    // Runs in the button's click handler, so present() has the click it needs.
+    onStart: () => {
+      const viewer = viewerRef.current
+      if (!viewer) return resolve('dismissed')
+      viewer.present({ from }).then(() => resolve('started'), reject)
+    },
     onDismiss: () => resolve('dismissed'),
   })),
 })
 ```
+
+A rejected `present()` passed to `reject` reaches the model by its `SlideShowError` code (see the error table).
 
 `from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
 a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from` must
 map the index itself.
 
 `start` waits up to `slideshowStartMs` for the hook. If it has not settled by then, or it resolves `'dismissed'`,
-`start` answers `needs-user`, and a late `'started'` is ignored by that call.
+`start` answers `needs-user`, and a late `'started'` is ignored by that call. After `'started'`, `start` looks for the
+running show for about a second and answers `{ slide, presenting: true }`.
+
+`start` checks `slide` only against the deck's slide count. On a local deck `present({ from })` starts on that slide
+even when it is hidden, so `start { slide: <a hidden slide> }` answers `{ slide, presenting: true }`; `slideshow go_to`
+refuses a hidden slide with `no-such-page`.
 
 ## Notes
 
