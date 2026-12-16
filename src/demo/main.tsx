@@ -9,6 +9,9 @@ import type { OfficeViewerHandle } from '../components/present'
 import type { ViewerController, ViewerEvent } from '../components/controller/types'
 import { followController } from './followController'
 import { ToolsPanel } from './ToolsPanel'
+import { fakeAgent } from './fakeAgent'
+import { OfficeAssistant, type AssistantPlacement } from '../../packages/assistant/src/ui/index'
+import type { ThemeMode } from '../components/theme'
 import { streamSourceFromSearch } from './streamSource'
 import type { StreamSource } from '../stream/source'
 import '../styles/officeview.css'
@@ -312,8 +315,15 @@ const SAMPLES: Sample[] = [
 const CONTROLLER_PANEL = new URLSearchParams(window.location.search).has('controller')
 const STREAM = streamSourceFromSearch(window.location.search)
 
+/**
+ * The panel's mode: Controller (the controller buttons only), Tools (plus @officeview/assistant's tools) or Assistant
+ * (an <OfficeAssistant> over the viewer, driven by the scripted fake agent). Tools and Assistant each make their own
+ * tools object, so only one of them is on at a time.
+ */
+type PanelMode = 'controller' | 'tools' | 'assistant'
+
 /** Developer panel (`?controller`): drives OfficeViewerHandle.controller() for runtime checks. UI page/match numbers are 1-based, the controller's are 0-based. */
-function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar, onHideFind, interactive, onInteractive }: {
+function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar, onHideFind, interactive, onInteractive, mode, onMode, placement, onPlacement, theme, onTheme }: {
   viewer: RefObject<OfficeViewerHandle | null>
   loaded: unknown
   hideToolbar: boolean
@@ -322,6 +332,12 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
   onHideFind: (v: boolean) => void
   interactive: boolean
   onInteractive: (v: boolean) => void
+  mode: PanelMode
+  onMode: (v: PanelMode) => void
+  placement: AssistantPlacement
+  onPlacement: (v: AssistantPlacement) => void
+  theme: ThemeMode
+  onTheme: (v: ThemeMode) => void
 }) {
   const [result, setResult] = useState<unknown>(null)
   const [events, setEvents] = useState<ViewerEvent[]>([])
@@ -332,7 +348,6 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
   const [reveal, setReveal] = useState(false)
   const [sheet, setSheet] = useState('')
   const [range, setRange] = useState('A1:C5')
-  const [toolsMode, setToolsMode] = useState(false)
 
   const withController = async (fn: (c: ViewerController) => unknown) => {
     try {
@@ -394,9 +409,22 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
         <label><input data-testid="ctl-hide-toolbar" type="checkbox" checked={hideToolbar} onChange={(e) => onHideToolbar(e.target.checked)} /> Hide toolbar</label>
         <label><input data-testid="ctl-hide-find" type="checkbox" checked={hideFind} onChange={(e) => onHideFind(e.target.checked)} /> Hide find bar</label>
         <label><input data-testid="ctl-interactive" type="checkbox" checked={interactive} onChange={(e) => onInteractive(e.target.checked)} /> Interactive sheets</label>
-        <label><input data-testid="ctl-tools" type="checkbox" checked={toolsMode} onChange={(e) => setToolsMode(e.target.checked)} /> Tools</label>
       </div>
-      {toolsMode && <ToolsPanel viewer={viewer} document={loaded} />}
+      <div role="radiogroup" aria-label="panel mode" style={box}>
+        {(['controller', 'tools', 'assistant'] as const).map((m) => (
+          <label key={m}><input data-testid={`ctl-mode-${m}`} type="radio" name="ctl-mode" checked={mode === m} onChange={() => onMode(m)} /> {m[0].toUpperCase() + m.slice(1)}</label>
+        ))}
+      </div>
+      {mode === 'tools' && <ToolsPanel viewer={viewer} document={loaded} />}
+      {mode === 'assistant' && (
+        <div data-testid="assistant-options" style={box}>
+          <label><input data-testid="ctl-assistant-docked" type="checkbox" checked={placement === 'docked'} onChange={(e) => onPlacement(e.target.checked ? 'docked' : 'floating')} /> Docked</label>
+          <label>Theme <select data-testid="ctl-theme" aria-label="theme" value={theme} onChange={(e) => onTheme(e.target.value as ThemeMode)} style={{ font: 'inherit' }}>
+            {(['system', 'light', 'dark'] as const).map((t) => <option key={t} value={t}>{t}</option>)}
+          </select></label>
+          <span style={{ color: '#8b93a7' }}>type "help" in the assistant</span>
+        </div>
+      )}
       <pre data-testid="controller-log" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {`result: ${show ?? 'undefined'}\nevents (last 5):\n${events.map((e) => JSON.stringify(e)).join('\n')}`}
       </pre>
@@ -414,6 +442,10 @@ function App() {
   const [hideToolbar, setHideToolbar] = useState(false)
   const [hideFind, setHideFind] = useState(false)
   const [interactive, setInteractive] = useState(false)
+  const [mode, setMode] = useState<PanelMode>('controller')
+  const [placement, setPlacement] = useState<AssistantPlacement>('floating')
+  const [theme, setTheme] = useState<ThemeMode>('system')
+  const assistant = CONTROLLER_PANEL && mode === 'assistant'
 
   const openSample = async (s: Sample) => {
     setBusy(true)
@@ -466,30 +498,44 @@ function App() {
             Open a .docx / .xlsx / .pptx / .odt — or tap a sample above.
           </p>
         ) : (
-          <OfficeFile
-            ref={viewerRef}
-            data={data}
-            loading={(p) => (
-              <p style={{ textAlign: 'center', color: '#8b93a7' }}>
-                {p.total ? `Streaming… ${Math.round((p.loaded / p.total) * 100)}%` : `Received ${p.loaded.toLocaleString()} bytes…`}
-              </p>
+          // Assistant mode puts the assistant over the viewer (floating, in the positioned box) or beside it (docked, a
+          // column as tall as the viewer). The viewer keeps its place in the tree, so switching does not reload it.
+          <div data-testid="viewer-box" style={assistant ? { display: 'flex' } : undefined}>
+            <div style={{ position: 'relative', flex: '1 1 auto', minWidth: 0 }}>
+              <OfficeFile
+                ref={viewerRef}
+                data={data}
+                loading={(p) => (
+                  <p style={{ textAlign: 'center', color: '#8b93a7' }}>
+                    {p.total ? `Streaming… ${Math.round((p.loaded / p.total) * 100)}%` : `Received ${p.loaded.toLocaleString()} bytes…`}
+                  </p>
+                )}
+                error={(msg) => <p style={{ textAlign: 'center', color: '#ff6b6b' }}>⚠️ {msg}</p>}
+                allowCopy={!protectedMode}
+                allowPrint={!protectedMode}
+                officeMath={new URLSearchParams(window.location.search).get('officeMath') !== '0'}
+                {...(watermarkMode
+                  ? { watermark: { text: 'CONFIDENTIAL', placement: 'tile' as const, rotate: -45, opacity: 0.18 } }
+                  : {})}
+                {...(CONTROLLER_PANEL ? { showToolbar: !hideToolbar, showSearch: !hideFind, interactiveSheets: interactive, theme } : {})}
+                background="#22252d"
+                // A streamed document gets a bounded, scrollable viewer (its view scrolls itself); local ones grow with
+                // content, except in Assistant mode, where every viewer gets that bounded height so go_to can scroll it.
+                style={assistant || (data !== null && data === STREAM) ? { height: '80dvh' } : { minHeight: '60dvh' }}
+              />
+              {assistant && placement === 'floating' && <OfficeAssistant viewer={viewerRef} agent={fakeAgent} theme={theme} placeholder='Try "outline" or "find revenue"' />}
+            </div>
+            {assistant && placement === 'docked' && (
+              <div style={{ flex: '0 0 360px', borderLeft: '1px solid #2c313c' }}>
+                <OfficeAssistant viewer={viewerRef} agent={fakeAgent} theme={theme} placement="docked" placeholder='Try "outline" or "find revenue"' />
+              </div>
             )}
-            error={(msg) => <p style={{ textAlign: 'center', color: '#ff6b6b' }}>⚠️ {msg}</p>}
-            allowCopy={!protectedMode}
-            allowPrint={!protectedMode}
-            officeMath={new URLSearchParams(window.location.search).get('officeMath') !== '0'}
-            {...(watermarkMode
-              ? { watermark: { text: 'CONFIDENTIAL', placement: 'tile' as const, rotate: -45, opacity: 0.18 } }
-              : {})}
-            {...(CONTROLLER_PANEL ? { showToolbar: !hideToolbar, showSearch: !hideFind, interactiveSheets: interactive } : {})}
-            background="#22252d"
-            // A streamed document gets a bounded, scrollable viewer (its view scrolls itself); local ones grow with content.
-            style={data !== null && data === STREAM ? { height: '80dvh' } : { minHeight: '60dvh' }}
-          />
+          </div>
         )}
       </main>
       {CONTROLLER_PANEL && (
-        <ControllerPanel viewer={viewerRef} loaded={data} hideToolbar={hideToolbar} hideFind={hideFind} onHideToolbar={setHideToolbar} onHideFind={setHideFind} interactive={interactive} onInteractive={setInteractive} />
+        <ControllerPanel viewer={viewerRef} loaded={data} hideToolbar={hideToolbar} hideFind={hideFind} onHideToolbar={setHideToolbar} onHideFind={setHideFind} interactive={interactive} onInteractive={setInteractive}
+          mode={mode} onMode={setMode} placement={placement} onPlacement={setPlacement} theme={theme} onTheme={setTheme} />
       )}
     </div>
   )
