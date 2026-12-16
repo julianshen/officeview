@@ -157,6 +157,9 @@ subtract the hidden pages below `from`. A hidden target cannot be presented;
 reject with `{ code: 'invalid-slide' }`, which `start` answers as `no-such-page`. The demo's Tools panel
 (`src/demo/ToolsPanel.tsx`) does this.
 
+A stream server whose content policy serves only visible slides (the default) does not send hidden slides at all: the
+deck's slide numbers then count only the slides served, `hidden` is empty, and `from` needs no mapping.
+
 ```ts
 const { hidden = [] } = await (await viewer.controller()).outline() as { hidden?: number[] }
 if (hidden.includes(from)) throw Object.assign(new Error('that slide is hidden'), { code: 'invalid-slide' })
