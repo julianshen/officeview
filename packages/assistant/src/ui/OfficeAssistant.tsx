@@ -39,6 +39,22 @@ const LIMIT_KEYS: readonly (keyof DocumentToolsLimits)[] = ['textChars', 'search
 const NO_MESSAGES: readonly SessionMessage[] = Object.freeze([])
 const THEMES: readonly string[] = ['light', 'dark', 'system']
 
+/** The log follows new content while its bottom is within this many pixels. */
+const PINNED_SLACK_PX = 8
+
+/** Reports, as its popover is taken down and before the DOM goes, whether focus was inside it. */
+function FocusWatch({ within, report }: { within: { readonly current: HTMLElement | null }; report(inside: boolean): void }) {
+  useClientLayoutEffect(
+    () => () => {
+      const node = within.current
+      const active = node?.ownerDocument.activeElement ?? null
+      report(node !== null && active !== null && node.contains(active))
+    },
+    [within, report],
+  )
+  return null
+}
+
 function limitsKey(limits: Partial<DocumentToolsLimits> | undefined): string {
   return LIMIT_KEYS.map((key) => String(limits?.[key] ?? '')).join('|')
 }
@@ -175,29 +191,46 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const floating = placement === 'floating'
   const [ownOpen, setOwnOpen] = useState(false)
   const shown = !floating || (open ?? ownOpen)
-  const returnFocus = useRef(false)
   const wasShown = useRef(shown)
+  /** The popover element, kept after React detaches its ref, so FocusWatch can read it during removal. */
+  const popoverRef = useRef<HTMLDivElement | null>(null)
+  const keepPopover = useCallback((node: HTMLDivElement | null) => {
+    if (node) popoverRef.current = node
+  }, [])
+  /** Whether focus was inside the popover as it was taken down. */
+  const focusWasInside = useRef(false)
+  const noteFocus = useCallback((inside: boolean) => {
+    focusWasInside.current = inside
+  }, [])
 
   const setOpen = (next: boolean) => {
     if (open === undefined) setOwnOpen(next)
     onOpenChange?.(next)
   }
-  const close = () => {
-    returnFocus.current = true
-    setOpen(false)
-  }
+  const close = () => setOpen(false)
 
   useEffect(() => {
     if (!floating) return
     if (shown && !wasShown.current) inputRef.current?.focus()
-    if (!shown && wasShown.current && returnFocus.current) launcherRef.current?.focus()
-    if (!shown) returnFocus.current = false
+    if (!shown && wasShown.current) {
+      session?.setTyping(false)
+      if (focusWasInside.current) launcherRef.current?.focus()
+    }
+    focusWasInside.current = false
     wasShown.current = shown
-  }, [floating, shown])
+  }, [floating, shown, session])
 
+  const pinned = useRef(true)
+  useEffect(() => {
+    if (shown) pinned.current = true
+  }, [shown])
+  const onLogScroll = () => {
+    const log = logRef.current
+    if (log) pinned.current = log.scrollHeight - log.scrollTop - log.clientHeight <= PINNED_SLACK_PX
+  }
   useEffect(() => {
     const log = logRef.current
-    if (log) log.scrollTop = log.scrollHeight
+    if (log && pinned.current) log.scrollTop = log.scrollHeight
   }, [messages, prompt, shown])
 
   const [draft, setDraft] = useState('')
@@ -250,7 +283,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
           </button>
         ) : null}
       </div>
-      <div ref={logRef} className="ov-assistant-log" role="log" aria-live="polite" aria-label="Conversation">
+      <div ref={logRef} className="ov-assistant-log" role="log" aria-live="polite" aria-label="Conversation" onScroll={onLogScroll}>
         {messages.map((message, index) => (
           <Message key={index} message={message} />
         ))}
@@ -300,11 +333,6 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
     <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} onKeyDown={onRootKeyDown}>
       {floating ? (
         <>
-          {shown ? (
-            <div id={panelId} role="dialog" aria-labelledby={titleId} className="ov-assistant-popover">
-              <div className="ov-assistant-panel">{body}</div>
-            </div>
-          ) : null}
           <button
             ref={launcherRef}
             type="button"
@@ -315,6 +343,12 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
           >
             <Pencil state={pencil} />
           </button>
+          {shown ? (
+            <div ref={keepPopover} id={panelId} role="dialog" aria-labelledby={titleId} className="ov-assistant-popover">
+              <FocusWatch within={popoverRef} report={noteFocus} />
+              <div className="ov-assistant-panel">{body}</div>
+            </div>
+          ) : null}
         </>
       ) : (
         <section aria-labelledby={titleId} className="ov-assistant-panel">

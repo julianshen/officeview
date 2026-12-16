@@ -98,17 +98,8 @@ function historyOf(entry: Entry): AssistantMessage {
 }
 
 /** Resolves when `work` settles or `signal` aborts, whichever comes first. */
-function untilAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
-  return new Promise((resolve) => {
-    const onAbort = () => resolve()
-    signal.addEventListener('abort', onAbort, { once: true })
-    work.then(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    })
-  })
-}
+/** How long a turn waits for the viewer's controller before the agent starts anyway (a large file may still be loading). */
+export const CONTROLLER_WAIT_MS = 1000
 
 function quietly(run: () => unknown): void {
   try {
@@ -383,8 +374,31 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     emit()
   }
 
+  /** Settles when `work` does, when the turn's signal aborts, or after CONTROLLER_WAIT_MS, whichever comes first. */
+  function ready(work: Promise<void>, signal: AbortSignal, onTimeout: () => void): Promise<void> {
+    if (signal.aborted) return Promise.resolve()
+    return new Promise((resolve) => {
+      let handle: ReturnType<typeof setTimeout> | undefined
+      const done = () => {
+        signal.removeEventListener('abort', done)
+        if (handle !== undefined) clearTimer(handle)
+        handle = undefined
+        resolve()
+      }
+      signal.addEventListener('abort', done, { once: true })
+      handle = setTimer(() => {
+        handle = undefined
+        onTimeout()
+        done()
+      }, CONTROLLER_WAIT_MS)
+      work.then(done)
+    })
+  }
+
   async function drive(turn: Turn, user: Entry, acquired: Promise<void>, owned: DocumentTools): Promise<void> {
-    await untilAborted(acquired, turn.signal.signal)
+    await ready(acquired, turn.signal.signal, () => {
+      if (sending === user) sending = null
+    })
     if (!live(turn)) return
     const message = user.role === 'user' ? user.text : ''
     const history: AssistantMessage[] = entries.slice(0, entries.indexOf(user)).map(historyOf)

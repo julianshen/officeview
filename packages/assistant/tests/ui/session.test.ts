@@ -897,3 +897,80 @@ describe('"Not now"', () => {
     expect(session.pencil()).toBe('unsure')
   })
 })
+
+describe('the wait for the controller before the agent', () => {
+  function slowViewer() {
+    const v = fakeViewer()
+    const gate = deferred<ViewerController>()
+    let asked = 0
+    ;(v.ref.current as unknown as { controller: () => Promise<ViewerController> }).controller = () => {
+      asked += 1
+      return gate.promise
+    }
+    return { v, gate, asked: () => asked }
+  }
+
+  it('starts the agent after 1000 ms when controller() never resolves', async () => {
+    const { v } = slowViewer()
+    const agent = vi.fn(async () => 'ok')
+    const { session, clock } = setup(v, agent)
+    session.send('hello')
+    await flush()
+    clock.advance(999)
+    await flush()
+    expect(agent).not.toHaveBeenCalled()
+    clock.advance(1)
+    await flush()
+    expect(agent).toHaveBeenCalledTimes(1)
+    expect(lastAssistant(session)).toMatchObject({ status: 'done', text: 'ok' })
+  })
+
+  it('never calls the agent when Stop comes during the wait', async () => {
+    const { v } = slowViewer()
+    const agent = vi.fn(async () => 'ok')
+    const { session, clock } = setup(v, agent)
+    session.send('hello')
+    await flush()
+    session.stop()
+    clock.advance(1000)
+    await flush()
+    expect(agent).not.toHaveBeenCalled()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(clock.pending()).toBe(0)
+  })
+
+  it('does not wait when there is no viewer', async () => {
+    const v = fakeViewer()
+    v.ref.current = null
+    const agent = vi.fn(async () => 'ok')
+    const { session } = setup(v, agent)
+    session.send('hello')
+    await flush()
+    expect(agent).toHaveBeenCalledTimes(1)
+  })
+
+  it('a controller that arrives after the cap adds no marker, and the next send works', async () => {
+    const { v, gate } = slowViewer()
+    const agent = vi.fn(async () => 'ok')
+    const { session, clock } = setup(v, agent)
+    session.send('one')
+    await flush()
+    clock.advance(1000)
+    await flush()
+    gate.resolve(v.controller)
+    await flush()
+    session.send('two')
+    await flush()
+    expect(agent).toHaveBeenCalledTimes(2)
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+  })
+
+  it('does not hold a timer once the controller arrives first', async () => {
+    const { session, clock } = setup(fakeViewer(), async () => 'ok')
+    session.send('one')
+    await flush()
+    expect(clock.pending()).toBe(1)
+    clock.advance(2000)
+    expect(clock.pending()).toBe(0)
+  })
+})

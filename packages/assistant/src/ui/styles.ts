@@ -249,25 +249,32 @@ export const ASSISTANT_CSS = `
 }
 `
 
-const users = new WeakMap<Document, number>()
+const COUNT = 'data-ov-assistant-users'
 
-function retain(doc: Document): void {
-  users.set(doc, (users.get(doc) ?? 0) + 1)
-  if (doc.head.querySelector('style[data-ov-assistant]')) return
+/**
+ * Adds one user of the stylesheet in `doc`. The count lives on the `<style>` element, so every copy of the package
+ * loaded into the page shares it.
+ */
+export function retainStyles(doc: Document): void {
+  const existing = doc.head.querySelector('style[data-ov-assistant]')
+  if (existing) {
+    existing.setAttribute(COUNT, String((Number(existing.getAttribute(COUNT)) || 0) + 1))
+    return
+  }
   const style = doc.createElement('style')
   style.setAttribute('data-ov-assistant', '')
+  style.setAttribute(COUNT, '1')
   style.textContent = ASSISTANT_CSS
   doc.head.appendChild(style)
 }
 
-function release(doc: Document): void {
-  const left = (users.get(doc) ?? 1) - 1
-  if (left > 0) {
-    users.set(doc, left)
-    return
-  }
-  users.delete(doc)
-  doc.head.querySelector('style[data-ov-assistant]')?.remove()
+/** Removes one user; the last one removes the stylesheet. */
+export function releaseStyles(doc: Document): void {
+  const existing = doc.head.querySelector('style[data-ov-assistant]')
+  if (!existing) return
+  const left = (Number(existing.getAttribute(COUNT)) || 1) - 1
+  if (left > 0) existing.setAttribute(COUNT, String(left))
+  else existing.remove()
 }
 
 /** A layout effect in the browser (styles land before paint), a plain effect where there is no DOM. */
@@ -278,8 +285,8 @@ export function useAssistantStyles(node: { readonly current: Element | null }): 
   useClientLayoutEffect(() => {
     const doc = node.current?.ownerDocument
     if (!doc) return undefined
-    retain(doc)
-    return () => release(doc)
+    retainStyles(doc)
+    return () => releaseStyles(doc)
   }, [node])
 }
 

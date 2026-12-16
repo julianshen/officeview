@@ -21,22 +21,14 @@ export const PENCIL_NAMES: Readonly<Record<PencilState, string>> = {
 
 const token = (name: string, fallback: string) => `var(--ov-color-${name}, ${fallback})`
 
-const BADGE_FILL: Readonly<Record<Exclude<PencilState, 'idle'>, string>> = {
-  listening: token('ring', '#71717a'),
-  thinking: token('muted', '#6b6b74'),
-  working: token('accent', '#18181b'),
-  pointing: token('find-active', '#ca5010'),
-  done: token('selection', '#107c41'),
-  unsure: token('error', '#dc2626'),
-}
-
-const INK: Readonly<Record<Exclude<PencilState, 'idle'>, string>> = {
-  listening: token('surface', '#ffffff'),
-  thinking: token('surface', '#ffffff'),
-  working: token('on-accent', '#fafafa'),
-  pointing: '#ffffff',
-  done: '#ffffff',
-  unsure: token('on-destructive', '#ffffff'),
+/** Badge fill and glyph ink per state: token pairs designed to contrast in both themes. */
+const BADGE: Readonly<Record<Exclude<PencilState, 'idle'>, { fill: string; ink: string }>> = {
+  listening: { fill: token('hover', '#f4f4f5'), ink: token('text', '#09090b') },
+  thinking: { fill: token('hover', '#f4f4f5'), ink: token('text', '#09090b') },
+  working: { fill: token('accent', '#18181b'), ink: token('on-accent', '#fafafa') },
+  pointing: { fill: token('accent', '#18181b'), ink: token('on-accent', '#fafafa') },
+  done: { fill: token('accent', '#18181b'), ink: token('on-accent', '#fafafa') },
+  unsure: { fill: token('destructive', '#dc2626'), ink: token('on-destructive', '#ffffff') },
 }
 
 const GLYPH: Readonly<Record<Exclude<PencilState, 'idle' | 'listening'>, string>> = {
@@ -48,10 +40,10 @@ const GLYPH: Readonly<Record<Exclude<PencilState, 'idle' | 'listening'>, string>
 }
 
 function Badge({ state, moving }: { state: Exclude<PencilState, 'idle'>; moving: boolean }) {
-  const ink = INK[state]
+  const { fill, ink } = BADGE[state]
   return (
     <g className="ov-assistant-pencil-badge" data-state={state} {...(moving ? { 'data-ov-assistant-motion': '' } : {})}>
-      <circle cx="49" cy="15" r="11" style={{ fill: BADGE_FILL[state], stroke: token('surface', '#ffffff') }} strokeWidth="2" />
+      <circle cx="49" cy="15" r="11" style={{ fill, stroke: token('border', '#e4e4e7') }} strokeWidth="2" />
       {state === 'listening' ? (
         <path d="M46 10 q4 5 0 10 M50 7 q6 8 0 16" fill="none" style={{ stroke: ink }} strokeWidth="2" strokeLinecap="round" />
       ) : (

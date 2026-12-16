@@ -564,3 +564,120 @@ describe('server rendering markup', () => {
     expect(document.head.querySelector(STYLE)).not.toBeNull()
   })
 })
+
+describe('review follow-ups', () => {
+  it('the pencil stops listening when the popover closes with text in the textarea', async () => {
+    await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} />)
+    await openPopover()
+    fireEvent.change(textbox(), { target: { value: 'half a question' } })
+    expect(screen.getByRole('img', { name: 'Assistant is listening' })).toBeTruthy()
+    fireEvent.keyDown(textbox(), { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Assistant' })).toBe(pencilButton())
+  })
+
+  it('a host closing the popover while focus is inside it returns focus to the pencil', async () => {
+    const { rerender } = await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} open />)
+    textbox().focus()
+    rerender(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} open={false} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(pencilButton())
+  })
+
+  it('a later host close does not pull focus after an ignored Esc', async () => {
+    const outside = document.createElement('button')
+    outside.textContent = 'elsewhere'
+    document.body.appendChild(outside)
+    try {
+      const onOpenChange = vi.fn()
+      const { rerender } = await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} open onOpenChange={onOpenChange} />)
+      textbox().focus()
+      fireEvent.keyDown(textbox(), { key: 'Escape' })
+      expect(onOpenChange).toHaveBeenLastCalledWith(false)
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      outside.focus()
+      rerender(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} open={false} onOpenChange={onOpenChange} />)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      outside.remove()
+    }
+  })
+
+  function fakeScroll(log: HTMLElement, height: number, client: number, top: number) {
+    let scrollTop = top
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height })
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => client })
+    Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => scrollTop, set: (value: number) => (scrollTop = value) })
+    fireEvent.scroll(log)
+  }
+
+  it('keeps a scrolled-up log where it is when new content arrives', async () => {
+    await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('reply')} />)
+    const dialog = await openPopover()
+    const log = within(dialog).getByRole('log')
+    fakeScroll(log, 1000, 200, 100)
+    await send('hello')
+    expect(log.scrollTop).toBe(100)
+  })
+
+  it('follows new content when the log is at the bottom', async () => {
+    await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('reply')} />)
+    const dialog = await openPopover()
+    const log = within(dialog).getByRole('log')
+    fakeScroll(log, 1000, 200, 798)
+    await send('hello')
+    expect(log.scrollTop).toBe(1000)
+  })
+
+  it('two copies of the package share one stylesheet count', async () => {
+    const first = await import('../../src/ui/styles')
+    vi.resetModules()
+    const second = await import('../../src/ui/styles')
+    expect(second.retainStyles).not.toBe(first.retainStyles)
+    first.retainStyles(document)
+    second.retainStyles(document)
+    expect(document.head.querySelectorAll(STYLE).length).toBe(1)
+    second.releaseStyles(document)
+    expect(document.head.querySelectorAll(STYLE).length).toBe(1)
+    first.releaseStyles(document)
+    expect(document.head.querySelectorAll(STYLE).length).toBe(0)
+  })
+
+  it('every badge glyph contrasts at least 3:1 with its badge in both themes', async () => {
+    const { THEME_DEFAULTS } = await import('../../../../src/styles/tokens')
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const ratio = (a: string, b: string) => {
+      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+      return (hi + 0.05) / (lo + 0.05)
+    }
+    const tokenOf = (value: string) => {
+      const match = /^var\(--ov-color-([a-z-]+),/.exec(value)
+      expect(match, `"${value}" is not a theme token`).not.toBeNull()
+      return match![1] as keyof typeof THEME_DEFAULTS.light
+    }
+    for (const state of ['listening', 'thinking', 'working', 'pointing', 'done', 'unsure'] as const) {
+      const { container, unmount } = render(<Pencil state={state} />)
+      const badge = container.querySelector('.ov-assistant-pencil-badge') as SVGGElement
+      const fill = tokenOf((badge.querySelector('circle') as SVGCircleElement).style.fill)
+      const mark = badge.querySelector('text, path') as SVGElement
+      const ink = tokenOf(mark.style.fill && mark.style.fill !== 'none' ? mark.style.fill : mark.style.stroke)
+      for (const theme of ['light', 'dark'] as const) {
+        const value = ratio(THEME_DEFAULTS[theme][fill], THEME_DEFAULTS[theme][ink])
+        expect(value, `${state} ${theme}: ${ink} on ${fill}`).toBeGreaterThanOrEqual(3)
+      }
+      unmount()
+    }
+  })
+
+  it('puts the pencil before the popover in tab order', async () => {
+    const { container } = await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} />)
+    const dialog = await openPopover()
+    const focusable = [...container.querySelectorAll<HTMLElement>('button, textarea, [tabindex]')]
+    expect(focusable[0]).toBe(pencilButton())
+    expect(dialog.contains(focusable[1])).toBe(true)
+    expect(pencilButton().compareDocumentPosition(dialog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
