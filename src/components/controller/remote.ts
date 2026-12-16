@@ -286,6 +286,14 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     }
     return show
   }
+  const presentFrom = (page: number): number | ViewerError => {
+    const b = ref.current
+    if (!b) return host.up ? notReady() : changed()
+    if (ended(b)) return changed()
+    if (b.type !== 'units' || b.kind() !== 'pptx') return fail('not-supported', 'only a presentation can be shown as a slideshow')
+    const shown = shownUnits(b).indexOf(page)
+    return shown < 0 ? fail('no-such-page', `page ${page} is hidden or does not exist; it is not in the slideshow`) : shown
+  }
   const where = (): ViewerPosition => {
     const b = ref.current
     if (b?.type === 'sheet') return sheets.where()
@@ -434,6 +442,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
 
     where,
     slideshow,
+    presentFrom,
 
     on(listener) {
       listeners.add(listener)

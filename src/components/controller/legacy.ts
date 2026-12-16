@@ -236,6 +236,16 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     return show
   }
 
+  const presentFrom = (page: number): number | ViewerError => {
+    const b = ref.current
+    if (!b) return attached ? changed() : notReady()
+    if (kindOf(b.document) !== 'slides') return fail('not-supported', 'only a presentation can be shown as a slideshow')
+    const count = b.pageCount()
+    if (count === 0) return notReady()
+    if (!Number.isInteger(page) || page < 0 || page >= count) return fail('no-such-page', `page ${page} does not exist; pages are 0 to ${count - 1}`)
+    return page
+  }
+
   return {
     async outline() {
       const first = fresh(await ready(ref.current?.epoch, false))
@@ -383,6 +393,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
 
     where,
     slideshow,
+    presentFrom,
 
     on(listener) {
       listeners.add(listener)

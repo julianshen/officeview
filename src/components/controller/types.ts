@@ -49,5 +49,9 @@ export interface ViewerController {
   where(): ViewerPosition
   /** The running show of this viewer, or null; next, previous, goTo and exit are not gated by a user gesture. */
   slideshow(): ViewerShow | null
+  /**
+   * The `from` that the viewer's `present()` takes to open the show on the deck's 0-based `page`: the page itself on a local deck, its index among the shown slides on a streamed one. A hidden or out-of-range page on a streamed deck, or an out-of-range page on a local one, answers `no-such-page`; a viewer that is not a deck, `not-supported`; a viewer that opened another document, `document-changed`. Optional, so a host's mock of the controller still fits.
+   */
+  presentFrom?(page: number): number | ViewerError
   on(listener: (e: ViewerEvent) => void): () => void
 }

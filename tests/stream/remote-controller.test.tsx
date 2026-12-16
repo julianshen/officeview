@@ -2072,3 +2072,40 @@ describe('slideshow() on a streamed deck', () => {
     act(() => second.exit())
   })
 })
+
+describe('presentFrom() on a streamed document', () => {
+  it('a deck with unit 1 hidden: the index among the shown slides', async () => {
+    const { c } = await mount(fakeDoc({ kind: 'pptx', present: true, hidden: [1] }))
+    expect(c.presentFrom!(0)).toBe(0)
+    expect(c.presentFrom!(2)).toBe(1)
+  })
+
+  it('a deck without hidden units: the page itself', async () => {
+    const { c } = await mount(fakeDoc({ kind: 'pptx', present: true }))
+    for (const page of [0, 1, 2]) expect(c.presentFrom!(page)).toBe(page)
+  })
+
+  it('a hidden or out-of-range page is no-such-page', async () => {
+    const { c } = await mount(fakeDoc({ kind: 'pptx', present: true, hidden: [1] }))
+    for (const bad of [1, 3, 9, -1, 1.5, Number.NaN]) expect(c.presentFrom!(bad)).toMatchObject({ error: 'no-such-page' })
+  })
+
+  it('a docx stream is not-supported', async () => {
+    const { c } = await mount(fakeDoc())
+    expect(c.presentFrom!(0)).toMatchObject({ error: 'not-supported' })
+  })
+
+  it('the session ending: document-changed, saying the session ended', async () => {
+    const doc = fakeDoc({ kind: 'pptx', present: true })
+    const { c } = await mount(doc)
+    expect(c.presentFrom!(0)).toBe(0)
+    await doc.end(new StreamSessionError('revoked'))
+    expect(c.presentFrom!(0)).toEqual({ error: 'document-changed', message: 'the stream session ended; the host must reopen the document' })
+  })
+
+  it('unmounted: document-changed', async () => {
+    const { c, v } = await mount(fakeDoc({ kind: 'pptx', present: true }))
+    v.unmount()
+    expect(c.presentFrom!(0)).toMatchObject({ error: 'document-changed' })
+  })
+})
