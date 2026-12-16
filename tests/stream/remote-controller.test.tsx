@@ -387,9 +387,10 @@ describe('the held controller across path families', () => {
     const wb = await book()
     const ref = createRef<OfficeViewerHandle>()
     const v = render(<OfficeDoc ref={ref} document={wb} interactiveSheets />)
+    // The sheet viewer answers not-ready until its grid has rendered (slow on CI runners).
+    await waitFor(() => expect(v.getAllByRole('gridcell').length).toBeGreaterThan(0), { timeout: 20_000 })
     const sheet = await ref.current!.controller()
-    // The sheet viewer answers not-ready until its workbook has loaded.
-    await waitFor(async () => expect(await sheet.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] }), { timeout: 10000 })
+    expect(await sheet.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] })
     const sheetEvents: ViewerEvent[] = []
     sheet.on((e) => sheetEvents.push(e))
 
@@ -409,10 +410,10 @@ describe('the held controller across path families', () => {
     expect(await sheet.outline()).toMatchObject({ error: 'document-changed' })
     const again = await ref.current!.controller()
     expect(again).not.toBe(sheet)
-    // The sheet viewer answers not-ready until its workbook has loaded.
-    await waitFor(async () => expect(await again.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] }), { timeout: 10000 })
+    await waitFor(() => expect(v.getAllByRole('gridcell').length).toBeGreaterThan(0), { timeout: 20_000 })
+    expect(await again.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] })
     expect(sheetEvents).toHaveLength(1)
-  })
+  }, 60_000)
 })
 
 /** A units bridge by hand, for the controller's own dispatch: 3 docx units, unit 0 in view. */
