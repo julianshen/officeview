@@ -26,7 +26,16 @@ export function show(value: unknown): string {
     case 'function':
       return 'a function'
     default:
-      return value === null ? 'null' : Array.isArray(value) ? 'an array' : 'an object'
+      return value === null ? 'null' : kindOfObject(value as object)
+  }
+}
+
+/** 'an array' or 'an object'; a revoked proxy, whose inspection throws, is 'an object'. */
+function kindOfObject(value: object): string {
+  try {
+    return Array.isArray(value) ? 'an array' : 'an object'
+  } catch {
+    return 'an object'
   }
 }
 

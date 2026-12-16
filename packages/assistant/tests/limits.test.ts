@@ -22,3 +22,12 @@ describe('resolveLimits', () => {
     expect(resolveLimits({ slideshowStartMs: 1e12 }).slideshowStartMs).toBe(2147483647)
   })
 })
+
+describe('textChars floor', () => {
+  it('raises textChars below 2 to 2, so a surrogate pair always fits', () => {
+    expect(resolveLimits({ textChars: 1 }).textChars).toBe(2)
+    expect(resolveLimits({ textChars: 1.9 }).textChars).toBe(2)
+    expect(resolveLimits({ textChars: 2 }).textChars).toBe(2)
+    expect(resolveLimits({ cells: 1 }).cells).toBe(1)
+  })
+})

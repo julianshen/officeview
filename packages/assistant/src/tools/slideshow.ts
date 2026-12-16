@@ -1,5 +1,5 @@
 import type { ViewerController, ViewerError, ViewerShow } from 'officeview'
-import { describeFailure, readMember, withController } from '../errors'
+import { DOCUMENT_CHANGED, describeFailure, readMember, withController } from '../errors'
 import type { ToolContext } from '../run'
 import type { ToolError, ToolInputs } from '../types'
 import { noSuchSlide } from './messages'
@@ -88,25 +88,19 @@ function hookFailure(failure: unknown, slide: number | undefined): ToolError {
 }
 
 /**
- * Looks for a running show every SHOW_POLL_MS through a freshly acquired controller, until one appears (`found`
- * resolves with its 1-based slide) or `stop()` is called. A controller() that rejects is tried again next time.
+ * Looks for a running show on `controller` every SHOW_POLL_MS, until one appears (`found` resolves with its 1-based
+ * slide) or `stop()` is called.
  */
-function watchForShow(ctx: ToolContext): { found: Promise<number>; stop(): void } {
+function watchForShow(controller: ViewerController): { found: Promise<number>; stop(): void } {
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const look = async (): Promise<number | undefined> => {
-    const handle = ctx.viewerRef.current
-    const controller = handle ? await handle.controller().catch(() => undefined) : undefined
-    const show = controller && !stopped ? await runningShow(controller) : null
-    return show ? show.page + 1 : undefined
-  }
   const found = new Promise<number>((resolve) => {
     const tick = () => {
       timer = undefined
-      look().then(
-        (slide) => {
+      runningShow(controller).then(
+        (show) => {
           if (stopped) return
-          if (slide !== undefined) resolve(slide)
+          if (show) resolve(show.page + 1)
           else timer = setTimeout(tick, SHOW_POLL_MS)
         },
         () => {
@@ -126,9 +120,9 @@ function watchForShow(ctx: ToolContext): { found: Promise<number>; stop(): void 
 }
 
 async function showAppears(ctx: ToolContext): Promise<unknown> {
-  return withController(ctx, async (fresh) => {
+  return withController(ctx, async (bound) => {
     for (let poll = 0; poll <= APPEAR_POLLS; poll += 1) {
-      const show = await runningShow(fresh)
+      const show = await runningShow(bound)
       if (show) return { slide: show.page + 1, presenting: true }
       if (poll < APPEAR_POLLS) await pause(APPEAR_POLL_MS)
     }
@@ -146,14 +140,23 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
   if (!request) return pressPresent('This page cannot start a slideshow by itself.')
   const abort = new AbortController()
   const asked = new Promise<unknown>((resolve) => resolve(request(slide === undefined ? { signal: abort.signal } : { from: slide - 1, signal: abort.signal })))
-  const watch = watchForShow(ctx)
-  let outcome: { hook: unknown } | { shown: number } | typeof TIMED_OUT
+  const watch = watchForShow(controller)
+  const swapped = ctx.binding ? ctx.binding.whenChanged.then(() => ({ swapped: true as const })) : new Promise<never>(() => undefined)
+  let outcome: { hook: unknown } | { shown: number } | { swapped: true } | typeof TIMED_OUT
   try {
-    outcome = await withTimeout(Promise.race([asked.then((hook) => ({ hook })), watch.found.then((shown) => ({ shown }))]), ctx.limits.slideshowStartMs)
+    outcome = await withTimeout(Promise.race([asked.then((hook) => ({ hook })), watch.found.then((shown) => ({ shown })), swapped]), ctx.limits.slideshowStartMs)
   } catch (failure) {
+    if (ctx.binding?.changed()) {
+      abort.abort()
+      return DOCUMENT_CHANGED
+    }
     return hookFailure(failure, slide)
   } finally {
     watch.stop()
+  }
+  if (outcome !== TIMED_OUT && 'swapped' in outcome) {
+    abort.abort()
+    return DOCUMENT_CHANGED
   }
   if (outcome === TIMED_OUT) {
     abort.abort()
@@ -162,6 +165,10 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
   if ('shown' in outcome) {
     abort.abort()
     return { slide: outcome.shown, presenting: true }
+  }
+  if (ctx.binding?.changed()) {
+    abort.abort()
+    return DOCUMENT_CHANGED
   }
   if (outcome.hook !== 'started') return pressPresent('The person did not start the slideshow.')
   return showAppears(ctx)

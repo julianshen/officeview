@@ -243,7 +243,7 @@ describe('slideshow start', () => {
     const v = deck(null, { slideshow: () => running })
     expect(await tools(v, { requestSlideshow: hook }).run('slideshow', { action: 'start', slide: 4 })).toEqual({ slide: 4, presenting: true })
     expect(hook).toHaveBeenCalledWith({ from: 3, signal: expect.any(AbortSignal) })
-    expect(v.acquired()).toBe(2)
+    expect(v.acquired()).toBe(1)
   })
 
   it('hands the hook an empty options object without a slide', async () => {
@@ -308,30 +308,35 @@ describe('slideshow start', () => {
     expect(await pending).toMatchObject({ error: 'needs-user' })
   })
 
-  it('answers the slide of the freshly acquired controller after a document swap', async () => {
+  it('answers document-changed when the host swaps the document before the hook resolves started', async () => {
     const old = deck(null)
     const fake = fakeShow(2)
     const fresh = deck(fake.show)
-    const ref = { current: old.ref.current }
-    const t = createDocumentTools(ref, {
-      requestSlideshow: async () => {
-        ref.current = fresh.ref.current
+    let signal: AbortSignal | undefined
+    const t = createDocumentTools(old.asRef(), {
+      requestSlideshow: async (opts) => {
+        signal = opts.signal
+        old.swapTo(fresh)
         return 'started'
       },
     })
-    expect(await t.run('slideshow', { action: 'start' })).toEqual({ slide: 3, presenting: true })
-    expect(fresh.acquired()).toBe(1)
+    expect(await t.run('slideshow', { action: 'start' })).toMatchObject({ error: 'document-changed' })
+    expect(fresh.acquired()).toBe(0)
+    expect(fresh.calls.slideshow).toEqual([])
+    expect(signal?.aborted).toBe(true)
   })
 
-  it('answers no-viewer when the viewer went away while waiting', async () => {
-    const ref = { current: deck(null).ref.current as ReturnType<typeof deck>['ref']['current'] }
+  it('answers document-changed when the viewer went away while waiting', async () => {
+    const v = deck(null)
+    const ref = { current: v.ref.current }
     const t = createDocumentTools(ref, {
       requestSlideshow: async () => {
         ref.current = null
+        v.emit({ type: 'document', source: 'user' })
         return 'started'
       },
     })
-    expect(await t.run('slideshow', { action: 'start' })).toMatchObject({ error: 'no-viewer' })
+    expect(await t.run('slideshow', { action: 'start' })).toMatchObject({ error: 'document-changed' })
   })
 
   describe('a hook that rejects', () => {
@@ -488,17 +493,18 @@ describe('slideshow start while waiting for the hook', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('polls every 250 ms from a freshly acquired controller', async () => {
+  it('polls the controller bound at submit every 250 ms and acquires no other', async () => {
     vi.useFakeTimers()
     const v = deck(null)
     const t = tools(v, { requestSlideshow: () => new Promise(() => undefined), limits: { slideshowStartMs: 1000 } })
     const pending = t.run('slideshow', { action: 'start' })
     await vi.advanceTimersByTimeAsync(0)
-    const before = v.acquired()
+    const before = v.calls.slideshow.length
     await vi.advanceTimersByTimeAsync(750)
-    expect(v.acquired() - before).toBe(3)
+    expect(v.calls.slideshow.length - before).toBe(3)
     await vi.advanceTimersByTimeAsync(250)
     expect(await pending).toMatchObject({ error: 'needs-user' })
+    expect(v.acquired()).toBe(1)
   })
 
   it('aborts the hook on timeout and leaves no timer', async () => {
@@ -533,26 +539,25 @@ describe('slideshow start while waiting for the hook', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('keeps polling through a controller() that rejects while the viewer loads', async () => {
+  it('a show the person starts on a new document after a swap is not reported: document-changed, hook aborted, no timer', async () => {
     vi.useFakeTimers()
+    const old = deck(null)
     const fake = fakeShow(0)
-    let shown = false
-    const v = deck(null, { slideshow: () => (shown ? fake.show : null) })
-    let calls = 0
-    const ref = {
-      current: {
-        controller: () => {
-          calls += 1
-          return calls === 2 ? Promise.reject(new Error('not-ready: loading')) : Promise.resolve(v.controller)
-        },
-      } as unknown as NonNullable<typeof v.ref.current>,
-    }
-    const t = createDocumentTools(ref, { requestSlideshow: () => new Promise(() => undefined) })
+    const fresh = deck(fake.show)
+    let signal: AbortSignal | undefined
+    const t = createDocumentTools(old.asRef(), {
+      requestSlideshow: (opts) => {
+        signal = opts.signal
+        return new Promise(() => undefined)
+      },
+    })
     const pending = t.run('slideshow', { action: 'start' })
-    await vi.advanceTimersByTimeAsync(250)
-    expect(calls).toBe(2)
-    shown = true
-    await vi.advanceTimersByTimeAsync(250)
-    expect(await pending).toEqual({ slide: 1, presenting: true })
+    await vi.advanceTimersByTimeAsync(300)
+    old.swapTo(fresh)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    expect(signal?.aborted).toBe(true)
+    expect(fresh.calls.slideshow).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

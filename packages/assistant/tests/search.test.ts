@@ -200,11 +200,11 @@ describe('show_match', () => {
     expect(result).toEqual({ match: 4, sheet_number: 3 })
   })
 
-  it('passes no-such-match and search-changed through', async () => {
-    for (const code of ['no-such-match', 'search-changed'] as const) {
-      const v = fakeViewer({ showMatch: async () => ({ error: code, message: `m ${code}` }) })
-      expect(await tools(v).run('show_match', { match: 9 })).toEqual({ error: code, message: `m ${code}` })
-    }
+  it('passes no-such-match through, and answers search-changed with its own message', async () => {
+    const missing = fakeViewer({ showMatch: async () => ({ error: 'no-such-match', message: 'm no-such-match' }) })
+    expect(await tools(missing).run('show_match', { match: 9 })).toEqual({ error: 'no-such-match', message: 'm no-such-match' })
+    const changed = fakeViewer({ showMatch: async () => ({ error: 'search-changed', message: 'm search-changed' }) })
+    expect(await tools(changed).run('show_match', { match: 9 })).toMatchObject({ error: 'search-changed', message: expect.stringMatching(/person changed the search/) })
   })
 })
 

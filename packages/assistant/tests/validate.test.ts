@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { createDefinitions } from '../src/definitions'
 import { DEFAULT_LIMITS } from '../src/limits'
 import { createRun, type ToolHandlers } from '../src/run'
+import { fakeViewer } from './fake'
 
 const NAMES = ['get_outline', 'get_text', 'get_cells', 'search', 'show_match', 'go_to', 'slideshow']
 const reachedHandler = { error: 'not-ready', message: 'not implemented', retry: true }
 const stubs = Object.fromEntries(NAMES.map((n) => [n, async () => reachedHandler])) as unknown as ToolHandlers
-const tools = { run: createRun({ viewerRef: { current: null }, limits: DEFAULT_LIMITS, options: {} }, createDefinitions(DEFAULT_LIMITS), stubs) }
+const tools = { run: createRun({ viewerRef: fakeViewer().asRef(), limits: DEFAULT_LIMITS, options: {} }, createDefinitions(DEFAULT_LIMITS), stubs) }
 
 const valid: Record<string, unknown[]> = {
   get_outline: [{}],
@@ -216,7 +217,7 @@ describe('integers and plain objects', () => {
 })
 
 describe('handlers only see validated input', () => {
-  const ctx = { viewerRef: { current: null }, limits: DEFAULT_LIMITS, options: {} }
+  const ctx = { viewerRef: fakeViewer().asRef(), limits: DEFAULT_LIMITS, options: {} }
   const defs = createDefinitions(DEFAULT_LIMITS)
 
   function spied() {

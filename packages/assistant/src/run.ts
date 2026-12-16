@@ -1,6 +1,6 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
-import { clip, readMember, toToolError } from './errors'
+import { bind, clip, isBinding, readMember, toToolError, type Binding } from './errors'
 import { createQueue } from './queue'
 import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
@@ -14,6 +14,8 @@ export interface ToolContext {
   viewerRef: ViewerRef
   limits: DocumentToolsLimits
   options: DocumentToolsOptions
+  /** The document this call was made on; set by `run` for every call that passed validation. */
+  binding?: Binding
 }
 
 export type ToolHandlers = { [K in ToolName]: (ctx: ToolContext, input: ToolInputs[K]) => Promise<unknown> }
@@ -51,7 +53,7 @@ export function createRun(
 ): (name: string, input: unknown) => Promise<unknown> {
   const byName = new Map(definitions.map((d) => [d.name, d]))
   const queue = createQueue()
-  return async (name, input) => capped(await dispatch(name, input))
+  return async (name, input) => capped(await dispatch(name, input).catch(toToolError))
 
   async function dispatch(name: string, input: unknown): Promise<unknown> {
     const def = typeof name === 'string' ? byName.get(name) : undefined
@@ -62,10 +64,15 @@ export function createRun(
     const checked = validateInput(def, input)
     if (!checked.ok) return checked.error
     const handler = handlers[def.name as ToolName] as (ctx: ToolContext, input: unknown) => Promise<unknown>
+    const binding = await bind(ctx.viewerRef)
+    if (!isBinding(binding)) return binding
+    const bound: ToolContext = { ...ctx, binding }
     try {
-      return await (movesView(def.name, checked.input) ? queue.enqueue(() => handler(ctx, checked.input)) : handler(ctx, checked.input))
+      return await (movesView(def.name, checked.input) ? queue.enqueue(() => handler(bound, checked.input)) : handler(bound, checked.input))
     } catch (failure) {
       return toToolError(failure)
+    } finally {
+      binding.release()
     }
   }
 }

@@ -1,4 +1,4 @@
-import type { OfficeViewerHandle, ViewerController, ViewerPosition } from 'officeview'
+import type { OfficeViewerHandle, ViewerController, ViewerEvent, ViewerPosition } from 'officeview'
 import type { ViewerRef } from '../src/types'
 
 export type ControllerMethod = keyof ViewerController
@@ -10,6 +10,12 @@ export interface FakeViewer {
   controller: ViewerController
   acquired(): number
   asRef(): ViewerRef
+  /** Sends `event` to every listener subscribed through this controller's on(). */
+  emit(event: ViewerEvent): void
+  /** How many listeners are subscribed through on() right now. */
+  listening(): number
+  /** The host opens another document: this controller emits `document`, and the handle hands out `next`'s controller. */
+  swapTo(next: FakeViewer): void
 }
 
 const METHODS: ControllerMethod[] = ['outline', 'text', 'cells', 'search', 'showMatch', 'clearSearch', 'goTo', 'where', 'slideshow', 'on']
@@ -32,7 +38,14 @@ function defaults(): ViewerController {
 }
 
 export function fakeViewer(overrides: Partial<ViewerController> = {}): FakeViewer {
-  const base = { ...defaults(), ...overrides }
+  const listeners = new Set<(e: ViewerEvent) => void>()
+  const subscribe = (listener: (e: ViewerEvent) => void) => {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+  const base = { ...defaults(), on: subscribe, ...overrides }
   const calls = Object.fromEntries(METHODS.map((m) => [m, []])) as unknown as FakeCalls
   const controller = Object.fromEntries(
     METHODS.map((method) => [
@@ -44,12 +57,28 @@ export function fakeViewer(overrides: Partial<ViewerController> = {}): FakeViewe
     ]),
   ) as unknown as ViewerController
   let acquired = 0
+  let current: ViewerController = controller
   const handle = {
     controller: async () => {
       acquired += 1
-      return controller
+      return current
     },
   } as unknown as OfficeViewerHandle
   const ref = { current: handle as OfficeViewerHandle | null }
-  return { ref, calls, controller, acquired: () => acquired, asRef: () => ref }
+  const emit = (event: ViewerEvent) => {
+    for (const listener of [...listeners]) listener(event)
+  }
+  return {
+    ref,
+    calls,
+    controller,
+    acquired: () => acquired,
+    asRef: () => ref,
+    emit,
+    listening: () => listeners.size,
+    swapTo(next) {
+      current = next.controller
+      emit({ type: 'document', source: 'user' })
+    },
+  }
 }

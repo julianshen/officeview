@@ -267,6 +267,27 @@ describe('a pptx', () => {
     await settle()
   })
 
+  test('a call queued behind a waiting start stays with the deck: after the host opens a docx both answer document-changed', FIRST_PAINT_TEST, async () => {
+    const { ui, ref } = await mountDeck()
+    let signal: AbortSignal | undefined
+    const tools = createDocumentTools(ref, {
+      requestSlideshow: (opts) => {
+        signal = opts.signal
+        return new Promise(() => undefined)
+      },
+    })
+    const start = tools.run('slideshow', { action: 'start' })
+    const read = tools.run('get_text', { slide: 1, reveal: true })
+    await settle()
+    const doc = await foxDoc()
+    ui.rerender(<OfficeDoc ref={ref} document={doc} />)
+    await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBeGreaterThanOrEqual(2), FIRST_PAINT_WAIT)
+    expect(await start).toMatchObject({ error: 'document-changed' })
+    expect(await read).toMatchObject({ error: 'document-changed' })
+    expect(signal?.aborted).toBe(true)
+    expect(await tools.run('get_outline', {})).toMatchObject({ kind: 'document' })
+  })
+
   test('start with a hook the person dismisses answers needs-user', FIRST_PAINT_TEST, async () => {
     const { ref } = await mountDeck()
     const tools = createDocumentTools(ref, { requestSlideshow: async () => 'dismissed' })

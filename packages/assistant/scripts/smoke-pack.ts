@@ -22,8 +22,15 @@ import { BUILD_MARKER, PEER, buildPackage, emitOfficeviewTypes } from './build-p
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
 
+/** Environment for npm: its cache and logs go under the run's temp root, and it checks for no updates. */
+let npmEnv: NodeJS.ProcessEnv = process.env
+
+function useTempRoot(temp: string): void {
+  npmEnv = { ...process.env, npm_config_cache: join(temp, 'npm-cache'), npm_config_logs_dir: join(temp, 'npm-logs'), npm_config_update_notifier: 'false' }
+}
+
 function run(command: string, args: string[], cwd: string): { status: number | null; out: string } {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8' })
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: npmEnv })
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}${result.error?.message ?? ''}` }
 }
 
@@ -31,6 +38,15 @@ function must(command: string, args: string[], cwd: string): string {
   const { status, out } = run(command, args, cwd)
   if (status !== 0) throw new Error(`${command} ${args.join(' ')} exited ${status}:\n${out}`)
   return out
+}
+
+/** Refuses a directory that is not a build of build-package.ts, or whose manifest declares scripts, before npm reads it. */
+function assertPackable(packDir: string): void {
+  if (!existsSync(join(packDir, BUILD_MARKER))) throw new Error(`${packDir} has no ${BUILD_MARKER}; is it a build-package.ts build?`)
+  const manifestPath = join(packDir, 'package.json')
+  if (!existsSync(manifestPath)) throw new Error(`${packDir} has no package.json`)
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
+  if (manifest.scripts !== undefined) throw new Error(`${manifestPath} declares scripts; refusing to pack it`)
 }
 
 const gitStatus = (): string => must('git', ['status', '--short'], repoRoot)
@@ -56,6 +72,7 @@ const controller = {
   where: () => ({ kind: 'document', page: 0, count: 2, presenting: false }),
   goTo: async () => ({ kind: 'document', page: 1, count: 2, presenting: false }),
   slideshow: () => null,
+  on: () => () => undefined,
 }
 const tools = createDocumentTools({ current: { controller: async () => controller } }, { limits: { textChars: 5 } })
 expect('outline', await tools.run('get_outline', {}), { kind: 'document', count: 2, copy_allowed: true, headings: [{ level: 1, text: 'Intro' }], truncated: false })
@@ -138,7 +155,7 @@ function checkDeclarations(installed: string): string {
 }
 
 function checkFiles(packDir: string, temp: string): string {
-  const listing = JSON.parse(must('npm', ['pack', packDir, '--dry-run', '--json'], temp)) as Array<{ files: Array<{ path: string }> }>
+  const listing = JSON.parse(must('npm', ['pack', packDir, '--dry-run', '--json', '--ignore-scripts'], temp)) as Array<{ files: Array<{ path: string }> }>
   const paths = listing[0].files.map(file => file.path)
   const leaked = paths.filter(path => /^(src|tests|scripts)\//.test(path))
   if (leaked.length > 0) throw new Error(`the tarball lists ${leaked.join(', ')}`)
@@ -160,6 +177,7 @@ function installPeer(consumer: string, officeviewTypes: string): void {
 
 async function main(before: string): Promise<number> {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'assistant-smoke-')))
+  useTempRoot(temp)
   try {
     const officeviewTypes = join(temp, 'officeview-types')
     emitOfficeviewTypes(officeviewTypes)
@@ -169,11 +187,11 @@ async function main(before: string): Promise<number> {
       const built = await buildPackage(packDir, { officeviewTypes })
       console.log(`built ${packDir}: ${built.files.length} files, ${built.bytes} bytes`)
     }
-    if (!existsSync(join(packDir, 'package.json'))) throw new Error(`${packDir} has no package.json`)
+    assertPackable(packDir)
 
     const packs = join(temp, 'packs')
     mkdirSync(packs)
-    const packed = JSON.parse(must('npm', ['pack', packDir, '--pack-destination', packs, '--json'], temp)) as Array<{ unpackedSize: number }>
+    const packed = JSON.parse(must('npm', ['pack', packDir, '--pack-destination', packs, '--json', '--ignore-scripts'], temp)) as Array<{ unpackedSize: number }>
     const tarballs = readdirSync(packs).filter(name => name.endsWith('.tgz'))
     if (tarballs.length !== 1) throw new Error(`npm pack wrote ${tarballs.length} tarballs: ${tarballs.join(', ')}`)
     const tarballFile = join(packs, tarballs[0])
@@ -182,7 +200,7 @@ async function main(before: string): Promise<number> {
     const consumer = join(temp, 'consumer')
     mkdirSync(consumer)
     writeFileSync(join(consumer, 'package.json'), `${JSON.stringify({ type: 'module', private: true }, null, 2)}\n`)
-    must('npm', ['install', tarballFile, '--offline', '--legacy-peer-deps', '--no-audit', '--no-fund', '--cache', join(temp, 'npm-cache')], consumer)
+    must('npm', ['install', tarballFile, '--offline', '--legacy-peer-deps', '--no-audit', '--no-fund', '--ignore-scripts'], consumer)
     installPeer(consumer, officeviewTypes)
     const installed = realpathSync(join(consumer, 'node_modules', '@officeview', 'assistant'))
 

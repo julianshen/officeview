@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest'
+import type { ViewerError } from 'officeview'
+import { createDocumentTools } from '../src/index'
+import { fakeViewer } from './fake'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve()
+}
+
+/** Deck A whose first go_to waits on `gate`, so later view-moving calls queue behind it. */
+function slowDeck(gate: Promise<void>) {
+  return fakeViewer({
+    outline: async () => ({ kind: 'slides', count: 5, copyAllowed: true }),
+    goTo: async () => {
+      await gate
+      return { kind: 'slides', page: 0, count: 5, presenting: false }
+    },
+    text: async () => ({ text: 'text of deck A' }),
+  })
+}
+
+describe('a call stays with the document open when it was made', () => {
+  it('a queued get_text { reveal: true } across a swap answers document-changed and never reaches either controller', async () => {
+    const gate = deferred<void>()
+    const a = slowDeck(gate.promise)
+    const b = fakeViewer({ text: async () => ({ text: 'text of deck B' }) })
+    const tools = createDocumentTools(a.asRef())
+    const first = tools.run('go_to', { slide: 1 })
+    const read = tools.run('get_text', { slide: 1, reveal: true })
+    await settle()
+    a.swapTo(b)
+    gate.resolve()
+    await first
+    expect(await read).toMatchObject({ error: 'document-changed' })
+    expect(b.calls.text).toEqual([])
+    expect(a.calls.text).toEqual([])
+    expect(b.acquired()).toBe(0)
+  })
+
+  it('a queued go_to across a swap answers document-changed and does not move the new document', async () => {
+    const gate = deferred<void>()
+    const a = slowDeck(gate.promise)
+    const b = fakeViewer()
+    const tools = createDocumentTools(a.asRef())
+    const first = tools.run('go_to', { slide: 1 })
+    const second = tools.run('go_to', { slide: 3 })
+    await settle()
+    a.swapTo(b)
+    gate.resolve()
+    expect(await first).toMatchObject({ error: 'document-changed' })
+    expect(await second).toMatchObject({ error: 'document-changed' })
+    expect(a.calls.goTo).toHaveLength(1)
+    expect(b.calls.goTo).toEqual([])
+  })
+
+  it('a read without reveal whose document changes while it runs answers document-changed, not the old answer', async () => {
+    const gate = deferred<void>()
+    const a = fakeViewer({
+      outline: async () => {
+        await gate.promise
+        return { kind: 'document', count: 1, headings: [{ level: 1, text: 'old' }], copyAllowed: true }
+      },
+    })
+    const b = fakeViewer()
+    const pending = createDocumentTools(a.asRef()).run('get_outline', {})
+    await settle()
+    a.swapTo(b)
+    gate.resolve()
+    expect(await pending).toMatchObject({ error: 'document-changed' })
+    expect(b.calls.outline).toEqual([])
+  })
+
+  it('acquires the controller once, at submit, and unsubscribes when the call settles', async () => {
+    const v = fakeViewer()
+    const tools = createDocumentTools(v.asRef())
+    const pending = tools.run('go_to', { page: 1 })
+    expect(v.listening()).toBe(0)
+    await settle()
+    expect(v.acquired()).toBe(1)
+    await pending
+    await settle()
+    expect(v.listening()).toBe(0)
+  })
+
+  it('answers normally when no document event arrives', async () => {
+    const v = fakeViewer({ text: async () => ({ text: 'hello' }) })
+    expect(await createDocumentTools(v.asRef()).run('get_text', { page: 1 })).toEqual({ page: 1, text: 'hello', truncated: false })
+  })
+
+  it('ignores events other than document', async () => {
+    const gate = deferred<void>()
+    const v = fakeViewer({
+      text: async () => {
+        await gate.promise
+        return { text: 'kept' }
+      },
+    })
+    const pending = createDocumentTools(v.asRef()).run('get_text', { page: 1 })
+    await settle()
+    v.emit({ type: 'navigate', page: 0, source: 'user' })
+    v.emit({ type: 'search', query: 'x', total: 0, source: 'user' })
+    gate.resolve()
+    expect(await pending).toEqual({ page: 1, text: 'kept', truncated: false })
+  })
+})
+
+describe('the tools write their own search-changed message', () => {
+  const quoting: ViewerError = { error: 'search-changed', message: 'the find query was changed to "secret merger terms" during the call; search again' }
+
+  it('search does not forward the query the person typed', async () => {
+    const v = fakeViewer({ search: async () => quoting, outline: async () => ({ kind: 'document', count: 1, copyAllowed: false }) })
+    const result = (await createDocumentTools(v.asRef()).run('search', { query: 'q' })) as { error: string; message: string }
+    expect(result.error).toBe('search-changed')
+    expect(result.message).not.toContain('secret merger terms')
+    expect(result.message).toMatch(/person changed the search/)
+  })
+
+  it('show_match does not forward it either', async () => {
+    const v = fakeViewer({ showMatch: async () => quoting })
+    const result = (await createDocumentTools(v.asRef()).run('show_match', { match: 1 })) as { error: string; message: string }
+    expect(result.error).toBe('search-changed')
+    expect(result.message).not.toContain('secret merger terms')
+  })
+})
+
+describe('run never rejects for a strange tool name', () => {
+  it('answers unknown-tool for a revoked proxy', async () => {
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    const result = (await createDocumentTools(fakeViewer().asRef()).run(proxy as never, {})) as { error: string }
+    expect(result.error).toBe('unknown-tool')
+  })
+
+  it('answers unknown-tool for an object whose inspection throws', async () => {
+    const hostile = new Proxy({}, { get: () => { throw new Error('no') }, ownKeys: () => { throw new Error('no') }, getPrototypeOf: () => { throw new Error('no') } })
+    const result = (await createDocumentTools(fakeViewer().asRef()).run(hostile as never, {})) as { error: string }
+    expect(result.error).toBe('unknown-tool')
+  })
+})

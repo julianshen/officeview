@@ -29,11 +29,12 @@ const CODES: ViewerError['error'][] = [
 
 describe('ViewerError results', () => {
   for (const code of CODES) {
-    it(`returns ${code} with its message${code === 'not-ready' || code === 'rate-limited' ? ' and retry: true' : ''}`, async () => {
+    it(`returns ${code} with ${code === 'search-changed' ? 'its own message' : 'its message'}${code === 'not-ready' || code === 'rate-limited' ? ' and retry: true' : ''}`, async () => {
       const v = fakeViewer({ text: async () => ({ error: code, message: `msg ${code}` }) })
       const result = await createDocumentTools(v.asRef()).run('get_text', { page: 1 })
       const retry = code === 'not-ready' || code === 'rate-limited'
-      expect(result).toEqual(retry ? { error: code, message: `msg ${code}`, retry: true } : { error: code, message: `msg ${code}` })
+      if (code === 'search-changed') expect(result).toMatchObject({ error: code, message: expect.stringMatching(/person changed the search/) })
+      else expect(result).toEqual(retry ? { error: code, message: `msg ${code}`, retry: true } : { error: code, message: `msg ${code}` })
     })
   }
 
@@ -218,7 +219,7 @@ describe('the not-ready prefix', () => {
 })
 
 describe('the outer safety net', () => {
-  const ctx = { viewerRef: { current: null }, limits: DEFAULT_LIMITS, options: {} }
+  const ctx = { viewerRef: fakeViewer().asRef(), limits: DEFAULT_LIMITS, options: {} }
   const defs = createDefinitions(DEFAULT_LIMITS)
   const throwing = (failure: () => unknown): ToolHandlers => {
     const handlers = Object.fromEntries(TOOL_NAMES.map((n) => [n, async () => 'ok'])) as unknown as ToolHandlers
