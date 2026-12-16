@@ -242,7 +242,7 @@ describe('slideshow start', () => {
     })
     const v = deck(null, { slideshow: () => running })
     expect(await tools(v, { requestSlideshow: hook }).run('slideshow', { action: 'start', slide: 4 })).toEqual({ slide: 4, presenting: true })
-    expect(hook).toHaveBeenCalledWith({ from: 3 })
+    expect(hook).toHaveBeenCalledWith({ from: 3, signal: expect.any(AbortSignal) })
     expect(v.acquired()).toBe(2)
   })
 
@@ -255,7 +255,7 @@ describe('slideshow start', () => {
     })
     const v = deck(null, { slideshow: () => running })
     expect(await tools(v, { requestSlideshow: hook }).run('slideshow', { action: 'start' })).toEqual({ slide: 1, presenting: true })
-    expect(hook).toHaveBeenCalledWith({})
+    expect(hook).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) })
   })
 
   it('answers no-such-page for a slide beyond the deck before calling the hook', async () => {
@@ -268,7 +268,7 @@ describe('slideshow start', () => {
   it('accepts the last slide of the deck', async () => {
     const hook = vi.fn(async () => 'dismissed' as const)
     await tools(deck(null), { requestSlideshow: hook }).run('slideshow', { action: 'start', slide: 10 })
-    expect(hook).toHaveBeenCalledWith({ from: 9 })
+    expect(hook).toHaveBeenCalledWith({ from: 9, signal: expect.any(AbortSignal) })
   })
 
   it('answers needs-user when the person dismissed the request', async () => {
@@ -413,11 +413,13 @@ describe('slideshow start', () => {
       vi.useFakeTimers()
       const late = deferred<'started' | 'dismissed'>()
       const fake = fakeShow(0)
-      const v = deck(fake.show, { slideshow: vi.fn().mockReturnValueOnce(null).mockReturnValue(fake.show) })
+      let running: ViewerShow | null = null
+      const v = deck(null, { slideshow: () => running })
       const t = tools(v, { requestSlideshow: () => late.promise })
       const pending = t.run('slideshow', { action: 'start' })
       await vi.advanceTimersByTimeAsync(120000)
       expect(await pending).toMatchObject({ error: 'needs-user' })
+      running = fake.show
       const acquired = v.acquired()
       late.resolve('started')
       await vi.advanceTimersByTimeAsync(5000)
@@ -460,5 +462,97 @@ describe('slideshow in the queue', () => {
     await first
     await second
     expect(fake.calls.next).toBe(1)
+  })
+})
+
+describe('slideshow start while waiting for the hook', () => {
+  it('answers the slide of a show the person started another way, aborts the hook and leaves no timer', async () => {
+    vi.useFakeTimers()
+    const fake = fakeShow(2)
+    let running: ViewerShow | null = null
+    let signal: AbortSignal | undefined
+    const v = deck(null, { slideshow: () => running })
+    const t = tools(v, {
+      requestSlideshow: (opts) => {
+        signal = opts.signal
+        return new Promise(() => undefined)
+      },
+    })
+    const pending = t.run('slideshow', { action: 'start' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(signal?.aborted).toBe(false)
+    running = fake.show
+    await vi.advanceTimersByTimeAsync(250)
+    expect(await pending).toEqual({ slide: 3, presenting: true })
+    expect(signal?.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('polls every 250 ms from a freshly acquired controller', async () => {
+    vi.useFakeTimers()
+    const v = deck(null)
+    const t = tools(v, { requestSlideshow: () => new Promise(() => undefined), limits: { slideshowStartMs: 1000 } })
+    const pending = t.run('slideshow', { action: 'start' })
+    await vi.advanceTimersByTimeAsync(0)
+    const before = v.acquired()
+    await vi.advanceTimersByTimeAsync(750)
+    expect(v.acquired() - before).toBe(3)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(await pending).toMatchObject({ error: 'needs-user' })
+  })
+
+  it('aborts the hook on timeout and leaves no timer', async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const t = tools(deck(null), {
+      requestSlideshow: (opts) => {
+        signal = opts.signal
+        return new Promise(() => undefined)
+      },
+    })
+    const pending = t.run('slideshow', { action: 'start' })
+    await vi.advanceTimersByTimeAsync(119999)
+    expect(signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toMatchObject({ error: 'needs-user' })
+    expect(signal?.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stops polling once the hook settles', async () => {
+    vi.useFakeTimers()
+    const hook = deferred<'started' | 'dismissed'>()
+    const v = deck(null)
+    const pending = tools(v, { requestSlideshow: () => hook.promise }).run('slideshow', { action: 'start' })
+    await vi.advanceTimersByTimeAsync(600)
+    hook.resolve('dismissed')
+    expect(await pending).toMatchObject({ error: 'needs-user' })
+    const acquired = v.acquired()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(v.acquired()).toBe(acquired)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps polling through a controller() that rejects while the viewer loads', async () => {
+    vi.useFakeTimers()
+    const fake = fakeShow(0)
+    let shown = false
+    const v = deck(null, { slideshow: () => (shown ? fake.show : null) })
+    let calls = 0
+    const ref = {
+      current: {
+        controller: () => {
+          calls += 1
+          return calls === 2 ? Promise.reject(new Error('not-ready: loading')) : Promise.resolve(v.controller)
+        },
+      } as unknown as NonNullable<typeof v.ref.current>,
+    }
+    const t = createDocumentTools(ref, { requestSlideshow: () => new Promise(() => undefined) })
+    const pending = t.run('slideshow', { action: 'start' })
+    await vi.advanceTimersByTimeAsync(250)
+    expect(calls).toBe(2)
+    shown = true
+    await vi.advanceTimersByTimeAsync(250)
+    expect(await pending).toEqual({ slide: 1, presenting: true })
   })
 })

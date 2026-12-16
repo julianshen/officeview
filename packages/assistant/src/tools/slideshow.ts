@@ -7,6 +7,7 @@ import { noSuchSlide } from './messages'
 const EXIT_WAIT_MS = 2000
 const APPEAR_POLL_MS = 50
 const APPEAR_POLLS = 20
+const SHOW_POLL_MS = 250
 const PERSON_ACTS = new Set(['gesture-required', 'cancelled'])
 const TIMED_OUT = Symbol('timed-out')
 
@@ -86,6 +87,44 @@ function hookFailure(failure: unknown, slide: number | undefined): ToolError {
   return needsUser(message)
 }
 
+/**
+ * Looks for a running show every SHOW_POLL_MS through a freshly acquired controller, until one appears (`found`
+ * resolves with its 1-based slide) or `stop()` is called. A controller() that rejects is tried again next time.
+ */
+function watchForShow(ctx: ToolContext): { found: Promise<number>; stop(): void } {
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const look = async (): Promise<number | undefined> => {
+    const handle = ctx.viewerRef.current
+    const controller = handle ? await handle.controller().catch(() => undefined) : undefined
+    const show = controller && !stopped ? await runningShow(controller) : null
+    return show ? show.page + 1 : undefined
+  }
+  const found = new Promise<number>((resolve) => {
+    const tick = () => {
+      timer = undefined
+      look().then(
+        (slide) => {
+          if (stopped) return
+          if (slide !== undefined) resolve(slide)
+          else timer = setTimeout(tick, SHOW_POLL_MS)
+        },
+        () => {
+          if (!stopped) timer = setTimeout(tick, SHOW_POLL_MS)
+        },
+      )
+    }
+    timer = setTimeout(tick, SHOW_POLL_MS)
+  })
+  return {
+    found,
+    stop() {
+      stopped = true
+      if (timer !== undefined) clearTimeout(timer)
+    },
+  }
+}
+
 async function showAppears(ctx: ToolContext): Promise<unknown> {
   return withController(ctx, async (fresh) => {
     for (let poll = 0; poll <= APPEAR_POLLS; poll += 1) {
@@ -105,17 +144,26 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
   }
   const request = ctx.options.requestSlideshow
   if (!request) return pressPresent('This page cannot start a slideshow by itself.')
-  const asked = new Promise<unknown>((resolve) => resolve(request(slide === undefined ? {} : { from: slide - 1 })))
-  let outcome: unknown
+  const abort = new AbortController()
+  const asked = new Promise<unknown>((resolve) => resolve(request(slide === undefined ? { signal: abort.signal } : { from: slide - 1, signal: abort.signal })))
+  const watch = watchForShow(ctx)
+  let outcome: { hook: unknown } | { shown: number } | typeof TIMED_OUT
   try {
-    outcome = await withTimeout(asked, ctx.limits.slideshowStartMs)
+    outcome = await withTimeout(Promise.race([asked.then((hook) => ({ hook })), watch.found.then((shown) => ({ shown }))]), ctx.limits.slideshowStartMs)
   } catch (failure) {
     return hookFailure(failure, slide)
+  } finally {
+    watch.stop()
   }
   if (outcome === TIMED_OUT) {
+    abort.abort()
     return pressPresent(`Nobody started the slideshow within ${Math.round(ctx.limits.slideshowStartMs / 1000)} seconds.`)
   }
-  if (outcome !== 'started') return pressPresent('The person did not start the slideshow.')
+  if ('shown' in outcome) {
+    abort.abort()
+    return { slide: outcome.shown, presenting: true }
+  }
+  if (outcome.hook !== 'started') return pressPresent('The person did not start the slideshow.')
   return showAppears(ctx)
 }
 

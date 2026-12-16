@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,5 +50,10 @@ describe('assertSafeOutDir', () => {
     symlinkSync(join(repoRoot, 'src'), link, 'dir')
     expect(() => assertSafeOutDir(join(link, 'foo'))).toThrow(new RegExp(`refusing to build into ${realpathSync(join(repoRoot, 'src')).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`))
     expect(() => assertSafeOutDir(link)).toThrow(/refusing to build/)
+  })
+
+  it.skipIf(!existsSync(join(packageDir, 'SRC')))('refuses the package src spelled in another case on a case-insensitive disk', () => {
+    expect(() => assertSafeOutDir(join(packageDir, 'SRC', 'newdir'))).toThrow(/refusing to build/)
+    expect(() => assertSafeOutDir(join(packageDir, 'Src'))).toThrow(/refusing to build/)
   })
 })

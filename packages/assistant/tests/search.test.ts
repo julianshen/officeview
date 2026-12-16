@@ -72,13 +72,26 @@ describe('search', () => {
     expect(result.matches).toEqual([{ match: 1, sheet: 'Data', sheet_number: 1, cell: 'A1' }])
   })
 
-  it('gives sheet_number only for a match without a sheet name on a sheets document', async () => {
+  it('gives sheet_number only for a match without a sheet name on a workbook whose outline names sheets', async () => {
     const v = fakeViewer({
       where: () => at({ kind: 'sheets' }),
+      outline: async () => ({ kind: 'sheets', count: 3, sheets: ['A', 'B', 'C'], copyAllowed: true }),
       search: async (query) => ({ query, total: 1, matches: [{ index: 0, page: 2, cell: 'A1' }] }),
     })
     const result = (await tools(v).run('search', { query: 'q' })) as { matches: Array<Record<string, unknown>> }
     expect(result.matches).toEqual([{ match: 1, sheet_number: 3, cell: 'A1' }])
+    expect(v.calls.outline).toHaveLength(1)
+  })
+
+  it('labels matches by page on a workbook without sheet names (a units-mode stream), asking outline once', async () => {
+    const v = fakeViewer({
+      where: () => at({ kind: 'sheets' }),
+      outline: async () => ({ kind: 'sheets', count: 4, copyAllowed: true }),
+      search: async (query) => ({ query, total: 2, matches: [{ index: 0, page: 2 }, { index: 1, page: 3 }] }),
+    })
+    const result = (await tools(v).run('search', { query: 'q' })) as { matches: Array<Record<string, unknown>> }
+    expect(result.matches).toEqual([{ match: 1, page: 3 }, { match: 2, page: 4 }])
+    expect(v.calls.outline).toHaveLength(1)
   })
 
   it('does not call outline', async () => {
@@ -227,10 +240,29 @@ describe('go_to', () => {
     expect(v.calls.goTo).toEqual([[{ sheet: 1 }]])
   })
 
-  it('omits the sheet name when the controller gave none', async () => {
-    const v = fakeViewer({ goTo: async () => at({ kind: 'sheets', page: 0, count: 1 }) })
+  it('omits the sheet name when the controller gave none on a workbook whose outline names sheets', async () => {
+    const v = fakeViewer({
+      goTo: async () => at({ kind: 'sheets', page: 0, count: 1 }),
+      outline: async () => ({ kind: 'sheets', count: 1, sheets: ['Only'], copyAllowed: true }),
+    })
     const result = (await tools(v).run('go_to', { sheet_number: 1 })) as Record<string, unknown>
     expect(result).toEqual({ kind: 'sheets', sheet_number: 1, count: 1, presenting: false })
+  })
+
+  it('answers page on a workbook without sheet names (a units-mode stream)', async () => {
+    const v = fakeViewer({
+      goTo: async () => at({ kind: 'sheets', page: 1, count: 4 }),
+      where: () => at({ kind: 'sheets', page: 1, count: 4 }),
+      outline: async () => ({ kind: 'sheets', count: 4, copyAllowed: true }),
+    })
+    expect(await tools(v).run('go_to', { page: 2 })).toEqual({ kind: 'sheets', page: 2, count: 4, presenting: false })
+    expect(v.calls.goTo).toEqual([[{ page: 1 }]])
+  })
+
+  it('does not ask outline when the position names its sheet', async () => {
+    const v = fakeViewer({ goTo: async () => at({ kind: 'sheets', page: 1, count: 3, sheet: 'Notes' }) })
+    await tools(v).run('go_to', { sheet: 'Notes' })
+    expect(v.calls.outline).toEqual([])
   })
 
   it('answers a controller no-such-page in 1-based numbers', async () => {
@@ -245,5 +277,16 @@ describe('go_to', () => {
     const v = fakeViewer({ goTo: async () => at({ page: 0 }) })
     const result = await tools(v).run('go_to', { page: 1 })
     expect(JSON.parse(JSON.stringify(result))).toEqual(result)
+  })
+})
+
+describe('show_match on a workbook without sheet names', () => {
+  it('answers the page (a units-mode stream)', async () => {
+    const v = fakeViewer({
+      showMatch: async () => ({ page: 2 }),
+      where: () => at({ kind: 'sheets', page: 2, count: 4 }),
+      outline: async () => ({ kind: 'sheets', count: 4, copyAllowed: true }),
+    })
+    expect(await tools(v).run('show_match', { match: 1 })).toEqual({ match: 1, page: 3 })
   })
 })

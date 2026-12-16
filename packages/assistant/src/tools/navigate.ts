@@ -2,7 +2,7 @@ import type { ViewerTarget } from 'officeview'
 import { withController } from '../errors'
 import type { ToolContext } from '../run'
 import type { ToolInputs } from '../types'
-import { locate } from './locate'
+import { locate, sheetsNamed } from './locate'
 import { oneBased, unitOf, type Unit } from './messages'
 
 export function showMatch(ctx: ToolContext, input: ToolInputs['show_match']): Promise<unknown> {
@@ -11,7 +11,8 @@ export function showMatch(ctx: ToolContext, input: ToolInputs['show_match']): Pr
     if ('error' in shown) return oneBased(shown, { match: input.match, unit: unitOf(controller) }, controller)
     const position = controller.where()
     const sheet = position.page === shown.page ? position.sheet : undefined
-    return { match: input.match, ...locate(position.kind, shown.page, sheet) }
+    const named = position.kind === 'sheets' ? await sheetsNamed(controller, sheet) : true
+    return { match: input.match, ...locate(position.kind, shown.page, sheet, named) }
   })
 }
 
@@ -32,9 +33,10 @@ export function goTo(ctx: ToolContext, input: ToolInputs['go_to']): Promise<unkn
       const sheet = input.sheet !== undefined || input.sheet_number !== undefined ? { name: input.sheet, number: input.sheet_number } : undefined
       return oneBased(position, { page: number === undefined ? undefined : { unit, number }, sheet, unit }, controller)
     }
+    const named = position.kind === 'sheets' ? await sheetsNamed(controller, position.sheet) : true
     const result: Record<string, unknown> = {
       kind: position.kind,
-      ...locate(position.kind, position.page, position.sheet),
+      ...locate(position.kind, position.page, position.sheet, named),
       count: position.count,
       presenting: position.presenting,
     }

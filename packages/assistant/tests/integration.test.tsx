@@ -261,7 +261,7 @@ describe('a pptx', () => {
     const tools = createDocumentTools(ref, { requestSlideshow })
     let started: unknown
     await act(async () => { started = await tools.run('slideshow', { action: 'start', slide: 2 }) })
-    expect(asked).toEqual([{ from: 1 }])
+    expect(asked).toEqual([{ from: 1, signal: expect.any(AbortSignal) }])
     expect(started).toEqual({ slide: 2, presenting: true })
     await act(async () => { await tools.run('slideshow', { action: 'exit' }) })
     await settle()

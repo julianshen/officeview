@@ -16,7 +16,7 @@ export function readMember(source: object, key: string): unknown {
   }
 }
 
-function clip(text: string): string {
+export function clip(text: string): string {
   if (text.length <= MAX_MESSAGE) return text
   const end = text.charCodeAt(MAX_MESSAGE - 2) >= 0xd800 && text.charCodeAt(MAX_MESSAGE - 2) <= 0xdbff ? MAX_MESSAGE - 2 : MAX_MESSAGE - 1
   return `${text.slice(0, end)}…`

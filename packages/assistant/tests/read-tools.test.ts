@@ -49,14 +49,41 @@ describe('get_outline', () => {
     expect(result.truncated).toBe(true)
   })
 
-  it('caps titles and headings each, and does not cap sheets', async () => {
+  it('caps titles, headings and sheets each', async () => {
     const titles = Array.from({ length: 205 }, (_, i) => ({ slide: i, text: `T${i}` }))
     const sheets = Array.from({ length: 300 }, (_, i) => `S${i}`)
     const v = fakeViewer({ outline: async () => ({ kind: 'slides', count: 205, titles, sheets, copyAllowed: true }) })
     const result = (await tools(v).run('get_outline', {})) as { titles: unknown[]; sheets: string[]; truncated: boolean }
     expect(result.titles).toHaveLength(200)
-    expect(result.sheets).toHaveLength(300)
+    expect(result.sheets).toHaveLength(200)
+    expect(result.sheets[199]).toBe('S199')
     expect(result.truncated).toBe(true)
+  })
+
+  it('cuts only the sheets list and says so', async () => {
+    const sheets = Array.from({ length: 5 }, (_, i) => `S${i}`)
+    const v = fakeViewer({ outline: async () => ({ kind: 'sheets', count: 5, sheets, copyAllowed: true }) })
+    expect(await tools(v, { outlineItems: 3 }).run('get_outline', {})).toEqual({ kind: 'sheets', count: 5, copy_allowed: true, sheets: ['S0', 'S1', 'S2'], truncated: true })
+  })
+
+  it('cuts each heading and title text to snippetChars with an ellipsis', async () => {
+    const long = 'h'.repeat(300)
+    const v = fakeViewer({
+      outline: async () => ({ kind: 'slides', count: 1, titles: [{ slide: 0, text: long }, { slide: 1, text: 'short' }], headings: [{ level: 1, text: long }], copyAllowed: true }),
+    })
+    const result = (await tools(v).run('get_outline', {})) as { titles: Array<{ text: string }>; headings: Array<{ text: string }> }
+    expect(result.titles[0].text).toBe(`${'h'.repeat(159)}…`)
+    expect(result.titles[1].text).toBe('short')
+    expect(result.headings[0].text).toBe(`${'h'.repeat(159)}…`)
+    const small = (await tools(v, { snippetChars: 10 }).run('get_outline', {})) as { titles: Array<{ text: string }> }
+    expect(small.titles[0].text).toBe(`${'h'.repeat(9)}…`)
+  })
+
+  it('never splits a surrogate pair when cutting an outline text', async () => {
+    const text = `${'a'.repeat(158)}😀${'b'.repeat(10)}`
+    const v = fakeViewer({ outline: async () => ({ kind: 'document', count: 1, headings: [{ level: 1, text }], copyAllowed: true }) })
+    const result = (await tools(v).run('get_outline', {})) as { headings: Array<{ text: string }> }
+    expect(result.headings[0].text).toBe(`${'a'.repeat(158)}…`)
   })
 
   it('honours limits.outlineItems', async () => {
@@ -279,5 +306,54 @@ describe('get_cells', () => {
   it('answers text-unavailable for a protected document', async () => {
     const v = fakeViewer({ cells: async () => ({ error: 'text-unavailable', message: 'protected' }) })
     expect(await tools(v).run('get_cells', { sheet: 'S', range: 'A1' })).toEqual({ error: 'text-unavailable', message: 'protected' })
+  })
+})
+
+describe('get_cells unavailable', () => {
+  const column = (n: number) => Array.from({ length: n }, (_, i) => ({ ref: `A${i + 1}`, text: `v${i + 1}` }))
+
+  it('keeps only the unavailable refs before the cut, in row-major order, and says truncated', async () => {
+    const v = fakeViewer({
+      cells: async () => ({ sheet: 'S', range: 'A1:C800', cells: column(600), unavailable: ['B10', 'C500', 'B501', 'B600', 'C700'], truncated: false }),
+    })
+    const result = (await tools(v).run('get_cells', { sheet: 'S', range: 'A1:C800' })) as { cells: unknown[]; unavailable: string[]; truncated: boolean }
+    expect(result.cells).toHaveLength(500)
+    expect(result.unavailable).toEqual(['B10', 'C500'])
+    expect(result.truncated).toBe(true)
+  })
+
+  it('caps the unavailable list at limits.cells and says truncated even when no cell was cut', async () => {
+    const unavailable = Array.from({ length: 30 }, (_, i) => `B${i + 1}`)
+    const v = fakeViewer({ cells: async () => ({ sheet: 'S', range: 'A1:B30', cells: column(2), unavailable, truncated: false }) })
+    const result = (await tools(v, { cells: 10 }).run('get_cells', { sheet: 'S', range: 'A1:B30' })) as { cells: unknown[]; unavailable: string[]; truncated: boolean }
+    expect(result.cells).toHaveLength(2)
+    expect(result.unavailable).toEqual(unavailable.slice(0, 10))
+    expect(result.truncated).toBe(true)
+  })
+
+  it('leaves a short unavailable list and truncated alone when nothing was cut', async () => {
+    const v = fakeViewer({ cells: async () => ({ sheet: 'S', range: 'A1:B3', cells: column(3), unavailable: ['B2'], truncated: false }) })
+    expect(await tools(v).run('get_cells', { sheet: 'S', range: 'A1:B3' })).toMatchObject({ unavailable: ['B2'], truncated: false })
+  })
+
+  it('drops an empty unavailable list after the cut', async () => {
+    const v = fakeViewer({ cells: async () => ({ sheet: 'S', range: 'A1:B900', cells: column(600), unavailable: ['B700'], truncated: false }) })
+    const result = (await tools(v).run('get_cells', { sheet: 'S', range: 'A1:B900' })) as Record<string, unknown>
+    expect(Object.keys(result)).not.toContain('unavailable')
+    expect(result.truncated).toBe(true)
+  })
+})
+
+describe('messages are capped', () => {
+  it('cuts a bad-input message that names a very long unknown field to 400 characters', async () => {
+    const result = (await tools(fakeViewer()).run('get_outline', { ['x'.repeat(2000)]: 1 })) as { error: string; message: string }
+    expect(result.error).toBe('bad-input')
+    expect(result.message.length).toBeLessThanOrEqual(400)
+  })
+
+  it('cuts an unknown-tool message for a very long name to 400 characters', async () => {
+    const result = (await tools(fakeViewer()).run('y'.repeat(2000), {})) as { error: string; message: string }
+    expect(result.error).toBe('unknown-tool')
+    expect(result.message.length).toBeLessThanOrEqual(400)
   })
 })

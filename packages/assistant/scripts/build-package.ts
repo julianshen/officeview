@@ -75,7 +75,7 @@ function manifest(): Record<string, unknown> {
 
 /** The real path of `path`, or of its nearest existing ancestor with the rest appended, so symlinks can't hide the repo. */
 function realPath(path: string): string {
-  if (existsSync(path)) return realpathSync(path)
+  if (existsSync(path)) return realpathSync.native(path)
   const parent = dirname(path)
   return parent === path ? path : join(realPath(parent), path.slice(parent.length).replace(/^[\\/]+/, ''))
 }

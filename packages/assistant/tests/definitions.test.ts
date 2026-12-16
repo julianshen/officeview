@@ -150,3 +150,21 @@ describe('tool definitions', () => {
     expect(createDocumentTools({ current: null }).definitions).toEqual(definitions)
   })
 })
+
+describe('definitions say what a running show does', () => {
+  const byName = Object.fromEntries(createDocumentTools({ current: null }).definitions.map((d) => [d.name, d.description]))
+
+  it('slideshow: a step that ends the show answers presenting: false', () => {
+    expect(byName.slideshow).toMatch(/next, previous and go_to answer presenting: false when the step ends the show/)
+  })
+
+  it("go_to: during a show it moves the view behind the show and reports the show's slide; slideshow go_to moves the show", () => {
+    expect(byName.go_to).toContain('behind the show')
+    expect(byName.go_to).toContain('slideshow go_to')
+  })
+
+  it('get_cells: says the unavailable list is capped too', () => {
+    expect(byName.get_cells).toMatch(/unavailable/)
+    expect(byName.get_cells).toMatch(/500 cells and 500 unavailable/)
+  })
+})

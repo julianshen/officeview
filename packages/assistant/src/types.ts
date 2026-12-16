@@ -19,7 +19,7 @@ export interface DocumentToolsLimits {
 
 export interface DocumentToolsOptions {
   limits?: Partial<DocumentToolsLimits>
-  requestSlideshow?: (opts: { from?: number }) => Promise<'started' | 'dismissed'>
+  requestSlideshow?: (opts: { from?: number; signal: AbortSignal }) => Promise<'started' | 'dismissed'>
 }
 
 export interface DocumentTools {

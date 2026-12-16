@@ -1,6 +1,6 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
-import { toToolError } from './errors'
+import { clip, readMember, toToolError } from './errors'
 import { createQueue } from './queue'
 import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
@@ -35,6 +35,15 @@ function movesView(name: string, input: Record<string, unknown>): boolean {
   return ALWAYS_MOVES_VIEW.has(name) || (MOVES_VIEW_WITH_REVEAL.has(name) && input.reveal === true)
 }
 
+/** Every message `run` answers, whoever wrote it, is at most 400 characters. */
+function capped(result: unknown): unknown {
+  if (typeof result !== 'object' || result === null) return result
+  const message = readMember(result, 'message')
+  if (typeof readMember(result, 'error') !== 'string' || typeof message !== 'string') return result
+  const cut = clip(message)
+  return cut === message ? result : { ...result, message: cut }
+}
+
 export function createRun(
   ctx: ToolContext,
   definitions: readonly ToolDefinition[],
@@ -42,7 +51,9 @@ export function createRun(
 ): (name: string, input: unknown) => Promise<unknown> {
   const byName = new Map(definitions.map((d) => [d.name, d]))
   const queue = createQueue()
-  return async (name, input) => {
+  return async (name, input) => capped(await dispatch(name, input))
+
+  async function dispatch(name: string, input: unknown): Promise<unknown> {
     const def = typeof name === 'string' ? byName.get(name) : undefined
     if (!def) {
       const error: ToolError = { error: 'unknown-tool', message: `No tool named ${show(name)}. The tools are: ${TOOL_NAMES.join(', ')}.` }
