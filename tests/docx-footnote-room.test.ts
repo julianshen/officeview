@@ -1,9 +1,10 @@
 // @vitest-environment node
 // The room the body leaves for footnotes: the separator band is one line of the document's separator note paragraph.
 import { createCanvas } from 'canvas'
+import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { OfficePackage } from '../src/core/zip'
-import { createMeasurer, footnoteSeparatorHeightPx } from '../src/docx/layout'
+import { createMeasurer, footnoteSeparatorHeightPx, layoutDocx, type LineBox } from '../src/docx/layout'
 import { singleLineHeightPx } from '../src/docx/line-metrics'
 import { parseDocx } from '../src/docx/parse'
 import { footnoteDocx } from './fixtures/word-footnotes/docs'
@@ -29,5 +30,56 @@ describe('footnote separator height', () => {
     const defaultLine = singleLineHeightPx({ fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt, bold: false, italic: false }, measure)
     expect(footnoteSeparatorHeightPx(bare, measure, defaults, false)).toBe(defaultLine)
     expect(footnoteSeparatorHeightPx(bare, measure, defaults, true)).toBe(defaultLine)
+  })
+})
+
+const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+const PIC_NS = `${NS} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
+const REL_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const FONT = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/>'
+const run = (t: string) => `<w:r><w:rPr>${FONT}</w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`
+const br = `<w:r><w:rPr>${FONT}</w:rPr><w:br/></w:r>`
+const reference = (id: number) => `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${id}"/></w:r>`
+const paragraph = (runs: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${runs}</w:p>`
+
+/** A Letter page document with `body` and the footnotes part `notes`; `files` adds package parts. */
+async function footnoteDocument(body: string, notes: string, files: Record<string, string | Uint8Array> = {}) {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/></Relationships>`)
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+  zip.file('word/footnotes.xml', `<w:footnotes ${PIC_NS}>${notes}</w:footnotes>`)
+  for (const [path, data] of Object.entries(files)) zip.file(path, data)
+  return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+}
+const textOf = (line: LineBox) => line.segs.map(seg => seg.text).join('')
+
+describe('footnote room: notes that do not fit a page', () => {
+  it('a first-line reference to a note taller than any page continues it and ends', async () => {
+    const labels = Array.from({ length: 200 }, (_, i) => `f${String(i + 1).padStart(3, '0')}`)
+    const doc = await footnoteDocument(paragraph(run('Body line') + reference(1)), `<w:footnote w:id="1">${paragraph(labels.map(run).join(br))}</w:footnote>`)
+    const pages = layoutDocx(doc, measure)
+    expect(pages[0].lines.map(textOf).join(' ')).toContain('Body line')
+    const shown = pages.flatMap(page => (page.footnotes?.lines ?? []).map(textOf).map(text => /f\d{3}/.exec(text)?.[0]).filter(label => label !== undefined))
+    expect(shown).toEqual(labels)
+    expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('footnote-overflow')
+  })
+
+  it('a footnote line taller than every page is reported, not looped on', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    // a 2000 pt picture: taller than any Letter page
+    const emu = 2000 * 12700
+    const tall = `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="${emu}"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="${emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    const doc = await footnoteDocument(paragraph(run('Before') + reference(1)) + paragraph(run('After')), `<w:footnote w:id="1">${tall}</w:footnote>`, {
+      'word/_rels/footnotes.xml.rels': `${REL_HEAD}<Relationship Id="rImg1" Type="${REL}/image" Target="media/note.png"/></Relationships>`,
+      'word/media/note.png': png,
+    })
+    const pages = layoutDocx(doc, measure)
+    expect(pages.flatMap(page => page.diagnostics ?? [])).toContain('footnote-overflow')
+    const body = pages.flatMap(page => page.lines.map(textOf)).join(' ')
+    expect(body).toContain('Before')
+    expect(body).toContain('After')
   })
 })

@@ -17,7 +17,7 @@ const MARK_INSET_PT = 0.1
 const PX_TO_PT = 0.75
 
 /** The cases whose every line matches Word today. */
-const DONE = new Set<string>(['A', 'L', 'X'])
+const DONE = new Set<string>(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'U', 'V', 'X', 'Y', 'Z'])
 
 const BODY_LABEL = /(?<![A-Za-z])[A-Z]\d\d(?![\d.])/
 const NOTE_LABEL = /(?<![A-Za-z])[nm][A-Z]\d\d\.\d\d+/
