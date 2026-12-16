@@ -72,16 +72,35 @@ export interface Binding {
   waitForChange(): { changed: Promise<void>; cancel(): void }
 }
 
-/** Reads the generation now, synchronously, and starts acquiring the controller. */
-export function bind(watch: DocumentWatch, viewerRef: ViewerRef): Binding {
+export const DISPOSED: ToolError = {
+  error: 'disposed',
+  message: 'These document tools were disposed by the page; it has to create new ones before any tool can run.',
+}
+
+/** Resolves with DISPOSED when `closed` aborts; never without a signal. */
+function whenClosed(closed: AbortSignal | undefined): Promise<ToolError> {
+  return new Promise((resolve) => {
+    if (!closed) return
+    if (closed.aborted) resolve(DISPOSED)
+    else closed.addEventListener('abort', () => resolve(DISPOSED), { once: true })
+  })
+}
+
+/**
+ * Reads the generation now, synchronously, and starts acquiring the controller. The acquisition answers DISPOSED as
+ * soon as `closed` aborts, even if `controller()` never settles. A call whose own acquisition moved the watch to
+ * another controller is bound to the generation after that move.
+ */
+export function bind(watch: DocumentWatch, viewerRef: ViewerRef, closed?: AbortSignal): Binding {
   let generation = watch.generation()
-  const ready: Promise<ViewerController | ToolError> = watch.acquire(viewerRef).then(
-    (controller) => {
-      generation ??= watch.generation()
+  const acquired: Promise<ViewerController | ToolError> = watch.acquire(viewerRef).then(
+    ({ controller, moved }) => {
+      if (moved || generation === undefined) generation = watch.generation()
       return controller
     },
     (failure: unknown) => (failure === NO_HANDLE ? NO_VIEWER : toToolError(failure)),
   )
+  const ready = closed ? Promise.race([acquired, whenClosed(closed)]) : acquired
   const stale = () => generation !== undefined && watch.generation() !== generation
   return {
     ready,
@@ -114,6 +133,12 @@ export function stale(ctx: ToolContext): boolean {
   return ctx.binding?.stale() ?? false
 }
 
+/** DISPOSED once the tools object was disposed, DOCUMENT_CHANGED once the call's document changed, else undefined. */
+export function halted(ctx: ToolContext): ToolError | undefined {
+  if (ctx.closed?.aborted) return DISPOSED
+  return stale(ctx) ? DOCUMENT_CHANGED : undefined
+}
+
 /**
  * Runs `use` with the call's bound controller. A `document` event before or during `use` answers document-changed,
  * whatever `use` found. Without a binding (a handler called directly), the controller is acquired here.
@@ -123,7 +148,8 @@ export async function withController<R>(ctx: ToolContext, use: (controller: View
   try {
     const controller = await binding.ready
     if (!isController(controller)) return controller
-    if (binding.stale()) return DOCUMENT_CHANGED
+    const stop = halted({ ...ctx, binding })
+    if (stop) return stop
     const result = await use(controller)
     if (binding.stale()) return DOCUMENT_CHANGED
     return shapeOf(result) ?? result

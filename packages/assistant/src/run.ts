@@ -1,6 +1,6 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
-import { bind, clip, readMember, toToolError, type Binding } from './errors'
+import { bind, clip, DISPOSED, readMember, toToolError, type Binding } from './errors'
 import { createQueue, isSlot } from './queue'
 import { createWatch, type DocumentWatch } from './watch'
 import { getCells } from './tools/cells'
@@ -27,10 +27,7 @@ export interface ToolsLife {
   closed?: AbortSignal
 }
 
-export const DISPOSED: ToolError = {
-  error: 'disposed',
-  message: 'These document tools were disposed by the page; it has to create new ones before any tool can run.',
-}
+export { DISPOSED } from './errors'
 
 export type ToolHandlers = { [K in ToolName]: (ctx: ToolContext, input: ToolInputs[K]) => Promise<unknown> }
 
@@ -86,7 +83,7 @@ export function createRun(
     const place = movesView(def.name, checked.input) ? queue.reserve() : undefined
     if (place && !isSlot(place)) return place
     try {
-      const binding = bind(watch, ctx.viewerRef)
+      const binding = bind(watch, ctx.viewerRef, closed)
       const bound: ToolContext = { ...live, binding }
       if (place) await place.start
       const controller = await binding.ready

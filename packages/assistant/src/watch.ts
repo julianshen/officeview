@@ -15,9 +15,11 @@ export interface DocumentWatch {
   waiting(): number
   /**
    * Acquires the viewer's controller. When this is the newest acquisition to resolve and its controller is a different
-   * object from the watched one, the listener moves to it; an older acquisition that resolves later moves nothing.
+   * object from the watched one, the listener moves to it and, if another controller was watched, the generation
+   * advances: the viewer handed off to another document. `moved` says this acquisition moved the listener. An older
+   * acquisition that resolves later moves nothing.
    */
-  acquire(viewerRef: ViewerRef): Promise<ViewerController>
+  acquire(viewerRef: ViewerRef): Promise<{ controller: ViewerController; moved: boolean }>
   /** Removes the listener and stops watching for good. */
   dispose(): void
 }
@@ -45,15 +47,20 @@ export function createWatch(): DocumentWatch {
     previous?.()
   }
 
-  function watch(controller: ViewerController, ticket: number): void {
-    if (disposed || ticket < applied) return
+  function watch(controller: ViewerController, ticket: number): boolean {
+    if (disposed || ticket < applied) return false
     applied = ticket
-    if (controller === watched) return
+    if (controller === watched) return false
+    const handoff = watched !== undefined
     unwatch()
     watched = controller
-    off = controller.on((event) => {
+    const unsubscribe = controller.on((event) => {
       if (event.type === 'document' && watched === controller) bump()
     })
+    if (disposed) unsubscribe()
+    else off = unsubscribe
+    if (handoff) bump()
+    return true
   }
 
   return {
@@ -71,8 +78,7 @@ export function createWatch(): DocumentWatch {
       const handle = viewerRef.current
       if (!handle) throw NO_HANDLE
       const controller = await handle.controller()
-      watch(controller, ticket)
-      return controller
+      return { controller, moved: watch(controller, ticket) }
     },
     dispose() {
       if (disposed) return

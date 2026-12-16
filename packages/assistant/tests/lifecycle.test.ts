@@ -142,3 +142,70 @@ describe('dispose', () => {
     expect(exit).not.toHaveBeenCalled()
   })
 })
+
+describe('handing off to another viewer', () => {
+  it('a navigation queued on A answers document-changed once a call acquires B, and A never sees it', async () => {
+    const gate = deferred<void>()
+    const a = fakeViewer({
+      goTo: async () => {
+        await gate.promise
+        return { kind: 'document', page: 0, count: 3, presenting: false }
+      },
+    })
+    const b = fakeViewer({ outline: async () => ({ kind: 'document', count: 7, copyAllowed: true }) })
+    const ref = { current: a.ref.current }
+    const tools = createDocumentTools(ref)
+    await tools.run('get_outline', {})
+    const first = tools.run('go_to', { page: 1 })
+    const queued = tools.run('go_to', { page: 2 })
+    await settle()
+    ref.current = b.ref.current
+    expect(await tools.run('get_outline', {})).toMatchObject({ kind: 'document', count: 7 })
+    gate.resolve()
+    expect(await first).toMatchObject({ error: 'document-changed' })
+    expect(await queued).toMatchObject({ error: 'document-changed' })
+    expect(a.calls.goTo).toHaveLength(1)
+    expect(b.calls.goTo).toEqual([])
+  })
+})
+
+describe('dispose wakes calls waiting on an acquisition that never settles', () => {
+  it('the queue head and every call behind it answer disposed', async () => {
+    const tools = createDocumentTools({ current: { controller: () => new Promise(() => undefined) } as never })
+    const calls = [tools.run('go_to', { page: 1 }), tools.run('go_to', { page: 2 }), tools.run('get_text', { page: 1 }), tools.run('slideshow', { action: 'next' })]
+    await settle()
+    tools.dispose()
+    for (const answer of await Promise.all(calls)) expect(answer).toMatchObject({ error: 'disposed' })
+  })
+})
+
+describe('slideshow start after dispose', () => {
+  it('a start suspended in outline() never calls the hook once the tools are disposed', async () => {
+    const outline = deferred<ViewerOutline>()
+    const v = fakeViewer({ outline: () => outline.promise, slideshow: () => null })
+    const hook = vi.fn(async () => 'started' as const)
+    const tools = createDocumentTools(v.asRef(), { requestSlideshow: hook })
+    const starting = tools.run('slideshow', { action: 'start' })
+    await settle()
+    tools.dispose()
+    outline.resolve(DECK)
+    expect(await starting).toMatchObject({ error: 'disposed' })
+    expect(hook).not.toHaveBeenCalled()
+  })
+})
+
+describe('dispose called from inside on()', () => {
+  it('still removes the listener that on() returns', async () => {
+    const unsubscribe = vi.fn()
+    const holder: { tools?: ReturnType<typeof createDocumentTools> } = {}
+    const v = fakeViewer({
+      on: () => {
+        holder.tools!.dispose()
+        return unsubscribe
+      },
+    })
+    holder.tools = createDocumentTools(v.asRef())
+    await holder.tools.run('get_outline', {})
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+})
