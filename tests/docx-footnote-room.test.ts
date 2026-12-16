@@ -45,15 +45,24 @@ const paragraph = (runs: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after
 
 /** The body's picture part: given in `files`, the document relates it as `rIdBody`. */
 const BODY_PICTURE = 'word/media/body.png'
-/** A Letter page document with `body` and the footnotes part `notes`; `files` adds package parts, `header` a default header's paragraphs. */
-async function footnoteDocument(body: string, notes: string, files: Record<string, string | Uint8Array> = {}, header?: string) {
+/** Parts the document relates when `files` holds them: endnotes as `rIdEn`, other headers and footers as `rId` + their name (`rIdheader2`, `rIdfooter1`). */
+const relatedParts = (files: Record<string, unknown>) => Object.keys(files).flatMap(path => {
+  if (path === 'word/endnotes.xml') return [`<Relationship Id="rIdEn" Type="${REL}/endnotes" Target="endnotes.xml"/>`]
+  const part = /^word\/((header|footer)\d+)\.xml$/.exec(path)
+  return part && path !== 'word/header1.xml' ? [`<Relationship Id="rId${part[1]}" Type="${REL}/${part[2]}" Target="${part[1]}.xml"/>`] : []
+}).join('')
+/**
+ * A Letter page document with `body` and the footnotes part `notes`; `files` adds package parts, `header` a default
+ * header's paragraphs, `sectPr` more of the last section's properties (references, titlePg).
+ */
+async function footnoteDocument(body: string, notes: string, files: Record<string, string | Uint8Array> = {}, header?: string, sectPr = '') {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
   zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
-  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rIdH" Type="${REL}/header" Target="header1.xml"/>${BODY_PICTURE in files ? `<Relationship Id="rIdBody" Type="${REL}/image" Target="media/body.png"/>` : ''}</Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rIdH" Type="${REL}/header" Target="header1.xml"/>${BODY_PICTURE in files ? `<Relationship Id="rIdBody" Type="${REL}/image" Target="media/body.png"/>` : ''}${relatedParts(files)}</Relationships>`)
   if (header !== undefined) zip.file('word/header1.xml', `<w:hdr ${NS}>${header}</w:hdr>`)
   const headerReference = header === undefined ? '' : '<w:headerReference w:type="default" r:id="rIdH"/>'
-  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${body}<w:sectPr>${headerReference}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${body}<w:sectPr>${headerReference}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>${sectPr}</w:sectPr></w:body></w:document>`)
   zip.file('word/footnotes.xml', `<w:footnotes ${PIC_NS}>${notes}</w:footnotes>`)
   for (const [path, data] of Object.entries(files)) zip.file(path, data)
   return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
@@ -212,5 +221,96 @@ describe('footnote room: a line that rolls onto a page of carried units', () => 
       const noteTop = Math.min(...notes.map(line => line.yPx))
       for (const line of page.lines) expect(line.yPx + line.heightPx).toBeLessThanOrEqual(noteTop - band + PX_TOLERANCE)
     }
+  })
+})
+
+describe('footnote room: a first page with a taller first-page header', () => {
+  // titlePg: a 20-line first-page header; a 560 pt picture note referenced on line 1 fits no room on that page
+  const tallHeader = `<w:hdr ${NS}>${Array.from({ length: 20 }, (_, i) => paragraph(run(`H${i}`))).join('')}</w:hdr>`
+  const firstPage = '<w:headerReference w:type="first" r:id="rIdheader2"/><w:titlePg/>'
+  const body = [paragraph(run('Before') + reference(1)), ...Array.from({ length: 80 }, (_, i) => paragraph(run(`B${i}`) + (i === 60 ? reference(2) : '')))].join('')
+  const notes = `<w:footnote w:id="1">${picture(560)}</w:footnote><w:footnote w:id="2">${paragraph(run('second note'))}</w:footnote>`
+
+  it('a note waits past the title page for a later page of the section with room', async () => {
+    const doc = await footnoteDocument(body, notes, { ...pictureFiles, 'word/header2.xml': tallHeader }, paragraph(run('h')), firstPage)
+    const pages = layoutDocx(doc, measure)
+    expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('footnote-overflow')
+    expect(pages[0].images).toHaveLength(0)
+    expect(pages[1].images).toHaveLength(1)
+    expect(pages.flatMap(page => (page.footnotes?.lines ?? []).map(textOf)).join(' ')).toContain('second note')
+  })
+
+  it('when no later page of the section has room either, the note costs only itself', async () => {
+    const doc = await footnoteDocument(body, notes, { ...pictureFiles, 'word/header2.xml': tallHeader }, Array.from({ length: 20 }, (_, i) => paragraph(run(`D${i}`))).join(''), firstPage)
+    const pages = layoutDocx(doc, measure)
+    expect(pages.flatMap(page => page.diagnostics ?? []).filter(d => d === 'footnote-overflow')).toHaveLength(1)
+    const second = pages.findIndex(page => page.lines.some(line => line.segs.some(seg => seg.run.footnoteReference?.id === 2)))
+    expect((pages[second].footnotes?.lines ?? []).map(textOf).join(' ')).toContain('second note')
+  })
+})
+
+describe('footnote room: endnotes', () => {
+  const endnoteReference = (id: number) => `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="${id}"/></w:r>`
+  it('endnotes go on the last page with body, above its footnotes', async () => {
+    // the last line refers to a 150-line footnote, which goes on over pages of footnote text after the body ends
+    const labels = Array.from({ length: 150 }, (_, i) => `f${String(i + 1).padStart(3, '0')}`)
+    const body = Array.from({ length: 10 }, (_, i) => paragraph(run(`B${i + 1}`))).join('') + paragraph(run('End') + reference(1) + endnoteReference(1))
+    const endnotes = `<w:endnotes ${NS}><w:endnote w:id="1">${paragraph(run('end one'))}</w:endnote></w:endnotes>`
+    const doc = await footnoteDocument(body, `<w:footnote w:id="1">${paragraph(labels.map(run).join(br))}</w:footnote>`, { 'word/endnotes.xml': endnotes })
+    const pages = layoutDocx(doc, measure)
+    const last = pages.reduce((at, page, i) => page.lines.length > 0 ? i : at, -1)
+    expect(pages.length).toBeGreaterThan(last + 1)
+    expect(pages.map(page => page.endnotes !== undefined)).toEqual(pages.map((_, i) => i === last))
+    const page = pages[last]
+    expect(page.endnotes!.lines.map(textOf).join(' ')).toContain('end one')
+    const band = footnoteSeparatorHeightPx(doc, measure, { fontFamily: doc.defaultFontFamily, fontSizePt: doc.defaultFontSizePt }, false)
+    const bandTop = page.footnotes!.separator!.yPx - band / 2
+    for (const line of page.endnotes!.lines) expect(line.yPx + line.heightPx).toBeLessThanOrEqual(bandTop + PX_TOLERANCE)
+    const shown = pages.flatMap(p => (p.footnotes?.lines ?? []).map(textOf).map(text => /f\d{3}/.exec(text)?.[0]).filter(label => label !== undefined))
+    expect(shown).toEqual(labels)
+    const diagnostics = pages.flatMap(p => p.diagnostics ?? [])
+    expect(diagnostics).not.toContain('endnote-overflow')
+    expect(diagnostics).not.toContain('footnote-overflow')
+  })
+})
+
+describe('footnote room: sections', () => {
+  it('a continuous section with a narrower column keeps the page\'s room and rewraps the continuing note', async () => {
+    // L40's 10-line note splits at the bottom of page 1; page 2 holds the rest of section 1, then a continuous section
+    // with 2-inch side margins
+    const PG = (side: number) => `<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="${side}" w:bottom="1440" w:left="${side}" w:header="720" w:footer="720" w:gutter="0"/>`
+    const line = (t: string, sectPr = '') => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${sectPr}</w:pPr>${run(t)}${t === 'L40' ? reference(1) : ''}</w:p>`
+    const section1 = Array.from({ length: 43 }, (_, i) => line(`L${i + 1}`, i === 42 ? `<w:sectPr>${PG(1440)}</w:sectPr>` : '')).join('')
+    const section2 = Array.from({ length: 10 }, (_, i) => line(`M${i + 1}`, i === 9 ? `<w:sectPr><w:type w:val="continuous"/>${PG(2880)}</w:sectPr>` : '')).join('')
+    const doc = await footnoteDocument(section1 + section2 + paragraph(run('end')), noteLines(1, 'note', 10))
+    const pages = layoutDocx(doc, measure)
+    expect(pageOfNote(pages, 'note1')).toBe(0)
+    const page = pages[1]
+    expect(page.lines.some(l => textOf(l) === 'L43') && page.lines.some(l => textOf(l) === 'M1')).toBe(true)
+    const continued = page.footnotes?.lines ?? []
+    expect(continued.length).toBeGreaterThan(0)
+    expect(continued.map(textOf).join(' ')).toContain('note10')
+    const left = 192, right = 816 - 192
+    for (const note of continued) {
+      expect(note.xPx).toBeGreaterThanOrEqual(left - PX_TOLERANCE)
+      expect(note.xPx + note.contentWidthPx).toBeLessThanOrEqual(right + PX_TOLERANCE)
+    }
+    const band = footnoteSeparatorHeightPx(doc, measure, { fontFamily: doc.defaultFontFamily, fontSizePt: doc.defaultFontSizePt }, true)
+    const noteTop = Math.min(...continued.map(l => l.yPx))
+    for (const body of page.lines) expect(body.yPx + body.heightPx).toBeLessThanOrEqual(noteTop - band + PX_TOLERANCE)
+    expect(pages.flatMap(p => p.diagnostics ?? [])).not.toContain('footnote-overflow')
+  })
+
+  it('the note area ends at the content bottom with a footer', async () => {
+    // a 10-line footer is taller than the 1-inch bottom margin: the content bottom is above it
+    const footer = `<w:ftr ${NS}>${Array.from({ length: 10 }, (_, i) => paragraph(run(`F${i}`))).join('')}</w:ftr>`
+    const doc = await footnoteDocument(paragraph(run('Body') + reference(1)), noteLines(1, 'note', 3), { 'word/footer1.xml': footer }, undefined, '<w:footerReference w:type="default" r:id="rIdfooter1"/>')
+    const pages = layoutDocx(doc, measure)
+    const page = pages[0]
+    expect(page.contentBottomPx).toBeLessThan(page.heightPx - 96)
+    const notes = page.footnotes!.lines
+    expect(notes.map(textOf).join(' ')).toContain('note3')
+    const last = notes[notes.length - 1]
+    expect(Math.abs(last.yPx + last.heightPx - page.contentBottomPx!)).toBeLessThanOrEqual(0.5)
   })
 })

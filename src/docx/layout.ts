@@ -1306,9 +1306,10 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       if (flow) {
         result.contentBottomPx = contentBottom
         const area = { xPx: m.left, widthPx: contentWidth, topPx: contentTop, bottomPx: contentBottom }
-        if (continued) flow.setArea(area)
-        // this section's room is the page's real one, below its header and above its footer
-        else closedToBody = flow.startPage(result, area, Math.max(contentBottom - contentTop - noteBandPx, roomAfter[sectionIndex]))
+        if (continued) closedToBody = flow.setArea(area, y)
+        // this section's room is the page's real one, below its header and above its footer; after a title page with
+        // its own header, the section's later pages have the room of its margins
+        else closedToBody = flow.startPage(result, area, Math.max(contentBottom - contentTop - noteBandPx, first ? heightPx - m.top - m.bottom - noteBandPx : 0, roomAfter[sectionIndex]))
       }
       return result
     }
@@ -1545,6 +1546,11 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     if (pageHasAny() || startedBy !== 'pageBreak' || nextContinues) pages.push(page)
     previousEndY = y
     if (flow && !nextContinues) {
+      // The endnotes follow the body on its last page: a footnote split there makes room for them.
+      if (sectionIndex === document.sections.length - 1 && flow.pending() && page.lines.length > 0) {
+        const blocks = referencedEndnoteBlocks(pages, document)
+        if (blocks.length > 0) flow.yieldTo(measureEndnotes(page, blocks, measure, defaults, imageIndex, math).bottomPx)
+      }
       flow.finishPage(page)
       // The document ends with footnote text still to continue: further pages of it, as rule 6 gives mid-document.
       if (sectionIndex === document.sections.length - 1) {
@@ -1563,7 +1569,10 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     }
 
   }
-  attachEndnotesToPages(pages, document, measure, defaults, imageIndex, math)
+  // The endnotes go on the last page with body (pages of footnote text only may follow it), above its footnotes.
+  let endnotePage = pages[pages.length - 1]
+  if (flow) for (const candidate of pages) if (candidate.lines.length > 0) endnotePage = candidate
+  if (endnotePage) attachEndnotesToPages(endnotePage, referencedEndnoteBlocks(pages, document), flow?.areaTopPx(endnotePage), measure, defaults, imageIndex, math)
   refreshRepeatedImages(pages, measure, totalPages)
   return pages
 }
@@ -1781,8 +1790,12 @@ interface NoteArea { xPx: number; widthPx: number; topPx: number; bottomPx: numb
 interface FootnoteFlow {
   /** A page starts: carried units take room at the top of its note area first (rule 6). True: units remain, so the page is closed to body. */
   startPage(page: PageLayout, area: NoteArea, roomFromHerePx: number): boolean
-  /** A continuous section goes on on the current page: new column and bottom, same room. */
-  setArea(area: NoteArea): void
+  /**
+   * A continuous section goes on on the current page: new column and bottom, same room. Its units are wrapped again
+   * for the new column; those that no longer fit below the body, which ends at bodyEndPx, continue on the next page.
+   * True: they do, so the page is closed to body.
+   */
+  setArea(area: NoteArea, bodyEndPx: number): boolean
   /** The y a body line or row on the current page must end at or above. */
   bodyBottomPx(): number
   /** Rules 3 and 5, without side effects: may a line ending at bottomPx, with references `ids` in order, stay on the page. */
@@ -1795,6 +1808,13 @@ interface FootnoteFlow {
   pending(): boolean
   /** Report and drop the first unit waiting to continue (no page left can take it). */
   dropFirstPending(): void
+  /**
+   * More body goes below the current page's last line (the endnotes) and must end at or above bodyEndPx: a note split
+   * on this page gives its last units back to continue, keeping its first one (rule 3).
+   */
+  yieldTo(bodyEndPx: number): void
+  /** The top of the separator band of a finished page's note area, if it has footnotes. */
+  areaTopPx(page: PageLayout): number | undefined
   /** The page is committed: lay out its units bottom-anchored at area.bottomPx under the separator band, write page.footnotes, images and tables. */
   finishPage(page: PageLayout): void
   /** Report units never placed (footnote-overflow on the page that referenced them). */
@@ -1840,6 +1860,8 @@ function createFootnoteFlow(
   // Notes with a unit placed (their carried units are a continuation), and notes already laid out for a reference.
   const shown = new Set<number>()
   const used = new Set<number>()
+  // The top of each finished page's note area (its separator band).
+  const areaTops = new WeakMap<PageLayout, number>()
   // The notes `fits` laid out, kept for the `place` that follows with the same ids on the same page.
   let laid: { key: string; notes: Array<{ id: number; units: NoteUnit[]; tableDropped: boolean }> } | undefined
 
@@ -1949,9 +1971,24 @@ function createFootnoteFlow(
       // units wait for the next page.
       return placed.length > 0 && carry.length > 0
     },
-    setArea(nextArea) {
+    setArea(nextArea, bodyEndPx) {
       area = nextArea
       laid = undefined
+      if (placed.length === 0) return false
+      // The page's units and those still to continue are wrapped again together (a split paragraph is wrapped from
+      // where the page's part of it starts), then the page takes them in order while they fit below the body.
+      const band = continuedArea ? continuedBandPx : bandPx
+      const units = rewrap([...placed, ...carry])
+      placed = []
+      carry = []
+      let bottom = bodyEndPx + band
+      for (const unit of units) {
+        if (carry.length === 0 && bottom + unit.heightPx <= area.bottomPx + NOTE_EPSILON_PX) {
+          placed.push(unit)
+          bottom += unit.heightPx
+        } else carry.push(unit)
+      }
+      return carry.length > 0
     },
     bodyBottomPx: () => area.bottomPx - room(),
     fits(ids, bottomPx) {
@@ -1992,6 +2029,11 @@ function createFootnoteFlow(
       const unit = carry.shift()
       if (unit) report([unit])
     },
+    yieldTo(bodyEndPx) {
+      const split = () => carry.length > 0 && placed.length > 1 && placed[placed.length - 1].noteId === carry[0].noteId && placed[placed.length - 2].noteId === carry[0].noteId
+      while (split() && area.bottomPx - room() < bodyEndPx - NOTE_EPSILON_PX) carry.unshift(placed.pop()!)
+    },
+    areaTopPx: (target) => areaTops.get(target),
     finishPage(target) {
       if (placed.length === 0) return
       const total = placed.reduce((h, u) => h + u.heightPx, 0)
@@ -2013,6 +2055,7 @@ function createFootnoteFlow(
       // Word marks a note area that opens with a continued note by a separator as wide as the text column; the rule
       // is drawn in the middle of the separator band.
       target.footnotes = { lines, separator: { xPx: area.xPx, yPx: area.bottomPx - total - band / 2, widthPx: continuedArea ? area.widthPx : 144 } }
+      areaTops.set(target, area.bottomPx - total - band)
       placed = []
     },
     end(pages) {
@@ -2022,15 +2065,9 @@ function createFootnoteFlow(
   }
 }
 
-function attachEndnotesToPages(
-  pages: PageLayout[],
-  document: DocxDocument,
-  measure: MeasureFn,
-  defaults: { fontFamily: string; fontSizePt: number },
-  imageIndex: Map<CollectedDocImage, number>,
-  math: DocxMathContext | undefined
-): void {
-  if (!document.endnotes || document.endnotes.length === 0 || pages.length === 0) return
+/** The blocks of the endnotes referenced on `pages`, in reference order (Word shows nothing for an unreferenced one). */
+function referencedEndnoteBlocks(pages: PageLayout[], document: DocxDocument): DocxBlock[] {
+  if (!document.endnotes || document.endnotes.length === 0) return []
   const noteMap = new Map(document.endnotes.map((n) => [n.id, n]))
   const referencedIds = new Set<number>()
   for (const page of pages) {
@@ -2042,41 +2079,70 @@ function attachEndnotesToPages(
       }
     }
   }
-  // Unreferenced endnotes stay unattached (Word shows nothing for them),
-  // matching the footnote path which only lays out referenced notes.
-  if (referencedIds.size === 0) return
-  const targetIds = referencedIds
-
-  const lastPage = pages[pages.length - 1]
-  const margin = lastPage.footer?.margins?.left ?? 96
-  const contentWidth = lastPage.widthPx - margin - (lastPage.footer?.margins?.right ?? 96)
-  const pageBottomY = lastPage.footer ? lastPage.footer.yPx - 20 : lastPage.heightPx - 96
-  // The page's footnotes keep the bottom of the page: the endnotes end above their separator.
-  const footnoteTop = lastPage.footnotes?.separator?.yPx ?? lastPage.footnotes?.lines[0]?.yPx
-  const bottomY = footnoteTop === undefined ? pageBottomY : Math.min(pageBottomY, footnoteTop - 6)
   const noteBlocks: DocxBlock[] = []
-  for (const id of targetIds) {
+  for (const id of referencedIds) {
     const note = noteMap.get(id)
     if (note && (note.type === 'normal' || !note.type)) {
       noteBlocks.push(...note.blocks)
     }
   }
+  return noteBlocks
+}
+
+/** Where the endnotes go on `page`: their column, and the top they start at (12 px under the body). */
+function endnotePlace(page: PageLayout): { xPx: number; widthPx: number; topPx: number } {
+  const xPx = page.footer?.margins?.left ?? 96
+  const widthPx = page.widthPx - xPx - (page.footer?.margins?.right ?? 96)
+  const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : xPx
+  return { xPx, widthPx, topPx: lowestBodyY + 12 }
+}
+
+const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
+
+/** The endnotes laid out under the body of `page` (on a scratch page): where they end. */
+function measureEndnotes(
+  page: PageLayout,
+  noteBlocks: DocxBlock[],
+  measure: MeasureFn,
+  defaults: { fontFamily: string; fontSizePt: number },
+  imageIndex: Map<CollectedDocImage, number>,
+  math: DocxMathContext | undefined,
+  bottomY = page.contentBottomPx ?? page.heightPx,
+): { bottomPx: number } {
+  const place = endnotePlace(page)
+  const scratch: PageLayout = { widthPx: 0, heightPx: 0, lines: [], tables: [], images: [] }
+  return { bottomPx: layoutNoteBlocks(noteBlocks, scratch, place.xPx, place.widthPx, bottomY, place.topPx, measure, endnoteDefaults(defaults), imageIndex, math).endY }
+}
+
+/**
+ * The endnotes go on `lastPage` under its body. They end at its content bottom (the footer line or the bottom margin
+ * without footnotes) or, above footnotes, at the top of their separator band (`footnoteTop`).
+ */
+function attachEndnotesToPages(
+  lastPage: PageLayout,
+  noteBlocks: DocxBlock[],
+  footnoteTop: number | undefined,
+  measure: MeasureFn,
+  defaults: { fontFamily: string; fontSizePt: number },
+  imageIndex: Map<CollectedDocImage, number>,
+  math: DocxMathContext | undefined
+): void {
   if (noteBlocks.length === 0) return
+  const { xPx: margin, widthPx: contentWidth, topPx: startY } = endnotePlace(lastPage)
+  const pageBottomY = lastPage.contentBottomPx ?? (lastPage.footer ? lastPage.footer.yPx - 20 : lastPage.heightPx - 96)
+  const bottomY = footnoteTop === undefined ? pageBottomY : Math.min(pageBottomY, footnoteTop)
   if (!(contentWidth > 0)) { pushNoteOverflow(lastPage, 'endnote-overflow'); return }
 
   const enLines: LineBox[] = []
   const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
   const neededHeight = estUnits * singleLineHeightPx(defaultRunStyle(defaults), measure)
-  const lowestBodyY = lastPage.lines.length > 0 ? Math.max(...lastPage.lines.map((l) => l.yPx + l.heightPx)) : margin
-  const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
-  let curY = Math.max(bottomY - neededHeight, lowestBodyY + 12)
+  const noteDefaults = endnoteDefaults(defaults)
+  let curY = Math.max(bottomY - neededHeight, startY)
   if (footnoteTop !== undefined) {
     // Above footnotes the estimate is not enough (a line too many would run into them): the endnotes are measured
     // first, then laid out to end at the bound.
-    const tablesBefore = lastPage.tables.length
-    const measured = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, lowestBodyY + 12, measure, noteDefaults, imageIndex, math)
-    lastPage.tables.splice(tablesBefore)
-    curY = Math.max(bottomY - (measured.endY - (lowestBodyY + 12)), lowestBodyY + 12)
+    const measured = measureEndnotes(lastPage, noteBlocks, measure, defaults, imageIndex, math, bottomY)
+    curY = Math.max(bottomY - (measured.bottomPx - startY), startY)
   }
   const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
   for (const e of laid.entries) enLines.push(e.line)
