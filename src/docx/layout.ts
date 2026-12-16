@@ -1426,10 +1426,12 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               rowEnd = i + 1
               for (; rowEnd < lines.length && lines[rowEnd].yPx === line.yPx; rowEnd++) rowBottom = Math.max(rowBottom, lines[rowEnd].yPx + lines[rowEnd].heightPx)
               rowIds = flow ? footnoteIds(lines.slice(i, rowEnd)) : []
-              // a line with references stays only with room for its notes (rules 3 and 5)
-              if (pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)))) {
+              // A line with references stays only with room for its notes (rules 3 and 5). The new page may start with
+              // continued notes, so the row is checked again there; a page without footnote units takes it.
+              while (pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)))) {
                 commitPage()
                 shift = contentTop - line.yPx
+                if (!flow?.hasUnits()) break
               }
             }
             for (const box of line.inlineImages ?? [])

@@ -188,3 +188,29 @@ describe('footnote room: a row beside a float', () => {
     expect(pageOfNote(pages, 'note3')).toBe(referencePage)
   })
 })
+
+describe('footnote room: a line that rolls onto a page of carried units', () => {
+  it('is checked again under the carried units and does not overlap them', async () => {
+    // Section 1: a reference whose note splits; its 620 pt picture line is carried. Section 2 starts on a page whose
+    // tall first header leaves no room for the picture, so it waits while 14 pt body lines fill that page. The line
+    // that rolls lands on the next page, under the picture, where less room than one such line is left.
+    const PG = '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    const big = (t: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="28"/></w:rPr><w:t>${t}</w:t></w:r></w:p>`
+    const section1 = `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:sectPr>${PG}</w:sectPr></w:pPr>${run('S1') + reference(1)}</w:p>`
+    const section2 = Array.from({ length: 60 }, (_, i) => big(`C${i + 1}`)).join('') + `<w:p><w:pPr><w:sectPr><w:headerReference w:type="first" r:id="rIdH"/>${PG}<w:titlePg/></w:sectPr></w:pPr></w:p>`
+    const header = `<w:hdr ${NS}>${Array.from({ length: 30 }, (_, i) => paragraph(run(`H${i}`))).join('')}</w:hdr>`
+    const note = `<w:footnote w:id="1">${paragraph(run('intro'))}${picture(620)}</w:footnote>`
+    const doc = await footnoteDocument(section1 + section2 + paragraph(run('end')), note, { ...pictureFiles, 'word/header1.xml': header })
+    const pages = layoutDocx(doc, measure)
+    const carried = pages.findIndex((page, i) => i > 0 && (page.footnotes?.lines.length ?? 0) > 0)
+    expect(carried).toBeGreaterThan(1)
+    expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('footnote-overflow')
+    for (const page of pages) {
+      const notes = page.footnotes?.lines ?? []
+      if (notes.length === 0) continue
+      const band = footnoteSeparatorHeightPx(doc, measure, { fontFamily: doc.defaultFontFamily, fontSizePt: doc.defaultFontSizePt }, true)
+      const noteTop = Math.min(...notes.map(line => line.yPx))
+      for (const line of page.lines) expect(line.yPx + line.heightPx).toBeLessThanOrEqual(noteTop - band + PX_TOLERANCE)
+    }
+  })
+})
