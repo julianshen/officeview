@@ -1972,6 +1972,8 @@ function createFootnoteFlow(
       return placed.length > 0 && carry.length > 0
     },
     setArea(nextArea, bodyEndPx) {
+      // the body's lines end at or above the room's top (spacing after the last one may run below it)
+      const bodyEnd = Math.min(bodyEndPx, area.bottomPx - room())
       area = nextArea
       laid = undefined
       if (placed.length === 0) return false
@@ -1981,10 +1983,11 @@ function createFootnoteFlow(
       const units = rewrap([...placed, ...carry])
       placed = []
       carry = []
-      let bottom = bodyEndPx + band
+      let bottom = bodyEnd + band
       for (const unit of units) {
         if (carry.length === 0 && bottom + unit.heightPx <= area.bottomPx + NOTE_EPSILON_PX) {
           placed.push(unit)
+          shown.add(unit.noteId)
           bottom += unit.heightPx
         } else carry.push(unit)
       }

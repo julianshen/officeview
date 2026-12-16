@@ -301,6 +301,19 @@ describe('footnote room: sections', () => {
     expect(pages.flatMap(p => p.diagnostics ?? [])).not.toContain('footnote-overflow')
   })
 
+  it('a continuous section in the same column leaves a note that fits on its reference\'s page', async () => {
+    // section 1 ends with 30 pt of spacing after its last line, below which the 1-line note of L1 still fits
+    const PG = '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    const line = (t: string, after: number, sectPr = '') => `<w:p><w:pPr><w:spacing w:before="0" w:after="${after}"/>${sectPr}</w:pPr>${run(t)}${t === 'L1' ? reference(1) : ''}</w:p>`
+    const section1 = Array.from({ length: 43 }, (_, i) => line(`L${i + 1}`, i === 42 ? 600 : 0, i === 42 ? `<w:sectPr>${PG}</w:sectPr>` : '')).join('')
+    const section2 = Array.from({ length: 5 }, (_, i) => line(`M${i + 1}`, 0, i === 4 ? `<w:sectPr><w:type w:val="continuous"/>${PG}</w:sectPr>` : '')).join('')
+    const doc = await footnoteDocument(section1 + section2 + paragraph(run('end')), noteLines(1, 'note', 1))
+    const pages = layoutDocx(doc, measure)
+    expect(pageOfText(pages, 'L43')).toBe(0)
+    expect(pageOfNote(pages, 'note1')).toBe(0)
+    expect(pages[0].footnotes!.separator!.widthPx).toBe(144)
+  })
+
   it('the note area ends at the content bottom with a footer', async () => {
     // a 10-line footer is taller than the 1-inch bottom margin: the content bottom is above it
     const footer = `<w:ftr ${NS}>${Array.from({ length: 10 }, (_, i) => paragraph(run(`F${i}`))).join('')}</w:ftr>`
