@@ -17,6 +17,10 @@ export function getOutline(ctx: ToolContext): Promise<unknown> {
       truncated ||= outline.headings.length > cap
       result.headings = outline.headings.slice(0, cap).map((h) => ({ level: h.level, text: cutText(h.text, snippetChars) }))
     }
+    if (outline.hidden) {
+      truncated ||= outline.hidden.length > cap
+      result.hidden = outline.hidden.slice(0, cap).map((page) => page + 1)
+    }
     if (outline.sheets) {
       truncated ||= outline.sheets.length > cap
       result.sheets = outline.sheets.slice(0, cap)

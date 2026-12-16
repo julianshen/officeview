@@ -27,14 +27,29 @@ export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewe
     pendingRef.current = next
     setPending(next)
   }
+  const streamed = useRef(false)
+  streamed.current = isStreamSource(document)
+  /** `from` in present()'s numbering: a streamed deck counts shown slides only, so hidden pages below it are subtracted. */
+  const presentIndex = async (from: number | undefined): Promise<number | undefined> => {
+    if (from === undefined || !streamed.current) return from
+    const controller = await viewer.current?.controller()
+    const outline = controller ? await controller.outline() : undefined
+    const hidden = outline && !('error' in outline) ? outline.hidden ?? [] : []
+    if (hidden.includes(from)) throw Object.assign(new Error(`slide ${from + 1} is hidden, so the show cannot start on it`), { code: 'invalid-slide' })
+    return from - hidden.filter((page) => page < from).length
+  }
   const [tools] = useState(() => createDocumentTools(viewer, {
-    requestSlideshow: ({ from, signal }) => new Promise((resolve, reject) => {
-      const request: PendingShow = { from, resolve, reject }
-      ask(request)
-      signal.addEventListener('abort', () => {
-        if (pendingRef.current === request) ask(null)
-      }, { once: true })
-    }),
+    requestSlideshow: async ({ from, signal }) => {
+      const at = await presentIndex(from)
+      if (signal.aborted) return 'dismissed'
+      return new Promise((resolve, reject) => {
+        const request: PendingShow = { from: at, resolve, reject }
+        ask(request)
+        signal.addEventListener('abort', () => {
+          if (pendingRef.current === request) ask(null)
+        }, { once: true })
+      })
+    },
   }))
   const [name, setName] = useState(tools.definitions[0].name)
   const [input, setInput] = useState(EXAMPLES[tools.definitions[0].name])
@@ -91,9 +106,6 @@ export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewe
         <button data-testid="tool-run" onClick={() => void runTool()}>Run</button>
       </div>
       <textarea data-testid="tool-input" aria-label="tool input" value={input} onChange={(e) => setInput(e.target.value)} rows={3} style={{ font: 'inherit', width: '100%', boxSizing: 'border-box' }} />
-      {isStreamSource(document) && (
-        <div data-testid="tool-stream-note">Streamed deck: the slideshow hook passes from as a deck index; with hidden slides before it the show may start elsewhere.</div>
-      )}
       {pending && (
         <div style={box}>
           <button data-testid="tool-start-show" onClick={() => settle('started')}>Start slideshow</button>

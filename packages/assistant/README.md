@@ -22,7 +22,7 @@ targets answer `not-supported` there.
 
 | Tool | Input | Result | Cost |
 | --- | --- | --- | --- |
-| `get_outline` | `{}` | `{ kind, count, copy_allowed, headings?: [{ level, text }], titles?: [{ slide, text }], sheets?: string[], truncated }` | reads text |
+| `get_outline` | `{}` | `{ kind, count, copy_allowed, headings?: [{ level, text }], titles?: [{ slide, text }], sheets?: string[], hidden?: number[], truncated }`; `hidden` lists a deck's hidden slides (empty when none), also when copying is off | reads text |
 | `get_text` | exactly one of `page` or `slide`; `offset?`, `reveal?` | `{ page \| slide, text, truncated, next_offset?, total_chars? }` | reads text; moves the view only with `reveal: true` |
 | `get_cells` | exactly one of `sheet` or `sheet_number`; `range` (`A1:D20`); `reveal?` | `{ sheet, range, cells: [{ ref, text }], unavailable?: string[], truncated }` | reads text; moves the view only with `reveal: true` |
 | `search` | `query`, `case_sensitive?` | `{ query, total, truncated, matches: [{ match, page \| slide \| sheet_number, sheet?, cell?, snippet? }] }` | reads text and moves the view (matches are highlighted) |
@@ -45,7 +45,7 @@ rewritten to the 1-based numbers the model used, and every message is cut to 400
 | `searchMatches` | 20 | matches per `search` call (`total` still counts all) |
 | `snippetChars` | 160 | characters per search snippet, and per heading or slide title in `get_outline` (cut with `…`) |
 | `cells` | 500 | cells per `get_cells` call, and references in its `unavailable` list (only those before the cut are kept) |
-| `outlineItems` | 200 | headings, slide titles and sheet names in `get_outline`, each list on its own |
+| `outlineItems` | 200 | headings, slide titles, sheet names and hidden slides in `get_outline`, each list on its own |
 | `slideshowStartMs` | 120000 | how long `slideshow start` waits for the person |
 
 Override any of them: `createDocumentTools(viewerRef, { limits: { textChars: 4000 } })`. Values are rounded down to
@@ -145,10 +145,17 @@ A rejected `present()` passed to `reject` reaches the model by its `SlideShowErr
 was opened), so the page can take its button down.
 
 `from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
-a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from` must
-map the index itself: count the shown slides before `from` using the deck's hidden flags
-(`manifest.units.list[i].hidden` on the `RemoteOfficeDoc`), and reject with `{ code: 'invalid-slide' }` for a hidden
-slide. A host that opens the stream through `<OfficeFile>` has no way to read those flags today.
+a streamed deck `present` counts shown slides only, so a hook for a streamed deck maps `from` with the controller
+outline's `hidden` list (0-based pages), read when the hook is asked so the click can call `present()` at once:
+subtract the hidden pages below `from`. A hidden target cannot be presented;
+reject with `{ code: 'invalid-slide' }`, which `start` answers as `no-such-page`. The demo's Tools panel
+(`src/demo/ToolsPanel.tsx`) does this.
+
+```ts
+const { hidden = [] } = await (await viewer.controller()).outline() as { hidden?: number[] }
+if (hidden.includes(from)) throw Object.assign(new Error('that slide is hidden'), { code: 'invalid-slide' })
+const shownFrom = from - hidden.filter((page) => page < from).length
+```
 
 `start` waits up to `slideshowStartMs` for the hook. If it has not settled by then, or it resolves `'dismissed'`,
 `start` answers `needs-user`, and a late `'started'` is ignored by that call. After `'started'`, `start` looks for the

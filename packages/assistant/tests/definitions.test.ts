@@ -168,3 +168,10 @@ describe('definitions say what a running show does', () => {
     expect(byName.get_cells).toMatch(/500 cells and 500 unavailable/)
   })
 })
+
+describe('get_outline names hidden slides', () => {
+  it('says the outline lists hidden slides', () => {
+    const d = createDocumentTools({ current: null }).definitions.find((x) => x.name === 'get_outline')!
+    expect(d.description).toMatch(/hidden slides/)
+  })
+})

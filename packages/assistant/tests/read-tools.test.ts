@@ -357,3 +357,22 @@ describe('messages are capped', () => {
     expect(result.message.length).toBeLessThanOrEqual(400)
   })
 })
+
+describe('get_outline hidden slides', () => {
+  it('returns the hidden slides 1-based, and an empty list when the deck hides none', async () => {
+    const v = fakeViewer({ outline: async () => ({ kind: 'slides', count: 4, hidden: [1, 3], copyAllowed: false }) })
+    expect(await tools(v).run('get_outline', {})).toEqual({ kind: 'slides', count: 4, copy_allowed: false, hidden: [2, 4], truncated: false })
+    const none = fakeViewer({ outline: async () => ({ kind: 'slides', count: 2, hidden: [], copyAllowed: true }) })
+    expect(await tools(none).run('get_outline', {})).toMatchObject({ hidden: [] })
+  })
+
+  it('caps the hidden list at outlineItems and says so', async () => {
+    const v = fakeViewer({ outline: async () => ({ kind: 'slides', count: 9, hidden: [0, 1, 2, 3, 4], copyAllowed: true }) })
+    expect(await tools(v, { outlineItems: 3 }).run('get_outline', {})).toMatchObject({ hidden: [1, 2, 3], truncated: true })
+  })
+
+  it('leaves hidden out when the controller gives none', async () => {
+    const v = fakeViewer({ outline: async () => ({ kind: 'document', count: 1, copyAllowed: true }) })
+    expect(Object.keys((await tools(v).run('get_outline', {})) as object)).not.toContain('hidden')
+  })
+})
