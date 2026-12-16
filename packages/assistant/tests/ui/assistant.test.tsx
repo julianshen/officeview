@@ -139,6 +139,15 @@ describe('floating placement', () => {
     expect(pencilButton().getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('Esc on the pencil button closes the open popover', async () => {
+    await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} />)
+    await openPopover()
+    pencilButton().focus()
+    fireEvent.keyDown(pencilButton(), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(pencilButton())
+  })
+
   it('does not send while an IME composition is under way', async () => {
     const turns: string[] = []
     await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={async ({ message }) => (turns.push(message), 'ok')} />)
@@ -259,6 +268,25 @@ describe('slideshow prompt', () => {
     })
     expect(within(dialog).queryByRole('button', { name: 'Start slideshow' })).toBeNull()
     expect(v.presents).toEqual([])
+  })
+
+  it('focus moves to the textarea when the focused prompt goes, so Esc still closes the popover', async () => {
+    const v = deckViewer()
+    const result: { answer?: unknown } = {}
+    await mount(<OfficeAssistant viewer={v.ref} agent={startingAgent(result)} />)
+    const dialog = await openPopover()
+    await send('present it')
+    const notNow = within(dialog).getByRole('button', { name: 'Not now' })
+    notNow.focus()
+    expect(document.activeElement).toBe(notNow)
+    fireEvent.click(notNow)
+    await act(async () => {
+      await flush()
+    })
+    expect(document.activeElement).toBe(textbox())
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(pencilButton())
   })
 
   it('the buttons go when the hook signal aborts', async () => {

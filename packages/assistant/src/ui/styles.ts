@@ -12,6 +12,18 @@ export const ASSISTANT_CSS = `
   color: var(--ov-color-text, #09090b);
   line-height: 1.45;
 }
+.ov-assistant.ov-assistant-root,
+.ov-assistant.ov-assistant-root *,
+.ov-assistant.ov-assistant-pencil {
+  box-sizing: border-box;
+}
+.ov-assistant .ov-assistant-launcher,
+.ov-assistant .ov-assistant-button,
+.ov-assistant .ov-assistant-input {
+  font: inherit;
+  margin: 0;
+  appearance: none;
+}
 .ov-assistant.ov-assistant-floating {
   position: absolute;
   inset: 0;

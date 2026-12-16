@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import type { OfficeViewerHandle } from 'officeview'
 import type { DocumentToolsLimits } from '../types'
 import { Pencil } from './Pencil'
@@ -105,11 +105,25 @@ function Message({ message }: { message: SessionMessage }) {
   )
 }
 
-function Prompt({ prompt }: { prompt: SlideshowPrompt }) {
+interface PromptProps {
+  prompt: SlideshowPrompt
+  onStart(): void
+  /** False only when focus moves to another element: a browser may blur the button as it is removed. */
+  onFocusChange(focused: boolean): void
+}
+
+function Prompt({ prompt, onStart, onFocusChange }: PromptProps) {
+  const start = () => {
+    onStart()
+    prompt.start()
+  }
+  const blur = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget !== null) onFocusChange(false)
+  }
   return (
-    <div className="ov-assistant-prompt">
+    <div className="ov-assistant-prompt" onFocus={() => onFocusChange(true)} onBlur={blur}>
       <p className="ov-assistant-prompt-text">{prompt.slide > 1 ? `Start the slideshow at slide ${prompt.slide}?` : 'Start the slideshow?'}</p>
-      <button type="button" className="ov-assistant-button" data-variant="primary" onClick={() => prompt.start()}>
+      <button type="button" className="ov-assistant-button" data-variant="primary" onClick={start}>
         Start slideshow
       </button>
       <button type="button" className="ov-assistant-button" onClick={() => prompt.dismiss()}>
@@ -198,11 +212,27 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
     event.preventDefault()
     submit()
   }
-  const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+  const onRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!floating || !shown || event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.stopPropagation()
     close()
   }
+
+  const promptFocused = useRef(false)
+  const promptStarted = useRef(false)
+  const shownPrompt = useRef(prompt)
+  useEffect(() => {
+    const previous = shownPrompt.current
+    shownPrompt.current = prompt
+    if (prompt === previous) return
+    const lostFocus = previous !== null && promptFocused.current && !promptStarted.current
+    promptFocused.current = false
+    promptStarted.current = false
+    if (!lostFocus || !shown) return
+    const doc = inputRef.current?.ownerDocument
+    const active = doc?.activeElement ?? null
+    if (active === null || active === doc?.body) inputRef.current?.focus()
+  }, [prompt, shown])
 
   const titleId = useId()
   const panelId = useId()
@@ -224,7 +254,17 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
         {messages.map((message, index) => (
           <Message key={index} message={message} />
         ))}
-        {prompt ? <Prompt prompt={prompt} /> : null}
+        {prompt ? (
+          <Prompt
+            prompt={prompt}
+            onStart={() => {
+              promptStarted.current = true
+            }}
+            onFocusChange={(focused) => {
+              promptFocused.current = focused
+            }}
+          />
+        ) : null}
       </div>
       <div className="ov-assistant-composer">
         <textarea
@@ -257,11 +297,11 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const rootClass = ['ov-assistant', 'ov-assistant-root', floating ? 'ov-assistant-floating' : 'ov-assistant-docked', className].filter(Boolean).join(' ')
 
   return (
-    <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue}>
+    <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} onKeyDown={onRootKeyDown}>
       {floating ? (
         <>
           {shown ? (
-            <div id={panelId} role="dialog" aria-labelledby={titleId} className="ov-assistant-popover" onKeyDown={onPanelKeyDown}>
+            <div id={panelId} role="dialog" aria-labelledby={titleId} className="ov-assistant-popover">
               <div className="ov-assistant-panel">{body}</div>
             </div>
           ) : null}

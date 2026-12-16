@@ -30,6 +30,15 @@ const BADGE_FILL: Readonly<Record<Exclude<PencilState, 'idle'>, string>> = {
   unsure: token('error', '#dc2626'),
 }
 
+const INK: Readonly<Record<Exclude<PencilState, 'idle'>, string>> = {
+  listening: token('surface', '#ffffff'),
+  thinking: token('surface', '#ffffff'),
+  working: token('on-accent', '#fafafa'),
+  pointing: '#ffffff',
+  done: '#ffffff',
+  unsure: token('on-destructive', '#ffffff'),
+}
+
 const GLYPH: Readonly<Record<Exclude<PencilState, 'idle' | 'listening'>, string>> = {
   thinking: '…',
   working: '⚙',
@@ -39,7 +48,7 @@ const GLYPH: Readonly<Record<Exclude<PencilState, 'idle' | 'listening'>, string>
 }
 
 function Badge({ state, moving }: { state: Exclude<PencilState, 'idle'>; moving: boolean }) {
-  const ink = state === 'working' ? token('on-accent', '#fafafa') : '#ffffff'
+  const ink = INK[state]
   return (
     <g className="ov-assistant-pencil-badge" data-state={state} {...(moving ? { 'data-ov-assistant-motion': '' } : {})}>
       <circle cx="49" cy="15" r="11" style={{ fill: BADGE_FILL[state], stroke: token('surface', '#ffffff') }} strokeWidth="2" />
