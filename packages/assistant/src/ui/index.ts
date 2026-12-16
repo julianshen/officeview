@@ -1,1 +1,6 @@
-export {}
+export { createAssistantSession, FAILED_NOTICE, STOPPED } from './session'
+export type { AssistantSession, AssistantSessionOptions, SlideshowPrompt } from './session'
+export { describeStep, QUOTE_CHARS } from './steps'
+export { INITIAL_PENCIL, nextPencil, PENCIL_HOLD_MS } from './pencilState'
+export type { PencilEvent, PencilMachine, PencilState } from './pencilState'
+export type { Agent, AgentTurn, AssistantMessage, AssistantPart, AssistantStep, SessionMessage, TurnStatus } from './types'

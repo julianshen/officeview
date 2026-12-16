@@ -1,0 +1,411 @@
+import type { OfficeViewerHandle, ViewerController } from 'officeview'
+import { createDocumentTools } from '../index'
+import { movesView } from '../run'
+import type { DocumentTools, DocumentToolsLimits, ToolError } from '../types'
+import { createWatch } from '../watch'
+import { INITIAL_PENCIL, nextPencil, type PencilEvent, type PencilState } from './pencilState'
+import { errorCode } from './steps'
+import type { Agent, AssistantMessage, AssistantPart, AssistantStep, SessionMessage, TurnStatus } from './types'
+
+export const FAILED_NOTICE = 'The assistant ran into a problem.'
+
+export const STOPPED: ToolError = {
+  error: 'stopped',
+  message: 'This turn has ended (it finished or the person pressed Stop), so the call did nothing.',
+}
+
+export interface SlideshowPrompt {
+  /** 1-based slide the show would open on. */
+  readonly slide: number
+  /** Opens the show. Call it synchronously inside the click handler, so the browser allows full screen. */
+  start(): void
+  dismiss(): void
+}
+
+export interface AssistantSession {
+  /** The conversation, with the running turn's partial text and steps. The same array until something changes. */
+  messages(): readonly SessionMessage[]
+  pencil(): PencilState
+  running(): boolean
+  slideshowPrompt(): SlideshowPrompt | null
+  /** Ignored while a turn runs, when the text is blank, and after dispose. */
+  send(text: string): void
+  stop(): void
+  setTyping(typing: boolean): void
+  subscribe(listener: () => void): () => void
+  dispose(): void
+}
+
+export interface AssistantSessionOptions {
+  viewer: { readonly current: OfficeViewerHandle | null }
+  agent: Agent
+  limits?: Partial<DocumentToolsLimits>
+  onError?: (error: unknown) => void
+  now?: () => number
+  setTimer?: typeof setTimeout
+  clearTimer?: typeof clearTimeout
+}
+
+type StepEntry = { kind: 'step'; step: AssistantStep; phase: 'running' | 'done' }
+type PartEntry = { kind: 'text'; text: string } | StepEntry
+
+interface Turn {
+  readonly signal: AbortController
+  readonly parts: PartEntry[]
+  status: TurnStatus
+  iterator?: AsyncIterator<unknown>
+}
+
+type Entry =
+  | { role: 'user'; text: string; view?: SessionMessage }
+  | { role: 'assistant'; turn: Turn; view?: SessionMessage }
+  | { role: 'event'; view?: SessionMessage }
+
+interface PromptEntry {
+  readonly view: SlideshowPrompt
+  settle(outcome: 'dismissed'): void
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return typeof value === 'object' && value !== null && typeof (value as Record<symbol, unknown>)[Symbol.asyncIterator] === 'function'
+}
+
+function textOf(turn: Turn): string {
+  return turn.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('')
+}
+
+function stepsOf(turn: Turn): AssistantStep[] {
+  return turn.parts.flatMap((part) => (part.kind === 'step' ? [{ ...part.step }] : []))
+}
+
+function viewOf(entry: Entry): SessionMessage {
+  if (entry.role === 'user') return { role: 'user', text: entry.text }
+  if (entry.role === 'event') return { role: 'event', event: 'document-changed' }
+  const { turn } = entry
+  const parts: AssistantPart[] = turn.parts.map((part) =>
+    part.kind === 'text' ? { type: 'text', text: part.text } : { type: 'step', step: { ...part.step }, phase: part.phase },
+  )
+  const view: SessionMessage = { role: 'assistant', text: textOf(turn), steps: stepsOf(turn), parts, status: turn.status }
+  return turn.status === 'failed' ? { ...view, notice: FAILED_NOTICE } : view
+}
+
+function historyOf(entry: Entry): AssistantMessage {
+  if (entry.role === 'user') return { role: 'user', text: entry.text }
+  if (entry.role === 'event') return { role: 'event', event: 'document-changed' }
+  const status = entry.turn.status === 'running' ? 'stopped' : entry.turn.status
+  return { role: 'assistant', text: textOf(entry.turn), steps: stepsOf(entry.turn), status }
+}
+
+function quietly(run: () => unknown): void {
+  try {
+    const result = run()
+    if (result instanceof Promise) result.catch(() => undefined)
+  } catch {
+    return
+  }
+}
+
+export function createAssistantSession(opts: AssistantSessionOptions): AssistantSession {
+  const { viewer, agent, limits, onError } = opts
+  const now = opts.now ?? (() => Date.now())
+  const setTimer = opts.setTimer ?? ((run: () => void, ms?: number) => setTimeout(run, ms))
+  const clearTimer = opts.clearTimer ?? ((handle?: ReturnType<typeof setTimeout>) => clearTimeout(handle))
+
+  const entries: Entry[] = []
+  const listeners = new Set<() => void>()
+  const watch = createWatch()
+  let snapshot: readonly SessionMessage[] | undefined
+  let machine = INITIAL_PENCIL
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timerUntil: number | undefined
+  let current: Turn | null = null
+  let tools: DocumentTools | null = null
+  let prompt: PromptEntry | null = null
+  let disposed = false
+
+  function emit(): void {
+    snapshot = undefined
+    for (const listener of [...listeners]) listener()
+  }
+
+  function touch(entry: Entry): void {
+    entry.view = undefined
+  }
+
+  function schedule(): void {
+    const until = machine.hold?.until
+    if (until === timerUntil) return
+    if (timer !== undefined) clearTimer(timer)
+    timer = undefined
+    timerUntil = undefined
+    if (until === undefined || disposed) return
+    timerUntil = until
+    timer = setTimer(() => {
+      timer = undefined
+      timerUntil = undefined
+      const changed = dispatch({ type: 'tick', at: now() })
+      schedule()
+      if (changed) emit()
+    }, Math.max(0, until - now()))
+  }
+
+  function dispatch(event: PencilEvent): boolean {
+    const before = machine.state
+    machine = nextPencil(machine, event)
+    schedule()
+    return machine.state !== before
+  }
+
+  function documentChanged(): void {
+    if (disposed) return
+    const last = entries[entries.length - 1]
+    if (last?.role !== 'event') {
+      entries.push({ role: 'event' })
+      emit()
+    }
+    follow()
+  }
+
+  function follow(): void {
+    if (disposed) return
+    watch.acquire(viewer).catch(() => undefined)
+  }
+
+  watch.onChange(documentChanged)
+  follow()
+
+  function clearPrompt(entry: PromptEntry): void {
+    if (prompt !== entry) return
+    prompt = null
+    dispatch({ type: 'prompt', shown: false })
+    emit()
+  }
+
+  function requestSlideshow({ from, signal }: { from?: number; signal: AbortSignal }): Promise<'started' | 'dismissed'> {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      let entry: PromptEntry | null = null
+      const finish = (outcome: () => void) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        if (entry) clearPrompt(entry)
+        outcome()
+      }
+      const onAbort = () => finish(() => resolve('dismissed'))
+      if (disposed || signal.aborted) {
+        resolve('dismissed')
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      const handle = viewer.current
+      if (!handle) {
+        finish(() => reject({ code: 'not-presentable', message: 'No document viewer is open right now.' }))
+        return
+      }
+      handle.controller().then(
+        (controller: ViewerController) => {
+          if (settled) return
+          const mapped = from === undefined ? undefined : (controller.presentFrom?.(from) ?? from)
+          if (typeof mapped === 'object') {
+            finish(() => reject({ code: 'invalid-slide', message: mapped.message }))
+            return
+          }
+          let started = false
+          const view: SlideshowPrompt = {
+            slide: from === undefined ? 1 : from + 1,
+            start() {
+              if (settled || started || prompt !== entry) return
+              started = true
+              const target = viewer.current
+              if (entry) clearPrompt(entry)
+              if (!target) {
+                finish(() => reject({ code: 'not-presentable', message: 'No document viewer is open right now.' }))
+                return
+              }
+              let shown: Promise<unknown>
+              try {
+                shown = target.present(mapped === undefined ? {} : { from: mapped })
+              } catch (failure) {
+                finish(() => reject(failure))
+                return
+              }
+              shown.then(
+                () => finish(() => resolve('started')),
+                (failure: unknown) => finish(() => reject(failure)),
+              )
+            },
+            dismiss() {
+              if (started) return
+              finish(() => resolve('dismissed'))
+            },
+          }
+          const made: PromptEntry = { view, settle: () => view.dismiss() }
+          entry = made
+          const previous = prompt
+          prompt = made
+          previous?.settle('dismissed')
+          dispatch({ type: 'prompt', shown: true })
+          emit()
+        },
+        (failure: unknown) => finish(() => reject(failure)),
+      )
+    })
+  }
+
+  function toolsNow(): DocumentTools {
+    if (!tools) tools = createDocumentTools(viewer, { limits, requestSlideshow })
+    return tools
+  }
+
+  function live(turn: Turn): boolean {
+    return current === turn && turn.status === 'running'
+  }
+
+  function entryOf(turn: Turn): Entry | undefined {
+    return entries.find((entry) => entry.role === 'assistant' && entry.turn === turn)
+  }
+
+  function changed(turn: Turn): void {
+    const entry = entryOf(turn)
+    if (entry) touch(entry)
+  }
+
+  function appendText(turn: Turn, text: string): void {
+    const last = turn.parts[turn.parts.length - 1]
+    if (last?.kind === 'text') last.text += text
+    else turn.parts.push({ kind: 'text', text })
+    changed(turn)
+    emit()
+  }
+
+  function wrap(turn: Turn, owned: DocumentTools): DocumentTools {
+    let retired = false
+    return {
+      definitions: owned.definitions,
+      async run(name, input) {
+        if (retired || !live(turn)) return STOPPED
+        const part: StepEntry = { kind: 'step', step: { tool: name, input, result: undefined }, phase: 'running' }
+        turn.parts.push(part)
+        changed(turn)
+        dispatch({ type: 'step-start' })
+        emit()
+        const result = await owned.run(name, input)
+        if (part.phase === 'running' && live(turn)) {
+          part.step = { tool: name, input, result }
+          part.phase = 'done'
+          changed(turn)
+          const failed = errorCode(result) !== undefined
+          const record = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
+          const total = name === 'search' && typeof result === 'object' && result !== null ? (result as Record<string, unknown>).total : undefined
+          const moved = !failed && movesView(name, record) && total !== 0
+          dispatch({ type: 'step-end', at: now(), moved, failed })
+          emit()
+        }
+        return result
+      },
+      dispose() {
+        retired = true
+      },
+    }
+  }
+
+  function end(turn: Turn, status: Exclude<TurnStatus, 'running'>): void {
+    if (turn.status !== 'running') return
+    turn.status = status
+    if (current === turn) current = null
+    for (const part of turn.parts) {
+      if (part.kind === 'step' && part.phase === 'running') {
+        part.step = { ...part.step, result: STOPPED }
+        part.phase = 'done'
+      }
+    }
+    changed(turn)
+    if (status === 'stopped') {
+      turn.signal.abort()
+      const iterator = turn.iterator
+      if (iterator?.return) quietly(() => iterator.return?.())
+      const owned = tools
+      tools = null
+      owned?.dispose()
+    }
+    if (prompt) prompt.settle('dismissed')
+    dispatch({ type: 'turn-end', at: now(), outcome: status })
+    emit()
+  }
+
+  async function drive(turn: Turn, message: string, history: readonly AssistantMessage[], owned: DocumentTools): Promise<void> {
+    try {
+      const reply = agent({ message, history, tools: wrap(turn, owned), signal: turn.signal.signal })
+      if (isAsyncIterable(reply)) {
+        const iterator = reply[Symbol.asyncIterator]()
+        turn.iterator = iterator
+        for (;;) {
+          const next = await iterator.next()
+          if (!live(turn)) return
+          if (next.done) break
+          if (typeof next.value === 'string' && next.value.length > 0) appendText(turn, next.value)
+        }
+      } else {
+        const text: unknown = await reply
+        if (!live(turn)) return
+        if (typeof text === 'string' && text.length > 0) appendText(turn, text)
+      }
+      end(turn, 'done')
+    } catch (failure) {
+      if (!live(turn)) return
+      end(turn, 'failed')
+      if (onError) quietly(() => onError(failure))
+    }
+  }
+
+  return {
+    messages() {
+      if (!snapshot) {
+        snapshot = entries.map((entry) => {
+          if (!entry.view) entry.view = viewOf(entry)
+          return entry.view
+        })
+      }
+      return snapshot
+    },
+    pencil: () => machine.state,
+    running: () => current !== null,
+    slideshowPrompt: () => prompt?.view ?? null,
+    send(text) {
+      if (disposed || current || typeof text !== 'string' || text.trim().length === 0) return
+      follow()
+      const history = entries.map(historyOf)
+      const turn: Turn = { signal: new AbortController(), parts: [], status: 'running' }
+      current = turn
+      entries.push({ role: 'user', text }, { role: 'assistant', turn })
+      dispatch({ type: 'turn-start' })
+      emit()
+      void drive(turn, text, history, toolsNow())
+    },
+    stop() {
+      if (current) end(current, 'stopped')
+    },
+    setTyping(typing) {
+      if (disposed) return
+      if (dispatch({ type: 'typing', typing })) emit()
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    dispose() {
+      if (disposed) return
+      if (current) end(current, 'stopped')
+      disposed = true
+      tools?.dispose()
+      tools = null
+      watch.dispose()
+      if (timer !== undefined) clearTimer(timer)
+      timer = undefined
+      timerUntil = undefined
+    },
+  }
+}
