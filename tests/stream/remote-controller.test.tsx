@@ -388,7 +388,8 @@ describe('the held controller across path families', () => {
     const ref = createRef<OfficeViewerHandle>()
     const v = render(<OfficeDoc ref={ref} document={wb} interactiveSheets />)
     const sheet = await ref.current!.controller()
-    expect(await sheet.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] })
+    // The sheet viewer answers not-ready until its workbook has loaded.
+    await waitFor(async () => expect(await sheet.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] }), { timeout: 10000 })
     const sheetEvents: ViewerEvent[] = []
     sheet.on((e) => sheetEvents.push(e))
 
@@ -408,7 +409,8 @@ describe('the held controller across path families', () => {
     expect(await sheet.outline()).toMatchObject({ error: 'document-changed' })
     const again = await ref.current!.controller()
     expect(again).not.toBe(sheet)
-    expect(await again.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] })
+    // The sheet viewer answers not-ready until its workbook has loaded.
+    await waitFor(async () => expect(await again.outline()).toMatchObject({ kind: 'sheets', sheets: ['Data'] }), { timeout: 10000 })
     expect(sheetEvents).toHaveLength(1)
   })
 })
