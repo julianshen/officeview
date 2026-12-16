@@ -43,18 +43,27 @@ const br = `<w:r><w:rPr>${FONT}</w:rPr><w:br/></w:r>`
 const reference = (id: number) => `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${id}"/></w:r>`
 const paragraph = (runs: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${runs}</w:p>`
 
-/** A Letter page document with `body` and the footnotes part `notes`; `files` adds package parts. */
-async function footnoteDocument(body: string, notes: string, files: Record<string, string | Uint8Array> = {}) {
+/** A Letter page document with `body` and the footnotes part `notes`; `files` adds package parts, `header` a default header's paragraphs. */
+async function footnoteDocument(body: string, notes: string, files: Record<string, string | Uint8Array> = {}, header?: string) {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
   zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
-  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/></Relationships>`)
-  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rIdH" Type="${REL}/header" Target="header1.xml"/></Relationships>`)
+  if (header !== undefined) zip.file('word/header1.xml', `<w:hdr ${NS}>${header}</w:hdr>`)
+  const headerReference = header === undefined ? '' : '<w:headerReference w:type="default" r:id="rIdH"/>'
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${body}<w:sectPr>${headerReference}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
   zip.file('word/footnotes.xml', `<w:footnotes ${PIC_NS}>${notes}</w:footnotes>`)
   for (const [path, data] of Object.entries(files)) zip.file(path, data)
   return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
 }
 const textOf = (line: LineBox) => line.segs.map(seg => seg.text).join('')
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+/** A footnote paragraph holding one inline picture `pt` points tall. */
+const picture = (pt: number) => {
+  const emu = pt * 12700
+  return `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="${emu}"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="${emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+}
+const pictureFiles = { 'word/_rels/footnotes.xml.rels': `${REL_HEAD}<Relationship Id="rImg1" Type="${REL}/image" Target="media/note.png"/></Relationships>`, 'word/media/note.png': PNG }
 
 describe('footnote room: notes that do not fit a page', () => {
   it('a first-line reference to a note taller than any page continues it and ends', async () => {
@@ -81,5 +90,20 @@ describe('footnote room: notes that do not fit a page', () => {
     const body = pages.flatMap(page => page.lines.map(textOf)).join(' ')
     expect(body).toContain('Before')
     expect(body).toContain('After')
+  })
+})
+
+describe('footnote room: a unit no page of the document can take', () => {
+  it('a note taller than the real note area below a tall header costs only itself', async () => {
+    // a 20-line header leaves about 540 px of content; the 560 pt picture fits the margins, not that area
+    const header = Array.from({ length: 20 }, (_, i) => paragraph(run(`H${i}`))).join('')
+    const body = [paragraph(run('Before') + reference(1)), ...Array.from({ length: 80 }, (_, i) => paragraph(run(`B${i}`) + (i === 60 ? reference(2) : '')))].join('')
+    const doc = await footnoteDocument(body, `<w:footnote w:id="1">${picture(560)}</w:footnote><w:footnote w:id="2">${paragraph(run('second note'))}</w:footnote>`, pictureFiles, header)
+    const pages = layoutDocx(doc, measure)
+    expect(pages[0].lines.map(textOf).join(' ')).toContain('B0')
+    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
+    const second = pages.findIndex(page => page.lines.some(line => line.segs.some(seg => seg.run.footnoteReference?.id === 2)))
+    expect((pages[second].footnotes?.lines ?? []).map(textOf).join(' ')).toContain('second note')
+    expect(pages.flatMap(page => page.diagnostics ?? []).filter(d => d === 'footnote-overflow')).toHaveLength(1)
   })
 })

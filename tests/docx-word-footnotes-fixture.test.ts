@@ -15,9 +15,18 @@ const TOLERANCE_PT = 0.5
 const INSET_PT = -0.35
 const MARK_INSET_PT = 0.1
 const PX_TO_PT = 0.75
+/**
+ * A 20 pt footnote line (case T) starts its selection lower. Measured on case T, whose note area is bottom-anchored at
+ * the 720 pt content bottom and whose 20 pt Times New Roman line is 23.0 pt: the last line (nT28.12, page 2 of the
+ * case) has its top at 720 − 23 = 697.0 pt and Word's selection at 697.93 pt, so 0.93 pt below; the other plain lines
+ * fall 0.83–1.04 pt below. The marked first line (nT28.01) has its top at 720 − 10 × 23 = 490.0 pt and Word's
+ * selection at 490.29 pt, 0.29 pt below.
+ */
+const NOTE_20PT_INSET_PT = -0.93
+const NOTE_20PT_MARK_INSET_PT = -0.29
 
 /** The cases whose every line matches Word today. */
-const DONE = new Set<string>(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'U', 'V', 'X', 'Y', 'Z'])
+const DONE = new Set<string>(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'X', 'Y', 'Z'])
 
 const BODY_LABEL = /(?<![A-Za-z])[A-Z]\d\d(?![\d.])/
 const NOTE_LABEL = /(?<![A-Za-z])[nm][A-Z]\d\d\.\d\d+/
@@ -64,7 +73,11 @@ function expectLineMatches(c: FootnoteCase, wordStart: number, word: (typeof wor
   expect(line, `no line of ours labelled ${word.label}`).toBeDefined()
   const ourStart = ours.get(`${c.letter}01`)?.page ?? 0
   expect(line!.page - ourStart, `${word.label}: Word page ${word.page - wordStart} of the case, ours ${line!.page - ourStart}`).toBe(word.page - wordStart)
-  const wordTop = word.topPt + (hasMark(c, word.label) ? MARK_INSET_PT : INSET_PT)
+  const twentyPointNote = /^[nm]/.test(word.label) && c.noteHalfPoints === 40
+  const inset = twentyPointNote
+    ? (hasMark(c, word.label) ? NOTE_20PT_MARK_INSET_PT : NOTE_20PT_INSET_PT)
+    : (hasMark(c, word.label) ? MARK_INSET_PT : INSET_PT)
+  const wordTop = word.topPt + inset
   expect(Math.abs(line!.topPt - wordTop), `${word.label}: Word top ${wordTop.toFixed(2)} pt, ours ${line!.topPt.toFixed(2)}`).toBeLessThanOrEqual(TOLERANCE_PT)
 }
 

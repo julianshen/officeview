@@ -1246,14 +1246,15 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
   let closedBySplit = false
   // The footnotes live across sections (a continuous section goes on on the page and its room).
   const flow = createFootnoteFlow(document, measure, defaults, imageIndex, math)
-  // The tallest note room on a page of each section or a later one: a footnote unit taller than that is never placed.
-  const roomFromHere: number[] = []
+  // The tallest note room on a page of a section after each one (from its margins): with the real room of the page
+  // being made, a footnote unit taller than both is never placed.
+  const roomAfter: number[] = []
+  const noteBandPx = flow ? Math.max(footnoteSeparatorHeightPx(document, measure, defaults, false), footnoteSeparatorHeightPx(document, measure, defaults, true)) : 0
   if (flow) {
-    const bandPx = Math.max(footnoteSeparatorHeightPx(document, measure, defaults, false), footnoteSeparatorHeightPx(document, measure, defaults, true))
     for (let i = document.sections.length - 1; i >= 0; i--) {
-      const section = document.sections[i]
-      const margins = sectionMargins(section)
-      roomFromHere[i] = Math.max(twipsToPx(section.pageSize.heightTwips) - margins.top - margins.bottom - bandPx, roomFromHere[i + 1] ?? 0)
+      const later = document.sections[i + 1]
+      const margins = later && sectionMargins(later)
+      roomAfter[i] = Math.max(later ? twipsToPx(later.pageSize.heightTwips) - margins!.top - margins!.bottom - noteBandPx : 0, roomAfter[i + 1] ?? 0)
     }
   }
   for (const [sectionIndex, section] of document.sections.entries()) {
@@ -1306,7 +1307,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         result.contentBottomPx = contentBottom
         const area = { xPx: m.left, widthPx: contentWidth, topPx: contentTop, bottomPx: contentBottom }
         if (continued) flow.setArea(area)
-        else closedToBody = flow.startPage(result, area, roomFromHere[sectionIndex])
+        // this section's room is the page's real one, below its header and above its footer
+        else closedToBody = flow.startPage(result, area, Math.max(contentBottom - contentTop - noteBandPx, roomAfter[sectionIndex]))
       }
       return result
     }
@@ -1532,8 +1534,11 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       if (sectionIndex === document.sections.length - 1) {
         while (flow.pending()) {
           page = makePage()
-          // a page that takes none of them ends the run: what is left is reported
-          if (!flow.hasUnits()) break
+          // a page that takes none of them: the first is reported and dropped, so the rest go on
+          if (!flow.hasUnits()) {
+            flow.dropFirstPending()
+            continue
+          }
           flow.finishPage(page)
           pages.push(page)
         }
@@ -1772,6 +1777,8 @@ interface FootnoteFlow {
   hasUnits(): boolean
   /** Units wait to continue. */
   pending(): boolean
+  /** Report and drop the first unit waiting to continue (no page left can take it). */
+  dropFirstPending(): void
   /** The page is committed: lay out its units bottom-anchored at area.bottomPx under the separator band, write page.footnotes, images and tables. */
   finishPage(page: PageLayout): void
   /** Report units never placed (footnote-overflow on the page that referenced them). */
@@ -1946,6 +1953,7 @@ function createFootnoteFlow(
       laid = undefined
       // continued units still wait (none fitted this page): this line's notes follow them, and the page stays open
       const waiting = carry.length > 0
+      const placedBefore = placed.length
       let split = waiting
       for (const note of laidNotes) {
         used.add(note.id)
@@ -1959,10 +1967,15 @@ function createFootnoteFlow(
           }
         }
       }
-      return split && !waiting
+      // a split closes the page only once the notes took room on it; with none placed they wait for the next page
+      return split && !waiting && placed.length > placedBefore
     },
     hasUnits: () => placed.length > 0,
     pending: () => carry.length > 0,
+    dropFirstPending() {
+      const unit = carry.shift()
+      if (unit) report([unit])
+    },
     finishPage(target) {
       if (placed.length === 0) return
       const total = placed.reduce((h, u) => h + u.heightPx, 0)
