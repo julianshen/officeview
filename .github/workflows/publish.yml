@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build:
     name: build and pack officeview
-    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')
+    if: github.event_name == 'workflow_dispatch' || (!startsWith(github.event.release.tag_name, 'omml-v') && !startsWith(github.event.release.tag_name, 'assistant-v'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

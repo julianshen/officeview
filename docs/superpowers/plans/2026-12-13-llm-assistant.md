@@ -424,3 +424,169 @@ export interface RemoteBridge {
 - [ ] **Step 1:** the `?controller` panel works on a streamed document (demo stream mode if the demo has one; otherwise the stream harness page served with the dev server). Buttons as in 2a plus the error text.
 - [ ] **Step 2:** runtime-verify against a local server: streamed docx (outline, goTo, text with policy `copy: true`, text-unavailable with the default policy, search + showMatch), streamed pptx with a hidden slide (goTo, where while presenting started by a real click), tiles xlsx (outline, goTo sheet, cells, search + showMatch). Console clean.
 - [ ] **Step 3:** evidence-pr: verifier pass, Codex review (w9:pJ), Not verified (units-mode xlsx sheet names; sorted tiles `cells`; the server audit row not distinguishing agent reads, by design; page-boundary paragraphs per the Task 1 server test).
+
+---
+
+## Stage 3: tools (`@officeview/assistant`)
+
+Spec Parts B, C and the tool half of D. Stages 1–2b gave every viewer path a `ViewerController`. This stage turns it into tools a developer hands to their own model: `createDocumentTools(viewerRef)` with `definitions` and `run`. No UI (Stage 4), no AI call, no vendor SDK.
+
+```ts
+import { createDocumentTools } from '@officeview/assistant'
+const tools = createDocumentTools(viewerRef)            // ref to <OfficeDoc> or <OfficeFile>
+tools.definitions                                       // [{ name, description, input_schema }]
+const result = await tools.run('get_text', { page: 2 }) // JSON-serialisable; never throws for tool errors
+```
+
+### Rules for this stage
+
+- The package has no runtime dependency. It imports **types only** from `officeview` (peer dependency), and no React: `viewerRef` is `{ readonly current: OfficeViewerHandle | null }`.
+- `run` acquires `viewerRef.current.controller()` on every call (hosts and viewers swap documents; a held controller goes stale). It never caches a controller across calls.
+- `run` resolves, never rejects, for anything the model or the document can cause: unknown tool, bad input, every `ViewerError`, both `controller()` rejection shapes (`Error('not-ready: …')` from `OfficeFile`, `{ error, message }` objects), a `SlideShowError`. A programming error inside the package may still throw.
+- 1-based at the tool boundary: `page`, `slide`, `match`, and a numeric `sheet`. Results are 1-based too. A sheet may also be named.
+- Results are plain JSON: no `undefined` members, no class instances.
+- Main-library change is limited to Task 1 (slideshow access through the controller). Eager budget 38720 B gz; headroom is ~117 B, so Task 1's code must live in lazy chunks. If it cannot, stop and report the byte cost before going on.
+- Remote path purity (server test) still holds.
+
+### Rulings made while planning
+
+- **Slideshow control goes through the controller.** A show the person started from the toolbar must be drivable by the agent (Stage 5's in-show summon depends on it), and `present()` hands its `SlideShowSession` only to its caller. `ViewerController` gains `slideshow(): ViewerShow | null`, the running show of this viewer or null. `ViewerShow` is a small type of its own in `controller/types.ts` (no import of `present.ts`, which keeps the remote path pure), and it speaks the controller's page numbers: a streamed show counts only the shown slides while the controller's pages include hidden ones, so each lazy controller maps between the two. Cost if wrong: one more public member.
+- **`slideshow start` without a UI answers `needs-user`**, and so does a hook that has not settled after `limits.slideshowStartMs` (120000); a late `'started'` is then ignored by that call. `createDocumentTools(ref, { requestSlideshow })` takes an optional hook `(opts: { from?: number }) => Promise<'started' | 'dismissed'>` (0-based `from`); Stage 4's assistant supplies it (the "Start slideshow" button). Without the hook the tool answers `needs-user` and the message tells the model to ask the person to press Present. The tools never call `present()` themselves: outside a click it rejects `gesture-required`.
+- **Caps** (spec: builder's call), all overridable through `createDocumentTools(ref, { limits })`:
+  - `get_text`: 8000 characters per call; input `offset` (characters, default 0) continues; result carries `truncated` and, when cut, `next_offset` and `total_chars`. A continuation reads the page again and cuts: nothing is cached, because cached text would outlive a revoked copy permission or a document change. On a streamed document every call, continuations included, is one server copy op (quota, rate limit, audit); the description and README say so.
+  - `search`: 20 matches per call plus `total`; each snippet at most 160 characters.
+  - `get_cells`: 500 cells per call; `truncated: true` when cut (by this cap or the controller's own).
+  - `get_outline`: at most 200 headings / slide titles, with `truncated`.
+- **Tool-level error codes** added to the controller's: `unknown-tool`, `bad-input`, `needs-user`, `busy`, `not-a-presentation`, `not-presenting`, `no-viewer` (the ref is empty), `viewer-error` (the viewer failed in a way that has no code).
+- **View-moving calls run one at a time, in the order received** (`go_to`, `show_match`, `search`, a `reveal` read, a `slideshow` action): models often send several tool calls in one turn, and failing the second would make them retry. Reads without `reveal` run concurrently. `busy` is answered only when 8 view-moving calls are already waiting. Cost if wrong: a slow call delays the ones behind it.
+- **Schemas stay flat** (`type`, `properties`, `required`, `enum`, `minimum`, `additionalProperties: false`; no `oneOf`, no union types): some providers refuse or ignore the rest. "Exactly one of" is enforced by the validator and stated in the description. A sheet is `sheet` (name) or `sheet_number` (1-based).
+- **The package typechecks with the DOM lib** (`lib: ["ES2020", "DOM"]`): `officeview`'s handle types use DOM types.
+- **Owner steps this stage cannot do itself:** a new workspace package changes `bun.lock`, CI installs with `--frozen-lockfile`, and running `bun install` is not allowed here, so the owner runs it once after Task 2's package files exist (Task 2 stops for it). The peer range `officeview >=0.13.0` names the next, unreleased version; the owner confirms the number at release.
+- **`not-ready` carries `retry: true`** and `rate-limited` too, so a model (or a host loop) can tell "try again" from "give up".
+- **Publishing:** the package is set up like `packages/omml` (build script, packed smoke test, CI steps, a tag-triggered publish workflow), version `0.1.0`, `private: true` in the workspace as omml is. Nothing is published in this stage; a release is the owner's step.
+
+### File map
+
+- `packages/assistant/package.json`, `tsconfig.json`, `tsconfig.build.json`, `tsconfig.test.json`, `vitest.config.ts`, `README.md`
+- `packages/assistant/src/index.ts`: exports `createDocumentTools`, types
+- `packages/assistant/src/definitions.ts`: the seven tool definitions (name, description, JSON Schema)
+- `packages/assistant/src/validate.ts`: a small validator for the flat schemas (type, required, enum, minimum, integer, no extra keys) plus each tool's "exactly one of" rule
+- `packages/assistant/src/run.ts`: dispatch, controller acquisition, error normalisation, the view-moving queue
+- `packages/assistant/src/tools/{outline,text,cells,search,navigate,slideshow}.ts`: one mapper each (1-based mapping, caps)
+- `packages/assistant/tests/*.test.ts`: against a fake `ViewerController` (node environment); `packages/assistant/tests/integration.test.tsx` against a real `<OfficeDoc>` (jsdom, run from the root vitest config)
+- `packages/assistant/scripts/{build-package.ts,smoke-pack.ts}`; root `package.json` scripts `build:assistant`, `smoke:assistant`, `test:assistant`, `typecheck:assistant`; `.github/workflows/ci.yml` steps; `.github/workflows/publish-assistant.yml`
+- Main library (Task 1 only): `src/components/controller/{types.ts,bridge.ts,remoteBridge.ts,legacy.ts,remote.ts,sheet.ts}` and the component that owns the running show on each path
+- `src/demo/`: the `?controller` panel gains a "Tools" mode that calls `tools.run` (Task 6)
+
+### Task 1: `controller.slideshow()` in the main library
+
+**Files:** `src/components/controller/types.ts`, the legacy and units bridges and controllers, `sheet.ts`; tests `tests/viewer-controller.test.tsx`, `tests/stream/remote-controller.test.tsx`, `tests/sheet-controller.test.tsx`.
+
+**Produces** (in `controller/types.ts`, no import from `present.ts`):
+
+```ts
+/** The running slideshow of this viewer, in the controller's page numbers (0-based, hidden slides counted). */
+export interface ViewerShow {
+  readonly page: number
+  next(): void
+  previous(): void
+  /** A hidden or out-of-range page answers `no-such-page` and does not move the show. */
+  goTo(page: number): ViewerError | undefined
+  exit(): void
+  readonly ended: Promise<void>
+}
+// ViewerController gains: slideshow(): ViewerShow | null
+```
+
+- [ ] **Step 1 (spike, no commit):** find where each path keeps the running `SlideShowSession` (local pptx, streamed pptx), how the bridge's `presenting()` is derived from it, how `session.slideIndex` relates to the controller's page on each path when the deck has hidden slides, and what `session.goTo` does today for a hidden slide on a local deck. Write the findings in the report.
+- [ ] **Step 2: failing tests.** Local pptx: `slideshow()` is null before a show; after `present()` resolves it is a `ViewerShow` whose `page` equals `where().page`; `next()` moves both; after `exit()` and `ended` it is null. A docx and a sheet controller return null. Streamed pptx: the same assertions. Hidden slides, both paths (a deck whose second slide is hidden): `page` after `next()` from the first slide is 2, not 1; `goTo(1)` answers `no-such-page` and the show stays; `goTo(2)` lands on the third slide; `goTo(99)` answers `no-such-page`. After a document swap a held controller returns null, and a `ViewerShow` obtained before the swap does nothing.
+- [ ] **Step 3:** implement: the bridge gains `show(): SlideShowSession | null`; each controller wraps it as a `ViewerShow` with the page mapping (null when the bridge is gone, ended, or of another epoch).
+- [ ] **Step 4:** `npx tsc --noEmit -p .`; the three test files; `cd server && bun test test/client-text.test.ts` (remote path purity); `OV_MODULE_MAP=1 bun run build && bun scripts/eager-budget.ts` and record the number (must stay ≤ 38720).
+- [ ] **Step 5:** CHANGELOG ("**Behaviour change for hosts that implement or mock the controller:** `slideshow()` is a new required member"). Commit.
+
+### Task 2: package skeleton, definitions, validation
+
+**Produces:**
+
+```ts
+export interface ToolDefinition { name: string; description: string; input_schema: Record<string, unknown> }
+export type ToolError = { error: string; message: string; retry?: true }
+export interface DocumentToolsLimits { textChars: number; searchMatches: number; snippetChars: number; cells: number; outlineItems: number; slideshowStartMs: number }
+export interface DocumentToolsOptions { limits?: Partial<DocumentToolsLimits>; requestSlideshow?: (opts: { from?: number }) => Promise<'started' | 'dismissed'> }
+export interface DocumentTools { readonly definitions: readonly ToolDefinition[]; run(name: string, input: unknown): Promise<unknown> }
+export function createDocumentTools(viewerRef: { readonly current: OfficeViewerHandle | null }, opts?: DocumentToolsOptions): DocumentTools
+```
+
+Tool inputs (all objects, `additionalProperties: false`):
+
+| Tool | Input |
+|---|---|
+| `get_outline` | `{}` |
+| `get_text` | exactly one of `page`, `slide` (integer ≥ 1); `offset?` (integer ≥ 0); `reveal?` (boolean) |
+| `get_cells` | exactly one of `sheet` (string, the name), `sheet_number` (integer ≥ 1); `range` (string); `reveal?` |
+| `search` | `query` (string), `case_sensitive?` |
+| `show_match` | `match` (integer ≥ 1) |
+| `go_to` | exactly one of `page`, `slide`, `sheet`, `sheet_number` |
+| `slideshow` | `action` (`start`, `next`, `previous`, `go_to`, `exit`), `slide?` (integer ≥ 1; required for `go_to`, optional for `start`) |
+
+- [ ] **Step 1:** package files as `packages/omml` has them (tsconfig `lib: ["ES2020", "DOM"]`, `types: []`; `peerDependencies: { officeview: ">=0.13.0" }`; types reach the main library through a tsconfig `paths` entry to `../../src/index.ts`, as the root does for omml). Root scripts `test:assistant`, `typecheck:assistant`. **Then stop and report:** the owner runs `bun install` to update `bun.lock` before the branch can pass CI; continue with Step 2 meanwhile (tests and typecheck do not need the lockfile).
+- [ ] **Step 2: failing tests** (`tests/definitions.test.ts`): seven definitions with the names above, unique; every `input_schema` is `type: 'object'` with `additionalProperties: false`; each schema, walked in full, uses only `type` (a single string), `properties`, `required`, `enum`, `minimum`, `description`, `additionalProperties`; `JSON.parse(JSON.stringify(definitions))` deep-equals `definitions`; every description is 1–600 characters and names what the tool costs (text read, view move, or neither).
+- [ ] **Step 3: failing tests** (`tests/validate.test.ts`): per tool, one valid input and these invalid ones → `{ error: 'bad-input', message }` naming the field: a string page, `page: 0`, `page: 1.5`, both `page` and `slide`, neither, an extra key, `slideshow go_to` without `slide`, a non-string `query` (an empty string passes validation: `empty-query` is the controller's answer). `run('nope', {})` → `unknown-tool` listing the valid names. `run` with input `null` or an array → `bad-input`.
+- [ ] **Step 4:** implement `definitions.ts`, `validate.ts`, and `run` up to validation (tools answer `not-ready` until Task 3). Descriptions follow the spec: what it does, what it costs, when to prefer another ("use `search` before reading pages one by one"; "`get_text` returns at most 8000 characters; pass `next_offset` to continue").
+- [ ] **Step 5:** `bun run typecheck:assistant && bun run test:assistant`. Commit.
+
+### Task 3: read tools (`get_outline`, `get_text`, `get_cells`) and error normalisation
+
+Tests use a fake controller built by a helper `fakeViewer(overrides)` returning `{ ref, calls }`.
+
+- [ ] **Step 1: failing tests, mapping.**
+  - `get_outline` on slides: titles' `slide` becomes 1-based; result has `kind`, `count`, `copy_allowed`; `sheets` passed through; 250 headings → 200 and `truncated: true`.
+  - `get_text { page: 2 }` calls `text({ page: 1 }, { reveal: false })`; `{ slide: 3, reveal: true }` calls `text({ slide: 2 }, { reveal: true })`.
+  - A 20000-character text: first call returns 8000 characters, `truncated: true`, `next_offset: 8000`, `total_chars: 20000`; `offset: 16000` returns the last 4000 with `truncated: false` and no `next_offset`; `offset` past the end → `bad-input`. A cut never splits a surrogate pair (test with an emoji across the boundary), and an `offset` that lands inside a pair starts at the pair's first unit. Each call, continuations included, calls the controller's `text` exactly once (the test counts).
+  - `limits: { textChars: 100 }` is honoured.
+  - `get_cells { sheet_number: 2, range: 'A1:B2' }` calls `cells(1, 'A1:B2', { reveal: false })`; `{ sheet: 'Data' }` passes the name; both or neither → `bad-input`; 800 cells → 500 and `truncated: true`; the controller's own `truncated: true` is kept; `unavailable` passed through.
+- [ ] **Step 2: failing tests, errors.** Each `ViewerError` code comes back unchanged with its message; `not-ready` and `rate-limited` gain `retry: true`. `controller()` rejecting with `Error('not-ready: loading')` → `{ error: 'not-ready', retry: true }`; rejecting with `{ error: 'not-supported', message }` → that object; rejecting with any other `Error` → `{ error: 'viewer-error', message }`. `viewerRef.current === null` → `no-viewer`. A copy-protected viewer: `get_text` and `get_cells` → `text-unavailable`, and `get_outline` returns `copy_allowed: false` with no titles or headings (the controller already withholds them; the test pins that the tool adds none).
+- [ ] **Step 3:** implement. `run` acquires the controller per call.
+- [ ] **Step 4:** typecheck, tests. Commit.
+
+### Task 4: `search`, `show_match`, `go_to`, the view-moving queue
+
+- [ ] **Step 1: failing tests.**
+  - `search { query: 'x', case_sensitive: true }` calls `search('x', { caseSensitive: true })`. Result `{ query, total, matches: [{ match, page | slide | sheet, cell?, snippet? }] }`: `match` and `page` 1-based; on `kind: 'slides'` the member is `slide`; on sheets `sheet` (name) and `cell`. 45 matches → 20 and `total: 45`, `truncated: true`. A 400-character snippet → 160 with an ellipsis. No `snippet` member when the controller gave none (copy off, streams).
+  - `show_match { match: 3 }` calls `showMatch(2)`; result page/slide 1-based; `no-such-match` and `search-changed` pass through.
+  - `go_to { page: 5 }` → `goTo({ page: 4 })`; `{ slide }`, `{ sheet: 'Notes' }`, `{ sheet_number: 2 }` → `{ sheet: 1 }`. Result is the position, 1-based, with `presenting`.
+  - Order: with `go_to` pending, a second `go_to` and a `show_match` wait and then run in the order received (the fake records call order); `get_text` without `reveal` during a pending `go_to` runs at once; `get_text` with `reveal` waits its turn. A call that fails or whose controller rejects does not block the next. With 8 view-moving calls waiting, the next answers `busy` at once.
+- [ ] **Step 2:** implement. **Step 3:** typecheck, tests. Commit.
+
+### Task 5: `slideshow`
+
+- [ ] **Step 1: failing tests** (fake controller with `slideshow()` and a fake session recording calls).
+  - Not a deck (`outline().kind !== 'slides'`) → `not-a-presentation` for every action; an `outline()` error (for example `not-ready` while a deck loads) passes through instead.
+  - `next`, `previous`, `exit` with no running show → `not-presenting`. With one: the `ViewerShow` method is called once; `next`/`previous`/`go_to` return `{ slide, presenting: true }` (1-based, from `show.page` after the call); `exit` awaits `ended` and returns `{ presenting: false }`.
+  - `go_to { slide: 4 }` calls `show.goTo(3)`; its `no-such-page` answer (hidden or out of range) is returned.
+  - `start` when a show already runs → `{ slide, presenting: true, already: true }`.
+  - `start` without `requestSlideshow` → `needs-user`. With a hook resolving `'started'`: the hook receives `{ from: slide - 1 }` (or `{}`), and the result is `{ slide, presenting: true }` read from `controller.slideshow()`; resolving `'dismissed'` → `needs-user`; a hook that rejects (including a `SlideShowError`) → `{ error: code or 'needs-user', message }`; `'started'` but no show appears → `needs-user`; a hook still pending after `slideshowStartMs` (fake timers) → `needs-user`, and the next view-moving call then runs.
+  - `slideshow` actions take their turn with the other view-moving calls.
+- [ ] **Step 2:** implement. **Step 3:** typecheck, tests. Commit.
+
+### Task 6: integration, build, demo, docs
+
+- [ ] **Step 1: integration test** (`packages/assistant/tests/integration.test.tsx`, jsdom, included from the root vitest config): mount `<OfficeDoc>` with the sample docx and call `get_outline`, `get_text { page: 1 }`, `search`, `show_match { match: 1 }`, `go_to`; with the sample xlsx `get_cells`; with `allowCopy={false}` `get_text` → `text-unavailable` and `search` without snippets; with the sample pptx `slideshow next` → `not-presenting`. This pins the package against the real controller, not the fake.
+- [ ] **Step 2:** `scripts/build-package.ts` and `scripts/smoke-pack.ts` after omml's (ESM + `.d.ts`; the smoke test packs, installs into a temp project and calls `createDocumentTools` with a fake ref); root scripts `build:assistant`, `smoke:assistant`; CI steps next to omml's; `.github/workflows/publish-assistant.yml` after `publish-omml.yml` with tag `assistant-v*`.
+- [ ] **Step 3:** demo: the `?controller` panel gains a "Tools" toggle: a tool-name select, a JSON input box and Run, showing `tools.run`'s result; `requestSlideshow` shows a "Start slideshow" button in the panel that calls `present()` in its click handler.
+- [ ] **Step 4:** `packages/assistant/README.md`: the three-line example, the tool table, caps, error codes, a 30-line "tool loop" example written against a generic `callModel` function (no vendor SDK), the copy-protection and streamed-policy notes, and the host requirement that the viewer has a height. Root README gets one paragraph and a link. CHANGELOG.
+- [ ] **Step 5:** full checks: `npx vitest run`, then `cd server && bun test` (alone), `bun run typecheck:assistant && bun run test:assistant && bun run smoke:assistant`, the eager build and number.
+
+### Task 7: Stage 3 evidence and PR
+
+- [ ] **Step 1:** runtime-verify in the demo (Chromium): through the Tools panel on a docx (`get_outline`, `get_text` with a cut and `next_offset`, `search`, `show_match`, `go_to`), a pptx (`slideshow start` → button → click → started; `next`, `go_to`, `exit`; `start` with the panel's hook dismissed → `needs-user`), an xlsx (`get_cells`, `go_to { sheet }`), a copy-protected sample, and one streamed document. Console clean.
+- [ ] **Step 2:** evidence-pr: verifier pass, Codex review (w9:pJ), "Not verified" (no real model was driven; non-Chromium browsers; the publish workflow never ran; anything exercised only against the fake controller).
+
+### Review focus for this stage
+
+1. A model sends wrong input (strings for numbers, 0-based numbers, both `page` and `slide`, extra keys): a `bad-input` result naming the field, never a throw, never a view move (Task 2).
+2. A long page: no call returns more than the cap, the continuation reaches the end exactly, and no character is lost or doubled at a boundary (Task 3).
+3. The document changes between two tool calls: the second call uses the new document's controller (per-call acquisition) and 1-based numbers refer to it (Tasks 3, 6).
+4. Copy protection and the streamed default policy: no text through any tool, including snippets and outline titles (Tasks 3, 4, 6).
+5. `slideshow start` with nobody to click: `needs-user` after the timeout, and the calls queued behind it run (Task 5).
+6. A deck with hidden slides: every slide number a tool takes or returns is the deck's number, on local and streamed shows alike (Tasks 1, 5).

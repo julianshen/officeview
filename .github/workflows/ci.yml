@@ -79,6 +79,19 @@ jobs:
       - name: Smoke-test the packed omml package
         run: bun run smoke:omml
 
+      # packages/assistant has no runtime deps and imports only types from officeview. Its integration test against the
+      # real viewer runs with the root vitest suite.
+      - name: Typecheck the assistant package
+        run: bun run typecheck:assistant
+
+      - name: Test the assistant package
+        run: bun run test:assistant
+
+      # Builds officeview's declarations and the package into a directory outside the repo, packs and installs the
+      # tarball offline into a consumer, then checks Node, tsc, the declarations' imports, the file list and git status.
+      - name: Smoke-test the packed assistant package
+        run: bun run smoke:assistant
+
       # The corpus report below parses and paints the real files.
       - name: Fetch the real-file corpus
         run: bun scripts/fetch-corpus.ts

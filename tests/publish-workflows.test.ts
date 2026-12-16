@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
- * The two publish workflows share one release event. A `v*` release publishes officeview; an `omml-v*` release
- * publishes @officeview/omml. Each workflow's job guard keeps it out of the other's releases. These tests read the
- * workflow files as text (the repo has no YAML dependency).
+ * The three publish workflows share one release event. A `v*` release publishes officeview, an `omml-v*` release
+ * @officeview/omml and an `assistant-v*` release @officeview/assistant. Each workflow's job guard keeps it out of the
+ * others' releases. These tests read the workflow files as text (the repo has no YAML dependency).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 
 const read = (name: string): string => readFileSync(join(__dirname, '..', '.github', 'workflows', name), 'utf8')
 
-const GUARD = "    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'omml-v')\n"
+const GUARD = "    if: github.event_name == 'workflow_dispatch' || (!startsWith(github.event.release.tag_name, 'omml-v') && !startsWith(github.event.release.tag_name, 'assistant-v'))\n"
 
 const indentOf = (line: string): number => line.length - line.trimStart().length
 
@@ -99,8 +99,9 @@ describe('publish-omml', () => {
 describe('publish (officeview)', () => {
   const text = read('publish.yml')
 
-  it("ignores omml releases", () => {
+  it('ignores omml and assistant releases', () => {
     expect(text).toContain("!startsWith(github.event.release.tag_name, 'omml-v')")
+    expect(text).toContain("!startsWith(github.event.release.tag_name, 'assistant-v')")
   })
 
   // Owner-approved 2026-12-07: this test used to pin publish.yml byte for byte (apart from the omml guard line). It now
@@ -216,5 +217,38 @@ describe('publish (officeview) shows why a trusted-publishing login is refused',
 
   it('publishes with verbose logging, which prints the OIDC exchange', () => {
     expect(publish).toMatch(/npm publish "\$1" --provenance --access public --ignore-scripts --loglevel verbose$/m)
+  })
+})
+
+describe('publish-assistant', () => {
+  const text = read('publish-assistant.yml')
+  const build = jobText(text, 'build'), publish = jobText(text, 'publish')
+  const publishCommand = 'npm publish packages/assistant/dist --provenance --access public --ignore-scripts'
+
+  it('runs only for a published assistant-v release: no manual run, no push or pull_request trigger', () => {
+    const on = text.slice(text.indexOf('\non:\n'), text.indexOf('\nconcurrency:'))
+    expect(on).toContain('  release:\n    types: [published]')
+    expect(on).not.toMatch(/workflow_dispatch|push|pull_request|schedule/)
+    expect(build).toMatch(/^ {4}if: github\.event_name == 'release' && startsWith\(github\.event\.release\.tag_name, 'assistant-v'\)$/m)
+  })
+
+  it('checks the release, the tag and the npm version, and smoke-tests before publishing', () => {
+    expect(build).toContain('"$PRERELEASE" = "true"')
+    expect(build).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main')
+    expect(build).toContain('${TAG#assistant-v}')
+    expect(build).toContain('npm view "@officeview/assistant@')
+    expect(build).toContain('bun run smoke:assistant packages/assistant/dist')
+    expect(build).not.toContain('secrets.')
+    expect(build).not.toContain('id-token')
+    expect(build).not.toContain('npm publish')
+  })
+
+  it('the publish job only downloads the build and publishes it without scripts', () => {
+    expect(publish).toMatch(/^ {4}needs: build$/m)
+    expect(publish).toMatch(/^\s+id-token: write\b/m)
+    expect(publish).not.toContain('actions/checkout')
+    expect(publish).not.toMatch(/run: bun/)
+    expect(publish).toContain("JSON.parse(require('node:fs').readFileSync('packages/assistant/dist/package.json', 'utf8'))")
+    expect(publish).toMatch(new RegExp(`${publishCommand.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`, 'm'))
   })
 })

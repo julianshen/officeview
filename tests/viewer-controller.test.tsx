@@ -2,7 +2,10 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, fireEvent, act, type RenderResult } from '@testing-library/react'
 import { createRef, useLayoutEffect } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
-import type { OfficeViewerHandle } from '../src/components/present'
+import { showLoader, type OfficeViewerHandle, type PresentPlatform } from '../src/components/present'
+import { sessionDeps } from '../src/slideshow/player/session'
+import { ManualClock } from '../src/slideshow/clock'
+import type { Stage } from '../src/slideshow/player/stage'
 import type { ViewerController, ViewerEvent } from '../src/components/controller/types'
 import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
@@ -20,10 +23,15 @@ import type { XlsxDocument } from '../src/xlsx/types'
 
 // Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
 // holds every getPaintables call until it settles.
-const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null, onFind: null as ((query: string) => void) | null }))
+const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null, onFind: null as ((query: string) => void) | null, showIndex: null as ((read: (...a: unknown[]) => Promise<unknown>, ...args: unknown[]) => Promise<unknown>) | null }))
 vi.mock('../src/core/search', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/core/search')>()
   return { ...m, findMatches: (...args: Parameters<typeof m.findMatches>) => { h.onFind?.(args[1]); return m.findMatches(...args) } }
+})
+// With h.showIndex set, the controller's hidden-slide read (readShowIndex) goes through it.
+vi.mock('../src/slideshow/read/deck', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/slideshow/read/deck')>()
+  return { ...m, readShowIndex: (...args: Parameters<typeof m.readShowIndex>) => (h.showIndex ? h.showIndex(m.readShowIndex as unknown as (...a: unknown[]) => Promise<unknown>, ...(args as unknown[])) : m.readShowIndex(...args)) }
 })
 vi.mock('../src/render/paint', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/render/paint')>()
@@ -53,6 +61,7 @@ beforeEach(() => {
   h.pages = PAGES
   h.gate = null
   h.onFind = null
+  h.showIndex = null
   restoreLayout = mockViewerLayout(size)
 })
 afterEach(() => { restoreLayout() })
@@ -122,7 +131,7 @@ describe('legacy controller subscription', () => {
     const bridge = (): Bridge => ({
       epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => page, tracking: () => true,
       goTo: () => {}, ensureIndex: () => Promise.reject(new Error('unused')), query: () => query, caseSensitive: () => false,
-      setQuery: () => {}, matches: () => matches, setActive: () => {}, matchInView: () => false, presenting: () => false, subscribe,
+      setQuery: () => {}, matches: () => matches, setActive: () => {}, matchInView: () => false, show: () => null, subscribe,
     })
     // The viewer publishes its first bridge, then the person scrolls and searches.
     ref.current = bridge()
@@ -154,7 +163,7 @@ async function legacyStub() {
   const make = (): Bridge => ({
     epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => state.page, tracking: () => true,
     goTo, ensureIndex: async () => index, query: () => state.query, caseSensitive: () => false,
-    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, presenting: () => false, subscribe,
+    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, show: () => null, subscribe,
   })
   ref.current = make()
   const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); viewerListeners.forEach((fn) => fn()) }) }
@@ -215,6 +224,7 @@ describe('legacy controller', () => {
     expect(await ui.c.outline()).toEqual({
       kind: 'slides', count: 3,
       titles: [{ slide: 0, text: 'Welcome' }, { slide: 2, text: 'Agenda today' }],
+      hidden: [],
       copyAllowed: true,
     })
     ui.unmount()
@@ -979,4 +989,233 @@ describe('legacy controller readiness', () => {
     expect(await c.outline()).toMatchObject({ error: 'not-ready' })
     ui.unmount()
   }, 10_000)
+})
+
+/**
+ * slideshow() over the real local show (runShow with the slideshow-session test's stage, clock and
+ * frame seams). Canvas rects follow the region's scrollTop, so the show's exit scroll (viewerCallbacks) lands.
+ */
+describe('legacy controller slideshow()', () => {
+  const DECK_PAGES: FakePage[] = [{ w: 600, h: 800 }, { w: 600, h: 800 }, { w: 600, h: 800 }]
+  const showPlatform = (): PresentPlatform => ({
+    hasActivation: () => true, requestFullscreen: async () => {}, exitFullscreen: async () => {}, fullscreenElement: () => null, open: () => null,
+  })
+  const stage = (): Stage => ({
+    leave() {}, async enter() {}, slideTime: (t) => t, frame: () => undefined, stateAt: () => new Map(),
+    plan: undefined, toSlide: () => undefined, runAt: () => undefined, resize() {}, level: 'full', backend: 'canvas2d', backingStore: { w: 1, h: 1, dpr: 1 }, transition: undefined, inspect: () => ({ current: undefined, slides: [], lastDraws: [] }), dispose() {},
+  })
+  const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)) })
+  beforeEach(() => {
+    h.pages = DECK_PAGES
+    vi.spyOn(sessionDeps, 'clock').mockImplementation(() => new ManualClock())
+    vi.spyOn(sessionDeps, 'stage').mockImplementation(() => stage())
+    vi.spyOn(sessionDeps, 'frames').mockImplementation(() => () => {})
+    const rect = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const region = this.closest('[aria-label="Document viewer"]') as HTMLElement | null
+      if (this.tagName !== 'CANVAS' || !region) return rect.call(this)
+      const i = [...region.querySelectorAll('canvas')].indexOf(this as HTMLCanvasElement)
+      const top = PAD + offsets.top[i] - region.scrollTop
+      return { top, bottom: top + offsets.height[i], left: 0, right: 600, width: 600, height: offsets.height[i], x: 0, y: top, toJSON() {} } as DOMRect
+    })
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** Three slides; `hidden` lists the hidden ones. */
+  const deck = async (hidden: number[] = []) => parsePptx(await OfficePackage.load(await buildPptxDeck({
+    slides: [0, 1, 2].map((i) => ({ shapes: [], ...(hidden.includes(i) ? { hidden: true } : {}) })),
+  })))
+  async function presenting(hidden: number[] = []) {
+    const ui = await mount({ document: await deck(hidden), __presentPlatform: showPlatform() })
+    expect(ui.c.slideshow()).toBeNull()
+    await act(async () => { await ui.ref.current!.present() })
+    await settle()
+    return ui
+  }
+
+  test('null before a show; during it page and where().page follow next(); after exit() and ended, null and where() is the viewer again', async () => {
+    const ui = await presenting()
+    const show = ui.c.slideshow()!
+    expect(show).not.toBeNull()
+    expect(ui.c.slideshow()).toBe(show)
+    expect(show.page).toBe(0)
+    expect(ui.c.where()).toMatchObject({ kind: 'slides', page: 0, presenting: true })
+    act(() => show.next())
+    await settle()
+    expect(show.page).toBe(1)
+    expect(ui.c.where()).toMatchObject({ page: 1, presenting: true })
+    act(() => show.exit())
+    await show.ended
+    await settle()
+    await scrollTo(ui.region, ui.region.scrollTop)
+    expect(ui.c.slideshow()).toBeNull()
+    expect(ui.c.where()).toMatchObject({ page: 1, presenting: false })
+    ui.unmount()
+  })
+
+  test('a hidden second slide: next() from the first lands on page 2; goTo refuses the hidden page and out-of-range pages', async () => {
+    const ui = await presenting([1])
+    const show = ui.c.slideshow()!
+    expect(show.page).toBe(0)
+    act(() => show.next())
+    await settle()
+    expect(show.page).toBe(2)
+    expect(ui.c.where().page).toBe(2)
+    act(() => show.previous())
+    await settle()
+    expect(show.page).toBe(0)
+    let got: unknown
+    act(() => { got = show.goTo(1) })
+    expect(got).toMatchObject({ error: 'no-such-page' })
+    await settle()
+    expect(show.page).toBe(0)
+    act(() => { got = show.goTo(2) })
+    expect(got).toBeUndefined()
+    await settle()
+    expect(show.page).toBe(2)
+    for (const bad of [99, -1, 1.5]) expect(show.goTo(bad)).toMatchObject({ error: 'no-such-page' })
+    expect(show.page).toBe(2)
+    act(() => show.exit())
+    await show.ended
+    ui.unmount()
+  })
+
+  test('a show that ended: the held ViewerShow does nothing, goTo answers not-ready, page keeps its last value', async () => {
+    const ui = await presenting()
+    const show = ui.c.slideshow()!
+    act(() => show.next())
+    await settle()
+    act(() => show.exit())
+    await show.ended
+    await settle()
+    act(() => { show.next(); show.previous(); show.exit() })
+    expect(show.goTo(0)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    expect(show.page).toBe(1)
+    ui.unmount()
+  })
+
+  test('after a document swap the held controller answers null and a held ViewerShow does nothing (goTo: document-changed)', async () => {
+    const ui = await presenting()
+    const show = ui.c.slideshow()!
+    act(() => show.next())
+    await settle()
+    ui.rerender(<OfficeDoc ref={ui.ref} document={await deck()} __presentPlatform={showPlatform()} />)
+    await settle()
+    expect(ui.c.slideshow()).toBeNull()
+    act(() => { show.next(); show.previous(); show.exit() })
+    expect(show.goTo(0)).toMatchObject({ error: 'document-changed' })
+    expect(show.page).toBe(1)
+    ui.unmount()
+  })
+
+  test('outline lists the 0-based pages of hidden slides, an empty list without any, and keeps it with copying off', async () => {
+    const shown = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+    expect(await shown.c.outline()).toMatchObject({ kind: 'slides', count: 3, hidden: [] })
+    shown.unmount()
+    const one = await mount({ document: await deck([1]), __presentPlatform: showPlatform() })
+    expect(await one.c.outline()).toMatchObject({ kind: 'slides', count: 3, hidden: [1] })
+    one.unmount()
+    const locked = await mount({ document: await deck([1, 2]), __presentPlatform: showPlatform(), allowCopy: false })
+    const outline = await locked.c.outline()
+    expect(outline).toMatchObject({ kind: 'slides', copyAllowed: false, hidden: [1, 2] })
+    expect(outline).not.toHaveProperty('titles')
+    locked.unmount()
+  })
+
+  test('copy revoked while the hidden slides are read: the outline says copyAllowed false and has no titles', async () => {
+    const box = { off: ['457200', '274638'] as [string, string], ext: ['8229600', '1143000'] as [string, string] }
+    const titled = await parsePptx(await OfficePackage.load(await buildPptxDeck({
+      slides: [0, 1, 2].map(() => ({ shapes: [{ ...box, placeholder: { type: 'title' }, paragraphs: [{ runs: [{ text: 'Secret title' }] }] }] })),
+    })))
+    const ui = await mount({ document: titled, __presentPlatform: showPlatform() })
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const reading = new Promise<void>((r) => { reached = r })
+    h.showIndex = async (read, ...args) => { reached(); await gate; return read(...args) }
+    const pending = ui.c.outline()
+    await reading
+    ui.rerender(<OfficeDoc ref={ui.ref} document={titled} __presentPlatform={showPlatform()} allowCopy={false} />)
+    await settle()
+    release()
+    const outline = await pending
+    expect(outline).toMatchObject({ kind: 'slides', copyAllowed: false, hidden: [] })
+    expect(outline).not.toHaveProperty('titles')
+    ui.unmount()
+  })
+
+  test('a failed or diagnosed hidden read answers [] for that call and is read again next time', async () => {
+    const ui = await mount({ document: await deck([1]), __presentPlatform: showPlatform() })
+    let calls = 0
+    h.showIndex = async (read, ...args) => {
+      calls += 1
+      if (calls === 1) throw new Error('package busy')
+      const index = (await read(...args)) as { slides: Array<{ index: number; hidden: boolean }>; diagnostics: unknown[] }
+      if (calls === 2) return { ...index, slides: index.slides.map((sl) => ({ ...sl, hidden: false })), diagnostics: [{ code: 'slide-root', message: 'Slide root refused', slideIndex: 1 }] }
+      return index
+    }
+    expect(await ui.c.outline()).toMatchObject({ hidden: [] })
+    expect(await ui.c.outline()).toMatchObject({ hidden: [] })
+    expect(await ui.c.outline()).toMatchObject({ hidden: [1] })
+    expect(await ui.c.outline()).toMatchObject({ hidden: [1] })
+    expect(calls).toBe(3)
+    ui.unmount()
+  })
+
+  test('a docx outline has no hidden list', async () => {
+    const ui = await mount()
+    expect(await ui.c.outline()).not.toHaveProperty('hidden')
+    ui.unmount()
+  })
+
+  test('a docx controller answers null', async () => {
+    const ui = await mount()
+    expect(ui.c.slideshow()).toBeNull()
+    ui.unmount()
+  })
+
+  test('slideshow() and where().presenting agree at once: right after present() resolves, and right after exit()', async () => {
+    const ui = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+    const session = await ui.ref.current!.present()
+    const show = ui.c.slideshow()
+    expect(show).not.toBeNull()
+    expect(ui.c.where().presenting).toBe(true)
+    session.exit()
+    expect(ui.c.slideshow()).toBeNull()
+    expect(ui.c.where().presenting).toBe(false)
+    await show!.ended
+    expect(show!.goTo(0)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    await settle()
+    ui.unmount()
+  })
+
+  test('a show that fails to start leaves slideshow() null', async () => {
+    const ui = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+    vi.spyOn(showLoader, 'load').mockRejectedValue(new Error('chunk failed'))
+    await act(async () => { await ui.ref.current!.present().catch(() => {}) })
+    expect(ui.c.slideshow()).toBeNull()
+    expect(ui.c.where().presenting).toBe(false)
+    ui.unmount()
+  })
+
+  test('a second show on the same viewer: a ViewerShow held from the first one is ended', async () => {
+    const ui = await presenting()
+    const first = ui.c.slideshow()!
+    act(() => first.next())
+    await settle()
+    act(() => first.exit())
+    await first.ended
+    await settle()
+    await act(async () => { await ui.ref.current!.present() })
+    await settle()
+    const second = ui.c.slideshow()!
+    expect(second).not.toBeNull()
+    expect(second).not.toBe(first)
+    act(() => { first.next(); first.exit() })
+    expect(first.goTo(2)).toEqual({ error: 'not-ready', message: 'the slideshow has ended' })
+    expect(ui.c.slideshow()).toBe(second)
+    act(() => second.exit())
+    await second.ended
+    ui.unmount()
+  })
 })

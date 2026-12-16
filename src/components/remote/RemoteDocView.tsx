@@ -17,7 +17,7 @@ import { Presentation } from 'lucide-react'
 import { flushSync } from 'react-dom'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
-import type { RemoteBridge } from '../controller/remoteBridge'
+import type { RemoteBridge, RemoteShow } from '../controller/remoteBridge'
 import type { SheetBridge } from '../controller/sheetBridge'
 import { presentRemote } from '../../stream/remote/present-start'
 import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type SlideShowDiagnostic, type SlideShowMotion } from '../present'
@@ -121,17 +121,23 @@ function RemoteUnitsView({
     // Its own scrollTop only: never scrollIntoView, so host ancestors never scroll.
     if (r && c) r.scrollTop += c.getBoundingClientRect().top - r.getBoundingClientRect().top - pageGapPx
   }
-  // The document whose show is running (its onStart came, its onEnd not yet).
-  const [showing, setShowing] = useState<RemoteOfficeDoc>()
+  // The running show and its document (its onStart came, its onEnd not yet): a ref, so the controller sees a start or
+  // an end at once; the re-render publishes the bridge, whose commit tells the controller's listeners.
+  const showing = useRef<{ doc: RemoteOfficeDoc; session: RemoteShow } | null>(null)
+  const [, setShowRev] = useState(0)
   const present = useRemotePresent(doc, scroller, { currentUnit, scrollToUnit }, {
     allowPresent, slideShowMotion, platform: __presentPlatform,
     callbacks: {
-      onStart: () => { setShowing(doc); onSlideShowStart?.() },
-      onEnd: () => { setShowing((s) => (s === doc ? undefined : s)); onSlideShowEnd?.() },
+      onStart: (session) => { showing.current = { doc, session }; setShowRev((n) => n + 1); onSlideShowStart?.() },
+      onEnd: () => {
+        if (showing.current?.doc === doc) showing.current = null
+        setShowRev((n) => n + 1)
+        onSlideShowEnd?.()
+      },
       onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic,
     },
   })
-  useRemoteBridge(controllerRef, doc, scroller, canvases, { scrollToUnit, presenting: showing === doc, find: text.find, hostCopy: allowCopy !== false })
+  useRemoteBridge(controllerRef, doc, scroller, canvases, { scrollToUnit, show: () => (showing.current?.doc === doc ? showing.current.session : null), find: text.find, hostCopy: allowCopy !== false })
   useLayoutEffect(() => {
     if (!presentRef) return
     presentRef.current = present.start
@@ -310,7 +316,7 @@ function mostVisibleUnit(view: HTMLElement | null, list: ReadonlyArray<HTMLCanva
  * identity, and bumps again when its session ends. A scroll of the view, and a controller move, notify the hub.
  */
 function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | null> | undefined, doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, canvases: MutableRefObject<Array<HTMLCanvasElement | null>>, view: {
-  scrollToUnit(i: number): void; presenting: boolean; find: RemoteFind; hostCopy: boolean
+  scrollToUnit(i: number): void; show(): RemoteShow | null; find: RemoteFind; hostCopy: boolean
 }) {
   const at = useRef<{ doc: RemoteOfficeDoc; epoch: number; ended: boolean }>(null)
   useLayoutEffect(() => {
@@ -362,7 +368,8 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
         const a = seenBox(r), b = c.getBoundingClientRect()
         return overlaps(a, b)
       },
-      presenting: () => view.presenting && !mine.ended,
+      presenting: () => !!view.show() && !mine.ended,
+      show: () => (mine.ended ? null : view.show()),
       searchAllowed: () => doc.manifest.can.search,
       query: find.query,
       queryRev: find.queryRev,

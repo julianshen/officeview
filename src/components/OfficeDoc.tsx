@@ -36,7 +36,7 @@ import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
 import { pagedWorkbookOf } from './pagedDocument'
 import { themeRootProps, type ThemeMode } from './theme'
-import { defaultPlatform, SlideShowError, startPresent, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type ReexportableSource, type SlideShowDiagnostic, type SlideShowMotion } from './present'
+import { defaultPlatform, SlideShowError, startPresent, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type ReexportableSource, type SlideShowDiagnostic, type RunningShow, type SlideShowMotion } from './present'
 import {
   distance,
   MAX_ZOOM,
@@ -325,14 +325,14 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     gen.current++
     return () => c.abort()
   }, [document, allowPresent])
-  // A running show, for the controller (where().presenting and its slideshow events).
-  const showing = useRef(false)
-  const shown = (on: boolean, then?: () => void) => { showing.current = on; notify(); then?.() }
+  // A running show, for the controller (where(), slideshow() and its slideshow events).
+  const showing = useRef<RunningShow | null>(null)
+  const shown = (on: RunningShow | null, then?: () => void) => { showing.current = on; notify(); then?.() }
   const present = (opts?: PresentOptions) => {
     setNotice('')
     const run = startPresent({
       doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
-      callbacks: { onStart: () => shown(true, onSlideShowStart), onEnd: () => shown(false, onSlideShowEnd), onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
+      callbacks: { onStart: (s) => shown(s, onSlideShowStart), onEnd: () => shown(null, onSlideShowEnd), onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
     })
     run.catch((e) => e.code == 'load-failed' && setNotice(e.message))
     return run
@@ -858,7 +858,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
-      presenting: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),
+      show: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),
       subscribe,
     }
     notify()

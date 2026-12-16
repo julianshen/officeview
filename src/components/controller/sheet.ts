@@ -425,6 +425,8 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     },
 
     where,
+    // A workbook has no slideshow.
+    slideshow: () => null,
 
     on(listener) {
       listeners.add(listener)

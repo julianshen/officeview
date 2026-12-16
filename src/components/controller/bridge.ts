@@ -4,6 +4,7 @@
  */
 import type { SearchMatch, TextIndex } from '../../core/search'
 import type { LocalDocSource } from '../OfficeDoc'
+import type { RunningShow } from '../present'
 
 export interface LegacyBridge {
   /** Bumps when the document (its render owner) changes. */
@@ -27,7 +28,8 @@ export interface LegacyBridge {
   setActive(i: number): void
   /** Whether the match is inside the viewport now; false until page tracking is published. */
   matchInView(m: SearchMatch): boolean
-  presenting(): boolean
+  /** The running show of this viewer (its onStart came, its onEnd not yet), or null. */
+  show(): RunningShow | null
   /** Called after each commit and each page tracking change. */
   subscribe(fn: () => void): () => void
 }

@@ -16,7 +16,9 @@ import type { LocalDocSource } from '../OfficeDoc'
 import type { LegacyBridge } from './bridge'
 import { rangeOf, readCells } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
-import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerTarget } from './types'
+import { viewerShow } from './show'
+import { pptxPackageHandle } from '../../pptx/parse'
+import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerShow, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
 const READY_MS = 2000
@@ -157,13 +159,15 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   const where = (): ViewerPosition => {
     const b = ref.current
     if (!b) return { kind: 'document', page: 0, count: 0, presenting: false }
-    const at: ViewerPosition = { kind: kindOf(b.document), page: b.current(), count: b.pageCount(), presenting: b.presenting() }
+    // A local show counts deck slides, as the viewer's pages do.
+    const show = b.show()
+    const at: ViewerPosition = { kind: kindOf(b.document), page: show ? show.slideIndex : b.current(), count: b.pageCount(), presenting: !!show }
     const sheet = sheetName(b, at.page)
     if (sheet !== undefined) at.sheet = sheet
     return at
   }
 
-  const baseline = (b: LegacyBridge) => ({ presenting: b.presenting(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
+  const baseline = (b: LegacyBridge) => ({ presenting: !!b.show(), epoch: b.epoch, page: b.current(), matches: b.matches(), search: `${b.matches().length}:${b.query()}` })
   const emit = (e: ViewerEvent) => { for (const fn of [...listeners]) fn(e) }
   /**
    * The viewer went away (unmounted, or the host switched to another viewer path): its document is over for this
@@ -182,8 +186,8 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     attached = true
     // The first bridge seen is the baseline: nothing before it is news.
     if (!seen) { seen = baseline(b); return }
-    if (b.presenting() !== seen.presenting) {
-      seen.presenting = b.presenting()
+    if (!!b.show() !== seen.presenting) {
+      seen.presenting = !!b.show()
       emit({ type: 'slideshow', state: seen.presenting ? 'started' : 'ended' })
     }
     if (b.epoch !== seen.epoch) {
@@ -209,12 +213,40 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     emit({ type: 'search', query, total: matches.length, source: mine ? 'controller' : 'user' })
   }
 
+  // One ViewerShow per session, so a caller holding it and one asking again see the same show.
+  const sessions = new WeakMap<object, ViewerShow>()
+  const slideshow = (): ViewerShow | null => {
+    const b = ref.current, session = b?.show()
+    if (!b || !session) return null
+    let show = sessions.get(session)
+    if (!show) {
+      const epoch = b.epoch
+      // The session counts deck slides; its play order leaves out hidden slides and slides outside the show's range.
+      show = viewerShow({
+        session,
+        page: (i) => i,
+        index: (page) => (session.state.order.includes(page) ? page : -1),
+        state: () => {
+          const now = ref.current
+          return now?.epoch !== epoch ? 'changed' : now.show() !== session ? 'ended' : 'live'
+        },
+      })
+      sessions.set(session, show)
+    }
+    return show
+  }
+
   return {
     async outline() {
-      const b = fresh(await ready(ref.current?.epoch, false))
+      const first = fresh(await ready(ref.current?.epoch, false))
+      if ('error' in first) return first
+      const hidden = kindOf(first.document) === 'slides' ? await hiddenSlides(first.document as PptxDocument) : undefined
+      // Everything below is read from the bridge as it is after the last await, the copy permission included.
+      const b = fresh(first)
       if ('error' in b) return b
       const doc = b.document, kind = kindOf(doc), copy = b.copyAllowed()
       const out: ViewerOutline = { kind, count: b.pageCount(), copyAllowed: copy }
+      if (hidden) out.hidden = hidden
       if (kind === 'sheets') out.sheets = (doc as XlsxDocument).sheets.map((s) => s.name)
       if (copy && kind === 'slides') out.titles = titles(doc as PptxDocument)
       if (copy && kind === 'document') out.headings = headings(doc as DocxDocument)
@@ -350,6 +382,7 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     },
 
     where,
+    slideshow,
 
     on(listener) {
       listeners.add(listener)
@@ -366,4 +399,26 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       }
     },
   }
+}
+
+const hiddenOf = new WeakMap<PptxDocument, Promise<number[] | undefined>>()
+/** Diagnostics that mean a slide's hidden flag could not be read. */
+const UNREAD = new Set(['no-package', 'slide-root'])
+
+/**
+ * The 0-based slides a deck hides (`<p:sld show="0">`), read from the slide roots as the show reads them. A complete
+ * read is kept for the deck; a read that failed, or could not read every slide root, answers [] for this call only.
+ */
+async function hiddenSlides(doc: PptxDocument): Promise<number[]> {
+  let read = hiddenOf.get(doc)
+  if (!read) {
+    read = Promise.all([import('../../slideshow/read/deck'), import('../../slideshow/diagnostics')])
+      .then(([deck, diagnostics]) => deck.readShowIndex(doc, pptxPackageHandle(doc), diagnostics.createDiagnosticSink()))
+      .then((index) => (index.diagnostics.some((d) => UNREAD.has(d.code)) ? undefined : index.slides.flatMap((slide, i) => (slide.hidden ? [i] : []))))
+      .catch(() => undefined)
+    hiddenOf.set(doc, read)
+  }
+  const hidden = await read
+  if (!hidden && hiddenOf.get(doc) === read) hiddenOf.delete(doc)
+  return hidden ?? []
 }

@@ -20,7 +20,8 @@ import { pageRange, viewerErrorOf } from './remoteText'
 import { sheetController } from './sheet'
 import type { SheetBridge, SheetHost } from './sheetBridge'
 import { hubOf } from './sheetHub'
-import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerTarget } from './types'
+import { viewerShow } from './show'
+import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerOutline, ViewerPosition, ViewerShow, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
 const READY_MS = 2000
@@ -253,7 +254,38 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     return Promise.race([reading, gone]).finally(() => off())
   }
 
-  const position = (b: RemoteBridge): ViewerPosition => ({ kind: KIND[b.kind()], page: b.currentUnit(), count: b.units().length, presenting: b.presenting() })
+  /** The units a show plays, by its index: the shown slides, hidden units left out (as show.ts maps them). */
+  const shownUnits = (b: RemoteBridge) => b.units().flatMap((u, i) => (u.hidden ? [] : [i]))
+  const running = (b: RemoteBridge) => (b.presenting() ? b.show() : null)
+  const position = (b: RemoteBridge): ViewerPosition => {
+    const show = running(b)
+    const page = show ? shownUnits(b)[show.slideIndex] ?? b.currentUnit() : b.currentUnit()
+    return { kind: KIND[b.kind()], page, count: b.units().length, presenting: b.presenting() }
+  }
+  // One ViewerShow per session, so a caller holding it and one asking again see the same show.
+  const sessions = new WeakMap<object, ViewerShow>()
+  const slideshow = (): ViewerShow | null => {
+    const b = ref.current
+    if (b?.type !== 'units') return null
+    const session = running(b)
+    if (!session) return null
+    let show = sessions.get(session)
+    if (!show) {
+      const epoch = b.epoch, units = shownUnits(b)
+      show = viewerShow({
+        session,
+        page: (i) => units[i] ?? 0,
+        index: (page) => units.indexOf(page),
+        state: () => {
+          const now = ref.current
+          if (now?.type !== 'units' || now.epoch !== epoch) return 'changed'
+          return running(now) !== session ? 'ended' : 'live'
+        },
+      })
+      sessions.set(session, show)
+    }
+    return show
+  }
   const where = (): ViewerPosition => {
     const b = ref.current
     if (b?.type === 'sheet') return sheets.where()
@@ -314,7 +346,9 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
       if ('error' in b) return b
       if (b.type === 'sheet') return via(b.epoch, sheets.outline())
       // No titles or headings: the wire has none, and reading them would spend the session's copy quota.
-      return { kind: KIND[b.kind()], count: b.units().length, copyAllowed: b.copyAllowed() }
+      const out: ViewerOutline = { kind: KIND[b.kind()], count: b.units().length, copyAllowed: b.copyAllowed() }
+      if (out.kind === 'slides') out.hidden = b.units().flatMap((u, i) => (u.hidden ? [i] : []))
+      return out
     },
 
     async text(target, opts = {}) {
@@ -399,6 +433,7 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
     },
 
     where,
+    slideshow,
 
     on(listener) {
       listeners.add(listener)

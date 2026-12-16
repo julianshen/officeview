@@ -117,8 +117,10 @@ export function acquireShowToken(host: HTMLElement): ShowToken | undefined {
 /** Bytes, a Blob or a URL the viewer can read again; undefined for one-shot sources. */
 export type ReexportableSource = Blob | ArrayBuffer | Uint8Array | string
 
+export type RunningShow = SlideShowSession & { readonly state: { readonly order: readonly number[] } }
+
 export interface SlideShowCallbacks {
-  onStart?(): void
+  onStart?(session: RunningShow): void
   onEnd?(): void
   onSlideChange?(slideIndex: number, buildIndex: number): void
   onDiagnostic?(d: SlideShowDiagnostic): void
