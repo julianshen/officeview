@@ -1,6 +1,8 @@
 /**
- * Builds the publishable @officeview/assistant into one directory: dist/index.js (one ES module bundled by Bun.build),
- * dist/*.d.ts (tsc declarations whose relative imports carry .js and whose officeview types import from 'officeview'),
+ * Builds the publishable @officeview/assistant into one directory: dist/index.js and dist/ui.js (ES modules bundled by
+ * Bun.build, one per entry: the core imports nothing at run time, and the React UI imports only React and carries its
+ * own copy of the core's modules, so neither bundle imports the other), the .d.ts files under dist (tsc declarations
+ * whose relative imports carry .js and whose officeview types import from 'officeview'),
  * the README, the repo's MIT LICENSE and a generated manifest. The workspace package.json stays private; only this
  * directory is ever packed.
  *
@@ -33,8 +35,11 @@ const srcDir = join(packageDir, 'src')
 export const BUILD_MARKER = '.assistant-build'
 export const BUILD_MARKER_CONTENT = 'built by packages/assistant/scripts/build-package.ts; safe to delete and rebuild\n'
 
-/** The only bare module the published declarations may import. */
+/** The only bare module the published core declarations may import. */
 export const PEER = 'officeview'
+
+/** The bare modules the UI (dist/ui.js and the declarations under dist/ui/) may import besides the peer. */
+export const UI_PEERS: readonly string[] = ['react', 'react/jsx-runtime', 'react-dom']
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
@@ -53,8 +58,8 @@ function manifest(): Record<string, unknown> {
   return {
     name: workspace.name,
     version: workspace.version,
-    description: 'Tools that let a language model read and move an officeview document viewer: outline, text, cells, search, navigation and slideshow.',
-    keywords: ['officeview', 'llm', 'tools', 'tool-use', 'docx', 'pptx', 'xlsx'],
+    description: 'Tools that let a language model read and move an officeview document viewer: outline, text, cells, search, navigation and slideshow, plus an optional React assistant UI.',
+    keywords: ['officeview', 'llm', 'tools', 'tool-use', 'assistant', 'react', 'docx', 'pptx', 'xlsx'],
     license: 'MIT',
     repository: { type: 'git', url: 'git+https://github.com/julianshen/officeview.git', directory: 'packages/assistant' },
     homepage: root.homepage,
@@ -66,9 +71,12 @@ function manifest(): Record<string, unknown> {
     types: './dist/index.d.ts',
     exports: {
       '.': { types: './dist/index.d.ts', import: './dist/index.js' },
+      './ui': { types: './dist/ui/index.d.ts', import: './dist/ui.js' },
       './package.json': './package.json',
     },
+    typesVersions: { '*': { ui: ['./dist/ui/index.d.ts'] } },
     peerDependencies: workspace.peerDependencies,
+    peerDependenciesMeta: workspace.peerDependenciesMeta,
     files: ['dist', 'README.md'],
   }
 }
@@ -161,12 +169,13 @@ const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"]+)\2/g
 
 /**
  * Gives each relative import in a declaration file the .js its emitted module has, and throws on a relative import
- * that leaves the declaration directory or a bare one other than the peer.
+ * that leaves the declaration directory or a bare one other than the peer (or, under ui/, React).
  */
 export function rewriteDeclaration(text: string, file: string, declarationDir: string): string {
+  const allowed = isInside(join(declarationDir, 'ui'), resolve(file)) ? [PEER, ...UI_PEERS] : [PEER]
   return text.replace(SPECIFIER, (whole, lead: string, quote: string, spec: string) => {
     if (!spec.startsWith('.')) {
-      if (spec !== PEER) throw new Error(`${file} imports ${spec}; the published declarations may import only ${PEER}`)
+      if (!allowed.includes(spec)) throw new Error(`${file} imports ${spec}; it may import only ${allowed.join(', ')}`)
       return whole
     }
     const from = dirname(file)
@@ -181,29 +190,72 @@ export function rewriteDeclaration(text: string, file: string, declarationDir: s
 }
 
 interface BunBuild {
-  build(options: { entrypoints: string[]; root: string; target: 'browser'; format: 'esm'; external: string[]; minify: boolean }): Promise<{
+  build(options: {
+    entrypoints: string[]
+    root: string
+    target: 'browser'
+    format: 'esm'
+    external: string[]
+    minify: boolean
+    jsx: { runtime: 'automatic'; importSource: string; development: boolean }
+  }): Promise<{
     success: boolean
     logs: Array<{ message: string }>
     outputs: Array<{ kind: string; text(): Promise<string> }>
   }>
 }
 
-/** Bundles src/index.ts into one ES module with Bun.build; the only import it may keep is the peer, and it keeps none. */
-async function bundle(outFile: string): Promise<void> {
+/** The specifiers of a bundle's static imports. */
+export function bundleImports(js: string): string[] {
+  return [...js.matchAll(/^import\b[^;'"]*?\bfrom\s*(['"])([^'"]+)\1;?$/gm)].map(([, , spec]) => spec)
+}
+
+/**
+ * Bundles one entry into one ES module with Bun.build. The core (src/index.ts) may import nothing at run time. The UI
+ * (src/ui/index.ts) may import only UI_PEERS, each by a top-level static import, and bundles the core's modules it
+ * uses. Every module the bundle carries must be one of the package's sources, so no copy of React or officeview gets in.
+ */
+async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports: string[]; modules: string[] }> {
   const bun = (globalThis as { Bun?: BunBuild }).Bun
   if (!bun) throw new Error('build-package.ts bundles with Bun.build: run it with bun')
-  const result = await bun.build({ entrypoints: [join(srcDir, 'index.ts')], root: repoRoot, target: 'browser', format: 'esm', external: [PEER], minify: false })
+  const entryPath = entry === 'index' ? join(srcDir, 'index.ts') : join(srcDir, 'ui', 'index.ts')
+  const external = entry === 'index' ? [PEER] : [PEER, ...UI_PEERS]
+  const result = await bun.build({
+    entrypoints: [entryPath],
+    root: repoRoot,
+    target: 'browser',
+    format: 'esm',
+    external,
+    minify: false,
+    jsx: { runtime: 'automatic', importSource: 'react', development: false },
+  })
   if (!result.success) throw new Error(`Bun.build failed:\n${result.logs.map(log => log.message).join('\n')}`)
   const chunks = result.outputs.filter(output => output.kind === 'entry-point')
-  if (chunks.length !== 1 || result.outputs.length !== 1) throw new Error(`Bun.build wrote ${result.outputs.length} outputs; expected one entry point`)
+  if (chunks.length !== 1 || result.outputs.length !== 1) throw new Error(`Bun.build wrote ${result.outputs.length} outputs for ${entry}; expected one entry point`)
   const bundled = await chunks[0].text()
-  if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the bundle imports a module at run time; the package has no runtime dependency')
+  const imports = bundleImports(bundled)
+  if (entry === 'index') {
+    if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the core bundle imports a module at run time; the package has no runtime dependency')
+  } else {
+    const stray = imports.filter(spec => !UI_PEERS.includes(spec))
+    if (stray.length > 0) throw new Error(`the UI bundle imports ${stray.join(', ')}; it may import only ${UI_PEERS.join(', ')}`)
+    const statements = (bundled.match(/\bfrom\s*['"]/g) ?? []).length
+    if (statements !== imports.length) throw new Error(`the UI bundle has ${statements} imports, ${statements - imports.length} of them not a top-level static import`)
+    if (/\bimport\s*\(|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the UI bundle loads a module dynamically')
+    if (/jsxDEV|jsx-dev-runtime/.test(bundled)) throw new Error('the UI bundle uses the development JSX runtime')
+  }
+  const modules: string[] = []
   const js = bundled.replace(/^\/\/ (\S+\.tsx?)$/gm, (_line, path: string) => {
     const source = relative(repoRoot, resolve(process.cwd(), path)).split(sep).join('/')
-    if (!source.startsWith('packages/assistant/src/')) throw new Error(`the bundle contains ${source}, which is not a source of the package`)
+    if (!source.startsWith('packages/assistant/src/')) throw new Error(`the ${entry} bundle contains ${source}, which is not a source of the package`)
+    modules.push(source)
     return `// ${source}`
   })
+  if (entry === 'ui' && !modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the UI bundle has no module markers under packages/assistant/src/ui')
+  if (entry === 'index' && modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the core bundle contains UI modules')
+  if (modules.length === 0) throw new Error(`the ${entry} bundle has no module markers`)
   writeFileSync(outFile, js)
+  return { imports, modules }
 }
 
 export async function buildPackage(outDir: string, opts: { officeviewTypes?: string } = {}): Promise<{ files: string[]; bytes: number }> {
@@ -230,7 +282,9 @@ export async function buildPackage(outDir: string, opts: { officeviewTypes?: str
       writeFileSync(target, rewriteDeclaration(readFileSync(file, 'utf8'), file, declarationDir))
     }
     if (!readFileSync(join(dist, 'types.d.ts'), 'utf8').includes(`from '${PEER}'`)) throw new Error(`dist/types.d.ts does not import its viewer types from '${PEER}'`)
-    await bundle(join(dist, 'index.js'))
+    if (!existsSync(join(dist, 'ui', 'index.d.ts'))) throw new Error('tsc wrote no dist/ui/index.d.ts')
+    await bundle('index', join(dist, 'index.js'))
+    await bundle('ui', join(dist, 'ui.js'))
 
     copyFileSync(join(packageDir, 'README.md'), join(out, 'README.md'))
     copyFileSync(join(repoRoot, 'LICENSE'), join(out, 'LICENSE'))
