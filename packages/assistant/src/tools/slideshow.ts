@@ -40,6 +40,22 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIM
   })
 }
 
+/** `closed` resolves when `signal` aborts; `cancel` removes the listener. Without a signal it never resolves. */
+function closedOf(signal: AbortSignal | undefined): { closed: Promise<{ closed: true }>; cancel(): void } {
+  let cancel: () => void = () => undefined
+  const closed = new Promise<{ closed: true }>((resolve) => {
+    if (!signal) return
+    if (signal.aborted) {
+      resolve({ closed: true })
+      return
+    }
+    const onAbort = () => resolve({ closed: true })
+    signal.addEventListener('abort', onAbort, { once: true })
+    cancel = () => signal.removeEventListener('abort', onAbort)
+  })
+  return { closed, cancel }
+}
+
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -145,10 +161,15 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
   const abort = new AbortController()
   const asked = new Promise<unknown>((resolve) => resolve(request(slide === undefined ? { signal: abort.signal } : { from: slide - 1, signal: abort.signal })))
   const watch = watchForShow(controller)
-  const swapped = ctx.binding ? ctx.binding.whenChanged.then(() => ({ swapped: true as const })) : new Promise<never>(() => undefined)
-  let outcome: { hook: unknown } | { shown: number } | { swapped: true } | typeof TIMED_OUT
+  const change = ctx.binding?.waitForChange()
+  const swapped = change ? change.changed.then(() => ({ swapped: true as const })) : new Promise<never>(() => undefined)
+  const closing = closedOf(ctx.closed)
+  let outcome: { hook: unknown } | { shown: number } | { swapped: true } | { closed: true } | typeof TIMED_OUT
   try {
-    outcome = await withTimeout(Promise.race([asked.then((hook) => ({ hook })), watch.found.then((shown) => ({ shown })), swapped]), ctx.limits.slideshowStartMs)
+    outcome = await withTimeout(
+      Promise.race([asked.then((hook) => ({ hook })), watch.found.then((shown) => ({ shown })), swapped, closing.closed]),
+      ctx.limits.slideshowStartMs,
+    )
   } catch (failure) {
     if (stale(ctx)) {
       abort.abort()
@@ -157,6 +178,12 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
     return hookFailure(failure, slide)
   } finally {
     watch.stop()
+    change?.cancel()
+    closing.cancel()
+  }
+  if (outcome !== TIMED_OUT && 'closed' in outcome) {
+    abort.abort()
+    return needsUser('These document tools were closed while waiting for the person to start the slideshow.')
   }
   if (outcome !== TIMED_OUT && 'swapped' in outcome) {
     abort.abort()

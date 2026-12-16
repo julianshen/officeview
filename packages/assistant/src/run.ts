@@ -2,7 +2,7 @@ import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolErr
 import { TOOL_NAMES } from './types'
 import { bind, clip, readMember, toToolError, type Binding } from './errors'
 import { createQueue, isSlot } from './queue'
-import { createWatch } from './watch'
+import { createWatch, type DocumentWatch } from './watch'
 import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
 import { getOutline } from './tools/outline'
@@ -17,6 +17,19 @@ export interface ToolContext {
   options: DocumentToolsOptions
   /** The document this call was made on; set by `run` for every call that passed validation. */
   binding?: Binding
+  /** Aborts when the tools object is disposed. */
+  closed?: AbortSignal
+}
+
+/** What a tools object keeps for its whole life: its document watch, and the signal `dispose()` aborts. */
+export interface ToolsLife {
+  watch: DocumentWatch
+  closed?: AbortSignal
+}
+
+export const DISPOSED: ToolError = {
+  error: 'disposed',
+  message: 'These document tools were disposed by the page; it has to create new ones before any tool can run.',
 }
 
 export type ToolHandlers = { [K in ToolName]: (ctx: ToolContext, input: ToolInputs[K]) => Promise<unknown> }
@@ -51,13 +64,17 @@ export function createRun(
   ctx: ToolContext,
   definitions: readonly ToolDefinition[],
   handlers: ToolHandlers = HANDLERS,
+  life: ToolsLife = { watch: createWatch() },
 ): (name: string, input: unknown) => Promise<unknown> {
   const byName = new Map(definitions.map((d) => [d.name, d]))
   const queue = createQueue()
-  const watch = createWatch()
+  const { watch, closed } = life
+  const live: ToolContext = { ...ctx, closed }
+  const disposed = () => closed?.aborted === true
   return async (name, input) => capped(await dispatch(name, input).catch(toToolError))
 
   async function dispatch(name: string, input: unknown): Promise<unknown> {
+    if (disposed()) return DISPOSED
     const def = typeof name === 'string' ? byName.get(name) : undefined
     if (!def) {
       const error: ToolError = { error: 'unknown-tool', message: `No tool named ${show(name)}. The tools are: ${TOOL_NAMES.join(', ')}.` }
@@ -70,9 +87,10 @@ export function createRun(
     if (place && !isSlot(place)) return place
     try {
       const binding = bind(watch, ctx.viewerRef)
-      const bound: ToolContext = { ...ctx, binding }
+      const bound: ToolContext = { ...live, binding }
       if (place) await place.start
       const controller = await binding.ready
+      if (disposed()) return DISPOSED
       if ('error' in controller) return controller
       return await handler(bound, checked.input)
     } catch (failure) {

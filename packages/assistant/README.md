@@ -13,6 +13,10 @@ const result = await tools.run('get_text', { page: 2 }) // tools.definitions: [{
 `viewerRef` is any `{ current: OfficeViewerHandle | null }`, for example a React ref passed to `<OfficeDoc ref>` or
 `<OfficeFile ref>`. Install it next to `officeview` (peer dependency, `>=0.13.0`).
 
+Call `tools.dispose()` when the page drops the tools object or makes a new one (for example because its options
+changed). It removes the tools object's listener from the viewer, ends a `slideshow start` that is waiting for the
+person with `needs-user` (aborting the hook's `signal`), and makes every later `run` answer `disposed`.
+
 ## Tools
 
 Page, slide, match and sheet numbers count from 1, in inputs and results. Slide numbers are the deck's, with hidden
@@ -64,6 +68,7 @@ whole numbers; a value that is not a finite number of at least 1 is ignored, and
 | `quota-exhausted` | A streamed document's copy quota is used up. |
 | `viewer-error` | The viewer failed in a way that has no code; the message is the failure's own. |
 | `busy` | 8 calls that move the view are already waiting. |
+| `disposed` | The page called `dispose()` on this tools object; it has to create a new one. |
 | `needs-user` | `slideshow start` needs the person: there is no `requestSlideshow` hook; the hook resolved `'dismissed'`, did not settle within `slideshowStartMs`, or rejected with `gesture-required`, `cancelled` or no code; or it resolved `'started'` and no show appeared within about a second. |
 | `not-a-presentation` | `slideshow` on a document or sheet. |
 | `not-presenting` | `next`, `previous`, `go_to` or `exit` with no show running, or a show that ended during the call. |
@@ -182,13 +187,14 @@ refuses a hidden slide with `no-such-page`.
   waiting for the hook.
 - **One tools object per viewer.** The queue belongs to the tools object; two objects on one viewer do not wait for
   each other. A tools object also keeps one `document` listener on the viewer's controller for as long as it lives
-  (moved to the new controller when the viewer hands out another).
+  (moved to the new controller when the viewer hands out another) until `dispose()` removes it.
 - **Pass `{}`, not `undefined`.** `run('get_outline', undefined)` answers `bad-input`.
 - **A call stays with the document it was made on.** `run` notes which document is open when it is called, before the
   call waits in the queue, and starts acquiring the controller then. If the host opens another document (or the viewer
   goes away) before or while the call runs, it answers `document-changed` and does nothing more; it never reads or
   moves the new document. A `slideshow start` that is waiting for the person aborts its hook's `signal` too. The first
-  call of a tools object is bound to the document open when its controller is acquired.
+  call of a tools object is bound to the document open when its controller is acquired; a swap the viewer reports at
+  that moment may not count against it.
 - **Nothing is cached.** Each call reads from the viewer, so a revoked copy permission or a new page count is seen on
   the next call. A long page read in pieces is read again for each piece.
 

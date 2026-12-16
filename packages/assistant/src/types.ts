@@ -25,6 +25,11 @@ export interface DocumentToolsOptions {
 export interface DocumentTools {
   readonly definitions: readonly ToolDefinition[]
   run(name: string, input: unknown): Promise<unknown>
+  /**
+   * Retires this tools object: removes its listener from the viewer, ends a pending `slideshow start` with needs-user
+   * (aborting its hook's signal), and makes every later `run` answer `disposed`. Safe to call more than once.
+   */
+  dispose(): void
 }
 
 export interface ViewerRef {

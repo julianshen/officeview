@@ -68,8 +68,8 @@ export function toToolError(failure: unknown): ToolError {
 export interface Binding {
   readonly ready: Promise<ViewerController | ToolError>
   stale(): boolean
-  /** Resolves when the document changes after the call was made; never, if it does not. */
-  readonly whenChanged: Promise<void>
+  /** `changed` resolves when the document changes after the call was made; `cancel` stops waiting for it. */
+  waitForChange(): { changed: Promise<void>; cancel(): void }
 }
 
 /** Reads the generation now, synchronously, and starts acquiring the controller. */
@@ -82,10 +82,26 @@ export function bind(watch: DocumentWatch, viewerRef: ViewerRef): Binding {
     },
     (failure: unknown) => (failure === NO_HANDLE ? NO_VIEWER : toToolError(failure)),
   )
+  const stale = () => generation !== undefined && watch.generation() !== generation
   return {
     ready,
-    stale: () => generation !== undefined && watch.generation() !== generation,
-    whenChanged: ready.then(() => (generation === undefined ? new Promise<void>(() => undefined) : watch.changedFrom(generation))),
+    stale,
+    waitForChange() {
+      let cancel: () => void = () => undefined
+      const changed = new Promise<void>((resolve) => {
+        if (stale()) {
+          resolve()
+          return
+        }
+        const off = watch.onChange(() => {
+          if (!stale()) return
+          off()
+          resolve()
+        })
+        cancel = off
+      })
+      return { changed, cancel }
+    },
   }
 }
 

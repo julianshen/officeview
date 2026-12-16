@@ -56,6 +56,8 @@ export function ToolsPanel({ viewer, document }: { viewer: RefObject<OfficeViewe
   const [result, setResult] = useState('')
   const [presentError, setPresentError] = useState('')
 
+  useEffect(() => () => tools.dispose(), [tools])
+
   useEffect(() => () => {
     const open = pendingRef.current
     if (!open) return
