@@ -55,10 +55,12 @@ first eight pages).
 ## Non-goals
 
 - **Widow and orphan control.** The body has none today, and the capture turns it off. None is added.
-- **A table row that has to move for its note.** Rows with references reserve room as lines do (rule 8), but no
-  capture shows Word moving or splitting such a row, so a row that does not fit with its note follows today's row
-  rules and its note is placed by rules 4–6.
-- **Endnotes.** Their placement stays as PR #184 left it (above the footnotes on the last page).
+- **Splitting a table row for its note.** No capture shows Word moving or splitting such a row. Built (owner told,
+  2026-12-17): a row with references moves to the next page with its note when the note gets no room, as a line does
+  (rule 8). A row inside a vertical merge is not moved, so the merged cell stays whole; its note follows rules 4–6.
+- **Endnotes.** Their placement stays as PR #184 left it (above the footnotes), on the last page that holds body
+  text. Built (owner told, 2026-12-17; not captured): on that page, a footnote split there gives up its last lines,
+  keeping its first, so the endnotes fit; those lines continue on the next page.
 - **Multi-column sections, and footnote placement "below text".** Not captured, not changed.
 - **The footnote text's own formatting** (style inheritance from a FootnoteText style): unchanged.
 
