@@ -23,10 +23,15 @@ import type { XlsxDocument } from '../src/xlsx/types'
 
 // Synthetic pages when `h.pages` is set; the real painter otherwise. `gate`
 // holds every getPaintables call until it settles.
-const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null, onFind: null as ((query: string) => void) | null }))
+const h = vi.hoisted(() => ({ pages: null as FakePage[] | null, gate: null as Promise<void> | null, onFind: null as ((query: string) => void) | null, showIndex: null as ((read: (...a: unknown[]) => Promise<unknown>, ...args: unknown[]) => Promise<unknown>) | null }))
 vi.mock('../src/core/search', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/core/search')>()
   return { ...m, findMatches: (...args: Parameters<typeof m.findMatches>) => { h.onFind?.(args[1]); return m.findMatches(...args) } }
+})
+// With h.showIndex set, the controller's hidden-slide read (readShowIndex) goes through it.
+vi.mock('../src/slideshow/read/deck', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/slideshow/read/deck')>()
+  return { ...m, readShowIndex: (...args: Parameters<typeof m.readShowIndex>) => (h.showIndex ? h.showIndex(m.readShowIndex as unknown as (...a: unknown[]) => Promise<unknown>, ...(args as unknown[])) : m.readShowIndex(...args)) }
 })
 vi.mock('../src/render/paint', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/render/paint')>()
@@ -56,6 +61,7 @@ beforeEach(() => {
   h.pages = PAGES
   h.gate = null
   h.onFind = null
+  h.showIndex = null
   restoreLayout = mockViewerLayout(size)
 })
 afterEach(() => { restoreLayout() })
@@ -1114,6 +1120,46 @@ describe('legacy controller slideshow()', () => {
     expect(outline).toMatchObject({ kind: 'slides', copyAllowed: false, hidden: [1, 2] })
     expect(outline).not.toHaveProperty('titles')
     locked.unmount()
+  })
+
+  test('copy revoked while the hidden slides are read: the outline says copyAllowed false and has no titles', async () => {
+    const box = { off: ['457200', '274638'] as [string, string], ext: ['8229600', '1143000'] as [string, string] }
+    const titled = await parsePptx(await OfficePackage.load(await buildPptxDeck({
+      slides: [0, 1, 2].map(() => ({ shapes: [{ ...box, placeholder: { type: 'title' }, paragraphs: [{ runs: [{ text: 'Secret title' }] }] }] })),
+    })))
+    const ui = await mount({ document: titled, __presentPlatform: showPlatform() })
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const reading = new Promise<void>((r) => { reached = r })
+    h.showIndex = async (read, ...args) => { reached(); await gate; return read(...args) }
+    const pending = ui.c.outline()
+    await reading
+    ui.rerender(<OfficeDoc ref={ui.ref} document={titled} __presentPlatform={showPlatform()} allowCopy={false} />)
+    await settle()
+    release()
+    const outline = await pending
+    expect(outline).toMatchObject({ kind: 'slides', copyAllowed: false, hidden: [] })
+    expect(outline).not.toHaveProperty('titles')
+    ui.unmount()
+  })
+
+  test('a failed or diagnosed hidden read answers [] for that call and is read again next time', async () => {
+    const ui = await mount({ document: await deck([1]), __presentPlatform: showPlatform() })
+    let calls = 0
+    h.showIndex = async (read, ...args) => {
+      calls += 1
+      if (calls === 1) throw new Error('package busy')
+      const index = (await read(...args)) as { slides: Array<{ index: number; hidden: boolean }>; diagnostics: unknown[] }
+      if (calls === 2) return { ...index, slides: index.slides.map((sl) => ({ ...sl, hidden: false })), diagnostics: [{ code: 'slide-root', message: 'Slide root refused', slideIndex: 1 }] }
+      return index
+    }
+    expect(await ui.c.outline()).toMatchObject({ hidden: [] })
+    expect(await ui.c.outline()).toMatchObject({ hidden: [] })
+    expect(await ui.c.outline()).toMatchObject({ hidden: [1] })
+    expect(await ui.c.outline()).toMatchObject({ hidden: [1] })
+    expect(calls).toBe(3)
+    ui.unmount()
   })
 
   test('a docx outline has no hidden list', async () => {

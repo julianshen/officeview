@@ -238,16 +238,15 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
 
   return {
     async outline() {
-      const b = fresh(await ready(ref.current?.epoch, false))
+      const first = fresh(await ready(ref.current?.epoch, false))
+      if ('error' in first) return first
+      const hidden = kindOf(first.document) === 'slides' ? await hiddenSlides(first.document as PptxDocument) : undefined
+      // Everything below is read from the bridge as it is after the last await, the copy permission included.
+      const b = fresh(first)
       if ('error' in b) return b
       const doc = b.document, kind = kindOf(doc), copy = b.copyAllowed()
       const out: ViewerOutline = { kind, count: b.pageCount(), copyAllowed: copy }
-      if (kind === 'slides') {
-        const hidden = await hiddenSlides(doc as PptxDocument)
-        const now = fresh(b)
-        if ('error' in now) return now
-        out.hidden = hidden
-      }
+      if (hidden) out.hidden = hidden
       if (kind === 'sheets') out.sheets = (doc as XlsxDocument).sheets.map((s) => s.name)
       if (copy && kind === 'slides') out.titles = titles(doc as PptxDocument)
       if (copy && kind === 'document') out.headings = headings(doc as DocxDocument)
@@ -402,20 +401,24 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   }
 }
 
-const hiddenOf = new WeakMap<PptxDocument, Promise<number[]>>()
+const hiddenOf = new WeakMap<PptxDocument, Promise<number[] | undefined>>()
+/** Diagnostics that mean a slide's hidden flag could not be read. */
+const UNREAD = new Set(['no-package', 'slide-root'])
 
-/** The 0-based slides a deck hides (`<p:sld show="0">`), read once per deck from the slide roots, as the show reads them. */
-function hiddenSlides(doc: PptxDocument): Promise<number[]> {
+/**
+ * The 0-based slides a deck hides (`<p:sld show="0">`), read from the slide roots as the show reads them. A complete
+ * read is kept for the deck; a read that failed, or could not read every slide root, answers [] for this call only.
+ */
+async function hiddenSlides(doc: PptxDocument): Promise<number[]> {
   let read = hiddenOf.get(doc)
   if (!read) {
     read = Promise.all([import('../../slideshow/read/deck'), import('../../slideshow/diagnostics')])
       .then(([deck, diagnostics]) => deck.readShowIndex(doc, pptxPackageHandle(doc), diagnostics.createDiagnosticSink()))
-      .then((index) => index.slides.flatMap((slide, i) => (slide.hidden ? [i] : [])))
-      .catch(() => {
-        hiddenOf.delete(doc)
-        return []
-      })
+      .then((index) => (index.diagnostics.some((d) => UNREAD.has(d.code)) ? undefined : index.slides.flatMap((slide, i) => (slide.hidden ? [i] : []))))
+      .catch(() => undefined)
     hiddenOf.set(doc, read)
   }
-  return read
+  const hidden = await read
+  if (!hidden && hiddenOf.get(doc) === read) hiddenOf.delete(doc)
+  return hidden ?? []
 }
