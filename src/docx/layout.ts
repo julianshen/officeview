@@ -1246,15 +1246,14 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
   let closedBySplit = false
   // The footnotes live across sections (a continuous section goes on on the page and its room).
   const flow = createFootnoteFlow(document, measure, defaults, imageIndex, math)
-  // The tallest note room on a page of a section after each one (from its margins): with the real room of the page
-  // being made, a footnote unit taller than both is never placed.
+  // The tallest note room on a page of a section after each one (from its margins, separator band included): with the
+  // real room of the page being made, a footnote unit taller than both under the separator it takes is never placed.
   const roomAfter: number[] = []
-  const noteBandPx = flow ? Math.max(footnoteSeparatorHeightPx(document, measure, defaults, false), footnoteSeparatorHeightPx(document, measure, defaults, true)) : 0
   if (flow) {
     for (let i = document.sections.length - 1; i >= 0; i--) {
       const later = document.sections[i + 1]
       const margins = later && sectionMargins(later)
-      roomAfter[i] = Math.max(later ? twipsToPx(later.pageSize.heightTwips) - margins!.top - margins!.bottom - noteBandPx : 0, roomAfter[i + 1] ?? 0)
+      roomAfter[i] = Math.max(later ? twipsToPx(later.pageSize.heightTwips) - margins!.top - margins!.bottom : 0, roomAfter[i + 1] ?? 0)
     }
   }
   for (const [sectionIndex, section] of document.sections.entries()) {
@@ -1309,7 +1308,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         if (continued) closedToBody = flow.setArea(area, y)
         // this section's room is the page's real one, below its header and above its footer; after a title page with
         // its own header, the section's later pages have the room of its margins
-        else closedToBody = flow.startPage(result, area, Math.max(contentBottom - contentTop - noteBandPx, first ? heightPx - m.top - m.bottom - noteBandPx : 0, roomAfter[sectionIndex]))
+        else closedToBody = flow.startPage(result, area, Math.max(contentBottom - contentTop, first ? heightPx - m.top - m.bottom : 0, roomAfter[sectionIndex]))
       }
       return result
     }
@@ -1791,7 +1790,10 @@ interface NoteArea { xPx: number; widthPx: number; topPx: number; bottomPx: numb
  * gives it each line's references as the line is placed (Word's rules 1–7, measured in Word 16.115).
  */
 interface FootnoteFlow {
-  /** A page starts: carried units take room at the top of its note area first (rule 6). True: units remain, so the page is closed to body. */
+  /**
+   * A page starts: carried units take room at the top of its note area first (rule 6). roomFromHerePx: the tallest
+   * note area, separator band included, of this page and every later one. True: units remain, so the page is closed to body.
+   */
   startPage(page: PageLayout, area: NoteArea, roomFromHerePx: number): boolean
   /**
    * A continuous section goes on on the current page: new column and bottom, same room. Its units are wrapped again
@@ -1881,8 +1883,11 @@ function createFootnoteFlow(
   const report = (units: NoteUnit[]) => { for (const unit of units) pushNoteOverflow(unit.fromPage, 'footnote-overflow') }
   const bandFor = (unit: NoteUnit) => shown.has(unit.noteId) ? continuedBandPx : bandPx
   const room = () => placed.length === 0 ? 0 : (continuedArea ? continuedBandPx : bandPx) + placed.reduce((h, u) => h + u.heightPx, 0)
-  /** Taller than the note room of every page from here on: it can never be placed. */
-  const tooTall = (unit: NoteUnit) => unit.heightPx > roomFromHere + NOTE_EPSILON_PX
+  /**
+   * Taller, under the separator band `band` it takes when it opens a page's note area, than the note room of every
+   * page from here on: it can never be placed.
+   */
+  const tooTall = (unit: NoteUnit, band: number) => unit.heightPx + band > roomFromHere + NOTE_EPSILON_PX
   /** Whether `unit` fits below a body that ends at `bodyEndPx`, after the units already placed. */
   const unitFits = (unit: NoteUnit, bodyEndPx: number) =>
     bodyEndPx + room() + (placed.length === 0 ? bandFor(unit) : 0) + unit.heightPx <= area.bottomPx + NOTE_EPSILON_PX
@@ -1971,8 +1976,9 @@ function createFootnoteFlow(
       carry = rewrap(carry)
       while (carry.length > 0) {
         const unit = carry[0]
-        if (tooTall(unit)) report([unit])
-        else if (unitFits(unit, area.topPx)) add(unit)
+        if (unitFits(unit, area.topPx)) add(unit)
+        // a unit after others on this page that does not fit waits to open the next page's area
+        else if (placed.length === 0 && tooTall(unit, bandFor(unit))) report([unit])
         else break
         carry.shift()
       }
@@ -2012,7 +2018,8 @@ function createFootnoteFlow(
     fits(ids, bottomPx) {
       // continued units still wait: this line's notes go after them, on a later page
       if (carry.length > 0) return true
-      const placeable = layNotes(ids).map((note) => note.units.filter((u) => !tooTall(u))).filter((units) => units.length > 0)
+      // a note's first unit opens an area under the separator, its later ones under the continuation separator
+      const placeable = layNotes(ids).map((note) => note.units.filter((u, i) => !tooTall(u, i === 0 ? bandPx : continuedBandPx))).filter((units) => units.length > 0)
       if (placeable.length === 0) return true
       const first = placeable[0][0]
       let need = room() + (placed.length === 0 ? bandFor(first) : 0)
@@ -2030,8 +2037,9 @@ function createFootnoteFlow(
         used.add(note.id)
         if (note.tableDropped) pushNoteOverflow(page!, 'footnote-overflow')
         for (const unit of note.units) {
-          if (tooTall(unit)) report([unit])
-          else if (!split && unitFits(unit, bottomPx)) add(unit)
+          if (!split && unitFits(unit, bottomPx)) add(unit)
+          // one that does not fit here opens a later page's area: under the continuation separator once its note is shown
+          else if (tooTall(unit, bandFor(unit))) report([unit])
           else {
             split = true
             carry.push(unit)

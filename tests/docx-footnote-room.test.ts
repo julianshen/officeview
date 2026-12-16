@@ -401,3 +401,21 @@ describe('footnote room: spacing before at the top of a page', () => {
     expect(split[1].lines[0].yPx).toBe(96)
   })
 })
+
+describe('footnote room: the separator a unit is placed under', () => {
+  it('a note line that fits under the normal separator is shown, though the continuation separator is taller', async () => {
+    // Letter page, 96 px margins: 864 px of content. The 525 pt (700 px) picture line fits below its reference under the
+    // one-line normal separator, not under the eleven-line (about 200 px) continuation separator.
+    const separator = `<w:footnote w:type="separator" w:id="-1">${paragraph(run('-'))}</w:footnote>`
+    const continuation = `<w:footnote w:type="continuationSeparator" w:id="0">${paragraph(Array.from({ length: 11 }, () => run('=')).join(br))}</w:footnote>`
+    const doc = await footnoteDocument(paragraph(run('Body line') + reference(1)), `${separator}${continuation}<w:footnote w:id="1">${picture(525)}</w:footnote>`, pictureFiles)
+    const defaults = { fontFamily: doc.defaultFontFamily, fontSizePt: doc.defaultFontSizePt }
+    expect(footnoteSeparatorHeightPx(doc, measure, defaults, false)).toBeLessThan(20)
+    expect(footnoteSeparatorHeightPx(doc, measure, defaults, true)).toBeGreaterThan(190)
+    const pages = layoutDocx(doc, measure)
+    expect(pages[0].lines.map(textOf).join(' ')).toContain('Body line')
+    expect(pages[0].footnotes?.lines ?? []).toHaveLength(1)
+    expect(pages[0].footnotes!.lines[0].heightPx).toBeGreaterThanOrEqual(700 - PX_TOLERANCE)
+    expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('footnote-overflow')
+  })
+})
