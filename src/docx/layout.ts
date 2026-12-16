@@ -1355,10 +1355,13 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         for (const [partIndex, para] of parts.entries()) {
           const lastPart = partIndex === parts.length - 1
           // a manual break part starts a new page anyway
+          let rolled = false
           if (closedBySplit && partIndex === 0) {
             commitPage()
-            // the new page is the break this paragraph asks for: its spacing before goes as after any such break
+            // the new page is the break this paragraph asks for: its spacing before goes as after any such break;
+            // otherwise the paragraph rolls to the new page and, as any rolled paragraph, starts at the top
             if (para.pageBreakBefore) startedBy = 'pageBreakBefore'
+            else rolled = true
           }
           if (partIndex > 0) {
             commitPage()
@@ -1370,7 +1373,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             commitPage()
             startedBy = 'pageBreakBefore'
           }
-          if (!dropsSpacingBefore()) y += twipsToPx(para.spacingBeforeTwips ?? 0)
+          if (!rolled && !dropsSpacingBefore()) y += twipsToPx(para.spacingBeforeTwips ?? 0)
           startedBy = undefined
           // Floating images anchor to this paragraph: place them first so the
           // paragraph's own text (and everything after it) can wrap around them.
@@ -1896,7 +1899,13 @@ function createFootnoteFlow(
     const scratch: PageLayout = { widthPx: 0, heightPx: 0, lines: [], tables: [], images: [] }
     const laidNotes = ids.flatMap((id) => {
       const note = notes.get(id)
-      if (!note || used.has(id) || !(area.widthPx > 0)) return []
+      if (!note || used.has(id)) return []
+      // a column with no width lays out no line: the note can never be shown
+      if (!(area.widthPx > 0)) {
+        used.add(id)
+        pushNoteOverflow(page!, 'footnote-overflow')
+        return []
+      }
       // Laid out at the top of an empty note area (its table bound is the whole area); units carry their own tops.
       const result = layoutNoteBlocks(note.blocks, scratch, area.xPx, area.widthPx, area.bottomPx, area.topPx + bandPx, measure, noteDefaults, imageIndex, math)
       return [{ id, units: unitsOf(result.entries.map((e) => ({ ...e, fromPage: page, noteId: id }))), tableDropped: result.tableDropped }]
@@ -1977,6 +1986,12 @@ function createFootnoteFlow(
       area = nextArea
       laid = undefined
       if (placed.length === 0) return false
+      if (!(area.widthPx > 0)) {
+        report([...placed, ...carry])
+        placed = []
+        carry = []
+        return false
+      }
       // The page's units and those still to continue are wrapped again together (a split paragraph is wrapped from
       // where the page's part of it starts), then the page takes them in order while they fit below the body.
       const band = continuedArea ? continuedBandPx : bandPx

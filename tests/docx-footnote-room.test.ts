@@ -363,3 +363,41 @@ describe('footnote room: the pass loop with a PAGE field', () => {
     expect(numbers).toEqual(pages.map((_, i) => i + 1))
   })
 })
+
+describe('footnote room: a note column with no width', () => {
+  // 6120 twips on each side of a 12240-twip page leave no text column
+  const page = (side: number) => `<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="${side}" w:bottom="1440" w:left="${side}" w:header="720" w:footer="720" w:gutter="0"/>`
+  const line = (runs: string, sectPr = '') => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${sectPr}</w:pPr>${runs}</w:p>`
+
+  it('a reference in a fixed-width table cell of a zero-width section reports its note', async () => {
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${line(run('cell') + reference(1))}</w:tc></w:tr></w:tbl>`
+    const doc = await footnoteDocument(table + line(run('after'), `<w:sectPr>${page(6120)}</w:sectPr>`) + paragraph(run('end')), noteLines(1, 'note', 1))
+    const pages = layoutDocx(doc, measure)
+    expect(pageOfNote(pages, 'note1')).toBe(-1)
+    expect(pages[0].diagnostics ?? []).toContain('footnote-overflow')
+  })
+
+  it('carried lines of a split note report when a continuous zero-width section starts the next page', async () => {
+    // L40 references a 10-line note that splits; the continuous section after L43 has no text column
+    const section1 = Array.from({ length: 43 }, (_, i) => line(run(`L${i + 1}`) + (i === 39 ? reference(1) : ''), i === 42 ? `<w:sectPr>${page(1440)}</w:sectPr>` : '')).join('')
+    const doc = await footnoteDocument(section1 + line(run('M1'), `<w:sectPr><w:type w:val="continuous"/>${page(6120)}</w:sectPr>`) + paragraph(run('end')), noteLines(1, 'note', 10))
+    const pages = layoutDocx(doc, measure)
+    expect(pageOfNote(pages, 'note1')).toBe(0)
+    expect(pageOfNote(pages, 'note10')).toBe(-1)
+    expect(pages.flatMap(p => p.diagnostics ?? [])).toContain('footnote-overflow')
+  })
+})
+
+describe('footnote room: spacing before at the top of a page', () => {
+  /** 60 body lines; `before` gives line `at` (1-based) 24 pt of spacing before, and line 30 references `note` when given. */
+  const bodyWith = (at: number, withNote: boolean) => Array.from({ length: 60 }, (_, i) => `<w:p><w:pPr><w:spacing w:before="${i + 1 === at ? 480 : 0}" w:after="0"/></w:pPr>${run(`B${i + 1}`)}${withNote && i === 29 ? reference(1) : ''}</w:p>`).join('')
+
+  it('the paragraph after a page closed by a split note drops its spacing before, as a rolled one does', async () => {
+    const split = layoutDocx(await footnoteDocument(bodyWith(31, true), noteLines(1, 'n', 40)), measure)
+    const rolled = layoutDocx(await footnoteDocument(bodyWith(47, false), noteLines(1, 'n', 1)), measure)
+    expect(textOf(split[1].lines[0])).toBe('B31')
+    expect(textOf(rolled[1].lines[0])).toBe('B47')
+    expect(split[1].lines[0].yPx).toBe(rolled[1].lines[0].yPx)
+    expect(split[1].lines[0].yPx).toBe(96)
+  })
+})
