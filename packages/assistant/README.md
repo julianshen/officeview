@@ -41,7 +41,7 @@ rewritten to the 1-based numbers the model used, and every message is cut to 400
 
 | Limit | Default | What it caps |
 | --- | --- | --- |
-| `textChars` | 8000 | characters per `get_text` call; continue with `offset: next_offset` |
+| `textChars` | 8000 | characters per `get_text` call; continue with `offset: next_offset`. At least 2, so a surrogate pair always fits; a lower value is raised to 2 |
 | `searchMatches` | 20 | matches per `search` call (`total` still counts all) |
 | `snippetChars` | 160 | characters per search snippet, and per heading or slide title in `get_outline` (cut with `…`) |
 | `cells` | 500 | cells per `get_cells` call, and references in its `unavailable` list (only those before the cut are kept) |
@@ -69,8 +69,8 @@ whole numbers; a value that is not a finite number of at least 1 is ignored, and
 | `not-presenting` | `next`, `previous`, `go_to` or `exit` with no show running, or a show that ended during the call. |
 | `no-such-page` | The page or slide does not exist. For `slideshow go_to`, also a hidden slide or one outside the show's range. For `slideshow start`, a slide past the deck's end, or a hook that rejected with `invalid-slide`. |
 | `no-such-match` | No match with that number in the last search. |
-| `search-changed` | The search changed since the match numbers were given; search again. |
-| `document-changed` | The viewer opened another document during the call, or a streamed document's session ended. |
+| `search-changed` | The person changed the search while the call ran, or since the match numbers were given; search again. The message is the tool's own and never quotes the person's query. |
+| `document-changed` | Another document was opened (or this one closed) after the call was made, while it waited in the queue or ran; the call did nothing more. Also a streamed document whose session ended. |
 | `text-unavailable` | The document does not allow copying text, or the streamed policy withholds it. |
 | `not-supported` | This viewer cannot do that. |
 | `not-moved` | The view could not bring the target into sight: the viewer has no height (or no room to scroll), the person moved the view during the call, another match was made active during the call, the target page is as close as the view can scroll but another page stays current, the sheet could not be shown, or the cell is hidden. |
@@ -141,12 +141,14 @@ const tools = createDocumentTools(viewerRef, {
 ```
 
 A rejected `present()` passed to `reject` reaches the model by its `SlideShowError` code (see the error table).
-`signal` aborts when `start` stops waiting for the hook (it timed out, or a show started another way), so the page can
-take its button down.
+`signal` aborts when `start` stops waiting for the hook (it timed out, a show started another way, or another document
+was opened), so the page can take its button down.
 
 `from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
 a streamed deck `present` counts shown slides only, so a hook for a streamed deck with hidden slides before `from` must
-map the index itself.
+map the index itself: count the shown slides before `from` using the deck's hidden flags
+(`manifest.units.list[i].hidden` on the `RemoteOfficeDoc`), and reject with `{ code: 'invalid-slide' }` for a hidden
+slide. A host that opens the stream through `<OfficeFile>` has no way to read those flags today.
 
 `start` waits up to `slideshowStartMs` for the hook. If it has not settled by then, or it resolves `'dismissed'`,
 `start` answers `needs-user`, and a late `'started'` is ignored by that call. After `'started'`, `start` looks for the
@@ -174,8 +176,12 @@ refuses a hidden slide with `no-such-page`.
 - **One tools object per viewer.** The queue belongs to the tools object; two objects on one viewer do not wait for
   each other.
 - **Pass `{}`, not `undefined`.** `run('get_outline', undefined)` answers `bad-input`.
-- **Nothing is cached.** Every call asks the viewer again, so a swapped document, a revoked copy permission or a new
-  page count is seen on the next call. A long page read in pieces is read again for each piece.
+- **A call stays with the document it was made on.** `run` takes the viewer's controller when it is called, before
+  the call waits in the queue, and uses that controller only. If the host opens another document (or the viewer goes
+  away) before or while the call runs, it answers `document-changed` and does nothing more; it never reads or moves
+  the new document. A `slideshow start` that is waiting for the person aborts its hook's `signal` too.
+- **Nothing is cached.** Each call reads from the viewer, so a revoked copy permission or a new page count is seen on
+  the next call. A long page read in pieces is read again for each piece.
 
 ## License
 
