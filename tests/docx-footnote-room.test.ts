@@ -327,3 +327,39 @@ describe('footnote room: sections', () => {
     expect(Math.abs(last.yPx + last.heightPx - page.contentBottomPx!)).toBeLessThanOrEqual(0.5)
   })
 })
+
+describe('footnote room: the pass loop with a PAGE field', () => {
+  it('the pass loop settles with a PAGE field and footnote-only pages', async () => {
+    // case Q of the Word fixture: 20 body lines, the first referencing a note longer than two pages' note room
+    const body = Array.from({ length: 20 }, (_, i) => paragraph(run(`Q${String(i + 1).padStart(2, '0')} body line`) + (i === 0 ? reference(1) : ''))).join('')
+    const pageField = `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${run('9')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+    const footer = `<w:ftr ${NS}>${paragraph(run('Page ') + pageField + run(' end'))}</w:ftr>`
+    const doc = await footnoteDocument(body, noteLines(1, 'note', 130), { 'word/footer1.xml': footer }, undefined, '<w:footerReference w:type="default" r:id="rIdfooter1"/>')
+    const pages = layoutDocx(doc, measure)
+    expect(pages.some(page => page.lines.length === 0 && (page.footnotes?.lines.length ?? 0) > 0), 'a page holding only footnotes').toBe(true)
+    expect(pages.filter(page => page.diagnostics?.includes('field-layout-nonconvergence'))).toHaveLength(0)
+
+    const { getPaintables } = await import('../src/render/paint')
+    const paintables = await getPaintables(doc as never)
+    expect(paintables).toHaveLength(pages.length)
+    const numbers = paintables.map(({ spec, paint }) => {
+      const ctx = createCanvas(Math.ceil(spec.widthPx), Math.ceil(spec.heightPx)).getContext('2d')
+      const calls: string[] = []
+      const spy = new Proxy(ctx as unknown as object, {
+        get(target, prop) {
+          if (prop === 'fillText') return (t: string) => { calls.push(String(t)) }
+          const value = (target as Record<string | symbol, unknown>)[prop]
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+        // node-canvas rejects the proxy as a receiver, so assignments go straight to the target
+        set(target, prop, value) {
+          ;(target as Record<string | symbol, unknown>)[prop] = value
+          return true
+        },
+      }) as unknown as CanvasRenderingContext2D
+      paint(spy)
+      return Number(/Page\s*(\d+)\s*end/.exec(calls.join(''))?.[1])
+    })
+    expect(numbers).toEqual(pages.map((_, i) => i + 1))
+  })
+})
