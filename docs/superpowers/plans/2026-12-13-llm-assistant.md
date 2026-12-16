@@ -607,10 +607,13 @@ import { OfficeAssistant } from '@officeview/assistant/ui'
 
 - The UI lives in the same package under a subpath export `@officeview/assistant/ui`. The core (`@officeview/assistant`) stays free of React. `react` and `react-dom` are optional peer dependencies used only by `/ui`.
 - The UI talks to the viewer only through `createDocumentTools` and the controller. It never reaches into viewer internals. One tools object per mounted assistant, disposed on unmount and recreated when `viewer` changes.
-- Styling uses the viewer's tokens (`var(--ov-color-*)` with the light defaults as fallbacks) and follows `data-ov-theme` on the nearest themed ancestor. Class names are prefixed `ov-assistant-`. The stylesheet is a string injected once per document. There are no CSS files, because the package build and the smoke test ship JS only.
+- Styling uses the viewer's tokens. The viewer sets `data-ov-theme` on its own root, so a sibling does not inherit it. The assistant root is therefore its own theme root (`data-ov-theme-root`, `data-ov-theme` from a `theme` prop, default `'system'`), and `officeview.css` (which hosts already import) gives it the same tokens. Fallback values in the styles are the light defaults. Class names are prefixed `ov-assistant-`. The stylesheet is a string injected once per document. There are no CSS files, because the package build and the smoke test ship JS only.
 - No change to the main library's eager bundle (budget 38720 B gz). Task 1's controller addition is lazy code plus types.
 - Accessibility: keyboard reachable, visible focus, the conversation is an `aria-live="polite"` log, the pencil button has a name and `aria-expanded`, Stop is reachable while a turn runs, and Esc closes the popover and returns focus to the pencil. `prefers-reduced-motion` shows stills only.
 - No AI call, no vendor SDK, no network request made by the package.
+- Agent reply text is rendered as plain text only (no HTML, no Markdown, no auto-links): a document can steer the model's output.
+- Importing and rendering must not touch `document` or `window` at module load or during render (server rendering); the stylesheet is injected in an effect.
+- During a full-screen slideshow the assistant is not visible (the show covers it) until Stage 5's in-show summon.
 
 ### Rulings made while planning
 
@@ -621,21 +624,23 @@ import { OfficeAssistant } from '@officeview/assistant/ui'
   type AssistantMessage =
     | { role: 'user'; text: string }
     | { role: 'assistant'; text: string; steps: AssistantStep[]; status: 'done' | 'stopped' | 'failed' }
+    | { role: 'event'; event: 'document-changed' }
   ```
 
-  Results in `steps` are the tool results as returned (already capped by the tools).
+  Results in `steps` are the tool results as returned (already capped by the tools). The UI keeps an ordered list of parts per assistant turn (text runs and steps, in the order they happened) for rendering, and derives `history` from it (`text` = the concatenated text runs).
+- **Document swaps:** when the viewer opens another document between turns or during one (the tools' `document` listener sees it), the conversation is kept and a `{ role: 'event', event: 'document-changed' }` message is added, shown as a divider ("A different document is open now"), so page numbers from earlier turns are not misread. A turn running at that moment continues; its tool calls answer `document-changed` as Stage 3 defines.
 - **Step lines** are written by the UI from the tool name, input and result (for example "Searching for 'Q3 revenue'… 3 matches", "Reading page 2", "Going to slide 4", "Couldn't read page 2: copying is not allowed"). They are plain-text templates, one per tool and outcome, in one module so Stage 5 and translations can reuse them. They never include document text.
 - **Pencil states** (spec Part F): `idle`, `listening` (input has text and focus), `thinking` (turn started and no text and no step running), `working` (a tool call is running), `pointing` (a step that moved the view just finished, for 1.5 s; or the start-slideshow button is up), `done` (turn ended, 2 s, then idle), `unsure` (the turn failed or the last step returned an error, 3 s, then idle). One pure reducer computes the state from events and is shared with Stage 5.
 - **Placeholder pencil:** a static SVG pencil with a per-state accent (a small badge glyph and colour), built from theme tokens. Reduced motion means no animation. The Codex art replaces the SVG in Stage 5 under the same `state` prop.
-- **Start slideshow:** the UI supplies the tools' `requestSlideshow`. It shows a "Start slideshow" button in the conversation (the pencil is in `pointing`) and a "Not now" button. Clicking calls `viewer.present({ from })` synchronously inside the click handler. `from` comes from Task 1's `controller.presentFrom(page)`, which hides the local/streamed numbering difference, so the UI holds the controller acquired when the hook was asked. The UI removes the buttons when the hook's `signal` aborts.
-- **Stop** aborts the turn's `signal` and ends the turn with status `stopped`. Tool calls still pending answer by themselves (the tools are not disposed). Further `tools.run` calls made by an agent after Stop answer `{ error: 'stopped' }` and are not shown.
+- **Start slideshow:** the UI supplies the tools' `requestSlideshow`. It shows a "Start slideshow" button in the conversation (the pencil is in `pointing`) and a "Not now" button. Clicking calls `viewer.present({ from })` synchronously inside the click handler. `from` comes from Task 1's optional `controller.presentFrom?(page)`, computed when the hook is asked; a controller without it (a host's mock) gets `from` unchanged. The UI removes the buttons when the hook's `signal` aborts.
+- **Stop** aborts the turn's `signal`, calls `return()` on the reply iterator, ends the turn with status `stopped`, and disposes the tools object, so queued moves answer `disposed` and a pending start prompt is dismissed. The next turn gets a fresh tools object. Each turn's agent gets its own `tools` wrapper: calls through a finished or stopped turn's wrapper answer `{ error: 'stopped' }` and add no step anywhere.
 - **Errors:**
   - An agent that throws or rejects ends the turn `failed`, with a generic message in the conversation ("The assistant ran into a problem."). The thrown text is passed to `onError` and never shown, because it may carry provider details.
   - An agent that returns no text ends the turn `done`, showing only its steps.
 - **Placement:** `placement: 'floating' | 'docked'` (default `floating`).
   - Floating: the pencil is absolutely positioned in the bottom-right of the nearest positioned ancestor (the host wraps viewer and assistant in a `position: relative` box), and the popover opens above it, 360 × min(520 px, 70%) of the box.
   - Docked: a column the host places, filling its container's height.
-- **Props:** `viewer` (ref), `agent`, `placement?`, `title?` (default "Assistant"), `placeholder?`, `limits?` (passed to the tools), `onError?`, `open?` / `onOpenChange?` (controlled or uncontrolled), `className?`. Nothing else.
+- **Props:** `viewer` (ref), `agent`, `placement?`, `theme?`, `title?` (default "Assistant"), `placeholder?`, `limits?` (passed to the tools; compared by value, so an inline object does not recreate them), `onError?`, `open?` / `onOpenChange?` (controlled or uncontrolled), `className?`. Nothing else.
 
 ### File map
 
@@ -649,7 +654,7 @@ import { OfficeAssistant } from '@officeview/assistant/ui'
 
 ### Task 1: `controller.presentFrom(page)`
 
-**Produces:** `ViewerController.presentFrom(page: number): number | ViewerError`. It is synchronous and returns the `from` value `present()` takes for the deck's 0-based `page`.
+**Produces:** an optional member `ViewerController.presentFrom?(page: number): number | ViewerError` (optional, so hosts that mock the controller are not broken). It is synchronous and returns the `from` value `present()` takes for the deck's 0-based `page`.
 - Local deck: the page itself.
 - Streamed deck: the page's index among the shown slides, or `no-such-page` for a hidden or out-of-range page.
 - A viewer that is not a deck: `{ error: 'not-supported' }`. A controller whose document changed: `document-changed`.
@@ -659,7 +664,7 @@ import { OfficeAssistant } from '@officeview/assistant/ui'
   - streamed deck with unit 1 hidden: `presentFrom(2) === 1`, `presentFrom(1)` → `no-such-page`, `presentFrom(9)` → `no-such-page`;
   - docx and sheet controllers → `not-supported`;
   - after a swap → `document-changed`.
-- [ ] **Step 2:** implement (lazy controller code). CHANGELOG ("**Behaviour change for hosts that implement or mock the controller:** `presentFrom()` is a new required member").
+- [ ] **Step 2:** implement on the three real controllers (lazy code). CHANGELOG (a new optional member).
 - [ ] **Step 3:** tsc; the controller test files; purity (`cd server && bun test test/client-text.test.ts`); eager build + number (≤ 38720). Commit.
 
 ### Task 2: headless session (`session.ts`, `steps.ts`, `pencilState.ts`)
@@ -703,6 +708,9 @@ export function nextPencil(state: PencilMachine, event: PencilEvent): PencilMach
     - `dismiss()` resolves the hook `'dismissed'`.
     - When the hook's signal aborts, the prompt clears.
   - **Step text:** for every tool and outcome, `describeStep` gives the template text, uses 1-based numbers, and never contains a snippet or cell text (use a fake result containing a marker string; it must not appear).
+  - **Stop details:** Stop with a `go_to` queued behind a slow call → the queued call answers `disposed` and the fake controller's `goTo` is never called; Stop during a start prompt → the prompt clears and the hook resolves; a late `tools.run` from turn 1 during turn 2 → `stopped`, no step in either turn; the reply iterator's `return()` is called.
+  - **Order:** text, step, text renders as three parts in that order; `history` joins the text.
+  - **Document swap:** a `document` event between turns adds one `document-changed` event message (and it appears in the next turn's `history`).
   - **Lifetime:** `dispose()` disposes the tools, stops a running turn and clears timers.
 - [ ] **Step 2:** implement. **Step 3:** `bun run typecheck:assistant`, `bun run test:assistant`. Commit.
 
@@ -727,15 +735,19 @@ export function nextPencil(state: PencilMachine, event: PencilEvent): PencilMach
   - **Reduced motion:** with `matchMedia('(prefers-reduced-motion: reduce)')` true, no element has an animation.
   - **Errors:** the agent error message is shown, and the thrown text never appears.
   - **Controlled `open`:** it follows the prop and reports changes through `onOpenChange`.
+  - **Plain text:** a reply containing `<img src=x onerror=…>` and a URL renders as text: no element, no link.
+  - **StrictMode:** under `<StrictMode>` the mount/unmount/mount cycle leaves a working session (a send works).
+  - **Server rendering:** `renderToString(<OfficeAssistant …/>)` succeeds with `document` undefined in a node-environment test, and the stylesheet is injected only after mount.
+  - **`limits` identity:** re-rendering with a new but equal inline `limits` object does not recreate the tools (count `controller()` acquisitions or tools creations).
+  - **Theme as a sibling:** the assistant beside a viewer with `theme="dark"`, given `theme="dark"`, has `data-ov-theme="dark"` and `data-ov-theme-root` on its root.
 - [ ] **Step 2:** implement with `useSyncExternalStore` over the session. **Step 3:** typecheck, tests. Commit.
 
 ### Task 4: packaging, demo, docs
 
+- [ ] **Step 0 (first commit of the stage, before Task 2):** `package.json` gains `exports["./ui"]` and optional peers `react` and `react-dom` (`peerDependenciesMeta`). The owner runs `bun install` after it (lockfile).
 - [ ] **Step 1:**
-  - `package.json` gains `exports["./ui"]` and optional peers `react` and `react-dom` (`peerDependenciesMeta`).
   - The build emits a second bundle (`dist/ui.js`, `.d.ts`). The bundle check allows bare imports of `react`, `react/jsx-runtime`, `react-dom` and `officeview` in `ui.js` only. The core bundle stays import-free.
   - The smoke test imports `@officeview/assistant/ui` in Node with React installed from the smoke's temp cache (`--ignore-scripts`). If that cannot run offline, check the declarations only and say so.
-  - The owner runs `bun install` after this step (lockfile). Stop and report.
 - [ ] **Step 2: demo.**
   - The `?controller` panel gains an "Assistant" mode: an `<OfficeAssistant>` over the open viewer, with a scripted fake agent.
   - The fake agent understands a few typed commands ("outline", "find <word>", "read page N", "present", "go to slide N") and calls the tools, streaming a short reply.
@@ -751,7 +763,7 @@ export function nextPencil(state: PencilMachine, event: PencilEvent): PencilMach
   - On an xlsx: "outline".
   - Reduced motion (emulated).
   - Screenshots of every pencil state; console clean.
-- [ ] **Step 2:** evidence-pr: verifier, Codex review (w9:pJ), "Not verified" (no real model; the placeholder pencil; only Chromium; screen readers not run).
+- [ ] **Step 2:** evidence-pr: verifier, Codex review (w9:pJ), "Not verified" (no real model; the placeholder pencil; the assistant is hidden during a full-screen show until Stage 5; only Chromium; screen readers not run).
 
 ### Review focus for this stage
 
