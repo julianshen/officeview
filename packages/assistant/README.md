@@ -195,7 +195,9 @@ refuses a hidden slide with `no-such-page`.
   ref at another viewer, or the viewer goes away before or while the call runs, it answers `document-changed` and does nothing more; it never reads or
   moves the new document. A `slideshow start` that is waiting for the person aborts its hook's `signal` too. The first
   call of a tools object is bound to the document open when its controller is acquired; a swap the viewer reports at
-  that moment may not count against it.
+  that moment may not count against it. When the host points the ref at another viewer, create a new tools object (or call
+  `dispose()` on the old one): calls already queued may still run on the previous viewer until a new call acquires the
+  new one.
 - **Nothing is cached.** Each call reads from the viewer, so a revoked copy permission or a new page count is seen on
   the next call. A long page read in pieces is read again for each piece.
 

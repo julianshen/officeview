@@ -1,6 +1,6 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
-import { bind, clip, DISPOSED, readMember, toToolError, type Binding } from './errors'
+import { bind, clip, DISPOSED, readMember, toToolError, untilClosed, type Binding } from './errors'
 import { createQueue, isSlot } from './queue'
 import { createWatch, type DocumentWatch } from './watch'
 import { getCells } from './tools/cells'
@@ -85,7 +85,11 @@ export function createRun(
     try {
       const binding = bind(watch, ctx.viewerRef, closed)
       const bound: ToolContext = { ...live, binding }
-      if (place) await place.start
+      if (place) {
+        const stop = untilClosed(closed)
+        const turn = await Promise.race([place.start, stop.closed]).finally(stop.cancel)
+        if (turn) return turn
+      }
       const controller = await binding.ready
       if (disposed()) return DISPOSED
       if ('error' in controller) return controller

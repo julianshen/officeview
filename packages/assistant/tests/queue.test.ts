@@ -252,6 +252,7 @@ describe('the view-moving queue in run', () => {
     const move = tools.run('go_to', { page: 1 })
     expect(await tools.run('go_to', { page: 0 })).toMatchObject({ error: 'bad-input' })
     expect(await tools.run('go_to', {})).toMatchObject({ error: 'bad-input' })
+    await settle()
     expect(started).toEqual(['goTo {"page":0}'])
     gates[0].resolve(POSITION)
     await move

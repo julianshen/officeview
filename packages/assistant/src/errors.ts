@@ -77,13 +77,20 @@ export const DISPOSED: ToolError = {
   message: 'These document tools were disposed by the page; it has to create new ones before any tool can run.',
 }
 
-/** Resolves with DISPOSED when `closed` aborts; never without a signal. */
-function whenClosed(closed: AbortSignal | undefined): Promise<ToolError> {
-  return new Promise((resolve) => {
-    if (!closed) return
-    if (closed.aborted) resolve(DISPOSED)
-    else closed.addEventListener('abort', () => resolve(DISPOSED), { once: true })
+/** `closed` resolves with DISPOSED when the signal aborts (never without one); `cancel` removes its listener. */
+export function untilClosed(signal: AbortSignal | undefined): { closed: Promise<ToolError>; cancel(): void } {
+  let cancel: () => void = () => undefined
+  const closed = new Promise<ToolError>((resolve) => {
+    if (!signal) return
+    if (signal.aborted) {
+      resolve(DISPOSED)
+      return
+    }
+    const onAbort = () => resolve(DISPOSED)
+    signal.addEventListener('abort', onAbort, { once: true })
+    cancel = () => signal.removeEventListener('abort', onAbort)
   })
+  return { closed, cancel }
 }
 
 /**
@@ -100,7 +107,8 @@ export function bind(watch: DocumentWatch, viewerRef: ViewerRef, closed?: AbortS
     },
     (failure: unknown) => (failure === NO_HANDLE ? NO_VIEWER : toToolError(failure)),
   )
-  const ready = closed ? Promise.race([acquired, whenClosed(closed)]) : acquired
+  const stop = untilClosed(closed)
+  const ready = Promise.race([acquired, stop.closed]).finally(stop.cancel)
   const stale = () => generation !== undefined && watch.generation() !== generation
   return {
     ready,

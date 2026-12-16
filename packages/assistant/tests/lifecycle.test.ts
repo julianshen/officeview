@@ -209,3 +209,66 @@ describe('dispose called from inside on()', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('dispose wakes calls waiting for their turn', () => {
+  it('a go_to queued behind a start stalled in outline() answers disposed at once, and the start does nothing after', async () => {
+    const outline = deferred<ViewerOutline>()
+    const v = fakeViewer({ outline: () => outline.promise, slideshow: () => null })
+    const hook = vi.fn(async () => 'started' as const)
+    const tools = createDocumentTools(v.asRef(), { requestSlideshow: hook })
+    const starting = tools.run('slideshow', { action: 'start' })
+    const queued = tools.run('go_to', { page: 2 })
+    await settle()
+    tools.dispose()
+    expect(await queued).toMatchObject({ error: 'disposed' })
+    expect(v.calls.goTo).toEqual([])
+    outline.resolve(DECK)
+    expect(await starting).toMatchObject({ error: 'disposed' })
+    expect(hook).not.toHaveBeenCalled()
+  })
+
+  it('a call that leaves the queue while waiting does not hand on a turn it never had', async () => {
+    const gate = deferred<void>()
+    const order: number[] = []
+    const v = fakeViewer({
+      goTo: async (target) => {
+        const page = (target as { page: number }).page
+        order.push(page)
+        if (page === 0) await gate.promise
+        return { kind: 'document', page, count: 9, presenting: false }
+      },
+    })
+    const closer = new AbortController()
+    const run = createRun({ viewerRef: v.asRef(), limits: DEFAULT_LIMITS, options: {} }, createDefinitions(DEFAULT_LIMITS), undefined, { watch: createWatch(), closed: closer.signal })
+    const first = run('go_to', { page: 1 })
+    const second = run('go_to', { page: 2 })
+    await settle()
+    closer.abort()
+    expect(await second).toMatchObject({ error: 'disposed' })
+    gate.resolve()
+    await first
+    expect(order).toEqual([0])
+  })
+})
+
+describe('the close signal keeps no listener for settled calls', () => {
+  it('after 1000 reads no abort listener remains on the close signal', async () => {
+    const v = fakeViewer()
+    const closer = new AbortController()
+    let listeners = 0
+    const add = closer.signal.addEventListener.bind(closer.signal)
+    const remove = closer.signal.removeEventListener.bind(closer.signal)
+    closer.signal.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: AddEventListenerOptions | boolean) => {
+      if (type === 'abort') listeners += 1
+      add(type, listener, options)
+    }) as typeof closer.signal.addEventListener
+    closer.signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: EventListenerOptions | boolean) => {
+      if (type === 'abort') listeners -= 1
+      remove(type, listener, options)
+    }) as typeof closer.signal.removeEventListener
+    const run = createRun({ viewerRef: v.asRef(), limits: DEFAULT_LIMITS, options: {} }, createDefinitions(DEFAULT_LIMITS), undefined, { watch: createWatch(), closed: closer.signal })
+    for (let i = 0; i < 1000; i += 1) await run('get_outline', {})
+    for (let i = 0; i < 20; i += 1) await run('go_to', { page: 1 })
+    expect(listeners).toBe(0)
+  })
+})
