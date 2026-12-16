@@ -1,0 +1,286 @@
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import type { OfficeViewerHandle } from 'officeview'
+import type { DocumentToolsLimits } from '../types'
+import { Pencil } from './Pencil'
+import type { PencilState } from './pencilState'
+import { createAssistantSession, type AssistantSession, type SlideshowPrompt } from './session'
+import { describeStep, errorCode } from './steps'
+import { useAssistantStyles, useClientLayoutEffect } from './styles'
+import type { Agent, AssistantPart, SessionMessage } from './types'
+
+export type AssistantTheme = 'light' | 'dark' | 'system'
+export type AssistantPlacement = 'floating' | 'docked'
+
+export interface OfficeAssistantProps {
+  /** The viewer's ref (`<OfficeFile ref={viewer}>`). A different ref object starts a new conversation. */
+  viewer: { readonly current: OfficeViewerHandle | null }
+  agent: Agent
+  /** `floating` (default): a pencil button in the bottom-right of the nearest positioned ancestor, opening a popover. `docked`: a column that fills its container's height. */
+  placement?: AssistantPlacement
+  /** The assistant's own theme. Without it, the nearest ancestor's `data-ov-theme`, else `system`. */
+  theme?: AssistantTheme
+  title?: string
+  placeholder?: string
+  /** Passed to the tools; compared by value. */
+  limits?: Partial<DocumentToolsLimits>
+  /** Gets what the agent threw. It is never shown. */
+  onError?: (error: unknown) => void
+  /** The popover's open state, when the host controls it. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  className?: string
+}
+
+export const DOCUMENT_CHANGED_TEXT = 'A different document is open now'
+export const STOPPED_TEXT = 'Stopped.'
+
+const LIMIT_KEYS: readonly (keyof DocumentToolsLimits)[] = ['textChars', 'searchMatches', 'snippetChars', 'cells', 'outlineItems', 'slideshowStartMs']
+const NO_MESSAGES: readonly SessionMessage[] = Object.freeze([])
+const THEMES: readonly string[] = ['light', 'dark', 'system']
+
+function limitsKey(limits: Partial<DocumentToolsLimits> | undefined): string {
+  return LIMIT_KEYS.map((key) => String(limits?.[key] ?? '')).join('|')
+}
+
+function noSubscription(): () => void {
+  return () => undefined
+}
+
+/** Follows the nearest themed ancestor of `node` while `own` is unset. */
+function useInheritedTheme(node: { readonly current: Element | null }, own: AssistantTheme | undefined): AssistantTheme | undefined {
+  const [inherited, setInherited] = useState<AssistantTheme | undefined>(undefined)
+  useClientLayoutEffect(() => {
+    if (own !== undefined) return undefined
+    const host = node.current?.parentElement?.closest('[data-ov-theme]') ?? null
+    const read = () => {
+      const value = host?.getAttribute('data-ov-theme') ?? undefined
+      setInherited(value !== undefined && THEMES.includes(value) ? (value as AssistantTheme) : undefined)
+    }
+    read()
+    if (!host || typeof MutationObserver !== 'function') return undefined
+    const observer = new MutationObserver(read)
+    observer.observe(host, { attributes: true, attributeFilter: ['data-ov-theme'] })
+    return () => observer.disconnect()
+  }, [node, own])
+  return own ?? inherited
+}
+
+function StepLine({ part }: { part: Extract<AssistantPart, { type: 'step' }> }) {
+  const outcome = part.phase === 'running' ? 'running' : errorCode(part.step.result) === undefined ? 'done' : 'error'
+  const glyph = outcome === 'running' ? '○' : outcome === 'done' ? '✓' : '!'
+  return (
+    <p className="ov-assistant-step" data-outcome={outcome}>
+      <span className="ov-assistant-glyph" aria-hidden="true">
+        {glyph}
+      </span>
+      <span>{describeStep(part.step, part.phase)}</span>
+    </p>
+  )
+}
+
+function Message({ message }: { message: SessionMessage }) {
+  if (message.role === 'user') return <div className="ov-assistant-user">{message.text}</div>
+  if (message.role === 'event') {
+    return (
+      <div className="ov-assistant-divider">
+        <span>{DOCUMENT_CHANGED_TEXT}</span>
+      </div>
+    )
+  }
+  return (
+    <div className="ov-assistant-reply" data-status={message.status}>
+      {message.parts.map((part, index) =>
+        part.type === 'text' ? (
+          <p key={index} className="ov-assistant-text">
+            {part.text}
+          </p>
+        ) : (
+          <StepLine key={index} part={part} />
+        ),
+      )}
+      {message.notice !== undefined ? <p className="ov-assistant-notice">{message.notice}</p> : null}
+      {message.status === 'stopped' ? <p className="ov-assistant-notice">{STOPPED_TEXT}</p> : null}
+    </div>
+  )
+}
+
+function Prompt({ prompt }: { prompt: SlideshowPrompt }) {
+  return (
+    <div className="ov-assistant-prompt">
+      <p className="ov-assistant-prompt-text">{prompt.slide > 1 ? `Start the slideshow at slide ${prompt.slide}?` : 'Start the slideshow?'}</p>
+      <button type="button" className="ov-assistant-button" data-variant="primary" onClick={() => prompt.start()}>
+        Start slideshow
+      </button>
+      <button type="button" className="ov-assistant-button" onClick={() => prompt.dismiss()}>
+        Not now
+      </button>
+    </div>
+  )
+}
+
+/** The assistant beside the viewer: a pencil that opens a chat popover, or a docked panel. */
+export function OfficeAssistant(props: OfficeAssistantProps) {
+  const { viewer, agent, placement = 'floating', theme, title = 'Assistant', placeholder = 'Ask about this document', limits, onError, open, onOpenChange, className } = props
+
+  const agentRef = useRef(agent)
+  const onErrorRef = useRef(onError)
+  const limitsRef = useRef(limits)
+  useClientLayoutEffect(() => {
+    agentRef.current = agent
+    onErrorRef.current = onError
+    limitsRef.current = limits
+  })
+
+  const key = limitsKey(limits)
+  const [session, setSession] = useState<AssistantSession | null>(null)
+  useEffect(() => {
+    const made = createAssistantSession({
+      viewer,
+      agent: (turn) => agentRef.current(turn),
+      limits: limitsRef.current,
+      onError: (error) => onErrorRef.current?.(error),
+    })
+    setSession(made)
+    return () => made.dispose()
+  }, [viewer, key])
+
+  const subscribe = useCallback((listener: () => void) => (session ? session.subscribe(listener) : noSubscription()), [session])
+  const messages = useSyncExternalStore(subscribe, () => session?.messages() ?? NO_MESSAGES, () => NO_MESSAGES)
+  const pencil = useSyncExternalStore<PencilState>(subscribe, () => session?.pencil() ?? 'idle', () => 'idle')
+  const running = useSyncExternalStore(subscribe, () => session?.running() ?? false, () => false)
+  const prompt = useSyncExternalStore(subscribe, () => session?.slideshowPrompt() ?? null, () => null)
+
+  const rootRef = useRef<HTMLDivElement>(null)
+  const launcherRef = useRef<HTMLButtonElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const logRef = useRef<HTMLDivElement>(null)
+  useAssistantStyles(rootRef)
+  const themeValue = useInheritedTheme(rootRef, theme) ?? 'system'
+
+  const floating = placement === 'floating'
+  const [ownOpen, setOwnOpen] = useState(false)
+  const shown = !floating || (open ?? ownOpen)
+  const returnFocus = useRef(false)
+  const wasShown = useRef(shown)
+
+  const setOpen = (next: boolean) => {
+    if (open === undefined) setOwnOpen(next)
+    onOpenChange?.(next)
+  }
+  const close = () => {
+    returnFocus.current = true
+    setOpen(false)
+  }
+
+  useEffect(() => {
+    if (!floating) return
+    if (shown && !wasShown.current) inputRef.current?.focus()
+    if (!shown && wasShown.current && returnFocus.current) launcherRef.current?.focus()
+    if (!shown) returnFocus.current = false
+    wasShown.current = shown
+  }, [floating, shown])
+
+  useEffect(() => {
+    const log = logRef.current
+    if (log) log.scrollTop = log.scrollHeight
+  }, [messages, prompt, shown])
+
+  const [draft, setDraft] = useState('')
+  const submit = () => {
+    if (!session || session.running() || draft.trim().length === 0) return
+    session.send(draft)
+    setDraft('')
+    session.setTyping(false)
+  }
+  const onInputKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    submit()
+  }
+  const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.stopPropagation()
+    close()
+  }
+
+  const titleId = useId()
+  const panelId = useId()
+
+  const body: ReactNode = (
+    <>
+      <div className="ov-assistant-header">
+        {floating ? null : <Pencil state={pencil} size={24} />}
+        <h2 id={titleId} className="ov-assistant-title">
+          {title}
+        </h2>
+        {floating ? (
+          <button type="button" className="ov-assistant-button" data-variant="ghost" aria-label="Close" onClick={close}>
+            ×
+          </button>
+        ) : null}
+      </div>
+      <div ref={logRef} className="ov-assistant-log" role="log" aria-live="polite" aria-label="Conversation">
+        {messages.map((message, index) => (
+          <Message key={index} message={message} />
+        ))}
+        {prompt ? <Prompt prompt={prompt} /> : null}
+      </div>
+      <div className="ov-assistant-composer">
+        <textarea
+          ref={inputRef}
+          className="ov-assistant-input"
+          rows={2}
+          value={draft}
+          placeholder={placeholder}
+          aria-label={`Message to ${title}`}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            session?.setTyping(event.target.value.length > 0)
+          }}
+          onFocus={() => session?.setTyping(draft.length > 0)}
+          onBlur={() => session?.setTyping(false)}
+          onKeyDown={onInputKeyDown}
+        />
+        <button
+          type="button"
+          className="ov-assistant-button"
+          data-variant={running ? undefined : 'primary'}
+          onClick={running ? () => session?.stop() : submit}
+        >
+          {running ? 'Stop' : 'Send'}
+        </button>
+      </div>
+    </>
+  )
+
+  const rootClass = ['ov-assistant', 'ov-assistant-root', floating ? 'ov-assistant-floating' : 'ov-assistant-docked', className].filter(Boolean).join(' ')
+
+  return (
+    <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue}>
+      {floating ? (
+        <>
+          {shown ? (
+            <div id={panelId} role="dialog" aria-labelledby={titleId} className="ov-assistant-popover" onKeyDown={onPanelKeyDown}>
+              <div className="ov-assistant-panel">{body}</div>
+            </div>
+          ) : null}
+          <button
+            ref={launcherRef}
+            type="button"
+            className="ov-assistant-launcher"
+            aria-expanded={shown}
+            aria-controls={shown ? panelId : undefined}
+            onClick={() => setOpen(!shown)}
+          >
+            <Pencil state={pencil} />
+          </button>
+        </>
+      ) : (
+        <section aria-labelledby={titleId} className="ov-assistant-panel">
+          {body}
+        </section>
+      )}
+    </div>
+  )
+}
