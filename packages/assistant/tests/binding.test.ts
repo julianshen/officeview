@@ -145,3 +145,67 @@ describe('run never rejects for a strange tool name', () => {
     expect(result.error).toBe('unknown-tool')
   })
 })
+
+describe('the queue slot and the controller are taken when run is called', () => {
+  it('keeps submit order when the first call acquires its controller slowly', async () => {
+    const order: string[] = []
+    const v = fakeViewer({
+      search: async (query) => {
+        order.push('search')
+        return { query, total: 1, matches: [{ index: 0, page: 0 }] }
+      },
+      showMatch: async () => {
+        order.push('showMatch')
+        return { page: 0 }
+      },
+    })
+    const slow = deferred<void>()
+    let calls = 0
+    const handle = {
+      controller: async () => {
+        calls += 1
+        if (calls === 1) await slow.promise
+        return v.controller
+      },
+    }
+    const tools = createDocumentTools({ current: handle as never })
+    const searching = tools.run('search', { query: 'q' })
+    const showing = tools.run('show_match', { match: 1 })
+    await settle()
+    slow.resolve()
+    await Promise.all([searching, showing])
+    expect(order).toEqual(['search', 'showMatch'])
+  })
+
+  it('answers busy at once when eight calls wait, and a busy call acquires nothing', async () => {
+    let acquisitions = 0
+    const handle = {
+      controller: () => {
+        acquisitions += 1
+        return new Promise(() => undefined)
+      },
+    }
+    const tools = createDocumentTools({ current: handle as never })
+    for (let i = 0; i < 9; i += 1) void tools.run('go_to', { page: 1 })
+    let answer: unknown
+    void tools.run('go_to', { page: 2 }).then((a) => {
+      answer = a
+    })
+    await settle()
+    expect(answer).toMatchObject({ error: 'busy' })
+    expect(acquisitions).toBe(9)
+  })
+})
+
+describe('a document event between acquisition and the first step', () => {
+  it('a get_text { reveal: true } never reads when the event lands right after the controller is acquired', async () => {
+    const v = fakeViewer({
+      on: (listener) => {
+        queueMicrotask(() => listener({ type: 'document', source: 'user' }))
+        return () => undefined
+      },
+    })
+    expect(await createDocumentTools(v.asRef()).run('get_text', { page: 1, reveal: true })).toMatchObject({ error: 'document-changed' })
+    expect(v.calls.text).toEqual([])
+  })
+})

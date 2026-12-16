@@ -561,3 +561,53 @@ describe('slideshow start while waiting for the hook', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+describe('slideshow checks its document after every await', () => {
+  const swapDuringOutline = (show: ViewerShow | null, extra: Parameters<typeof fakeViewer>[0] = {}) => {
+    const holder: { v?: ReturnType<typeof fakeViewer> } = {}
+    holder.v = fakeViewer({
+      slideshow: () => show,
+      outline: async () => {
+        holder.v!.emit({ type: 'document', source: 'user' })
+        return DECK
+      },
+      ...extra,
+    })
+    return holder.v
+  }
+
+  it('next does not step a show when the document changed while outline was read', async () => {
+    const fake = fakeShow(0)
+    const v = swapDuringOutline(fake.show)
+    expect(await tools(v).run('slideshow', { action: 'next' })).toMatchObject({ error: 'document-changed' })
+    expect(fake.calls.next).toBe(0)
+  })
+
+  it('exit does not end a show when the document changed while outline was read', async () => {
+    const fake = fakeShow(0)
+    const v = swapDuringOutline(fake.show)
+    expect(await tools(v).run('slideshow', { action: 'exit' })).toMatchObject({ error: 'document-changed' })
+    expect(fake.calls.exit).toBe(0)
+  })
+
+  it('start does not call the hook when the document changed while outline was read', async () => {
+    const hook = vi.fn(async () => 'started' as const)
+    const v = swapDuringOutline(null)
+    expect(await tools(v, { requestSlideshow: hook }).run('slideshow', { action: 'start', slide: 2 })).toMatchObject({ error: 'document-changed' })
+    expect(hook).not.toHaveBeenCalled()
+  })
+
+  it('start does not call the hook when the document changed while it looked for a running show', async () => {
+    const hook = vi.fn(async () => 'started' as const)
+    const holder: { v?: ReturnType<typeof fakeViewer> } = {}
+    holder.v = fakeViewer({
+      outline: async () => DECK,
+      slideshow: () => {
+        holder.v!.emit({ type: 'document', source: 'user' })
+        return null
+      },
+    })
+    expect(await tools(holder.v, { requestSlideshow: hook }).run('slideshow', { action: 'start' })).toMatchObject({ error: 'document-changed' })
+    expect(hook).not.toHaveBeenCalled()
+  })
+})

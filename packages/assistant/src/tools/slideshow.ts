@@ -1,5 +1,5 @@
 import type { ViewerController, ViewerError, ViewerShow } from 'officeview'
-import { DOCUMENT_CHANGED, describeFailure, readMember, withController } from '../errors'
+import { DOCUMENT_CHANGED, describeFailure, readMember, stale, withController } from '../errors'
 import type { ToolContext } from '../run'
 import type { ToolError, ToolInputs } from '../types'
 import { noSuchSlide } from './messages'
@@ -53,8 +53,9 @@ async function runningShow(controller: ViewerController): Promise<ViewerShow | n
   return show && !(await hasEnded(show)) ? show : null
 }
 
-async function step(controller: ViewerController, count: number, slide: number | undefined, move: (show: ViewerShow) => ViewerError | undefined | void): Promise<unknown> {
+async function step(ctx: ToolContext, controller: ViewerController, count: number, slide: number | undefined, move: (show: ViewerShow) => ViewerError | undefined | void): Promise<unknown> {
   const show = await runningShow(controller)
+  if (stale(ctx)) return DOCUMENT_CHANGED
   if (!show) return NOT_PRESENTING
   const refused = move(show)
   if (refused) {
@@ -65,8 +66,9 @@ async function step(controller: ViewerController, count: number, slide: number |
   return { slide: show.page + 1, presenting: true }
 }
 
-async function exit(controller: ViewerController): Promise<unknown> {
+async function exit(ctx: ToolContext, controller: ViewerController): Promise<unknown> {
   const show = await runningShow(controller)
+  if (stale(ctx)) return DOCUMENT_CHANGED
   if (!show) return NOT_PRESENTING
   show.exit()
   const ended = await withTimeout(show.ended.then(() => true, () => true), EXIT_WAIT_MS)
@@ -123,6 +125,7 @@ async function showAppears(ctx: ToolContext): Promise<unknown> {
   return withController(ctx, async (bound) => {
     for (let poll = 0; poll <= APPEAR_POLLS; poll += 1) {
       const show = await runningShow(bound)
+      if (stale(ctx)) return DOCUMENT_CHANGED
       if (show) return { slide: show.page + 1, presenting: true }
       if (poll < APPEAR_POLLS) await pause(APPEAR_POLL_MS)
     }
@@ -132,6 +135,7 @@ async function showAppears(ctx: ToolContext): Promise<unknown> {
 
 async function start(ctx: ToolContext, controller: ViewerController, count: number, slide: number | undefined): Promise<unknown> {
   const running = await runningShow(controller)
+  if (stale(ctx)) return DOCUMENT_CHANGED
   if (running) return { slide: running.page + 1, presenting: true, already: true }
   if (slide !== undefined && slide > count) {
     return { error: 'no-such-page', message: `The deck has ${count} slides, so there is no slide ${slide}.` }
@@ -146,7 +150,7 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
   try {
     outcome = await withTimeout(Promise.race([asked.then((hook) => ({ hook })), watch.found.then((shown) => ({ shown })), swapped]), ctx.limits.slideshowStartMs)
   } catch (failure) {
-    if (ctx.binding?.changed()) {
+    if (stale(ctx)) {
       abort.abort()
       return DOCUMENT_CHANGED
     }
@@ -166,7 +170,7 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
     abort.abort()
     return { slide: outcome.shown, presenting: true }
   }
-  if (ctx.binding?.changed()) {
+  if (stale(ctx)) {
     abort.abort()
     return DOCUMENT_CHANGED
   }
@@ -177,6 +181,7 @@ async function start(ctx: ToolContext, controller: ViewerController, count: numb
 export function slideshow(ctx: ToolContext, input: ToolInputs['slideshow']): Promise<unknown> {
   return withController(ctx, async (controller) => {
     const outline = await controller.outline()
+    if (stale(ctx)) return DOCUMENT_CHANGED
     if ('error' in outline) return outline
     if (outline.kind !== 'slides') {
       return { error: 'not-a-presentation', message: 'This document is not a presentation, so it has no slideshow.' }
@@ -185,13 +190,13 @@ export function slideshow(ctx: ToolContext, input: ToolInputs['slideshow']): Pro
       case 'start':
         return start(ctx, controller, outline.count, input.slide)
       case 'exit':
-        return exit(controller)
+        return exit(ctx, controller)
       case 'go_to':
-        return step(controller, outline.count, input.slide, (show) => show.goTo((input.slide as number) - 1))
+        return step(ctx, controller, outline.count, input.slide, (show) => show.goTo((input.slide as number) - 1))
       case 'next':
-        return step(controller, outline.count, undefined, (show) => show.next())
+        return step(ctx, controller, outline.count, undefined, (show) => show.next())
       default:
-        return step(controller, outline.count, undefined, (show) => show.previous())
+        return step(ctx, controller, outline.count, undefined, (show) => show.previous())
     }
   })
 }

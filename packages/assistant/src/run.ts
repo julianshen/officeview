@@ -1,7 +1,7 @@
 import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolError, ToolInputs, ToolName, ViewerRef } from './types'
 import { TOOL_NAMES } from './types'
-import { bind, clip, isBinding, readMember, toToolError, type Binding } from './errors'
-import { createQueue } from './queue'
+import { bind, clip, readMember, toToolError, type Binding } from './errors'
+import { createQueue, isSlot } from './queue'
 import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
 import { getOutline } from './tools/outline'
@@ -64,14 +64,19 @@ export function createRun(
     const checked = validateInput(def, input)
     if (!checked.ok) return checked.error
     const handler = handlers[def.name as ToolName] as (ctx: ToolContext, input: unknown) => Promise<unknown>
-    const binding = await bind(ctx.viewerRef)
-    if (!isBinding(binding)) return binding
+    const place = movesView(def.name, checked.input) ? queue.reserve() : undefined
+    if (place && !isSlot(place)) return place
+    const binding = bind(ctx.viewerRef)
     const bound: ToolContext = { ...ctx, binding }
     try {
-      return await (movesView(def.name, checked.input) ? queue.enqueue(() => handler(bound, checked.input)) : handler(bound, checked.input))
+      if (place) await place.start
+      const controller = await binding.ready
+      if ('error' in controller) return controller
+      return await handler(bound, checked.input)
     } catch (failure) {
       return toToolError(failure)
     } finally {
+      place?.done()
       binding.release()
     }
   }

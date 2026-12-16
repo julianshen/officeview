@@ -225,6 +225,7 @@ describe('the view-moving queue in run', () => {
     const calls = Array.from({ length: 9 }, (_, i) => tools.run('go_to', { page: i + 1 }))
     const tenth = await tools.run('go_to', { page: 10 })
     expect(tenth).toMatchObject({ error: 'busy' })
+    await settle()
     expect(started).toEqual(['goTo {"page":0}'])
     for (let i = 0; i < 9; i += 1) {
       await settle()

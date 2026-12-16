@@ -60,47 +60,60 @@ export function toToolError(failure: unknown): ToolError {
 }
 
 /**
- * A tool call's hold on the document open when `run` was called: the controller acquired then, and whether that
- * controller has since said its viewer opened another document or went away.
+ * A tool call's hold on the document open when `run` was called. `ready` is the controller acquired then (or why
+ * there is none); `stale()` says whether that controller has since said its viewer opened another document or went
+ * away.
  */
 export interface Binding {
-  readonly controller: ViewerController
-  changed(): boolean
+  readonly ready: Promise<ViewerController | ToolError>
+  stale(): boolean
   /** Resolves when the `document` event arrives; never, if it does not. */
   readonly whenChanged: Promise<void>
   release(): void
 }
 
-export async function bind(viewerRef: ViewerRef): Promise<Binding | ToolError> {
-  try {
-    const handle = viewerRef.current
-    if (!handle) return NO_VIEWER
-    const controller = await handle.controller()
-    let changed = false
-    let fire: () => void = () => undefined
-    const whenChanged = new Promise<void>((resolve) => {
-      fire = resolve
-    })
-    const off = controller.on((event) => {
-      if (event.type !== 'document' || changed) return
-      changed = true
-      fire()
-    })
-    return {
-      controller,
-      changed: () => changed,
-      whenChanged,
-      release: () => {
-        Promise.resolve().then(off).catch(() => undefined)
-      },
-    }
-  } catch (failure) {
-    return toToolError(failure)
+/** Starts acquiring the controller now, synchronously, and subscribes to its `document` event once it is acquired. */
+export function bind(viewerRef: ViewerRef): Binding {
+  let changed = false
+  let released = false
+  let off: () => void = () => undefined
+  let fire: () => void = () => undefined
+  const whenChanged = new Promise<void>((resolve) => {
+    fire = resolve
+  })
+  const handle = viewerRef.current
+  const ready: Promise<ViewerController | ToolError> = !handle
+    ? Promise.resolve(NO_VIEWER)
+    : new Promise<ViewerController>((resolve) => resolve(handle.controller()))
+        .then((controller) => {
+          const unsubscribe = controller.on((event) => {
+            if (event.type !== 'document' || changed) return
+            changed = true
+            fire()
+          })
+          if (released) unsubscribe()
+          else off = unsubscribe
+          return controller
+        })
+        .catch(toToolError)
+  return {
+    ready,
+    stale: () => changed,
+    whenChanged,
+    release: () => {
+      released = true
+      Promise.resolve().then(off).catch(() => undefined)
+    },
   }
 }
 
-export function isBinding(value: Binding | ToolError): value is Binding {
-  return 'controller' in value
+function isController(value: ViewerController | ToolError): value is ViewerController {
+  return !('error' in value)
+}
+
+/** True when the call's document has changed since `run` was called; every handler checks it after each await. */
+export function stale(ctx: ToolContext): boolean {
+  return ctx.binding?.stale() ?? false
 }
 
 /**
@@ -108,15 +121,16 @@ export function isBinding(value: Binding | ToolError): value is Binding {
  * whatever `use` found. Without a binding (a handler called directly), the controller is acquired here.
  */
 export async function withController<R>(ctx: ToolContext, use: (controller: ViewerController) => Promise<R>): Promise<R | ToolError> {
-  const binding = ctx.binding ?? (await bind(ctx.viewerRef))
-  if (!isBinding(binding)) return binding
+  const binding = ctx.binding ?? bind(ctx.viewerRef)
   try {
-    if (binding.changed()) return DOCUMENT_CHANGED
-    const result = await use(binding.controller)
-    if (binding.changed()) return DOCUMENT_CHANGED
+    const controller = await binding.ready
+    if (!isController(controller)) return controller
+    if (binding.stale()) return DOCUMENT_CHANGED
+    const result = await use(controller)
+    if (binding.stale()) return DOCUMENT_CHANGED
     return shapeOf(result) ?? result
   } catch (failure) {
-    return binding.changed() ? DOCUMENT_CHANGED : toToolError(failure)
+    return binding.stale() ? DOCUMENT_CHANGED : toToolError(failure)
   } finally {
     if (!ctx.binding) binding.release()
   }
