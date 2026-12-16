@@ -652,7 +652,7 @@ import { OfficeAssistant } from '@officeview/assistant/ui'
 **Produces:** `ViewerController.presentFrom(page: number): number | ViewerError`. It is synchronous and returns the `from` value `present()` takes for the deck's 0-based `page`.
 - Local deck: the page itself.
 - Streamed deck: the page's index among the shown slides, or `no-such-page` for a hidden or out-of-range page.
-- Any non-deck viewer, or a stale controller: `not-a-presentation` is not a controller code, so return `{ error: 'not-supported' }`.
+- A viewer that is not a deck: `{ error: 'not-supported' }`. A controller whose document changed: `document-changed`.
 
 - [ ] **Step 1: failing tests** in `tests/viewer-controller.test.tsx` and `tests/stream/remote-controller.test.tsx`:
   - local deck with a hidden slide 2 (0-based 1): `presentFrom(2) === 2`, `presentFrom(1) === 1`;
