@@ -93,7 +93,7 @@ in, setup-node writes an `.npmrc` with a placeholder token that npm falls back t
 
 ## What the on-main checks do and don't protect against
 
-The on-main checks in both workflows stop mistakes: a release cut from the wrong branch, or a manual run on a feature
+The on-main checks in the publish workflows stop mistakes: a release cut from the wrong branch, or a manual run on a feature
 branch. They are not a boundary against someone with write access. A release runs the workflow file from its own tagged
 commit, so whoever can push that commit can also edit the check away, or point a confusingly named ref such as a tag
 `origin/main` at their own commit. Enforcing "only main" against such a person takes repository settings.

@@ -21,7 +21,7 @@ waiting for their turn or for the viewer answer `disposed` at once.
 ## Tools
 
 Page, slide, match and sheet numbers count from 1, in inputs and results. Slide numbers are the deck's, with hidden
-slides counted. A sheet is named by `sheet` (its name) or `sheet_number`. A workbook streamed in units mode
+slides counted (on a local deck, or a stream served with every slide; see the `requestSlideshow` section). A sheet is named by `sheet` (its name) or `sheet_number`. A workbook streamed in units mode
 (`streamSheets: 'units'`) has print pages, not named sheets: results label its places `page`, and `get_cells` and sheet
 targets answer `not-supported` there.
 
