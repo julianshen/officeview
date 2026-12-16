@@ -1563,6 +1563,28 @@ function noteParagraphEntries(
 }
 
 /**
+ * The height of the band a footnote area opens with: one line of the document's separator note (its continuation
+ * separator on a page that carries a note over), set at the document defaults as Word does. Without that note, or
+ * with a paragraph that lays no line, it is one default line.
+ */
+export function footnoteSeparatorHeightPx(
+  document: DocxDocument,
+  measure: MeasureFn,
+  defaults: { fontFamily: string; fontSizePt: number },
+  continued: boolean,
+): number {
+  const type = continued ? 'continuationSeparator' : 'separator'
+  const note = document.footnotes?.find(candidate => candidate.type === type)
+  let heightPx = 0
+  for (const block of note?.blocks ?? []) {
+    if (block.kind !== 'p') continue
+    const laid = layoutParagraph(block.paragraph, measure, { contentX: 0, contentWidth: 1000, startY: 0, defaults, math: undefined })
+    heightPx += laid.lines.reduce((sum, line) => sum + line.heightPx, 0)
+  }
+  return heightPx > 0 ? heightPx : singleLineHeightPx(defaultRunStyle(defaults), measure)
+}
+
+/**
  * Lay out footnote/endnote blocks (paragraphs and tables) into the note
  * area. Inline image boxes ride on their lines and transfer into the page
  * image layer only for lines the caller retains, so images on clamped
