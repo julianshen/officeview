@@ -2,6 +2,7 @@ import type { DocumentToolsLimits, DocumentToolsOptions, ToolDefinition, ToolErr
 import { TOOL_NAMES } from './types'
 import { bind, clip, readMember, toToolError, type Binding } from './errors'
 import { createQueue, isSlot } from './queue'
+import { createWatch } from './watch'
 import { getCells } from './tools/cells'
 import { goTo, showMatch } from './tools/navigate'
 import { getOutline } from './tools/outline'
@@ -53,6 +54,7 @@ export function createRun(
 ): (name: string, input: unknown) => Promise<unknown> {
   const byName = new Map(definitions.map((d) => [d.name, d]))
   const queue = createQueue()
+  const watch = createWatch()
   return async (name, input) => capped(await dispatch(name, input).catch(toToolError))
 
   async function dispatch(name: string, input: unknown): Promise<unknown> {
@@ -66,9 +68,9 @@ export function createRun(
     const handler = handlers[def.name as ToolName] as (ctx: ToolContext, input: unknown) => Promise<unknown>
     const place = movesView(def.name, checked.input) ? queue.reserve() : undefined
     if (place && !isSlot(place)) return place
-    const binding = bind(ctx.viewerRef)
-    const bound: ToolContext = { ...ctx, binding }
     try {
+      const binding = bind(watch, ctx.viewerRef)
+      const bound: ToolContext = { ...ctx, binding }
       if (place) await place.start
       const controller = await binding.ready
       if ('error' in controller) return controller
@@ -77,7 +79,6 @@ export function createRun(
       return toToolError(failure)
     } finally {
       place?.done()
-      binding.release()
     }
   }
 }

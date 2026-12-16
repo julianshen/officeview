@@ -78,16 +78,17 @@ describe('a call stays with the document open when it was made', () => {
     expect(b.calls.outline).toEqual([])
   })
 
-  it('acquires the controller once, at submit, and unsubscribes when the call settles', async () => {
+  it('acquires the controller once per call and keeps one document listener for the life of the tools object', async () => {
     const v = fakeViewer()
     const tools = createDocumentTools(v.asRef())
     const pending = tools.run('go_to', { page: 1 })
-    expect(v.listening()).toBe(0)
     await settle()
     expect(v.acquired()).toBe(1)
     await pending
+    await tools.run('get_outline', {})
     await settle()
-    expect(v.listening()).toBe(0)
+    expect(v.acquired()).toBe(2)
+    expect(v.listening()).toBe(1)
   })
 
   it('answers normally when no document event arrives', async () => {
@@ -198,14 +199,104 @@ describe('the queue slot and the controller are taken when run is called', () =>
 })
 
 describe('a document event between acquisition and the first step', () => {
-  it('a get_text { reveal: true } never reads when the event lands right after the controller is acquired', async () => {
-    const v = fakeViewer({
-      on: (listener) => {
-        queueMicrotask(() => listener({ type: 'document', source: 'user' }))
-        return () => undefined
-      },
-    })
-    expect(await createDocumentTools(v.asRef()).run('get_text', { page: 1, reveal: true })).toMatchObject({ error: 'document-changed' })
+  it('a get_text { reveal: true } never reads when the event lands in the microtask after it was made', async () => {
+    const v = fakeViewer()
+    const tools = createDocumentTools(v.asRef())
+    await tools.run('get_outline', {})
+    const reading = tools.run('get_text', { page: 1, reveal: true })
+    queueMicrotask(() => v.emit({ type: 'document', source: 'user' }))
+    expect(await reading).toMatchObject({ error: 'document-changed' })
     expect(v.calls.text).toEqual([])
+  })
+
+  it("the first call of a tools object binds when its controller is acquired, so an event before that is not this call's", async () => {
+    const v = fakeViewer({ text: async () => ({ text: 'hello' }) })
+    const tools = createDocumentTools(v.asRef())
+    const reading = tools.run('get_text', { page: 1 })
+    v.emit({ type: 'document', source: 'user' })
+    expect(await reading).toEqual({ page: 1, text: 'hello', truncated: false })
+  })
+})
+
+describe('one document listener per tools object, with a generation read at submit', () => {
+  it('a swap in the microtask after submit, with the controller already acquired, answers document-changed and does not move the new document', async () => {
+    const a = fakeViewer()
+    const b = fakeViewer()
+    const tools = createDocumentTools(a.asRef())
+    await tools.run('get_outline', {})
+    const moving = tools.run('go_to', { page: 2 })
+    queueMicrotask(() => a.swapTo(b))
+    expect(await moving).toMatchObject({ error: 'document-changed' })
+    expect(b.calls.goTo).toEqual([])
+    expect(a.calls.goTo).toEqual([])
+  })
+
+  it('a swap while the queue holds three calls answers document-changed to all three', async () => {
+    const gate = deferred<void>()
+    const a = slowDeck(gate.promise)
+    const b = fakeViewer()
+    const tools = createDocumentTools(a.asRef())
+    const calls = [tools.run('go_to', { slide: 1 }), tools.run('go_to', { slide: 2 }), tools.run('get_text', { slide: 1, reveal: true })]
+    await settle()
+    a.swapTo(b)
+    gate.resolve()
+    for (const answer of await Promise.all(calls)) expect(answer).toMatchObject({ error: 'document-changed' })
+    expect(b.calls.goTo).toEqual([])
+    expect(b.calls.text).toEqual([])
+  })
+
+  it('after a swap, a new call works on the new document', async () => {
+    const a = fakeViewer()
+    const b = fakeViewer({ text: async () => ({ text: 'from B' }) })
+    const tools = createDocumentTools(a.asRef())
+    await tools.run('get_outline', {})
+    a.swapTo(b)
+    expect(await tools.run('get_text', { page: 1 })).toEqual({ page: 1, text: 'from B', truncated: false })
+    expect(await tools.run('go_to', { page: 1 })).toMatchObject({ kind: 'document' })
+    expect(b.calls.goTo).toHaveLength(1)
+  })
+
+  it('keeps at most the current controller subscribed when the controller object changes again and again', async () => {
+    const viewers = [fakeViewer(), fakeViewer(), fakeViewer(), fakeViewer()]
+    const tools = createDocumentTools(viewers[0].asRef())
+    await tools.run('get_outline', {})
+    for (let i = 1; i < viewers.length; i += 1) {
+      viewers[0].swapTo(viewers[i])
+      await tools.run('get_outline', {})
+    }
+    await settle()
+    expect(viewers.map((v) => v.listening())).toEqual([0, 0, 0, 1])
+  })
+})
+
+describe('a viewerRef whose current getter throws', () => {
+  function flakyRef(handle: unknown) {
+    let throwing = true
+    const ref = {
+      get current() {
+        if (throwing) throw new Error('ref broke')
+        return handle as never
+      },
+    }
+    return { ref, recover: () => { throwing = false } }
+  }
+
+  it('frees the queue slot: after the getter recovers the next view-moving call runs', async () => {
+    const v = fakeViewer()
+    const { ref, recover } = flakyRef(v.ref.current)
+    const tools = createDocumentTools(ref)
+    expect(await tools.run('go_to', { page: 1 })).toMatchObject({ error: 'viewer-error' })
+    recover()
+    expect(await tools.run('go_to', { page: 1 })).toMatchObject({ kind: 'document' })
+  })
+
+  it('nine throwing calls in a row do not make the tenth busy', async () => {
+    const v = fakeViewer()
+    const { ref, recover } = flakyRef(v.ref.current)
+    const tools = createDocumentTools(ref)
+    const failed = await Promise.all(Array.from({ length: 9 }, () => tools.run('go_to', { page: 1 })))
+    for (const answer of failed) expect(answer).toMatchObject({ error: 'viewer-error' })
+    recover()
+    expect(await tools.run('go_to', { page: 1 })).toMatchObject({ kind: 'document' })
   })
 })

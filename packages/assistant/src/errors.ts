@@ -1,6 +1,7 @@
 import type { ViewerController } from 'officeview'
 import type { ToolContext } from './run'
 import type { ToolError, ViewerRef } from './types'
+import { createWatch, NO_HANDLE, type DocumentWatch } from './watch'
 
 const RETRYABLE = new Set(['not-ready', 'rate-limited'])
 const NOT_READY_PREFIX = /^not-ready:\s*/
@@ -60,50 +61,31 @@ export function toToolError(failure: unknown): ToolError {
 }
 
 /**
- * A tool call's hold on the document open when `run` was called. `ready` is the controller acquired then (or why
- * there is none); `stale()` says whether that controller has since said its viewer opened another document or went
- * away.
+ * A tool call's hold on the document open when `run` was called: the watch's generation then (or, for the first call
+ * of a tools object, when its controller was acquired). `ready` is the controller this call uses, or why there is none;
+ * `stale()` says whether the generation has moved since.
  */
 export interface Binding {
   readonly ready: Promise<ViewerController | ToolError>
   stale(): boolean
-  /** Resolves when the `document` event arrives; never, if it does not. */
+  /** Resolves when the document changes after the call was made; never, if it does not. */
   readonly whenChanged: Promise<void>
-  release(): void
 }
 
-/** Starts acquiring the controller now, synchronously, and subscribes to its `document` event once it is acquired. */
-export function bind(viewerRef: ViewerRef): Binding {
-  let changed = false
-  let released = false
-  let off: () => void = () => undefined
-  let fire: () => void = () => undefined
-  const whenChanged = new Promise<void>((resolve) => {
-    fire = resolve
-  })
-  const handle = viewerRef.current
-  const ready: Promise<ViewerController | ToolError> = !handle
-    ? Promise.resolve(NO_VIEWER)
-    : new Promise<ViewerController>((resolve) => resolve(handle.controller()))
-        .then((controller) => {
-          const unsubscribe = controller.on((event) => {
-            if (event.type !== 'document' || changed) return
-            changed = true
-            fire()
-          })
-          if (released) unsubscribe()
-          else off = unsubscribe
-          return controller
-        })
-        .catch(toToolError)
+/** Reads the generation now, synchronously, and starts acquiring the controller. */
+export function bind(watch: DocumentWatch, viewerRef: ViewerRef): Binding {
+  let generation = watch.generation()
+  const ready: Promise<ViewerController | ToolError> = watch.acquire(viewerRef).then(
+    (controller) => {
+      generation ??= watch.generation()
+      return controller
+    },
+    (failure: unknown) => (failure === NO_HANDLE ? NO_VIEWER : toToolError(failure)),
+  )
   return {
     ready,
-    stale: () => changed,
-    whenChanged,
-    release: () => {
-      released = true
-      Promise.resolve().then(off).catch(() => undefined)
-    },
+    stale: () => generation !== undefined && watch.generation() !== generation,
+    whenChanged: ready.then(() => (generation === undefined ? new Promise<void>(() => undefined) : watch.changedFrom(generation))),
   }
 }
 
@@ -121,7 +103,7 @@ export function stale(ctx: ToolContext): boolean {
  * whatever `use` found. Without a binding (a handler called directly), the controller is acquired here.
  */
 export async function withController<R>(ctx: ToolContext, use: (controller: ViewerController) => Promise<R>): Promise<R | ToolError> {
-  const binding = ctx.binding ?? bind(ctx.viewerRef)
+  const binding = ctx.binding ?? bind(createWatch(), ctx.viewerRef)
   try {
     const controller = await binding.ready
     if (!isController(controller)) return controller
@@ -131,7 +113,5 @@ export async function withController<R>(ctx: ToolContext, use: (controller: View
     return shapeOf(result) ?? result
   } catch (failure) {
     return binding.stale() ? DOCUMENT_CHANGED : toToolError(failure)
-  } finally {
-    if (!ctx.binding) binding.release()
   }
 }

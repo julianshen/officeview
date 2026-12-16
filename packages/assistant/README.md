@@ -181,12 +181,14 @@ refuses a hidden slide with `no-such-page`.
 - **The hook must not call `tools.run`** for a tool that moves the view: it would wait behind the `start` that is
   waiting for the hook.
 - **One tools object per viewer.** The queue belongs to the tools object; two objects on one viewer do not wait for
-  each other.
+  each other. A tools object also keeps one `document` listener on the viewer's controller for as long as it lives
+  (moved to the new controller when the viewer hands out another).
 - **Pass `{}`, not `undefined`.** `run('get_outline', undefined)` answers `bad-input`.
-- **A call stays with the document it was made on.** `run` takes the viewer's controller when it is called, before
-  the call waits in the queue, and uses that controller only. If the host opens another document (or the viewer goes
-  away) before or while the call runs, it answers `document-changed` and does nothing more; it never reads or moves
-  the new document. A `slideshow start` that is waiting for the person aborts its hook's `signal` too.
+- **A call stays with the document it was made on.** `run` notes which document is open when it is called, before the
+  call waits in the queue, and starts acquiring the controller then. If the host opens another document (or the viewer
+  goes away) before or while the call runs, it answers `document-changed` and does nothing more; it never reads or
+  moves the new document. A `slideshow start` that is waiting for the person aborts its hook's `signal` too. The first
+  call of a tools object is bound to the document open when its controller is acquired.
 - **Nothing is cached.** Each call reads from the viewer, so a revoked copy permission or a new page count is seen on
   the next call. A long page read in pieces is read again for each piece.
 
