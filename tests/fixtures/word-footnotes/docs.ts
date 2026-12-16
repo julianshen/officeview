@@ -11,7 +11,6 @@ export const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/mai
 
 const font = (halfPoints: number) => `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="${halfPoints}"/>`
 const BODY_RPR = `<w:rPr>${font(24)}</w:rPr>`
-const NOTE_RPR = `<w:rPr>${font(20)}</w:rPr>`
 const PPR_REST = '<w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>'
 const text = (s: string, rpr = BODY_RPR) => `<w:r>${rpr}<w:t xml:space="preserve">${s}</w:t></w:r>`
 const BR = (rpr: string) => `<w:r>${rpr}<w:br/></w:r>`
