@@ -1461,8 +1461,10 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       const tableX = m.left + twipsToPx(table.indentTwips ?? 0)
       const hasHeader = table.rows.some((r) => r.isHeader)
       // Rows that hold footnote references: each is laid out alone and stays only with room for its notes, as a line
-      // does (rule 8). The rows between them are laid out as one chunk.
-      const noteRows = flow ? table.rows.flatMap((row, i) => row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference))) ? [i] : []) : []
+      // does (rule 8). The rows between them are laid out as one chunk. A row inside a vertical merge is not cut out of
+      // it: its notes are placed after its chunk.
+      const continuesMerge = (row: DocxTableRow | undefined) => !!row?.cells.some((cell) => cell.vMerge === 'continue')
+      const noteRows = flow ? table.rows.flatMap((row, i) => !continuesMerge(row) && !continuesMerge(table.rows[i + 1]) && row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference))) ? [i] : []) : []
       startedBy = undefined
       let fromRow = 0
       let firstChunk = true
@@ -1475,22 +1477,24 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
         const nextNoteRow = noteRows.find((i) => i >= fromRow)
         const noteStop = nextNoteRow === undefined ? undefined : nextNoteRow === fromRow ? fromRow + 1 : nextNoteRow
         const stopBeforeRow = Math.min(nextBreak < 0 ? Infinity : nextBreak, noteStop ?? Infinity)
-        const layOut = () => layoutTableRows(table, measure, defaults, {
+        const layOut = (allowFirstRowOverflow = !pageHasAny()) => layoutTableRows(table, measure, defaults, {
           fromRow,
           repeatHeader: !firstChunk && hasHeader && page !== tablePage,
           maxHeightPx: bodyBottom() - y,
-          allowFirstRowOverflow: !pageHasAny(),
+          allowFirstRowOverflow,
           math,
           stopBeforeRow: stopBeforeRow === Infinity ? undefined : stopBeforeRow
         })
         let chunk = layOut()
         let ids = nextNoteRow === fromRow && flow ? footnoteIds(chunk.lines) : []
         // Not even one row fits in the remaining space, or a row's notes have no room below it (rule 3): start a new
-        // page. A page that holds nothing takes the row anyway; one holding only continued notes is passed.
+        // page. A page without footnote units takes the row anyway; one holding only continued notes is passed.
         while (pageHasAny() && (chunk.consumedRows === 0 || (ids.length > 0 && !flow!.fits(ids, y + chunk.heightPx)))) {
           commitPage()
-          chunk = layOut()
+          const unitsOnPage = !!flow?.hasUnits()
+          chunk = layOut(!unitsOnPage)
           ids = nextNoteRow === fromRow && flow ? footnoteIds(chunk.lines) : []
+          if (!unitsOnPage) break
         }
         for (const line of chunk.lines) {
           for (const box of line.inlineImages ?? [])

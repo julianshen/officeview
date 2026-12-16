@@ -149,6 +149,25 @@ describe('footnote room: table rows (rule 8)', () => {
   })
 })
 
+describe('footnote room: a reference inside a vertical merge', () => {
+  it('the merged cell is not cut around the referencing row', async () => {
+    const cell = (merge: string, runs: string) => `<w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/>${merge}</w:tcPr>${paragraph(runs)}</w:tc>`
+    const rows = [
+      `<w:tr>${cell('<w:vMerge w:val="restart"/>', run('merged'))}${cell('', run('M1'))}</w:tr>`,
+      `<w:tr>${cell('<w:vMerge/>', '')}${cell('', run('M2') + reference(1))}</w:tr>`,
+      `<w:tr>${cell('<w:vMerge/>', '')}${cell('', run('M3'))}</w:tr>`,
+    ]
+    const doc = await footnoteDocument(`<w:tbl><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>${rows.join('')}</w:tbl>`, noteLines(1, 'note', 1))
+    const pages = layoutDocx(doc, measure)
+    expect(pageOfNote(pages, 'note1')).toBe(0)
+    const table = pages[0].tables[0]
+    expect(pages[0].tables).toHaveLength(1)
+    const height = table.rows.reduce((h, row) => h + row.heightPx, 0)
+    // one box in the first column spans the three rows
+    expect(table.rows.flatMap(row => row.cells).filter(box => box.xPx === table.rows[0].cells[0].xPx && Math.abs(box.heightPx - height) < 0.01)).toHaveLength(1)
+  })
+})
+
 describe('footnote room: a row beside a float', () => {
   it('a reference beside a float rolls with its row and keeps its note', async () => {
     // 45 lines, then a paragraph whose one row is cut in two by a square-wrapped picture in the column's middle; its
