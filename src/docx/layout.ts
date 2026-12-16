@@ -1460,33 +1460,37 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       const table = autoWidthTable(block.table, measure, defaults, contentWidth)
       const tableX = m.left + twipsToPx(table.indentTwips ?? 0)
       const hasHeader = table.rows.some((r) => r.isHeader)
+      // Rows that hold footnote references: each is laid out alone and stays only with room for its notes, as a line
+      // does (rule 8). The rows between them are laid out as one chunk.
+      const noteRows = flow ? table.rows.flatMap((row, i) => row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference))) ? [i] : []) : []
       startedBy = undefined
       let fromRow = 0
       let firstChunk = true
+      // The page that holds this table's last chunk: a chunk on the same page joins its box and repeats no header.
+      let tablePage: PageLayout | undefined
       while (fromRow < table.rows.length) {
         if (closedBySplit) commitPage()
         if (rowBreaksBefore(table.rows[fromRow]) && pageHasBody()) commitPage()
         const nextBreak = table.rows.findIndex((row, i) => i > fromRow && rowBreaksBefore(row))
-        const stopBeforeRow = nextBreak < 0 ? undefined : nextBreak
-        let chunk = layoutTableRows(table, measure, defaults, {
+        const nextNoteRow = noteRows.find((i) => i >= fromRow)
+        const noteStop = nextNoteRow === undefined ? undefined : nextNoteRow === fromRow ? fromRow + 1 : nextNoteRow
+        const stopBeforeRow = Math.min(nextBreak < 0 ? Infinity : nextBreak, noteStop ?? Infinity)
+        const layOut = () => layoutTableRows(table, measure, defaults, {
           fromRow,
-          repeatHeader: !firstChunk && hasHeader,
+          repeatHeader: !firstChunk && hasHeader && page !== tablePage,
           maxHeightPx: bodyBottom() - y,
           allowFirstRowOverflow: !pageHasAny(),
           math,
-          stopBeforeRow
+          stopBeforeRow: stopBeforeRow === Infinity ? undefined : stopBeforeRow
         })
-        if (chunk.consumedRows === 0 && pageHasAny()) {
-          // not even one row fits in the remaining space — start a new page
+        let chunk = layOut()
+        let ids = nextNoteRow === fromRow && flow ? footnoteIds(chunk.lines) : []
+        // Not even one row fits in the remaining space, or a row's notes have no room below it (rule 3): start a new
+        // page. A page that holds nothing takes the row anyway; one holding only continued notes is passed.
+        while (pageHasAny() && (chunk.consumedRows === 0 || (ids.length > 0 && !flow!.fits(ids, y + chunk.heightPx)))) {
           commitPage()
-          chunk = layoutTableRows(table, measure, defaults, {
-            fromRow,
-            repeatHeader: !firstChunk && hasHeader,
-            maxHeightPx: bodyBottom() - y,
-            allowFirstRowOverflow: true,
-            math,
-            stopBeforeRow
-          })
+          chunk = layOut()
+          ids = nextNoteRow === fromRow && flow ? footnoteIds(chunk.lines) : []
         }
         for (const line of chunk.lines) {
           for (const box of line.inlineImages ?? [])
@@ -1509,14 +1513,20 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               )
             })
         }
-        page.tables.push({ xPx: tableX, yPx: y, widthPx: chunk.widthPx, rows: chunk.rows })
+        const joined = page === tablePage ? page.tables.at(-1) : undefined
+        if (joined) {
+          const dy = y - joined.yPx
+          joined.rows.push(...chunk.rows.map((row) => ({ ...row, yPx: row.yPx + dy, cells: row.cells.map((cell) => ({ ...cell, yPx: cell.yPx + dy })) })))
+        } else page.tables.push({ xPx: tableX, yPx: y, widthPx: chunk.widthPx, rows: chunk.rows })
+        tablePage = page
         y += chunk.heightPx
         fromRow += chunk.consumedRows
         firstChunk = false
         // the chunk's notes take their room below it; a split note closes the page
         const chunkIds = flow ? footnoteIds(chunk.lines) : []
         if (chunkIds.length > 0 && flow!.place(chunkIds, y)) closedBySplit = true
-        if (fromRow < table.rows.length) commitPage()
+        // a chunk that ends before or after a row with references goes on on the same page
+        if (fromRow < table.rows.length && fromRow !== noteStop) commitPage()
       }
     }
     // A modeled section is real, including an explicitly finalized empty

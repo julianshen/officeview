@@ -43,12 +43,14 @@ const br = `<w:r><w:rPr>${FONT}</w:rPr><w:br/></w:r>`
 const reference = (id: number) => `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${id}"/></w:r>`
 const paragraph = (runs: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${runs}</w:p>`
 
+/** The body's picture part: given in `files`, the document relates it as `rIdBody`. */
+const BODY_PICTURE = 'word/media/body.png'
 /** A Letter page document with `body` and the footnotes part `notes`; `files` adds package parts, `header` a default header's paragraphs. */
 async function footnoteDocument(body: string, notes: string, files: Record<string, string | Uint8Array> = {}, header?: string) {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
   zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
-  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rIdH" Type="${REL}/header" Target="header1.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rIdH" Type="${REL}/header" Target="header1.xml"/>${BODY_PICTURE in files ? `<Relationship Id="rIdBody" Type="${REL}/image" Target="media/body.png"/>` : ''}</Relationships>`)
   if (header !== undefined) zip.file('word/header1.xml', `<w:hdr ${NS}>${header}</w:hdr>`)
   const headerReference = header === undefined ? '' : '<w:headerReference w:type="default" r:id="rIdH"/>'
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${body}<w:sectPr>${headerReference}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
@@ -105,5 +107,65 @@ describe('footnote room: a unit no page of the document can take', () => {
     const second = pages.findIndex(page => page.lines.some(line => line.segs.some(seg => seg.run.footnoteReference?.id === 2)))
     expect((pages[second].footnotes?.lines ?? []).map(textOf).join(' ')).toContain('second note')
     expect(pages.flatMap(page => page.diagnostics ?? []).filter(d => d === 'footnote-overflow')).toHaveLength(1)
+  })
+})
+
+const EMU_PER_PX = 9525
+/** A one-cell table row holding `runs`. */
+const tableRow = (runs: string) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>${paragraph(runs)}</w:tc></w:tr>`
+/** A footnote of `count` lines, each labelled `prefix` and its number. */
+const noteLines = (id: number, prefix: string, count: number) => `<w:footnote w:id="${id}">${paragraph(Array.from({ length: count }, (_, i) => run(`${prefix}${i + 1}`)).join(br))}</w:footnote>`
+const pageOfText = (pages: ReturnType<typeof layoutDocx>, text: string) => pages.findIndex(page => page.lines.some(line => textOf(line).includes(text)))
+const pageOfNote = (pages: ReturnType<typeof layoutDocx>, text: string) => pages.findIndex(page => (page.footnotes?.lines ?? []).some(line => textOf(line).includes(text)))
+
+describe('footnote room: table rows (rule 8)', () => {
+  it('a table row whose note has no room below it moves to the next page with its note', async () => {
+    // 46 one-line rows fill a page; under the last one not even the separator fits, so it cannot stay with its note (case H)
+    const rows = Array.from({ length: 50 }, (_, i) => tableRow(run(`R${i + 1}`) + (i === 45 ? reference(1) : '')))
+    const doc = await footnoteDocument(`<w:tbl><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>${rows.join('')}</w:tbl>`, noteLines(1, 'note', 3))
+    const pages = layoutDocx(doc, measure)
+    const rowPage = pageOfText(pages, 'R46')
+    expect(rowPage).toBe(1)
+    expect(pageOfNote(pages, 'note1')).toBe(rowPage)
+    expect(pageOfNote(pages, 'note3')).toBe(rowPage)
+    // the rows above it stay on the first page, the ones after it follow it
+    expect(pageOfText(pages, 'R45')).toBe(0)
+    expect(pageOfText(pages, 'R47')).toBe(rowPage)
+    expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('footnote-overflow')
+  })
+
+  it('the rows after a note that fits leave room for it on the same page', async () => {
+    // a 3-line note from row 2: rows below it stop above its note (43 rows, as case C's lines)
+    const rows = Array.from({ length: 50 }, (_, i) => tableRow(run(`R${i + 1}`) + (i === 1 ? reference(1) : '')))
+    const doc = await footnoteDocument(`<w:tbl><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>${rows.join('')}</w:tbl>`, noteLines(1, 'note', 3))
+    const pages = layoutDocx(doc, measure)
+    expect(pageOfNote(pages, 'note3')).toBe(0)
+    const lastBody = Math.max(...pages[0].lines.map(line => line.yPx + line.heightPx))
+    const noteTop = Math.min(...(pages[0].footnotes?.lines ?? []).map(line => line.yPx))
+    expect(lastBody).toBeLessThanOrEqual(noteTop)
+    // the rows laid out around the referencing one are still one table on the page
+    expect(pages[0].tables).toHaveLength(1)
+    expect(pages[0].tables[0].rows).toHaveLength(pages[0].lines.length)
+  })
+})
+
+describe('footnote room: a row beside a float', () => {
+  it('a reference beside a float rolls with its row and keeps its note', async () => {
+    // 45 lines, then a paragraph whose one row is cut in two by a square-wrapped picture in the column's middle; its
+    // reference is in the right-hand piece, and its 3-line note has no room on the first page
+    const fill = Array.from({ length: 45 }, (_, i) => paragraph(run(`B${i + 1}`))).join('')
+    const anchor = `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>${250 * EMU_PER_PX}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="${100 * EMU_PER_PX}" cy="${12 * EMU_PER_PX}"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="2" name="Float"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="float"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdBody"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${100 * EMU_PER_PX}" cy="${12 * EMU_PER_PX}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`
+    const words = Array.from({ length: 6 }, (_, i) => `left${i + 1}`).join(' ') + ' ' + Array.from({ length: 6 }, (_, i) => `right${i + 1}`).join(' ')
+    const doc = await footnoteDocument(fill + paragraph(anchor + run(words) + reference(1)), noteLines(1, 'note', 3), { [BODY_PICTURE]: PNG })
+    const pages = layoutDocx(doc, measure)
+    // the row is in pieces beside the picture
+    const pieces = pages.flatMap(page => page.lines).filter(line => /left|right/.test(textOf(line)))
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(new Set(pieces.map(line => line.yPx)).size).toBe(1)
+    const referencePage = pages.findIndex(page => page.lines.some(line => line.segs.some(seg => seg.run.footnoteReference?.id === 1)))
+    expect(referencePage).toBeGreaterThan(0)
+    for (const piece of pieces) expect(pages[referencePage].lines).toContain(piece)
+    expect(pageOfNote(pages, 'note1')).toBe(referencePage)
+    expect(pageOfNote(pages, 'note3')).toBe(referencePage)
   })
 })
