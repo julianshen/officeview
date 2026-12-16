@@ -32,7 +32,11 @@ describe('describeStep templates', () => {
       'Read 2 cells from A1:B2 on sheet 1',
     )
     expect(done('get_cells', { sheet_number: 1, range: 'A1' }, { sheet: 'S', range: 'A1', cells: [{ ref: 'A1', text: 'x' }], truncated: false })).toBe('Read 1 cell from A1 on sheet 1')
-    expect(failed('get_cells', { sheet_number: 1, range: 'ZZ' }, 'bad-range')).toBe("Couldn't read cells ZZ on sheet 1: that range isn't valid")
+    expect(failed('get_cells', { sheet_number: 1, range: 'ZZ' }, 'bad-range')).toBe("Couldn't read cells on sheet 1: that range isn't valid")
+    expect(running('get_cells', { sheet_number: 1, range: 'b2:$c$9' })).toBe('Reading cells B2:$C$9 on sheet 1')
+    expect(running('get_cells', { sheet_number: 1, range: 'A:C' })).toBe('Reading cells A:C on sheet 1')
+    expect(running('get_cells', { sheet_number: 1, range: 'Q3 revenue was 12m' })).toBe('Reading cells on sheet 1')
+    expect(done('get_cells', { sheet_number: 1, range: 'not a range' }, { sheet: 'S', range: 'x', cells: [], truncated: false })).toBe('Read 0 cells on sheet 1')
   })
 
   it('search', () => {

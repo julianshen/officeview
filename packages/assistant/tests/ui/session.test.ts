@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { OfficeViewerHandle, ViewerController } from 'officeview'
 import { createAssistantSession, FAILED_NOTICE, type Agent, type AgentTurn, type AssistantSession, type SessionMessage } from '../../src/ui/index'
 import type { DocumentTools } from '../../src/types'
 import { fakeViewer, type FakeViewer } from '../fake'
@@ -615,6 +616,72 @@ describe('document swap', () => {
     await flush()
     expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event'])
     expect(lastAssistant(session)).toMatchObject({ text: 'before after', status: 'done' })
+  })
+})
+
+describe('document swap edges', () => {
+  it('adds no marker before the first message', async () => {
+    const v = fakeViewer()
+    const { session } = setup(v, async () => 'ok')
+    await flush()
+    v.emit({ type: 'document', source: 'user' })
+    await flush()
+    expect(session.messages()).toEqual([])
+  })
+
+  it('adds one marker when the new controller arrives only after the next send', async () => {
+    const a = fakeViewer()
+    const b = fakeViewer()
+    const slow = deferred<ViewerController>()
+    let pending = false
+    const ref = { current: { controller: () => (pending ? slow.promise : Promise.resolve(a.controller)) } as unknown as OfficeViewerHandle }
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    pending = true
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('two')
+    await flush()
+    slow.resolve(b.controller)
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant'])
+  })
+})
+
+describe('a turn that ends with calls still running', () => {
+  it('disposes the tools, so a queued go_to never moves the view, and the next turn gets new tools', async () => {
+    const slow = deferred<void>()
+    const v = fakeViewer({
+      search: async (query) => {
+        await slow.promise
+        return { query, total: 0, matches: [] }
+      },
+    })
+    let queued: Promise<unknown> | undefined
+    let turn = 0
+    let later: unknown
+    const { session } = setup(v, async ({ tools }) => {
+      turn += 1
+      if (turn === 2) {
+        later = await tools.run('get_outline', {})
+        return 'two'
+      }
+      void tools.run('search', { query: 'slow' })
+      queued = tools.run('go_to', { page: 1 })
+      return 'one'
+    })
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('done')
+    expect(await queued).toMatchObject({ error: 'disposed' })
+    slow.resolve()
+    await flush()
+    expect(v.calls.goTo).toHaveLength(0)
+    session.send('y')
+    await flush()
+    expect(later).toMatchObject({ kind: 'document' })
   })
 })
 

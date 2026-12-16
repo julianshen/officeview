@@ -122,6 +122,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let tools: DocumentTools | null = null
   let prompt: PromptEntry | null = null
   let disposed = false
+  let reacquiring = 0
 
   function emit(): void {
     snapshot = undefined
@@ -156,14 +157,25 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     return machine.state !== before
   }
 
+  /**
+   * A `document` event adds one marker (none before the first message, none right after another marker) and acquires
+   * the controller again. The hand-off that acquisition may report is the same change, so changes reported while it
+   * is pending add nothing.
+   */
   function documentChanged(): void {
-    if (disposed) return
+    if (disposed || reacquiring > 0) return
     const last = entries[entries.length - 1]
-    if (last?.role !== 'event') {
+    if (last !== undefined && last.role !== 'event') {
       entries.push({ role: 'event' })
       emit()
     }
-    follow()
+    reacquiring += 1
+    watch
+      .acquire(viewer)
+      .catch(() => undefined)
+      .finally(() => {
+        reacquiring -= 1
+      })
   }
 
   function follow(): void {
@@ -218,7 +230,6 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
               if (settled || started || prompt !== entry) return
               started = true
               const target = viewer.current
-              if (entry) clearPrompt(entry)
               if (!target) {
                 finish(() => reject({ code: 'not-presentable', message: 'No document viewer is open right now.' }))
                 return
@@ -230,6 +241,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
                 finish(() => reject(failure))
                 return
               }
+              if (entry) clearPrompt(entry)
               shown.then(
                 () => finish(() => resolve('started')),
                 (failure: unknown) => finish(() => reject(failure)),
@@ -314,10 +326,12 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     if (turn.status !== 'running') return
     turn.status = status
     if (current === turn) current = null
+    let unfinished = false
     for (const part of turn.parts) {
       if (part.kind === 'step' && part.phase === 'running') {
         part.step = { ...part.step, result: STOPPED }
         part.phase = 'done'
+        unfinished = true
       }
     }
     changed(turn)
@@ -325,6 +339,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       turn.signal.abort()
       const iterator = turn.iterator
       if (iterator?.return) quietly(() => iterator.return?.())
+    }
+    if (status === 'stopped' || unfinished) {
       const owned = tools
       tools = null
       owned?.dispose()

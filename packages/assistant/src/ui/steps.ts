@@ -62,11 +62,6 @@ function quote(value: unknown): string | undefined {
   return flat.length > 0 ? `'${cutText(flat, QUOTE_CHARS)}'` : undefined
 }
 
-function bare(value: unknown): string | undefined {
-  const quoted = quote(value)
-  return quoted?.slice(1, -1)
-}
-
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : noun.endsWith('ch') ? 'es' : 's'}`
 }
@@ -106,12 +101,16 @@ function resultPlace(result: Fields): string | undefined {
   return undefined
 }
 
-function cellsTarget(input: Fields): string {
-  const range = bare(member(input, 'range'))
+const A1_RANGE = /^(\$?[A-Za-z]{1,3}\$?\d{1,7}(:\$?[A-Za-z]{1,3}\$?\d{1,7})?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d{1,7}:\$?\d{1,7})$/
+
+/** The range when it reads as an A1 reference (anything else is not echoed), and " on sheet …". */
+function cellsTarget(input: Fields): { range?: string; on: string } {
+  const given = member(input, 'range')
+  const range = typeof given === 'string' && A1_RANGE.test(given) ? given.toUpperCase() : undefined
   const sheet = quote(member(input, 'sheet'))
   const sheetNumber = whole(member(input, 'sheet_number'))
   const on = sheet !== undefined ? ` on sheet ${sheet}` : sheetNumber !== undefined ? ` on sheet ${sheetNumber}` : ''
-  return `${range === undefined ? 'cells' : `cells ${range}`}${on}`
+  return { range, on }
 }
 
 const KIND_UNIT: Readonly<Record<string, string>> = { slides: 'slide', document: 'page', sheets: 'sheet' }
@@ -147,14 +146,14 @@ function textLines(input: Fields): Lines {
 }
 
 function cellsLines(input: Fields): Lines {
-  const target = cellsTarget(input)
-  const from = target.replace(/^cells ?/, '')
+  const { range, on } = cellsTarget(input)
+  const target = `${range === undefined ? 'cells' : `cells ${range}`}${on}`
   return {
     running: `Reading ${target}`,
     done: (result) => {
       const cells = member(result, 'cells')
       if (!Array.isArray(cells)) return `Read ${target}`
-      return `Read ${plural(cells.length, 'cell')}${from ? ` from ${from}` : ''}`
+      return `Read ${plural(cells.length, 'cell')}${range === undefined ? '' : ` from ${range}`}${on}`
     },
     attempt: `read ${target}`,
   }
