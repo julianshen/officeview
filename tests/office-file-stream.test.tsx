@@ -91,7 +91,7 @@ describe('<OfficeFile data={StreamSource}>', () => {
     const view = render(<OfficeFile ref={ref} data={stream()} />)
     await waitFor(() => expect(view.container.querySelectorAll('canvas').length).toBe(2))
     const c = await ref.current!.controller()
-    expect(await c.outline()).toEqual({ kind: 'slides', count: 2, copyAllowed: true })
+    expect(await c.outline()).toEqual({ kind: 'slides', count: 2, copyAllowed: true, hidden: [] })
     expect(await c.text({ slide: 1 })).toEqual({ text: 'page one' })
     expect(doc.copy).toHaveBeenCalledWith({ anchor: { unit: 1, x: 0, y: 0 }, focus: { unit: 1, x: 100, y: 50 } })
     expect(c.where()).toMatchObject({ kind: 'slides', count: 2, presenting: false })

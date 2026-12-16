@@ -17,6 +17,7 @@ import type { LegacyBridge } from './bridge'
 import { rangeOf, readCells } from './cells'
 import { around, DEFAULT_LIMIT } from './find'
 import { viewerShow } from './show'
+import { pptxPackageHandle } from '../../pptx/parse'
 import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerShow, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
@@ -241,6 +242,12 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       if ('error' in b) return b
       const doc = b.document, kind = kindOf(doc), copy = b.copyAllowed()
       const out: ViewerOutline = { kind, count: b.pageCount(), copyAllowed: copy }
+      if (kind === 'slides') {
+        const hidden = await hiddenSlides(doc as PptxDocument)
+        const now = fresh(b)
+        if ('error' in now) return now
+        out.hidden = hidden
+      }
       if (kind === 'sheets') out.sheets = (doc as XlsxDocument).sheets.map((s) => s.name)
       if (copy && kind === 'slides') out.titles = titles(doc as PptxDocument)
       if (copy && kind === 'document') out.headings = headings(doc as DocxDocument)
@@ -393,4 +400,22 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       }
     },
   }
+}
+
+const hiddenOf = new WeakMap<PptxDocument, Promise<number[]>>()
+
+/** The 0-based slides a deck hides (`<p:sld show="0">`), read once per deck from the slide roots, as the show reads them. */
+function hiddenSlides(doc: PptxDocument): Promise<number[]> {
+  let read = hiddenOf.get(doc)
+  if (!read) {
+    read = Promise.all([import('../../slideshow/read/deck'), import('../../slideshow/diagnostics')])
+      .then(([deck, diagnostics]) => deck.readShowIndex(doc, pptxPackageHandle(doc), diagnostics.createDiagnosticSink()))
+      .then((index) => index.slides.flatMap((slide, i) => (slide.hidden ? [i] : [])))
+      .catch(() => {
+        hiddenOf.delete(doc)
+        return []
+      })
+    hiddenOf.set(doc, read)
+  }
+  return read
 }

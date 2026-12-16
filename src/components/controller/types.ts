@@ -6,6 +6,8 @@ export interface ViewerOutline {
   titles?: Array<{ slide: number; text: string }>
   headings?: Array<{ level: number; text: string }>
   sheets?: string[]
+  /** A deck's hidden slides, as 0-based pages; present (possibly empty) on every deck, whatever the copy setting. */
+  hidden?: number[]
   copyAllowed: boolean
 }
 export interface ViewerMatch { index: number; page: number; sheet?: string; cell?: string; snippet?: string }

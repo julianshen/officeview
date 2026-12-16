@@ -218,6 +218,7 @@ describe('legacy controller', () => {
     expect(await ui.c.outline()).toEqual({
       kind: 'slides', count: 3,
       titles: [{ slide: 0, text: 'Welcome' }, { slide: 2, text: 'Agenda today' }],
+      hidden: [],
       copyAllowed: true,
     })
     ui.unmount()
@@ -1098,6 +1099,26 @@ describe('legacy controller slideshow()', () => {
     act(() => { show.next(); show.previous(); show.exit() })
     expect(show.goTo(0)).toMatchObject({ error: 'document-changed' })
     expect(show.page).toBe(1)
+    ui.unmount()
+  })
+
+  test('outline lists the 0-based pages of hidden slides, an empty list without any, and keeps it with copying off', async () => {
+    const shown = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+    expect(await shown.c.outline()).toMatchObject({ kind: 'slides', count: 3, hidden: [] })
+    shown.unmount()
+    const one = await mount({ document: await deck([1]), __presentPlatform: showPlatform() })
+    expect(await one.c.outline()).toMatchObject({ kind: 'slides', count: 3, hidden: [1] })
+    one.unmount()
+    const locked = await mount({ document: await deck([1, 2]), __presentPlatform: showPlatform(), allowCopy: false })
+    const outline = await locked.c.outline()
+    expect(outline).toMatchObject({ kind: 'slides', copyAllowed: false, hidden: [1, 2] })
+    expect(outline).not.toHaveProperty('titles')
+    locked.unmount()
+  })
+
+  test('a docx outline has no hidden list', async () => {
+    const ui = await mount()
+    expect(await ui.c.outline()).not.toHaveProperty('hidden')
     ui.unmount()
   })
 

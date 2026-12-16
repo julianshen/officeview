@@ -147,9 +147,17 @@ describe('controller() on a streamed document: outline and where', () => {
     expect(o).toEqual({ kind: 'document', count: 3, copyAllowed: true })
   })
 
-  it('a pptx stream with a hidden slide: kind slides, count includes the hidden unit', async () => {
+  it('a pptx stream with a hidden slide: kind slides, count includes the hidden unit, hidden lists it', async () => {
     const { c } = await mount(fakeDoc({ kind: 'pptx', hidden: [1] }))
-    expect(await c.outline()).toEqual({ kind: 'slides', count: 3, copyAllowed: true })
+    expect(await c.outline()).toEqual({ kind: 'slides', count: 3, copyAllowed: true, hidden: [1] })
+  })
+
+  it('a pptx stream without hidden slides has an empty hidden list; copy off keeps the list', async () => {
+    const plain = await mount(fakeDoc({ kind: 'pptx' }))
+    expect(await plain.c.outline()).toEqual({ kind: 'slides', count: 3, copyAllowed: true, hidden: [] })
+    plain.v.unmount()
+    const locked = await mount(fakeDoc({ kind: 'pptx', hidden: [0, 2], copy: false }))
+    expect(await locked.c.outline()).toEqual({ kind: 'slides', count: 3, copyAllowed: false, hidden: [0, 2] })
   })
 
   it('where() reports the unit in view; a person scroll is a user navigate event', async () => {

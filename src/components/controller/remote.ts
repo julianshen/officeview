@@ -21,7 +21,7 @@ import { sheetController } from './sheet'
 import type { SheetBridge, SheetHost } from './sheetBridge'
 import { hubOf } from './sheetHub'
 import { viewerShow } from './show'
-import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerPosition, ViewerShow, ViewerTarget } from './types'
+import type { ViewerController, ViewerError, ViewerEvent, ViewerMatch, ViewerOutline, ViewerPosition, ViewerShow, ViewerTarget } from './types'
 
 /** How long a call waits for the viewer chunk to load and publish its bridge. */
 const READY_MS = 2000
@@ -346,7 +346,9 @@ export function createRemoteController(ref: RefObject<Bridge | null>, host: Shee
       if ('error' in b) return b
       if (b.type === 'sheet') return via(b.epoch, sheets.outline())
       // No titles or headings: the wire has none, and reading them would spend the session's copy quota.
-      return { kind: KIND[b.kind()], count: b.units().length, copyAllowed: b.copyAllowed() }
+      const out: ViewerOutline = { kind: KIND[b.kind()], count: b.units().length, copyAllowed: b.copyAllowed() }
+      if (out.kind === 'slides') out.hidden = b.units().flatMap((u, i) => (u.hidden ? [i] : []))
+      return out
     },
 
     async text(target, opts = {}) {
