@@ -1475,11 +1475,18 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       let firstChunk = true
       // The page that holds this table's last chunk: a chunk on the same page joins its box and repeats no header.
       let tablePage: PageLayout | undefined
+      // Rows with a page break before them; fromRow only grows, so the next break and the next note row are found by
+      // moving on through these lists.
+      const breakRows = table.rows.flatMap((row, i) => i > 0 && rowBreaksBefore(row) ? [i] : [])
+      let breakAt = 0
+      let noteAt = 0
       while (fromRow < table.rows.length) {
         if (closedBySplit) commitPage()
         if (rowBreaksBefore(table.rows[fromRow]) && pageHasBody()) commitPage()
-        const nextBreak = table.rows.findIndex((row, i) => i > fromRow && rowBreaksBefore(row))
-        const nextNoteRow = noteRows.find((i) => i >= fromRow)
+        while (breakAt < breakRows.length && breakRows[breakAt] <= fromRow) breakAt++
+        while (noteAt < noteRows.length && noteRows[noteAt] < fromRow) noteAt++
+        const nextBreak = breakRows[breakAt] ?? -1
+        const nextNoteRow = noteRows.at(noteAt)
         const noteStop = nextNoteRow === undefined ? undefined : nextNoteRow === fromRow ? fromRow + 1 : nextNoteRow
         const stopBeforeRow = Math.min(nextBreak < 0 ? Infinity : nextBreak, noteStop ?? Infinity)
         const layOut = (allowFirstRowOverflow = !pageHasAny()) => layoutTableRows(table, measure, defaults, {
@@ -3061,6 +3068,18 @@ function computeMergeRegions(table: DocxTable, positions: CellPosition[][]): Map
   return regions
 }
 
+/** Each table's cell positions, vertical merges and header rows, kept for the many chunks a long table is laid out in. */
+const tableGeometry = new WeakMap<DocxTable, { positions: CellPosition[][]; regions: Map<string, MergeRegion>; headerIndices: number[] }>()
+function tableGeometryOf(table: DocxTable): { positions: CellPosition[][]; regions: Map<string, MergeRegion>; headerIndices: number[] } {
+  let geometry = tableGeometry.get(table)
+  if (!geometry) {
+    const positions = rowCellPositions(table)
+    geometry = { positions, regions: computeMergeRegions(table, positions), headerIndices: table.rows.flatMap((row, i) => row.isHeader ? [i] : []) }
+    tableGeometry.set(table, geometry)
+  }
+  return geometry
+}
+
 function borderCss(b: CellBorderCss | undefined): string | undefined {
   if (!b || !b.style) return undefined
   if (b.style === 'single' || b.style === 'thin') return 'thin'
@@ -3433,22 +3452,18 @@ function layoutTableRows(
 
 
   const committedRows: TableRowBox[] = []
-  const positions = rowCellPositions(table)
-  const regions = computeMergeRegions(table, positions)
+  const { positions, regions, headerIndices } = tableGeometryOf(table)
   const regionKey = (r: number, c: number) => `${r}:${c}`
   // smallest source row this chunk lays out; merges starting before it were
   // opened on an earlier page and must be continued as plain boxes here
-  const minRowIndex = Math.min(
-    opts.fromRow,
-    ...(opts.repeatHeader ? table.rows.map((r, i) => (r.isHeader ? i : Infinity)) : [Infinity])
-  )
+  const minRowIndex = Math.min(opts.fromRow, ...(opts.repeatHeader ? headerIndices : []))
 
-  const headerRows = opts.repeatHeader ? table.rows.filter((r) => r.isHeader) : []
-  const headerIndices = table.rows.map((r, i) => (r.isHeader ? i : -1)).filter((i) => i >= 0)
-  const queue: Array<{ row: DocxTableRow; rowIndex: number; counts: boolean }> = [
-    ...headerRows.map((row, i) => ({ row, rowIndex: headerIndices[i] ?? 0, counts: false })),
-    ...table.rows.map((row, i) => ({ row, rowIndex: i, counts: true })).slice(opts.fromRow)
-  ]
+  const repeatedHeader = opts.repeatHeader ? headerIndices : []
+  /** The repeated header rows, then the rows from `fromRow` on. */
+  function* queue(): Generator<{ row: DocxTableRow; rowIndex: number; counts: boolean }> {
+    for (const rowIndex of repeatedHeader) yield { row: table.rows[rowIndex], rowIndex, counts: false }
+    for (let rowIndex = opts.fromRow; rowIndex < table.rows.length; rowIndex++) yield { row: table.rows[rowIndex], rowIndex, counts: true }
+  }
 
   let yRel = 0
   let consumedRows = 0
@@ -3459,7 +3474,7 @@ function layoutTableRows(
   const mergedAlignments: Array<{ box: TableCellBox; lines: LineBox[]; anchors: FloatingCellAnchor[]; initialHeight: number; factor: number }> = []
   const finalDirectionLayouts: Array<{ box: TableCellBox; start: number; count: number; project: (height: number) => LineBox[] }> = []
 
-  for (const { row, rowIndex, counts } of queue) {
+  for (const { row, rowIndex, counts } of queue()) {
     // a row that starts a new page ends this chunk
     if (counts && opts.stopBeforeRow !== undefined && rowIndex >= opts.stopBeforeRow) break
     // lay the row into temporary coordinates (relative to its own top)
