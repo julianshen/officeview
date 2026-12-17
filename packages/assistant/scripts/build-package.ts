@@ -18,7 +18,7 @@
  *   bun packages/assistant/scripts/build-package.ts [outDir]   (default: packages/assistant/dist)
  */
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -135,9 +135,36 @@ function tscPath(): string {
   return createRequire(join(repoRoot, 'package.json')).resolve('typescript/bin/tsc')
 }
 
+/**
+ * Runs a command and returns what it wrote, with its stdout and stderr going to files in a directory of its own, not to
+ * pipes. tsc runs under Bun, which writes each listed file with its own process.stdout.write and then calls
+ * process.exit; on a pipe or socket the writes that did not fit in the kernel buffer (about 300 short lines) are queued
+ * in the process and dropped at exit, so a listing of that many files came back without its last lines. A file takes
+ * every write.
+ */
+export function captureOutput(command: string, args: string[], cwd: string): { status: number | null; signal: string | null; stdout: string; stderr: string; error?: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'assistant-capture-'))
+  try {
+    const stdoutPath = join(dir, 'stdout')
+    const stderrPath = join(dir, 'stderr')
+    const stdoutFd = openSync(stdoutPath, 'w')
+    const stderrFd = openSync(stderrPath, 'w')
+    let result: ReturnType<typeof spawnSync>
+    try {
+      result = spawnSync(command, args, { cwd, stdio: ['ignore', stdoutFd, stderrFd] })
+    } finally {
+      closeSync(stdoutFd)
+      closeSync(stderrFd)
+    }
+    return { status: result.status, signal: result.signal, stdout: readFileSync(stdoutPath, 'utf8'), stderr: readFileSync(stderrPath, 'utf8'), error: result.error?.message }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 function tsc(args: string[]): string {
-  const result = spawnSync(process.execPath, [tscPath(), ...args], { cwd: repoRoot, encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`tsc ${args.join(' ')} failed (${result.status ?? result.signal}):\n${result.stdout}${result.stderr}${result.error?.message ?? ''}`)
+  const result = captureOutput(process.execPath, [tscPath(), ...args], repoRoot)
+  if (result.status !== 0) throw new Error(`tsc ${args.join(' ')} failed (${result.status ?? result.signal}):\n${result.stdout}${result.stderr}${result.error ?? ''}`)
   return result.stdout
 }
 
@@ -168,13 +195,37 @@ function writeBuildConfig(temp: string, officeviewEntry: string, declarationDir:
   return path
 }
 
-/** Throws unless every file of the program that is not a declaration file is one of the package's sources. */
-function assertOnlyPackageSources(listing: string): number {
+/**
+ * Throws unless every file of the program that is not a declaration file is one of the package's sources (under `src`).
+ * Returns the declaration file each source must produce, relative to the declaration directory (src/ui/Pencil.tsx
+ * gives ui/Pencil.d.ts), sorted.
+ */
+export function assertOnlyPackageSources(listing: string, src: string = srcDir): string[] {
   const files = listing.split('\n').map(line => line.trim()).filter(Boolean)
-  const root = realPath(srcDir) + sep
-  const foreign = files.filter(file => !file.endsWith('.d.ts') && !realPath(file).startsWith(root))
-  if (foreign.length > 0) throw new Error(`the declaration program reaches outside ${srcDir}:\n${foreign.join('\n')}`)
-  return files.filter(file => !file.endsWith('.d.ts')).length
+  const root = realPath(src) + sep
+  const sources = files.filter(file => !file.endsWith('.d.ts'))
+  const foreign = sources.filter(file => !realPath(file).startsWith(root))
+  if (foreign.length > 0) throw new Error(`the declaration program reaches outside ${src}:\n${foreign.join('\n')}`)
+  const unknown = sources.filter(file => !/\.tsx?$/.test(file))
+  if (unknown.length > 0) throw new Error(`the declaration program has sources that are neither .ts nor .tsx:\n${unknown.join('\n')}`)
+  return [...new Set(sources.map(file => relative(root, realPath(file)).split(sep).join('/').replace(/\.tsx?$/, '.d.ts')))].sort()
+}
+
+/**
+ * Throws, naming the files, unless the declarations tsc wrote (paths relative to the declaration directory) are exactly
+ * the ones the listed sources must produce. A source with no declaration, or a declaration with no listed source (a
+ * listing cut short, a file reached twice) is an error, so a count that happens to match cannot hide one.
+ */
+export function assertDeclarationsMatch(expected: string[], written: string[]): void {
+  const have = new Set(written)
+  const want = new Set(expected)
+  const missing = expected.filter(file => !have.has(file))
+  const extra = written.filter(file => !want.has(file))
+  if (missing.length === 0 && extra.length === 0) return
+  const lines = [`expected ${expected.length} declaration files, tsc wrote ${written.length}`]
+  if (missing.length > 0) lines.push(`listed sources with no declaration:\n${missing.join('\n')}`)
+  if (extra.length > 0) lines.push(`declarations with no listed source:\n${extra.join('\n')}`)
+  throw new Error(lines.join('\n'))
 }
 
 const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"]+)\2/g
@@ -442,7 +493,7 @@ export async function buildPackage(outDir: string, opts: { officeviewTypes?: str
     const officeviewEntry = opts.officeviewTypes ? join(resolve(opts.officeviewTypes), 'index.d.ts') : emitOfficeviewTypes(join(temp, 'officeview'))
     const declarationDir = join(temp, 'declarations')
     const config = writeBuildConfig(temp, officeviewEntry, declarationDir)
-    const sources = assertOnlyPackageSources(tsc(['-p', config, '--listFilesOnly']))
+    const expectedDeclarations = assertOnlyPackageSources(tsc(['-p', config, '--listFilesOnly']))
     tsc(['-p', config])
 
     rmSync(out, { recursive: true, force: true })
@@ -450,7 +501,7 @@ export async function buildPackage(outDir: string, opts: { officeviewTypes?: str
     writeFileSync(join(out, BUILD_MARKER), BUILD_MARKER_CONTENT)
     const dist = join(out, 'dist')
     const declarations = filesUnder(declarationDir)
-    if (declarations.length !== sources) throw new Error(`expected ${sources} declaration files, tsc wrote ${declarations.length}`)
+    assertDeclarationsMatch(expectedDeclarations, declarations.map(file => relative(declarationDir, file).split(sep).join('/')))
     for (const file of declarations) {
       if (!file.endsWith('.d.ts')) throw new Error(`tsc wrote ${file}, which is not a declaration file`)
       const target = join(dist, relative(declarationDir, file))
