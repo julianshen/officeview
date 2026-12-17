@@ -13,6 +13,8 @@ export interface DocumentWatch {
   onChange(callback: () => void): () => void
   /** How many change callbacks are registered now. */
   waiting(): number
+  /** The controller whose `document` events are watched now, or undefined before the first acquisition. */
+  watched(): ViewerController | undefined
   /**
    * Acquires the viewer's controller. When this is the newest acquisition to resolve and its controller is a different
    * object from the watched one, the listener moves to it and, if another controller was watched, the generation
@@ -72,6 +74,7 @@ export function createWatch(): DocumentWatch {
       }
     },
     waiting: () => callbacks.size,
+    watched: () => watched,
     async acquire(viewerRef) {
       issued += 1
       const ticket = issued

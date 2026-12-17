@@ -143,6 +143,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let prompt: PromptEntry | null = null
   let disposed = false
   let reacquiring = 0
+  /** The controller watched when the pending reacquisition began (or after the hand-off it reported). */
+  let reacquiredFrom: ViewerController | undefined
+  /** A `document` event from the watched controller arrived while a reacquisition was pending. */
+  let laterChange = false
   /** Timers that stop a stalled reacquisition from hiding later changes after CONTROLLER_WAIT_MS. */
   const reacquireTimers = new Set<ReturnType<typeof setTimeout>>()
   /** The user entry of the send whose controller acquisition is still pending. */
@@ -183,20 +187,36 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     return machine.state !== before
   }
 
-  /**
-   * A `document` event adds one marker (none before the first message, none right after another marker) and acquires
-   * the controller again. The hand-off that acquisition may report is the same change, so changes reported while it
-   * is pending add nothing, for at most CONTROLLER_WAIT_MS.
-   */
-  function documentChanged(): void {
-    if (disposed || reacquiring > 0) return
+  /** Adds a marker unless there is no message yet or the last one (before a pending send) is a marker. */
+  function addMarker(): void {
     const at = sending ? entries.indexOf(sending) : entries.length
     const before = entries[at - 1]
     if (at > 0 && before !== undefined && before.role !== 'event') {
       entries.splice(at, 0, { role: 'event' })
       emit()
     }
+  }
+
+  /**
+   * A `document` event adds one marker (none before the first message, none right after another marker) and acquires
+   * the controller again. While that acquisition is pending (at most CONTROLLER_WAIT_MS), the hand-off it reports (the
+   * watched controller changed) is the same change and adds nothing. Another `document` event from the same controller
+   * is a later change: it is remembered, and its marker is added when the acquisition settles or the wait runs out, if
+   * there have been messages since the last marker.
+   */
+  function documentChanged(): void {
+    if (disposed) return
+    if (reacquiring > 0) {
+      const watching = watch.watched()
+      if (watching === reacquiredFrom) laterChange = true
+      else reacquiredFrom = watching
+      return
+    }
+    addMarker()
+    if (disposed) return
     reacquiring += 1
+    reacquiredFrom = watch.watched()
+    laterChange = false
     let counted = true
     const uncount = () => {
       if (!counted) return
@@ -204,6 +224,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       reacquiring -= 1
       reacquireTimers.delete(cap)
       clearTimer(cap)
+      if (reacquiring === 0 && laterChange && !disposed) {
+        laterChange = false
+        addMarker()
+      }
     }
     const cap = setTimer(uncount, CONTROLLER_WAIT_MS)
     reacquireTimers.add(cap)
@@ -436,9 +460,17 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     const history: AssistantMessage[] = entries.slice(0, entries.indexOf(user)).map(historyOf)
     try {
       const reply = agent({ message, history, tools: wrap(turn, owned), signal: turn.signal.signal })
+      if (!live(turn)) {
+        if (!isAsyncIterable(reply)) Promise.resolve(reply).catch(() => undefined)
+        return
+      }
       if (isAsyncIterable(reply)) {
         const iterator = reply[Symbol.asyncIterator]()
         turn.iterator = iterator
+        if (!live(turn)) {
+          quietly(() => iterator.return?.())
+          return
+        }
         for (;;) {
           if (!live(turn)) return
           const next = await iterator.next()

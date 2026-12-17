@@ -1108,3 +1108,141 @@ describe('codex fix round 1', () => {
     expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
   })
 })
+
+describe('codex fix round 2', () => {
+  function onceStalled(a: FakeViewer) {
+    let stallNext = false
+    let asked = 0
+    const ref = {
+      current: {
+        controller: () => {
+          asked += 1
+          if (stallNext) {
+            stallNext = false
+            return new Promise<ViewerController>(() => undefined)
+          }
+          return Promise.resolve(a.controller)
+        },
+      } as unknown as OfficeViewerHandle,
+    }
+    return { ref, stall: () => (stallNext = true), asked: () => asked }
+  }
+
+  it('a second document change during a stalled reacquisition still gets its marker after a turn', async () => {
+    const a = fakeViewer()
+    const { ref, stall } = onceStalled(a)
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    stall()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('two')
+    await flush()
+    expect(session.running()).toBe(false)
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    clock.advance(1000)
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+  })
+
+  it('a second change with no turn in between adds no second marker', async () => {
+    const a = fakeViewer()
+    const { ref, stall } = onceStalled(a)
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    stall()
+    a.emit({ type: 'document', source: 'user' })
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    clock.advance(1000)
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event'])
+  })
+
+  function stepThenStop(session: AssistantSession) {
+    session.subscribe(() => {
+      if (session.running() && lastAssistant(session).parts.some((p) => p.type === 'step')) session.stop()
+    })
+  }
+
+  it('does not open the reply iterator for a turn stopped before the agent returned it', async () => {
+    let opened = 0
+    const { session } = setup(fakeViewer(), (turn) => {
+      void turn.tools.run('get_outline', {})
+      return {
+        [Symbol.asyncIterator]: () => {
+          opened += 1
+          return { next: async () => ({ value: 'x', done: false }) }
+        },
+      }
+    })
+    stepThenStop(session)
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(opened).toBe(0)
+  })
+
+  it('closes an iterator whose opening stopped the turn', async () => {
+    let returned = 0
+    const holder: { session?: AssistantSession } = {}
+    const { session } = setup(fakeViewer(), () => ({
+      [Symbol.asyncIterator]: () => {
+        holder.session?.stop()
+        return {
+          next: async () => ({ value: 'x', done: false }),
+          return: async () => {
+            returned += 1
+            return { value: undefined, done: true }
+          },
+        }
+      },
+    }))
+    holder.session = session
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(lastAssistant(session).text).toBe('')
+    expect(returned).toBe(1)
+  })
+
+  it('ignores a late reply promise of a stopped turn, also when it rejects', async () => {
+    const onError = vi.fn()
+    const reply = deferred<string>()
+    const { session } = setup(fakeViewer(), (turn) => {
+      void turn.tools.run('get_outline', {})
+      return reply.promise
+    }, { onError })
+    stepThenStop(session)
+    session.send('x')
+    await flush()
+    reply.reject(new Error('late'))
+    await flush()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('a dispose from a marker subscriber leaves no reacquisition or timer behind', async () => {
+    const a = fakeViewer()
+    const { ref, asked } = onceStalled(a)
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    clock.advance(10000)
+    session.subscribe(() => {
+      if (session.messages().some((m) => m.role === 'event')) session.dispose()
+    })
+    const before = asked()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event'])
+    expect(asked()).toBe(before)
+    expect(clock.pending()).toBe(0)
+  })
+})
