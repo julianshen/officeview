@@ -1,4 +1,130 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
+
+/**
+ * The colours the pencil draws with that depend on the theme. The barrel stays yellow in the dark theme (a slightly
+ * deeper yellow, not the viewer's find highlight, which turns olive there). The face ink is dark on the barrel in both.
+ * The limbs are drawn on the host's surface, so they follow it: dark on a light surface, light on a dark one.
+ */
+export const PENCIL_PALETTE = {
+  ink: '#45392e',
+  light: { body: '#f4c84a', limb: '#45392e' },
+  dark: { body: '#e8b931', limb: '#e4e4e7' },
+} as const
+
+const PENCIL_CSS = `
+.ov-assistant {
+  --ov-assistant-barrel: ${PENCIL_PALETTE.light.body};
+  --ov-assistant-limb-default: ${PENCIL_PALETTE.light.limb};
+}
+.ov-assistant-root .ov-assistant-pencil {
+  --ov-assistant-barrel: inherit;
+  --ov-assistant-limb-default: inherit;
+}
+.ov-assistant-root[data-ov-theme=dark] {
+  --ov-assistant-barrel: ${PENCIL_PALETTE.dark.body};
+  --ov-assistant-limb-default: ${PENCIL_PALETTE.dark.limb};
+}
+@media (prefers-color-scheme: dark) {
+  .ov-assistant-root[data-ov-theme=system] {
+    --ov-assistant-barrel: ${PENCIL_PALETTE.dark.body};
+    --ov-assistant-limb-default: ${PENCIL_PALETTE.dark.limb};
+  }
+}
+.ov-assistant .ov-pencil {
+  --body: var(--ov-assistant-body, var(--ov-assistant-barrel, ${PENCIL_PALETTE.light.body}));
+  --ink: var(--ov-assistant-ink, ${PENCIL_PALETTE.ink});
+  --limb: var(--ov-assistant-limb, var(--ov-assistant-limb-default, ${PENCIL_PALETTE.light.limb}));
+  --tip: var(--ov-assistant-tip, #39332e);
+  --wood: var(--ov-assistant-wood, #e8a95e);
+  --eraser: var(--ov-assistant-eraser, #e88991);
+  --metal: var(--ov-assistant-metal, #b9c0c5);
+  --glove: var(--ov-assistant-glove, #ffffff);
+  --accent: var(--ov-assistant-accent, var(--ov-color-accent, #0f6cbd));
+  --halo: var(--ov-color-surface, #ffffff);
+  display: block;
+  overflow: visible;
+}
+.ov-assistant .ov-pencil .shaft { fill: var(--body); stroke: var(--ink); stroke-width: 1.8; }
+.ov-assistant .ov-pencil .wood { fill: var(--wood); }
+.ov-assistant .ov-pencil .graphite { fill: var(--tip); }
+.ov-assistant .ov-pencil .ferrule { fill: var(--metal); stroke: var(--ink); stroke-width: 1.5; }
+.ov-assistant .ov-pencil .eraser { fill: var(--eraser); stroke: var(--ink); stroke-width: 1.6; }
+.ov-assistant .ov-pencil .arms { fill: var(--glove); stroke: var(--limb); stroke-width: 1.8; stroke-linecap: round; }
+.ov-assistant .ov-pencil .eye { fill: var(--ink); }
+.ov-assistant .ov-pencil .pupil { fill: var(--glove); }
+.ov-assistant .ov-pencil .brow,
+.ov-assistant .ov-pencil .mouth,
+.ov-assistant .ov-pencil .unsure-mouth,
+.ov-assistant .ov-pencil .done-mouth,
+.ov-assistant .ov-pencil .question { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+.ov-assistant .ov-pencil .brow { stroke-width: 1.3; }
+.ov-assistant .ov-pencil .mouth,
+.ov-assistant .ov-pencil .unsure-mouth,
+.ov-assistant .ov-pencil .done-mouth { stroke-width: 1.6; }
+.ov-assistant .ov-pencil .question { stroke-width: 1.7; }
+.ov-assistant .ov-pencil .rays,
+.ov-assistant .ov-pencil .scribble,
+.ov-assistant .ov-pencil .listen { fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ov-assistant .ov-pencil .thought { fill: var(--accent); }
+.ov-assistant .ov-pencil .star { fill: var(--accent); stroke: var(--halo); stroke-width: 1.3; }
+.ov-assistant .ov-pencil .bubble { fill: var(--glove); stroke: var(--accent); stroke-width: 1.7; }
+.ov-assistant .ov-pencil .pencil-core { transform-box: view-box; transform-origin: 48px 48px; }
+.ov-assistant .ov-pencil .pencil-point { transform-box: view-box; }
+.ov-assistant .ov-pencil[data-state=listening] .arms { transform: translate(-1px, -1px); }
+.ov-assistant .ov-pencil[data-state=listening] .pupil { transform: translateY(-.8px); }
+.ov-assistant .ov-pencil[data-state=unsure] .brow { transform: rotate(-12deg); transform-origin: 48px 38px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ov-assistant .ov-pencil .pencil-point { transition: transform .32s cubic-bezier(.2, .8, .2, 1); }
+  .ov-assistant .ov-pencil .arms,
+  .ov-assistant .ov-pencil .pupil,
+  .ov-assistant .ov-pencil .brow { transition: transform .2s; }
+  .ov-assistant .ov-pencil .done-mouth,
+  .ov-assistant .ov-pencil .unsure-mouth,
+  .ov-assistant .ov-pencil .unsure { animation: ov-assistant-appear .2s ease-out both; }
+  .ov-assistant .ov-pencil[data-state=idle] .pencil-core { animation: ov-assistant-rest 9s ease-in-out infinite; }
+  .ov-assistant .ov-pencil[data-state=idle] .eyes { animation: ov-assistant-blink 7s steps(1, end) infinite; transform-origin: 48px 43px; }
+  .ov-assistant .ov-pencil[data-state=listening] .listen { animation: ov-assistant-pulse 1.4s ease-in-out infinite; }
+  .ov-assistant .ov-pencil[data-state=thinking] .thought circle { animation: ov-assistant-thought 1.4s ease-in-out infinite; }
+  .ov-assistant .ov-pencil[data-state=thinking] .thought circle:nth-child(2) { animation-delay: .18s; }
+  .ov-assistant .ov-pencil[data-state=thinking] .thought circle:nth-child(3) { animation-delay: .36s; }
+  .ov-assistant .ov-pencil[data-state=working] .scribble { stroke-dasharray: 24; animation: ov-assistant-scribble 1.1s ease-in-out infinite; }
+  .ov-assistant .ov-pencil[data-state=working] .pencil-core { animation: ov-assistant-write .56s ease-in-out infinite alternate; }
+  .ov-assistant .ov-pencil[data-state=pointing] .rays { animation: ov-assistant-pulse 1.2s ease-out infinite; }
+  .ov-assistant .ov-pencil[data-state=done] .star { transform-origin: 72px 19px; animation: ov-assistant-pop .52s cubic-bezier(.2, .8, .2, 1) both; }
+}
+@keyframes ov-assistant-appear {
+  from { opacity: 0; }
+}
+@keyframes ov-assistant-rest {
+  0%, 82%, 100% { transform: none; }
+  86% { transform: rotate(-1.5deg) translateY(-1px); }
+  90% { transform: rotate(1deg); }
+}
+@keyframes ov-assistant-blink {
+  0%, 46%, 49%, 100% { transform: scaleY(1); }
+  47%, 48% { transform: scaleY(.08); }
+}
+@keyframes ov-assistant-pulse {
+  0%, 100% { opacity: .4; }
+  40% { opacity: 1; }
+}
+@keyframes ov-assistant-thought {
+  0%, 100% { opacity: .35; transform: translateY(1px); }
+  50% { opacity: 1; transform: translateY(-1px); }
+}
+@keyframes ov-assistant-write {
+  to { transform: rotate(2deg) translate(1px, 1px); }
+}
+@keyframes ov-assistant-scribble {
+  0%, 100% { stroke-dashoffset: 24; }
+  55% { stroke-dashoffset: 0; }
+}
+@keyframes ov-assistant-pop {
+  0% { transform: scale(.5) rotate(-18deg); }
+  70% { transform: scale(1.12) rotate(5deg); }
+  100% { transform: none; }
+}
+`
 
 /**
  * The assistant's stylesheet. Every rule is scoped under `.ov-assistant`; colours come from the viewer's
@@ -232,22 +358,79 @@ export const ASSISTANT_CSS = `
   display: inline-flex;
   flex: none;
 }
+.ov-assistant.ov-assistant-inshow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ov-assistant .ov-assistant-inshow-pencil {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border-radius: 50%;
+  background: var(--ov-color-surface, #ffffff);
+  box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
+  cursor: pointer;
+  pointer-events: auto;
+}
+.ov-assistant .ov-assistant-inshow-pencil:focus-visible {
+  outline: 2px solid var(--ov-color-ring, #71717a);
+  outline-offset: 2px;
+}
+.ov-assistant .ov-assistant-callout {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 72px);
+  width: min(360px, calc(100% - 32px));
+  max-height: calc(100% - 120px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px 8px 12px;
+  pointer-events: auto;
+  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border-radius: var(--ov-radius-panel, 10px);
+  background: var(--ov-color-surface, #ffffff);
+  box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
+}
+.ov-assistant .ov-assistant-callout-header,
+.ov-assistant .ov-assistant-callout-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-assistant .ov-assistant-callout-composer {
+  align-items: flex-end;
+}
+.ov-assistant .ov-assistant-callout-latest {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ov-assistant .ov-assistant-callout-latest:empty {
+  display: none;
+}
+@media print {
+  .ov-assistant.ov-assistant-inshow {
+    display: none;
+  }
+}
 @media (pointer: coarse) {
   .ov-assistant .ov-assistant-button {
     min-height: 44px;
     min-width: 44px;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .ov-assistant .ov-assistant-pencil-badge[data-ov-assistant-motion] {
-    animation: ov-assistant-pulse 1.2s ease-in-out infinite;
-  }
-}
-@keyframes ov-assistant-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .35; }
-}
-`
+${PENCIL_CSS}`
 
 const COUNT = 'data-ov-assistant-users'
 
@@ -297,28 +480,4 @@ export function useAssistantStyles(node: { readonly current: Element | null }): 
     retainStyles(doc)
     return () => releaseStyles(doc)
   }, [node])
-}
-
-const REDUCE = '(prefers-reduced-motion: reduce)'
-
-/** True until the browser says motion is allowed: the server and the first client render show stills. */
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(true)
-  useEffect(() => {
-    const match = typeof matchMedia === 'function' ? matchMedia : undefined
-    if (!match) {
-      setReduced(false)
-      return undefined
-    }
-    const query = match(REDUCE)
-    const update = () => setReduced(query.matches)
-    update()
-    if (typeof query.addEventListener === 'function') {
-      query.addEventListener('change', update)
-      return () => query.removeEventListener('change', update)
-    }
-    query.addListener?.(update)
-    return () => query.removeListener?.(update)
-  }, [])
-  return reduced
 }

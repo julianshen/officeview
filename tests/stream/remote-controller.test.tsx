@@ -363,7 +363,58 @@ describe('a show on a streamed deck', () => {
     expect(c.where().presenting).toBe(false)
     expect(events).toEqual([{ type: 'slideshow', state: 'started' }, { type: 'slideshow', state: 'ended' }])
   })
+
+  it('layer() and onSummon() reach the streamed session while it runs; after its end: null and a no-op, and a held listener is not called', async () => {
+    let start: RemoteShowStart | undefined
+    const layer = document.createElement('div')
+    const summons = new Set<() => void>()
+    let resolveEnded!: () => void
+    const session = {
+      slideIndex: 0, state: { order: [0, 1, 2] }, ended: new Promise<void>((r) => { resolveEnded = r }),
+      layer: vi.fn(() => layer),
+      onSummon: vi.fn((l: () => void) => { summons.add(l); return () => { summons.delete(l) } }),
+    } as unknown as RunningShow
+    vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
+      runRemoteShow: async (s: RemoteShowStart) => { start = s; s.token.release(); s.callbacks.onStart?.(session); return session },
+    } as unknown as typeof import('../../src/stream/remote/show'))
+    const { ref, c } = await mount(fakeDoc({ kind: 'pptx', present: true }))
+    await act(async () => { await ref.current!.present() })
+    const show = c.slideshow()!
+    expect(show.layer!()).toBe(layer)
+    const l = vi.fn()
+    const off = show.onSummon!(l)
+    expect(summons.size).toBe(1)
+    for (const s of summons) s()
+    expect(l).toHaveBeenCalledTimes(1)
+    off()
+    expect(summons.size).toBe(0)
+    const held = vi.fn()
+    show.onSummon!(held)
+    act(() => { start!.callbacks.onEnd?.() })
+    resolveEnded()
+    await flushAll()
+    for (const s of [...summons]) s()
+    expect(held).not.toHaveBeenCalled()
+    expect(show.layer!()).toBeNull()
+    const late = vi.fn()
+    expect(() => show.onSummon!(late)()).not.toThrow()
+    expect(summons.has(late)).toBe(false)
+  })
+
+  it('a stub session without layer or onSummon: layer() null, onSummon a no-op', async () => {
+    const session = { slideIndex: 0, state: { order: [0, 1, 2] }, ended: new Promise<void>(() => {}) } as unknown as RunningShow
+    vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({
+      runRemoteShow: async (s: RemoteShowStart) => { s.token.release(); s.callbacks.onStart?.(session); return session },
+    } as unknown as typeof import('../../src/stream/remote/show'))
+    const { ref, c } = await mount(fakeDoc({ kind: 'pptx', present: true }))
+    await act(async () => { await ref.current!.present() })
+    const show = c.slideshow()!
+    expect(show.layer!()).toBeNull()
+    expect(() => show.onSummon!(() => {})()).not.toThrow()
+  })
 })
+
+const flushAll = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)) }
 
 describe('viewerErrorOf', () => {
   it('maps close codes and closed to document-changed, unknown codes to not-ready with the code', () => {

@@ -39,6 +39,7 @@
  */
 import { preparedPlacement, SlideShowError, type ShowStart, type SlideShowSession } from '../../components/present'
 import { createDiagnosticSink } from '../../slideshow/diagnostics'
+import { createShowSummon, type ShowSummon } from '../../slideshow/player/corner-menu'
 import { createCursorHider, type CursorHider, type CursorTimer } from '../../slideshow/player/cursor'
 import { createShowDriver, type DriverHooks, type DriverStage, type ShowDriver, type SlideSource } from '../../slideshow/player/driver'
 import { createGestureState, gestureToInput, keyToInput, MODIFIER_KEYS } from '../../slideshow/player/keys'
@@ -241,6 +242,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
   let live: HTMLElement | undefined
   let frameText: HTMLElement | undefined
   let cursorHider: CursorHider | undefined
+  let summon: ShowSummon | undefined
   let presenter: SlideShowSession['presenter'] = start.popup === undefined ? 'none' : 'swap'
   let presenterWindow: PresenterWindow | undefined
   let view: { dispose(): void } | undefined
@@ -1056,6 +1058,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     frameSubs.clear()
     presenterWindow?.close()
     cursorHider?.dispose()
+    summon?.dispose()
     surface?.dispose()
     terminal.release()
   }
@@ -1094,6 +1097,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       swapped.dispose()
       swapped = undefined
       surface.root.hidden = false
+      summon?.covered(false)
       if (!host.hasAttribute('tabindex')) host.tabIndex = -1
       host.focus()
     } else {
@@ -1104,6 +1108,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       const mounted = mountPresenterView(box, { session, host: 'swap', doc: owner })
       swapped = { dispose: () => { mounted.dispose(); box.remove() } }
       surface.root.hidden = true
+      summon?.covered(true)
     }
     startTick()
     followNotes()
@@ -1171,6 +1176,8 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     activate: () => {},
     ended,
     get presenterSource() { return source },
+    layer: () => (exited ? null : summon?.layer() ?? null),
+    onSummon: (listener) => (exited || !summon ? () => {} : summon.onSummon(listener)),
   }
 
   /**
@@ -1437,6 +1444,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     }
     driver = createShowDriver({ source: slides, stage: planStage ?? stillStage, clock: showClock, sink, reducedMotion: motion === 'reduced', kiosk, hooks })
     cursorHider = createCursorHider(surface.root, remoteShowDeps.timer(win))
+    const sum = summon = createShowSummon(host, remoteShowDeps.timer(win))
     const on = { signal: listeners.signal }
     const gestures = createGestureState(() => clock.now())
     const keyInput = (e: KeyboardEvent, presenterInput = false) => {
@@ -1457,8 +1465,10 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     }
     host.addEventListener('keydown', (e) => {
       if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]')) { presenterKey(e); return }
-      if (swapKey(e)) return
-      if (e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
+      if (swapKey(e) || sum.key(e)) return
+      const claim = sum.claims(e)
+      if (claim) return
+      if (claim === undefined && e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
       keyInput(e)
     }, on)
     presenterKey = (e: KeyboardEvent) => {
@@ -1468,7 +1478,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       keyInput(e, true)
     }
     const gesture = (e: Event) => {
-      if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]')) return
+      if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]') || sum.owns(e.target)) return
       const input = gestureToInput(e as WheelEvent | TouchEvent, gestures)
       if (e.type === 'wheel' && e.cancelable) e.preventDefault()
       if (input) dispatch(input)

@@ -240,11 +240,54 @@ export function Viewer({ file }: { file: Uint8Array }) {
 ```
 
 TypeScript users of `/ui` need `@types/react` installed (or `skipLibCheck`), because its declarations name React's
-types. `react` and `react-dom` (`>=18`) are optional peer dependencies: `/ui` imports `react`, and `react-dom` is
-listed because a React page needs it to render; `ui.js` does not import it. Only `/ui` uses them, and the core
-(`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime` and the core
-entry, so a page that uses both gets one copy of the tools. Importing and server rendering touch neither `document`
-nor `window`; the stylesheet is injected in an effect.
+types. `react` and `react-dom` (`>=18`) are optional peer dependencies: `/ui` imports `react`, and `react-dom` for
+the portal that puts the in-show assistant inside a running slideshow. Only `/ui` uses them, and the core
+(`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime`, `react-dom` and
+the core entry, so a page that uses both gets one copy of the tools.
+
+Importing and server rendering touch neither `document` nor `window`; the stylesheet is injected in an effect.
+
+### In a running slideshow
+
+While a show of the viewer runs (local or streamed, full screen or in the window), the person can summon the assistant
+into the show:
+
+- **Summon.** Press `A` (no Ctrl, Alt or Meta, not typed into a text field), or move the pointer: a small menu button
+  appears in the show's bottom-left corner, and its "Assistant" item summons too. The button hides after 3 s without
+  pointer movement or when the pointer leaves the show, unless the pointer rests on it, and Tab reaches it. `A` during
+  an IME composition does not summon. `A` also summons over a black, white or paused
+  screen, and does not resume it. Without an `OfficeAssistant` (or any other `onSummon` listener) `A` does nothing and
+  there is no menu.
+- **What appears.** A 56 px pencil on a 64 px round button in the theme's surface colour (so it reads over any slide)
+  in the show's bottom-right corner, and a callout above it: the title, the latest
+  reply text or step line of the current or last turn (a polite live region), and the input with Send (Stop while a
+  turn runs). It holds no history: the full conversation is in the popover or panel after the show, and a turn started
+  in the show continues there. The input gets focus when the callout opens. The floating pencil and popover are hidden
+  while the callout is up and come back after it.
+- **Keys.** No key typed in the callout acts on the show: Space, N, P, digits, B or W type into the input. Agent steps
+  (`slideshow next`, `go_to`) still move the show. `A` in the input types the letter.
+- **Hide.** The callout's × ("Hide assistant"), a click on the in-show pencil, or `A` with focus outside the input (on
+  the show or on a callout button) hide it. Esc in the input clears it when it holds text; Esc in an empty input (or on
+  a callout button) hides the callout and gives focus back to the show, where a second Esc ends the show. A held Esc
+  does that only once: its repeats are stopped until the key is released, the window loses focus, the show ends, or 1.5 s pass without a repeat. The in-show pencil is a button named for its
+  action, then its state: "Hide assistant (thinking)".
+- **Esc in full screen.** In a show presenting in the window, Esc works as above. In full screen the browser itself
+  leaves full screen on Esc, and leaving full screen ends the show. While the callout is up in full screen, the
+  assistant asks for [Keyboard Lock](https://developer.mozilla.org/en-US/docs/Web/API/Keyboard_API) on Esc
+  (`navigator.keyboard.lock(['Escape'])`, Chromium browsers), so the first Esc reaches the callout; Chromium then leaves
+  full screen on a held Esc instead. Elsewhere, or if the lock is refused, hide the callout with ×, the pencil or `A`.
+  The lock is released when the callout hides, unmounts or the show ends.
+- **Not in the presenter preview, captures or print.** The callout lives in the show's own layer (`ViewerShow.layer()`
+  in `officeview`), which is never in the presenter window's audience preview, never in a captured slide (transitions)
+  and never printed. While Presenter View is swapped in on a single screen (Alt+F5), the layer and the corner menu are
+  hidden.
+- **Docked.** With `placement="docked"` the panel stays beside a show presenting in the window while the in-show
+  assistant is up; both show the same conversation, and a message sent while a turn runs is ignored.
+- **One assistant per viewer.** Two would each open a callout in the show and share its Keyboard Lock.
+- When the show ends with the callout open, the callout goes and the floating pencil comes back.
+
+Hosts on an `officeview` older than the one that added `ViewerShow.layer()` and `onSummon()` get no in-show assistant:
+the show then covers the assistant until it ends.
 
 ### Host rules
 
@@ -261,11 +304,15 @@ nor `window`; the stylesheet is injected in an effect.
 - **`viewer` must be a stable ref** (from `useRef`, or `createRef` held in state). A different ref object starts a new
   conversation, so an inline `{ current: handle }` would start one on every render of the parent. A host that makes a
   handle point at a different viewer must remount the assistant (or give it a new ref); otherwise a "Start slideshow"
-  prompt already open can start the new viewer at the old deck's slide index.
+  prompt already open can start the new viewer at the old deck's slide index, and a show on the old viewer can settle
+  the new viewer's open prompt as started.
+- **A custom UI on `createAssistantSession`:** do not dispose the session from inside a show's own callbacks (its
+  unsubscribe); the session may skip its last notification, so a custom UI can keep showing the old callout until its
+  next update. `OfficeAssistant` replaces or unmounts its session itself and is not affected.
 - **Changing `limits` starts a new conversation.** `limits` is compared by value, so an equal inline object is fine;
   a changed value recreates the session and the conversation is gone.
-- **During a full-screen slideshow the assistant is hidden** (the show covers it) until a later release adds an
-  in-show summon.
+- **During a slideshow** the show covers the floating assistant; the person summons it into the show (see
+  [In a running slideshow](#in-a-running-slideshow)).
 - **A new `agent` or `onError`** is picked up for the next turn and does not restart anything.
 
 ### Props
@@ -379,8 +426,26 @@ The pencil shows what the assistant is doing. Its accessible name (and the penci
 | `done` | a turn ended `done` and its last step did not fail (2 s, then idle); a stopped turn goes straight to idle, and a failed one shows `unsure` | Assistant is done |
 | `unsure` | a step returned an error, or a turn failed or ended after a failed step (3 s, then idle); "Not now" on the slideshow prompt does not count as a failure | Assistant is unsure |
 
-`<Pencil state size? />` is exported for hosts that build their own UI; `createAssistantSession` is the headless
-session the component uses.
+`<Pencil state size? point? />` is exported for hosts that build their own UI; `point` (`'left' | 'up' | 'down'`, default
+`'down'`) says which side the rays turn to while the pencil is `pointing`, and the face stays upright. The drawing reads
+down to 48 px; the docked header shows it at 32 px as a header icon, where the state is carried by its accessible name
+rather than by the drawn cue. A standalone `<Pencil>` outside an assistant root uses the light defaults, so on a dark
+page set `--ov-assistant-limb` and `--ov-assistant-ink` (see Theming). `createAssistantSession` is the headless session
+the component uses.
+
+The drawing is a yellow pencil with a coral eraser, a steel ferrule, visible wood and a graphite point, with a face on
+the barrel and two short arms. Each state has its own drawn cue, so none relies on colour alone, and each still frame
+reads on its own (that is what reduced motion shows):
+
+| State | Still frame | Motion (none with reduced motion) |
+| --- | --- | --- |
+| `idle` | relaxed smile, arms at rest | every 9 s a short sway of 1–1.5° with a 1 px lift; a blink on a separate 7 s cycle |
+| `listening` | eyes looking up, arms lifted a little, two listening strokes by the eraser | the strokes pulse in a 1.4 s loop |
+| `thinking` | three rising thought dots | the dots rise and brighten in a staggered 1.4 s loop |
+| `working` | the pencil leans over a small graphite scribble | a 2° lean, back and forth every 560 ms; the scribble traces in 1.1 s |
+| `pointing` | short rays by the point, turned toward `point` (left, up or down); the pencil and its face stay upright | the rays pulse every 1.2 s; a change of `point` turns them over 320 ms |
+| `done` | the smile becomes a check, and a star appears by the eraser | the star pops once (520 ms), then rests |
+| `unsure` | concerned brows, a wavy mouth and a question bubble (a thoughtful question, not alarm) | the bubble fades in (200 ms); no loop |
 
 ### Theming
 
@@ -392,6 +457,21 @@ names start with `ov-assistant-`. The stylesheet is a string injected once per d
 is no CSS file to import. A page with a strict Content Security Policy must allow that element in `style-src` (for
 example `'unsafe-inline'`); there is no nonce option yet.
 
+The pencil's own colours are custom properties you can set on the assistant or any ancestor:
+
+| Property | Default (light / dark) | Draws |
+| --- | --- | --- |
+| `--ov-assistant-body` | `#f4c84a` / `#e8b931` | the barrel |
+| `--ov-assistant-ink` | `#45392e` | the outlines and the face, drawn on the barrel |
+| `--ov-assistant-glove` | `#ffffff` | the hands, the eye glints and the unsure bubble's fill |
+| `--ov-assistant-limb` | `#45392e` / `#e4e4e7` | the arms, drawn on the host's surface |
+| `--ov-assistant-accent` | `--ov-color-accent`, else `#0f6cbd` | the rays, strokes, dots, star and bubble outline |
+| `--ov-assistant-tip`, `-wood`, `-eraser`, `-metal` | `#39332e`, `#e8a95e`, `#e88991`, `#b9c0c5` | the graphite, the wood, the eraser and the ferrule |
+
+Re-brand `--ov-assistant-body`, `--ov-assistant-ink` and `--ov-assistant-glove` together: the ink is drawn on the barrel
+and the glove carries the ink on the bubble, so changing one alone can drop the contrast (the defaults are at least 6:1).
+`--ov-assistant-limb` and the accent sit on the host's surface and should keep 3:1 against it.
+
 ### Accessibility
 
 - Everything works from the keyboard. The pencil button has a name and `aria-expanded`. Opening the popover focuses the
@@ -399,7 +479,9 @@ example `'unsafe-inline'`); there is no nonce option yet.
   when focus was inside the popover; otherwise focus stays where it is.
 - The conversation is a `role="log"` with `aria-live="polite"`. Send turns into Stop while a turn runs, on the same
   button, so focus stays put.
-- With `prefers-reduced-motion: reduce` the pencil shows stills only.
+- The in-show callout is a non-modal `role="dialog"` named by its title; its latest line is a polite live region.
+- With `prefers-reduced-motion: reduce` the pencil shows stills only, in the show and out, and the callout has no
+  animation.
 
 ## License
 

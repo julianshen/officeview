@@ -1,4 +1,4 @@
-import type { ViewerController } from 'officeview'
+import type { ViewerController, ViewerEvent } from 'officeview'
 import type { ViewerRef } from './types'
 
 /**
@@ -11,6 +11,8 @@ export interface DocumentWatch {
   generation(): number | undefined
   /** Calls `callback` on each later `document` event until the returned function is called. */
   onChange(callback: () => void): () => void
+  /** Calls `callback` with every later event of the watched controller (the same single listener), until the returned function is called. */
+  onEvent(callback: (event: ViewerEvent) => void): () => void
   /** How many change callbacks are registered now. */
   waiting(): number
   /** The controller whose `document` events are watched now, or undefined before the first acquisition. */
@@ -37,6 +39,7 @@ export function createWatch(): DocumentWatch {
   let applied = 0
   let disposed = false
   const callbacks = new Set<() => void>()
+  const observers = new Set<(event: ViewerEvent) => void>()
 
   function bump(): void {
     generation += 1
@@ -57,7 +60,9 @@ export function createWatch(): DocumentWatch {
     unwatch()
     watched = controller
     const unsubscribe = controller.on((event) => {
-      if (event.type === 'document' && watched === controller) bump()
+      if (watched !== controller) return
+      if (event.type === 'document') bump()
+      for (const observer of [...observers]) observer(event)
     })
     if (disposed) unsubscribe()
     else off = unsubscribe
@@ -71,6 +76,12 @@ export function createWatch(): DocumentWatch {
       callbacks.add(callback)
       return () => {
         callbacks.delete(callback)
+      }
+    },
+    onEvent(callback) {
+      observers.add(callback)
+      return () => {
+        observers.delete(callback)
       }
     },
     waiting: () => callbacks.size,
@@ -88,6 +99,7 @@ export function createWatch(): DocumentWatch {
       disposed = true
       unwatch()
       callbacks.clear()
+      observers.clear()
     },
   }
 }

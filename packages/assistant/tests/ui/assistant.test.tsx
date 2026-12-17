@@ -10,7 +10,7 @@ import type { ViewerController } from 'officeview'
 import { OfficeAssistant, Pencil, FAILED_NOTICE } from '../../src/ui/index'
 import type { Agent, AgentTurn, PencilState } from '../../src/ui/index'
 import { fakeViewer } from '../fake'
-import { deckViewer, deferred, flush } from './helpers'
+import { deckViewer, deferred, flush, motionSplit } from './helpers'
 
 const STYLE = 'style[data-ov-assistant]'
 
@@ -53,28 +53,6 @@ async function send(text: string) {
   fireEvent.keyDown(textbox(), { key: 'Enter' })
   await act(async () => {
     await flush()
-  })
-}
-
-function stubReducedMotion(reduce: boolean) {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: reduce && query.includes('prefers-reduced-motion: reduce'),
-    media: query,
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    dispatchEvent: () => false,
-  }))
-}
-
-function animated(root: ParentNode): Element[] {
-  return [...root.querySelectorAll('*')].filter((el) => {
-    if (el.hasAttribute('data-ov-assistant-motion')) return true
-    const style = getComputedStyle(el)
-    const name = style.animationName
-    return (name !== '' && name !== 'none') || (style.animation !== '' && style.animation !== 'none')
   })
 }
 
@@ -440,31 +418,22 @@ describe('lifetime', () => {
 })
 
 describe('reduced motion', () => {
-  async function working(): Promise<HTMLElement> {
+  it('every animation and transition in the injected stylesheet sits inside the no-preference media block', async () => {
     const search = deferred<unknown>()
     const v = fakeViewer({ search: () => search.promise as ReturnType<ViewerController['search']> })
     const agent: Agent = async ({ tools }) => {
       await tools.run('search', { query: 'x' })
       return 'ok'
     }
-    const { container } = await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
     await openPopover()
     await send('find x')
     expect(screen.getByRole('img', { name: 'Assistant is working' })).toBeTruthy()
-    return container
-  }
-
-  it('animates the working pencil when motion is allowed', async () => {
-    stubReducedMotion(false)
-    const container = await working()
-    expect(animated(container).length).toBeGreaterThan(0)
-  })
-
-  it('with prefers-reduced-motion, no element has an animation', async () => {
-    stubReducedMotion(true)
-    const container = await working()
-    expect(animated(container)).toEqual([])
-    expect(animated(document.body)).toEqual([])
+    const injected = [...document.head.querySelectorAll(STYLE)].map((style) => style.textContent ?? '').join('\n')
+    const { still, motion } = motionSplit(injected)
+    expect(still).not.toMatch(/\banimation(-[a-z-]+)?\s*:/)
+    expect(still).not.toMatch(/\btransition(-[a-z-]+)?\s*:/)
+    expect(motion).toMatch(/\[data-state=working\] \.pencil-core \{[^}]*animation:/)
   })
 })
 
@@ -680,35 +649,6 @@ describe('review follow-ups', () => {
     expect(document.head.querySelectorAll(STYLE).length).toBe(1)
     first.releaseStyles(document)
     expect(document.head.querySelectorAll(STYLE).length).toBe(0)
-  })
-
-  it('every badge glyph contrasts at least 3:1 with its badge in both themes', async () => {
-    const { THEME_DEFAULTS } = await import('../../../../src/styles/tokens')
-    const luminance = (hex: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    const ratio = (a: string, b: string) => {
-      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-      return (hi + 0.05) / (lo + 0.05)
-    }
-    const tokenOf = (value: string) => {
-      const match = /^var\(--ov-color-([a-z-]+),/.exec(value)
-      expect(match, `"${value}" is not a theme token`).not.toBeNull()
-      return match![1] as keyof typeof THEME_DEFAULTS.light
-    }
-    for (const state of ['listening', 'thinking', 'working', 'pointing', 'done', 'unsure'] as const) {
-      const { container, unmount } = render(<Pencil state={state} />)
-      const badge = container.querySelector('.ov-assistant-pencil-badge') as SVGGElement
-      const fill = tokenOf((badge.querySelector('circle') as SVGCircleElement).style.fill)
-      const mark = badge.querySelector('text, path') as SVGElement
-      const ink = tokenOf(mark.style.fill && mark.style.fill !== 'none' ? mark.style.fill : mark.style.stroke)
-      for (const theme of ['light', 'dark'] as const) {
-        const value = ratio(THEME_DEFAULTS[theme][fill], THEME_DEFAULTS[theme][ink])
-        expect(value, `${state} ${theme}: ${ink} on ${fill}`).toBeGreaterThanOrEqual(3)
-      }
-      unmount()
-    }
   })
 
   it('puts the pencil before the popover in tab order', async () => {

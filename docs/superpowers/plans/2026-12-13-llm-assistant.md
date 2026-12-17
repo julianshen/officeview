@@ -772,3 +772,107 @@ export function nextPencil(state: PencilMachine, event: PencilEvent): PencilMach
 3. No document text in step lines when copying is not allowed (Task 2).
 4. Keyboard only: open, type, send, Stop, Start slideshow and close all work, and focus returns to the pencil (Task 3).
 5. Dark theme and a host that re-brands the tokens: the assistant follows (Task 3).
+
+---
+
+## Stage 5: the pencil art and the in-show assistant
+
+Spec Parts E2 and F. Stage 4 shipped the assistant UI with a placeholder pencil; it is hidden during a full-screen show. This stage puts in Codex's pencil (owner-approved, with two fixes) and lets the person summon the assistant inside a running show.
+
+### Rules for this stage
+
+- Owner decision (2026-12-17): Codex's draft pencil (`.worktrees/_prompts/pencil/`: `pencil.svg`, `pencil.css`, `design.md`) is approved with two fixes:
+  - the barrel gets its own yellow in both themes instead of borrowing `--ov-color-find` (which turns olive in dark mode);
+  - `pointing` turns only the graphite point and its rays toward the target, and the face stays upright (no whole-pencil rotation).
+- The pencil keeps the Stage 4 contract: `<Pencil state size>`, an `img` role with the same accessible names, the seven states, still frames that read at 48–96 px, and reduced motion meaning no animation.
+- Eager budget 38720 B gz (now 38611): all show-side code stays in the lazy slideshow chunks (`src/slideshow/**`, `src/stream/remote/show.ts`); `present.ts` and `controller/types.ts` get types only.
+- Remote path purity holds.
+- The in-show layer and menu never appear in the presenter window's audience preview, in a captured slide or in print.
+- While focus is in the in-show assistant's input, the show's keys do not act on the show; Esc leaves the input first (the input's own Esc), and only a second Esc reaches the show. Agent steps (`next`, `go_to`) still play.
+
+### Rulings made while planning
+
+- **Show-side API, on `ViewerShow`** (lazy, both local and streamed shows):
+  - `layer(): HTMLElement | null`: a container inside the show's host element, above the slide, so full screen includes it. It is created on first call and removed when the show ends.
+  - `onSummon(listener: () => void): () => void`: while at least one listener is registered, the show offers summoning. Pressing `A` (no modifier, and not inside a text control) calls the listeners, and so does the "Assistant" item of the corner menu.
+- **The corner menu** (spec E2, "my call"):
+  - A small button appears in the show's bottom-left corner when the pointer moves, and hides after 3 s without movement or when the pointer leaves.
+  - It opens a menu with one item, "Assistant", shown only while a summon listener is registered. With no listener the menu is not rendered.
+  - It is keyboard reachable (Tab from the show focuses it) and is never in the presenter preview or captures.
+- **In-show assistant:**
+  - `OfficeAssistant` registers `onSummon` while a show runs, and renders a portal into `layer()` when summoned.
+  - The portal holds the pencil (56 px) in the bottom-right and one callout: the latest assistant text or step line, any "Start slideshow"-type prompt buttons, and the input with Send/Stop.
+  - It holds no history; the full conversation is still there after the show.
+  - `A` again, or Esc from the input when it is empty, hides it. The session is the same object, so a turn continues across summon and hide.
+- **`A` while the callout's input has focus** types the letter (the input keeps its keys).
+
+### File map
+
+- `packages/assistant/src/ui/Pencil.tsx`, `styles.ts` (the art, the fixes) — Task 1
+- `src/components/controller/{types.ts,show.ts,legacy.ts,remote.ts}`, `src/slideshow/player/{session.ts,...}`, `src/stream/remote/show.ts`, a new lazy `src/slideshow/player/corner-menu.ts` — Task 2
+- `packages/assistant/src/ui/{OfficeAssistant.tsx,ShowCallout.tsx}` — Task 3
+- demo, README, CHANGELOG, evidence — Task 4
+
+### Task 1: the pencil art
+
+- [ ] **Step 1: failing tests** (`packages/assistant/tests/ui/pencil.art.test.tsx`):
+  - each of the seven states renders its distinguishing element (rays, scribble, thought dots, listen strokes, star + done mouth, unsure bubble + mouth, nothing extra for idle);
+  - `data-state` is on the root;
+  - the barrel fill does not reference `--ov-color-find`;
+  - in `pointing` with `data-point="left" | "up" | "down"`, the face group has no rotation and the point group does;
+  - under reduced motion, no element has an animation;
+  - the accessible names are unchanged from Stage 4;
+  - the 3:1 contrast of the face ink on the barrel, light and dark, using token defaults.
+- [ ] **Step 2:** port the SVG and CSS into `Pencil.tsx`/`styles.ts` (scoped under `.ov-assistant`, no `@import`), apply the two fixes, and keep the size prop. `Pencil` gains an optional `point?: 'left' | 'up' | 'down'` (default `down`).
+- [ ] **Step 3:** typecheck, tests, build + smoke. Commit.
+
+### Task 2: show layer and summon (main library)
+
+- [ ] **Step 1 (spike, no commit):** find in the local show (`src/slideshow/player/session.ts`) and the streamed show (`src/stream/remote/show.ts`):
+  - the host element;
+  - how keys are routed (focused controls inside the host already keep their keys);
+  - what the presenter preview and the capture paths render, so a layer inside the host stays out of them;
+  - how `ViewerShow` (`src/components/controller/show.ts`) reaches the session.
+
+  Report how `layer()` and `onSummon()` reach both shows with no eager bytes.
+- [ ] **Step 2: failing tests** (`tests/viewer-controller.test.tsx`, `tests/stream/remote-controller.test.tsx`, a new `tests/slideshow-corner-menu.test.tsx`):
+  - `layer()` returns an element inside the show host and the same element on later calls; it is removed when the show ends, and `layer()` is then null.
+  - With a summon listener, pressing `A` on the show calls it. `A` inside an input in the layer does not. Without listeners, `A` does nothing.
+  - With a listener, the corner menu appears on pointer move and has an "Assistant" item that calls the listener; after 3 s idle it hides; without listeners there is no menu.
+  - Unsubscribing removes the item.
+  - Space, N and P typed into an input inside the layer do not advance the show.
+  - The layer and the menu are absent from the presenter preview and from a captured slide.
+  - Both paths are covered.
+- [ ] **Step 3:** implement; tsc; controller and slideshow tests; purity; eager build + number (≤ 38720). Commit.
+
+### Task 3: the in-show callout
+
+- [ ] **Step 1: failing tests** (`packages/assistant/tests/ui/show.test.tsx`, with a fake `ViewerShow` that has `layer()` and `onSummon()`):
+  - While a show runs, `OfficeAssistant` registers one summon listener, and unregisters it when the show ends or the assistant unmounts.
+  - A summon renders a portal in the layer with the pencil and one callout showing the latest assistant text or step, and the input. Sending works, and the step lines update the callout.
+  - The "Start slideshow" prompt is not shown in a show (a show is already running); other prompts are.
+  - Esc in an empty input hides the callout; `A` from the show (a summon) toggles it.
+  - Focus moves to the input on summon and back to the show host on hide.
+  - Reduced motion is respected.
+  - Leaving the show removes the portal, and the floating pencil returns.
+- [ ] **Step 2:** implement (`ShowCallout.tsx`, portal, the same session). **Step 3:** typecheck, tests, build + smoke. Commit.
+
+### Task 4: demo, docs, evidence, PR
+
+- [ ] **Step 1:** the demo's Assistant mode works in a show: start a show, press `A`, type "next slide", and see it play.
+- [ ] **Step 2:** README (in-show section: `A`, the corner menu, Esc behaviour, what is hidden in the presenter preview), CHANGELOG (both packages), and the pencil design note (its state table) in the README.
+- [ ] **Step 3:** full checks (tsc, typecheck:assistant, test:assistant, root vitest, the server suite alone, build + smoke, eager).
+- [ ] **Step 4:** runtime-verify in Chromium:
+  - pencil states, light and dark, at 48 and 96 px, with reduced motion;
+  - in a local show: the corner menu, `A`, a turn while presenting, Esc;
+  - a streamed show;
+  - the presenter window preview without the layer, if a popup can be opened.
+- [ ] **Step 5:** evidence-pr: verifier, Codex review (w9:pJ), "Not verified" (no real model; only Chromium; screen readers not run; real full screen in headless).
+
+### Review focus for this stage
+
+1. Typing in the in-show input never moves the show; agent steps still do (Tasks 2, 3).
+2. Nothing of the assistant leaks into the presenter window's audience preview or a captured slide (Task 2).
+3. The show ending while the callout is open, or the assistant unmounting during a show: no leftover layer, listener or portal (Tasks 2, 3).
+4. The pencil reads at 48 px in light and dark, and the face stays upright when pointing (Task 1).
+5. Reduced motion: no animation anywhere, in the show or out (Tasks 1, 3).

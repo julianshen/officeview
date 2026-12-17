@@ -12,6 +12,8 @@ export interface ShowSession {
   goTo(index: number): void
   exit(): void
   readonly ended: Promise<void>
+  layer?(): HTMLElement | null
+  onSummon?(listener: () => void): () => void
 }
 
 export interface ShowLink {
@@ -49,5 +51,10 @@ export function viewerShow(link: ShowLink): ViewerShow {
     },
     exit() { if (live()) session.exit() },
     ended: session.ended,
+    layer: () => (live() ? session.layer?.() ?? null : null),
+    onSummon(listener) {
+      if (!live() || !session.onSummon) return () => {}
+      return session.onSummon(() => { if (live()) listener() })
+    },
   }
 }

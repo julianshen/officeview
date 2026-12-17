@@ -4,10 +4,11 @@ import type { OfficeViewerHandle } from 'officeview'
 import type { DocumentToolsLimits } from '../types'
 import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
-import { createAssistantSession, type AssistantSession, type SlideshowPrompt } from './session'
-import { describeStep, errorCode, isDeclined } from './steps'
+import { createAssistantSession, type AssistantSession, type InShow, type SlideshowPrompt } from './session'
+import { ShowCallout } from './ShowCallout'
+import { DOCUMENT_CHANGED_TEXT, STOPPED_TEXT, StepLine } from './StepLine'
 import { useAssistantStyles, useClientLayoutEffect } from './styles'
-import type { Agent, AssistantPart, SessionMessage } from './types'
+import type { Agent, SessionMessage } from './types'
 
 export type AssistantTheme = 'light' | 'dark' | 'system'
 export type AssistantPlacement = 'floating' | 'docked'
@@ -32,8 +33,7 @@ export interface OfficeAssistantProps {
   className?: string
 }
 
-export const DOCUMENT_CHANGED_TEXT = 'A different document is open now'
-export const STOPPED_TEXT = 'Stopped.'
+export { DOCUMENT_CHANGED_TEXT, STOPPED_TEXT }
 
 /** Every limit, once: the record's type makes a new DocumentToolsLimits field a compile error until it is listed. */
 const LIMIT_FIELDS: Record<keyof DocumentToolsLimits, true> = { textChars: true, searchMatches: true, snippetChars: true, cells: true, outlineItems: true, slideshowStartMs: true }
@@ -82,20 +82,6 @@ function useInheritedTheme(node: { readonly current: Element | null }, own: Assi
     return () => observer.disconnect()
   }, [node, own])
   return own ?? inherited
-}
-
-function StepLine({ part }: { part: Extract<AssistantPart, { type: 'step' }> }) {
-  const failed = errorCode(part.step.result) !== undefined && !isDeclined(part.step.result)
-  const outcome = part.phase === 'running' ? 'running' : failed ? 'error' : 'done'
-  const glyph = outcome === 'running' ? '○' : outcome === 'done' ? '✓' : '!'
-  return (
-    <p className="ov-assistant-step" data-outcome={outcome}>
-      <span className="ov-assistant-glyph" aria-hidden="true">
-        {glyph}
-      </span>
-      <span>{describeStep(part.step, part.phase)}</span>
-    </p>
-  )
 }
 
 function Message({ message }: { message: SessionMessage }) {
@@ -187,6 +173,8 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const pencil = useSyncExternalStore<PencilState>(subscribe, () => session?.pencil() ?? 'idle', () => 'idle')
   const running = useSyncExternalStore(subscribe, () => session?.running() ?? false, () => false)
   const prompt = useSyncExternalStore(subscribe, () => session?.slideshowPrompt() ?? null, () => null)
+  const inShow = useSyncExternalStore<InShow | null>(subscribe, () => session?.show() ?? null, () => null)
+  const showLayer = inShow?.summoned ? inShow.layer : null
 
   const rootRef = useRef<HTMLDivElement>(null)
   const launcherRef = useRef<HTMLButtonElement>(null)
@@ -288,7 +276,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const body: ReactNode = (
     <>
       <div className="ov-assistant-header">
-        {floating ? null : <Pencil state={pencil} size={24} />}
+        {floating ? null : <Pencil state={pencil} size={32} />}
         <h2 id={titleId} className="ov-assistant-title">
           {title}
         </h2>
@@ -347,11 +335,27 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
     </>
   )
 
+  const callout =
+    session && showLayer ? (
+      <ShowCallout
+        session={session}
+        layer={showLayer}
+        messages={messages}
+        pencil={pencil}
+        running={running}
+        title={title}
+        placeholder={placeholder}
+        theme={themeValue}
+      />
+    ) : null
+
   const rootClass = ['ov-assistant', 'ov-assistant-root', floating ? 'ov-assistant-floating' : 'ov-assistant-docked', className].filter(Boolean).join(' ')
 
   return (
     <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} onKeyDown={onRootKeyDown}>
+      {callout}
       {floating ? (
+        showLayer ? null : (
         <>
           <button
             ref={launcherRef}
@@ -370,6 +374,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
             </div>
           ) : null}
         </>
+        )
       ) : (
         <section aria-labelledby={titleId} className="ov-assistant-panel">
           {body}

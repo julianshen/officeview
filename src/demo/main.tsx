@@ -15,7 +15,7 @@ import type { ThemeMode } from '../components/theme'
 import { streamSourceFromSearch } from './streamSource'
 import type { StreamSource } from '../stream/source'
 import '../styles/officeview.css'
-import { buildDocx, buildXlsx, buildPptx, type DocxCellSpec, type DocxParaSpec, type DocxTableSpec } from '../testdata/ooxml-builders'
+import { buildDocx, buildXlsx, buildPptx, buildPptxDeck, type DocxCellSpec, type DocxParaSpec, type DocxTableSpec } from '../testdata/ooxml-builders'
 import { buildOdt, odfDecimalListStyle, odfWriterHeadingStyles } from '../testdata/odf-builders'
 
 const p = (text: string): DocxParaSpec => ({ runs: [{ text }] })
@@ -120,6 +120,24 @@ async function samplePptx(): Promise<Uint8Array> {
       },
     },
   ])
+}
+
+/** A four-slide deck, so a show has somewhere to go: "next slide" and the show's keys move through it. */
+async function samplePptxDeck(): Promise<Uint8Array> {
+  const slide = (title: string, body: string, fill: string) => ({
+    shapes: [
+      { prst: 'rect', off: ['0', '0'] as [string, string], ext: ['9144000', '1371600'] as [string, string], fill, paragraphs: [{ align: 'ctr' as const, runs: [{ text: title, b: true, sz: '4000', color: 'FFFFFF' }] }] },
+      { off: ['914400', '2286000'] as [string, string], ext: ['7315200', '3200400'] as [string, string], paragraphs: [{ align: 'ctr' as const, runs: [{ text: body, sz: '2400' }] }] },
+    ],
+  })
+  return buildPptxDeck({
+    slides: [
+      slide('Quarterly review', 'Slide 1 of 4: press A in the show to summon the assistant', '2F5597'),
+      slide('Roadmap', 'Slide 2 of 4: three launches this quarter', 'ED7D31'),
+      slide('Revenue', 'Slide 3 of 4: revenue grew 18% over last quarter', '548235'),
+      slide('Thank you', 'Slide 4 of 4: questions?', '7030A0'),
+    ],
+  })
 }
 
 type Sample = { label: string; emoji: string; load: () => Promise<Uint8Array | ReadableStream<Uint8Array>> }
@@ -310,6 +328,7 @@ const SAMPLES: Sample[] = [
   { label: 'Word long table', emoji: '🧾', load: sampleDocxLongTable },
   { label: 'Excel (.xlsx)', emoji: '📊', load: sampleXlsx },
   { label: 'PowerPoint (.pptx)', emoji: '📽️', load: samplePptx },
+  { label: 'PowerPoint deck', emoji: '🎞️', load: samplePptxDeck },
 ]
 
 const CONTROLLER_PANEL = new URLSearchParams(window.location.search).has('controller')
@@ -422,7 +441,7 @@ function ControllerPanel({ viewer, loaded, hideToolbar, hideFind, onHideToolbar,
           <label>Theme <select data-testid="ctl-theme" aria-label="theme" value={theme} onChange={(e) => onTheme(e.target.value as ThemeMode)} style={{ font: 'inherit' }}>
             {(['system', 'light', 'dark'] as const).map((t) => <option key={t} value={t}>{t}</option>)}
           </select></label>
-          <span style={{ color: '#8b93a7' }}>type "help" in the assistant</span>
+          <span style={{ color: '#8b93a7' }}>type "help" in the assistant; in a show, press A</span>
         </div>
       )}
       <pre data-testid="controller-log" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>

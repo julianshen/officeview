@@ -112,3 +112,110 @@ export function runningShow(page: number): ViewerShow {
     ended: new Promise<void>(() => undefined),
   }
 }
+
+/** The stylesheet split at its `@media (prefers-reduced-motion: no-preference)` block: `motion` is that block, `still` is the rest. */
+export function motionSplit(css: string): { still: string; motion: string } {
+  const start = css.indexOf('@media (prefers-reduced-motion: no-preference)')
+  if (start < 0) throw new Error('no motion block')
+  let depth = 0
+  let end = css.length
+  for (let at = css.indexOf('{', start); at < css.length; at += 1) {
+    if (css[at] === '{') depth += 1
+    if (css[at] === '}') {
+      depth -= 1
+      if (depth === 0) {
+        end = at + 1
+        break
+      }
+    }
+  }
+  return { still: css.slice(0, start) + css.slice(end), motion: css.slice(start, end) }
+}
+
+export interface FakeShow extends ViewerShow {
+  /** The show's host element (focusable, attached to the document body). */
+  readonly host: HTMLElement
+  /** Whether the show still runs. */
+  running(): boolean
+  /** Keys that reached a native keydown listener on the host. */
+  readonly hostKeys: string[]
+  /** How many summon listeners are registered now. */
+  summoners(): number
+  /** Presses `A` on the show: calls every summon listener. */
+  summon(): void
+  /** Ends the show: the host's children (the layer) go, then `ended` resolves. */
+  end(): void
+  /** How many times `layer()` was called. */
+  layerCalls(): number
+}
+
+/**
+ * A running show with a real host element and an in-show layer, as the viewer's local and streamed shows have. An Esc
+ * that reaches the host ends the show, as the viewer's does. `doc` is the document the host lives in (default: this one).
+ */
+export function fakeShow(page = 0, opts: { layer?: boolean; doc?: Document } = {}): FakeShow {
+  const doc = opts.doc ?? document
+  const host = doc.createElement('div')
+  host.setAttribute('data-officeview-show', '')
+  host.tabIndex = -1
+  doc.body.appendChild(host)
+  const hostKeys: string[] = []
+  host.addEventListener('keydown', (event) => {
+    hostKeys.push(event.key)
+    if (event.key === 'Escape') show.end()
+  })
+  const summoners = new Set<() => void>()
+  let layer: HTMLElement | null = null
+  let live = true
+  let layerCalls = 0
+  let finish!: () => void
+  const ended = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const show: FakeShow = {
+    page,
+    host,
+    running: () => live,
+    hostKeys,
+    next: () => undefined,
+    previous: () => undefined,
+    goTo: () => undefined,
+    exit: () => show.end(),
+    ended,
+    onSummon(listener) {
+      if (!live) return () => undefined
+      const own = () => listener()
+      summoners.add(own)
+      return () => {
+        summoners.delete(own)
+      }
+    },
+    summoners: () => summoners.size,
+    summon() {
+      for (const listener of [...summoners]) listener()
+    },
+    end() {
+      if (!live) return
+      live = false
+      summoners.clear()
+      host.replaceChildren()
+      layer = null
+      finish()
+    },
+    layerCalls: () => layerCalls,
+  }
+  if (opts.layer !== false) {
+    show.layer = () => {
+      layerCalls += 1
+      if (!live) return null
+      if (!layer) {
+        layer = doc.createElement('div')
+        layer.setAttribute('data-officeview-show-layer', '')
+        layer.style.pointerEvents = 'none'
+        host.appendChild(layer)
+      }
+      return layer
+    }
+  }
+  return show
+}

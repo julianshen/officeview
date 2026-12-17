@@ -7,4 +7,4 @@ export type { Agent, AgentTurn, AssistantMessage, AssistantPart, AssistantStep, 
 export { OfficeAssistant, DOCUMENT_CHANGED_TEXT, STOPPED_TEXT } from './OfficeAssistant'
 export type { AssistantPlacement, AssistantTheme, OfficeAssistantProps } from './OfficeAssistant'
 export { Pencil, PENCIL_NAMES } from './Pencil'
-export type { PencilProps } from './Pencil'
+export type { PencilPoint, PencilProps } from './Pencil'
