@@ -2137,12 +2137,18 @@ const bodyImages = (page: PageLayout): ImageBox[] => page.images.filter((image) 
 const bodyTables = (page: PageLayout): TableBox[] => page.tables.filter((table) => !footnoteBoxes.has(table))
 /** Whether `page` holds body: a text line, a table or a picture. */
 const pageHoldsBody = (page: PageLayout): boolean => page.lines.length > 0 || bodyTables(page).length > 0 || bodyImages(page).length > 0
-/** The bottom of what takes room in `page`'s body: its text lines, tables and pictures, but not a picture text runs over or under. */
+/** Where notes under the body of `page` end: its content bottom (the footer line or the bottom margin without footnotes). */
+const noteBottomPx = (page: PageLayout): number => page.contentBottomPx ?? (page.footer ? page.footer.yPx - 20 : page.heightPx - 96)
+/**
+ * The bottom of what takes room in `page`'s body: its text lines, tables and pictures, but not a picture text runs over
+ * or under, nor one that starts below the content bottom (in the bottom margin or the footer).
+ */
 function bodyBottomPx(page: PageLayout): number | undefined {
+  const inBody = (image: ImageBox) => image.floating?.wrap !== 'none' && image.yPx < noteBottomPx(page)
   const bottoms = [
     ...page.lines.map((line) => line.yPx + line.heightPx),
     ...bodyTables(page).map((table) => table.yPx + Math.max(0, ...table.rows.map((row) => row.yPx + row.heightPx))),
-    ...bodyImages(page).filter((image) => image.floating?.wrap !== 'none').map((image) => image.yPx + image.heightPx),
+    ...bodyImages(page).filter(inBody).map((image) => image.yPx + image.heightPx),
   ]
   return bottoms.length > 0 ? Math.max(...bottoms) : undefined
 }
@@ -2186,7 +2192,7 @@ function attachEndnotes(
 ): void {
   if (noteBlocks.length === 0) return
   const { xPx: margin, widthPx: contentWidth, topPx: startY } = endnotePlace(page)
-  const pageBottomY = page.contentBottomPx ?? (page.footer ? page.footer.yPx - 20 : page.heightPx - 96)
+  const pageBottomY = noteBottomPx(page)
   const bottomY = footnoteTop === undefined ? pageBottomY : Math.min(pageBottomY, footnoteTop)
   if (!(contentWidth > 0)) { pushNoteOverflow(page, 'endnote-overflow'); return }
 

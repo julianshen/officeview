@@ -108,3 +108,17 @@ describe('endnote page: footnote pictures are not body', () => {
     expect(endnotePages(pages)).toEqual([lastBody])
   })
 })
+
+describe.each([
+  ['with a footnote', true],
+  ['without footnotes', false],
+])('endnote page: a picture in the bottom margin (%s)', (_, footnotes) => {
+  it('a square-wrapped picture anchored to the bottom of the page does not push the endnotes off it', async () => {
+    const footnote = footnotes ? footnoteReference : ''
+    // 40 pt tall, its bottom on the page's bottom edge: it sits in the bottom margin, under the text area
+    const bottomPicture = `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:align>bottom</wp:align></wp:positionV><wp:extent cx="914400" cy="${40 * EMU_PER_PT}"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="3" name="float"/>${graphic(40)}</wp:anchor></w:drawing></w:r>`
+    const pages = layoutDocx(await endnoteDocument(paragraph(bottomPicture + run('Body') + footnote + endnoteReference), footnotes), measure)
+    expect(endnotePages(pages)).toEqual([0])
+    expect(pages[0].diagnostics ?? []).not.toContain('endnote-overflow')
+  })
+})

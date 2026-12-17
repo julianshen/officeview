@@ -15,7 +15,8 @@ documents was never measured (PR #188, "Not verified").
 1. The endnotes go on the last page with body content: a text line, a table or a picture (the flow's `pageHasBody`
    test).
 2. They start 12 px under the lowest body content on that page: text lines, tables, and pictures that take space in the
-   flow. A picture behind the text (`floating.behindDoc`) does not count.
+   flow. A picture text runs over or under (wrap `none`: behind or in front of the text) does not count, nor one that
+   starts below the content bottom (in the bottom margin or the footer: a bottom-aligned logo or signature).
 3. The PR #188 rule that a split footnote gives up its last lines so the endnotes fit uses the same page test.
 4. Layout time is measured on a large generated document with footnotes (a long table with a reference in every row,
    and many pages of text with notes), against the same document without footnotes. The table cost (O(rows²) row
