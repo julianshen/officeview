@@ -3,7 +3,7 @@ import { render, waitFor, fireEvent, act, type RenderResult } from '@testing-lib
 import { createRef, useLayoutEffect } from 'react'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { showLoader, type OfficeViewerHandle, type PresentPlatform } from '../src/components/present'
-import { sessionDeps } from '../src/slideshow/player/session'
+import { sessionDeps, type SessionController } from '../src/slideshow/player/session'
 import { ManualClock } from '../src/slideshow/clock'
 import type { Stage } from '../src/slideshow/player/stage'
 import type { ViewerController, ViewerEvent } from '../src/components/controller/types'
@@ -1237,17 +1237,17 @@ describe('legacy controller slideshow()', () => {
     test('layer() is inside the show host, outside the audience surface, the same element each call; gone and null after the show ends', async () => {
       const ui = await presenting()
       const show = ui.c.slideshow()!
-      const layer = show.layer()!
+      const layer = show.layer!()!
       expect(layer).not.toBeNull()
       expect(layer.parentElement).toBe(host())
       expect(host().querySelector('[data-officeview-show-surface]')!.contains(layer)).toBe(false)
-      expect(show.layer()).toBe(layer)
-      expect(ui.c.slideshow()!.layer()).toBe(layer)
+      expect(show.layer!()).toBe(layer)
+      expect(ui.c.slideshow()!.layer!()).toBe(layer)
       act(() => show.exit())
       await show.ended
       await settle()
       expect(layer.isConnected).toBe(false)
-      expect(show.layer()).toBeNull()
+      expect(show.layer!()).toBeNull()
       ui.unmount()
     })
 
@@ -1255,11 +1255,11 @@ describe('legacy controller slideshow()', () => {
       const ui = await presenting()
       const show = ui.c.slideshow()!
       const l = vi.fn()
-      const off = show.onSummon(l)
+      const off = show.onSummon!(l)
       expect(key(host(), 'a').defaultPrevented).toBe(true)
       expect(key(host(), 'A').defaultPrevented).toBe(true)
       expect(l).toHaveBeenCalledTimes(2)
-      const input = field(show.layer()!)
+      const input = field(show.layer!()!)
       expect(key(input, 'a').defaultPrevented).toBe(false)
       expect(l).toHaveBeenCalledTimes(2)
       off()
@@ -1278,7 +1278,7 @@ describe('legacy controller slideshow()', () => {
       act(() => show.next())
       await settle()
       expect(show.page).toBe(1)
-      const input = field(show.layer()!)
+      const input = field(show.layer!()!)
       for (const k of [' ', 'n', 'N', 'p', 'P', '3', 'Enter', 'b', 'w', 'ArrowRight']) key(input, k)
       await settle()
       expect(show.page).toBe(1)
@@ -1291,7 +1291,7 @@ describe('legacy controller slideshow()', () => {
     test('Esc in the layer: one stopped by the layer content leaves the show running; one it lets through ends the show', async () => {
       const ui = await presenting()
       const show = ui.c.slideshow()!
-      const input = field(show.layer()!)
+      const input = field(show.layer!()!)
       const own = (e: KeyboardEvent) => { if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); input.value = '' } }
       input.addEventListener('keydown', own)
       input.value = 'typing'
@@ -1313,7 +1313,7 @@ describe('legacy controller slideshow()', () => {
       act(() => { host().dispatchEvent(new Event('pointermove', { bubbles: true })) })
       expect(menu()).toBeNull()
       const l = vi.fn()
-      const off = show.onSummon(l)
+      const off = show.onSummon!(l)
       act(() => { host().dispatchEvent(new Event('pointermove', { bubbles: true })) })
       expect(menu()!.hasAttribute('data-shown')).toBe(true)
       expect(host().querySelector('[data-officeview-show-surface]')!.contains(menu())).toBe(false)
@@ -1332,10 +1332,13 @@ describe('legacy controller slideshow()', () => {
     })
 
     test('the swapped-in Presenter View holds neither the layer nor the menu, and they are hidden while it is up; the preview frame is a surface canvas', async () => {
-      const ui = await presenting()
+      const ui = await mount({ document: await deck(), __presentPlatform: showPlatform() })
+      let session!: SessionController
+      await act(async () => { session = await ui.ref.current!.present() as SessionController })
+      await settle()
       const show = ui.c.slideshow()!
-      show.onSummon(() => {})
-      const layer = show.layer()!
+      show.onSummon!(() => {})
+      const layer = show.layer!()!
       const menu = host().querySelector<HTMLElement>('[data-officeview-show-menu]')!
       key(host(), 'F5', { altKey: true })
       await settle()
@@ -1345,6 +1348,9 @@ describe('legacy controller slideshow()', () => {
       expect(swap.querySelector('[data-officeview-show-layer], [data-officeview-show-menu]')).toBeNull()
       expect(layer.hidden).toBe(true)
       expect(menu.hidden).toBe(true)
+      const frame = session.presenterSource.audienceFrame()!
+      expect(frame.tagName).toBe('CANVAS')
+      expect(host().querySelector('[data-officeview-show-surface]')!.contains(frame)).toBe(true)
       key(host(), 'F5', { altKey: true })
       await settle()
       expect(layer.hidden).toBe(false)
@@ -1358,7 +1364,7 @@ describe('legacy controller slideshow()', () => {
       const ui = await presenting()
       const show = ui.c.slideshow()!
       const box = document.createElement('div')
-      show.layer()!.append(box)
+      show.layer!()!.append(box)
       act(() => { box.dispatchEvent(new WheelEvent('wheel', { deltaY: 500, bubbles: true, cancelable: true })) })
       await settle()
       expect(show.page).toBe(0)
@@ -1372,9 +1378,9 @@ describe('legacy controller slideshow()', () => {
       const show = ui.c.slideshow()!
       ui.rerender(<OfficeDoc ref={ui.ref} document={await deck()} __presentPlatform={showPlatform()} />)
       await settle()
-      expect(show.layer()).toBeNull()
+      expect(show.layer!()).toBeNull()
       const l = vi.fn()
-      const off = show.onSummon(l)
+      const off = show.onSummon!(l)
       expect(() => off()).not.toThrow()
       expect(l).not.toHaveBeenCalled()
       ui.unmount()

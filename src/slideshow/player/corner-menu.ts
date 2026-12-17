@@ -21,7 +21,7 @@ export interface ShowSummon {
   key(e: KeyboardEvent): boolean
   /** Whether `target` is in the layer or the menu: wheel and touch there are not show input. */
   owns(target: EventTarget | null): boolean
-  /** While Presenter View covers the audience (the single-screen swap), the layer and the menu hide. */
+  /** While Presenter View covers the audience (the single-screen swap), the layer and the menu hide and `A` does not summon. */
   covered(on: boolean): void
   dispose(): void
 }
@@ -78,7 +78,7 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       }
     },
     key(e) {
-      if (disposed || !listeners.size || (e.key !== 'a' && e.key !== 'A') || e.ctrlKey || e.altKey || e.metaKey) return false
+      if (disposed || hidden || !listeners.size || (e.key !== 'a' && e.key !== 'A') || e.ctrlKey || e.altKey || e.metaKey) return false
       if ((e.target as Element | null)?.closest?.(TEXT_CONTROL)) return false
       e.preventDefault()
       summon()

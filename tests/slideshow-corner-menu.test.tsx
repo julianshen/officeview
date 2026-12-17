@@ -65,16 +65,23 @@ describe('the show layer', () => {
     expect(summon.layer()).toBeNull()
   })
 
-  it('covered (the presenter swap) hides the layer and the menu; uncovered shows them again', () => {
+  it('covered (the presenter swap) hides the layer and the menu and A does not summon; uncovered shows them and A works again', () => {
     const { host, summon } = setup()
     const layer = summon.layer()!
-    summon.onSummon(() => {})
+    const l = vi.fn()
+    summon.onSummon(l)
     summon.covered(true)
     expect(layer.hidden).toBe(true)
     expect(menu(host)!.hidden).toBe(true)
+    const e1 = key(host, 'a')
+    expect(summon.key(e1)).toBe(false)
+    expect(l).not.toHaveBeenCalled()
     summon.covered(false)
     expect(layer.hidden).toBe(false)
     expect(menu(host)!.hidden).toBe(false)
+    const e2 = key(host, 'a')
+    expect(summon.key(e2)).toBe(true)
+    expect(l).toHaveBeenCalledTimes(1)
   })
 
   it('owns its layer and menu (gestures there are not show input), not the surface', () => {
@@ -110,7 +117,7 @@ describe('the A key', () => {
   })
 
   it('from a text control (input, textarea, select, contenteditable) it does nothing; from a button it summons', () => {
-    const { host, summon } = setup()
+    const { summon } = setup()
     const l = vi.fn()
     summon.onSummon(l)
     const layer = summon.layer()!
@@ -133,7 +140,6 @@ describe('the A key', () => {
     button.dispatchEvent(e)
     expect(summon.key(e)).toBe(true)
     expect(l).toHaveBeenCalledTimes(1)
-    void host
   })
 
   it('without listeners it does nothing; after the last unsubscribe it does nothing', () => {
@@ -209,12 +215,12 @@ describe('the corner menu', () => {
     expect(item(host)!.closest('[role="menu"]')!.hasAttribute('hidden')).toBe(true)
     b.click()
     expect(b.getAttribute('aria-expanded')).toBe('true')
-    const it = item(host)!
-    expect(it.closest('[role="menu"]')!.hasAttribute('hidden')).toBe(false)
-    expect(it.textContent).toBe('Assistant')
+    const entry = item(host)!
+    expect(entry.closest('[role="menu"]')!.hasAttribute('hidden')).toBe(false)
+    expect(entry.textContent).toBe('Assistant')
     expect(menu(host)!.querySelectorAll('[role="menuitem"]')).toHaveLength(1)
-    expect(document.activeElement).toBe(it)
-    it.click()
+    expect(document.activeElement).toBe(entry)
+    entry.click()
     expect(l).toHaveBeenCalledTimes(1)
     expect(b.getAttribute('aria-expanded')).toBe('false')
   })

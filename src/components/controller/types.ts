@@ -38,14 +38,15 @@ export interface ViewerShow {
    * A container inside the show's host element, above the slide, so full screen shows what a host draws in it; made
    * on the first call, the same element after, removed when the show ends (then null). It never reaches the presenter
    * preview, a captured slide or print. It takes no pointer events itself (its content sets `pointer-events: auto`),
-   * and a key its content handles must stop propagating there, or the show acts on it (Esc exits).
+   * and a key its content handles must stop propagating there, or the show acts on it (Esc exits). Optional, as
+   * `onSummon`, so a host's mock of the show still fits.
    */
-  layer(): HTMLElement | null
+  layer?(): HTMLElement | null
   /**
    * While at least one listener is registered, `A` (no Ctrl, Alt or Meta, not in a text control) and the corner
    * menu's "Assistant" item call the listeners. After the show ended, or across a document change, a no-op.
    */
-  onSummon(listener: () => void): () => void
+  onSummon?(listener: () => void): () => void
 }
 export interface ViewerController {
   outline(): Promise<ViewerOutline | ViewerError>
