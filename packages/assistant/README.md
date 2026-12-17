@@ -429,10 +429,10 @@ reads on its own (that is what reduced motion shows):
 
 | State | Still frame | Motion (none with reduced motion) |
 | --- | --- | --- |
-| `idle` | relaxed smile, arms at rest | every 9 s a short sway of about 1° and a 1 px lift; a blink on a separate 7 s cycle |
+| `idle` | relaxed smile, arms at rest | every 9 s a short sway of 1–1.5° with a 1 px lift; a blink on a separate 7 s cycle |
 | `listening` | eyes looking up, arms lifted a little, two listening strokes by the eraser | the strokes pulse in a 1.4 s loop |
 | `thinking` | three rising thought dots | the dots rise and brighten in a staggered 1.4 s loop |
-| `working` | the pencil leans over a small graphite scribble | a lean of about 2° every 560 ms; the scribble traces in 1.1 s |
+| `working` | the pencil leans over a small graphite scribble | a 2° lean, back and forth every 560 ms; the scribble traces in 1.1 s |
 | `pointing` | short rays by the point, turned toward `point` (left, up or down); the pencil and its face stay upright | the rays pulse every 1.2 s; a change of `point` turns them over 320 ms |
 | `done` | the smile becomes a check, and a star appears by the eraser | the star pops once (520 ms), then rests |
 | `unsure` | concerned brows, a wavy mouth and a question bubble (a thoughtful question, not alarm) | the bubble fades in (200 ms); no loop |
