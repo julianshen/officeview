@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILD_MARKER, PEER, UI_PEERS, buildPackage, bundleImports, emitOfficeviewTypes, uiBundleProblems } from './build-package'
+import { BUILD_MARKER, PEER, UI_PEERS, buildPackage, bundleImports, bundleModules, coreBundleProblems, emitOfficeviewTypes, uiBundleProblems } from './build-package'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
@@ -206,18 +206,17 @@ function checkDeclarations(installed: string): string {
     }
   }
   if (!/from 'officeview'/.test(readFileSync(join(dist, 'types.d.ts'), 'utf8'))) throw new Error(`dist/types.d.ts does not import from '${PEER}'`)
-  const markers = (js: string): string[] => [...js.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map(([, path]) => path)
   const js = readFileSync(join(dist, 'index.js'), 'utf8')
-  if (/\bfrom\s*['"]|\bimport\s*['"(]|\brequire\s*\(/.test(js)) throw new Error('dist/index.js imports a module at run time')
-  if (/['"]bun:/.test(js)) throw new Error('dist/index.js names a bun: module')
-  const modules = markers(js)
+  const coreProblems = coreBundleProblems(js)
+  if (coreProblems.length > 0) throw new Error(`dist/index.js: ${coreProblems.join('; ')}`)
+  const modules = bundleModules(js)
   const foreign = modules.filter(path => !path.startsWith('packages/assistant/src/') || path.startsWith('packages/assistant/src/ui/'))
   if (modules.length === 0 || foreign.length > 0) throw new Error(`dist/index.js bundles modules outside the core's sources: ${foreign.join(', ') || '(no module markers found)'}`)
   const ui = readFileSync(join(dist, 'ui.js'), 'utf8')
   const uiImports = bundleImports(ui)
   const problems = uiBundleProblems(ui)
   if (problems.length > 0) throw new Error(`dist/ui.js: ${problems.join('; ')}`)
-  const uiModules = markers(ui)
+  const uiModules = bundleModules(ui)
   const uiForeign = uiModules.filter(path => !path.startsWith('packages/assistant/src/') || path === 'packages/assistant/src/index.ts')
   if (!uiModules.some(path => path.startsWith('packages/assistant/src/ui/')) || uiForeign.length > 0) throw new Error(`dist/ui.js bundles modules outside packages/assistant/src: ${uiForeign.join(', ') || '(no ui module markers found)'}`)
   return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}', ${reactImports} of React under dist/ui/; dist/index.js imports nothing and bundles only ${modules.length} core modules; dist/ui.js imports only ${[...new Set(uiImports)].join(', ')}, defines no tools engine, and bundles only ${new Set(uiModules).size} package modules`

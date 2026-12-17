@@ -38,14 +38,20 @@ export const BUILD_MARKER_CONTENT = 'built by packages/assistant/scripts/build-p
 /** The only bare module the published core declarations may import. */
 export const PEER = 'officeview'
 
-/** The bare modules the UI (dist/ui.js and the declarations under dist/ui/) may import besides the peer. */
+/** The bare modules the UI's declarations (under dist/ui/) may import besides the peer. */
 export const UI_PEERS: readonly string[] = ['react', 'react/jsx-runtime', 'react-dom']
 
 /** How dist/ui.js imports the core entry (dist/index.js). */
 export const CORE_IMPORT = './index.js'
 
-/** Functions of the tools engine; dist/ui.js gets them from the core entry and must not define them. */
-const ENGINE_FUNCTIONS = ['createDocumentTools', 'createRun', 'createQueue', 'createDefinitions', 'validateInput']
+/** Everything dist/ui.js may import at run time. */
+export const UI_BUNDLE_IMPORTS: readonly string[] = [CORE_IMPORT, 'react', 'react/jsx-runtime']
+
+/** The core modules dist/ui.js may carry: the helpers src/ui imports directly. Any other core module is the engine. */
+export const UI_CORE_MODULES: readonly string[] = ['watch.ts', 'errors.ts', 'run.ts', 'tools/cut.ts', 'tools/slideshow.ts'].map(m => `packages/assistant/src/${m}`)
+
+/** Names the tools engine defines; dist/ui.js gets the engine from the core entry and must not define them. */
+const ENGINE_NAMES = ['createDocumentTools', 'createRun', 'createQueue', 'createDefinitions', 'resolveLimits', 'validateInput', 'getOutline', 'getText', 'getCells', 'search', 'showMatch', 'goTo', 'slideshow', 'HANDLERS']
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
@@ -217,38 +223,172 @@ interface BunPlugin {
   setup(build: { onResolve(options: { filter: RegExp }, callback: (args: { path: string; importer: string }) => { path: string; external: boolean } | undefined): void }): void
 }
 
-/** Resolves the UI's imports of the core entry (src/index.ts) to the published core bundle, so the UI does not bundle it. */
+/** What a relative import of `path` from `importer` resolves to when it names the core entry (src/index.ts), else undefined. */
+export function coreEntryTarget(path: string, importer: string): string | undefined {
+  if (!path.startsWith('./') && !path.startsWith('../')) return undefined
+  const target = resolve(dirname(importer), path).replace(/\.ts$/, '')
+  return target === join(srcDir, 'index') ? CORE_IMPORT : undefined
+}
+
+/** Resolves the UI's imports of the core entry to the published core bundle, so the UI does not bundle it. */
 const coreEntryExternal: BunPlugin = {
   name: 'assistant-core-entry',
   setup(build) {
     build.onResolve({ filter: /^\.{1,2}\/(.*\/)?index(\.ts)?$/ }, ({ path, importer }) => {
-      const target = resolve(dirname(importer), path).replace(/\.ts$/, '')
-      return target === join(srcDir, 'index') ? { path: CORE_IMPORT, external: true } : undefined
+      const target = coreEntryTarget(path, importer)
+      return target === undefined ? undefined : { path: target, external: true }
     })
   },
 }
 
-/** The specifiers of a bundle's static imports. */
+const REGEX_FOLLOWS = new Set([...'(,=:[!&|?{};+-*%<>~^'])
+const REGEX_KEYWORDS = /\b(return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/
+
+/**
+ * The code of a bundle with every string, template, regular expression and comment blanked: a string or template
+ * becomes "S<n>" (its text is strings[n]), a regular expression /R/, a comment a space. Line breaks are kept.
+ */
+export function codeOf(js: string): { code: string; strings: string[] } {
+  const strings: string[] = []
+  let code = ''
+  let i = 0
+  const stack: number[] = []
+  const lastSignificant = (): string => code.replace(/\s+$/, '')
+  const blankString = (text: string) => {
+    code += `"S${strings.length}"`
+    strings.push(text)
+  }
+  const template = (): void => {
+    let text = ''
+    i++
+    while (i < js.length) {
+      const c = js[i]
+      if (c === '\\') { text += js.slice(i, i + 2); i += 2; continue }
+      if (c === '`') { i++; break }
+      if (c === '$' && js[i + 1] === '{') {
+        blankString(text)
+        text = ''
+        code += '+('
+        i += 2
+        stack.push(0)
+        return
+      }
+      text += c
+      i++
+    }
+    blankString(text)
+  }
+  while (i < js.length) {
+    const c = js[i]
+    const next = js[i + 1]
+    if (c === '/' && next === '/') {
+      while (i < js.length && js[i] !== '\n') i++
+      code += ' '
+    } else if (c === '/' && next === '*') {
+      const close = js.indexOf('*/', i + 2)
+      const end = close === -1 ? js.length : close + 2
+      code += js.slice(i, end).replace(/[^\n]/g, '').padStart(1, ' ')
+      i = end
+    } else if (c === '"' || c === "'") {
+      let text = ''
+      i++
+      while (i < js.length && js[i] !== c && js[i] !== '\n') {
+        if (js[i] === '\\') { text += js[i + 1] ?? ''; i += 2; continue }
+        text += js[i]
+        i++
+      }
+      i++
+      blankString(text)
+    } else if (c === '`') {
+      template()
+    } else if (c === '}' && stack.length > 0 && stack[stack.length - 1] === 0) {
+      stack.pop()
+      code += ')+'
+      template()
+    } else if (c === '/') {
+      const before = lastSignificant()
+      const last = before[before.length - 1]
+      if (last === undefined || REGEX_FOLLOWS.has(last) || REGEX_KEYWORDS.test(before)) {
+        i++
+        let inClass = false
+        while (i < js.length && js[i] !== '\n') {
+          if (js[i] === '\\') { i += 2; continue }
+          if (js[i] === '[') inClass = true
+          else if (js[i] === ']') inClass = false
+          else if (js[i] === '/' && !inClass) break
+          i++
+        }
+        i++
+        while (i < js.length && /[a-z]/i.test(js[i])) i++
+        code += '/R/'
+      } else {
+        code += c
+        i++
+      }
+    } else {
+      if (stack.length > 0) {
+        if (c === '{') stack[stack.length - 1]++
+        else if (c === '}') stack[stack.length - 1]--
+      }
+      code += c
+      i++
+    }
+  }
+  return { code, strings }
+}
+
+const IMPORT_FROM = /^import\b[^;"]*?\bfrom\s*"S(\d+)";?[ \t]*$/gm
+
+/** The specifiers of a bundle's top-level static `import … from` statements, ignoring comments and strings. */
 export function bundleImports(js: string): string[] {
-  return [...js.matchAll(/^import\b[^;'"]*?\bfrom\s*(['"])([^'"]+)\1;?$/gm)].map(([, , spec]) => spec)
+  const { code, strings } = codeOf(js)
+  return [...code.matchAll(IMPORT_FROM)].map(([, n]) => strings[Number(n)])
+}
+
+/** Problems shared by both bundles: imports other than a top-level `import … from`, re-exports, dynamic loading. */
+function loadingProblems(code: string): string[] {
+  const problems: string[] = []
+  if (/\bimport\s*"S\d+"/.test(code)) problems.push('it imports a module for its side effects')
+  if (/\bimport\s*\(|\brequire\s*\(/.test(code)) problems.push('it loads a module dynamically')
+  if (/\bexport\b[^;]*?\bfrom\s*"S\d+"/.test(code)) problems.push('it re-exports a module')
+  const froms = (code.match(/\bfrom\s*"S\d+"/g) ?? []).length
+  const imports = [...code.matchAll(IMPORT_FROM)].length
+  const reexports = (code.match(/\bexport\b[^;]*?\bfrom\s*"S\d+"/g) ?? []).length
+  if (froms !== imports + reexports) problems.push(`it has ${froms - imports - reexports} imports that are not a top-level static import`)
+  return problems
+}
+
+/** The module markers (`// <path>` lines) of a bundle. */
+export function bundleModules(js: string): string[] {
+  return [...js.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map(([, path]) => path)
+}
+
+/** What is wrong with a core bundle, or nothing: it may import nothing at run time. */
+export function coreBundleProblems(js: string): string[] {
+  const { code } = codeOf(js)
+  const problems = loadingProblems(code)
+  if ([...code.matchAll(IMPORT_FROM)].length > 0) problems.push('it imports a module at run time; the package has no runtime dependency')
+  return problems
 }
 
 /**
- * What is wrong with a UI bundle, or nothing: it may import only UI_PEERS and the core entry (which it must import),
- * each by a top-level static `import … from`, and must not define the tools engine or load anything dynamically.
+ * What is wrong with a UI bundle (module markers already relative to the repo), or nothing. It may import only
+ * UI_BUNDLE_IMPORTS, each by a top-level static `import … from`, and must import the core entry. It must not load
+ * anything dynamically or for its side effects, re-export, use the development JSX runtime, carry a core module other
+ * than UI_CORE_MODULES, or define an engine name.
  */
 export function uiBundleProblems(js: string): string[] {
-  const problems: string[] = []
-  const imports = bundleImports(js)
-  const stray = imports.filter(spec => spec !== CORE_IMPORT && !UI_PEERS.includes(spec))
-  if (stray.length > 0) problems.push(`it imports ${stray.join(', ')}; it may import only ${[...UI_PEERS, CORE_IMPORT].join(', ')}`)
+  const { code, strings } = codeOf(js)
+  const problems = loadingProblems(code)
+  const imports = [...code.matchAll(IMPORT_FROM)].map(([, n]) => strings[Number(n)])
+  const stray = imports.filter(spec => !UI_BUNDLE_IMPORTS.includes(spec))
+  if (stray.length > 0) problems.push(`it imports ${stray.join(', ')}; it may import only ${UI_BUNDLE_IMPORTS.join(', ')}`)
   if (!imports.includes(CORE_IMPORT)) problems.push(`it does not import the core entry ${CORE_IMPORT}`)
-  const statements = (js.match(/\bfrom\s*['"]/g) ?? []).length
-  if (statements !== imports.length) problems.push(`it has ${statements - imports.length} imports that are not a top-level static import`)
-  if (/\bimport\s*['"(]|\brequire\s*\(|['"]bun:/.test(js)) problems.push('it loads a module dynamically or for its side effects')
-  if (/jsxDEV|jsx-dev-runtime/.test(js)) problems.push('it uses the development JSX runtime')
-  const engine = ENGINE_FUNCTIONS.filter(name => new RegExp(`\\bfunction\\s+${name}\\b`).test(js))
+  if (/\bjsxDEV\b/.test(code) || strings.some(text => text.includes('jsx-dev-runtime'))) problems.push('it uses the development JSX runtime')
+  const engine = ENGINE_NAMES.filter(name => new RegExp(`\\b(function\\*?|var|let|const|class)\\s+${name}\\b`).test(code))
   if (engine.length > 0) problems.push(`it defines ${engine.join(', ')}, which the core entry provides`)
+  const engineModules = [...new Set(bundleModules(js))].filter(m => !m.startsWith('packages/assistant/src/ui/') && !UI_CORE_MODULES.includes(m))
+  if (engineModules.length > 0) problems.push(`it carries ${engineModules.join(', ')}, which the core entry provides`)
   return problems
 }
 
@@ -277,13 +417,6 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
   const chunks = result.outputs.filter(output => output.kind === 'entry-point')
   if (chunks.length !== 1 || result.outputs.length !== 1) throw new Error(`Bun.build wrote ${result.outputs.length} outputs for ${entry}; expected one entry point`)
   const bundled = await chunks[0].text()
-  const imports = bundleImports(bundled)
-  if (entry === 'index') {
-    if (/\bfrom\s*['"]|\bimport\s*['"(]|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the core bundle imports a module at run time; the package has no runtime dependency')
-  } else {
-    const problems = uiBundleProblems(bundled)
-    if (problems.length > 0) throw new Error(`the UI bundle is wrong: ${problems.join('; ')}`)
-  }
   const modules: string[] = []
   const js = bundled.replace(/^\/\/ (\S+\.tsx?)$/gm, (_line, path: string) => {
     const source = relative(repoRoot, resolve(process.cwd(), path)).split(sep).join('/')
@@ -295,8 +428,10 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
   if (entry === 'ui' && modules.includes('packages/assistant/src/index.ts')) throw new Error('the UI bundle contains the core entry instead of importing it')
   if (entry === 'index' && modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the core bundle contains UI modules')
   if (modules.length === 0) throw new Error(`the ${entry} bundle has no module markers`)
+  const problems = entry === 'index' ? coreBundleProblems(js) : uiBundleProblems(js)
+  if (problems.length > 0) throw new Error(`the ${entry} bundle is wrong: ${problems.join('; ')}`)
   writeFileSync(outFile, js)
-  return { imports, modules }
+  return { imports: bundleImports(js), modules }
 }
 
 export async function buildPackage(outDir: string, opts: { officeviewTypes?: string } = {}): Promise<{ files: string[]; bytes: number }> {
