@@ -116,6 +116,19 @@ describe('the A key', () => {
     expect(l).toHaveBeenCalledTimes(2)
   })
 
+  it('during an IME composition it does not summon and leaves the key alone', () => {
+    const { host, summon } = setup()
+    const l = vi.fn()
+    summon.onSummon(l)
+    for (const init of [{ isComposing: true }, { keyCode: 229 }] as KeyboardEventInit[]) {
+      const e = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true, ...init })
+      host.dispatchEvent(e)
+      expect(summon.key(e)).toBe(false)
+      expect(e.defaultPrevented).toBe(false)
+    }
+    expect(l).not.toHaveBeenCalled()
+  })
+
   it('from a text control (input, textarea, select, contenteditable) it does nothing; from a button outside the layer it summons', () => {
     const { host, summon } = setup()
     const l = vi.fn()

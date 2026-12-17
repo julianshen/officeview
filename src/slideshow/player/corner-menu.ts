@@ -7,7 +7,7 @@
  *   sets its own. A key whose target is in the layer is never show input, except Esc; content that handles Esc
  *   stops its propagation, so the start's Esc-to-exit never hears it. In full screen the browser's own Esc still
  *   leaves full screen, and that ends the show.
- * - `A` (no Ctrl, Alt or Meta, not typed into a text control) calls the summon listeners; a held `A` repeats nothing.
+ * - `A` (no Ctrl, Alt or Meta, not typed into a text control, not part of an IME composition) calls the summon listeners; a held `A` repeats nothing.
  * - The corner menu exists only while a listener does: a button bottom-left that shows on pointer movement, hides
  *   after `MENU_HIDE_MS` idle or when the pointer leaves the show, stays while focused or under the pointer, and
  *   opens one "Assistant" item. The button keeps only Enter and Space; other keys reach the show.
@@ -122,7 +122,7 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       }
     },
     key(e) {
-      if (disposed || hidden || !listeners.size || (e.key !== 'a' && e.key !== 'A') || e.ctrlKey || e.altKey || e.metaKey) return false
+      if (disposed || hidden || !listeners.size || (e.key !== 'a' && e.key !== 'A') || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229) return false
       const t = e.target as Element | null
       if (t?.closest?.(TEXT_CONTROL) || (layer && layer.contains(t))) return false
       e.preventDefault()
