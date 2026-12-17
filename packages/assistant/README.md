@@ -302,9 +302,13 @@ type AssistantMessage =
   `result` is the tool's result as returned (already capped). An assistant entry's `text` is its text chunks joined.
 - `signal` aborts only on Stop or when the conversation ends (unmount, or a new `viewer` or `limits`). A turn that
   ends `done` or `failed` does not abort it.
-- **Stop** aborts `signal`, calls `return()` on your iterator, ends the turn `stopped` and disposes the turn's tools:
-  later calls through them answer `{ error: 'stopped' }`, add no step and never move the view. The next turn gets fresh
-  tools.
+- **Stop** aborts `signal`, calls `return()` on your iterator (and never pulls it again), ends the turn `stopped` and
+  disposes the turn's tools: later calls through them answer `{ error: 'stopped' }`, add no step and never move the
+  view. The next turn gets fresh tools. A tool call the controller has already started (for example a search waiting
+  for the text index) completes its own move after Stop; later calls do nothing. A show whose Start was clicked before
+  Stop still opens, but nothing about it reaches the conversation.
+- A "Start slideshow" prompt belongs to the viewer it was made for. If the ref points at another viewer by the time
+  the person clicks, nothing is started, the prompt closes and `start` answers `needs-user`.
 - An agent that throws or rejects ends the turn `failed` and shows "The assistant ran into a problem." The thrown value
   goes to `onError` only, because it may carry provider details. An agent that returns no text ends the turn `done`,
   showing only its steps.
