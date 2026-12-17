@@ -1549,7 +1549,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     previousEndY = y
     if (flow && !nextContinues) {
       // The endnotes follow the body on its last page: a footnote split there makes room for them.
-      if (sectionIndex === document.sections.length - 1 && flow.pending() && page.lines.length > 0) {
+      if (sectionIndex === document.sections.length - 1 && flow.pending() && pageHoldsBody(page)) {
         const blocks = referencedEndnoteBlocks(pages, document)
         if (blocks.length > 0) flow.yieldTo(measureEndnotes(page, blocks, measure, defaults, imageIndex, math).bottomPx)
       }
@@ -1573,7 +1573,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
   }
   // The endnotes go on the last page with body (pages of footnote text only may follow it), above its footnotes.
   let endnotePage = pages[pages.length - 1]
-  if (flow) for (const candidate of pages) if (candidate.lines.length > 0) endnotePage = candidate
+  if (flow) for (const candidate of pages) if (pageHoldsBody(candidate)) endnotePage = candidate
   if (endnotePage) attachEndnotesToPages(endnotePage, referencedEndnoteBlocks(pages, document), flow?.areaTopPx(endnotePage), measure, defaults, imageIndex, math)
   refreshRepeatedImages(pages, measure, totalPages)
   return pages
@@ -2070,10 +2070,16 @@ function createFootnoteFlow(
         const dy = y - unit.top
         for (const e of unit.entries) {
           lines.push(shiftLineY(e.line, dy))
-          for (const box of e.images) target.images.push({ ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) })
+          for (const box of e.images) {
+            const shifted = { ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) }
+            footnoteBoxes.add(shifted)
+            target.images.push(shifted)
+          }
         }
         if (unit.table) {
-          target.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
+          const shifted = { ...unit.table.box, yPx: unit.table.box.yPx + dy }
+          footnoteBoxes.add(shifted)
+          target.tables.push(shifted)
           if (unit.table.truncated) report([unit])
         }
         y += unit.heightPx
@@ -2115,12 +2121,28 @@ function referencedEndnoteBlocks(pages: PageLayout[], document: DocxDocument): D
   return noteBlocks
 }
 
+/** The picture and table boxes a footnote area put on its page: footnote text, not body. */
+const footnoteBoxes = new WeakSet<ImageBox | TableBox>()
+/** The pictures of `page`'s body: not those of its footnotes, header or footer. */
+const bodyImages = (page: PageLayout): ImageBox[] => page.images.filter((image) => !image.repeated && !footnoteBoxes.has(image))
+const bodyTables = (page: PageLayout): TableBox[] => page.tables.filter((table) => !footnoteBoxes.has(table))
+/** Whether `page` holds body: a text line, a table or a picture. */
+const pageHoldsBody = (page: PageLayout): boolean => page.lines.length > 0 || bodyTables(page).length > 0 || bodyImages(page).length > 0
+/** The bottom of what takes room in `page`'s body: its text lines, tables and pictures, but not a picture text runs over or under. */
+function bodyBottomPx(page: PageLayout): number | undefined {
+  const bottoms = [
+    ...page.lines.map((line) => line.yPx + line.heightPx),
+    ...bodyTables(page).map((table) => table.yPx + Math.max(0, ...table.rows.map((row) => row.yPx + row.heightPx))),
+    ...bodyImages(page).filter((image) => image.floating?.wrap !== 'none').map((image) => image.yPx + image.heightPx),
+  ]
+  return bottoms.length > 0 ? Math.max(...bottoms) : undefined
+}
+
 /** Where the endnotes go on `page`: their column, and the top they start at (12 px under the body). */
 function endnotePlace(page: PageLayout): { xPx: number; widthPx: number; topPx: number } {
   const xPx = page.footer?.margins?.left ?? 96
   const widthPx = page.widthPx - xPx - (page.footer?.margins?.right ?? 96)
-  const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : xPx
-  return { xPx, widthPx, topPx: lowestBodyY + 12 }
+  return { xPx, widthPx, topPx: (bodyBottomPx(page) ?? xPx) + 12 }
 }
 
 const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
