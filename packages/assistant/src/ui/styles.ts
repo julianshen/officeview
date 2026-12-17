@@ -368,6 +368,15 @@ export const ASSISTANT_CSS = `
   right: max(16px, env(safe-area-inset-right, 0px));
   bottom: max(16px, env(safe-area-inset-bottom, 0px));
   display: flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.ov-assistant .ov-assistant-inshow-pencil:focus-visible {
+  outline: 2px solid var(--ov-color-ring, #71717a);
+  outline-offset: 2px;
 }
 .ov-assistant .ov-assistant-callout {
   position: absolute;

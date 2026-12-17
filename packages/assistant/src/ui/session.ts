@@ -673,6 +673,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       if (current) end(current, 'stopped')
       tools?.dispose()
       tools = null
+      const offered = stage !== null
       releaseShow()
       watch.dispose()
       for (const cap of reacquireTimers) clearTimer(cap)
@@ -680,6 +681,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       if (timer !== undefined) clearTimer(timer)
       timer = undefined
       timerUntil = undefined
+      if (offered) emit()
     },
   }
 }

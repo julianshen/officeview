@@ -246,7 +246,10 @@ the portal that puts the in-show assistant inside a running slideshow. Only `/ui
 the core entry, so a page that uses both gets one copy of the tools.
 
 In a full-screen slideshow, a browser without Keyboard Lock leaves full screen on Esc, which ends the show; use the
-callout's × or press `A` to hide the in-show assistant. Importing and server rendering touch neither `document`
+callout's ×, click the in-show pencil, or press `A` with focus outside the input (on the show or on a callout button)
+to hide the in-show assistant. With `placement="docked"` the panel stays beside an in-window show while the in-show
+assistant is up; both show the same conversation, and a message sent while a turn runs is ignored. One
+`OfficeAssistant` per viewer is supported: two would each open a callout in the show and share its Keyboard Lock. Importing and server rendering touch neither `document`
 nor `window`; the stylesheet is injected in an effect.
 
 ### Host rules

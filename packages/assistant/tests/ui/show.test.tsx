@@ -4,10 +4,10 @@
  * a real host element and layer (helpers.ts fakeShow).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode } from 'react'
 import type { ViewerController } from 'officeview'
-import { createAssistantSession, OfficeAssistant, STOPPED_TEXT } from '../../src/ui/index'
+import { createAssistantSession, DOCUMENT_CHANGED_TEXT, OfficeAssistant, STOPPED_TEXT } from '../../src/ui/index'
 import { ASSISTANT_CSS } from '../../src/ui/styles'
 import type { Agent } from '../../src/ui/index'
 import { fakeViewer } from '../fake'
@@ -181,6 +181,19 @@ describe('session: the running show', () => {
     expect(show.summoners()).toBe(0)
     expect(session.show()).toBeNull()
     session.dispose()
+  })
+
+  it('dispose tells subscribers the show is gone', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    const seen: unknown[] = []
+    session.subscribe(() => seen.push(session.show()))
+    session.dispose()
+    expect(session.show()).toBeNull()
+    expect(seen).toEqual([null])
   })
 
   it('keeps one controller listener for the document and the show', async () => {
@@ -460,21 +473,147 @@ describe('in-show callout', () => {
     expect(live.textContent).toBe('First part. Second part.')
   })
 
+  it('A on the callout buttons hides it; a repeated or modified A does not', async () => {
+    const v = deckViewer()
+    const never = deferred<void>()
+    const agent: Agent = async function* () {
+      yield 'on it'
+      await never.promise
+    }
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const close = within(callout(show)).getByRole('button', { name: 'Hide assistant' })
+    fireEvent.keyDown(close, { key: 'a', repeat: true })
+    fireEvent.keyDown(close, { key: 'a', ctrlKey: true })
+    fireEvent.keyDown(close, { key: 'A', metaKey: true })
+    await settle()
+    expect(callout(show)).toBeTruthy()
+    fireEvent.keyDown(close, { key: 'A' })
+    await settle()
+    expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
+    expect(show.hostKeys).toEqual([])
+    await summon(show)
+    const sendButton = within(callout(show)).getByRole('button', { name: 'Send' })
+    fireEvent.keyDown(sendButton, { key: 'a' })
+    await settle()
+    expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'go' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    const stop = within(callout(show)).getByRole('button', { name: 'Stop' })
+    fireEvent.keyDown(stop, { key: 'a' })
+    await settle()
+    expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
+    expect(show.hostKeys).toEqual([])
+  })
+
+  it('the in-show pencil takes clicks and hides the callout', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const pencil = within(layerOf(show)).getByRole('button', { name: /^Assistant/ })
+    fireEvent.click(pencil)
+    await settle()
+    expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
+    expect(ASSISTANT_CSS).toMatch(/\.ov-assistant \.ov-assistant-inshow-pencil \{[^}]*pointer-events: auto/)
+  })
+
+  it('after a document change the callout shows the divider, not the old reply', async () => {
+    const a = deckViewer()
+    const b = deckViewer()
+    await mount(<OfficeAssistant viewer={a.ref} agent={says('Old deck answer.')} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Assistant/ }))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'q' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await settle()
+    await act(async () => {
+      a.swapTo(b)
+      await flush()
+    })
+    const show = fakeShow()
+    await startShow(b, show)
+    await summon(show)
+    const live = callout(show).querySelector('[aria-live="polite"]') as HTMLElement
+    expect(live.textContent).toBe(DOCUMENT_CHANGED_TEXT)
+  })
+
+  it('docked: the panel stays beside the show while summoned, with the same conversation', async () => {
+    const turns: string[] = []
+    const never = deferred<void>()
+    const agent: Agent = async function* ({ message }) {
+      turns.push(message)
+      yield 'Thinking about it.'
+      await never.promise
+    }
+    const v = deckViewer()
+    const { container } = await mount(<OfficeAssistant viewer={v.ref} agent={agent} placement="docked" />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const panel = container.querySelector('section.ov-assistant-panel') as HTMLElement
+    expect(panel).toBeTruthy()
+    fireEvent.change(calloutInput(show), { target: { value: 'from the show' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    const log = within(panel).getByRole('log')
+    expect(within(log).getByText('from the show')).toBeTruthy()
+    expect(within(log).getByText('Thinking about it.')).toBeTruthy()
+    const docked = within(panel).getByRole('textbox')
+    fireEvent.change(docked, { target: { value: 'second' } })
+    fireEvent.keyDown(docked, { key: 'Enter' })
+    await settle()
+    expect(turns).toEqual(['from the show'])
+    expect(callout(show)).toBeTruthy()
+  })
+
+  it('a start prompt pending when the show starts by other means clears, and the turn goes on in the callout', async () => {
+    const v = deckViewer()
+    const results: unknown[] = []
+    const agent: Agent = async function* ({ tools }) {
+      results.push(await tools.run('slideshow', { action: 'start' }))
+      yield 'The show is on.'
+    }
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Assistant/ }))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'present' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await settle()
+    expect(screen.getByRole('button', { name: 'Start slideshow' })).toBeTruthy()
+    const show = fakeShow(2)
+    await startShow(v, show)
+    await summon(show)
+    await waitFor(() => expect(results.length).toBe(1), { timeout: 2000 })
+    await settle()
+    expect(results[0]).toEqual({ slide: 3, presenting: true })
+    const live = callout(show).querySelector('[aria-live="polite"]') as HTMLElement
+    expect(live.textContent).toBe('The show is on.')
+    await endShow(v, show)
+    fireEvent.click(screen.getByRole('button', { name: /^Assistant/ }))
+    expect(screen.queryByRole('button', { name: 'Start slideshow' })).toBeNull()
+  })
+
   it('the floating pencil hides while the callout is up; leaving the show removes the portal and the pencil returns', async () => {
     const v = deckViewer()
     await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
     const show = fakeShow()
     await startShow(v, show)
-    expect(screen.getByRole('button', { name: /^Assistant/ })).toBeTruthy()
+    expect(document.querySelector('.ov-assistant-launcher')).toBeTruthy()
     await summon(show)
-    expect(screen.queryByRole('button', { name: /^Assistant/ })).toBeNull()
+    expect(document.querySelector('.ov-assistant-launcher')).toBeNull()
     const layer = layerOf(show)
     await endShow(v, show)
     expect(layer.isConnected).toBe(false)
     expect(layer.childElementCount).toBe(0)
     expect(show.summoners()).toBe(0)
     expect(document.querySelector('.ov-assistant-callout')).toBeNull()
-    expect(screen.getByRole('button', { name: /^Assistant/ })).toBeTruthy()
+    expect(document.querySelector('.ov-assistant-launcher')).toBeTruthy()
   })
 
   it('a new show after the last one ended registers again and starts hidden', async () => {

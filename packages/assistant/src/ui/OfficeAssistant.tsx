@@ -6,9 +6,9 @@ import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
 import { createAssistantSession, type AssistantSession, type InShow, type SlideshowPrompt } from './session'
 import { ShowCallout } from './ShowCallout'
-import { describeStep, errorCode, isDeclined } from './steps'
+import { DOCUMENT_CHANGED_TEXT, STOPPED_TEXT, StepLine } from './StepLine'
 import { useAssistantStyles, useClientLayoutEffect } from './styles'
-import type { Agent, AssistantPart, SessionMessage } from './types'
+import type { Agent, SessionMessage } from './types'
 
 export type AssistantTheme = 'light' | 'dark' | 'system'
 export type AssistantPlacement = 'floating' | 'docked'
@@ -33,8 +33,7 @@ export interface OfficeAssistantProps {
   className?: string
 }
 
-export const DOCUMENT_CHANGED_TEXT = 'A different document is open now'
-export const STOPPED_TEXT = 'Stopped.'
+export { DOCUMENT_CHANGED_TEXT, STOPPED_TEXT }
 
 /** Every limit, once: the record's type makes a new DocumentToolsLimits field a compile error until it is listed. */
 const LIMIT_FIELDS: Record<keyof DocumentToolsLimits, true> = { textChars: true, searchMatches: true, snippetChars: true, cells: true, outlineItems: true, slideshowStartMs: true }
@@ -83,20 +82,6 @@ function useInheritedTheme(node: { readonly current: Element | null }, own: Assi
     return () => observer.disconnect()
   }, [node, own])
   return own ?? inherited
-}
-
-function StepLine({ part }: { part: Extract<AssistantPart, { type: 'step' }> }) {
-  const failed = errorCode(part.step.result) !== undefined && !isDeclined(part.step.result)
-  const outcome = part.phase === 'running' ? 'running' : failed ? 'error' : 'done'
-  const glyph = outcome === 'running' ? '○' : outcome === 'done' ? '✓' : '!'
-  return (
-    <p className="ov-assistant-step" data-outcome={outcome}>
-      <span className="ov-assistant-glyph" aria-hidden="true">
-        {glyph}
-      </span>
-      <span>{describeStep(part.step, part.phase)}</span>
-    </p>
-  )
 }
 
 function Message({ message }: { message: SessionMessage }) {
@@ -361,7 +346,6 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
         title={title}
         placeholder={placeholder}
         theme={themeValue}
-        stoppedText={STOPPED_TEXT}
       />
     ) : null
 
