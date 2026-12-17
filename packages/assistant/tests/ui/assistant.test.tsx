@@ -803,4 +803,21 @@ describe('fix round 1', () => {
       if (placement === 'floating') expect(screen.queryByRole('dialog')).toBeNull()
     })
   }
+
+  it('a declined "Not now" step reads as done, not as an error', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={async ({ tools }) => {
+      await tools.run('slideshow', { action: 'start' })
+      return ''
+    }} />)
+    const dialog = await openPopover()
+    await send('present')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Not now' }))
+    await act(async () => {
+      await flush()
+    })
+    const line = within(dialog).getByText('You chose not to start the slideshow').closest('.ov-assistant-step') as HTMLElement
+    expect(line.getAttribute('data-outcome')).toBe('done')
+    expect(line.querySelector('.ov-assistant-glyph')?.textContent).toBe('✓')
+  })
 })

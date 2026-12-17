@@ -5,7 +5,7 @@ import type { DocumentToolsLimits } from '../types'
 import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
 import { createAssistantSession, type AssistantSession, type SlideshowPrompt } from './session'
-import { describeStep, errorCode } from './steps'
+import { describeStep, errorCode, isDeclined } from './steps'
 import { useAssistantStyles, useClientLayoutEffect } from './styles'
 import type { Agent, AssistantPart, SessionMessage } from './types'
 
@@ -85,7 +85,8 @@ function useInheritedTheme(node: { readonly current: Element | null }, own: Assi
 }
 
 function StepLine({ part }: { part: Extract<AssistantPart, { type: 'step' }> }) {
-  const outcome = part.phase === 'running' ? 'running' : errorCode(part.step.result) === undefined ? 'done' : 'error'
+  const failed = errorCode(part.step.result) !== undefined && !isDeclined(part.step.result)
+  const outcome = part.phase === 'running' ? 'running' : failed ? 'error' : 'done'
   const glyph = outcome === 'running' ? '○' : outcome === 'done' ? '✓' : '!'
   return (
     <p className="ov-assistant-step" data-outcome={outcome}>
