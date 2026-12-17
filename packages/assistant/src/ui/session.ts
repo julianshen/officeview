@@ -80,12 +80,16 @@ function iteratorFactory(value: unknown): ((this: unknown) => AsyncIterator<unkn
 }
 
 /**
- * Gives a promise reply a no-op rejection handler, so a reply the session abandons never reports an unhandled
- * rejection; awaiting it still sees the rejection.
+ * Gives a reply that is not an async iterable but has a callable `then` a no-op rejection handler, so a reply the
+ * session abandons never reports an unhandled rejection; awaiting it still sees the rejection. A `then` that cannot be
+ * read is left alone.
  */
 function swallow(value: unknown): void {
-  if (typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function') {
-    Promise.resolve(value).catch(() => undefined)
+  if (typeof value !== 'object' || value === null) return
+  try {
+    if (typeof (value as { then?: unknown }).then === 'function') Promise.resolve(value).catch(() => undefined)
+  } catch {
+    return
   }
 }
 
@@ -493,9 +497,12 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     const history: AssistantMessage[] = entries.slice(0, entries.indexOf(user)).map(historyOf)
     try {
       const reply = agent({ message, history, tools: wrap(turn, owned), signal: turn.signal.signal })
-      swallow(reply)
-      if (!live(turn)) return
-      const factory = iteratorFactory(reply)
+      let factory: ReturnType<typeof iteratorFactory>
+      try {
+        factory = iteratorFactory(reply)
+      } finally {
+        if (!factory) swallow(reply)
+      }
       if (!live(turn)) return
       if (factory) {
         const iterator = factory.call(reply)

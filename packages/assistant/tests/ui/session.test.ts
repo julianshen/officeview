@@ -1505,3 +1505,22 @@ describe('codex fix round 5', () => {
     }
   })
 })
+
+describe('final cleanup', () => {
+  it('streams an async iterable whose then getter throws', async () => {
+    const reply = {
+      get then(): never {
+        throw new Error('not a promise')
+      },
+      async *[Symbol.asyncIterator]() {
+        yield 'Hel'
+        yield 'lo'
+      },
+    }
+    const { session } = setup(fakeViewer(), () => reply as unknown as AsyncIterable<string>)
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('done')
+    expect(lastAssistant(session).text).toBe('Hello')
+  })
+})

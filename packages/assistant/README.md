@@ -315,7 +315,9 @@ type AssistantMessage =
   goes to `onError` only, because it may carry provider details. An agent that returns no text ends the turn `done`,
   showing only its steps.
 - When the viewer opens another document, the conversation is kept and a `document-changed` event is added (shown as
-  "A different document is open now"), so page numbers from earlier turns are not misread.
+  "A different document is open now"), so page numbers from earlier turns are not misread. A document change reported
+  at the same moment the agent starts may place its divider after that turn; the turn's tool calls still answer
+  `document-changed`.
 - `slideshow start` puts up "Start slideshow" and "Not now" in the conversation. "Start slideshow" calls
   `viewer.present()` inside the click, so the browser allows full screen, on the right slide (streamed decks with hidden
   slides are mapped through the controller). "Not now" answers `needs-user`, shown as "You chose not to start the
