@@ -244,6 +244,26 @@ describe('session: the running show', () => {
     expect(session.show()).toBeNull()
   })
 
+  it('a show that calls the summon listener before onSummon returns, with a subscriber that disposes, leaves nothing installed', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    const unsubscribe = vi.fn()
+    show.onSummon = (listener) => {
+      listener()
+      return unsubscribe
+    }
+    const endedThen = vi.spyOn(show.ended, 'then')
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    session.subscribe(() => {
+      if (session.show()?.summoned) session.dispose()
+    })
+    await flush()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(endedThen).not.toHaveBeenCalled()
+    expect(session.show()).toBeNull()
+  })
+
   it('keeps one controller listener for the document and the show', async () => {
     const v = deckViewer()
     const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
@@ -782,9 +802,14 @@ describe('in-show callout: a held Esc', () => {
     await settle()
     await endShow(v, show)
     const seen: boolean[] = []
-    document.body.addEventListener('keydown', (event) => seen.push(event.defaultPrevented))
-    expect(fireEvent.keyDown(document.body, { key: 'Escape', repeat: true })).toBe(true)
-    expect(seen).toEqual([false])
+    const listener = (event: KeyboardEvent) => seen.push(event.defaultPrevented)
+    document.body.addEventListener('keydown', listener)
+    try {
+      expect(fireEvent.keyDown(document.body, { key: 'Escape', repeat: true })).toBe(true)
+      expect(seen).toEqual([false])
+    } finally {
+      document.body.removeEventListener('keydown', listener)
+    }
   })
 
   it('disposing the assistant mid-hold releases the hold', async () => {
@@ -1017,6 +1042,37 @@ describe('in-show Esc under full screen', () => {
     fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
     await settle()
     expect(calls).toEqual([])
+  })
+
+  it('a refused lock is not remembered as held: the next owner asks again', async () => {
+    const calls: string[] = []
+    let first = true
+    Object.defineProperty(navigator, 'keyboard', {
+      value: {
+        lock: vi.fn(async () => {
+          calls.push('lock')
+          if (first) {
+            first = false
+            throw new Error('no')
+          }
+        }),
+        unlock: vi.fn(() => {
+          calls.push('unlock')
+        }),
+      },
+      configurable: true,
+    })
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    await summon(show)
+    expect(callout(show)).toBeTruthy()
+    expect(calls).toEqual(['lock', 'lock'])
   })
 
   it('a refused lock is ignored', async () => {

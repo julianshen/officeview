@@ -358,16 +358,28 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     if (!summon) next = null
     if (next === (stage?.show ?? null)) return
     releaseShow()
+    if (disposed) return
     if (next && summon) {
       const at: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN, ended: { run: null } }
       stage = at
+      let off: (() => void) | undefined
+      let refused = false
       try {
-        at.off = summon(() => {
+        off = summon(() => {
           if (stage === at) setSummoned(!at.view.summoned)
         })
       } catch {
-        stage = null
+        refused = true
       }
+      if (refused) {
+        if (stage === at) stage = null
+      } else if (disposed || stage !== at) {
+        quietly(() => off?.())
+        return
+      } else at.off = off as () => void
+    }
+    if (next && stage?.show === next) {
+      const at = stage
       at.ended.run = () => {
         if (stage !== at) return
         releaseShow()

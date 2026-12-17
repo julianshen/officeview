@@ -62,10 +62,15 @@ function isComposing(event: { readonly keyCode: number; readonly isComposing?: b
   return event.isComposing === true || event.keyCode === 229
 }
 
-/** Who needs the document's Keyboard Lock: open callouts in full screen and Esc holds. It is released when none does. */
+/**
+ * Who needs the document's Keyboard Lock: open callouts in full screen and Esc holds. It is released when none does.
+ * `state` is `held` only once the browser granted the lock; a refusal puts it back to `idle` so the next owner asks again.
+ */
 interface LockLedger {
   readonly owners: Set<object>
-  locked: boolean
+  state: 'idle' | 'pending' | 'held'
+  /** Which request an answer belongs to; a release or a newer request makes an older answer stale. */
+  ticket: number
 }
 
 const ledgers = new WeakMap<Document, LockLedger>()
@@ -73,7 +78,7 @@ const ledgers = new WeakMap<Document, LockLedger>()
 function ledgerOf(doc: Document): LockLedger {
   let ledger = ledgers.get(doc)
   if (!ledger) {
-    ledger = { owners: new Set(), locked: false }
+    ledger = { owners: new Set(), state: 'idle', ticket: 0 }
     ledgers.set(doc, ledger)
   }
   return ledger
@@ -83,20 +88,29 @@ function takeLock(doc: Document, owner: object): void {
   const ledger = ledgerOf(doc)
   ledger.owners.add(owner)
   const keyboard = keyboardOf(doc)
-  if (ledger.locked || typeof keyboard?.lock !== 'function') return
-  ledger.locked = true
+  if (ledger.state !== 'idle' || typeof keyboard?.lock !== 'function') return
+  ledger.state = 'pending'
+  ledger.ticket += 1
+  const ticket = ledger.ticket
+  const answered = (state: 'held' | 'idle') => {
+    if (ledger.ticket === ticket && ledger.state === 'pending') ledger.state = state
+  }
   try {
-    keyboard.lock(['Escape']).catch(() => undefined)
+    keyboard.lock(['Escape']).then(
+      () => answered('held'),
+      () => answered('idle'),
+    )
   } catch {
-    ledger.locked = false
+    answered('idle')
   }
 }
 
 function dropLock(doc: Document, owner: object): void {
   const ledger = ledgerOf(doc)
   ledger.owners.delete(owner)
-  if (ledger.owners.size > 0 || !ledger.locked) return
-  ledger.locked = false
+  if (ledger.owners.size > 0 || ledger.state === 'idle') return
+  ledger.state = 'idle'
+  ledger.ticket += 1
   keyboardOf(doc)?.unlock?.()
 }
 
@@ -113,7 +127,7 @@ function holdEscape(layer: HTMLElement, session: AssistantSession): void {
   const doc = layer.ownerDocument
   const win = doc.defaultView
   const owner = {}
-  if (ledgerOf(doc).locked) ledgerOf(doc).owners.add(owner)
+  if (ledgerOf(doc).state !== 'idle') ledgerOf(doc).owners.add(owner)
   let idle: ReturnType<typeof setTimeout> | undefined
   const gone = () => !layer.isConnected || session.show() === null
   const release = () => {
