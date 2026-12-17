@@ -14,8 +14,15 @@ type Result = Record<string, unknown>
 
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
   if (signal.aborted) return resolve()
-  const timer = setTimeout(resolve, ms)
-  signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+  const onAbort = () => {
+    clearTimeout(timer)
+    resolve()
+  }
+  const timer = setTimeout(() => {
+    signal.removeEventListener('abort', onAbort)
+    resolve()
+  }, ms)
+  signal.addEventListener('abort', onAbort, { once: true })
 })
 
 const failed = (result: Result): string | undefined => (typeof result.error === 'string' ? result.error : undefined)
@@ -86,7 +93,7 @@ async function answer(message: string, tools: AgentTurn['tools']): Promise<strin
   const text = message.trim().toLowerCase()
   let m: RegExpMatchArray | null
   if (text === 'outline') return outline(tools)
-  if ((m = /^find\s+(.+)$/.exec(message.trim()))) return find(tools, m[1].trim())
+  if ((m = /^find\s+(.+)$/i.exec(message.trim()))) return find(tools, m[1].trim())
   if ((m = /^read\s+(page|slide)\s+(\d+)$/.exec(text))) return read(tools, m[1] as 'page' | 'slide', Number(m[2]))
   if ((m = /^go\s+to\s+(page|slide|sheet)\s+(\d+)$/.exec(text))) return goTo(tools, m[1] === 'sheet' ? 'sheet_number' : (m[1] as 'page' | 'slide'), Number(m[2]))
   if (text === 'present') return slideshow(tools, 'start')
