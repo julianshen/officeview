@@ -240,10 +240,13 @@ export function Viewer({ file }: { file: Uint8Array }) {
 ```
 
 TypeScript users of `/ui` need `@types/react` installed (or `skipLibCheck`), because its declarations name React's
-types. `react` and `react-dom` (`>=18`) are optional peer dependencies: `/ui` imports `react`, and `react-dom` is
-listed because a React page needs it to render; `ui.js` does not import it. Only `/ui` uses them, and the core
-(`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime` and the core
-entry, so a page that uses both gets one copy of the tools. Importing and server rendering touch neither `document`
+types. `react` and `react-dom` (`>=18`) are optional peer dependencies: `/ui` imports `react`, and `react-dom` for
+the portal that puts the in-show assistant inside a running slideshow. Only `/ui` uses them, and the core
+(`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime`, `react-dom` and
+the core entry, so a page that uses both gets one copy of the tools.
+
+In a full-screen slideshow, a browser without Keyboard Lock leaves full screen on Esc, which ends the show; use the
+callout's × or press `A` to hide the in-show assistant. Importing and server rendering touch neither `document`
 nor `window`; the stylesheet is injected in an effect.
 
 ### Host rules

@@ -1,0 +1,204 @@
+import { useId, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { Pencil } from './Pencil'
+import type { PencilState } from './pencilState'
+import type { AssistantSession } from './session'
+import { describeStep, errorCode, isDeclined } from './steps'
+import { useAssistantStyles, useClientLayoutEffect } from './styles'
+import type { SessionMessage } from './types'
+
+export interface ShowCalloutProps {
+  session: AssistantSession
+  /** The running show's layer: the portal goes into it. */
+  layer: HTMLElement
+  messages: readonly SessionMessage[]
+  pencil: PencilState
+  running: boolean
+  title: string
+  placeholder: string
+  /** The resolved theme of the assistant, set on the portal's own theme root. */
+  theme: string
+  /** The text of a stopped turn. */
+  stoppedText: string
+}
+
+interface Latest {
+  text: string
+  outcome?: 'running' | 'done' | 'error'
+  notice?: string
+}
+
+/** The latest piece of the current or last assistant turn: its last text run or step line, and its closing notice. */
+function latestOf(messages: readonly SessionMessage[], stoppedText: string): Latest | null {
+  for (let at = messages.length - 1; at >= 0; at -= 1) {
+    const message = messages[at]
+    if (message.role !== 'assistant') continue
+    const notice = message.notice ?? (message.status === 'stopped' ? stoppedText : undefined)
+    const part = message.parts[message.parts.length - 1]
+    if (!part) return notice === undefined ? null : { text: '', notice }
+    if (part.type === 'text') return { text: part.text, notice }
+    const failed = errorCode(part.step.result) !== undefined && !isDeclined(part.step.result)
+    const outcome = part.phase === 'running' ? 'running' : failed ? 'error' : 'done'
+    return { text: describeStep(part.step, part.phase), outcome, notice }
+  }
+  return null
+}
+
+const GLYPHS = { running: '○', done: '✓', error: '!' } as const
+
+interface KeyboardLock {
+  lock?(keys?: string[]): Promise<void>
+  unlock?(): void
+}
+
+function keyboardOf(doc: Document): KeyboardLock | undefined {
+  const nav = doc.defaultView?.navigator as (Navigator & { keyboard?: KeyboardLock }) | undefined
+  return nav?.keyboard
+}
+
+/**
+ * While the layer is inside the full-screen element, asks the browser to deliver Esc to the page (Keyboard Lock), so
+ * the callout's Esc does not leave full screen and end the show; a held Esc still leaves. Released when full screen
+ * ends or the callout goes. A browser without the API, or one that refuses, leaves Esc to full screen.
+ */
+function useEscapeLock(layer: HTMLElement): void {
+  useClientLayoutEffect(() => {
+    const doc = layer.ownerDocument
+    let locked = false
+    const update = () => {
+      const keyboard = keyboardOf(doc)
+      const full = doc.fullscreenElement
+      const wanted = full != null && full.contains(layer)
+      if (wanted && !locked && typeof keyboard?.lock === 'function') {
+        locked = true
+        try {
+          keyboard.lock(['Escape']).catch(() => undefined)
+        } catch {
+          locked = false
+        }
+      } else if (!wanted && locked) {
+        locked = false
+        keyboard?.unlock?.()
+      }
+    }
+    update()
+    doc.addEventListener('fullscreenchange', update)
+    return () => {
+      doc.removeEventListener('fullscreenchange', update)
+      if (locked) keyboardOf(doc)?.unlock?.()
+      locked = false
+    }
+  }, [layer])
+}
+
+/**
+ * The assistant inside a running show: the pencil in the bottom-right of the show's layer and one callout above it with
+ * the latest reply line and the input. It is a portal into the layer, so the show's full screen includes it. Every key
+ * pressed inside it stops at the layer, so none acts on the show; Esc clears a non-empty input, else hides the callout
+ * and gives focus back to the show, where the next Esc ends the show. In full screen that Esc reaches the page only
+ * under Keyboard Lock (useEscapeLock); the close button and the show's `A` hide the callout without Esc.
+ */
+export function ShowCallout({ session, layer, messages, pencil, running, title, placeholder, theme, stoppedText }: ShowCalloutProps) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  useAssistantStyles(rootRef)
+  useEscapeLock(layer)
+  const titleId = useId()
+  const [draft, setDraft] = useState('')
+
+  useClientLayoutEffect(() => {
+    inputRef.current?.focus()
+    const root = rootRef.current
+    return () => {
+      const active = root?.ownerDocument.activeElement ?? null
+      const inside = root !== null && active !== null && root.contains(active)
+      if (inside && layer.isConnected && layer.parentElement instanceof HTMLElement) layer.parentElement.focus()
+    }
+  }, [layer])
+
+  const hide = () => session.setSummoned(false)
+  const submit = () => {
+    if (session.running() || draft.trim().length === 0) return
+    session.send(draft)
+    setDraft('')
+    session.setTyping(false)
+  }
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    event.stopPropagation()
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    if (event.target === inputRef.current && draft.length > 0) {
+      setDraft('')
+      session.setTyping(false)
+      return
+    }
+    hide()
+  }
+  const onInputKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    submit()
+  }
+
+  const latest = latestOf(messages, stoppedText)
+
+  return createPortal(
+    <div ref={rootRef} className="ov-assistant ov-assistant-root ov-assistant-inshow" data-ov-theme-root="" data-ov-theme={theme}>
+      <div role="dialog" aria-labelledby={titleId} className="ov-assistant-callout" onKeyDown={onKeyDown}>
+        <div className="ov-assistant-callout-header">
+          <h2 id={titleId} className="ov-assistant-title">
+            {title}
+          </h2>
+          <button type="button" className="ov-assistant-button" data-variant="ghost" aria-label="Hide assistant" onClick={hide}>
+            ×
+          </button>
+        </div>
+        <div className="ov-assistant-callout-latest" aria-live="polite">
+          {latest && latest.text.length > 0 ? (
+            latest.outcome ? (
+              <p className="ov-assistant-step" data-outcome={latest.outcome}>
+                <span className="ov-assistant-glyph" aria-hidden="true">
+                  {GLYPHS[latest.outcome]}
+                </span>
+                <span>{latest.text}</span>
+              </p>
+            ) : (
+              <p className="ov-assistant-text">{latest.text}</p>
+            )
+          ) : null}
+          {latest?.notice !== undefined ? <p className="ov-assistant-notice">{latest.notice}</p> : null}
+        </div>
+        <div className="ov-assistant-callout-composer">
+          <textarea
+            ref={inputRef}
+            className="ov-assistant-input"
+            rows={1}
+            value={draft}
+            placeholder={placeholder}
+            aria-label={`Message to ${title}`}
+            onChange={(event) => {
+              setDraft(event.target.value)
+              session.setTyping(event.target.value.length > 0)
+            }}
+            onFocus={() => session.setTyping(draft.length > 0)}
+            onBlur={() => session.setTyping(false)}
+            onKeyDown={onInputKeyDown}
+          />
+          <button
+            type="button"
+            className="ov-assistant-button"
+            data-variant={running ? undefined : 'primary'}
+            onClick={running ? () => session.stop() : submit}
+          >
+            {running ? 'Stop' : 'Send'}
+          </button>
+        </div>
+      </div>
+      <div className="ov-assistant-inshow-pencil">
+        <Pencil state={pencil} size={56} />
+      </div>
+    </div>,
+    layer,
+  )
+}

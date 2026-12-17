@@ -45,7 +45,7 @@ export const UI_PEERS: readonly string[] = ['react', 'react/jsx-runtime', 'react
 export const CORE_IMPORT = './index.js'
 
 /** Everything dist/ui.js may import at run time. */
-export const UI_BUNDLE_IMPORTS: readonly string[] = [CORE_IMPORT, 'react', 'react/jsx-runtime']
+export const UI_BUNDLE_IMPORTS: readonly string[] = [CORE_IMPORT, 'react', 'react/jsx-runtime', 'react-dom']
 
 /** The core modules dist/ui.js may carry: the helpers src/ui imports directly. Any other core module is the engine. */
 export const UI_CORE_MODULES: readonly string[] = ['watch.ts', 'errors.ts', 'run.ts', 'tools/cut.ts', 'tools/slideshow.ts'].map(m => `packages/assistant/src/${m}`)

@@ -37,12 +37,16 @@ describe('uiBundleProblems', () => {
     ['the development JSX runtime', 'jsxDEV("div", {});', /development JSX runtime/],
     ['a defined engine function', 'function createRun() {}', /defines createRun/],
     ['a defined engine table', 'var HANDLERS = {};', /defines HANDLERS/],
-    ['an import of react-dom', 'import { createPortal } from "react-dom";', /imports react-dom/],
+    ['an import of react-dom/client', 'import { createRoot } from "react-dom/client";', /imports react-dom\/client/],
     ['an import of officeview', 'import { OfficeFile } from "officeview";', /imports officeview/],
     ['a require', 'const x = require("x");', /dynamically/],
   ])('refuses %s', (_name, line, problem) => {
     const problems = uiBundleProblems(withLine(line))
     expect(problems.some(p => problem.test(p)), problems.join('; ')).toBe(true)
+  })
+
+  it('accepts an import of react-dom (the in-show callout is a portal)', () => {
+    expect(uiBundleProblems(withLine('import { createPortal } from "react-dom";'))).toEqual([])
   })
 
   it('refuses a bundle that does not import the core entry', () => {

@@ -1,0 +1,653 @@
+/**
+ * The in-show assistant: the session's view of a running show (summon listener, layer, summoned flag) and the callout
+ * <OfficeAssistant> portals into the show's layer. Runs in jsdom under the root vitest config, with a fake show that has
+ * a real host element and layer (helpers.ts fakeShow).
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { StrictMode } from 'react'
+import type { ViewerController } from 'officeview'
+import { createAssistantSession, OfficeAssistant, STOPPED_TEXT } from '../../src/ui/index'
+import { ASSISTANT_CSS } from '../../src/ui/styles'
+import type { Agent } from '../../src/ui/index'
+import { fakeViewer } from '../fake'
+import { deckViewer, deferred, fakeShow, flush, type DeckViewer, type FakeShow } from './helpers'
+
+afterEach(() => {
+  cleanup()
+  document.body.replaceChildren()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function says(...chunks: string[]): Agent {
+  return async function* () {
+    for (const chunk of chunks) yield chunk
+  }
+}
+
+async function settle() {
+  await act(async () => {
+    await flush()
+  })
+}
+
+async function mount(ui: React.ReactElement) {
+  const result = render(ui)
+  await settle()
+  return result
+}
+
+/** Starts `show` on the deck viewer as the person would from the toolbar: the controller reports `started`. */
+async function startShow(v: DeckViewer, show: FakeShow) {
+  await act(async () => {
+    v.show.current = show
+    v.emit({ type: 'slideshow', state: 'started' })
+    await flush()
+  })
+}
+
+async function endShow(v: DeckViewer, show: FakeShow) {
+  await act(async () => {
+    show.end()
+    v.show.current = null
+    v.emit({ type: 'slideshow', state: 'ended' })
+    await flush()
+  })
+}
+
+async function summon(show: FakeShow) {
+  await act(async () => {
+    show.summon()
+    await flush()
+  })
+}
+
+function layerOf(show: FakeShow): HTMLElement {
+  const layer = show.host.querySelector('[data-officeview-show-layer]')
+  if (!(layer instanceof HTMLElement)) throw new Error('no layer')
+  return layer
+}
+
+function callout(show: FakeShow): HTMLElement {
+  return within(layerOf(show)).getByRole('dialog')
+}
+
+function calloutInput(show: FakeShow): HTMLTextAreaElement {
+  return within(callout(show)).getByRole('textbox') as HTMLTextAreaElement
+}
+
+function stubReducedMotion(reduce: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: reduce && query.includes('prefers-reduced-motion: reduce'),
+    media: query,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  }))
+}
+
+function animated(root: ParentNode): Element[] {
+  return [...root.querySelectorAll('*')].filter((el) => {
+    if (el.hasAttribute('data-ov-assistant-motion')) return true
+    const style = getComputedStyle(el)
+    const name = style.animationName
+    return (name !== '' && name !== 'none') || (style.animation !== '' && style.animation !== 'none')
+  })
+}
+
+describe('session: the running show', () => {
+  it('registers one summon listener while a show runs and drops it when the show ends', async () => {
+    const v = deckViewer()
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    expect(session.show()).toBeNull()
+    const show = fakeShow()
+    v.show.current = show
+    v.emit({ type: 'slideshow', state: 'started' })
+    expect(show.summoners()).toBe(1)
+    expect(session.show()).toEqual({ layer: null, summoned: false })
+    show.end()
+    v.show.current = null
+    v.emit({ type: 'slideshow', state: 'ended' })
+    expect(show.summoners()).toBe(0)
+    expect(session.show()).toBeNull()
+    session.dispose()
+  })
+
+  it('notices a show already running when the session starts, and dispose unregisters', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    expect(show.summoners()).toBe(1)
+    session.dispose()
+    expect(show.summoners()).toBe(0)
+  })
+
+  it('a summon gets the layer and toggles; the view object is the same until something changes', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    const seen: unknown[] = []
+    session.subscribe(() => seen.push(session.show()))
+    const before = session.show()
+    expect(session.show()).toBe(before)
+    expect(show.layerCalls()).toBe(0)
+    show.summon()
+    const summoned = session.show()
+    expect(summoned?.summoned).toBe(true)
+    expect(summoned?.layer).toBe(layerOf(show))
+    expect(session.show()).toBe(summoned)
+    show.summon()
+    expect(session.show()).toEqual({ layer: null, summoned: false })
+    session.setSummoned(true)
+    expect(session.show()?.summoned).toBe(true)
+    session.setSummoned(false)
+    expect(session.show()?.summoned).toBe(false)
+    expect(seen.length).toBe(4)
+    session.dispose()
+  })
+
+  it('a show without a layer is not offered: no summon listener', async () => {
+    const v = deckViewer()
+    const show = fakeShow(0, { layer: false })
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    expect(show.summoners()).toBe(0)
+    expect(session.show()).toBeNull()
+    session.setSummoned(true)
+    expect(session.show()).toBeNull()
+    session.dispose()
+  })
+
+  it('a document change drops the show of the old document', async () => {
+    const a = deckViewer()
+    const b = deckViewer()
+    const show = fakeShow()
+    a.show.current = show
+    const session = createAssistantSession({ viewer: a.ref, agent: says('a') })
+    await flush()
+    expect(show.summoners()).toBe(1)
+    a.swapTo(b)
+    await flush()
+    expect(show.summoners()).toBe(0)
+    expect(session.show()).toBeNull()
+    session.dispose()
+  })
+
+  it('keeps one controller listener for the document and the show', async () => {
+    const v = deckViewer()
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    expect(v.listening()).toBe(1)
+    session.dispose()
+    expect(v.listening()).toBe(0)
+  })
+})
+
+describe('in-show callout', () => {
+  it('while a show runs OfficeAssistant registers one summon listener, also under StrictMode, and unmount unregisters', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    v.show.current = show
+    const { unmount } = await mount(
+      <StrictMode>
+        <OfficeAssistant viewer={v.ref} agent={says('a')} />
+      </StrictMode>,
+    )
+    expect(show.summoners()).toBe(1)
+    unmount()
+    expect(show.summoners()).toBe(0)
+  })
+
+  it('a summon renders the pencil and one labelled callout in the layer and focuses its input', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} title="Helper" />)
+    const show = fakeShow()
+    await startShow(v, show)
+    expect(show.summoners()).toBe(1)
+    expect(show.host.querySelector('.ov-assistant-callout')).toBeNull()
+    await summon(show)
+    const layer = layerOf(show)
+    const dialog = callout(show)
+    expect(dialog.getAttribute('aria-modal')).toBeNull()
+    expect(dialog.getAttribute('aria-labelledby') ?? dialog.getAttribute('aria-label')).toBeTruthy()
+    expect(within(dialog).getByText('Helper')).toBeTruthy()
+    expect(within(layer).getByRole('img', { name: 'Assistant' })).toBeTruthy()
+    const input = calloutInput(show)
+    expect(input.getAttribute('aria-label')).toBe('Message to Helper')
+    expect(document.activeElement).toBe(input)
+    expect(within(layer).getAllByRole('dialog').length).toBe(1)
+  })
+
+  it('the portal root carries the assistant classes and the theme, and keeps the stylesheet', async () => {
+    const v = deckViewer()
+    const { unmount } = await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} theme="dark" />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const root = layerOf(show).firstElementChild as HTMLElement
+    expect(root.classList.contains('ov-assistant')).toBe(true)
+    expect(root.classList.contains('ov-assistant-root')).toBe(true)
+    expect(root.hasAttribute('data-ov-theme-root')).toBe(true)
+    expect(root.getAttribute('data-ov-theme')).toBe('dark')
+    expect(document.head.querySelectorAll('style[data-ov-assistant]').length).toBe(1)
+    unmount()
+    expect(document.head.querySelectorAll('style[data-ov-assistant]').length).toBe(0)
+    expect(layerOf(show).childElementCount).toBe(0)
+  })
+
+  it('sending from the callout runs a turn; the callout shows the latest step line, then the latest text', async () => {
+    const search = deferred<unknown>()
+    const v = deckViewer()
+    ;(v.controller as { search: ViewerController['search'] }).search = () => search.promise as ReturnType<ViewerController['search']>
+    const turns: string[] = []
+    const agent: Agent = async function* ({ message, tools }) {
+      turns.push(message)
+      yield 'Let me look.'
+      await tools.run('search', { query: 'fox' })
+      yield 'It is on slide 2.'
+    }
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const input = calloutInput(show)
+    fireEvent.change(input, { target: { value: 'where is the fox?' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await settle()
+    expect(turns).toEqual(['where is the fox?'])
+    const dialog = callout(show)
+    const live = dialog.querySelector('[aria-live="polite"]') as HTMLElement
+    expect(live).toBeTruthy()
+    expect(live.textContent).toContain("Searching for 'fox'…")
+    expect(live.textContent).not.toContain('Let me look.')
+    expect(within(layerOf(show)).getByRole('img', { name: 'Assistant is working' })).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Stop' })).toBeTruthy()
+    await act(async () => {
+      search.resolve({ query: 'fox', total: 1, matches: [{ page: 1, snippet: 'fox' }] })
+      await flush()
+    })
+    expect(live.textContent).toBe('It is on slide 2.')
+    expect(dialog.querySelector('[aria-live="polite"]')).toBe(live)
+    expect(within(dialog).getByRole('button', { name: 'Send' })).toBeTruthy()
+    expect(within(dialog).queryByText('where is the fox?')).toBeNull()
+  })
+
+  it('Stop in the callout ends the turn and shows Stopped.', async () => {
+    const never = deferred<void>()
+    const agent: Agent = async function* () {
+      yield 'Working on it'
+      await never.promise
+    }
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'go' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    fireEvent.click(within(callout(show)).getByRole('button', { name: 'Stop' }))
+    await settle()
+    expect(within(callout(show)).getByText(STOPPED_TEXT)).toBeTruthy()
+  })
+
+  it('a turn started in the callout is in the chat after the show', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('Slide 3 has the chart.')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'which slide has the chart?' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    await endShow(v, show)
+    fireEvent.click(screen.getByRole('button', { name: /^Assistant/ }))
+    const log = within(screen.getByRole('dialog')).getByRole('log')
+    expect(within(log).getByText('which slide has the chart?')).toBeTruthy()
+    expect(within(log).getByText('Slide 3 has the chart.')).toBeTruthy()
+  })
+
+  it('the Start slideshow prompt is not shown in the callout', async () => {
+    const v = deckViewer()
+    const agent: Agent = async ({ tools }) => {
+      await tools.run('slideshow', { action: 'start' })
+      return 'ok'
+    }
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Assistant/ }))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'present' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await settle()
+    expect(screen.getByRole('button', { name: 'Start slideshow' })).toBeTruthy()
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    expect(within(callout(show)).queryByRole('button', { name: 'Start slideshow' })).toBeNull()
+    expect(within(callout(show)).queryByRole('button', { name: 'Not now' })).toBeNull()
+  })
+
+  it('Esc in an empty input hides the callout, stops at the layer and returns focus to the show host', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(show.hostKeys).toEqual([])
+    expect(layerOf(show).childElementCount).toBe(0)
+    expect(document.activeElement).toBe(show.host)
+    expect(show.summoners()).toBe(1)
+  })
+
+  it('Esc in a non-empty input clears it first; a second Esc hides', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'half a question' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(calloutInput(show).value).toBe('')
+    expect(show.hostKeys).toEqual([])
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(show.hostKeys).toEqual([])
+    expect(layerOf(show).childElementCount).toBe(0)
+  })
+
+  it('Esc during an IME composition is left to the input', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'にほ' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape', isComposing: true })
+    await settle()
+    expect(calloutInput(show).value).toBe('にほ')
+    expect(show.hostKeys).toEqual([])
+  })
+
+  it('keys typed in the input, A among them, stay in the input and never reach the show', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    for (const key of ['a', 'A', ' ', 'n', 'ArrowRight', '3']) fireEvent.keyDown(calloutInput(show), { key })
+    await settle()
+    expect(show.hostKeys).toEqual([])
+    expect(callout(show)).toBeTruthy()
+  })
+
+  it('Esc on a callout button hides the callout too, without reaching the show', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const close = within(callout(show)).getByRole('button', { name: 'Hide assistant' })
+    close.focus()
+    fireEvent.keyDown(close, { key: 'Escape' })
+    await settle()
+    expect(show.hostKeys).toEqual([])
+    expect(layerOf(show).childElementCount).toBe(0)
+    expect(document.activeElement).toBe(show.host)
+  })
+
+  it('the Hide assistant button hides the callout and returns focus to the show host', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.click(within(callout(show)).getByRole('button', { name: 'Hide assistant' }))
+    await settle()
+    expect(layerOf(show).childElementCount).toBe(0)
+    expect(document.activeElement).toBe(show.host)
+  })
+
+  it('A from the show toggles the callout', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    expect(callout(show)).toBeTruthy()
+    await summon(show)
+    expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(show.host)
+    await summon(show)
+    expect(callout(show)).toBeTruthy()
+    expect(document.activeElement).toBe(calloutInput(show))
+  })
+
+  it('a turn keeps running across hide and summon', async () => {
+    const resume = deferred<void>()
+    const agent: Agent = async function* () {
+      yield 'First part.'
+      await resume.promise
+      yield ' Second part.'
+    }
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'go' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    await summon(show)
+    await act(async () => {
+      resume.resolve()
+      await flush()
+    })
+    await summon(show)
+    const live = callout(show).querySelector('[aria-live="polite"]') as HTMLElement
+    expect(live.textContent).toBe('First part. Second part.')
+  })
+
+  it('the floating pencil hides while the callout is up; leaving the show removes the portal and the pencil returns', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    expect(screen.getByRole('button', { name: /^Assistant/ })).toBeTruthy()
+    await summon(show)
+    expect(screen.queryByRole('button', { name: /^Assistant/ })).toBeNull()
+    const layer = layerOf(show)
+    await endShow(v, show)
+    expect(layer.isConnected).toBe(false)
+    expect(layer.childElementCount).toBe(0)
+    expect(show.summoners()).toBe(0)
+    expect(document.querySelector('.ov-assistant-callout')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Assistant/ })).toBeTruthy()
+  })
+
+  it('a new show after the last one ended registers again and starts hidden', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const first = fakeShow()
+    await startShow(v, first)
+    await summon(first)
+    await endShow(v, first)
+    const second = fakeShow()
+    await startShow(v, second)
+    expect(second.summoners()).toBe(1)
+    expect(second.host.querySelector('.ov-assistant-callout')).toBeNull()
+  })
+
+  it('a show with no layer is left alone', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow(0, { layer: false })
+    await startShow(v, show)
+    expect(show.summoners()).toBe(0)
+    expect(screen.getByRole('button', { name: /^Assistant/ })).toBeTruthy()
+  })
+
+  it('a viewer without a deck still mounts without a show', async () => {
+    const v = fakeViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    expect(document.querySelector('.ov-assistant-callout')).toBeNull()
+  })
+})
+
+describe('in-show Esc under full screen', () => {
+  function stubKeyboard() {
+    const calls: string[] = []
+    const keyboard = {
+      lock: vi.fn(async (keys?: string[]) => {
+        calls.push(`lock ${(keys ?? []).join(',')}`)
+      }),
+      unlock: vi.fn(() => {
+        calls.push('unlock')
+      }),
+    }
+    Object.defineProperty(navigator, 'keyboard', { value: keyboard, configurable: true })
+    return calls
+  }
+
+  function fullScreen(element: Element | null) {
+    Object.defineProperty(document, 'fullscreenElement', { value: element, configurable: true })
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+
+  afterEach(() => {
+    delete (navigator as { keyboard?: unknown }).keyboard
+    delete (document as { fullscreenElement?: unknown }).fullscreenElement
+  })
+
+  it('locks Esc while summoned in a full-screen show and releases it on hide', async () => {
+    const calls = stubKeyboard()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    expect(calls).toEqual([])
+    await summon(show)
+    expect(calls).toEqual(['lock Escape'])
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(calls).toEqual(['lock Escape', 'unlock'])
+  })
+
+  it('releases the lock when the show ends with the callout open, and when full screen ends', async () => {
+    const calls = stubKeyboard()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    await summon(show)
+    await act(async () => {
+      fullScreen(null)
+      await flush()
+    })
+    expect(calls).toEqual(['lock Escape', 'unlock'])
+    await act(async () => {
+      fullScreen(show.host)
+      await flush()
+    })
+    expect(calls).toEqual(['lock Escape', 'unlock', 'lock Escape'])
+    await endShow(v, show)
+    expect(calls).toEqual(['lock Escape', 'unlock', 'lock Escape', 'unlock'])
+  })
+
+  it('does not lock in an in-window show', async () => {
+    const calls = stubKeyboard()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(calls).toEqual([])
+  })
+
+  it('a refused lock is ignored', async () => {
+    Object.defineProperty(navigator, 'keyboard', { value: { lock: () => Promise.reject(new Error('no')), unlock: () => undefined }, configurable: true })
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    await summon(show)
+    expect(callout(show)).toBeTruthy()
+  })
+})
+
+describe('in-show reduced motion', () => {
+  async function working(): Promise<FakeShow> {
+    const search = deferred<unknown>()
+    const v = deckViewer()
+    ;(v.controller as { search: ViewerController['search'] }).search = () => search.promise as ReturnType<ViewerController['search']>
+    const agent: Agent = async ({ tools }) => {
+      await tools.run('search', { query: 'x' })
+      return 'ok'
+    }
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.change(calloutInput(show), { target: { value: 'find x' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    expect(within(layerOf(show)).getAllByRole('img', { name: 'Assistant is working' }).length).toBeGreaterThan(0)
+    return show
+  }
+
+  it('animates the working pencil in the show when motion is allowed', async () => {
+    stubReducedMotion(false)
+    const show = await working()
+    expect(animated(layerOf(show)).length).toBeGreaterThan(0)
+  })
+
+  it('with prefers-reduced-motion nothing in the layer animates', async () => {
+    stubReducedMotion(true)
+    const show = await working()
+    expect(animated(layerOf(show))).toEqual([])
+  })
+})
+
+describe('in-show stylesheet', () => {
+  /** The declarations of the first rule whose selector is exactly `selector`. */
+  function rule(selector: string): string {
+    const at = ASSISTANT_CSS.indexOf(`${selector} {`)
+    expect(at, selector).toBeGreaterThanOrEqual(0)
+    return ASSISTANT_CSS.slice(at, ASSISTANT_CSS.indexOf('}', at))
+  }
+
+  it('the portal root lets pointer events through to the slide; the callout takes them', () => {
+    expect(rule('.ov-assistant.ov-assistant-inshow')).toMatch(/pointer-events: none/)
+    expect(rule('.ov-assistant .ov-assistant-callout')).toMatch(/pointer-events: auto/)
+  })
+
+  it('places the callout above the pencil, at most min(360px, 100% - 32px) wide', () => {
+    const callout = rule('.ov-assistant .ov-assistant-callout')
+    expect(callout).toMatch(/width: min\(360px, calc\(100% - 32px\)\)/)
+    expect(callout).toMatch(/bottom: calc\(.*\+ 64px\)/)
+    expect(rule('.ov-assistant .ov-assistant-inshow-pencil')).toMatch(/right: max\(16px/)
+  })
+
+  it('no in-show rule animates', () => {
+    const inShow = ASSISTANT_CSS.split('}').filter((block) => /ov-assistant-(inshow|callout)/.test(block))
+    expect(inShow.length).toBeGreaterThan(0)
+    for (const block of inShow) expect(block).not.toMatch(/animation|transition/)
+  })
+})

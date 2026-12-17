@@ -4,7 +4,8 @@ import type { OfficeViewerHandle } from 'officeview'
 import type { DocumentToolsLimits } from '../types'
 import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
-import { createAssistantSession, type AssistantSession, type SlideshowPrompt } from './session'
+import { createAssistantSession, type AssistantSession, type InShow, type SlideshowPrompt } from './session'
+import { ShowCallout } from './ShowCallout'
 import { describeStep, errorCode, isDeclined } from './steps'
 import { useAssistantStyles, useClientLayoutEffect } from './styles'
 import type { Agent, AssistantPart, SessionMessage } from './types'
@@ -187,6 +188,8 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const pencil = useSyncExternalStore<PencilState>(subscribe, () => session?.pencil() ?? 'idle', () => 'idle')
   const running = useSyncExternalStore(subscribe, () => session?.running() ?? false, () => false)
   const prompt = useSyncExternalStore(subscribe, () => session?.slideshowPrompt() ?? null, () => null)
+  const inShow = useSyncExternalStore<InShow | null>(subscribe, () => session?.show() ?? null, () => null)
+  const showLayer = inShow?.summoned ? inShow.layer : null
 
   const rootRef = useRef<HTMLDivElement>(null)
   const launcherRef = useRef<HTMLButtonElement>(null)
@@ -347,11 +350,28 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
     </>
   )
 
+  const callout =
+    session && showLayer ? (
+      <ShowCallout
+        session={session}
+        layer={showLayer}
+        messages={messages}
+        pencil={pencil}
+        running={running}
+        title={title}
+        placeholder={placeholder}
+        theme={themeValue}
+        stoppedText={STOPPED_TEXT}
+      />
+    ) : null
+
   const rootClass = ['ov-assistant', 'ov-assistant-root', floating ? 'ov-assistant-floating' : 'ov-assistant-docked', className].filter(Boolean).join(' ')
 
   return (
     <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} onKeyDown={onRootKeyDown}>
+      {callout}
       {floating ? (
+        showLayer ? null : (
         <>
           <button
             ref={launcherRef}
@@ -370,6 +390,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
             </div>
           ) : null}
         </>
+        )
       ) : (
         <section aria-labelledby={titleId} className="ov-assistant-panel">
           {body}

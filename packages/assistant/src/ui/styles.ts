@@ -358,6 +358,57 @@ export const ASSISTANT_CSS = `
   display: inline-flex;
   flex: none;
 }
+.ov-assistant.ov-assistant-inshow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ov-assistant .ov-assistant-inshow-pencil {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  display: flex;
+}
+.ov-assistant .ov-assistant-callout {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 64px);
+  width: min(360px, calc(100% - 32px));
+  max-height: calc(100% - 112px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px 8px 12px;
+  pointer-events: auto;
+  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border-radius: var(--ov-radius-panel, 10px);
+  background: var(--ov-color-surface, #ffffff);
+  box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
+}
+.ov-assistant .ov-assistant-callout-header,
+.ov-assistant .ov-assistant-callout-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-assistant .ov-assistant-callout-composer {
+  align-items: flex-end;
+}
+.ov-assistant .ov-assistant-callout-latest {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ov-assistant .ov-assistant-callout-latest:empty {
+  display: none;
+}
+@media print {
+  .ov-assistant.ov-assistant-inshow {
+    display: none;
+  }
+}
 @media (pointer: coarse) {
   .ov-assistant .ov-assistant-button {
     min-height: 44px;

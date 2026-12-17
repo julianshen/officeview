@@ -1,4 +1,4 @@
-import type { OfficeViewerHandle, ViewerController } from 'officeview'
+import type { OfficeViewerHandle, ViewerController, ViewerShow } from 'officeview'
 import { createDocumentTools } from '../index'
 import { movesView } from '../run'
 import type { DocumentTools, DocumentToolsLimits, ToolError } from '../types'
@@ -27,12 +27,29 @@ export interface SlideshowPrompt {
   dismiss(): void
 }
 
+/** The viewer's running show, as the in-show assistant sees it. */
+export interface InShow {
+  /** The show's layer while the callout is summoned; null while it is hidden. */
+  readonly layer: HTMLElement | null
+  readonly summoned: boolean
+}
+
+const HIDDEN: InShow = Object.freeze({ layer: null, summoned: false })
+
 export interface AssistantSession {
   /** The conversation, with the running turn's partial text and steps. The same array until something changes. */
   messages(): readonly SessionMessage[]
   pencil(): PencilState
   running(): boolean
   slideshowPrompt(): SlideshowPrompt | null
+  /**
+   * The running show of the watched viewer while it offers summoning (it has `layer` and `onSummon`), else null. The
+   * same object until the show or its summoned state changes. While a show is offered the session keeps one summon
+   * listener on it, which toggles the summoned state.
+   */
+  show(): InShow | null
+  /** Shows or hides the in-show callout. Ignored without an offered show, and when the show gives no layer. */
+  setSummoned(summoned: boolean): void
   /** Ignored while a turn runs, when the text is blank, and after dispose. */
   send(text: string): void
   stop(): void
@@ -173,6 +190,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let sending: Entry | null = null
   /** The person pressed "Not now" on the prompt of the `slideshow start` call now running. */
   let declined = false
+  /** The offered show: its summon unsubscribe and the view `show()` returns. */
+  let stage: { readonly show: ViewerShow; off: () => void; view: InShow } | null = null
 
   function emit(): void {
     snapshot = undefined
@@ -268,12 +287,81 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     reacquireTimers.add(cap)
     watch
       .acquire(viewer)
-      .catch(() => undefined)
+      .then(followShow, () => undefined)
       .finally(uncount)
   }
 
+  function releaseShow(): void {
+    const was = stage
+    if (!was) return
+    stage = null
+    quietly(() => was.off())
+  }
+
+  function setSummoned(summoned: boolean): void {
+    const at = stage
+    if (disposed || !at || at.view.summoned === summoned) return
+    if (!summoned) {
+      at.view = HIDDEN
+      emit()
+      return
+    }
+    let layer: HTMLElement | null = null
+    try {
+      layer = at.show.layer?.() ?? null
+    } catch {
+      layer = null
+    }
+    if (!layer || stage !== at) return
+    at.view = { layer, summoned: true }
+    emit()
+  }
+
+  /**
+   * Follows the watched controller's running show. A show that has both `layer` and `onSummon` is offered: one summon
+   * listener is registered on it (toggling the callout) until it ends, another show runs, or the session goes. Checked
+   * on `slideshow` and `document` events and after every acquisition, so a show already running, or started from the
+   * viewer's own toolbar, is noticed.
+   */
+  function followShow(): void {
+    if (disposed) return
+    let next: ViewerShow | null
+    try {
+      next = watch.watched()?.slideshow() ?? null
+    } catch {
+      next = null
+    }
+    const summon = next && typeof next.layer === 'function' && typeof next.onSummon === 'function' ? next.onSummon.bind(next) : null
+    if (!summon) next = null
+    if (next === (stage?.show ?? null)) return
+    releaseShow()
+    if (next && summon) {
+      const at: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN }
+      stage = at
+      try {
+        at.off = summon(() => {
+          if (stage === at) setSummoned(!at.view.summoned)
+        })
+      } catch {
+        stage = null
+      }
+      next.ended.then(
+        () => {
+          if (stage !== at) return
+          releaseShow()
+          emit()
+        },
+        () => undefined,
+      )
+    }
+    emit()
+  }
+
   watch.onChange(documentChanged)
-  watch.acquire(viewer).catch(() => undefined)
+  watch.onEvent((event) => {
+    if (event.type === 'slideshow' || event.type === 'document') followShow()
+  })
+  watch.acquire(viewer).then(followShow, () => undefined)
 
   function clearPrompt(entry: PromptEntry): void {
     if (prompt !== entry) return
@@ -544,6 +632,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     pencil: () => machine.state,
     running: () => current !== null,
     slideshowPrompt: () => prompt?.view ?? null,
+    show: () => (stage ? stage.view : null),
+    setSummoned,
     send(text) {
       if (disposed || current || typeof text !== 'string' || text.trim().length === 0) return
       const turn: Turn = { signal: new AbortController(), parts: [], status: 'running' }
@@ -555,7 +645,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       sending = user
       const acquired = watch
         .acquire(viewer)
-        .then(() => undefined, () => undefined)
+        .then(followShow, () => undefined)
         .finally(() => {
           if (sending === user) sending = null
         })
@@ -583,6 +673,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       if (current) end(current, 'stopped')
       tools?.dispose()
       tools = null
+      releaseShow()
       watch.dispose()
       for (const cap of reacquireTimers) clearTimer(cap)
       reacquireTimers.clear()

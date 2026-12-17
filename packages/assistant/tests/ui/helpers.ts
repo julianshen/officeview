@@ -112,3 +112,81 @@ export function runningShow(page: number): ViewerShow {
     ended: new Promise<void>(() => undefined),
   }
 }
+
+export interface FakeShow extends ViewerShow {
+  /** The show's host element (focusable, attached to the document body). */
+  readonly host: HTMLElement
+  /** Keys that reached a native keydown listener on the host. */
+  readonly hostKeys: string[]
+  /** How many summon listeners are registered now. */
+  summoners(): number
+  /** Presses `A` on the show: calls every summon listener. */
+  summon(): void
+  /** Ends the show: the host's children (the layer) go, then `ended` resolves. */
+  end(): void
+  /** How many times `layer()` was called. */
+  layerCalls(): number
+}
+
+/** A running show with a real host element and an in-show layer, as the viewer's local and streamed shows have. */
+export function fakeShow(page = 0, opts: { layer?: boolean } = {}): FakeShow {
+  const host = document.createElement('div')
+  host.setAttribute('data-officeview-show', '')
+  host.tabIndex = -1
+  document.body.appendChild(host)
+  const hostKeys: string[] = []
+  host.addEventListener('keydown', (event) => hostKeys.push(event.key))
+  const summoners = new Set<() => void>()
+  let layer: HTMLElement | null = null
+  let live = true
+  let layerCalls = 0
+  let finish!: () => void
+  const ended = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const show: FakeShow = {
+    page,
+    host,
+    hostKeys,
+    next: () => undefined,
+    previous: () => undefined,
+    goTo: () => undefined,
+    exit: () => show.end(),
+    ended,
+    onSummon(listener) {
+      if (!live) return () => undefined
+      const own = () => listener()
+      summoners.add(own)
+      return () => {
+        summoners.delete(own)
+      }
+    },
+    summoners: () => summoners.size,
+    summon() {
+      for (const listener of [...summoners]) listener()
+    },
+    end() {
+      if (!live) return
+      live = false
+      summoners.clear()
+      host.replaceChildren()
+      layer = null
+      finish()
+    },
+    layerCalls: () => layerCalls,
+  }
+  if (opts.layer !== false) {
+    show.layer = () => {
+      layerCalls += 1
+      if (!live) return null
+      if (!layer) {
+        layer = document.createElement('div')
+        layer.setAttribute('data-officeview-show-layer', '')
+        layer.style.pointerEvents = 'none'
+        host.appendChild(layer)
+      }
+      return layer
+    }
+  }
+  return show
+}
