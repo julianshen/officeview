@@ -1246,3 +1246,96 @@ describe('codex fix round 2', () => {
     expect(clock.pending()).toBe(0)
   })
 })
+
+describe('codex fix round 3', () => {
+  function onceStalled(a: FakeViewer) {
+    let stallNext = false
+    const ref = {
+      current: {
+        controller: () => {
+          if (stallNext) {
+            stallNext = false
+            return new Promise<ViewerController>(() => undefined)
+          }
+          return Promise.resolve(a.controller)
+        },
+      } as unknown as OfficeViewerHandle,
+    }
+    return { ref, stall: () => (stallNext = true) }
+  }
+
+  it('a remembered change is placed before the next send and is in that turn\'s history', async () => {
+    const a = fakeViewer()
+    const { ref, stall } = onceStalled(a)
+    const clock = manualClock()
+    const histories: string[][] = []
+    const session = createAssistantSession({
+      viewer: ref,
+      agent: async ({ history }) => {
+        histories.push(history.map((m) => m.role))
+        return 'ok'
+      },
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    })
+    session.send('one')
+    await flush()
+    stall()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('two')
+    await flush()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('three')
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event', 'user', 'assistant'])
+    expect(histories[2]).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+    clock.advance(1000)
+    await flush()
+    expect(session.messages().filter((m) => m.role === 'event')).toHaveLength(2)
+  })
+
+  it('a remembered change with no later message adds its marker once, at the end', async () => {
+    const a = fakeViewer()
+    const { ref, stall } = onceStalled(a)
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    stall()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('two')
+    await flush()
+    a.emit({ type: 'document', source: 'user' })
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    clock.advance(1000)
+    await flush()
+    clock.advance(1000)
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+  })
+
+  it('does not call the iterator factory when reading it stops the turn', async () => {
+    let opened = 0
+    const holder: { session?: AssistantSession } = {}
+    const reply = {
+      get [Symbol.asyncIterator]() {
+        holder.session?.stop()
+        return () => {
+          opened += 1
+          return { next: async () => ({ value: 'x', done: false }) }
+        }
+      },
+    }
+    const { session } = setup(fakeViewer(), () => reply as unknown as AsyncIterable<string>)
+    holder.session = session
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(opened).toBe(0)
+  })
+})

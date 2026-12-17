@@ -72,8 +72,17 @@ interface PromptEntry {
   settle(): void
 }
 
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return typeof value === 'object' && value !== null && typeof (value as Record<symbol, unknown>)[Symbol.asyncIterator] === 'function'
+/** The reply's `[Symbol.asyncIterator]` method, read once (a getter may have side effects), or undefined. */
+function iteratorFactory(value: unknown): ((this: unknown) => AsyncIterator<unknown>) | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const factory = (value as Record<symbol, unknown>)[Symbol.asyncIterator]
+  return typeof factory === 'function' ? (factory as (this: unknown) => AsyncIterator<unknown>) : undefined
+}
+
+function swallow(value: unknown): void {
+  if (typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function') {
+    Promise.resolve(value).catch(() => undefined)
+  }
 }
 
 function textOf(turn: Turn): string {
@@ -145,8 +154,11 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let reacquiring = 0
   /** The controller watched when the pending reacquisition began (or after the hand-off it reported). */
   let reacquiredFrom: ViewerController | undefined
-  /** A `document` event from the watched controller arrived while a reacquisition was pending. */
-  let laterChange = false
+  /**
+   * A `document` event from the watched controller arrived while a reacquisition was pending: the entry it came after
+   * (null when there was none), or undefined when no change is remembered.
+   */
+  let remembered: Entry | null | undefined
   /** Timers that stop a stalled reacquisition from hiding later changes after CONTROLLER_WAIT_MS. */
   const reacquireTimers = new Set<ReturnType<typeof setTimeout>>()
   /** The user entry of the send whose controller acquisition is still pending. */
@@ -187,36 +199,49 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     return machine.state !== before
   }
 
-  /** Adds a marker unless there is no message yet or the last one (before a pending send) is a marker. */
-  function addMarker(): void {
+  /** The entry a change reported now comes after: the last one, or the one before a pending send; null when none. */
+  function changePoint(): Entry | null {
     const at = sending ? entries.indexOf(sending) : entries.length
-    const before = entries[at - 1]
-    if (at > 0 && before !== undefined && before.role !== 'event') {
-      entries.splice(at, 0, { role: 'event' })
-      emit()
-    }
+    return entries[at - 1] ?? null
+  }
+
+  /** Adds a marker right after `after`, unless there is none, it is a marker, or a marker already follows it. */
+  function addMarkerAfter(after: Entry | null): void {
+    if (after === null || after.role === 'event') return
+    const at = entries.indexOf(after) + 1
+    if (at === 0 || entries[at]?.role === 'event') return
+    entries.splice(at, 0, { role: 'event' })
+    emit()
+  }
+
+  /** Adds the marker of a remembered change, where the change happened. */
+  function placeRemembered(): void {
+    if (remembered === undefined) return
+    const after = remembered
+    remembered = undefined
+    addMarkerAfter(after)
   }
 
   /**
    * A `document` event adds one marker (none before the first message, none right after another marker) and acquires
    * the controller again. While that acquisition is pending (at most CONTROLLER_WAIT_MS), the hand-off it reports (the
    * watched controller changed) is the same change and adds nothing. Another `document` event from the same controller
-   * is a later change: it is remembered, and its marker is added when the acquisition settles or the wait runs out, if
-   * there have been messages since the last marker.
+   * is a later change: it is remembered with where it happened, and its marker is added there when the acquisition
+   * settles or the wait runs out, or at once when a message is sent, if there have been messages since the last marker.
    */
   function documentChanged(): void {
     if (disposed) return
     if (reacquiring > 0) {
       const watching = watch.watched()
-      if (watching === reacquiredFrom) laterChange = true
-      else reacquiredFrom = watching
+      if (watching !== reacquiredFrom) reacquiredFrom = watching
+      else if (remembered === undefined) remembered = changePoint()
       return
     }
-    addMarker()
+    addMarkerAfter(changePoint())
     if (disposed) return
     reacquiring += 1
     reacquiredFrom = watch.watched()
-    laterChange = false
+    remembered = undefined
     let counted = true
     const uncount = () => {
       if (!counted) return
@@ -224,10 +249,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       reacquiring -= 1
       reacquireTimers.delete(cap)
       clearTimer(cap)
-      if (reacquiring === 0 && laterChange && !disposed) {
-        laterChange = false
-        addMarker()
-      }
+      if (reacquiring === 0 && !disposed) placeRemembered()
     }
     const cap = setTimer(uncount, CONTROLLER_WAIT_MS)
     reacquireTimers.add(cap)
@@ -461,11 +483,13 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     try {
       const reply = agent({ message, history, tools: wrap(turn, owned), signal: turn.signal.signal })
       if (!live(turn)) {
-        if (!isAsyncIterable(reply)) Promise.resolve(reply).catch(() => undefined)
+        swallow(reply)
         return
       }
-      if (isAsyncIterable(reply)) {
-        const iterator = reply[Symbol.asyncIterator]()
+      const factory = iteratorFactory(reply)
+      if (!live(turn)) return
+      if (factory) {
+        const iterator = factory.call(reply)
         turn.iterator = iterator
         if (!live(turn)) {
           quietly(() => iterator.return?.())
@@ -508,6 +532,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       if (disposed || current || typeof text !== 'string' || text.trim().length === 0) return
       const turn: Turn = { signal: new AbortController(), parts: [], status: 'running' }
       const user: Entry = { role: 'user', text }
+      placeRemembered()
       current = turn
       entries.push(user, { role: 'assistant', turn })
       sending = user
