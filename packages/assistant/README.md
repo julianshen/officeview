@@ -269,7 +269,7 @@ into the show:
 - **Hide.** The callout's × ("Hide assistant"), a click on the in-show pencil, or `A` with focus outside the input (on
   the show or on a callout button) hide it. Esc in the input clears it when it holds text; Esc in an empty input (or on
   a callout button) hides the callout and gives focus back to the show, where a second Esc ends the show. A held Esc
-  does that only once: its repeats are stopped until the key is released. The in-show pencil is a button named for its
+  does that only once: its repeats are stopped until the key is released, the window loses focus, the show ends, or 1.5 s pass without a repeat. The in-show pencil is a button named for its
   action, then its state: "Hide assistant (thinking)".
 - **Esc in full screen.** In a show presenting in the window, Esc works as above. In full screen the browser itself
   leaves full screen on Esc, and leaving full screen ends the show. While the callout is up in full screen, the
@@ -306,6 +306,9 @@ the show then covers the assistant until it ends.
   handle point at a different viewer must remount the assistant (or give it a new ref); otherwise a "Start slideshow"
   prompt already open can start the new viewer at the old deck's slide index, and a show on the old viewer can settle
   the new viewer's open prompt as started.
+- **A custom UI on `createAssistantSession`:** do not dispose the session from inside a show's own callbacks (its
+  unsubscribe); the session may skip its last notification, so a custom UI can keep showing the old callout until its
+  next update. `OfficeAssistant` replaces or unmounts its session itself and is not affected.
 - **Changing `limits` starts a new conversation.** `limits` is compared by value, so an equal inline object is fine;
   a changed value recreates the session and the conversation is gone.
 - **During a slideshow** the show covers the floating assistant; the person summons it into the show (see
