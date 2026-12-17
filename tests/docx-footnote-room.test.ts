@@ -419,3 +419,39 @@ describe('footnote room: the separator a unit is placed under', () => {
     expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('footnote-overflow')
   })
 })
+
+describe('footnote room: tables after a split note and repeated headers', () => {
+  const grid = '<w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>'
+  it('continued footnote text on a page that starts with a table: the rows stop above it', async () => {
+    // line 40 refers to a 20-line note: it splits, and its rest arrives on the page the table starts
+    const lines = Array.from({ length: 40 }, (_, i) => paragraph(run(`L${i + 1}`) + (i === 39 ? reference(1) : ''))).join('')
+    const rows = Array.from({ length: 50 }, (_, i) => tableRow(run(`R${i + 1}`))).join('')
+    const pages = layoutDocx(await footnoteDocument(lines + `<w:tbl>${grid}${rows}</w:tbl>`, noteLines(1, 'note', 20)), measure)
+    const tablePage = pageOfText(pages, 'R1')
+    expect(tablePage).toBe(1)
+    expect(pageOfNote(pages, 'note1')).toBe(0)
+    expect(pageOfNote(pages, 'note20')).toBe(tablePage)
+    const page = pages[tablePage]
+    const rowsBottom = Math.max(...page.lines.map(line => line.yPx + line.heightPx))
+    const band = footnoteSeparatorHeightPx(await footnoteDocument('', ''), measure, { fontFamily: 'Times New Roman', fontSizePt: 12 }, true)
+    expect(rowsBottom).toBeLessThanOrEqual(page.footnotes!.separator!.yPx - band / 2 + PX_TOLERANCE)
+    const shown = pages.flatMap(p => (p.footnotes?.lines ?? []).map(textOf)).join(' ')
+    for (let i = 1; i <= 20; i++) expect(shown).toContain(`note${i}`)
+    expect(pages.flatMap(p => p.diagnostics ?? [])).not.toContain('footnote-overflow')
+  })
+
+  it('a row that moves to the next page with its note comes under the repeated header row', async () => {
+    const header = `<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>${paragraph(run('Head'))}</w:tc></w:tr>`
+    // the header and 45 rows fill a page; R45's note has no room under it
+    const rows = Array.from({ length: 50 }, (_, i) => tableRow(run(`R${i + 1}`) + (i === 44 ? reference(1) : ''))).join('')
+    const pages = layoutDocx(await footnoteDocument(`<w:tbl>${grid}${header}${rows}</w:tbl>`, noteLines(1, 'note', 3)), measure)
+    const rowPage = pageOfText(pages, 'R45')
+    expect(rowPage).toBe(1)
+    expect(pageOfText(pages, 'R44')).toBe(0)
+    expect(pageOfNote(pages, 'note3')).toBe(rowPage)
+    const texts = pages[rowPage].lines.map(textOf)
+    expect(texts[0]).toBe('Head')
+    expect(texts[1]).toMatch(/^R45/)
+    expect(pages.flatMap(p => p.diagnostics ?? [])).not.toContain('footnote-overflow')
+  })
+})

@@ -1469,17 +1469,26 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       // does (rule 8). The rows between them are laid out as one chunk. A row inside a vertical merge is not cut out of
       // it: its notes are placed after its chunk.
       const continuesMerge = (row: DocxTableRow | undefined) => !!row?.cells.some((cell) => cell.vMerge === 'continue')
-      const noteRows = flow ? table.rows.flatMap((row, i) => !continuesMerge(row) && !continuesMerge(table.rows[i + 1]) && row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference))) ? [i] : []) : []
+      const holdsReference = (row: DocxTableRow) => row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference)))
+      const standsAlone = (i: number) => !continuesMerge(table.rows[i]) && !continuesMerge(table.rows[i + 1])
+      const noteRows = flow ? table.rows.flatMap((row, i) => standsAlone(i) && holdsReference(row) ? [i] : []) : []
       startedBy = undefined
       let fromRow = 0
       let firstChunk = true
       // The page that holds this table's last chunk: a chunk on the same page joins its box and repeats no header.
       let tablePage: PageLayout | undefined
+      // Rows with a page break before them; fromRow only grows, so the next break and the next note row are found by
+      // moving on through these lists.
+      const breakRows = table.rows.flatMap((row, i) => i > 0 && rowBreaksBefore(row) ? [i] : [])
+      let breakAt = 0
+      let noteAt = 0
       while (fromRow < table.rows.length) {
         if (closedBySplit) commitPage()
         if (rowBreaksBefore(table.rows[fromRow]) && pageHasBody()) commitPage()
-        const nextBreak = table.rows.findIndex((row, i) => i > fromRow && rowBreaksBefore(row))
-        const nextNoteRow = noteRows.find((i) => i >= fromRow)
+        while (breakAt < breakRows.length && breakRows[breakAt] <= fromRow) breakAt++
+        while (noteAt < noteRows.length && noteRows[noteAt] < fromRow) noteAt++
+        const nextBreak = breakRows[breakAt] ?? -1
+        const nextNoteRow = noteRows.at(noteAt)
         const noteStop = nextNoteRow === undefined ? undefined : nextNoteRow === fromRow ? fromRow + 1 : nextNoteRow
         const stopBeforeRow = Math.min(nextBreak < 0 ? Infinity : nextBreak, noteStop ?? Infinity)
         const layOut = (allowFirstRowOverflow = !pageHasAny()) => layoutTableRows(table, measure, defaults, {
@@ -1549,7 +1558,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
     previousEndY = y
     if (flow && !nextContinues) {
       // The endnotes follow the body on its last page: a footnote split there makes room for them.
-      if (sectionIndex === document.sections.length - 1 && flow.pending() && page.lines.length > 0) {
+      if (sectionIndex === document.sections.length - 1 && flow.pending() && pageHoldsBody(page)) {
         const blocks = referencedEndnoteBlocks(pages, document)
         if (blocks.length > 0) flow.yieldTo(measureEndnotes(page, blocks, measure, defaults, imageIndex, math).bottomPx)
       }
@@ -1573,8 +1582,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
   }
   // The endnotes go on the last page with body (pages of footnote text only may follow it), above its footnotes.
   let endnotePage = pages[pages.length - 1]
-  if (flow) for (const candidate of pages) if (candidate.lines.length > 0) endnotePage = candidate
-  if (endnotePage) attachEndnotesToPages(endnotePage, referencedEndnoteBlocks(pages, document), flow?.areaTopPx(endnotePage), measure, defaults, imageIndex, math)
+  if (flow) for (const candidate of pages) if (pageHoldsBody(candidate)) endnotePage = candidate
+  if (endnotePage) attachEndnotes(endnotePage, referencedEndnoteBlocks(pages, document), flow?.areaTopPx(endnotePage), measure, defaults, imageIndex, math)
   refreshRepeatedImages(pages, measure, totalPages)
   return pages
 }
@@ -2070,10 +2079,16 @@ function createFootnoteFlow(
         const dy = y - unit.top
         for (const e of unit.entries) {
           lines.push(shiftLineY(e.line, dy))
-          for (const box of e.images) target.images.push({ ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) })
+          for (const box of e.images) {
+            const shifted = { ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) }
+            footnoteBoxes.add(shifted)
+            target.images.push(shifted)
+          }
         }
         if (unit.table) {
-          target.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
+          const shifted = { ...unit.table.box, yPx: unit.table.box.yPx + dy }
+          footnoteBoxes.add(shifted)
+          target.tables.push(shifted)
           if (unit.table.truncated) report([unit])
         }
         y += unit.heightPx
@@ -2115,12 +2130,34 @@ function referencedEndnoteBlocks(pages: PageLayout[], document: DocxDocument): D
   return noteBlocks
 }
 
+/** The picture and table boxes a footnote area put on its page: footnote text, not body. */
+const footnoteBoxes = new WeakSet<ImageBox | TableBox>()
+/** The pictures of `page`'s body: not those of its footnotes, header or footer. */
+const bodyImages = (page: PageLayout): ImageBox[] => page.images.filter((image) => !image.repeated && !footnoteBoxes.has(image))
+const bodyTables = (page: PageLayout): TableBox[] => page.tables.filter((table) => !footnoteBoxes.has(table))
+/** Whether `page` holds body: a text line, a table or a picture. */
+const pageHoldsBody = (page: PageLayout): boolean => page.lines.length > 0 || bodyTables(page).length > 0 || bodyImages(page).length > 0
+/** Where notes under the body of `page` end: its content bottom (the footer line or the bottom margin without footnotes). */
+const noteBottomPx = (page: PageLayout): number => page.contentBottomPx ?? (page.footer ? page.footer.yPx - 20 : page.heightPx - 96)
+/**
+ * The bottom of what takes room in `page`'s body: its text lines, tables and pictures, but not a picture text runs over
+ * or under, nor one that starts below the content bottom (in the bottom margin or the footer).
+ */
+function bodyBottomPx(page: PageLayout): number | undefined {
+  const inBody = (image: ImageBox) => image.floating?.wrap !== 'none' && image.yPx < noteBottomPx(page)
+  const bottoms = [
+    ...page.lines.map((line) => line.yPx + line.heightPx),
+    ...bodyTables(page).map((table) => table.yPx + Math.max(0, ...table.rows.map((row) => row.yPx + row.heightPx))),
+    ...bodyImages(page).filter(inBody).map((image) => image.yPx + image.heightPx),
+  ]
+  return bottoms.length > 0 ? Math.max(...bottoms) : undefined
+}
+
 /** Where the endnotes go on `page`: their column, and the top they start at (12 px under the body). */
 function endnotePlace(page: PageLayout): { xPx: number; widthPx: number; topPx: number } {
   const xPx = page.footer?.margins?.left ?? 96
   const widthPx = page.widthPx - xPx - (page.footer?.margins?.right ?? 96)
-  const lowestBodyY = page.lines.length > 0 ? Math.max(...page.lines.map((l) => l.yPx + l.heightPx)) : xPx
-  return { xPx, widthPx, topPx: lowestBodyY + 12 }
+  return { xPx, widthPx, topPx: (bodyBottomPx(page) ?? xPx) + 12 }
 }
 
 const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
@@ -2141,11 +2178,11 @@ function measureEndnotes(
 }
 
 /**
- * The endnotes go on `lastPage` under its body. They end at its content bottom (the footer line or the bottom margin
+ * The endnotes go on `page` under its body. They end at its content bottom (the footer line or the bottom margin
  * without footnotes) or, above footnotes, at the top of their separator band (`footnoteTop`).
  */
-function attachEndnotesToPages(
-  lastPage: PageLayout,
+function attachEndnotes(
+  page: PageLayout,
   noteBlocks: DocxBlock[],
   footnoteTop: number | undefined,
   measure: MeasureFn,
@@ -2154,10 +2191,10 @@ function attachEndnotesToPages(
   math: DocxMathContext | undefined
 ): void {
   if (noteBlocks.length === 0) return
-  const { xPx: margin, widthPx: contentWidth, topPx: startY } = endnotePlace(lastPage)
-  const pageBottomY = lastPage.contentBottomPx ?? (lastPage.footer ? lastPage.footer.yPx - 20 : lastPage.heightPx - 96)
+  const { xPx: margin, widthPx: contentWidth, topPx: startY } = endnotePlace(page)
+  const pageBottomY = noteBottomPx(page)
   const bottomY = footnoteTop === undefined ? pageBottomY : Math.min(pageBottomY, footnoteTop)
-  if (!(contentWidth > 0)) { pushNoteOverflow(lastPage, 'endnote-overflow'); return }
+  if (!(contentWidth > 0)) { pushNoteOverflow(page, 'endnote-overflow'); return }
 
   const enLines: LineBox[] = []
   const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
@@ -2167,10 +2204,10 @@ function attachEndnotesToPages(
   if (footnoteTop !== undefined) {
     // Above footnotes the estimate is not enough (a line too many would run into them): the endnotes are measured
     // first, then laid out to end at the bound.
-    const measured = measureEndnotes(lastPage, noteBlocks, measure, defaults, imageIndex, math, bottomY)
+    const measured = measureEndnotes(page, noteBlocks, measure, defaults, imageIndex, math, bottomY)
     curY = Math.max(bottomY - (measured.bottomPx - startY), startY)
   }
-  const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
+  const laid = layoutNoteBlocks(noteBlocks, page, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
   for (const e of laid.entries) enLines.push(e.line)
   const clamped = clampNoteLines(enLines, bottomY)
   // Above footnotes a line may not hang past the bound (it would run into them): it and the lines after it are left out.
@@ -2178,10 +2215,10 @@ function attachEndnotesToPages(
   const kept = past < 0 ? clamped.kept : clamped.kept.slice(0, past)
   const truncated = clamped.truncated || past >= 0
   const keptSet = new Set(kept)
-  for (const e of laid.entries) if (keptSet.has(e.line)) for (const box of e.images) lastPage.images.push(box)
-  if (truncated || laid.tableOverflow || (noteBlocks.length > 0 && kept.length === 0)) pushNoteOverflow(lastPage, 'endnote-overflow')
+  for (const e of laid.entries) if (keptSet.has(e.line)) for (const box of e.images) page.images.push(box)
+  if (truncated || laid.tableOverflow || (noteBlocks.length > 0 && kept.length === 0)) pushNoteOverflow(page, 'endnote-overflow')
   if (kept.length > 0) {
-    lastPage.endnotes = {
+    page.endnotes = {
       lines: kept,
       separator: { xPx: margin, yPx: kept[0].yPx - 6, widthPx: 144 }
     }
@@ -3039,6 +3076,18 @@ function computeMergeRegions(table: DocxTable, positions: CellPosition[][]): Map
   return regions
 }
 
+/** Each table's cell positions, vertical merges and header rows, kept for the many chunks a long table is laid out in. */
+const tableGeometry = new WeakMap<DocxTable, { positions: CellPosition[][]; regions: Map<string, MergeRegion>; headerIndices: number[] }>()
+function tableGeometryOf(table: DocxTable): { positions: CellPosition[][]; regions: Map<string, MergeRegion>; headerIndices: number[] } {
+  let geometry = tableGeometry.get(table)
+  if (!geometry) {
+    const positions = rowCellPositions(table)
+    geometry = { positions, regions: computeMergeRegions(table, positions), headerIndices: table.rows.flatMap((row, i) => row.isHeader ? [i] : []) }
+    tableGeometry.set(table, geometry)
+  }
+  return geometry
+}
+
 function borderCss(b: CellBorderCss | undefined): string | undefined {
   if (!b || !b.style) return undefined
   if (b.style === 'single' || b.style === 'thin') return 'thin'
@@ -3411,22 +3460,18 @@ function layoutTableRows(
 
 
   const committedRows: TableRowBox[] = []
-  const positions = rowCellPositions(table)
-  const regions = computeMergeRegions(table, positions)
+  const { positions, regions, headerIndices } = tableGeometryOf(table)
   const regionKey = (r: number, c: number) => `${r}:${c}`
   // smallest source row this chunk lays out; merges starting before it were
   // opened on an earlier page and must be continued as plain boxes here
-  const minRowIndex = Math.min(
-    opts.fromRow,
-    ...(opts.repeatHeader ? table.rows.map((r, i) => (r.isHeader ? i : Infinity)) : [Infinity])
-  )
+  const minRowIndex = Math.min(opts.fromRow, ...(opts.repeatHeader ? headerIndices : []))
 
-  const headerRows = opts.repeatHeader ? table.rows.filter((r) => r.isHeader) : []
-  const headerIndices = table.rows.map((r, i) => (r.isHeader ? i : -1)).filter((i) => i >= 0)
-  const queue: Array<{ row: DocxTableRow; rowIndex: number; counts: boolean }> = [
-    ...headerRows.map((row, i) => ({ row, rowIndex: headerIndices[i] ?? 0, counts: false })),
-    ...table.rows.map((row, i) => ({ row, rowIndex: i, counts: true })).slice(opts.fromRow)
-  ]
+  const repeatedHeader = opts.repeatHeader ? headerIndices : []
+  /** The repeated header rows, then the rows from `fromRow` on. */
+  function* queue(): Generator<{ row: DocxTableRow; rowIndex: number; counts: boolean }> {
+    for (const rowIndex of repeatedHeader) yield { row: table.rows[rowIndex], rowIndex, counts: false }
+    for (let rowIndex = opts.fromRow; rowIndex < table.rows.length; rowIndex++) yield { row: table.rows[rowIndex], rowIndex, counts: true }
+  }
 
   let yRel = 0
   let consumedRows = 0
@@ -3437,7 +3482,7 @@ function layoutTableRows(
   const mergedAlignments: Array<{ box: TableCellBox; lines: LineBox[]; anchors: FloatingCellAnchor[]; initialHeight: number; factor: number }> = []
   const finalDirectionLayouts: Array<{ box: TableCellBox; start: number; count: number; project: (height: number) => LineBox[] }> = []
 
-  for (const { row, rowIndex, counts } of queue) {
+  for (const { row, rowIndex, counts } of queue()) {
     // a row that starts a new page ends this chunk
     if (counts && opts.stopBeforeRow !== undefined && rowIndex >= opts.stopBeforeRow) break
     // lay the row into temporary coordinates (relative to its own top)
