@@ -113,9 +113,9 @@ const CONTROLLER_ERRORS: ReactNode[][] = [
 
 const CONTROLLER_PATHS: ReactNode[][] = [
   ['Word, ODT, RTF and PowerPoint', <>One page or slide per number. {c('text()')} reads one page. {c('search()')} returns snippets. {c('outline()')} gives {c('headings')} for documents and slide {c('titles')} and {c('hidden')} for decks.</>],
-  ['Spreadsheets (paged and interactive)', <>One page per sheet; a {c('{ sheet }')} target is a name or a 0-based index. {c('cells()')} reads up to 5000 cells; past that {c('truncated')} is set. {c('unavailable')} lists formula cells whose value cannot be shown, and they count toward the 5000. {c('search()')} matches name their {c('sheet')} and, on an interactive sheet, their {c('cell')}. On an interactive sheet {c('text()')} answers {c('not-supported')}: use {c('cells()')}.</>],
+  ['Spreadsheets (paged and interactive)', <>One page per sheet; a {c('{ sheet }')} target is a name or a 0-based index. {c('cells()')} reads up to 5000 cells; past that {c('truncated')} is set. {c('unavailable')} lists formula cells whose value cannot be shown, and they count toward the 5000. {c('search()')} matches name their {c('sheet')} and, on an interactive sheet, their {c('cell')}. On an interactive sheet {c('text()')} answers {c('not-supported')}: use {c('cells()')}. On an interactive sheet {c('search()')} with {c('caseSensitive: true')} answers {c('not-supported')}.</>],
   ['Streamed documents (units mode)', <>Word, PowerPoint, and Excel with {c("streamSheets: 'units'")}. Pages are the server's units, hidden slides included. {c('search()')} returns positions only, no snippets, and the outline has no titles or headings. A units-mode workbook has print pages, not sheets: {c('cells()')} and {c('{ sheet }')} targets answer {c('not-supported')}.</>],
-  ['Streamed workbooks (tiles mode)', <>{c('cells()')} reads the server's displayed text. The range is clipped to the used extent and then to whole rows while visible rows times columns stay within 5000; {c('truncated')} says when something was left out, and there is no {c('unavailable')}. {c('search()')} returns {c('sheet')} and {c('cell')} with no snippet. A session without sheet text answers {c('not-supported')} for both.</>],
+  ['Streamed workbooks (tiles mode)', <>{c('cells()')} reads the server's displayed text. The range is clipped to the used extent and then to whole rows while visible rows times columns stay within 5000; {c('truncated')} says when something was left out, and there is no {c('unavailable')}. {c('search()')} returns {c('sheet')} and {c('cell')} with no snippet. A session without sheet text answers {c('not-supported')} for both. {c('text()')} answers {c('not-supported')} (read sheets with {c('cells()')}), and {c('search()')} with {c('caseSensitive: true')} answers {c('not-supported')}.</>],
 ]
 
 const TOOL_ROWS: ReactNode[][] = [
@@ -144,7 +144,7 @@ const TOOL_ERRORS: ReactNode[][] = [
   [c('viewer-error'), 'The viewer failed in a way that has no code. The message is the failure\'s own.'],
   [c('busy'), 'Eight calls that move the view are already waiting.'],
   [c('disposed'), <>{c('dispose()')} was called on this tools object. Make a new one.</>],
-  [c('needs-user'), <>{c('slideshow')} {c('start')} needs the person: there is no hook, the person dismissed it, or the hook did not settle in time.</>],
+  [c('needs-user'), <>{c('slideshow')} {c('start')} needs the person: there is no hook, the person dismissed it, the hook did not settle in time or rejected with {c('gesture-required')} or {c('cancelled')}, or no show appeared after it resolved.</>],
   [c('not-a-presentation'), <>{c('slideshow')} on a document or sheet.</>],
   [c('not-presenting'), <>{c('next')}, {c('previous')}, {c('go_to')} or {c('exit')} with no show running.</>],
 ]
@@ -900,7 +900,7 @@ async function findRevenue() {
 
 <OfficeFile ref={viewer} data={file} />`}</Code>
         <p>
-          Every method resolves; a failure is a {c('{ error, message }')} result, never a rejection. Test with{' '}
+          Every asynchronous method resolves; a failure is a {c('{ error, message }')} result, never a rejection. {c('controller()')} itself rejects if its code fails to load. Test with{' '}
           {c("'error' in result")}. {c('<OfficeFile>')} waits while it loads; {c('controller()')} rejects with an{' '}
           {c('Error')} whose message starts {c('not-ready:')} only if the load fails or the viewer unmounts first. A viewer
           has one controller, shared by every caller.
@@ -915,7 +915,7 @@ async function findRevenue() {
         <H3>What moves the view</H3>
         <p>
           {c('outline()')}, {c('text()')} and {c('cells()')} never move the view unless you pass {c('reveal: true')}.{' '}
-          {c('search()')} highlights its matches. {c('showMatch()')} and {c('goTo()')} scroll. While a show runs,{' '}
+          {c('search()')} highlights its matches and brings the first one into view (on a workbook it can switch the sheet). {c('showMatch()')} and {c('goTo()')} scroll. While a show runs,{' '}
           {c('where().page')} is the show's page, and the view itself moves there when the show exits.
         </p>
         <H3>Copy protection and streamed documents</H3>
