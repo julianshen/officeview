@@ -17,8 +17,11 @@ export const STOPPED: ToolError = {
 export interface SlideshowPrompt {
   /** 1-based slide the show would open on. */
   readonly slide: number
-  /** Opens the show. Call it synchronously inside the click handler, so the browser allows full screen. */
-  start(): void
+  /**
+   * Opens the show. Call it synchronously inside the click handler, so the browser allows full screen. Resolves true
+   * when the show opened, false when it could not (or the prompt was no longer live).
+   */
+  start(): Promise<boolean>
   dismiss(): void
 }
 
@@ -99,6 +102,17 @@ function historyOf(entry: Entry): AssistantMessage {
 
 /** How long a turn waits for the viewer's controller before the agent starts anyway (a large file may still be loading). */
 export const CONTROLLER_WAIT_MS = 1000
+
+/**
+ * Whether a successful call that can move the view did: a search found something, and a slideshow call started or
+ * stepped a show (not `already: true`, not an exit).
+ */
+function showsMove(name: string, result: unknown): boolean {
+  const fields = typeof result === 'object' && result !== null ? (result as Record<string, unknown>) : {}
+  if (name === 'search') return fields.total !== 0
+  if (name === 'slideshow') return fields.presenting === true && fields.already !== true
+  return true
+}
 
 function quietly(run: () => unknown): void {
   try {
@@ -236,24 +250,30 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
           const view: SlideshowPrompt = {
             slide: from === undefined ? 1 : from + 1,
             start() {
-              if (settled || started || prompt !== entry) return
+              if (settled || started || prompt !== entry) return Promise.resolve(false)
               started = true
               const target = viewer.current
               if (!target) {
                 finish(() => reject({ code: 'not-presentable', message: 'No document viewer is open right now.' }))
-                return
+                return Promise.resolve(false)
               }
               let shown: Promise<unknown>
               try {
                 shown = target.present(mapped === undefined ? {} : { from: mapped })
               } catch (failure) {
                 finish(() => reject(failure))
-                return
+                return Promise.resolve(false)
               }
               if (entry) clearPrompt(entry)
-              shown.then(
-                () => finish(() => resolve('started')),
-                (failure: unknown) => finish(() => reject(failure)),
+              return shown.then(
+                () => {
+                  finish(() => resolve('started'))
+                  return true
+                },
+                (failure: unknown) => {
+                  finish(() => reject(failure))
+                  return false
+                },
               )
             },
             dismiss() {
@@ -328,8 +348,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
           if (asksForShow) declined = false
           changed(turn)
           const failed = errorCode(result) !== undefined && !isDeclined(result)
-          const total = name === 'search' && typeof result === 'object' && result !== null ? (result as Record<string, unknown>).total : undefined
-          const moved = !failed && movesView(name, record) && total !== 0
+          const moved = errorCode(result) === undefined && movesView(name, record) && showsMove(name, result)
           dispatch({ type: 'step-end', at: now(), moved, failed })
           emit()
         }

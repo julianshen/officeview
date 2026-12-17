@@ -125,3 +125,11 @@ describe('describeStep never shows document text', () => {
     expect(running('search', { query: 'two\nlines' })).toBe("Searching for 'two lines'…")
   })
 })
+
+describe('slideshow start failures from present()', () => {
+  it('names presenting turned off and a show that failed to load', () => {
+    const start = { tool: 'slideshow', input: { action: 'start' } }
+    expect(describeStep({ ...start, result: { error: 'not-presentable', message: 'x' } }, 'done')).toBe("Couldn't start the slideshow: presenting is turned off for this document")
+    expect(describeStep({ ...start, result: { error: 'load-failed', message: 'x' } }, 'done')).toBe("Couldn't start the slideshow: the slideshow didn't load")
+  })
+})

@@ -38,6 +38,8 @@ const REASONS: Readonly<Record<string, string>> = {
   'not-supported': "this document doesn't support it",
   'sorted-view': 'the sheet is sorted',
   'not-moved': "the view didn't move",
+  'not-presentable': 'presenting is turned off for this document',
+  'load-failed': "the slideshow didn't load",
 }
 const UNKNOWN_REASON = 'something went wrong'
 const SEARCH_NOT_ALLOWED = "searching isn't allowed for this document"

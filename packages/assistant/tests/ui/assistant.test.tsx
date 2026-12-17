@@ -612,12 +612,51 @@ describe('review follow-ups', () => {
   }
 
   it('keeps a scrolled-up log where it is when new content arrives', async () => {
+    const gate = deferred<void>()
+    await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={async function* () {
+      yield 'first'
+      await gate.promise
+      yield ' more'
+    }} />)
+    const dialog = await openPopover()
+    await send('hello')
+    const log = within(dialog).getByRole('log')
+    fakeScroll(log, 1000, 200, 100)
+    await act(async () => {
+      gate.resolve()
+      await flush()
+    })
+    expect(within(dialog).getByText('first more')).toBeTruthy()
+    expect(log.scrollTop).toBe(100)
+  })
+
+  it('sending a message brings a scrolled-up log back to the bottom', async () => {
     await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('reply')} />)
     const dialog = await openPopover()
     const log = within(dialog).getByRole('log')
     fakeScroll(log, 1000, 200, 100)
     await send('hello')
-    expect(log.scrollTop).toBe(100)
+    expect(log.scrollTop).toBe(1000)
+  })
+
+  it('the Start slideshow prompt is scrolled into view even when the log is scrolled up', async () => {
+    const gate = deferred<void>()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={async ({ tools }) => {
+      await gate.promise
+      await tools.run('slideshow', { action: 'start' })
+      return ''
+    }} />)
+    const dialog = await openPopover()
+    await send('present')
+    const log = within(dialog).getByRole('log')
+    fakeScroll(log, 1000, 200, 100)
+    await act(async () => {
+      gate.resolve()
+      await flush()
+    })
+    expect(within(dialog).getByRole('button', { name: 'Start slideshow' })).toBeTruthy()
+    expect(log.scrollTop).toBe(1000)
   })
 
   it('follows new content when the log is at the bottom', async () => {
@@ -720,4 +759,48 @@ describe('fix round 1', () => {
     styles.releaseStyles(document)
     expect(document.head.querySelectorAll(STYLE).length).toBe(0)
   })
+
+  it('a prompt that appears while the popover is closed leaves it closed, with the pencil pointing', async () => {
+    const v = deckViewer()
+    const gate = deferred<void>()
+    await mount(<OfficeAssistant viewer={v.ref} agent={async ({ tools }) => {
+      await gate.promise
+      await tools.run('slideshow', { action: 'start' })
+      return ''
+    }} />)
+    await openPopover()
+    await send('present')
+    fireEvent.keyDown(textbox(), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => {
+      gate.resolve()
+      await flush()
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('img', { name: 'Assistant is pointing at something' })).toBeTruthy()
+  })
+
+  for (const placement of ['floating', 'docked'] as const) {
+    it(`a Start whose present() rejects returns focus to the input (${placement})`, async () => {
+      const v = deckViewer()
+      await mount(<OfficeAssistant viewer={v.ref} placement={placement} agent={async ({ tools }) => {
+        await tools.run('slideshow', { action: 'start' })
+        return ''
+      }} />)
+      if (placement === 'floating') await openPopover()
+      await send('present')
+      const start = screen.getByRole('button', { name: 'Start slideshow' })
+      start.focus()
+      fireEvent.click(start)
+      expect(v.presents).toHaveLength(1)
+      await act(async () => {
+        v.present.reject(Object.assign(new Error('off'), { code: 'not-presentable' }))
+        await flush()
+      })
+      expect(screen.queryByRole('button', { name: 'Start slideshow' })).toBeNull()
+      expect(document.activeElement).toBe(textbox())
+      fireEvent.keyDown(textbox(), { key: 'Escape' })
+      if (placement === 'floating') expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  }
 })

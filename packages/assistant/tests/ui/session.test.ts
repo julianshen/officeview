@@ -974,3 +974,46 @@ describe('the wait for the controller before the agent', () => {
     expect(clock.pending()).toBe(0)
   })
 })
+
+describe('pointing after a slideshow step', () => {
+  async function pencilAfterStep(v: ReturnType<typeof deckViewer>, act: (session: AssistantSession) => void) {
+    const gate = deferred<void>()
+    const { session } = setup(v, async ({ tools }) => {
+      await tools.run('slideshow', { action: 'start' })
+      await gate.promise
+      return 'ok'
+    })
+    const seen = recordPencil(session)
+    session.send('x')
+    await flush()
+    act(session)
+    await flush()
+    const after = seen.slice(seen.lastIndexOf('working') + 1)
+    gate.resolve()
+    await flush()
+    return { session, after }
+  }
+
+  it('does not point after "Not now"', async () => {
+    const { after } = await pencilAfterStep(deckViewer(), (session) => session.slideshowPrompt()?.dismiss())
+    expect(after).toEqual(['thinking'])
+  })
+
+  it('does not point when start answers already: true', async () => {
+    const v = deckViewer()
+    v.show.current = runningShow(0)
+    const { session, after } = await pencilAfterStep(v, () => undefined)
+    expect(lastAssistant(session).steps[0].result).toMatchObject({ already: true })
+    expect(after).toEqual(['thinking'])
+  })
+
+  it('points when the show starts', async () => {
+    const v = deckViewer()
+    const { after } = await pencilAfterStep(v, (session) => {
+      session.slideshowPrompt()?.start()
+      v.show.current = runningShow(0)
+      v.present.resolve(undefined)
+    })
+    expect(after[0]).toBe('pointing')
+  })
+})

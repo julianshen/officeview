@@ -35,7 +35,9 @@ export interface OfficeAssistantProps {
 export const DOCUMENT_CHANGED_TEXT = 'A different document is open now'
 export const STOPPED_TEXT = 'Stopped.'
 
-const LIMIT_KEYS: readonly (keyof DocumentToolsLimits)[] = ['textChars', 'searchMatches', 'snippetChars', 'cells', 'outlineItems', 'slideshowStartMs']
+/** Every limit, once: the record's type makes a new DocumentToolsLimits field a compile error until it is listed. */
+const LIMIT_FIELDS: Record<keyof DocumentToolsLimits, true> = { textChars: true, searchMatches: true, snippetChars: true, cells: true, outlineItems: true, slideshowStartMs: true }
+const LIMIT_KEYS = Object.keys(LIMIT_FIELDS) as (keyof DocumentToolsLimits)[]
 const NO_MESSAGES: readonly SessionMessage[] = Object.freeze([])
 const THEMES: readonly string[] = ['light', 'dark', 'system']
 
@@ -124,14 +126,18 @@ function Message({ message }: { message: SessionMessage }) {
 interface PromptProps {
   prompt: SlideshowPrompt
   onStart(): void
+  /** The show did not open after Start. */
+  onStartFailed(): void
   /** False only when focus moves to another element: a browser may blur the button as it is removed. */
   onFocusChange(focused: boolean): void
 }
 
-function Prompt({ prompt, onStart, onFocusChange }: PromptProps) {
+function Prompt({ prompt, onStart, onStartFailed, onFocusChange }: PromptProps) {
   const start = () => {
     onStart()
-    prompt.start()
+    void prompt.start().then((opened) => {
+      if (!opened) onStartFailed()
+    })
   }
   const blur = (event: FocusEvent<HTMLDivElement>) => {
     if (event.relatedTarget !== null) onFocusChange(false)
@@ -232,8 +238,11 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
     const log = logRef.current
     if (log) pinned.current = log.scrollHeight - log.scrollTop - log.clientHeight <= PINNED_SLACK_PX
   }
+  const scrolledPrompt = useRef(prompt)
   useEffect(() => {
     const log = logRef.current
+    if (prompt !== null && prompt !== scrolledPrompt.current) pinned.current = true
+    scrolledPrompt.current = prompt
     if (log && pinned.current) log.scrollTop = log.scrollHeight
   }, [messages, prompt, shown])
 
@@ -241,6 +250,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const submit = () => {
     if (!session || session.running() || draft.trim().length === 0) return
     session.send(draft)
+    pinned.current = true
     setDraft('')
     session.setTyping(false)
   }
@@ -296,6 +306,11 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
             prompt={prompt}
             onStart={() => {
               promptStarted.current = true
+            }}
+            onStartFailed={() => {
+              const doc = inputRef.current?.ownerDocument
+              const active = doc?.activeElement ?? null
+              if (active === null || active === doc?.body) inputRef.current?.focus()
             }}
             onFocusChange={(focused) => {
               promptFocused.current = focused
