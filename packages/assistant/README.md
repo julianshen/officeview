@@ -254,10 +254,12 @@ into the show:
 
 - **Summon.** Press `A` (no Ctrl, Alt or Meta, not typed into a text field), or move the pointer: a small menu button
   appears in the show's bottom-left corner, and its "Assistant" item summons too. The button hides after 3 s without
-  pointer movement unless the pointer rests on it, and Tab reaches it. `A` also summons over a black, white or paused
+  pointer movement or when the pointer leaves the show, unless the pointer rests on it, and Tab reaches it. `A` during
+  an IME composition does not summon. `A` also summons over a black, white or paused
   screen, and does not resume it. Without an `OfficeAssistant` (or any other `onSummon` listener) `A` does nothing and
   there is no menu.
-- **What appears.** A 56 px pencil in the show's bottom-right corner and a callout above it: the title, the latest
+- **What appears.** A 56 px pencil on a 64 px round button in the theme's surface colour (so it reads over any slide)
+  in the show's bottom-right corner, and a callout above it: the title, the latest
   reply text or step line of the current or last turn (a polite live region), and the input with Send (Stop while a
   turn runs). It holds no history: the full conversation is in the popover or panel after the show, and a turn started
   in the show continues there. The input gets focus when the callout opens. The floating pencil and popover are hidden
@@ -266,7 +268,9 @@ into the show:
   (`slideshow next`, `go_to`) still move the show. `A` in the input types the letter.
 - **Hide.** The callout's × ("Hide assistant"), a click on the in-show pencil, or `A` with focus outside the input (on
   the show or on a callout button) hide it. Esc in the input clears it when it holds text; Esc in an empty input (or on
-  a callout button) hides the callout and gives focus back to the show, where a second Esc ends the show.
+  a callout button) hides the callout and gives focus back to the show, where a second Esc ends the show. A held Esc
+  does that only once: its repeats are stopped until the key is released. The in-show pencil is a button named for its
+  action, then its state: "Hide assistant (thinking)".
 - **Esc in full screen.** In a show presenting in the window, Esc works as above. In full screen the browser itself
   leaves full screen on Esc, and leaving full screen ends the show. While the callout is up in full screen, the
   assistant asks for [Keyboard Lock](https://developer.mozilla.org/en-US/docs/Web/API/Keyboard_API) on Esc
@@ -421,7 +425,9 @@ The pencil shows what the assistant is doing. Its accessible name (and the penci
 `<Pencil state size? point? />` is exported for hosts that build their own UI; `point` (`'left' | 'up' | 'down'`, default
 `'down'`) says which side the rays turn to while the pencil is `pointing`, and the face stays upright. The drawing reads
 down to 48 px; the docked header shows it at 32 px as a header icon, where the state is carried by its accessible name
-rather than by the drawn cue. `createAssistantSession` is the headless session the component uses.
+rather than by the drawn cue. A standalone `<Pencil>` outside an assistant root uses the light defaults, so on a dark
+page set `--ov-assistant-limb` and `--ov-assistant-ink` (see Theming). `createAssistantSession` is the headless session
+the component uses.
 
 The drawing is a yellow pencil with a coral eraser, a steel ferrule, visible wood and a graphite point, with a face on
 the barrel and two short arms. Each state has its own drawn cue, so none relies on colour alone, and each still frame
