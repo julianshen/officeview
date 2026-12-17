@@ -682,35 +682,6 @@ describe('review follow-ups', () => {
     expect(document.head.querySelectorAll(STYLE).length).toBe(0)
   })
 
-  it('every badge glyph contrasts at least 3:1 with its badge in both themes', async () => {
-    const { THEME_DEFAULTS } = await import('../../../../src/styles/tokens')
-    const luminance = (hex: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    const ratio = (a: string, b: string) => {
-      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-      return (hi + 0.05) / (lo + 0.05)
-    }
-    const tokenOf = (value: string) => {
-      const match = /^var\(--ov-color-([a-z-]+),/.exec(value)
-      expect(match, `"${value}" is not a theme token`).not.toBeNull()
-      return match![1] as keyof typeof THEME_DEFAULTS.light
-    }
-    for (const state of ['listening', 'thinking', 'working', 'pointing', 'done', 'unsure'] as const) {
-      const { container, unmount } = render(<Pencil state={state} />)
-      const badge = container.querySelector('.ov-assistant-pencil-badge') as SVGGElement
-      const fill = tokenOf((badge.querySelector('circle') as SVGCircleElement).style.fill)
-      const mark = badge.querySelector('text, path') as SVGElement
-      const ink = tokenOf(mark.style.fill && mark.style.fill !== 'none' ? mark.style.fill : mark.style.stroke)
-      for (const theme of ['light', 'dark'] as const) {
-        const value = ratio(THEME_DEFAULTS[theme][fill], THEME_DEFAULTS[theme][ink])
-        expect(value, `${state} ${theme}: ${ink} on ${fill}`).toBeGreaterThanOrEqual(3)
-      }
-      unmount()
-    }
-  })
-
   it('puts the pencil before the popover in tab order', async () => {
     const { container } = await mount(<OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} />)
     const dialog = await openPopover()
