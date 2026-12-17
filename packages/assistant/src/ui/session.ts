@@ -205,6 +205,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let sending: Entry | null = null
   /** The person pressed "Not now" on the prompt of the `slideshow start` call now running. */
   let declined = false
+  /** The offered show changed (one was released or installed) and subscribers have not been told yet. */
+  let stageDirty = false
   /** Counts `followShow` calls, so a call can tell that a nested one took over while it was in host code. */
   let generation = 0
   /** The offered show: its summon unsubscribe and the view `show()` returns. */
@@ -312,8 +314,16 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     const was = stage
     if (!was) return
     stage = null
+    stageDirty = true
     was.ended.run = null
     quietly(() => was.off())
+  }
+
+  /** Tells subscribers about a changed offer, once, whoever changed it and however the call that did it ends. */
+  function flushStage(): void {
+    if (!stageDirty || disposed) return
+    stageDirty = false
+    emit()
   }
 
   function setSummoned(summoned: boolean): void {
@@ -330,7 +340,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     } catch {
       layer = null
     }
-    if (!layer || stage !== at) return
+    if (disposed || !layer || stage !== at) return
     at.view = { layer, summoned: true }
     emit()
   }
@@ -353,52 +363,60 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     if (disposed) return
     generation += 1
     const mine = generation
-    /** False once the session is gone or a nested `followShow` (started from inside a host call below) took over. */
+    try {
+      follow(mine)
+    } finally {
+      flushStage()
+    }
+  }
+
+  /**
+   * The body of `followShow`. After every call into host code it checks `current()` (the session is not disposed and no
+   * nested `followShow` took over) before it acts on what the call returned.
+   */
+  function follow(mine: number): void {
     const current = () => !disposed && generation === mine
     let next = runningShow()
     if (!current()) return
     if (next && prompt) {
       prompt.showStarted()
-      if (!current() || runningShow() !== next) return
+      if (!current()) return
+      const again = runningShow()
+      if (!current() || again !== next) return
     }
     const summon = next && typeof next.layer === 'function' && typeof next.onSummon === 'function' ? next.onSummon.bind(next) : null
     if (!summon) next = null
     if (next === (stage?.show ?? null)) return
     releaseShow()
     if (!current()) return
-    let at: NonNullable<typeof stage> | null = null
-    if (next && summon) {
-      const made: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN, ended: { run: null } }
-      stage = made
-      let off: (() => void) | undefined
-      let refused = false
-      try {
-        off = summon(() => {
-          if (stage === made) setSummoned(!made.view.summoned)
-        })
-      } catch {
-        refused = true
-      }
-      if (refused) {
-        if (stage === made) stage = null
-      } else if (stage !== made) {
-        quietly(() => off?.())
-        return
-      } else {
-        made.off = off as () => void
-        at = made
-      }
+    if (!next || !summon) return
+    const made: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN, ended: { run: null } }
+    stage = made
+    stageDirty = true
+    let off: (() => void) | undefined
+    let refused = false
+    try {
+      off = summon(() => {
+        if (stage === made) setSummoned(!made.view.summoned)
+      })
+    } catch {
+      refused = true
     }
-    if (at && next) {
-      const installed = at
-      installed.ended.run = () => {
-        if (stage !== installed) return
-        releaseShow()
-        emit()
-      }
-      whenEnded(next, installed.ended)
+    if (refused) {
+      if (stage === made) stage = null
+      return
     }
-    if (!disposed) emit()
+    if (stage !== made) {
+      quietly(() => off?.())
+      return
+    }
+    made.off = off as () => void
+    made.ended.run = () => {
+      if (stage !== made) return
+      releaseShow()
+      flushStage()
+    }
+    whenEnded(next, made.ended)
   }
 
   watch.onChange(documentChanged)

@@ -292,6 +292,71 @@ describe('session: the running show', () => {
     expect(second.summoners()).toBe(0)
   })
 
+  it('an unsubscribe that triggers a nested "no show" event still tells subscribers the show is gone', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    const base = show.onSummon!.bind(show)
+    show.onSummon = (listener) => {
+      const off = base(listener)
+      return () => {
+        off()
+        v.show.current = null
+        v.emit({ type: 'slideshow', state: 'ended' })
+      }
+    }
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    session.setSummoned(true)
+    expect(session.show()?.summoned).toBe(true)
+    const seen = vi.fn()
+    session.subscribe(seen)
+    v.show.current = null
+    v.emit({ type: 'slideshow', state: 'ended' })
+    await flush()
+    expect(session.show()).toBeNull()
+    expect(seen).toHaveBeenCalled()
+    session.dispose()
+  })
+
+  it('a slideshow() re-check that reports another show from inside the host call leaves that show its listener', async () => {
+    const v = deckViewer()
+    const agent: Agent = async function* ({ tools }) {
+      await tools.run('slideshow', { action: 'start' })
+      yield 'on'
+    }
+    const first = fakeShow()
+    const second = fakeShow()
+    let armed = false
+    let calls = 0
+    Object.defineProperty(v.show, 'current', {
+      configurable: true,
+      get() {
+        if (!armed) return null
+        calls += 1
+        if (calls === 1) return first
+        if (calls === 2) {
+          v.emit({ type: 'slideshow', state: 'started' })
+          return first
+        }
+        return second
+      },
+      set() {},
+    })
+    const session = createAssistantSession({ viewer: v.ref, agent })
+    await flush()
+    session.send('present')
+    await flush()
+    expect(session.slideshowPrompt()).not.toBeNull()
+    armed = true
+    v.emit({ type: 'slideshow', state: 'started' })
+    await flush()
+    expect(second.summoners()).toBe(1)
+    expect(first.summoners()).toBe(0)
+    session.dispose()
+    expect(second.summoners()).toBe(0)
+  })
+
   it('keeps one controller listener for the document and the show', async () => {
     const v = deckViewer()
     const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
