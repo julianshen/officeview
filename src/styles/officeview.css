@@ -440,6 +440,81 @@
   cursor: pointer;
 }
 
+/* The in-show layer and corner menu (LLM assistant E2): host children over the
+ * audience surface (and under nothing but the swapped-in Presenter View, which
+ * hides them). The layer passes the pointer to the slide except where its
+ * content takes it. The menu button shows on pointer movement or focus; hidden,
+ * it stays in the tab order. */
+[data-ov-theme-root] [data-officeview-show-layer] {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+[data-ov-theme-root] [data-officeview-show-menu] {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  transition: opacity .2s;
+}
+[data-ov-theme-root] [data-officeview-show-menu]:not([data-shown]):not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+[data-ov-theme-root] [data-officeview-show-menu] > button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--ov-color-border);
+  border-radius: var(--ov-radius-control);
+  background: var(--ov-color-chrome);
+  color: var(--ov-color-text);
+  font: 16px/1 var(--ov-font-family);
+  box-shadow: var(--ov-shadow-rest);
+  cursor: pointer;
+}
+[data-ov-theme-root] [data-officeview-show-menu] [role="menu"] {
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--ov-color-border);
+  border-radius: var(--ov-radius-panel);
+  background: var(--ov-color-chrome);
+  box-shadow: var(--ov-shadow-popover);
+}
+[data-ov-theme-root] [data-officeview-show-menu] [role="menu"][hidden] {
+  display: none;
+}
+[data-ov-theme-root] [data-officeview-show-menu] [role="menuitem"] {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--ov-radius-item);
+  background: transparent;
+  color: var(--ov-color-text);
+  font: 14px/1.4 var(--ov-font-family);
+  text-align: left;
+  cursor: pointer;
+}
+[data-ov-theme-root] [data-officeview-show-menu] [role="menuitem"]:hover {
+  background: var(--ov-color-hover);
+}
+[data-ov-theme-root] [data-officeview-show-menu] button:focus-visible {
+  outline: 2px solid var(--ov-color-ring);
+  outline-offset: 2px;
+}
+[data-ov-theme-root] [data-officeview-show-layer][hidden],
+[data-ov-theme-root] [data-officeview-show-menu][hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-ov-theme-root] [data-officeview-show-menu] { transition: none; }
+}
+
 /* Presenter View (slideshow S2-5): in the popup the theme root itself fills
  * the window; in the single-screen swap a box covers the audience surface
  * inside the show host. Current slide left, Next and the notes right, the
@@ -680,6 +755,11 @@
  * Like the rest of the chrome, this rule ships in the required style.css. */
 @media print {
   [data-ov-theme-root][data-ov-instance][data-ov-print="false"] {
+    display: none !important;
+  }
+  /* The in-show layer and corner menu never print (LLM assistant E2). */
+  [data-ov-theme-root] [data-officeview-show-layer],
+  [data-ov-theme-root] [data-officeview-show-menu] {
     display: none !important;
   }
   /* allowPrint=false: no slideshow surface prints, wherever it is mounted (slideshow S1-20). */

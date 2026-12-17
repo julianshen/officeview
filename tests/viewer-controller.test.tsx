@@ -1218,6 +1218,168 @@ describe('legacy controller slideshow()', () => {
     await second.ended
     ui.unmount()
   })
+
+  describe('the in-show layer and summon (Stage 5)', () => {
+    const host = () => document.querySelector<HTMLElement>('[data-officeview-show]')!
+    const key = (target: EventTarget, k: string, o: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })
+      act(() => { target.dispatchEvent(e) })
+      return e
+    }
+    /** An input inside the layer, focused, the way the assistant's callout holds one. */
+    const field = (layer: HTMLElement) => {
+      const input = document.createElement('input')
+      layer.append(input)
+      input.focus()
+      return input
+    }
+
+    test('layer() is inside the show host, outside the audience surface, the same element each call; gone and null after the show ends', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const layer = show.layer()!
+      expect(layer).not.toBeNull()
+      expect(layer.parentElement).toBe(host())
+      expect(host().querySelector('[data-officeview-show-surface]')!.contains(layer)).toBe(false)
+      expect(show.layer()).toBe(layer)
+      expect(ui.c.slideshow()!.layer()).toBe(layer)
+      act(() => show.exit())
+      await show.ended
+      await settle()
+      expect(layer.isConnected).toBe(false)
+      expect(show.layer()).toBeNull()
+      ui.unmount()
+    })
+
+    test('with a listener, A on the show calls it; A inside an input in the layer does not; without listeners A does nothing', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const l = vi.fn()
+      const off = show.onSummon(l)
+      expect(key(host(), 'a').defaultPrevented).toBe(true)
+      expect(key(host(), 'A').defaultPrevented).toBe(true)
+      expect(l).toHaveBeenCalledTimes(2)
+      const input = field(show.layer()!)
+      expect(key(input, 'a').defaultPrevented).toBe(false)
+      expect(l).toHaveBeenCalledTimes(2)
+      off()
+      host().focus()
+      expect(key(host(), 'a').defaultPrevented).toBe(false)
+      expect(l).toHaveBeenCalledTimes(2)
+      expect(show.page).toBe(0)
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
+    test('Space, N, P, digits, B and W typed into an input in the layer do not act on the show', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      act(() => show.next())
+      await settle()
+      expect(show.page).toBe(1)
+      const input = field(show.layer()!)
+      for (const k of [' ', 'n', 'N', 'p', 'P', '3', 'Enter', 'b', 'w', 'ArrowRight']) key(input, k)
+      await settle()
+      expect(show.page).toBe(1)
+      expect(host().querySelector('[data-officeview-show-surface]')!.getAttribute('data-screen')).toBe('slide')
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
+    test('Esc in the layer: one stopped by the layer content leaves the show running; one it lets through ends the show', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const input = field(show.layer()!)
+      const own = (e: KeyboardEvent) => { if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); input.value = '' } }
+      input.addEventListener('keydown', own)
+      input.value = 'typing'
+      key(input, 'Escape')
+      await settle()
+      expect(ui.c.slideshow()).toBe(show)
+      expect(ui.c.where().presenting).toBe(true)
+      key(input, 'Escape')
+      await show.ended
+      await settle()
+      expect(ui.c.slideshow()).toBeNull()
+      ui.unmount()
+    })
+
+    test('the corner menu: none without a listener; with one it shows on pointer move and its Assistant item calls the listener; unsubscribing removes it', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const menu = () => host().querySelector<HTMLElement>('[data-officeview-show-menu]')
+      act(() => { host().dispatchEvent(new Event('pointermove', { bubbles: true })) })
+      expect(menu()).toBeNull()
+      const l = vi.fn()
+      const off = show.onSummon(l)
+      act(() => { host().dispatchEvent(new Event('pointermove', { bubbles: true })) })
+      expect(menu()!.hasAttribute('data-shown')).toBe(true)
+      expect(host().querySelector('[data-officeview-show-surface]')!.contains(menu())).toBe(false)
+      act(() => { menu()!.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click() })
+      const item = menu()!.querySelector<HTMLElement>('[role="menuitem"]')!
+      expect(item.textContent).toBe('Assistant')
+      act(() => { item.click() })
+      await settle()
+      expect(l).toHaveBeenCalledTimes(1)
+      expect(show.page).toBe(0)
+      off()
+      expect(menu()).toBeNull()
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
+    test('the swapped-in Presenter View holds neither the layer nor the menu, and they are hidden while it is up; the preview frame is a surface canvas', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      show.onSummon(() => {})
+      const layer = show.layer()!
+      const menu = host().querySelector<HTMLElement>('[data-officeview-show-menu]')!
+      key(host(), 'F5', { altKey: true })
+      await settle()
+      const swap = host().querySelector<HTMLElement>('[data-officeview-presenter-swap]')!
+      expect(swap).not.toBeNull()
+      expect(swap.contains(layer)).toBe(false)
+      expect(swap.querySelector('[data-officeview-show-layer], [data-officeview-show-menu]')).toBeNull()
+      expect(layer.hidden).toBe(true)
+      expect(menu.hidden).toBe(true)
+      key(host(), 'F5', { altKey: true })
+      await settle()
+      expect(layer.hidden).toBe(false)
+      expect(menu.hidden).toBe(false)
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
+    test('a wheel over the layer is not show input', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const box = document.createElement('div')
+      show.layer()!.append(box)
+      act(() => { box.dispatchEvent(new WheelEvent('wheel', { deltaY: 500, bubbles: true, cancelable: true })) })
+      await settle()
+      expect(show.page).toBe(0)
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
+    test('a ViewerShow after the show ended or held across a document swap: layer() null, onSummon a no-op, A does nothing', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      ui.rerender(<OfficeDoc ref={ui.ref} document={await deck()} __presentPlatform={showPlatform()} />)
+      await settle()
+      expect(show.layer()).toBeNull()
+      const l = vi.fn()
+      const off = show.onSummon(l)
+      expect(() => off()).not.toThrow()
+      expect(l).not.toHaveBeenCalled()
+      ui.unmount()
+    })
+  })
 })
 
 describe('legacy controller presentFrom()', () => {

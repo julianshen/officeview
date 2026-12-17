@@ -703,3 +703,116 @@ describe('R28: the show paces against the session\'s unit budget', () => {
     s.exit()
   })
 })
+
+describe('remote show: the in-show layer and summon (LLM assistant Stage 5)', () => {
+  const key = (target: EventTarget, k: string, o: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })
+    target.dispatchEvent(e)
+    return e
+  }
+  const menu = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-officeview-show-menu]')
+
+  it('layer() is a host child outside the surface, the same each call; exit removes it and layer() is null', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s, host, root } = await show(fd)
+    const layer = s.layer()!
+    expect(layer.parentElement).toBe(host)
+    expect(root.contains(layer)).toBe(false)
+    expect(s.layer()).toBe(layer)
+    s.exit()
+    expect(layer.isConnected).toBe(false)
+    expect(s.layer()).toBeNull()
+    const l = vi.fn()
+    expect(() => s.onSummon(l)()).not.toThrow()
+    key(host, 'a')
+    expect(l).not.toHaveBeenCalled()
+  })
+
+  it('A calls the summon listeners; A in an input in the layer does not; without listeners A does nothing', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s, host } = await show(fd)
+    const l = vi.fn()
+    const off = s.onSummon(l)
+    expect(key(host, 'a').defaultPrevented).toBe(true)
+    expect(l).toHaveBeenCalledTimes(1)
+    const input = document.createElement('input')
+    s.layer()!.append(input)
+    input.focus()
+    expect(key(input, 'A').defaultPrevented).toBe(false)
+    expect(l).toHaveBeenCalledTimes(1)
+    off()
+    expect(key(host, 'a').defaultPrevented).toBe(false)
+    s.exit()
+  })
+
+  it('Space, N, P, digits, B and W typed into an input in the layer do not move the show; Esc stopped there does not end it', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s } = await show(fd)
+    await fd.paints[0]!.ok()
+    const input = document.createElement('input')
+    s.layer()!.append(input)
+    input.focus()
+    for (const k of [' ', 'n', 'N', 'p', 'P', '2', 'Enter', 'b', 'w', 'ArrowRight']) key(input, k)
+    await clock.advance(400)
+    expect(s.slideIndex).toBe(0)
+    expect(s.state.screen).toBe('slide')
+    expect(s.state.buffer).toBe('')
+    input.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation() })
+    key(input, 'Escape')
+    expect(s.state.exited).toBe(false)
+    s.exit()
+  })
+
+  it('the corner menu: none without a listener; with one, shown on pointer move, its Assistant item calls the listener; unsubscribing removes it', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s, host, root } = await show(fd)
+    host.dispatchEvent(new Event('pointermove', { bubbles: true }))
+    expect(menu(host)).toBeNull()
+    const l = vi.fn()
+    const off = s.onSummon(l)
+    host.dispatchEvent(new Event('pointermove', { bubbles: true }))
+    expect(menu(host)!.hasAttribute('data-shown')).toBe(true)
+    expect(root.contains(menu(host))).toBe(false)
+    menu(host)!.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click()
+    const item = menu(host)!.querySelector<HTMLElement>('[role="menuitem"]')!
+    expect(item.textContent).toBe('Assistant')
+    item.click()
+    expect(l).toHaveBeenCalledTimes(1)
+    expect(s.slideIndex).toBe(0)
+    off()
+    expect(menu(host)).toBeNull()
+    s.exit()
+  })
+
+  it('the swapped-in Presenter View holds neither the layer nor the menu, which hide while it is up; the preview reads a surface canvas', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s, host, root } = await show(fd)
+    s.onSummon(() => {})
+    const layer = s.layer()!
+    key(host, 'F5', { altKey: true })
+    const swap = host.querySelector<HTMLElement>('[data-officeview-presenter-swap]')!
+    expect(swap).not.toBeNull()
+    expect(swap.querySelector('[data-officeview-show-layer], [data-officeview-show-menu]')).toBeNull()
+    expect(layer.hidden).toBe(true)
+    expect(menu(host)!.hidden).toBe(true)
+    const frame = s.presenterSource.audienceFrame()!
+    expect(frame.tagName).toBe('CANVAS')
+    expect(root.contains(frame)).toBe(true)
+    key(host, 'F5', { altKey: true })
+    expect(layer.hidden).toBe(false)
+    expect(menu(host)!.hidden).toBe(false)
+    s.exit()
+  })
+
+  it('a wheel over the layer is not show input', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s } = await show(fd)
+    await fd.paints[0]!.ok()
+    const box = document.createElement('div')
+    s.layer()!.append(box)
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: 500, bubbles: true, cancelable: true }))
+    await clock.advance(400)
+    expect(s.slideIndex).toBe(0)
+    s.exit()
+  })
+})

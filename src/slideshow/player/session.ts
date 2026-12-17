@@ -41,6 +41,7 @@ import { readSlideTiming } from '../read/timing'
 import type { DiagnosticSink, LinkSpec, MetadataHandle, RenderState, ShowClock, ShowIndex, ShowSlide, SlideShowWorkspace, TerminalReserve } from '../types'
 import { admitShow, createSlideShowWorkspace, type SlideShowProfile } from '../workspace'
 import { createShowA11y, showTargets, slideTitle, visibleText, type ShowA11y, type ShowTarget } from './a11y'
+import { createShowSummon, type ShowSummon } from './corner-menu'
 import { createCursorHider, type CursorHider, type CursorTimer } from './cursor'
 import { createShowDriver, type DriverStage, type DriverVisit, type ShowDriver, type SlideSource } from './driver'
 import { createGestureState, gestureToInput, keyToInput, MODIFIER_KEYS } from './keys'
@@ -102,6 +103,10 @@ export interface SessionController extends SlideShowSession {
   readonly cursor: SlideCursor | undefined
   /** @internal What Presenter View reads and drives (S2-5). */
   readonly presenterSource: PresenterSource
+  /** A container in the show host above the slide, made on first call; null once the show ended. */
+  layer(): HTMLElement | null
+  /** While a listener is registered, `A` and the corner menu's "Assistant" item call it; a no-op once the show ended. */
+  onSummon(listener: () => void): () => void
 }
 
 /** A show clock the session can stop and start (pause, hidden document). */
@@ -275,6 +280,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
   let surface: AudienceSurface | undefined
   let a11y: ShowA11y | undefined
   let cursorHider: CursorHider | undefined
+  let summon: ShowSummon | undefined
   let stopFrames: (() => void) | undefined
   let clock: SessionClock | undefined
   /** Spec 5.1: 'window' with the popup adopted; 'swap' (single-screen) when it was wanted but blocked or closed; 'none' when not wanted. */
@@ -305,6 +311,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
     terminal?.release()
     clock?.dispose?.()
     cursorHider?.dispose()
+    summon?.dispose()
     a11y?.dispose()
     surface?.dispose()
   }
@@ -540,6 +547,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       swapped.dispose()
       swapped = undefined
       surface.root.hidden = false
+      summon?.covered(false)
       // The audience gets focus back: an API host may not be focusable yet.
       if (!host.hasAttribute('tabindex')) host.tabIndex = -1
       host.focus()
@@ -552,6 +560,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       const mounted = mountPresenterView(box, { session, host: 'swap', doc: owner })
       swapped = { dispose: () => { mounted.dispose(); box.remove() } }
       surface.root.hidden = true
+      summon?.covered(true)
     }
     syncPresenter(true)
   }
@@ -616,6 +625,8 @@ export async function createSession(start: ShowStart): Promise<SessionController
     activate,
     ended,
     get presenterSource() { return source },
+    layer: () => (exited ? null : summon?.layer() ?? null),
+    onSummon: (listener) => (exited || !summon ? () => {} : summon.onSummon(listener)),
   }
 
   /** The audience frame on screen: the compositor's canvas, or the terminal output when the stage is hidden. */
@@ -748,6 +759,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       hooks: { ...hooks, media: (slide, now) => mp.enter(slide, now) },
     })
     cursorHider = createCursorHider(surface.root, sessionDeps.timer(win))
+    const sum = summon = createShowSummon(host, sessionDeps.timer(win))
     const on = { signal: listeners.signal }
     const gestures = createGestureState(() => clock!.now())
     const keyInput = (e: KeyboardEvent, presenterInput = false) => {
@@ -771,7 +783,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
     host.addEventListener('keydown', (e) => {
       // The swapped-in Presenter View keeps the popup's rule (its buttons keep only Enter and Space).
       if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]')) { presenterKey(e); return }
-      if (swapKey(e)) return
+      if (swapKey(e) || sum.key(e)) return
       // A focused control (the full-screen notice's buttons, the accessibility buttons) keeps its own keys; Esc still exits through the start.
       if (e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
       keyInput(e)
@@ -787,8 +799,8 @@ export async function createSession(start: ShowStart): Promise<SessionController
       keyInput(e, true)
     }
     const gesture = (e: Event) => {
-      // The swapped-in Presenter View scrolls its own notes and grid: wheel and swipe there are not show input.
-      if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]')) return
+      // The swapped-in Presenter View scrolls its own notes and grid, the layer and the corner menu their own content: wheel and swipe there are not show input.
+      if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]') || sum.owns(e.target)) return
       const input = gestureToInput(e as WheelEvent | TouchEvent, gestures)
       if (e.type === 'wheel' && e.cancelable) e.preventDefault()
       if (input) dispatch(input)
