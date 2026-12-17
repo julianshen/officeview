@@ -116,8 +116,8 @@ describe('the A key', () => {
     expect(l).toHaveBeenCalledTimes(2)
   })
 
-  it('from a text control (input, textarea, select, contenteditable) it does nothing; from a button it summons', () => {
-    const { summon } = setup()
+  it('from a text control (input, textarea, select, contenteditable) it does nothing; from a button outside the layer it summons', () => {
+    const { host, summon } = setup()
     const l = vi.fn()
     summon.onSummon(l)
     const layer = summon.layer()!
@@ -128,7 +128,8 @@ describe('the A key', () => {
     editable.contentEditable = 'true'
     editable.setAttribute('contenteditable', 'true')
     const button = document.createElement('button')
-    layer.append(input, area, select, editable, button)
+    layer.append(input, area, select, editable)
+    host.append(button)
     for (const t of [input, area, select, editable]) {
       const e = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
       t.dispatchEvent(e)
@@ -363,11 +364,100 @@ describe('fix round 1', () => {
     surface.addEventListener('click', onSlide)
     toggle(host)!.click()
     surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(onSlide).not.toHaveBeenCalled()
     expect(toggle(host)!.getAttribute('aria-expanded')).toBe('false')
     surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(onSlide).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('minors (re-review)', () => {
+  const ev = (target: EventTarget, k: string) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })
+    target.dispatchEvent(e)
+    return e
+  }
+
+  it('A on a non-text element inside the layer (a button, a role=textbox div) never summons; the layer claims it', () => {
+    const { summon } = setup()
+    const l = vi.fn()
+    summon.onSummon(l)
+    const button = document.createElement('button')
+    const box = document.createElement('div')
+    box.setAttribute('role', 'textbox')
+    summon.layer()!.append(button, box)
+    for (const t of [button, box]) {
+      const e = ev(t, 'a')
+      expect(summon.key(e)).toBe(false)
+      expect(e.defaultPrevented).toBe(false)
+      expect(summon.claims(e)).toBe(true)
+    }
+    expect(l).not.toHaveBeenCalled()
+  })
+
+  it('the legacy Esc key name is Esc too: the layer does not claim it', () => {
+    const { summon } = setup()
+    const box = document.createElement('div')
+    summon.layer()!.append(box)
+    expect(summon.claims(ev(box, 'Esc'))).toBe(false)
+    expect(summon.claims(ev(box, 'Escape'))).toBe(false)
+  })
+
+  const openList = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('[data-officeview-show-menu] button[aria-haspopup="menu"]')!.click()
+  const click = (t: EventTarget, detail = 1) => t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }))
+
+  it('the dismiss flag does not outlive its gesture: cleared by pointercancel, contextmenu, and a pointerup with no click after it', () => {
+    const { host, surface, clock, summon } = setup()
+    summon.onSummon(() => {})
+    const onSlide = vi.fn()
+    surface.addEventListener('click', onSlide)
+    for (const end of ['pointercancel', 'contextmenu', 'pointerup']) {
+      openList(host)
+      surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      surface.dispatchEvent(new Event(end, { bubbles: true }))
+      clock.advance(0)
+      const before = onSlide.mock.calls.length
+      click(surface)
+      expect([end, onSlide.mock.calls.length]).toEqual([end, before + 1])
+    }
+  })
+
+  it('a pointerup followed at once by its click still swallows that click', () => {
+    const { host, surface, summon } = setup()
+    summon.onSummon(() => {})
+    const onSlide = vi.fn()
+    surface.addEventListener('click', onSlide)
+    openList(host)
+    surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    surface.dispatchEvent(new Event('pointerup', { bubbles: true }))
+    click(surface)
+    expect(onSlide).not.toHaveBeenCalled()
+  })
+
+  it('a keyboard click (detail 0) is never swallowed', () => {
+    const { host, surface, summon } = setup()
+    summon.onSummon(() => {})
+    const onSlide = vi.fn()
+    surface.addEventListener('click', onSlide)
+    openList(host)
+    surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    click(surface, 0)
+    expect(onSlide).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pointerdown in the layer\'s own content while the list is open closes the list but does not eat the click on a layer button', () => {
+    const { host, summon } = setup()
+    summon.onSummon(() => {})
+    const button = document.createElement('button')
+    const onButton = vi.fn()
+    button.addEventListener('click', onButton)
+    summon.layer()!.append(button)
+    openList(host)
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    click(button)
+    expect(onButton).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-officeview-show-menu] button[aria-haspopup="menu"]')!.getAttribute('aria-expanded')).toBe('false')
   })
 })

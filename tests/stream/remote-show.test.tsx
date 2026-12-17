@@ -831,6 +831,18 @@ describe('remote show: the in-show layer and summon (LLM assistant Stage 5)', ()
     s.exit()
   })
 
+  it('A on a button inside the layer does not summon', async () => {
+    const fd = fakeDoc({ count: 3 })
+    const { s } = await show(fd)
+    const l = vi.fn()
+    s.onSummon(l)
+    const button = document.createElement('button')
+    s.layer()!.append(button)
+    expect(key(button, 'a').defaultPrevented).toBe(false)
+    expect(l).not.toHaveBeenCalled()
+    s.exit()
+  })
+
   it('a wheel over the layer is not show input', async () => {
     const fd = fakeDoc({ count: 3 })
     const { s } = await show(fd)

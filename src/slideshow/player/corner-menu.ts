@@ -20,7 +20,7 @@ export interface ShowSummon {
   /** Created on first call; null once disposed. */
   layer(): HTMLElement | null
   onSummon(listener: () => void): () => void
-  /** The `A` key: true when it summoned, or swallowed a repeat (its default is then prevented). */
+  /** The `A` key: true when it summoned, or swallowed a repeat (its default is then prevented); never from inside the layer. */
   key(e: KeyboardEvent): boolean
   /**
    * Whose key this is: true, the layer's or the menu's (not show input); false, the show's even from a focused
@@ -45,8 +45,9 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   let menu: ReturnType<typeof buildMenu> | undefined
   let hidden = false
   let disposed = false
-  /** The click that follows a pointerdown which dismissed the open list: it closes the list and nothing else. */
+  /** The click that follows a pointerdown on the slide which dismissed the open list: it closes the list and nothing else. */
   let swallow = false
+  let settle: unknown
 
   const focusHost = () => {
     if (!host.hasAttribute('tabindex')) host.tabIndex = -1
@@ -70,13 +71,23 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   }
   const moved = () => menu?.reveal()
   const left = () => menu?.conceal()
-  const down = (e: Event) => {
-    swallow = !!menu?.open() && !menu.root.contains(e.target as Node | null)
-    if (swallow) menu!.close(false)
-  }
-  const clicked = (e: Event) => {
-    if (!swallow) return
+  const forget = () => {
     swallow = false
+    if (settle !== undefined) timer.clear(settle)
+    settle = undefined
+  }
+  const down = (e: Event) => {
+    forget()
+    const t = e.target as Node | null
+    if (!menu?.open() || menu.root.contains(t)) return
+    menu.close(false)
+    swallow = !layer?.contains(t)
+  }
+  // The click a pointerup brings is dispatched before any timer runs; a pointerup with no click leaves nothing behind.
+  const up = () => { if (swallow) settle = timer.set(forget, 0) }
+  const clicked = (e: Event) => {
+    if (!swallow || !(e as MouseEvent).detail) return
+    forget()
     e.stopPropagation()
     e.preventDefault()
   }
@@ -84,6 +95,9 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   host.addEventListener('mousemove', moved)
   host.addEventListener('pointerleave', left)
   host.addEventListener('pointerdown', down, true)
+  host.addEventListener('pointerup', up, true)
+  host.addEventListener('pointercancel', forget, true)
+  host.addEventListener('contextmenu', forget, true)
   host.addEventListener('click', clicked, true)
 
   return {
@@ -109,7 +123,8 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
     },
     key(e) {
       if (disposed || hidden || !listeners.size || (e.key !== 'a' && e.key !== 'A') || e.ctrlKey || e.altKey || e.metaKey) return false
-      if ((e.target as Element | null)?.closest?.(TEXT_CONTROL)) return false
+      const t = e.target as Element | null
+      if (t?.closest?.(TEXT_CONTROL) || (layer && layer.contains(t))) return false
       e.preventDefault()
       if (!e.repeat) summon()
       return true
@@ -117,7 +132,7 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
     claims(e) {
       const t = e.target as Node | null
       if (!t) return undefined
-      if (layer?.contains(t)) return e.key !== 'Escape'
+      if (layer?.contains(t)) return e.key !== 'Escape' && e.key !== 'Esc'
       if (menu?.root.contains(t)) return e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'
       return undefined
     },
@@ -138,7 +153,11 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       host.removeEventListener('mousemove', moved)
       host.removeEventListener('pointerleave', left)
       host.removeEventListener('pointerdown', down, true)
+      host.removeEventListener('pointerup', up, true)
+      host.removeEventListener('pointercancel', forget, true)
+      host.removeEventListener('contextmenu', forget, true)
       host.removeEventListener('click', clicked, true)
+      forget()
       drop()
       layer?.remove()
       layer = undefined

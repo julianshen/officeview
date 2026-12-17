@@ -1391,6 +1391,49 @@ describe('legacy controller slideshow()', () => {
       ui.unmount()
     })
 
+    test('A on a button inside the layer does not summon and is not show input', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const l = vi.fn()
+      show.onSummon!(l)
+      const button = document.createElement('button')
+      show.layer!()!.append(button)
+      button.focus()
+      expect(key(button, 'a').defaultPrevented).toBe(false)
+      expect(l).not.toHaveBeenCalled()
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
+    test('A on a black, white or paused screen summons and does not resume', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      const l = vi.fn()
+      show.onSummon!(l)
+      const screen = () => host().querySelector('[data-officeview-show-surface]')!.getAttribute('data-screen')
+      for (const [k, want] of [['b', 'black'], ['w', 'white']] as const) {
+        key(host(), k)
+        await settle()
+        expect(screen()).toBe(want)
+        expect(key(host(), 'a').defaultPrevented).toBe(true)
+        await settle()
+        expect(screen()).toBe(want)
+        key(host(), k)
+        await settle()
+      }
+      expect(screen()).toBe('slide')
+      const session = document.querySelector('[data-officeview-show]')!
+      key(session, 's')
+      key(session, 'a')
+      await settle()
+      expect(l).toHaveBeenCalledTimes(3)
+      expect(show.page).toBe(0)
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
     test('a wheel over the layer is not show input', async () => {
       const ui = await presenting()
       const show = ui.c.slideshow()!
