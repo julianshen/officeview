@@ -427,6 +427,12 @@ export function sheetController(ref: { readonly current: SheetBridge | null }, h
     where,
     // A workbook has no slideshow.
     slideshow: () => null,
+    presentFrom() {
+      const b = ref.current
+      if (!b) return host.up ? notReady() : changed()
+      if (b.ended?.()) return changed()
+      return fail('not-supported', 'a workbook has no slideshow')
+    },
 
     on(listener) {
       listeners.add(listener)

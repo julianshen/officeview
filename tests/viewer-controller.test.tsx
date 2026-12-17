@@ -1219,3 +1219,53 @@ describe('legacy controller slideshow()', () => {
     ui.unmount()
   })
 })
+
+describe('legacy controller presentFrom()', () => {
+  const deck = async (hidden: number[] = []) => parsePptx(await OfficePackage.load(await buildPptxDeck({
+    slides: [0, 1, 2].map((i) => ({ shapes: [], ...(hidden.includes(i) ? { hidden: true } : {}) })),
+  })))
+
+  test('a deck with a hidden second slide: the page itself, hidden slides counted', async () => {
+    h.pages = [{ w: 600, h: 800 }, { w: 600, h: 800 }, { w: 600, h: 800 }]
+    const ui = await mount({ document: await deck([1]) })
+    expect(ui.c.presentFrom!(0)).toBe(0)
+    expect(ui.c.presentFrom!(1)).toBe(1)
+    expect(ui.c.presentFrom!(2)).toBe(2)
+    ui.unmount()
+  })
+
+  test('a page outside the deck is no-such-page', async () => {
+    h.pages = [{ w: 600, h: 800 }, { w: 600, h: 800 }, { w: 600, h: 800 }]
+    const ui = await mount({ document: await deck() })
+    for (const bad of [3, 99, -1, 1.5, Number.NaN]) expect(ui.c.presentFrom!(bad)).toMatchObject({ error: 'no-such-page' })
+    ui.unmount()
+  })
+
+  test('a document and a workbook are not-supported', async () => {
+    h.pages = [{ w: 600, h: 800 }]
+    const docx = await mount()
+    expect(docx.c.presentFrom!(0)).toMatchObject({ error: 'not-supported' })
+    docx.unmount()
+    h.pages = SHEET_PAGES
+    const book = await mount({ document: await sheetsBook() })
+    expect(book.c.presentFrom!(0)).toMatchObject({ error: 'not-supported' })
+    book.unmount()
+  })
+
+  test('a controller held past unmount answers document-changed', async () => {
+    h.pages = [{ w: 600, h: 800 }, { w: 600, h: 800 }, { w: 600, h: 800 }]
+    const ui = await mount({ document: await deck() })
+    expect(ui.c.presentFrom!(0)).toBe(0)
+    ui.unmount()
+    expect(ui.c.presentFrom!(0)).toMatchObject({ error: 'document-changed' })
+  })
+
+  test('a controller held across a switch to the interactive sheet path answers document-changed', FIRST_PAINT_TEST, async () => {
+    h.pages = SHEET_PAGES
+    const book = await sheetsBook()
+    const ui = await mount({ document: book })
+    ui.rerender(<OfficeDoc ref={ui.ref} document={book} interactiveSheets />)
+    await waitFor(() => expect(ui.c.presentFrom!(0)).toMatchObject({ error: 'document-changed' }))
+    ui.unmount()
+  })
+})

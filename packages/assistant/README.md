@@ -2,7 +2,9 @@
 
 Tools that let a language model read and move an [officeview](https://github.com/julianshen/officeview) viewer. You
 give the tool definitions to your model, and when it calls one you pass the call to `run`. The package makes no model
-call itself, has no runtime dependency and works with any provider that takes JSON Schema tool definitions.
+call itself, has no runtime dependency and works with any provider that takes JSON Schema tool definitions. An
+optional React UI that puts an assistant next to the viewer is in `@officeview/assistant/ui` (see
+[The assistant UI](#the-assistant-ui-officeviewassistantui)).
 
 ```ts
 import { createDocumentTools } from '@officeview/assistant'
@@ -150,11 +152,14 @@ A rejected `present()` passed to `reject` reaches the model by its `SlideShowErr
 `signal` aborts when `start` stops waiting for the hook (it timed out, a show started another way, or another document
 was opened), so the page can take its button down.
 
-`from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
+`from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. A
+viewer's controller can do the mapping for you: `controller.presentFrom?.(from)` returns the value `present()` takes on
+either path, or a `no-such-page` error for a hidden slide on a stream (the `/ui` assistant uses it). By hand: on
 a streamed deck `present` counts shown slides only, so a hook for a streamed deck maps `from` with the controller
 outline's `hidden` list (0-based pages), read when the hook is asked so the click can call `present()` at once:
-subtract the hidden pages below `from`. A hidden target cannot be presented;
-reject with `{ code: 'invalid-slide' }`, which `start` answers as `no-such-page`. The demo's Tools panel
+subtract the hidden pages below `from`. A streamed show cannot open on a hidden slide, so for a hidden target the hook
+rejects with `{ code: 'invalid-slide' }`, which `start` answers as `no-such-page` (a local deck has no such limit; see
+below). The demo's Tools panel
 (`src/demo/ToolsPanel.tsx`) does this.
 
 A stream server whose content policy serves only visible slides (the default) does not send hidden slides at all: the
@@ -203,6 +208,198 @@ refuses a hidden slide with `no-such-page`.
   new one.
 - **Nothing is cached.** Each call reads from the viewer, so a revoked copy permission or a new page count is seen on
   the next call. A long page read in pieces is read again for each piece.
+
+## The assistant UI (`@officeview/assistant/ui`)
+
+An optional React UI for the tools: a pencil button over the viewer that opens a chat popover (or a docked panel). It
+shows the agent's reply as it streams, a line for every tool step, a Stop button while a turn runs, and a "Start
+slideshow" button when the agent asks for a show. You bring the agent (your model call); the UI makes no network request
+and has no model or vendor SDK in it.
+
+```tsx
+import { useRef } from 'react'
+import { OfficeFile, type OfficeViewerHandle } from 'officeview'
+import { OfficeAssistant, type Agent } from '@officeview/assistant/ui'
+import 'officeview/style.css'
+
+const agent: Agent = async function* ({ message, history, tools, signal }) {
+  // Call your model with message, history and tools.definitions; run its tool calls with tools.run(name, input);
+  // yield the reply's text as it streams (or return a Promise<string> instead).
+  yield `You said: ${message}`
+}
+
+export function Viewer({ file }: { file: Uint8Array }) {
+  const viewer = useRef<OfficeViewerHandle>(null)
+  return (
+    <div style={{ position: 'relative' }}>
+      <OfficeFile ref={viewer} data={file} theme="dark" style={{ height: '80vh' }} />
+      <OfficeAssistant viewer={viewer} agent={agent} theme="dark" />
+    </div>
+  )
+}
+```
+
+TypeScript users of `/ui` need `@types/react` installed (or `skipLibCheck`), because its declarations name React's
+types. `react` and `react-dom` (`>=18`) are optional peer dependencies: `/ui` imports `react`, and `react-dom` is
+listed because a React page needs it to render; `ui.js` does not import it. Only `/ui` uses them, and the core
+(`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime` and the core
+entry, so a page that uses both gets one copy of the tools. Importing and server rendering touch neither `document`
+nor `window`; the stylesheet is injected in an effect.
+
+### Host rules
+
+- **Floating needs a positioned box.** The floating pencil sits in the bottom-right corner of the nearest positioned
+  ancestor, and the popover opens above it (`min(360px, 100% - 32px)` wide, `min(520px, 70%)` of the box tall). Wrap
+  the viewer and the assistant in a `position: relative` box. A docked assistant is a column you place; it fills its
+  container's height.
+- **Pass the same `theme` to both.** The viewer sets its theme on its own root, which a sibling does not inherit. The
+  assistant root is its own theme root: it takes `theme`, or copies the nearest ancestor's `data-ov-theme`, else uses
+  `system`.
+- **The viewer needs a height**, as for the tools: `go_to` and `show_match` cannot scroll a viewer sized to its content.
+- **One assistant per viewer.** Each assistant has its own tools object, and two tools objects on one viewer do not wait
+  for each other's moves.
+- **`viewer` must be a stable ref** (from `useRef`, or `createRef` held in state). A different ref object starts a new
+  conversation, so an inline `{ current: handle }` would start one on every render of the parent. A host that makes a
+  handle point at a different viewer must remount the assistant (or give it a new ref); otherwise a "Start slideshow"
+  prompt already open can start the new viewer at the old deck's slide index.
+- **Changing `limits` starts a new conversation.** `limits` is compared by value, so an equal inline object is fine;
+  a changed value recreates the session and the conversation is gone.
+- **During a full-screen slideshow the assistant is hidden** (the show covers it) until a later release adds an
+  in-show summon.
+- **A new `agent` or `onError`** is picked up for the next turn and does not restart anything.
+
+### Props
+
+| Prop | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `viewer` | `{ current: OfficeViewerHandle \| null }` | required | The viewer's ref. A different ref object starts a new conversation. |
+| `agent` | `Agent` | required | Your model call (see below). |
+| `placement` | `'floating' \| 'docked'` | `'floating'` | A pencil button and popover, or a docked panel. |
+| `theme` | `'light' \| 'dark' \| 'system'` | the nearest `data-ov-theme`, else `'system'` | The assistant's theme. |
+| `title` | `string` | `'Assistant'` | The popover's or panel's heading; the input is labelled "Message to {title}". |
+| `placeholder` | `string` | `'Ask about this document'` | The input's placeholder. |
+| `limits` | `Partial<DocumentToolsLimits>` | | Passed to the tools (see Caps). Compared by value. |
+| `onError` | `(error: unknown) => void` | | Gets what the agent threw. It is never shown. |
+| `open`, `onOpenChange` | `boolean`, `(open: boolean) => void` | uncontrolled | The popover's open state, when the host controls it. Ignored when docked (the panel is always shown). |
+| `className` | `string` | | Added to the assistant's root. |
+
+### The `Agent` contract
+
+```ts
+type Agent = (turn: {
+  message: string                     // what the person typed
+  history: readonly AssistantMessage[] // earlier turns, oldest first
+  tools: DocumentTools                // this turn's tools: definitions and run(name, input)
+  signal: AbortSignal                 // aborts on Stop, on unmount, or when viewer or limits change
+}) => AsyncIterable<string> | Promise<string>
+
+type AssistantStep = { tool: string; input: unknown; result: unknown }
+type AssistantMessage =
+  | { role: 'user'; text: string }
+  | { role: 'assistant'; text: string; steps: AssistantStep[]; status: 'done' | 'stopped' | 'failed' }
+  | { role: 'event'; event: 'document-changed' }
+```
+
+- Yield text chunks as your model streams them, or resolve with the whole reply. The reply is shown as plain text: no
+  HTML, Markdown or links, because a document can steer what the model writes.
+- Every `tools.run` call through the turn's `tools` becomes a step, shown in the order it happened among the text.
+  `result` is the tool's result as returned (already capped). An assistant entry's `text` is its text chunks joined.
+- `signal` aborts only on Stop or when the conversation ends (unmount, or a new `viewer` or `limits`). A turn that
+  ends `done` or `failed` does not abort it.
+- **Stop** aborts `signal`, calls `return()` on your iterator (and never pulls it again), ends the turn `stopped` and
+  disposes the turn's tools: later calls through them answer `{ error: 'stopped' }`, add no step and never move the
+  view. The next turn gets fresh tools. A tool call the controller has already started (for example a search waiting
+  for the text index) completes its own move after Stop; later calls do nothing. A show whose Start was clicked before
+  Stop still opens, but nothing about it reaches the conversation.
+- A "Start slideshow" prompt belongs to the viewer it was made for. If the ref points at another viewer by the time
+  the person clicks, nothing is started, the prompt closes and `start` answers `needs-user`.
+- An agent that throws or rejects ends the turn `failed` and shows "The assistant ran into a problem." The thrown value
+  goes to `onError` only, because it may carry provider details. An agent that returns no text ends the turn `done`,
+  showing only its steps.
+- When the viewer opens another document, the conversation is kept and a `document-changed` event is added (shown as
+  "A different document is open now"), so page numbers from earlier turns are not misread. A document change reported
+  at the same moment the agent starts may place its divider after that turn; the turn's tool calls still answer
+  `document-changed`.
+- `slideshow start` puts up "Start slideshow" and "Not now" in the conversation. "Start slideshow" calls
+  `viewer.present()` inside the click, so the browser allows full screen, on the right slide (streamed decks with hidden
+  slides are mapped through the controller). "Not now" answers `needs-user`, shown as "You chose not to start the
+  slideshow". A hidden slide opens on a local deck; on a streamed deck `start` answers `no-such-page` with no button,
+  because a streamed show cannot open on a hidden slide. If `present()` fails after the click (for example
+  `allowPresent={false}`: "presenting is turned off for this document"), focus returns to the input.
+
+### From `history` to a chat message list
+
+`history` is provider-neutral. A sketch that turns it into a generic list of chat messages with tool calls and results;
+adapt the shapes to your provider:
+
+```ts
+import type { AssistantMessage } from '@officeview/assistant/ui'
+
+type ChatMessage =
+  | { role: 'user' | 'assistant'; content: string }
+  | { role: 'assistant'; content: string; toolCalls: { id: string; name: string; input: unknown }[] }
+  | { role: 'tool'; toolCallId: string; content: string }
+
+export function toChat(history: readonly AssistantMessage[]): ChatMessage[] {
+  return history.flatMap((m, turn): ChatMessage[] => {
+    if (m.role === 'user') return [{ role: 'user', content: m.text }]
+    if (m.role === 'event') return [{ role: 'user', content: '(A different document is open now; earlier page numbers may not apply.)' }]
+    const ids = m.steps.map((_, i) => `t${turn}-${i}`)
+    const note = m.status === 'done' ? '' : ` (this reply ${m.status === 'stopped' ? 'was stopped' : 'failed'})`
+    const reply: ChatMessage[] = m.text + note === '' ? [] : [{ role: 'assistant', content: m.text + note }]
+    if (m.steps.length === 0) return reply
+    return [
+      { role: 'assistant', content: '', toolCalls: m.steps.map((s, i) => ({ id: ids[i], name: s.tool, input: s.input })) },
+      ...m.steps.map((s, i): ChatMessage => ({ role: 'tool', toolCallId: ids[i], content: JSON.stringify(s.result) })),
+      ...reply,
+    ]
+  })
+}
+```
+
+### Step lines
+
+Each step is shown as one line written by the UI from the tool's name, input and result, for example "Searching for
+'Q3 revenue'…", "3 matches for 'Q3 revenue'", "Reading page 2", "Went to slide 4", "Couldn't read page 2: copying
+isn't allowed for this document". A line never includes document text: no snippets, headings, titles or cell text, only
+numbers and what the model typed (a query, a range or a sheet name, cut to 60 characters). `describeStep(step, phase)`
+is exported, so a host can reuse the same lines.
+
+### Pencil states
+
+The pencil shows what the assistant is doing. Its accessible name (and the pencil button's name) follows the state.
+
+| State | When | Name |
+| --- | --- | --- |
+| `idle` | nothing is happening | Assistant |
+| `listening` | the input has focus and text | Assistant is listening |
+| `thinking` | a turn is running and no tool call is (a `pointing` or `unsure` hold from the last step shows first) | Assistant is thinking |
+| `working` | a tool call is running | Assistant is working |
+| `pointing` | a step that moved the view just finished (1.5 s), or "Start slideshow" is up | Assistant is pointing at something |
+| `done` | a turn ended `done` and its last step did not fail (2 s, then idle); a stopped turn goes straight to idle, and a failed one shows `unsure` | Assistant is done |
+| `unsure` | a step returned an error, or a turn failed or ended after a failed step (3 s, then idle); "Not now" on the slideshow prompt does not count as a failure | Assistant is unsure |
+
+`<Pencil state size? />` is exported for hosts that build their own UI; `createAssistantSession` is the headless
+session the component uses.
+
+### Theming
+
+The assistant uses the viewer's tokens (`--ov-color-*`, `--ov-radius-*`, `--ov-text-*`, `--ov-font-*`,
+`--ov-shadow-popover`, `--ov-control-height`), which the viewer's stylesheet (`officeview/style.css`) defines for each theme. Its root carries
+`data-ov-theme-root` and `data-ov-theme`, so a host that re-brands the viewer by overriding the tokens on
+`[data-ov-theme-root]` re-brands the assistant too. Without that stylesheet it falls back to the light defaults. Class
+names start with `ov-assistant-`. The stylesheet is a string injected once per document as a `<style>` element; there
+is no CSS file to import. A page with a strict Content Security Policy must allow that element in `style-src` (for
+example `'unsafe-inline'`); there is no nonce option yet.
+
+### Accessibility
+
+- Everything works from the keyboard. The pencil button has a name and `aria-expanded`. Opening the popover focuses the
+  input; Enter sends (Shift+Enter for a new line), and Esc closes the popover while focus is in the assistant. Closing returns focus to the pencil
+  when focus was inside the popover; otherwise focus stays where it is.
+- The conversation is a `role="log"` with `aria-live="polite"`. Send turns into Stop while a turn runs, on the same
+  button, so focus stays put.
+- With `prefers-reduced-motion: reduce` the pencil shows stills only.
 
 ## License
 

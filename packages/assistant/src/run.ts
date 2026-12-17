@@ -44,7 +44,7 @@ export const HANDLERS: ToolHandlers = {
 const ALWAYS_MOVES_VIEW: ReadonlySet<string> = new Set<ToolName>(['go_to', 'show_match', 'search', 'slideshow'])
 const MOVES_VIEW_WITH_REVEAL: ReadonlySet<string> = new Set<ToolName>(['get_text', 'get_cells'])
 
-function movesView(name: string, input: Record<string, unknown>): boolean {
+export function movesView(name: string, input: Record<string, unknown>): boolean {
   return ALWAYS_MOVES_VIEW.has(name) || (MOVES_VIEW_WITH_REVEAL.has(name) && input.reveal === true)
 }
 

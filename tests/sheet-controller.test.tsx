@@ -179,6 +179,13 @@ describe('controller() on an interactive sheet', () => {
     expect(c.slideshow()).toBeNull()
   })
 
+  test('presentFrom is not-supported on a workbook, and document-changed once the sheet path is gone', FIRST_PAINT_TEST, async () => {
+    const { ui, ref, c, book } = await mountBook()
+    expect(c.presentFrom!(0)).toMatchObject({ error: 'not-supported' })
+    ui.rerender(<OfficeDoc ref={ref} document={book} />)
+    expect(c.presentFrom!(0)).toMatchObject({ error: 'document-changed' })
+  })
+
   test('copy protection keeps the sheet names', FIRST_PAINT_TEST, async () => {
     const { c } = await mountBook({ allowCopy: false })
     expect(await c.outline()).toEqual({ kind: 'sheets', count: 2, sheets: ['Data', 'Notes'], copyAllowed: false })

@@ -137,6 +137,14 @@ describe('controller() on a tiles-mode stream', { timeout: 30_000 }, () => {
     expect(events).toEqual([{ type: 'navigate', page: 1, source: 'controller' }])
   })
 
+  it('presentFrom is not-supported on a tiles-mode workbook, and document-changed once its session ended', async () => {
+    const { doc } = fakeDoc()
+    const { c } = await mount(doc)
+    expect(c.presentFrom!(0)).toMatchObject({ error: 'not-supported' })
+    await doc.end(new StreamSessionError('revoked'))
+    expect(c.presentFrom!(0)).toEqual({ error: 'document-changed', message: 'the stream session ended; the host must reopen the document' })
+  })
+
   it('cells reads one copy op of one range and maps the TSV back: hidden row and zero-width column skipped, a quoted field kept whole', async () => {
     const { doc, view } = fakeDoc()
     view.copy.mockImplementation(async () => tsvOf([['a1', 'c1', ''], ['x\ty\nz', '', 'c3 "q"']]))

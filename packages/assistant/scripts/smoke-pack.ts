@@ -1,11 +1,16 @@
 /**
  * Smoke-tests the published shape of @officeview/assistant: packs a build with `npm pack`, installs the tarball into a
- * fresh consumer outside the repo (offline; the package has no dependencies, and its peer officeview is given to the
- * consumer as officeview's own declarations) and runs these checks against the install:
+ * fresh consumer outside the repo (offline; the package has no dependencies, its peer officeview is given to the
+ * consumer as officeview's own declarations, and its optional peers react and react-dom are packed from the repo's own
+ * node_modules, with scheduler, @types/react and csstype) and runs these checks against the install:
  *   node  - a plain .mjs consumer creates the tools with a fake viewer ref and runs them
- *   types - the repo's tsc accepts a correct consumer and rejects a wrong one (node10, nodenext and bundler)
- *   decls - the installed declarations import only relative files inside the package and 'officeview'
- *   files - the tarball lists dist/index.js, dist/index.d.ts, package.json and README.md, and no src/, tests/ or scripts/
+ *   ui    - a plain .mjs consumer imports @officeview/assistant/ui and server-renders OfficeAssistant and Pencil in Node
+ *   types - the repo's tsc accepts a correct consumer and rejects a wrong one (node10, nodenext and bundler), for the
+ *           core and for /ui
+ *   decls - the installed declarations import only relative files inside the package and 'officeview' (and, under
+ *           dist/ui/, React); dist/index.js imports nothing, dist/ui.js only React and ./index.js
+ *   files - the tarball lists dist/index.js, dist/index.d.ts, dist/ui.js, dist/ui/index.d.ts, package.json and
+ *           README.md, and no src/, tests/ or scripts/
  *   git   - `git status --short` in the repo is the same after the run as before it
  * Prints one line per check and exits 0 only when all pass.
  *
@@ -17,7 +22,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILD_MARKER, PEER, buildPackage, emitOfficeviewTypes } from './build-package'
+import { BUILD_MARKER, PEER, UI_PEERS, buildPackage, bundleImports, bundleModules, coreBundleProblems, emitOfficeviewTypes, uiBundleProblems } from './build-package'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
@@ -82,6 +87,27 @@ expect('slideshow', (await tools.run('slideshow', { action: 'next' })).error, 'n
 console.log('node ' + process.version + ', ' + tools.definitions.length + ' tools ran against a fake viewer')
 `
 
+const UI_CHECK = `
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { OfficeAssistant, Pencil, createAssistantSession, describeStep } from '@officeview/assistant/ui'
+
+const fail = message => { console.error(message); process.exit(1) }
+if (process.versions.bun) fail('check-ui.mjs ran under bun, not node')
+if (typeof document !== 'undefined' || typeof window !== 'undefined') fail('node has a document or window')
+
+const floating = renderToString(createElement(OfficeAssistant, { viewer: { current: null }, agent: async () => '' }))
+if (!floating.includes('ov-assistant') || !floating.includes('aria-expanded')) fail('floating render: ' + floating.slice(0, 300))
+const docked = renderToString(createElement(OfficeAssistant, { viewer: { current: null }, agent: async () => '', placement: 'docked', theme: 'dark', title: 'Helper' }))
+if (!docked.includes('Helper') || !docked.includes('data-ov-theme="dark"')) fail('docked render: ' + docked.slice(0, 300))
+const pencil = renderToString(createElement(Pencil, { state: 'working' }))
+if (!pencil.includes('<svg')) fail('pencil render: ' + pencil.slice(0, 300))
+const session = createAssistantSession({ viewer: { current: null }, agent: async () => 'hi' })
+session.dispose()
+if (describeStep({ tool: 'get_text', input: { page: 2 }, result: undefined }, 'running') !== 'Reading page 2') fail('describeStep')
+console.log('node ' + process.version + ', react ' + (await import('react')).version + ': rendered floating (' + floating.length + ' chars), docked (' + docked.length + ') and a pencil to strings')
+`
+
 const GOOD_TS = `
 import { createDocumentTools, type DocumentTools, type DocumentToolsOptions, type ToolDefinition, type ToolError } from '@officeview/assistant'
 import type { OfficeViewerHandle } from 'officeview'
@@ -94,6 +120,31 @@ export async function first(): Promise<ToolError | undefined> {
   const result = await tools.run('get_outline', {})
   return typeof result === 'object' && result !== null && 'error' in result ? (result as ToolError) : undefined
 }
+`
+
+const GOOD_UI_TSX = `
+import { createElement, useRef, type ReactElement } from 'react'
+import { OfficeAssistant, type Agent, type AssistantMessage, type OfficeAssistantProps } from '@officeview/assistant/ui'
+import type { OfficeViewerHandle } from 'officeview'
+
+const agent: Agent = async ({ message, history, tools, signal }) => {
+  const earlier: readonly AssistantMessage[] = history
+  if (signal.aborted) return ''
+  await tools.run('get_outline', {})
+  return message + ' ' + earlier.length
+}
+export function Host(): ReactElement {
+  const viewer = useRef<OfficeViewerHandle>(null)
+  const props: OfficeAssistantProps = { viewer, agent, placement: 'docked', theme: 'dark', limits: { textChars: 2000 } }
+  return createElement(OfficeAssistant, props)
+}
+`
+
+const BAD_UI_TSX = `
+import { createElement } from 'react'
+import { OfficeAssistant } from '@officeview/assistant/ui'
+
+export const host = createElement(OfficeAssistant, { viewer: { current: null }, agent: async () => '', placement: 'sideways' })
 `
 
 const BAD_TS = `
@@ -112,16 +163,20 @@ function checkTypes(consumer: string): string {
   const tsc = createRequire(join(repoRoot, 'package.json')).resolve('typescript/bin/tsc')
   writeFileSync(join(consumer, 'good.ts'), GOOD_TS)
   writeFileSync(join(consumer, 'bad.ts'), BAD_TS)
+  writeFileSync(join(consumer, 'good-ui.ts'), GOOD_UI_TSX)
+  writeFileSync(join(consumer, 'bad-ui.ts'), BAD_UI_TSX)
   for (const [mode, options] of TYPE_MODES) {
-    const tscRun = (file: string) => run(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', '--target', 'es2020', '--lib', 'es2020,dom', ...options, file], consumer)
-    const good = tscRun('good.ts')
-    if (good.status !== 0) throw new Error(`${mode}: good.ts did not compile:\n${good.out}`)
-    const bad = tscRun('bad.ts')
-    if (bad.status === 0 || !/bad\.ts\(4,\d+\): error TS2322/.test(bad.out) || /TS2307|TS7016/.test(bad.out)) {
-      throw new Error(`${mode}: bad.ts did not fail with the expected type error:\n${bad.out}`)
+    const tscRun = (file: string) => run(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', '--target', 'es2020', '--lib', 'es2020,dom', '--types', 'react', ...options, file], consumer)
+    for (const [good, bad, line] of [['good.ts', 'bad.ts', 4], ['good-ui.ts', 'bad-ui.ts', 5]] as const) {
+      const ok = tscRun(good)
+      if (ok.status !== 0) throw new Error(`${mode}: ${good} did not compile:\n${ok.out}`)
+      const ko = tscRun(bad)
+      if (ko.status === 0 || !new RegExp(`${bad.replace('.', '\\.')}\\(${line},\\d+\\): error TS(2322|2769)`).test(ko.out) || /TS2307|TS7016/.test(ko.out)) {
+        throw new Error(`${mode}: ${bad} did not fail with the expected type error:\n${ko.out}`)
+      }
     }
   }
-  return `good.ts compiles and bad.ts fails with TS2322 under ${TYPE_MODES.map(([mode]) => mode).join(', ')}`
+  return `good.ts and good-ui.ts compile, bad.ts and bad-ui.ts fail with a type error, under ${TYPE_MODES.map(([mode]) => mode).join(', ')}`
 }
 
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"]+)\1/g
@@ -132,10 +187,16 @@ function checkDeclarations(installed: string): string {
     return readdirSync(dir).flatMap(name => (statSync(join(dir, name)).isDirectory() ? walk(join(dir, name)) : [join(dir, name)]))
   })(dist).filter(file => file.endsWith('.d.ts'))
   let peerImports = 0
+  let reactImports = 0
   for (const file of files) {
+    const underUi = file.startsWith(join(dist, 'ui') + sep)
     for (const [, , spec] of readFileSync(file, 'utf8').matchAll(SPECIFIER)) {
       if (spec === PEER) {
         peerImports++
+        continue
+      }
+      if (underUi && UI_PEERS.includes(spec)) {
+        reactImports++
         continue
       }
       if (!spec.startsWith('./') && !spec.startsWith('../')) throw new Error(`${file.slice(installed.length + 1)} imports ${spec}`)
@@ -146,12 +207,19 @@ function checkDeclarations(installed: string): string {
   }
   if (!/from 'officeview'/.test(readFileSync(join(dist, 'types.d.ts'), 'utf8'))) throw new Error(`dist/types.d.ts does not import from '${PEER}'`)
   const js = readFileSync(join(dist, 'index.js'), 'utf8')
-  if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(/.test(js)) throw new Error('dist/index.js imports a module at run time')
-  if (/['"]bun:/.test(js)) throw new Error('dist/index.js names a bun: module')
-  const modules = [...js.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map(([, path]) => path)
-  const foreign = modules.filter(path => !path.startsWith('packages/assistant/src/'))
-  if (modules.length === 0 || foreign.length > 0) throw new Error(`dist/index.js bundles modules outside packages/assistant/src: ${foreign.join(', ') || '(no module markers found)'}`)
-  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}'; dist/index.js imports nothing and bundles only ${modules.length} package modules`
+  const coreProblems = coreBundleProblems(js)
+  if (coreProblems.length > 0) throw new Error(`dist/index.js: ${coreProblems.join('; ')}`)
+  const modules = bundleModules(js)
+  const foreign = modules.filter(path => !path.startsWith('packages/assistant/src/') || path.startsWith('packages/assistant/src/ui/'))
+  if (modules.length === 0 || foreign.length > 0) throw new Error(`dist/index.js bundles modules outside the core's sources: ${foreign.join(', ') || '(no module markers found)'}`)
+  const ui = readFileSync(join(dist, 'ui.js'), 'utf8')
+  const uiImports = bundleImports(ui)
+  const problems = uiBundleProblems(ui)
+  if (problems.length > 0) throw new Error(`dist/ui.js: ${problems.join('; ')}`)
+  const uiModules = bundleModules(ui)
+  const uiForeign = uiModules.filter(path => !path.startsWith('packages/assistant/src/') || path === 'packages/assistant/src/index.ts')
+  if (!uiModules.some(path => path.startsWith('packages/assistant/src/ui/')) || uiForeign.length > 0) throw new Error(`dist/ui.js bundles modules outside packages/assistant/src: ${uiForeign.join(', ') || '(no ui module markers found)'}`)
+  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}', ${reactImports} of React under dist/ui/; dist/index.js imports nothing and bundles only ${modules.length} core modules; dist/ui.js imports only ${[...new Set(uiImports)].join(', ')}, defines no tools engine, and bundles only ${new Set(uiModules).size} package modules`
 }
 
 function checkFiles(packDir: string, temp: string): string {
@@ -159,7 +227,7 @@ function checkFiles(packDir: string, temp: string): string {
   const paths = listing[0].files.map(file => file.path)
   const leaked = paths.filter(path => /^(src|tests|scripts)\//.test(path))
   if (leaked.length > 0) throw new Error(`the tarball lists ${leaked.join(', ')}`)
-  const missing = ['dist/index.js', 'dist/index.d.ts', 'package.json', 'README.md'].filter(path => !paths.includes(path))
+  const missing = ['dist/index.js', 'dist/index.d.ts', 'dist/ui.js', 'dist/ui/index.d.ts', 'package.json', 'README.md'].filter(path => !paths.includes(path))
   if (missing.length > 0) throw new Error(`the tarball lacks ${missing.join(', ')}`)
   if (!existsSync(join(packDir, BUILD_MARKER))) throw new Error(`${packDir} has no ${BUILD_MARKER}; is it a build-package.ts build?`)
   if (paths.includes(BUILD_MARKER)) throw new Error(`the tarball lists the build marker ${BUILD_MARKER}`)
@@ -173,6 +241,30 @@ function installPeer(consumer: string, officeviewTypes: string): void {
   cpSync(officeviewTypes, join(peer, 'dist'), { recursive: true })
   const manifest = { name: PEER, version: '0.13.0', type: 'module', types: './dist/index.d.ts', exports: { '.': { types: './dist/index.d.ts' } } }
   writeFileSync(join(peer, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+}
+
+/** The repo's own install directory of `name` (symlinks resolved), found from the repo root as Node would. */
+function repoPackageDir(name: string, from = repoRoot): string {
+  return realpathSync(dirname(createRequire(join(from, 'package.json')).resolve(`${name}/package.json`)))
+}
+
+/**
+ * Packs the repo's installed react, react-dom (and its scheduler), @types/react and csstype into `packs`, so the
+ * consumer installs them offline. Throws if a package's install has a dependency this list does not carry.
+ */
+function packReact(packs: string): string[] {
+  const reactDom = repoPackageDir('react-dom')
+  const typesReact = repoPackageDir('@types/react')
+  const dirs = [repoPackageDir('react'), reactDom, repoPackageDir('scheduler', reactDom), typesReact, repoPackageDir('csstype', typesReact)]
+  const names = new Set(dirs.map(dir => (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { name: string }).name))
+  for (const dir of dirs) {
+    const deps = Object.keys((JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }).dependencies ?? {})
+    const missing = deps.filter(dep => !names.has(dep))
+    if (missing.length > 0) throw new Error(`${dir} depends on ${missing.join(', ')}, which the smoke does not pack`)
+  }
+  const before = new Set(readdirSync(packs))
+  for (const dir of dirs) must('npm', ['pack', dir, '--pack-destination', packs, '--ignore-scripts'], packs)
+  return readdirSync(packs).filter(name => name.endsWith('.tgz') && !before.has(name)).map(name => join(packs, name))
 }
 
 async function main(before: string): Promise<number> {
@@ -200,7 +292,11 @@ async function main(before: string): Promise<number> {
     const consumer = join(temp, 'consumer')
     mkdirSync(consumer)
     writeFileSync(join(consumer, 'package.json'), `${JSON.stringify({ type: 'module', private: true }, null, 2)}\n`)
-    must('npm', ['install', tarballFile, '--offline', '--legacy-peer-deps', '--no-audit', '--no-fund', '--ignore-scripts'], consumer)
+    const reactPacks = join(temp, 'react-packs')
+    mkdirSync(reactPacks)
+    const react = packReact(reactPacks)
+    console.log(`react packed from the repo's node_modules: ${react.map(file => file.slice(reactPacks.length + 1)).join(', ')}`)
+    must('npm', ['install', tarballFile, ...react, '--offline', '--legacy-peer-deps', '--no-audit', '--no-fund', '--ignore-scripts'], consumer)
     installPeer(consumer, officeviewTypes)
     const installed = realpathSync(join(consumer, 'node_modules', '@officeview', 'assistant'))
 
@@ -208,6 +304,12 @@ async function main(before: string): Promise<number> {
       ['node', () => {
         writeFileSync(join(consumer, 'check.mjs'), NODE_CHECK)
         const node = run('node', ['check.mjs'], consumer)
+        if (node.status !== 0) throw new Error(node.out.trim())
+        return node.out.trim()
+      }],
+      ['ui', () => {
+        writeFileSync(join(consumer, 'check-ui.mjs'), UI_CHECK)
+        const node = run('node', ['check-ui.mjs'], consumer)
         if (node.status !== 0) throw new Error(node.out.trim())
         return node.out.trim()
       }],
