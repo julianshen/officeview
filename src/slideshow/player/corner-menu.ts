@@ -4,10 +4,13 @@
  * - The layer is a child of the show host, a sibling of the audience surface, so full screen includes it while
  *   the presenter preview (a copy of the surface's canvas), captured frames (canvas reads) and the surface's
  *   click-to-advance never see it. It ignores the pointer itself (`pointer-events: none`); what a host draws in it
- *   sets its own. Content that handles a key stops its propagation, so the show (and Esc's exit) never hear it.
- * - `A` (no Ctrl, Alt or Meta, not typed into a text control) calls the summon listeners.
+ *   sets its own. A key whose target is in the layer is never show input, except Esc; content that handles Esc
+ *   stops its propagation, so the start's Esc-to-exit never hears it. In full screen the browser's own Esc still
+ *   leaves full screen, and that ends the show.
+ * - `A` (no Ctrl, Alt or Meta, not typed into a text control) calls the summon listeners; a held `A` repeats nothing.
  * - The corner menu exists only while a listener does: a button bottom-left that shows on pointer movement, hides
- *   after `MENU_HIDE_MS` idle or when the pointer leaves, stays while focused, and opens one "Assistant" item.
+ *   after `MENU_HIDE_MS` idle or when the pointer leaves the show, stays while focused or under the pointer, and
+ *   opens one "Assistant" item. The button keeps only Enter and Space; other keys reach the show.
  */
 import type { CursorTimer } from './cursor'
 
@@ -17,8 +20,13 @@ export interface ShowSummon {
   /** Created on first call; null once disposed. */
   layer(): HTMLElement | null
   onSummon(listener: () => void): () => void
-  /** The `A` key: true when it summoned (its default is then prevented). */
+  /** The `A` key: true when it summoned, or swallowed a repeat (its default is then prevented). */
   key(e: KeyboardEvent): boolean
+  /**
+   * Whose key this is: true, the layer's or the menu's (not show input); false, the show's even from a focused
+   * control (the menu button's navigation keys, Esc from the layer); undefined, the show's usual rules decide.
+   */
+  claims(e: KeyboardEvent): boolean | undefined
   /** Whether `target` is in the layer or the menu: wheel and touch there are not show input. */
   owns(target: EventTarget | null): boolean
   /** While Presenter View covers the audience (the single-screen swap), the layer and the menu hide and `A` does not summon. */
@@ -28,6 +36,7 @@ export interface ShowSummon {
 
 const TEXT_CONTROL = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 const noop = () => {}
+let menus = 0
 
 export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MENU_HIDE_MS): ShowSummon {
   const doc = host.ownerDocument
@@ -36,25 +45,46 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   let menu: ReturnType<typeof buildMenu> | undefined
   let hidden = false
   let disposed = false
+  /** The click that follows a pointerdown which dismissed the open list: it closes the list and nothing else. */
+  let swallow = false
 
+  const focusHost = () => {
+    if (!host.hasAttribute('tabindex')) host.tabIndex = -1
+    host.focus()
+  }
   const summon = () => { for (const l of [...listeners]) l() }
 
+  const drop = () => {
+    if (!menu) return
+    if (menu.root.contains(doc.activeElement)) focusHost()
+    menu.dispose()
+    menu = undefined
+  }
   const sync = () => {
     if (disposed) return
     if (listeners.size && !menu) {
-      menu = buildMenu(doc, timer, ms, summon)
+      menu = buildMenu(doc, timer, ms, summon, focusHost)
       menu.root.hidden = hidden
       host.append(menu.root)
-    } else if (!listeners.size && menu) {
-      menu.dispose()
-      menu = undefined
-    }
+    } else if (!listeners.size) drop()
   }
   const moved = () => menu?.reveal()
   const left = () => menu?.conceal()
+  const down = (e: Event) => {
+    swallow = !!menu?.open() && !menu.root.contains(e.target as Node | null)
+    if (swallow) menu!.close(false)
+  }
+  const clicked = (e: Event) => {
+    if (!swallow) return
+    swallow = false
+    e.stopPropagation()
+    e.preventDefault()
+  }
   host.addEventListener('pointermove', moved)
   host.addEventListener('mousemove', moved)
   host.addEventListener('pointerleave', left)
+  host.addEventListener('pointerdown', down, true)
+  host.addEventListener('click', clicked, true)
 
   return {
     layer() {
@@ -81,8 +111,15 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       if (disposed || hidden || !listeners.size || (e.key !== 'a' && e.key !== 'A') || e.ctrlKey || e.altKey || e.metaKey) return false
       if ((e.target as Element | null)?.closest?.(TEXT_CONTROL)) return false
       e.preventDefault()
-      summon()
+      if (!e.repeat) summon()
       return true
+    },
+    claims(e) {
+      const t = e.target as Node | null
+      if (!t) return undefined
+      if (layer?.contains(t)) return e.key !== 'Escape'
+      if (menu?.root.contains(t)) return e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'
+      return undefined
     },
     owns(target) {
       const el = target as Node | null
@@ -100,15 +137,16 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       host.removeEventListener('pointermove', moved)
       host.removeEventListener('mousemove', moved)
       host.removeEventListener('pointerleave', left)
-      menu?.dispose()
-      menu = undefined
+      host.removeEventListener('pointerdown', down, true)
+      host.removeEventListener('click', clicked, true)
+      drop()
       layer?.remove()
       layer = undefined
     },
   }
 }
 
-function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => void) {
+function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => void, focusHost: () => void) {
   const root = doc.createElement('div')
   root.setAttribute('data-officeview-show-menu', '')
   const button = doc.createElement('button')
@@ -118,9 +156,11 @@ function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => 
   button.setAttribute('aria-label', 'Slide show menu')
   button.textContent = '⋯'
   const list = doc.createElement('div')
+  list.id = `ov-show-menu-${++menus}`
   list.setAttribute('role', 'menu')
   list.setAttribute('aria-label', 'Slide show')
   list.hidden = true
+  button.setAttribute('aria-controls', list.id)
   const item = doc.createElement('button')
   item.type = 'button'
   item.setAttribute('role', 'menuitem')
@@ -129,10 +169,11 @@ function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => 
   root.append(list, button)
 
   let id: unknown
+  let over = false
   const clear = () => { if (id !== undefined) timer.clear(id); id = undefined }
   const conceal = () => {
     clear()
-    if (!list.hidden || root.contains(doc.activeElement)) return
+    if (over || !list.hidden || root.contains(doc.activeElement)) return
     root.removeAttribute('data-shown')
   }
   const reveal = () => {
@@ -157,8 +198,10 @@ function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => 
   }
   const onItem = (e: MouseEvent) => {
     e.stopPropagation()
-    close(true)
+    close(false)
     summon()
+    const now = doc.activeElement
+    if (!now || now === doc.body || root.contains(now)) focusHost()
   }
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || list.hidden) return
@@ -172,16 +215,22 @@ function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => 
     close(false)
     reveal()
   }
+  const onEnter = () => { over = true; clear(); root.setAttribute('data-shown', '') }
+  const onLeave = () => { over = false; reveal() }
   button.addEventListener('click', onButton)
   item.addEventListener('click', onItem)
   root.addEventListener('keydown', onKey)
   root.addEventListener('focusin', onFocus)
   root.addEventListener('focusout', onBlur)
+  root.addEventListener('pointerenter', onEnter)
+  root.addEventListener('pointerleave', onLeave)
 
   return {
     root,
-    reveal,
+    reveal: () => { if (!over) reveal() },
     conceal,
+    open: () => !list.hidden,
+    close,
     dispose() {
       clear()
       button.removeEventListener('click', onButton)
@@ -189,6 +238,8 @@ function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => 
       root.removeEventListener('keydown', onKey)
       root.removeEventListener('focusin', onFocus)
       root.removeEventListener('focusout', onBlur)
+      root.removeEventListener('pointerenter', onEnter)
+      root.removeEventListener('pointerleave', onLeave)
       root.remove()
     },
   }

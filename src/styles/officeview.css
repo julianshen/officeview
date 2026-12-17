@@ -462,7 +462,7 @@
   gap: 8px;
   transition: opacity .2s;
 }
-[data-ov-theme-root] [data-officeview-show-menu]:not([data-shown]):not(:focus-within) {
+[data-ov-theme-root] [data-officeview-show-menu]:not([data-shown]):not(:focus-within):not(:hover) {
   opacity: 0;
   pointer-events: none;
 }

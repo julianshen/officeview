@@ -784,8 +784,11 @@ export async function createSession(start: ShowStart): Promise<SessionController
       // The swapped-in Presenter View keeps the popup's rule (its buttons keep only Enter and Space).
       if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]')) { presenterKey(e); return }
       if (swapKey(e) || sum.key(e)) return
+      // The layer and the corner menu say whose key it is; their content and the menu's Enter and Space are theirs.
+      const claim = sum.claims(e)
+      if (claim) return
       // A focused control (the full-screen notice's buttons, the accessibility buttons) keeps its own keys; Esc still exits through the start.
-      if (e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
+      if (claim === undefined && e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
       keyInput(e)
     }, on)
     /**

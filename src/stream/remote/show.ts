@@ -1466,7 +1466,9 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     host.addEventListener('keydown', (e) => {
       if ((e.target as Element | null)?.closest?.('[data-officeview-presenter-view]')) { presenterKey(e); return }
       if (swapKey(e) || sum.key(e)) return
-      if (e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
+      const claim = sum.claims(e)
+      if (claim) return
+      if (claim === undefined && e.target !== host && (e.target as Element | null)?.closest?.('button, input, textarea, select')) return
       keyInput(e)
     }, on)
     presenterKey = (e: KeyboardEvent) => {

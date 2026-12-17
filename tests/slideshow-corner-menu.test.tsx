@@ -278,3 +278,96 @@ describe('the corner menu', () => {
     expect(() => { clock.advance(MENU_HIDE_MS); move(host) }).not.toThrow()
   })
 })
+
+describe('fix round 1', () => {
+  it('the Assistant item returns focus to the host when the listener leaves it; a listener that moves focus keeps it', () => {
+    const { host, summon } = setup()
+    const off = summon.onSummon(() => {})
+    toggle(host)!.click()
+    item(host)!.click()
+    expect(document.activeElement).toBe(host)
+    off()
+    const input = document.createElement('input')
+    summon.layer()!.append(input)
+    summon.onSummon(() => input.focus())
+    toggle(host)!.click()
+    item(host)!.click()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('claims: a key in the layer is the layer\'s (Esc excepted); the menu keeps only Enter and Space (and Esc while its list is open); elsewhere no claim', () => {
+    const { host, surface, summon } = setup()
+    summon.onSummon(() => {})
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true')
+    summon.layer()!.append(editable)
+    const ev = (target: EventTarget, k: string) => {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })
+      target.dispatchEvent(e)
+      return e
+    }
+    for (const k of [' ', 'n', 'N', 'p', 'PageDown', 'ArrowRight', '3', 'b']) expect(summon.claims(ev(editable, k))).toBe(true)
+    expect(summon.claims(ev(editable, 'Escape'))).toBe(false)
+    const b = toggle(host)!
+    for (const k of ['Enter', ' ']) expect(summon.claims(ev(b, k))).toBe(true)
+    for (const k of ['PageDown', 'PageUp', 'n', 'p', 'ArrowRight', 'Escape']) expect(summon.claims(ev(b, k))).toBe(false)
+    expect(summon.claims(ev(surface, ' '))).toBeUndefined()
+    expect(summon.claims(ev(host, 'n'))).toBeUndefined()
+  })
+
+  it('the menu button has aria-controls naming its list', () => {
+    const { host, summon } = setup()
+    summon.onSummon(() => {})
+    const list = menu(host)!.querySelector('[role="menu"]')!
+    expect(list.id).not.toBe('')
+    expect(toggle(host)!.getAttribute('aria-controls')).toBe(list.id)
+  })
+
+  it('a pointer resting on the menu keeps it shown past the idle time; leaving it lets it hide', () => {
+    const { host, clock, summon } = setup()
+    summon.onSummon(() => {})
+    move(host)
+    menu(host)!.dispatchEvent(new Event('pointerenter'))
+    clock.advance(MENU_HIDE_MS * 2)
+    expect(menu(host)!.hasAttribute('data-shown')).toBe(true)
+    menu(host)!.dispatchEvent(new Event('pointerleave'))
+    move(host)
+    clock.advance(MENU_HIDE_MS)
+    expect(menu(host)!.hasAttribute('data-shown')).toBe(false)
+  })
+
+  it('removing the menu while it holds focus moves focus to the host first', () => {
+    const { host, summon } = setup()
+    const off = summon.onSummon(() => {})
+    toggle(host)!.focus()
+    off()
+    expect(menu(host)).toBeNull()
+    expect(document.activeElement).toBe(host)
+  })
+
+  it('a repeated A is consumed without calling the listeners', () => {
+    const { host, summon } = setup()
+    const l = vi.fn()
+    summon.onSummon(l)
+    const e = new KeyboardEvent('keydown', { key: 'a', repeat: true, bubbles: true, cancelable: true })
+    host.dispatchEvent(e)
+    expect(summon.key(e)).toBe(true)
+    expect(e.defaultPrevented).toBe(true)
+    expect(l).not.toHaveBeenCalled()
+  })
+
+  it('a click on the slide that dismisses the open list closes it and does not reach the slide; the next click does', () => {
+    const { host, surface, summon } = setup()
+    summon.onSummon(() => {})
+    const onSlide = vi.fn()
+    surface.addEventListener('click', onSlide)
+    toggle(host)!.click()
+    surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(onSlide).not.toHaveBeenCalled()
+    expect(toggle(host)!.getAttribute('aria-expanded')).toBe('false')
+    surface.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(onSlide).toHaveBeenCalledTimes(1)
+  })
+})

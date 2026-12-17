@@ -1360,6 +1360,37 @@ describe('legacy controller slideshow()', () => {
       ui.unmount()
     })
 
+    test('fix round 1: the menu button keeps only Enter and Space (PageDown moves the show); the Assistant item hands focus back to the host; keys in a contenteditable in the layer are not show input', async () => {
+      const ui = await presenting()
+      const show = ui.c.slideshow()!
+      show.onSummon!(() => {})
+      const menu = host().querySelector<HTMLElement>('[data-officeview-show-menu]')!
+      const button = menu.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
+      button.focus()
+      expect(key(button, 'Enter').defaultPrevented).toBe(false)
+      expect(key(button, ' ').defaultPrevented).toBe(false)
+      await settle()
+      expect(show.page).toBe(0)
+      key(button, 'PageDown')
+      await settle()
+      expect(show.page).toBe(1)
+      act(() => { button.click() })
+      act(() => { menu.querySelector<HTMLElement>('[role="menuitem"]')!.click() })
+      expect(document.activeElement).toBe(host())
+      const editable = document.createElement('div')
+      editable.setAttribute('contenteditable', 'true')
+      editable.tabIndex = 0
+      show.layer!()!.append(editable)
+      editable.focus()
+      for (const k of [' ', 'n', 'N', 'PageDown', 'p', '2', 'Enter', 'b']) key(editable, k)
+      await settle()
+      expect(show.page).toBe(1)
+      expect(host().querySelector('[data-officeview-show-surface]')!.getAttribute('data-screen')).toBe('slide')
+      act(() => show.exit())
+      await show.ended
+      ui.unmount()
+    })
+
     test('a wheel over the layer is not show input', async () => {
       const ui = await presenting()
       const show = ui.c.slideshow()!
