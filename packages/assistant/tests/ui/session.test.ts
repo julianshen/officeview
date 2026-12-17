@@ -1017,3 +1017,94 @@ describe('pointing after a slideshow step', () => {
     expect(after[0]).toBe('pointing')
   })
 })
+
+describe('codex fix round 1', () => {
+  it('a prompt made on one viewer does not start another the ref now points at', async () => {
+    const a = deckViewer()
+    const b = deckViewer()
+    const answers: unknown[] = []
+    const { session } = setup(a, async ({ tools }) => {
+      answers.push(await tools.run('slideshow', { action: 'start', slide: 2 }))
+      return 'ok'
+    })
+    session.send('x')
+    await flush()
+    const prompt = session.slideshowPrompt()
+    expect(prompt).not.toBeNull()
+    a.ref.current = b.ref.current
+    const opened = await prompt!.start()
+    await flush()
+    expect(opened).toBe(false)
+    expect(b.presents).toEqual([])
+    expect(a.presents).toEqual([])
+    expect(session.slideshowPrompt()).toBeNull()
+    expect(answers[0]).toMatchObject({ error: 'needs-user' })
+  })
+
+  for (const retire of ['stop', 'dispose'] as const) {
+    it(`a present() still pending at ${retire} keeps the show but start() resolves false and nothing reaches the turn`, async () => {
+      const v = deckViewer()
+      const { session } = setup(v, async ({ tools }) => {
+        await tools.run('slideshow', { action: 'start' })
+        return 'ok'
+      })
+      session.send('x')
+      await flush()
+      const opening = session.slideshowPrompt()!.start()
+      expect(v.presents).toHaveLength(1)
+      session[retire]()
+      await flush()
+      const before = JSON.stringify(session.messages())
+      v.show.current = runningShow(0)
+      v.present.resolve(undefined)
+      expect(await opening).toBe(false)
+      await flush()
+      expect(JSON.stringify(session.messages())).toBe(before)
+      expect(lastAssistant(session).status).toBe('stopped')
+    })
+  }
+
+  it('does not pull the reply iterator again after a Stop made from a subscriber', async () => {
+    let pulls = 0
+    const iterable: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({
+        next: async () => {
+          pulls += 1
+          return pulls === 1 ? { value: 'first', done: false } : new Promise<IteratorResult<string>>(() => undefined)
+        },
+        return: async () => ({ value: undefined, done: true }),
+      }),
+    }
+    const { session } = setup(fakeViewer(), () => iterable)
+    session.subscribe(() => {
+      if (session.running() && lastAssistant(session).text === 'first') session.stop()
+    })
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(pulls).toBe(1)
+  })
+
+  it('a reacquisition stalled for over 1000 ms no longer hides a later document change', async () => {
+    const a = fakeViewer()
+    const stalled = new Promise<ViewerController>(() => undefined)
+    let stall = false
+    const ref = { current: { controller: () => (stall ? stalled : Promise.resolve(a.controller)) } as unknown as OfficeViewerHandle }
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    stall = true
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    clock.advance(1000)
+    session.send('two')
+    await flush()
+    clock.advance(1000)
+    await flush()
+    expect(session.running()).toBe(false)
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+  })
+})

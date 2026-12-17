@@ -19,7 +19,9 @@ export interface SlideshowPrompt {
   readonly slide: number
   /**
    * Opens the show. Call it synchronously inside the click handler, so the browser allows full screen. Resolves true
-   * when the show opened, false when it could not (or the prompt was no longer live).
+   * when the show opened for the live prompt. Resolves false when it could not open, when the prompt was no longer
+   * live, when the ref now points at another viewer (nothing is called), or when the turn ended before the show opened
+   * (the show stays open, but nothing reaches the turn).
    */
   start(): Promise<boolean>
   dismiss(): void
@@ -141,6 +143,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let prompt: PromptEntry | null = null
   let disposed = false
   let reacquiring = 0
+  /** Timers that stop a stalled reacquisition from hiding later changes after CONTROLLER_WAIT_MS. */
+  const reacquireTimers = new Set<ReturnType<typeof setTimeout>>()
   /** The user entry of the send whose controller acquisition is still pending. */
   let sending: Entry | null = null
   /** The person pressed "Not now" on the prompt of the `slideshow start` call now running. */
@@ -182,7 +186,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   /**
    * A `document` event adds one marker (none before the first message, none right after another marker) and acquires
    * the controller again. The hand-off that acquisition may report is the same change, so changes reported while it
-   * is pending add nothing.
+   * is pending add nothing, for at most CONTROLLER_WAIT_MS.
    */
   function documentChanged(): void {
     if (disposed || reacquiring > 0) return
@@ -193,12 +197,20 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       emit()
     }
     reacquiring += 1
+    let counted = true
+    const uncount = () => {
+      if (!counted) return
+      counted = false
+      reacquiring -= 1
+      reacquireTimers.delete(cap)
+      clearTimer(cap)
+    }
+    const cap = setTimer(uncount, CONTROLLER_WAIT_MS)
+    reacquireTimers.add(cap)
     watch
       .acquire(viewer)
       .catch(() => undefined)
-      .finally(() => {
-        reacquiring -= 1
-      })
+      .finally(uncount)
   }
 
   watch.onChange(documentChanged)
@@ -247,16 +259,17 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
             return
           }
           let started = false
+          /** The handle the prompt was made for: `from` was mapped by its controller. */
+          const target = handle
           const view: SlideshowPrompt = {
             slide: from === undefined ? 1 : from + 1,
             start() {
               if (settled || started || prompt !== entry) return Promise.resolve(false)
-              started = true
-              const target = viewer.current
-              if (!target) {
-                finish(() => reject({ code: 'not-presentable', message: 'No document viewer is open right now.' }))
+              if (viewer.current !== target) {
+                finish(() => resolve('dismissed'))
                 return Promise.resolve(false)
               }
+              started = true
               let shown: Promise<unknown>
               try {
                 shown = target.present(mapped === undefined ? {} : { from: mapped })
@@ -267,8 +280,9 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
               if (entry) clearPrompt(entry)
               return shown.then(
                 () => {
+                  const opened = !settled
                   finish(() => resolve('started'))
-                  return true
+                  return opened
                 },
                 (failure: unknown) => {
                   finish(() => reject(failure))
@@ -426,6 +440,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
         const iterator = reply[Symbol.asyncIterator]()
         turn.iterator = iterator
         for (;;) {
+          if (!live(turn)) return
           const next = await iterator.next()
           if (!live(turn)) return
           if (next.done) break
@@ -495,6 +510,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       tools?.dispose()
       tools = null
       watch.dispose()
+      for (const cap of reacquireTimers) clearTimer(cap)
+      reacquireTimers.clear()
       if (timer !== undefined) clearTimer(timer)
       timer = undefined
       timerUntil = undefined
