@@ -245,12 +245,45 @@ the portal that puts the in-show assistant inside a running slideshow. Only `/ui
 (`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime`, `react-dom` and
 the core entry, so a page that uses both gets one copy of the tools.
 
-In a full-screen slideshow, a browser without Keyboard Lock leaves full screen on Esc, which ends the show; use the
-callout's ×, click the in-show pencil, or press `A` with focus outside the input (on the show or on a callout button)
-to hide the in-show assistant. With `placement="docked"` the panel stays beside an in-window show while the in-show
-assistant is up; both show the same conversation, and a message sent while a turn runs is ignored. One
-`OfficeAssistant` per viewer is supported: two would each open a callout in the show and share its Keyboard Lock. Importing and server rendering touch neither `document`
-nor `window`; the stylesheet is injected in an effect.
+Importing and server rendering touch neither `document` nor `window`; the stylesheet is injected in an effect.
+
+### In a running slideshow
+
+While a show of the viewer runs (local or streamed, full screen or in the window), the person can summon the assistant
+into the show:
+
+- **Summon.** Press `A` (no Ctrl, Alt or Meta, not typed into a text field), or move the pointer: a small menu button
+  appears in the show's bottom-left corner, and its "Assistant" item summons too. The button hides after 3 s without
+  pointer movement unless the pointer rests on it, and Tab reaches it. `A` also summons over a black, white or paused
+  screen, and does not resume it. Without an `OfficeAssistant` (or any other `onSummon` listener) `A` does nothing and
+  there is no menu.
+- **What appears.** A 56 px pencil in the show's bottom-right corner and a callout above it: the title, the latest
+  reply text or step line of the current or last turn (a polite live region), and the input with Send (Stop while a
+  turn runs). It holds no history: the full conversation is in the popover or panel after the show, and a turn started
+  in the show continues there. The input gets focus when the callout opens. The floating pencil and popover are hidden
+  while the callout is up and come back after it.
+- **Keys.** No key typed in the callout acts on the show: Space, N, P, digits, B or W type into the input. Agent steps
+  (`slideshow next`, `go_to`) still move the show. `A` in the input types the letter.
+- **Hide.** The callout's × ("Hide assistant"), a click on the in-show pencil, or `A` with focus outside the input (on
+  the show or on a callout button) hide it. Esc in the input clears it when it holds text; Esc in an empty input (or on
+  a callout button) hides the callout and gives focus back to the show, where a second Esc ends the show.
+- **Esc in full screen.** In a show presenting in the window, Esc works as above. In full screen the browser itself
+  leaves full screen on Esc, and leaving full screen ends the show. While the callout is up in full screen, the
+  assistant asks for [Keyboard Lock](https://developer.mozilla.org/en-US/docs/Web/API/Keyboard_API) on Esc
+  (`navigator.keyboard.lock(['Escape'])`, Chromium browsers), so the first Esc reaches the callout; Chromium then leaves
+  full screen on a held Esc instead. Elsewhere, or if the lock is refused, hide the callout with ×, the pencil or `A`.
+  The lock is released when the callout hides, unmounts or the show ends.
+- **Not in the presenter preview, captures or print.** The callout lives in the show's own layer (`ViewerShow.layer()`
+  in `officeview`), which is never in the presenter window's audience preview, never in a captured slide (transitions)
+  and never printed. While Presenter View is swapped in on a single screen (Alt+F5), the layer and the corner menu are
+  hidden.
+- **Docked.** With `placement="docked"` the panel stays beside a show presenting in the window while the in-show
+  assistant is up; both show the same conversation, and a message sent while a turn runs is ignored.
+- **One assistant per viewer.** Two would each open a callout in the show and share its Keyboard Lock.
+- When the show ends with the callout open, the callout goes and the floating pencil comes back.
+
+Hosts on an `officeview` older than the one that added `ViewerShow.layer()` and `onSummon()` get no in-show assistant:
+the show then covers the assistant until it ends.
 
 ### Host rules
 
@@ -270,8 +303,8 @@ nor `window`; the stylesheet is injected in an effect.
   prompt already open can start the new viewer at the old deck's slide index.
 - **Changing `limits` starts a new conversation.** `limits` is compared by value, so an equal inline object is fine;
   a changed value recreates the session and the conversation is gone.
-- **During a full-screen slideshow the assistant is hidden** (the show covers it) until a later release adds an
-  in-show summon.
+- **During a slideshow** the show covers the floating assistant; the person summons it into the show (see
+  [In a running slideshow](#in-a-running-slideshow)).
 - **A new `agent` or `onError`** is picked up for the next turn and does not restart anything.
 
 ### Props
@@ -390,6 +423,20 @@ The pencil shows what the assistant is doing. Its accessible name (and the penci
 down to 48 px; the docked header shows it at 32 px as a header icon, where the state is carried by its accessible name
 rather than by the drawn cue. `createAssistantSession` is the headless session the component uses.
 
+The drawing is a yellow pencil with a coral eraser, a steel ferrule, visible wood and a graphite point, with a face on
+the barrel and two short arms. Each state has its own drawn cue, so none relies on colour alone, and each still frame
+reads on its own (that is what reduced motion shows):
+
+| State | Still frame | Motion (none with reduced motion) |
+| --- | --- | --- |
+| `idle` | relaxed smile, arms at rest | every 9 s a short sway of about 1° and a 1 px lift; a blink on a separate 7 s cycle |
+| `listening` | eyes looking up, arms lifted a little, two listening strokes by the eraser | the strokes pulse in a 1.4 s loop |
+| `thinking` | three rising thought dots | the dots rise and brighten in a staggered 1.4 s loop |
+| `working` | the pencil leans over a small graphite scribble | a lean of about 2° every 560 ms; the scribble traces in 1.1 s |
+| `pointing` | short rays by the point, turned toward `point` (left, up or down); the pencil and its face stay upright | the rays pulse every 1.2 s; a change of `point` turns them over 320 ms |
+| `done` | the smile becomes a check, and a star appears by the eraser | the star pops once (520 ms), then rests |
+| `unsure` | concerned brows, a wavy mouth and a question bubble (a thoughtful question, not alarm) | the bubble fades in (200 ms); no loop |
+
 ### Theming
 
 The assistant uses the viewer's tokens (`--ov-color-*`, `--ov-radius-*`, `--ov-text-*`, `--ov-font-*`,
@@ -422,7 +469,9 @@ and the glove carries the ink on the bubble, so changing one alone can drop the 
   when focus was inside the popover; otherwise focus stays where it is.
 - The conversation is a `role="log"` with `aria-live="polite"`. Send turns into Stop while a turn runs, on the same
   button, so focus stays put.
-- With `prefers-reduced-motion: reduce` the pencil shows stills only.
+- The in-show callout is a non-modal `role="dialog"` named by its title; its latest line is a polite live region.
+- With `prefers-reduced-motion: reduce` the pencil shows stills only, in the show and out, and the callout has no
+  animation.
 
 ## License
 
