@@ -224,6 +224,11 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
           The page viewer's guard is unnecessary when you import {c('style.css')}; for the interactive spreadsheet viewer,
           check that {c('allowPrint={false}')} still hides the sheet from your print output under your policy.
         </p>
+        <p>
+          The <a href={href('docs/#assistant-ui')}>assistant UI</a> ({c('@officeview/assistant/ui')}) injects one {c('<style>')}{' '}
+          element per document. {c('style-src')} must allow it, for example with {c("'unsafe-inline'")}; there is no nonce
+          option yet.
+        </p>
         <p>Inline {c('style')} props set through React are applied through the DOM and are not affected by {c('style-src')}.</p>
       </Section>
 
@@ -250,6 +255,7 @@ app.get('/api/documents/:id', requireUser, (req, res) => {
           <li>An equation drawn as math keeps its linear text (for example {c('a/b')}) for screen readers, search and copy.</li>
           <li>A stream session gives screen readers a text layer when the server allows it.</li>
           <li>The slideshow follows {c('prefers-reduced-motion')} unless you set {c('slideShowMotion')}.</li>
+          <li>The <a href={href('docs/#assistant-ui')}>assistant UI</a> works from the keyboard, announces its conversation in a polite live log, names its pencil by state and shows stills only under reduced motion.</li>
           <li>
             Text is painted on canvas, so screen readers cannot read the page body the way they read HTML. If your readers
             need the text, offer the original file for download as well.

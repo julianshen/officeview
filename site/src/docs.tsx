@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Code } from './code'
 import { DocShell, H3, Note, Props, Section, Table, c, type DocNav, type PropRow } from './doc-kit'
 import { REPO, href, mount } from './layout'
@@ -8,6 +9,7 @@ const NAV: DocNav = [
   ['Components', [['officefile', '<OfficeFile>'], ['officedoc', '<OfficeDoc>'], ['props', 'Props reference'], ['viewer-handle', 'OfficeViewerHandle']]],
   ['Loading documents', [['sources', 'Byte sources'], ['progress', 'Progress'], ['authentication', 'Authenticated downloads'], ['load-office-file', 'loadOfficeFile()'], ['use-office-file', 'useOfficeFile()'], ['streaming', 'Server streaming']]],
   ['Features', [['theming', 'Theming'], ['search', 'Search and selection'], ['protection', 'Copy and print'], ['watermarks', 'Watermarks'], ['server-headers', 'Server headers'], ['slideshow', 'Slideshow'], ['spreadsheets', 'Interactive spreadsheets'], ['pivots', 'Tables and pivots'], ['conditional-formatting', 'Conditional formatting'], ['charts', 'Charts'], ['equations', 'Equations'], ['fonts', 'Fonts']]],
+  ['AI assistant', [['controller', 'Viewer controller'], ['document-tools', 'Document tools'], ['assistant-ui', 'Assistant UI'], ['assistant-slideshow', 'In a slideshow']]],
   ['Reference', [['low-level', 'Low-level API'], ['types', 'Types'], ['limitations', 'Known limitations']]],
 ]
 
@@ -73,6 +75,113 @@ const TOKEN_USE: Record<ColorToken, string> = {
   'freeze': 'Frozen-pane divider (on paper)',
 }
 
+const ASSISTANT_README = `${REPO}/blob/main/packages/assistant/README.md`
+
+const CONTROLLER_METHODS: ReactNode[][] = [
+  [c('outline()'), c('ViewerOutline'), <>{c('kind')} ({c("'document' | 'slides' | 'sheets'")}), {c('count')}, {c('copyAllowed')}, and where the document has them {c('headings')}, slide {c('titles')}, {c('sheets')} (names) and a deck's {c('hidden')} slides.</>],
+  [c('text(target, { reveal? })'), c('{ text }'), <>The text of one page, slide or sheet. Not capped: cap it before you give it to a model.</>],
+  [c('cells(sheet, range, { reveal? })'), c('ViewerCells'), <>The displayed text of the visible, non-empty cells of an A1 cell or range, as {c('{ ref, text }')} in row-major order, with {c('truncated')} and {c('unavailable')}.</>],
+  [c('search(query, { caseSensitive?, limit? })'), c('ViewerSearchResult'), <>Searches and highlights the matches in the viewer. Returns {c('{ query, total, matches }')}.</>],
+  [c('showMatch(index)'), c('{ page }'), 'Makes a match of the last search the active one and brings it into view.'],
+  [c('clearSearch()'), c('void'), 'Clears the search and its highlights.'],
+  [c('goTo(target)'), c('ViewerPosition'), 'Scrolls to a page, slide or sheet.'],
+  [c('where()'), c('ViewerPosition'), <>The current position: {c('kind')}, {c('page')}, {c('count')}, {c('presenting')} and, on a sheet, {c('sheet')} and {c('cell')}. Synchronous.</>],
+  [c('slideshow()'), c('ViewerShow | null'), 'The running slideshow of this viewer, or null.'],
+  [c('presentFrom?(page)'), c('number | ViewerError'), <>The {c('from')} that {c('present()')} takes to open the show on a deck's page. Optional.</>],
+  [c('on(listener)'), 'unsubscribe function', 'Subscribes to viewer events.'],
+]
+
+const CONTROLLER_ERRORS: ReactNode[][] = [
+  [c('no-such-page'), 'The page or slide does not exist (or, for a show, is hidden or outside its range).'],
+  [c('no-such-match'), 'No such match in the last search, or there was no search.'],
+  [c('search-changed'), 'The person changed the search since the match list was made. Search again.'],
+  [c('text-unavailable'), 'The document does not allow copying text, or a streamed policy withholds it.'],
+  [c('not-supported'), 'This viewer cannot do that.'],
+  [c('document-changed'), 'The viewer opened another document, or went away, or a stream session ended.'],
+  [c('empty-query'), 'The search query is empty.'],
+  [c('not-moved'), 'The view could not bring the target into sight.'],
+  [c('not-ready'), 'The viewer is still loading, or a stream session is resuming. Try again.'],
+  [c('not-a-spreadsheet'), <>{c('cells()')} or a sheet target on a document or deck.</>],
+  [c('no-such-sheet'), 'No sheet with that name or index.'],
+  [c('bad-range'), 'The range is not an A1 cell or range.'],
+  [c('too-large'), "A streamed document's text is over the server's copy limit."],
+  [c('quota-exhausted'), "A streamed session's copy quota is used up."],
+  [c('rate-limited'), 'The server is limiting text requests. Wait and retry.'],
+  [c('bad-query'), "The query is over a streamed document's limit (256 characters)."],
+  [c('sorted-view'), 'A streamed sheet is sorted in the view, so a range is not one block of it. Clear the sort first.'],
+]
+
+const CONTROLLER_PATHS: ReactNode[][] = [
+  ['Word, ODT, RTF and PowerPoint', <>One page or slide per number. {c('text()')} reads one page. {c('search()')} returns snippets. {c('outline()')} gives {c('headings')} for documents and slide {c('titles')} and {c('hidden')} for decks.</>],
+  ['Spreadsheets (paged and interactive)', <>One page per sheet; a {c('{ sheet }')} target is a name or a 0-based index. {c('cells()')} reads up to 5000 cells; past that {c('truncated')} is set. {c('unavailable')} lists formula cells whose value cannot be shown, and they count toward the 5000. {c('search()')} matches name their {c('sheet')} and, on an interactive sheet, their {c('cell')}. On an interactive sheet {c('text()')} answers {c('not-supported')}: use {c('cells()')}. On an interactive sheet {c('search()')} with {c('caseSensitive: true')} answers {c('not-supported')}.</>],
+  ['Streamed documents (units mode)', <>Word, PowerPoint, and Excel with {c("streamSheets: 'units'")}. Pages are the server's units, hidden slides included. {c('search()')} returns positions only, no snippets, and the outline has no titles or headings. A units-mode workbook has print pages, not sheets: {c('cells()')} and {c('{ sheet }')} targets answer {c('not-supported')}.</>],
+  ['Streamed workbooks (tiles mode)', <>{c('cells()')} reads the server's displayed text. The range is clipped to the used extent and then to whole rows while visible rows times columns stay within 5000; {c('truncated')} says when something was left out, and there is no {c('unavailable')}. {c('search()')} returns {c('sheet')} and {c('cell')} with no snippet. A session without sheet text answers {c('not-supported')} for both. {c('text()')} answers {c('not-supported')} (read sheets with {c('cells()')}), and {c('search()')} with {c('caseSensitive: true')} answers {c('not-supported')}.</>],
+]
+
+const TOOL_ROWS: ReactNode[][] = [
+  [c('get_outline'), c('{}'), <>{c('kind')}, {c('count')}, {c('copy_allowed')}, {c('headings')}, {c('titles')}, {c('sheets')}, {c('hidden')} (a deck's hidden slides), {c('truncated')}</>, 'Reads text.'],
+  [c('get_text'), <>exactly one of {c('page')} or {c('slide')}; {c('offset?')}, {c('reveal?')}</>, <>{c('text')}, {c('truncated')}, {c('next_offset?')}, {c('total_chars?')}</>, <>Reads text. Moves the view only with {c('reveal: true')}.</>],
+  [c('get_cells'), <>exactly one of {c('sheet')} or {c('sheet_number')}; {c('range')} (for example {c('A1:D20')}); {c('reveal?')}</>, <>{c('sheet')}, {c('range')}, {c('cells')} ({c('{ ref, text }')}), {c('unavailable?')}, {c('truncated')}</>, <>Reads text. Moves the view only with {c('reveal: true')}.</>],
+  [c('search'), <>{c('query')}, {c('case_sensitive?')}</>, <>{c('total')}, {c('truncated')}, {c('matches')} (each with {c('match')}, its place and {c('snippet?')})</>, 'Reads text and moves the view: matches are highlighted.'],
+  [c('show_match'), c('match'), 'The match and its place.', 'Moves the view.'],
+  [c('go_to'), <>exactly one of {c('page')}, {c('slide')}, {c('sheet')} or {c('sheet_number')}</>, <>The new position and {c('presenting')}. During a show it moves the view behind the show.</>, 'Moves the view.'],
+  [c('slideshow'), <>{c('action')}: {c('start')}, {c('next')}, {c('previous')}, {c('go_to')} (needs {c('slide')}) or {c('exit')}; {c('slide?')}</>, <>{c('{ slide, presenting: true }')}, or {c('{ presenting: false }')} when the show ended.</>, 'Moves the view.'],
+]
+
+const LIMIT_ROWS: ReactNode[][] = [
+  [c('textChars'), '8000', <>Characters per {c('get_text')} call. Continue with {c('offset: next_offset')}.</>],
+  [c('searchMatches'), '20', <>Matches per {c('search')} call. {c('total')} still counts all.</>],
+  [c('snippetChars'), '160', 'Characters per search snippet, and per heading or slide title in the outline.'],
+  [c('cells'), '500', <>Cells per {c('get_cells')} call.</>],
+  [c('outlineItems'), '200', 'Headings, slide titles, sheet names and hidden slides in the outline, each list on its own.'],
+  [c('slideshowStartMs'), '120000', <>How long {c('slideshow')} {c('start')} waits for the person.</>],
+]
+
+const TOOL_ERRORS: ReactNode[][] = [
+  [c('unknown-tool'), 'No tool has that name.'],
+  [c('bad-input'), 'The input does not match the schema. The message names the field.'],
+  [c('no-viewer'), 'The ref is empty: no viewer is mounted.'],
+  [c('viewer-error'), 'The viewer failed in a way that has no code. The message is the failure\'s own.'],
+  [c('busy'), 'Eight calls that move the view are already waiting.'],
+  [c('disposed'), <>{c('dispose()')} was called on this tools object. Make a new one.</>],
+  [c('needs-user'), <>{c('slideshow')} {c('start')} needs the person: there is no hook, the person dismissed it, the hook did not settle in time or rejected with {c('gesture-required')} or {c('cancelled')}, or no show appeared after it resolved.</>],
+  [c('not-a-presentation'), <>{c('slideshow')} on a document or sheet.</>],
+  [c('not-presenting'), <>{c('next')}, {c('previous')}, {c('go_to')} or {c('exit')} with no show running.</>],
+]
+
+const ASSISTANT_PROPS: PropRow[] = [
+  ['viewer', '{ current: OfficeViewerHandle | null }', '', 'The viewer\'s ref. Required. A different ref object starts a new conversation.'],
+  ['agent', 'Agent', '', 'Your model call. Required.'],
+  ['placement', "'floating' | 'docked'", "'floating'", 'A pencil button and popover, or a docked panel.'],
+  ['theme', "'light' | 'dark' | 'system'", '', <>The assistant's theme. Default: the nearest {c('data-ov-theme')}, else {c("'system'")}.</>],
+  ['title', 'string', "'Assistant'", <>The heading of the popover or panel. The input is labelled “Message to {'{title}'}”.</>],
+  ['placeholder', 'string', "'Ask about this document'", "The input's placeholder."],
+  ['limits', 'Partial<DocumentToolsLimits>', '', <>Passed to the tools (see <a href="#document-tools">Document tools</a>). Compared by value. A changed value starts a new conversation.</>],
+  ['onError', '(error: unknown) => void', '', 'Gets what the agent threw. It is never shown.'],
+  ['open', 'boolean', '', <>The popover's open state, when you control it. With {c('onOpenChange')}. Ignored when docked.</>],
+  ['onOpenChange', '(open: boolean) => void', '', 'Called when the popover opens or closes.'],
+  ['className', 'string', '', "Added to the assistant's root."],
+]
+
+const PENCIL_STATES: ReactNode[][] = [
+  [c('idle'), 'Nothing is happening.', 'Assistant'],
+  [c('listening'), 'The input has focus and text.', 'Assistant is listening'],
+  [c('thinking'), 'A turn is running and no tool call is.', 'Assistant is thinking'],
+  [c('working'), 'A tool call is running.', 'Assistant is working'],
+  [c('pointing'), <>A step that moved the view just finished (1.5 s), or “Start slideshow” is up.</>, 'Assistant is pointing at something'],
+  [c('done'), 'A turn ended and its last step did not fail (2 s, then idle).', 'Assistant is done'],
+  [c('unsure'), 'A step returned an error, or a turn failed (3 s, then idle).', 'Assistant is unsure'],
+]
+
+const PENCIL_TOKENS: ReactNode[][] = [
+  [c('--ov-assistant-body'), <>{c('#f4c84a')} light, {c('#e8b931')} dark</>, 'The barrel.'],
+  [c('--ov-assistant-ink'), c('#45392e'), 'The outlines and the face, drawn on the barrel.'],
+  [c('--ov-assistant-glove'), c('#ffffff'), "The hands, the eye glints and the unsure bubble's fill."],
+  [c('--ov-assistant-limb'), <>{c('#45392e')} light, {c('#e4e4e7')} dark</>, "The arms, drawn on the host's surface."],
+  [c('--ov-assistant-accent'), <>{c('--ov-color-accent')}, else {c('#0f6cbd')}</>, 'The rays, strokes, dots, star and bubble outline.'],
+  [<>{c('--ov-assistant-tip')}, {c('-wood')}, {c('-eraser')}, {c('-metal')}</>, <>{c('#39332e')}, {c('#e8a95e')}, {c('#e88991')}, {c('#b9c0c5')}</>, 'The graphite, the wood, the eraser and the ferrule.'],
+]
+
 function Swatch({ value }: { value: string }) {
   return <span className="swatch"><span style={{ background: value }} /><code>{value}</code></span>
 }
@@ -91,6 +200,10 @@ function Content() {
           Most applications need one component, {c('<OfficeFile>')}, which loads a file from almost any source and shows
           it with a toolbar, zoom, find, selection, printing and, for PowerPoint, a full-screen slideshow. Lower-level
           functions are exported for hosts that want to parse or paint documents themselves.
+        </p>
+        <p>
+          A <a href="#controller">controller</a> lets your code read and drive the open document, and an optional{' '}
+          <a href="#assistant-ui">AI assistant</a> package puts a chat next to the viewer, using your own model.
         </p>
         <div className="doc-cards">
           <a href={href('guides/')}><strong>Guides</strong><span>Vite, Next.js, workers, serving files, CSP</span></a>
@@ -115,6 +228,7 @@ bun add officeview`}</Code>
             [c("'officeview'"), 'The components, the loaders and the low-level parse and paint API.'],
             [c("'officeview/style.css'"), 'The viewer stylesheet. Required.'],
             [c("'officeview/worker'"), <>The viewer worker for large spreadsheets. See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
+            [c("'@officeview/assistant'"), <>Separate package, not on npm yet: tools for a language model, and {c("'@officeview/assistant/ui'")}, a React assistant. See <a href="#document-tools">Document tools</a>.</>],
             [c("'officeview/core'"), <>A React-free entry for <a href="#streaming">server streaming</a>: {c('isStreamSource')}, {c('StreamSourceMisuseError')}, the {c('StreamSource')} type and {c('loadStreamRuntime()')}, which loads the stream client on demand.</>],
           ]}
         />
@@ -224,7 +338,7 @@ const doc = await loadOfficeFile(bytes)
         <Props rows={VIEW_PROPS} />
       </Section>
 
-      <Section id="viewer-handle" title="OfficeViewerHandle" lead="Both components forward a ref with one method, present(), to start a slideshow from your own UI.">
+      <Section id="viewer-handle" title="OfficeViewerHandle" lead="Both components forward a ref with two methods: present() starts a slideshow from your own UI, and controller() reads and drives the document.">
         <Code>{`import { useRef } from 'react'
 import { OfficeFile, SlideShowError, type OfficeViewerHandle } from 'officeview'
 
@@ -238,6 +352,13 @@ const viewer = useRef<OfficeViewerHandle>(null)
 }}>Present</button>
 <OfficeFile ref={viewer} data={deck} />`}</Code>
         <p>See <a href="#slideshow">Slideshow</a> for {c('present()')} options, the session object and error codes.</p>
+        <Code>{`const controller = await viewer.current!.controller()
+const outline = await controller.outline()
+if (!('error' in outline)) console.log(outline.kind, outline.count)`}</Code>
+        <p>
+          {c('controller()')} resolves to a {c('ViewerController')}, which reads the outline, text and cells, searches, moves
+          the view and drives a running show. See <a href="#controller">Viewer controller</a>.
+        </p>
       </Section>
 
       <Section id="sources" title="Byte sources" lead="data accepts anything byte-shaped, so you can hand the viewer a download instead of waiting for it.">
@@ -540,6 +661,7 @@ X-OfficeView-Watermark: text=CONFIDENTIAL; placement=tile; rotate=-45; opacity=0
           <li>{c('F5')} from the beginning, {c('Shift+F5')} from the current slide, {c('Alt+F5')} with Presenter View, while focus is inside the viewer.</li>
           <li>Your own UI, through the <a href="#viewer-handle">ref</a>.</li>
         </ul>
+        <p>A running show can be driven from code with <a href="#controller">{c('controller.slideshow()')}</a>.</p>
         <H3>present(options)</H3>
         <Props rows={[
           ['from', "'beginning' | 'current' | number", "'beginning'", 'Where to start; a number is a 0-based slide index.'],
@@ -748,6 +870,403 @@ const createViewerWorker = () =>
         </p>
       </Section>
 
+      <Section id="controller" title="Viewer controller" lead="Read and drive the open document from code: its outline, text, cells, search, position and running slideshow.">
+        <p>
+          The controller does what the reader can do, through the viewer's own find bar, highlights, tabs and scrolling, so
+          what it does is what the reader sees. It works with the toolbar or find bar hidden. The{' '}
+          <a href="#document-tools">document tools</a> for a language model are built on it.
+        </p>
+        <Note warn>
+          <p>
+            The controller is not in a published release of {c('officeview')} yet. A host that implements or mocks{' '}
+            {c('OfficeViewerHandle')} must add a {c('controller()')} member.
+          </p>
+        </Note>
+        <H3>Getting the controller</H3>
+        <Code>{`import { useRef } from 'react'
+import { OfficeFile, type OfficeViewerHandle } from 'officeview'
+
+const viewer = useRef<OfficeViewerHandle>(null)
+
+async function findRevenue() {
+  const controller = await viewer.current!.controller()
+  const outline = await controller.outline()
+  if ('error' in outline) return console.warn(outline.error, outline.message)
+
+  const found = await controller.search('revenue')
+  if ('error' in found) return console.warn(found.error, found.message)
+  if (found.total > 0) await controller.showMatch(0)
+}
+
+<OfficeFile ref={viewer} data={file} />`}</Code>
+        <p>
+          Every asynchronous method resolves; a failure is a {c('{ error, message }')} result, never a rejection. {c('controller()')} itself rejects if its code fails to load. Test with{' '}
+          {c("'error' in result")}. {c('<OfficeFile>')} waits while it loads; {c('controller()')} rejects with an{' '}
+          {c('Error')} whose message starts {c('not-ready:')} only if the load fails or the viewer unmounts first. A viewer
+          has one controller, shared by every caller.
+        </p>
+        <H3>Methods</H3>
+        <Table head={['Method', 'Returns', 'What it does']} rows={CONTROLLER_METHODS} />
+        <p>
+          A target is {c('{ page: number }')}, {c('{ slide: number }')} or {c('{ sheet: string | number }')}. All numbers are{' '}
+          <strong>0-based</strong>: pages, slides, sheet indexes, match indexes and the {c('hidden')} list. (The tools in{' '}
+          <a href="#document-tools">Document tools</a> count from 1.)
+        </p>
+        <H3>What moves the view</H3>
+        <p>
+          {c('outline()')}, {c('text()')} and {c('cells()')} never move the view unless you pass {c('reveal: true')}.{' '}
+          {c('search()')} highlights its matches and brings the first one into view (on a workbook it can switch the sheet). {c('showMatch()')} and {c('goTo()')} scroll. While a show runs,{' '}
+          {c('where().page')} is the show's page, and the view itself moves there when the show exits.
+        </p>
+        <H3>Copy protection and streamed documents</H3>
+        <p>
+          With {c('allowCopy={false}')}, {c('text()')} and {c('cells()')} answer {c('text-unavailable')}, {c('search()')}{' '}
+          returns matches without snippets and {c('outline()')} says {c('copyAllowed: false')}.
+        </p>
+        <p>
+          On a <a href="#streaming">streamed</a> document every {c('text()')} or {c('cells()')} call is one server copy
+          operation, like a copy the reader makes: it is audited and counts against the session's copy quota and text rate.
+          The server's copy policy applies to it, and {c('allowCopy={false}')} stops it even where the server allows copying.
+        </p>
+        <H3>Events and a new document</H3>
+        <Code lang="ts">{`const off = controller.on((e) => {
+  if (e.type === 'document') {
+    off()
+    // the viewer opened another document: ask for the controller again and subscribe to that one
+  }
+})`}</Code>
+        <Table
+          head={['Event', 'Means']}
+          rows={[
+            [c('{ type: "navigate", page, source }'), 'The current page changed.'],
+            [c('{ type: "search", query, total, source }'), 'The search changed.'],
+            [c('{ type: "slideshow", state }'), <>A show {c("'started'")} or {c("'ended'")}.</>],
+            [c('{ type: "document", source: "user" }'), 'The viewer opened another document or went away.'],
+          ]}
+        />
+        <p>
+          {c('source')} is {c("'user'")} or {c("'controller'")}, so you can tell the reader's action from your own. After a{' '}
+          {c('document')} event, in-flight calls and calls on the old controller answer {c('document-changed')}. Call{' '}
+          {c('controller()')} again: it may return the same controller or another one. If it is another one, unsubscribe
+          from the old one and subscribe to the new one.
+        </p>
+        <H3>Errors</H3>
+        <p>{c('ViewerError')} is {c('{ error: code, message: string }')}. The codes:</p>
+        <Table head={['Code', 'Meaning']} rows={CONTROLLER_ERRORS} />
+        <H3>By document path</H3>
+        <Table head={['Path', 'Notes']} rows={CONTROLLER_PATHS} />
+        <p>
+          When a stream session ends, every call answers {c('document-changed')} and one {c('document')} event is emitted.{' '}
+          {c('controller()')} returns the same controller until the host reopens the document. A resume during a call
+          answers {c('not-ready')}.
+        </p>
+        <H3>The running slideshow</H3>
+        <p>
+          {c('controller.slideshow()')} returns the running {c('ViewerShow')} of this viewer (started from the toolbar, F5 or{' '}
+          {c('present()')}), or {c('null')}. Starting a show still needs a user gesture; driving one does not.
+        </p>
+        <Code lang="ts">{`const show = controller.slideshow()
+if (show) {
+  show.next()
+  const err = show.goTo(4)            // 0-based, hidden slides counted; err is a ViewerError or undefined
+  await show.ended                    // resolves when the show ends
+}
+
+// open a show on page 4 of a deck, local or streamed (call present() inside the click)
+const from = controller.presentFrom?.(4)
+if (typeof from === 'number') viewer.current?.present({ from })`}</Code>
+        <Props head="ViewerShow" rows={[
+          ['page', 'number', '', 'The current page, 0-based, hidden slides counted. After the show ended, or the viewer opened another document, the last page seen.'],
+          ['next()', 'void', '', 'Next build or slide.'],
+          ['previous()', 'void', '', 'Previous build or slide.'],
+          ['goTo(page)', 'ViewerError | undefined', '', <>A hidden page, one outside the show's range or one out of range answers {c('no-such-page')}. After the show ended it answers {c('not-ready')}; after another document opened, {c('document-changed')}.</>],
+          ['exit()', 'void', '', 'Ends the show.'],
+          ['ended', 'Promise<void>', '', 'Resolves when the show ends.'],
+          ['layer?()', 'HTMLElement | null', '', <>A container inside the show, above the slide, that a full-screen show includes. Never in the presenter preview, a captured slide or print. See <a href="#assistant-slideshow">In a slideshow</a>.</>],
+          ['onSummon?(listener)', '() => void', '', <>Calls {c('listener')} when the person presses {c('A')} or picks “Assistant” in the show's corner menu. Returns an unsubscribe function.</>],
+        ]} />
+        <p>
+          {c('presentFrom(page)')} maps a deck page to the {c('from')} that {c('present()')} takes. On a local deck it is the
+          page itself; on a streamed deck it is the page's index among the shown slides, and a hidden page answers{' '}
+          {c('no-such-page')}. It answers {c('not-supported')} on a viewer that is not a deck. {c('layer')}, {c('onSummon')} and {c('presentFrom')}
+          are optional members, so a mock of the controller still fits.
+        </p>
+      </Section>
+
+      <Section id="document-tools" title="Document tools" lead="@officeview/assistant turns the viewer into seven tools a language model can call. It makes no model call itself.">
+        <Note warn>
+          <p>
+            <strong>Not on npm yet.</strong> The package is in the repository as{' '}
+            <a href={`${REPO}/tree/main/packages/assistant`}>packages/assistant</a>. Use that workspace package, or wait for
+            its first release. It needs an {c('officeview')} that has the <a href="#controller">controller</a> (peer
+            dependency {c('>=0.13.0')}).
+          </p>
+        </Note>
+        <p>
+          The package has no runtime dependency and works with any provider that takes JSON Schema tool definitions. Give
+          {' '}{c('tools.definitions')} to your model, and pass each tool call it makes to {c('tools.run')}.
+        </p>
+        <Code>{`import { createDocumentTools } from '@officeview/assistant'
+
+const tools = createDocumentTools(viewerRef)              // a ref to <OfficeDoc> or <OfficeFile>
+const result = await tools.run('get_text', { page: 2 })   // tools.definitions: [{ name, description, input_schema }]`}</Code>
+        <p>
+          {c('viewerRef')} is any {c('{ current: OfficeViewerHandle | null }')}, such as the ref you pass to{' '}
+          {c('<OfficeFile ref>')}. Page, slide, match and sheet numbers count from <strong>1</strong>, in inputs and results,
+          and slide numbers count hidden slides. A sheet is named by {c('sheet')} (its name) or {c('sheet_number')}.
+        </p>
+        <H3>The tools</H3>
+        <Table head={['Tool', 'Input', 'Result', 'Cost']} rows={TOOL_ROWS} />
+        <p>
+          A workbook streamed in units mode has print pages, not named sheets: {c('get_cells')} and sheet targets answer{' '}
+          {c('not-supported')}. When the document does not allow copying, no tool returns its text: {c('get_text')} and{' '}
+          {c('get_cells')} answer {c('text-unavailable')}, {c('search')} returns no snippets and {c('get_outline')} reports{' '}
+          {c('copy_allowed: false')}.
+        </p>
+        <H3>Caps</H3>
+        <p>
+          Every result is capped. A result that was cut says {c('truncated: true')}. The tool descriptions quote the values in
+          force. Override any of them with {c('createDocumentTools(viewerRef, { limits: { textChars: 4000 } })')}.
+        </p>
+        <Table head={['Limit', 'Default', 'What it caps']} rows={LIMIT_ROWS} />
+        <H3>Errors</H3>
+        <p>
+          {c('run')} resolves with the result or with {c('{ error, message, retry? }')}. It does not reject for anything a
+          model or a document can cause, so hand an error object straight back to the model. The message is written for
+          the model: numbers are the 1-based ones it used, and it is cut to 400 characters.
+        </p>
+        <Table head={['Code', 'Meaning']} rows={TOOL_ERRORS} />
+        <p>
+          The codes of the <a href="#controller">controller</a> pass through under the same names ({c('no-such-page')},{' '}
+          {c('text-unavailable')}, {c('document-changed')} and the rest). Only {c('not-ready')} and {c('rate-limited')} carry{' '}
+          {c('retry: true')}. The full list is in the <a href={ASSISTANT_README}>package README</a>.
+        </p>
+        <H3>A tool loop</H3>
+        <p>
+          Written against a generic {c('callModel(messages, tools)')} that returns text or a list of tool calls. Adapt the
+          message shapes to your provider.
+        </p>
+        <Code lang="ts">{`import { createDocumentTools } from '@officeview/assistant'
+
+type ToolCall = { id: string; name: string; input: unknown }
+type Reply = { text?: string; toolCalls: ToolCall[] }
+declare function callModel(messages: unknown[], tools: unknown[]): Promise<Reply>
+
+export async function ask(viewerRef: Parameters<typeof createDocumentTools>[0], question: string): Promise<string> {
+  const tools = createDocumentTools(viewerRef)
+  const messages: unknown[] = [{ role: 'user', content: question }]
+  for (let turn = 0; turn < 10; turn++) {
+    const reply = await callModel(messages, [...tools.definitions])
+    messages.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls })
+    if (reply.toolCalls.length === 0) return reply.text ?? ''
+    const results = await Promise.all(reply.toolCalls.map((call) => tools.run(call.name, call.input ?? {})))
+    reply.toolCalls.forEach((call, i) => {
+      messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify(results[i]) })
+    })
+  }
+  return 'Stopped after 10 turns.'
+}`}</Code>
+        <p>
+          Calls that move the view run one at a time, in the order received; reads run alongside. Pass {c('{}')}, not{' '}
+          {c('undefined')}, for a tool without input: {c("run('get_outline', undefined)")} answers {c('bad-input')}.
+        </p>
+        <H3>Cleaning up</H3>
+        <p>
+          Call {c('tools.dispose()')} when the page drops the tools object or makes a new one, for example because its
+          options changed. It removes the object's listener from the viewer, ends a {c('slideshow')} {c('start')} that is
+          waiting for the person, and makes every later {c('run')} answer {c('disposed')}.
+        </p>
+        <H3>Starting a slideshow</H3>
+        <p>
+          A browser starts a show only from a click, so the tools never call {c('present()')}. Without a hook,{' '}
+          {c('slideshow')} {c('start')} answers {c('needs-user')} and asks the model to have the person press Present. With
+          a {c('requestSlideshow')} hook, your page shows a button:
+        </p>
+        <Code>{`const tools = createDocumentTools(viewerRef, {
+  requestSlideshow: ({ from, signal }) => new Promise((resolve, reject) => {
+    const button = showStartButton({
+      // Runs in the button's click handler, so present() has the click it needs.
+      onStart: () => {
+        button.remove()
+        const viewer = viewerRef.current
+        if (!viewer) return resolve('dismissed')
+        viewer.present({ from }).then(() => resolve('started'), reject)
+      },
+      onDismiss: () => {
+        button.remove()
+        resolve('dismissed')
+      },
+    })
+    signal.addEventListener('abort', () => button.remove(), { once: true })
+  }),
+})`}</Code>
+        <p>
+          The hook resolves {c("'started'")} or {c("'dismissed'")}, or rejects. A rejected {c('present()')} reaches the model
+          by its <a href="#slideshow">{c('SlideShowError')}</a> code. {c('signal')} aborts when {c('start')} stops waiting
+          (it timed out, a show started another way, or another document opened), so the page can take its button down.{' '}
+          {c('start')} waits up to {c('slideshowStartMs')}. The hook must not call {c('tools.run')} for a tool that moves
+          the view: it would wait behind the {c('start')} that is waiting for the hook.
+        </p>
+        <p>
+          {c('from')} is a 0-based deck index with hidden slides counted. On a streamed deck {c('present()')} counts shown
+          slides only; {c('controller.presentFrom?.(from)')} does the mapping (see{' '}
+          <a href="#controller">Viewer controller</a>). By hand, subtract the hidden pages below {c('from')} (the outline's{' '}
+          {c('hidden')} list), and for a hidden target reject with {c('{ code: "invalid-slide" }')}, which {c('start')}{' '}
+          answers as {c('no-such-page')}. A local deck can open on a hidden slide.
+        </p>
+        <H3>Rules for the host</H3>
+        <ul>
+          <li><strong>One tools object per viewer.</strong> The queue belongs to the tools object; two objects on one viewer do not wait for each other.</li>
+          <li><strong>The viewer needs a height.</strong> {c('go_to')} and {c('show_match')} scroll the viewer; with no height they answer {c('not-moved')}.</li>
+          <li><strong>A call stays with its document.</strong> If the host opens another document or points the ref at another viewer while a call waits or runs, it answers {c('document-changed')} and does nothing more. When the ref points at another viewer, make a new tools object.</li>
+          <li><strong>Nothing is cached.</strong> Each call reads from the viewer, so a revoked copy permission or a new page count is seen on the next call.</li>
+          <li><strong>Streamed documents.</strong> Each {c('get_text')} or {c('get_cells')} call, continuations included, is one server copy operation (see <a href="#controller">Viewer controller</a>).</li>
+        </ul>
+        <p>
+          The <a href="#assistant-ui">Assistant UI</a> uses these tools and handles the hook for you. The full reference is the{' '}
+          <a href={ASSISTANT_README}>package README</a>.
+        </p>
+      </Section>
+
+      <Section id="assistant-ui" title="Assistant UI" lead="@officeview/assistant/ui adds a pencil button over the viewer that opens a chat, or a docked panel. You bring the model call.">
+        <p>
+          The UI shows the agent's reply as it streams, a line for every tool step, a Stop button while a turn runs, and a
+          “Start slideshow” button when the agent asks for a show. It makes no network request and has no model or vendor
+          SDK in it. It is part of the same package as the <a href="#document-tools">document tools</a>, so the not-on-npm
+          note applies.
+        </p>
+        <Code>{`import { useRef } from 'react'
+import { OfficeFile, type OfficeViewerHandle } from 'officeview'
+import { OfficeAssistant, type Agent } from '@officeview/assistant/ui'
+import 'officeview/style.css'
+
+const agent: Agent = async function* ({ message, history, tools, signal }) {
+  // Call your model with message, history and tools.definitions; run its tool calls with tools.run(name, input);
+  // yield the reply's text as it streams (or return a Promise<string> instead).
+  yield \`You said: \${message}\`
+}
+
+export function Viewer({ file }: { file: Uint8Array }) {
+  const viewer = useRef<OfficeViewerHandle>(null)
+  return (
+    <div style={{ position: 'relative' }}>
+      <OfficeFile ref={viewer} data={file} theme="dark" style={{ height: '80vh' }} />
+      <OfficeAssistant viewer={viewer} agent={agent} theme="dark" />
+    </div>
+  )
+}`}</Code>
+        <p>
+          {c('react')} and {c('react-dom')} ({c('>=18')}) are optional peer dependencies, used only by {c('/ui')}. TypeScript
+          users need {c('@types/react')} installed. Importing and server rendering touch neither {c('document')} nor{' '}
+          {c('window')}.
+        </p>
+        <H3>Props</H3>
+        <Props rows={ASSISTANT_PROPS} />
+        <H3>The Agent contract</H3>
+        <Code lang="ts">{`type Agent = (turn: {
+  message: string                      // what the person typed
+  history: readonly AssistantMessage[] // earlier turns, oldest first
+  tools: DocumentTools                 // this turn's tools: definitions and run(name, input)
+  signal: AbortSignal                  // aborts on Stop, on unmount, or when viewer or limits change
+}) => AsyncIterable<string> | Promise<string>
+
+type AssistantStep = { tool: string; input: unknown; result: unknown }
+type AssistantMessage =
+  | { role: 'user'; text: string }
+  | { role: 'assistant'; text: string; steps: AssistantStep[]; status: 'done' | 'stopped' | 'failed' }
+  | { role: 'event'; event: 'document-changed' }`}</Code>
+        <ul>
+          <li>Yield text chunks as your model streams them, or resolve with the whole reply. It is shown as plain text: no HTML, Markdown or links, because a document can steer what the model writes.</li>
+          <li>Every {c('tools.run')} call through the turn's {c('tools')} becomes a step, shown in order among the text. {c('history')} is provider-neutral; turn it into your provider's message list. The README has a sketch.</li>
+          <li>An agent that throws or rejects ends the turn as failed and shows “The assistant ran into a problem.” The thrown value goes to {c('onError')} only, because it may carry provider details.</li>
+          <li>When the viewer opens another document, the conversation is kept and an event is added, shown as “A different document is open now”, so earlier page numbers are not misread.</li>
+          <li>A new {c('agent')} or {c('onError')} is picked up on the next turn and restarts nothing.</li>
+        </ul>
+        <H3>Stop</H3>
+        <p>
+          Stop aborts {c('signal')}, calls {c('return()')} on your iterator, ends the turn as stopped and disposes the turn's
+          tools: later calls answer {c("{ error: 'stopped' }")}, add no step and never move the view. The next turn gets
+          fresh tools. {c('signal')} aborts only on Stop or when the conversation ends (unmount, or a new {c('viewer')} or{' '}
+          {c('limits')}). A tool call the controller already started still completes its own move.
+        </p>
+        <H3>Starting a slideshow</H3>
+        <p>
+          When the agent calls {c('slideshow')} {c('start')}, the conversation shows “Start slideshow” and “Not now”.
+          “Start slideshow” calls {c('present()')} inside the click, on the right slide (a streamed deck with hidden slides is
+          mapped through the controller). “Not now” answers {c('needs-user')}. If {c('present()')} fails, for example with{' '}
+          {c('allowPresent={false}')}, focus returns to the input.
+        </p>
+        <H3>Step lines</H3>
+        <p>
+          Each step is one line written from the tool's name, input and result: “Searching for 'Q3 revenue'…”, “3 matches for
+          'Q3 revenue'”, “Reading page 2”, “Went to slide 4”. A line never includes document text, only numbers and what the
+          model typed (cut to 60 characters). {c('describeStep(step, phase)')} is exported to reuse the lines.
+        </p>
+        <H3>The pencil</H3>
+        <p>
+          The pencil shows what the assistant is doing, and its accessible name follows the state. Each state also has its own
+          drawn cue, so none relies on colour alone, and reduced motion shows stills only.
+        </p>
+        <Table head={['State', 'When', 'Name']} rows={PENCIL_STATES} />
+        <p>
+          {c('<Pencil state size? point? />')}, {c('createAssistantSession')} and {c('describeStep')} are exported for hosts that
+          build their own UI. A standalone {c('<Pencil>')} outside an assistant root uses the light defaults; on a dark page
+          set {c('--ov-assistant-limb')} and {c('--ov-assistant-ink')}.
+        </p>
+        <H3>Theming</H3>
+        <p>
+          The assistant uses the viewer's tokens ({c('--ov-color-*')}, {c('--ov-radius-*')}, {c('--ov-text-*')},{' '}
+          {c('--ov-font-*')} and others, see <a href="#theming">Theming</a>). Its root carries {c('data-ov-theme-root')}, so a
+          host that re-brands the viewer by overriding the tokens on {c('[data-ov-theme-root]')} re-brands the assistant too.
+          Class names start with {c('ov-assistant-')}. The stylesheet is a string injected once per document as a{' '}
+          {c('<style>')} element, so there is no CSS file to import. A page with a strict CSP must allow it (see{' '}
+          <a href={href('guides/#csp')}>Content Security Policy</a>).
+        </p>
+        <p>The pencil's colours are custom properties you can set on the assistant or any ancestor:</p>
+        <Table head={['Property', 'Default', 'Draws']} rows={PENCIL_TOKENS} />
+        <p>
+          Change {c('--ov-assistant-body')}, {c('--ov-assistant-ink')} and {c('--ov-assistant-glove')} together: the ink is
+          drawn on the barrel, so changing one alone can drop the contrast. {c('--ov-assistant-limb')} and the accent sit on
+          your surface and should keep 3:1 against it.
+        </p>
+        <H3>Accessibility</H3>
+        <ul>
+          <li>Everything works from the keyboard. The pencil button has a name and {c('aria-expanded')}. Opening the popover focuses the input. Enter sends, Shift+Enter starts a new line, and Esc closes the popover while focus is in the assistant.</li>
+          <li>The conversation is a {c('role="log"')} with {c('aria-live="polite"')}. Send turns into Stop while a turn runs, on the same button, so focus stays put.</li>
+          <li>The in-show callout is a non-modal {c('role="dialog"')} named by its title; its latest line is a polite live region.</li>
+          <li>With {c('prefers-reduced-motion: reduce')} the pencil shows stills only and the callout has no animation.</li>
+        </ul>
+        <H3>Rules for the host</H3>
+        <ul>
+          <li><strong>Floating needs a positioned box.</strong> The pencil sits in the bottom-right corner of the nearest positioned ancestor. Wrap the viewer and the assistant in a {c('position: relative')} box. A docked assistant is a column you place; it fills its container's height.</li>
+          <li><strong>Pass the same {c('theme')} to both.</strong> The viewer sets its theme on its own root, which a sibling does not inherit.</li>
+          <li><strong>{c('viewer')} must be a stable ref</strong>, from {c('useRef')}. A different ref object starts a new conversation, so an inline {c('{ current: handle }')} would start one on every render. If a handle starts pointing at another viewer, remount the assistant.</li>
+          <li><strong>One assistant per viewer.</strong> Each has its own tools object, and two on one viewer do not wait for each other's moves.</li>
+          <li><strong>The viewer needs a height</strong>, as for the tools.</li>
+          <li><strong>Changing {c('limits')} starts a new conversation.</strong> {c('limits')} is compared by value, so an equal inline object is fine.</li>
+          <li><strong>During a slideshow</strong> the show covers the floating assistant. The person summons it into the show (see <a href="#assistant-slideshow">In a slideshow</a>).</li>
+        </ul>
+      </Section>
+
+      <Section id="assistant-slideshow" title="In a slideshow" lead="While a show runs, the person can summon the assistant into it, in the window or full screen.">
+        <p>
+          This needs an {c('officeview')} whose {c('ViewerShow')} has {c('layer()')} and {c('onSummon()')} (see{' '}
+          <a href="#controller">Viewer controller</a>). With an older one the show covers the assistant until it ends. It works
+          for local and streamed shows.
+        </p>
+        <ul>
+          <li><strong>Summon.</strong> Press {c('A')} (no Ctrl, Alt or Meta, and not while typing in a text field), or move the pointer: a small menu button appears in the show's bottom-left corner, and its “Assistant” item summons too. The button hides after 3 s without pointer movement, and Tab reaches it. {c('A')} also works over a black, white or paused screen, and does not resume it. Without an {c('<OfficeAssistant>')}, {c('A')} does nothing and there is no menu.</li>
+          <li><strong>What appears.</strong> A round pencil button in the show's bottom-right corner, and a callout above it with the title, the latest reply text or step line (a polite live region), and an input with Send, or Stop while a turn runs. The input gets focus. The callout keeps no history: the full conversation is in the popover or panel after the show, and a turn started in the show continues there.</li>
+          <li><strong>Keys.</strong> No key typed in the callout acts on the show: Space, N, P, digits, B and W type into the input. Steps from the agent ({c('slideshow')} {c('next')}, {c('go_to')}) still move the show.</li>
+          <li><strong>Hide.</strong> Use the callout's × (“Hide assistant”), a click on the in-show pencil, or {c('A')} with focus outside the input. Esc in the input clears it when it holds text. Esc in an empty input hides the callout and gives focus back to the show, where a second Esc ends the show. A held Esc counts once.</li>
+          <li><strong>Esc in full screen.</strong> In a show presenting in the window, Esc works as above. In full screen the browser itself leaves full screen on Esc, which ends the show. While the callout is up, the assistant asks for <a href="https://developer.mozilla.org/en-US/docs/Web/API/Keyboard_API">Keyboard Lock</a> on Esc (Chromium browsers), so the first Esc reaches the callout. Elsewhere, or if the lock is refused, hide the callout with ×, the pencil or {c('A')}. The lock is released when the callout hides or the show ends.</li>
+          <li><strong>Not in the presenter preview, captures or print.</strong> The callout lives in the show's own layer, which is never in the presenter window's audience preview, a captured slide or print. While Presenter View is swapped in on a single screen (Alt+F5), the layer and the corner menu are hidden.</li>
+          <li><strong>Docked.</strong> With {c('placement="docked"')} the panel stays beside a show presenting in the window while the callout is up. Both show the same conversation, and a message sent while a turn runs is ignored.</li>
+          <li><strong>One assistant per viewer.</strong> Two would each open a callout in the show and share its Keyboard Lock.</li>
+        </ul>
+        <p>When the show ends with the callout open, the callout goes and the floating pencil comes back.</p>
+      </Section>
+
       <Section id="low-level" title="Low-level API" lead="For hosts that parse or paint documents themselves. The components use these internally.">
         <H3>Parsing</H3>
         <Code lang="ts">{`import { OfficePackage, parseDocx, parseXlsx, parsePptx, parseOdt, parseRtf, isRtf } from 'officeview'
@@ -799,6 +1318,9 @@ pages.dispose()`}</Code>
         <Code lang="ts">{`import type {
   OfficeFileProps, OfficeDocProps,           // component props
   OfficeViewerHandle, SlideShowSession,      // slideshow control
+  ViewerController, ViewerShow, ViewerError, // the controller
+  ViewerOutline, ViewerCells, ViewerTarget,  // what it takes and returns
+  ViewerSearchResult, ViewerPosition, ViewerEvent,
   SlideShowErrorCode, SlideShowDiagnostic,
   ByteSource, HttpSource, Progress,          // loading
   StreamSource,                              // server streaming
