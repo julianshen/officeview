@@ -237,9 +237,9 @@ export function Viewer({ file }: { file: Uint8Array }) {
 ```
 
 `react` and `react-dom` (`>=18`) are optional peer dependencies: only `/ui` uses them, and the core
-(`@officeview/assistant`) stays free of React. `/ui` imports only `react` and `react/jsx-runtime` at run time. It
-carries its own copy of the tools, so it does not load the core entry. Importing and server rendering touch neither
-`document` nor `window`; the stylesheet is injected in an effect.
+(`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime` and the core
+entry, so a page that uses both gets one copy of the tools. Importing and server rendering touch neither `document`
+nor `window`; the stylesheet is injected in an effect.
 
 ### Host rules
 
