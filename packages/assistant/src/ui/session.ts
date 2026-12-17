@@ -97,7 +97,6 @@ function historyOf(entry: Entry): AssistantMessage {
   return { role: 'assistant', text: textOf(entry.turn), steps: stepsOf(entry.turn), status }
 }
 
-/** Resolves when `work` settles or `signal` aborts, whichever comes first. */
 /** How long a turn waits for the viewer's controller before the agent starts anyway (a large file may still be loading). */
 export const CONTROLLER_WAIT_MS = 1000
 

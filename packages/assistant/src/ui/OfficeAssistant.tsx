@@ -210,7 +210,11 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const close = () => setOpen(false)
 
   useEffect(() => {
-    if (!floating) return
+    if (!floating) {
+      focusWasInside.current = false
+      wasShown.current = shown
+      return
+    }
     if (shown && !wasShown.current) inputRef.current?.focus()
     if (!shown && wasShown.current) {
       session?.setTyping(false)

@@ -681,3 +681,43 @@ describe('review follow-ups', () => {
     expect(pencilButton().compareDocumentPosition(dialog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
+
+describe('fix round 1', () => {
+  it('a placement flip floating → docked → floating does not pull focus to the pencil later', async () => {
+    const outside = document.createElement('button')
+    outside.textContent = 'elsewhere'
+    document.body.appendChild(outside)
+    try {
+      const viewer = fakeViewer().ref
+      const agent = says('a')
+      const { rerender } = await mount(<OfficeAssistant viewer={viewer} agent={agent} open />)
+      textbox().focus()
+      rerender(<OfficeAssistant viewer={viewer} agent={agent} open placement="docked" />)
+      await act(async () => {
+        await flush()
+      })
+      outside.focus()
+      rerender(<OfficeAssistant viewer={viewer} agent={agent} open={false} placement="docked" />)
+      rerender(<OfficeAssistant viewer={viewer} agent={agent} open={false} />)
+      await act(async () => {
+        await flush()
+      })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      outside.remove()
+    }
+  })
+
+  it('a host that removed the stylesheet while assistants were mounted does not lose it under a newer one', async () => {
+    const styles = await import('../../src/ui/styles')
+    styles.retainStyles(document)
+    document.head.querySelector(STYLE)!.remove()
+    styles.retainStyles(document)
+    expect(document.head.querySelectorAll(STYLE).length).toBe(1)
+    styles.releaseStyles(document)
+    expect(document.head.querySelectorAll(STYLE).length).toBe(1)
+    styles.releaseStyles(document)
+    expect(document.head.querySelectorAll(STYLE).length).toBe(0)
+  })
+})

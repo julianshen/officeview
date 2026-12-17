@@ -251,11 +251,17 @@ export const ASSISTANT_CSS = `
 
 const COUNT = 'data-ov-assistant-users'
 
+/** How many users of the stylesheet this copy of the package has in each document. */
+const liveUsers = new WeakMap<Document, number>()
+
 /**
  * Adds one user of the stylesheet in `doc`. The count lives on the `<style>` element, so every copy of the package
- * loaded into the page shares it.
+ * loaded into the page shares it. If the element is gone (a host removed it), it is recreated counting the users this
+ * copy still has.
  */
 export function retainStyles(doc: Document): void {
+  const users = (liveUsers.get(doc) ?? 0) + 1
+  liveUsers.set(doc, users)
   const existing = doc.head.querySelector('style[data-ov-assistant]')
   if (existing) {
     existing.setAttribute(COUNT, String((Number(existing.getAttribute(COUNT)) || 0) + 1))
@@ -263,13 +269,16 @@ export function retainStyles(doc: Document): void {
   }
   const style = doc.createElement('style')
   style.setAttribute('data-ov-assistant', '')
-  style.setAttribute(COUNT, '1')
+  style.setAttribute(COUNT, String(users))
   style.textContent = ASSISTANT_CSS
   doc.head.appendChild(style)
 }
 
-/** Removes one user; the last one removes the stylesheet. */
+/** Removes one user from the current element's count; the element goes when its count reaches 0. */
 export function releaseStyles(doc: Document): void {
+  const users = (liveUsers.get(doc) ?? 0) - 1
+  if (users > 0) liveUsers.set(doc, users)
+  else liveUsers.delete(doc)
   const existing = doc.head.querySelector('style[data-ov-assistant]')
   if (!existing) return
   const left = (Number(existing.getAttribute(COUNT)) || 1) - 1
