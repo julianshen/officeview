@@ -1442,3 +1442,66 @@ describe('codex fix round 4', () => {
     }
   })
 })
+
+describe('codex fix round 5', () => {
+  it('a change during a send\'s controller wait is in that turn\'s history, before its message', async () => {
+    const a = fakeViewer()
+    const queue: Array<Promise<ViewerController>> = []
+    const ref = { current: { controller: () => queue.shift() ?? Promise.resolve(a.controller) } as unknown as OfficeViewerHandle }
+    const clock = manualClock()
+    const histories: string[][] = []
+    const session = createAssistantSession({
+      viewer: ref,
+      agent: async ({ history }) => {
+        histories.push(history.map((m) => m.role))
+        return 'ok'
+      },
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    })
+    session.send('one')
+    await flush()
+    queue.push(new Promise<ViewerController>(() => undefined))
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('two')
+    await flush()
+    const wait = deferred<ViewerController>()
+    queue.push(wait.promise)
+    session.send('three')
+    await flush()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    wait.resolve(a.controller)
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event', 'user', 'assistant'])
+    expect(histories[2]).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+  })
+
+  it('handles the rejection of a reply promise whose iterator getter stops the turn and throws', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const holder: { session?: AssistantSession } = {}
+      const late = deferred<string>()
+      Object.defineProperty(late.promise, Symbol.asyncIterator, {
+        get() {
+          holder.session?.stop()
+          throw new Error('getter')
+        },
+      })
+      const { session } = setup(fakeViewer(), () => late.promise)
+      holder.session = session
+      session.send('x')
+      await flush()
+      late.reject(new Error('late'))
+      await flush()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(lastAssistant(session).status).toBe('stopped')
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+})

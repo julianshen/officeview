@@ -79,6 +79,10 @@ function iteratorFactory(value: unknown): ((this: unknown) => AsyncIterator<unkn
   return typeof factory === 'function' ? (factory as (this: unknown) => AsyncIterator<unknown>) : undefined
 }
 
+/**
+ * Gives a promise reply a no-op rejection handler, so a reply the session abandons never reports an unhandled
+ * rejection; awaiting it still sees the rejection.
+ */
 function swallow(value: unknown): void {
   if (typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function') {
     Promise.resolve(value).catch(() => undefined)
@@ -483,19 +487,16 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       if (sending === user) sending = null
     })
     if (!live(turn)) return
+    placeRemembered()
+    if (disposed || !live(turn)) return
     const message = user.role === 'user' ? user.text : ''
     const history: AssistantMessage[] = entries.slice(0, entries.indexOf(user)).map(historyOf)
     try {
       const reply = agent({ message, history, tools: wrap(turn, owned), signal: turn.signal.signal })
-      if (!live(turn)) {
-        swallow(reply)
-        return
-      }
+      swallow(reply)
+      if (!live(turn)) return
       const factory = iteratorFactory(reply)
-      if (!live(turn)) {
-        swallow(reply)
-        return
-      }
+      if (!live(turn)) return
       if (factory) {
         const iterator = factory.call(reply)
         turn.iterator = iterator
