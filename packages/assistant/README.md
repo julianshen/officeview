@@ -155,8 +155,9 @@ was opened), so the page can take its button down.
 `from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
 a streamed deck `present` counts shown slides only, so a hook for a streamed deck maps `from` with the controller
 outline's `hidden` list (0-based pages), read when the hook is asked so the click can call `present()` at once:
-subtract the hidden pages below `from`. A hidden target cannot be presented;
-reject with `{ code: 'invalid-slide' }`, which `start` answers as `no-such-page`. The demo's Tools panel
+subtract the hidden pages below `from`. A streamed show cannot open on a hidden slide, so for a hidden target the hook
+rejects with `{ code: 'invalid-slide' }`, which `start` answers as `no-such-page` (a local deck has no such limit; see
+below). The demo's Tools panel
 (`src/demo/ToolsPanel.tsx`) does this.
 
 A stream server whose content policy serves only visible slides (the default) does not send hidden slides at all: the
@@ -237,7 +238,8 @@ export function Viewer({ file }: { file: Uint8Array }) {
 ```
 
 TypeScript users of `/ui` need `@types/react` installed (or `skipLibCheck`), because its declarations name React's
-types. `react` and `react-dom` (`>=18`) are optional peer dependencies: only `/ui` uses them, and the core
+types. `react` and `react-dom` (`>=18`) are optional peer dependencies: `/ui` imports `react`, and `react-dom` is
+listed because a React page needs it to render; `ui.js` does not import it. Only `/ui` uses them, and the core
 (`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime` and the core
 entry, so a page that uses both gets one copy of the tools. Importing and server rendering touch neither `document`
 nor `window`; the stylesheet is injected in an effect.
@@ -311,7 +313,9 @@ type AssistantMessage =
 - `slideshow start` puts up "Start slideshow" and "Not now" in the conversation. "Start slideshow" calls
   `viewer.present()` inside the click, so the browser allows full screen, on the right slide (streamed decks with hidden
   slides are mapped through the controller). "Not now" answers `needs-user`, shown as "You chose not to start the
-  slideshow".
+  slideshow". A hidden slide opens on a local deck; on a streamed deck `start` answers `no-such-page` with no button,
+  because a streamed show cannot open on a hidden slide. If `present()` fails after the click (for example
+  `allowPresent={false}`: "presenting is turned off for this document"), focus returns to the input.
 
 ### From `history` to a chat message list
 
@@ -332,11 +336,12 @@ export function toChat(history: readonly AssistantMessage[]): ChatMessage[] {
     if (m.role === 'event') return [{ role: 'user', content: '(A different document is open now; earlier page numbers may not apply.)' }]
     const ids = m.steps.map((_, i) => `t${turn}-${i}`)
     const note = m.status === 'done' ? '' : ` (this reply ${m.status === 'stopped' ? 'was stopped' : 'failed'})`
-    if (m.steps.length === 0) return [{ role: 'assistant', content: m.text + note }]
+    const reply: ChatMessage[] = m.text + note === '' ? [] : [{ role: 'assistant', content: m.text + note }]
+    if (m.steps.length === 0) return reply
     return [
       { role: 'assistant', content: '', toolCalls: m.steps.map((s, i) => ({ id: ids[i], name: s.tool, input: s.input })) },
       ...m.steps.map((s, i): ChatMessage => ({ role: 'tool', toolCallId: ids[i], content: JSON.stringify(s.result) })),
-      { role: 'assistant', content: m.text + note },
+      ...reply,
     ]
   })
 }
@@ -373,8 +378,9 @@ The assistant uses the viewer's tokens (`--ov-color-*`, `--ov-radius-*`, `--ov-t
 `--ov-shadow-popover`, `--ov-control-height`), which the viewer's stylesheet (`officeview/style.css`) defines for each theme. Its root carries
 `data-ov-theme-root` and `data-ov-theme`, so a host that re-brands the viewer by overriding the tokens on
 `[data-ov-theme-root]` re-brands the assistant too. Without that stylesheet it falls back to the light defaults. Class
-names start with `ov-assistant-`. The stylesheet is a string injected once per document; there is no CSS file to
-import.
+names start with `ov-assistant-`. The stylesheet is a string injected once per document as a `<style>` element; there
+is no CSS file to import. A page with a strict Content Security Policy must allow that element in `style-src` (for
+example `'unsafe-inline'`); there is no nonce option yet.
 
 ### Accessibility
 
