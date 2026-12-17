@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import type { PencilState } from './pencilState'
-import { useAssistantStyles, useReducedMotion } from './styles'
+import { useAssistantStyles } from './styles'
 
 /** Where the graphite point aims while the pencil is pointing. */
 export type PencilPoint = 'left' | 'up' | 'down'
@@ -38,8 +38,6 @@ const POINT_TURN: Readonly<Record<PencilPoint, { angle: number; origin: string }
 export function Pencil({ state, size = 56, point = 'down' }: PencilProps) {
   const frame = useRef<HTMLSpanElement>(null)
   useAssistantStyles(frame)
-  const reduced = useReducedMotion()
-  const moving = !reduced && state !== 'unsure'
   const turn = POINT_TURN[point]
   return (
     <span ref={frame} className="ov-assistant ov-assistant-pencil" data-state={state}>
@@ -53,7 +51,6 @@ export function Pencil({ state, size = 56, point = 'down' }: PencilProps) {
         focusable="false"
         data-state={state}
         data-point={point}
-        {...(moving ? { 'data-ov-assistant-motion': '' } : {})}
       >
         <g className="pencil-core">
           <path className="shaft" d="M31 19q0-5 5-5h24q5 0 5 5l-5 56-12 16-12-16z" />

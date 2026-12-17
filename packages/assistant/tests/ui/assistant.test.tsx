@@ -10,7 +10,7 @@ import type { ViewerController } from 'officeview'
 import { OfficeAssistant, Pencil, FAILED_NOTICE } from '../../src/ui/index'
 import type { Agent, AgentTurn, PencilState } from '../../src/ui/index'
 import { fakeViewer } from '../fake'
-import { deckViewer, deferred, flush } from './helpers'
+import { deckViewer, deferred, flush, motionSplit } from './helpers'
 
 const STYLE = 'style[data-ov-assistant]'
 
@@ -53,28 +53,6 @@ async function send(text: string) {
   fireEvent.keyDown(textbox(), { key: 'Enter' })
   await act(async () => {
     await flush()
-  })
-}
-
-function stubReducedMotion(reduce: boolean) {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: reduce && query.includes('prefers-reduced-motion: reduce'),
-    media: query,
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    dispatchEvent: () => false,
-  }))
-}
-
-function animated(root: ParentNode): Element[] {
-  return [...root.querySelectorAll('*')].filter((el) => {
-    if (el.hasAttribute('data-ov-assistant-motion')) return true
-    const style = getComputedStyle(el)
-    const name = style.animationName
-    return (name !== '' && name !== 'none') || (style.animation !== '' && style.animation !== 'none')
   })
 }
 
@@ -440,31 +418,22 @@ describe('lifetime', () => {
 })
 
 describe('reduced motion', () => {
-  async function working(): Promise<HTMLElement> {
+  it('every animation and transition in the injected stylesheet sits inside the no-preference media block', async () => {
     const search = deferred<unknown>()
     const v = fakeViewer({ search: () => search.promise as ReturnType<ViewerController['search']> })
     const agent: Agent = async ({ tools }) => {
       await tools.run('search', { query: 'x' })
       return 'ok'
     }
-    const { container } = await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
     await openPopover()
     await send('find x')
     expect(screen.getByRole('img', { name: 'Assistant is working' })).toBeTruthy()
-    return container
-  }
-
-  it('animates the working pencil when motion is allowed', async () => {
-    stubReducedMotion(false)
-    const container = await working()
-    expect(animated(container).length).toBeGreaterThan(0)
-  })
-
-  it('with prefers-reduced-motion, no element has an animation', async () => {
-    stubReducedMotion(true)
-    const container = await working()
-    expect(animated(container)).toEqual([])
-    expect(animated(document.body)).toEqual([])
+    const injected = [...document.head.querySelectorAll(STYLE)].map((style) => style.textContent ?? '').join('\n')
+    const { still, motion } = motionSplit(injected)
+    expect(still).not.toMatch(/\banimation(-[a-z-]+)?\s*:/)
+    expect(still).not.toMatch(/\btransition(-[a-z-]+)?\s*:/)
+    expect(motion).toMatch(/\[data-state=working\] \.pencil-core \{[^}]*animation:/)
   })
 })
 

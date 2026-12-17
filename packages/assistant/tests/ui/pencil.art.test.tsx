@@ -8,6 +8,7 @@ import { PENCIL_NAMES, Pencil } from '../../src/ui/Pencil'
 import { ASSISTANT_CSS, PENCIL_PALETTE } from '../../src/ui/styles'
 import { THEME_DEFAULTS } from '../../../../src/styles/tokens'
 import type { PencilState } from '../../src/ui/index'
+import { motionSplit } from './helpers'
 
 afterEach(() => {
   cleanup()
@@ -35,27 +36,6 @@ function pencil(state: PencilState, point?: 'left' | 'up' | 'down') {
   return { container, root }
 }
 
-function stubReducedMotion(reduce: boolean) {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: reduce && query.includes('prefers-reduced-motion: reduce'),
-    media: query,
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    dispatchEvent: () => false,
-  }))
-}
-
-function animated(root: ParentNode): Element[] {
-  return [...root.querySelectorAll('*')].filter((el) => {
-    if (el.hasAttribute('data-ov-assistant-motion')) return true
-    const style = getComputedStyle(el)
-    return (style.animationName !== '' && style.animationName !== 'none') || (style.animation !== '' && style.animation !== 'none')
-  })
-}
-
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -64,22 +44,6 @@ function luminance(hex: string): number {
 function ratio(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
   return (hi + 0.05) / (lo + 0.05)
-}
-
-/** The CSS outside the `no-preference` motion block: what applies when motion is reduced. */
-function cssWithoutMotion(): string {
-  const start = ASSISTANT_CSS.indexOf('@media (prefers-reduced-motion: no-preference)')
-  expect(start).toBeGreaterThanOrEqual(0)
-  let depth = 0
-  let end = start
-  for (let i = ASSISTANT_CSS.indexOf('{', start); i < ASSISTANT_CSS.length; i++) {
-    if (ASSISTANT_CSS[i] === '{') depth++
-    if (ASSISTANT_CSS[i] === '}' && --depth === 0) {
-      end = i + 1
-      break
-    }
-  }
-  return ASSISTANT_CSS.slice(0, start) + ASSISTANT_CSS.slice(end)
 }
 
 function ruleBody(css: string, selector: string): string {
@@ -283,22 +247,15 @@ describe('pointing', () => {
 })
 
 describe('reduced motion', () => {
-  it('animates only when motion is allowed', () => {
-    stubReducedMotion(false)
-    expect(animated(pencil('thinking').container).length).toBeGreaterThan(0)
+  it('animates only when motion is allowed: the idle, thinking and working rules are in the no-preference block', () => {
+    const { motion } = motionSplit(ASSISTANT_CSS)
+    for (const state of ['idle', 'listening', 'thinking', 'working', 'pointing', 'done']) {
+      expect(motion, state).toMatch(new RegExp(`\\[data-state=${state}\\][^{]*\\{[^}]*animation:`))
+    }
   })
 
-  for (const state of STATES) {
-    it(`${state}: no element has an animation under prefers-reduced-motion`, () => {
-      stubReducedMotion(true)
-      const { container } = pencil(state, 'left')
-      expect(animated(container)).toEqual([])
-      expect(animated(document.body)).toEqual([])
-    })
-  }
-
   it('declares animation and transition only inside the no-preference block', () => {
-    const still = cssWithoutMotion()
+    const { still } = motionSplit(ASSISTANT_CSS)
     expect(still).not.toMatch(/\banimation(-[a-z-]+)?\s*:/)
     expect(still).not.toMatch(/\btransition(-[a-z-]+)?\s*:/)
     expect(ASSISTANT_CSS).toMatch(/@keyframes ov-assistant-/)

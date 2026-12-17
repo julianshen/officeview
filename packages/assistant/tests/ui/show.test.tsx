@@ -6,12 +6,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode } from 'react'
+import { runInNewContext } from 'node:vm'
+import { setFlagsFromString } from 'node:v8'
 import type { ViewerController } from 'officeview'
 import { createAssistantSession, DOCUMENT_CHANGED_TEXT, OfficeAssistant, STOPPED_TEXT } from '../../src/ui/index'
 import { ASSISTANT_CSS } from '../../src/ui/styles'
 import type { Agent } from '../../src/ui/index'
 import { fakeViewer } from '../fake'
-import { deckViewer, deferred, fakeShow, flush, type DeckViewer, type FakeShow } from './helpers'
+import { deckViewer, deferred, fakeShow, flush, motionSplit, type DeckViewer, type FakeShow } from './helpers'
 
 afterEach(() => {
   cleanup()
@@ -65,8 +67,8 @@ async function summon(show: FakeShow) {
 
 function layerOf(show: FakeShow): HTMLElement {
   const layer = show.host.querySelector('[data-officeview-show-layer]')
-  if (!(layer instanceof HTMLElement)) throw new Error('no layer')
-  return layer
+  if (!layer) throw new Error('no layer')
+  return layer as HTMLElement
 }
 
 function callout(show: FakeShow): HTMLElement {
@@ -75,28 +77,6 @@ function callout(show: FakeShow): HTMLElement {
 
 function calloutInput(show: FakeShow): HTMLTextAreaElement {
   return within(callout(show)).getByRole('textbox') as HTMLTextAreaElement
-}
-
-function stubReducedMotion(reduce: boolean) {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: reduce && query.includes('prefers-reduced-motion: reduce'),
-    media: query,
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    dispatchEvent: () => false,
-  }))
-}
-
-function animated(root: ParentNode): Element[] {
-  return [...root.querySelectorAll('*')].filter((el) => {
-    if (el.hasAttribute('data-ov-assistant-motion')) return true
-    const style = getComputedStyle(el)
-    const name = style.animationName
-    return (name !== '' && name !== 'none') || (style.animation !== '' && style.animation !== 'none')
-  })
 }
 
 describe('session: the running show', () => {
@@ -194,6 +174,52 @@ describe('session: the running show', () => {
     session.dispose()
     expect(session.show()).toBeNull()
     expect(seen).toEqual([null])
+  })
+
+  it('the show keeps no reference to a disposed session: its ended callback is a no-op and the session can be collected', async () => {
+    setFlagsFromString('--expose-gc')
+    const collect = runInNewContext('gc') as () => void
+    const v = deckViewer()
+    const show = fakeShow()
+    v.show.current = show
+    const handlers: Array<() => void> = []
+    const realThen = show.ended.then.bind(show.ended)
+    vi.spyOn(show.ended, 'then').mockImplementation(((onFulfilled: () => void, onRejected?: () => void) => {
+      handlers.push(onFulfilled)
+      return realThen(onFulfilled, onRejected)
+    }) as typeof show.ended.then)
+    const seen = vi.fn()
+    let agent: WeakRef<Agent> | undefined
+    await (async () => {
+      const own: Agent = says('a')
+      agent = new WeakRef(own)
+      const session = createAssistantSession({ viewer: v.ref, agent: own })
+      await flush()
+      expect(handlers.length).toBe(1)
+      session.subscribe(seen)
+      session.dispose()
+      seen.mockClear()
+    })()
+    handlers[0]()
+    expect(seen).not.toHaveBeenCalled()
+    for (let round = 0; round < 5 && agent?.deref() !== undefined; round += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      collect()
+    }
+    expect(agent?.deref()).toBeUndefined()
+  })
+
+  it('a show that ends while the session lives still ends the offer', async () => {
+    const v = deckViewer()
+    const show = fakeShow()
+    v.show.current = show
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    expect(session.show()).not.toBeNull()
+    show.end()
+    await flush()
+    expect(session.show()).toBeNull()
+    session.dispose()
   })
 
   it('keeps one controller listener for the document and the show', async () => {
@@ -516,7 +542,7 @@ describe('in-show callout', () => {
     const show = fakeShow()
     await startShow(v, show)
     await summon(show)
-    const pencil = within(layerOf(show)).getByRole('button', { name: /^Assistant/ })
+    const pencil = within(layerOf(show)).getByRole('button', { name: 'Hide assistant (idle)' })
     fireEvent.click(pencil)
     await settle()
     expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
@@ -599,6 +625,29 @@ describe('in-show callout', () => {
     expect(screen.queryByRole('button', { name: 'Start slideshow' })).toBeNull()
   })
 
+  it('docked: a pending Start prompt settles as started the moment a show starts another way, before any poll', async () => {
+    const v = deckViewer()
+    const results: unknown[] = []
+    const agent: Agent = async function* ({ tools }) {
+      results.push(await tools.run('slideshow', { action: 'start' }))
+      yield 'The show is on.'
+    }
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} placement="docked" />)
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'present' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await settle()
+    const start = screen.getByRole('button', { name: 'Start slideshow' })
+    const show = fakeShow(2)
+    await startShow(v, show)
+    expect(screen.queryByRole('button', { name: 'Start slideshow' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull()
+    fireEvent.click(start)
+    await settle()
+    expect(v.presents).toEqual([])
+    expect(results).toEqual([{ slide: 3, presenting: true }])
+  })
+
   it('the floating pencil hides while the callout is up; leaving the show removes the portal and the pencil returns', async () => {
     const v = deckViewer()
     await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
@@ -645,6 +694,141 @@ describe('in-show callout', () => {
   })
 })
 
+describe('in-show callout: a held Esc', () => {
+  async function summoned() {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    return { v, show }
+  }
+
+  it('the repeats of the Esc that hid the callout never reach the show; a fresh Esc after the keyup does', async () => {
+    const { show } = await summoned()
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(document.activeElement).toBe(show.host)
+    expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(false)
+    expect(show.hostKeys).toEqual([])
+    expect(show.running()).toBe(true)
+    fireEvent.keyUp(show.host, { key: 'Escape' })
+    fireEvent.keyDown(show.host, { key: 'Escape' })
+    expect(show.hostKeys).toEqual(['Escape'])
+    expect(show.running()).toBe(false)
+  })
+
+  it('other keys pass while Esc is held', async () => {
+    const { show } = await summoned()
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    fireEvent.keyDown(show.host, { key: 'ArrowRight' })
+    expect(show.hostKeys).toEqual(['ArrowRight'])
+  })
+
+  it('an Esc on a callout button holds the same way', async () => {
+    const { show } = await summoned()
+    const close = within(callout(show)).getByRole('button', { name: 'Hide assistant' })
+    close.focus()
+    fireEvent.keyDown(close, { key: 'Escape' })
+    await settle()
+    fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })
+    expect(show.running()).toBe(true)
+  })
+
+  it('a fresh Esc keydown ends the hold even when the keyup was missed', async () => {
+    const { show } = await summoned()
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    fireEvent.keyDown(show.host, { key: 'Escape' })
+    expect(show.running()).toBe(false)
+  })
+
+  it('the window losing focus ends the hold', async () => {
+    const { show } = await summoned()
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    fireEvent.blur(window)
+    fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })
+    expect(show.running()).toBe(false)
+  })
+
+  it('hiding without Esc leaves the next Esc alone', async () => {
+    const { show } = await summoned()
+    fireEvent.click(within(callout(show)).getByRole('button', { name: 'Hide assistant' }))
+    await settle()
+    fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })
+    expect(show.hostKeys).toEqual(['Escape'])
+  })
+
+  it('an Esc that only clears the input holds nothing', async () => {
+    const { show } = await summoned()
+    fireEvent.change(calloutInput(show), { target: { value: 'half' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(calloutInput(show).value).toBe('')
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape', repeat: true })
+    await settle()
+    expect(within(layerOf(show)).queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('in-show callout: focus, composition and names', () => {
+  it('returns focus to a show host that lives in another document', async () => {
+    const frame = document.createElement('iframe')
+    document.body.appendChild(frame)
+    const inner = frame.contentDocument as Document
+    expect(inner.defaultView?.HTMLElement).not.toBe(HTMLElement)
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow(0, { doc: inner })
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    expect(inner.activeElement).toBe(show.host)
+  })
+
+  it('A during an IME composition does not hide the callout', async () => {
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const close = within(callout(show)).getByRole('button', { name: 'Hide assistant' })
+    fireEvent.keyDown(close, { key: 'a', isComposing: true })
+    fireEvent.keyDown(close, { key: 'a', keyCode: 229 })
+    fireEvent.keyDown(close, { key: 'Process', keyCode: 229 })
+    await settle()
+    expect(callout(show)).toBeTruthy()
+    expect(show.hostKeys).toEqual([])
+  })
+
+  it('the in-show pencil button is named for its action, then its state, and its image keeps the state name', async () => {
+    const never = deferred<void>()
+    const agent: Agent = async function* () {
+      await never.promise
+      yield 'x'
+    }
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={agent} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    const layer = layerOf(show)
+    expect(within(layer).getByRole('button', { name: 'Hide assistant (idle)' })).toBeTruthy()
+    fireEvent.change(calloutInput(show), { target: { value: 'go' } })
+    fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
+    await settle()
+    const button = within(layer).getByRole('button', { name: 'Hide assistant (thinking)' })
+    expect(button.querySelector('svg')?.getAttribute('aria-label')).toBe('Assistant is thinking')
+    fireEvent.click(button)
+    await settle()
+    expect(within(layer).queryByRole('dialog')).toBeNull()
+  })
+})
+
 describe('in-show Esc under full screen', () => {
   function stubKeyboard() {
     const calls: string[] = []
@@ -680,8 +864,26 @@ describe('in-show Esc under full screen', () => {
     expect(calls).toEqual([])
     await summon(show)
     expect(calls).toEqual(['lock Escape'])
+    fireEvent.click(within(callout(show)).getByRole('button', { name: 'Hide assistant' }))
+    await settle()
+    expect(calls).toEqual(['lock Escape', 'unlock'])
+  })
+
+  it('keeps the lock after an Esc hide until the Esc is released', async () => {
+    const calls = stubKeyboard()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    await summon(show)
     fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
     await settle()
+    expect(calls).toEqual(['lock Escape'])
+    fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })
+    expect(show.running()).toBe(true)
+    expect(calls).toEqual(['lock Escape'])
+    fireEvent.keyUp(show.host, { key: 'Escape' })
     expect(calls).toEqual(['lock Escape', 'unlock'])
   })
 
@@ -732,7 +934,7 @@ describe('in-show Esc under full screen', () => {
 })
 
 describe('in-show reduced motion', () => {
-  async function working(): Promise<FakeShow> {
+  it('every animation and transition the callout and its pencil bring sits inside the no-preference media block', async () => {
     const search = deferred<unknown>()
     const v = deckViewer()
     ;(v.controller as { search: ViewerController['search'] }).search = () => search.promise as ReturnType<ViewerController['search']>
@@ -748,19 +950,11 @@ describe('in-show reduced motion', () => {
     fireEvent.keyDown(calloutInput(show), { key: 'Enter' })
     await settle()
     expect(within(layerOf(show)).getAllByRole('img', { name: 'Assistant is working' }).length).toBeGreaterThan(0)
-    return show
-  }
-
-  it('animates the working pencil in the show when motion is allowed', async () => {
-    stubReducedMotion(false)
-    const show = await working()
-    expect(animated(layerOf(show)).length).toBeGreaterThan(0)
-  })
-
-  it('with prefers-reduced-motion nothing in the layer animates', async () => {
-    stubReducedMotion(true)
-    const show = await working()
-    expect(animated(layerOf(show))).toEqual([])
+    const injected = [...document.head.querySelectorAll('style[data-ov-assistant]')].map((style) => style.textContent ?? '').join('\n')
+    const { still, motion } = motionSplit(injected)
+    expect(still).not.toMatch(/\banimation(-[a-z-]+)?\s*:/)
+    expect(still).not.toMatch(/\btransition(-[a-z-]+)?\s*:/)
+    expect(motion).toMatch(/\[data-state=working\] \.scribble \{[^}]*animation:/)
   })
 })
 

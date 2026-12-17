@@ -54,15 +54,34 @@ function keyboardOf(doc: Document): KeyboardLock | undefined {
   return nav?.keyboard
 }
 
+function isEscape(event: KeyboardEvent): boolean {
+  return event.key === 'Escape' || event.key === 'Esc'
+}
+
+function isComposing(event: { readonly keyCode: number; readonly isComposing?: boolean }): boolean {
+  return event.isComposing === true || event.keyCode === 229
+}
+
 /**
  * While the layer is inside the full-screen element, asks the browser to deliver Esc to the page (Keyboard Lock), so
  * the callout's Esc does not leave full screen and end the show; a held Esc still leaves. Released when full screen
  * ends or the callout goes. A browser without the API, or one that refuses, leaves Esc to full screen.
+ *
+ * Returns `holdEscape`, called when an Esc hides the callout: until that Esc is released, its auto-repeats are stopped
+ * on the document before the show host hears them (the host would end the show), and the lock stays on. A fresh Esc
+ * keydown, the Esc keyup or the window losing focus ends the hold.
  */
-function useEscapeLock(layer: HTMLElement): void {
+function useEscapeLock(layer: HTMLElement): () => void {
+  const hold = useRef<() => void>(() => undefined)
   useClientLayoutEffect(() => {
     const doc = layer.ownerDocument
     let locked = false
+    let held = false
+    const unlock = () => {
+      if (!locked) return
+      locked = false
+      keyboardOf(doc)?.unlock?.()
+    }
     const update = () => {
       const keyboard = keyboardOf(doc)
       const full = doc.fullscreenElement
@@ -74,34 +93,59 @@ function useEscapeLock(layer: HTMLElement): void {
         } catch {
           locked = false
         }
-      } else if (!wanted && locked) {
-        locked = false
-        keyboard?.unlock?.()
-      }
+      } else if (!wanted) unlock()
     }
     update()
     doc.addEventListener('fullscreenchange', update)
+    hold.current = () => {
+      if (held) return
+      held = true
+      const win = doc.defaultView
+      const release = () => {
+        doc.removeEventListener('keydown', onKeyDown, true)
+        doc.removeEventListener('keyup', onKeyUp, true)
+        win?.removeEventListener('blur', release)
+        unlock()
+      }
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (!isEscape(event)) return
+        if (!event.repeat) {
+          release()
+          return
+        }
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        event.preventDefault()
+      }
+      const onKeyUp = (event: KeyboardEvent) => {
+        if (isEscape(event)) release()
+      }
+      doc.addEventListener('keydown', onKeyDown, true)
+      doc.addEventListener('keyup', onKeyUp, true)
+      win?.addEventListener('blur', release)
+    }
     return () => {
       doc.removeEventListener('fullscreenchange', update)
-      if (locked) keyboardOf(doc)?.unlock?.()
-      locked = false
+      hold.current = () => undefined
+      if (!held) unlock()
     }
   }, [layer])
+  return () => hold.current()
 }
 
 /**
  * The assistant inside a running show: the pencil in the bottom-right of the show's layer and one callout above it with
  * the latest reply line and the input. It is a portal into the layer, so the show's full screen includes it. The pencil
  * is a button that hides the callout. Every key pressed inside it stops at the layer, so none acts on the show; Esc clears a non-empty input, else hides the callout
- * and gives focus back to the show, where the next Esc ends the show. In full screen that Esc reaches the page only
- * under Keyboard Lock (useEscapeLock); the close button, the pencil and `A` (from the show, or with
+ * and gives focus back to the show, where the next press of Esc ends the show (the held key's repeats are stopped
+ * until it is released). In full screen that Esc reaches the page only under Keyboard Lock (useEscapeLock); the close button, the pencil and `A` (from the show, or with
  * focus on a callout button) hide the callout without Esc.
  */
 export function ShowCallout({ session, layer, messages, pencil, running, title, placeholder, theme }: ShowCalloutProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useAssistantStyles(rootRef)
-  useEscapeLock(layer)
+  const holdEscape = useEscapeLock(layer)
   const titleId = useId()
   const [draft, setDraft] = useState('')
 
@@ -111,7 +155,8 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
     return () => {
       const active = root?.ownerDocument.activeElement ?? null
       const inside = root !== null && active !== null && root.contains(active)
-      if (inside && layer.isConnected && layer.parentElement instanceof HTMLElement) layer.parentElement.focus()
+      const host = layer.parentElement as { focus?: unknown } | null
+      if (inside && layer.isConnected && typeof host?.focus === 'function') host.focus()
     }
   }, [layer])
 
@@ -124,7 +169,7 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
   }
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation()
-    if (event.nativeEvent.isComposing) return
+    if (isComposing(event.nativeEvent)) return
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey
     if ((event.key === 'a' || event.key === 'A') && plain && !event.repeat && event.target !== inputRef.current) {
       event.preventDefault()
@@ -138,10 +183,11 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
       session.setTyping(false)
       return
     }
+    holdEscape()
     hide()
   }
   const onInputKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key !== 'Enter' || event.shiftKey || isComposing(event.nativeEvent)) return
     event.preventDefault()
     submit()
   }
@@ -197,7 +243,7 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
           </button>
         </div>
       </div>
-      <button type="button" className="ov-assistant-inshow-pencil" onClick={hide}>
+      <button type="button" className="ov-assistant-inshow-pencil" aria-label={`Hide assistant (${pencil})`} onClick={hide}>
         <Pencil state={pencil} size={56} />
       </button>
     </div>,

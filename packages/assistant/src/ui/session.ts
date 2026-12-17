@@ -87,6 +87,21 @@ interface PromptEntry {
   readonly view: SlideshowPrompt
   /** Ends the prompt for the session (not the person's choice): the hook resolves 'dismissed' unless the show was started. */
   settle(): void
+  /** Ends the prompt because a show is running: the hook resolves 'started' unless the person's own start is under way. */
+  showStarted(): void
+}
+
+/** What a show's `ended` callback calls; `dispose` and a retired offer empty it, so the show's promise holds no session. */
+interface EndedHook {
+  run: (() => void) | null
+}
+
+/** Calls `hook.run` when `show` ends. Module-level, so the callback holds the hook and the show and nothing else. */
+function whenEnded(show: ViewerShow, hook: EndedHook): void {
+  show.ended.then(
+    () => hook.run?.(),
+    () => undefined,
+  )
 }
 
 /** The reply's `[Symbol.asyncIterator]` method, read once (a getter may have side effects), or undefined. */
@@ -191,7 +206,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   /** The person pressed "Not now" on the prompt of the `slideshow start` call now running. */
   let declined = false
   /** The offered show: its summon unsubscribe and the view `show()` returns. */
-  let stage: { readonly show: ViewerShow; off: () => void; view: InShow } | null = null
+  let stage: { readonly show: ViewerShow; off: () => void; view: InShow; readonly ended: EndedHook } | null = null
 
   function emit(): void {
     snapshot = undefined
@@ -295,6 +310,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     const was = stage
     if (!was) return
     stage = null
+    was.ended.run = null
     quietly(() => was.off())
   }
 
@@ -321,7 +337,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
    * Follows the watched controller's running show. A show that has both `layer` and `onSummon` is offered: one summon
    * listener is registered on it (toggling the callout) until it ends, another show runs, or the session goes. Checked
    * on `slideshow` and `document` events and after every acquisition, so a show already running, or started from the
-   * viewer's own toolbar, is noticed.
+   * viewer's own toolbar, is noticed. Any running show also settles a pending start prompt as started at once.
    */
   function followShow(): void {
     if (disposed) return
@@ -331,12 +347,13 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     } catch {
       next = null
     }
+    if (next) prompt?.showStarted()
     const summon = next && typeof next.layer === 'function' && typeof next.onSummon === 'function' ? next.onSummon.bind(next) : null
     if (!summon) next = null
     if (next === (stage?.show ?? null)) return
     releaseShow()
     if (next && summon) {
-      const at: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN }
+      const at: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN, ended: { run: null } }
       stage = at
       try {
         at.off = summon(() => {
@@ -345,14 +362,12 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       } catch {
         stage = null
       }
-      next.ended.then(
-        () => {
-          if (stage !== at) return
-          releaseShow()
-          emit()
-        },
-        () => undefined,
-      )
+      at.ended.run = () => {
+        if (stage !== at) return
+        releaseShow()
+        emit()
+      }
+      whenEnded(next, at.ended)
     }
     emit()
   }
@@ -447,6 +462,9 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
             view,
             settle() {
               if (!started) finish(() => resolve('dismissed'))
+            },
+            showStarted() {
+              if (!started) finish(() => resolve('started'))
             },
           }
           entry = made

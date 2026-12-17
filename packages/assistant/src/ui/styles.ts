@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 
 /**
  * The colours the pencil draws with that depend on the theme. The barrel stays yellow in the dark theme (a slightly
@@ -480,28 +480,4 @@ export function useAssistantStyles(node: { readonly current: Element | null }): 
     retainStyles(doc)
     return () => releaseStyles(doc)
   }, [node])
-}
-
-const REDUCE = '(prefers-reduced-motion: reduce)'
-
-/** True until the browser says motion is allowed: the server and the first client render show stills. */
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(true)
-  useEffect(() => {
-    const match = typeof matchMedia === 'function' ? matchMedia : undefined
-    if (!match) {
-      setReduced(false)
-      return undefined
-    }
-    const query = match(REDUCE)
-    const update = () => setReduced(query.matches)
-    update()
-    if (typeof query.addEventListener === 'function') {
-      query.addEventListener('change', update)
-      return () => query.removeEventListener('change', update)
-    }
-    query.addListener?.(update)
-    return () => query.removeListener?.(update)
-  }, [])
-  return reduced
 }
