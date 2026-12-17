@@ -367,10 +367,16 @@ export const ASSISTANT_CSS = `
   position: absolute;
   right: max(16px, env(safe-area-inset-right, 0px));
   bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  width: 64px;
+  height: 64px;
   display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border-radius: 50%;
+  background: var(--ov-color-surface, #ffffff);
+  box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
   cursor: pointer;
   pointer-events: auto;
 }
@@ -381,9 +387,9 @@ export const ASSISTANT_CSS = `
 .ov-assistant .ov-assistant-callout {
   position: absolute;
   right: max(16px, env(safe-area-inset-right, 0px));
-  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 64px);
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 72px);
   width: min(360px, calc(100% - 32px));
-  max-height: calc(100% - 112px);
+  max-height: calc(100% - 120px);
   display: flex;
   flex-direction: column;
   gap: 8px;

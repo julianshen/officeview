@@ -780,8 +780,19 @@ describe('in-show stylesheet', () => {
   it('places the callout above the pencil, at most min(360px, 100% - 32px) wide', () => {
     const callout = rule('.ov-assistant .ov-assistant-callout')
     expect(callout).toMatch(/width: min\(360px, calc\(100% - 32px\)\)/)
-    expect(callout).toMatch(/bottom: calc\(.*\+ 64px\)/)
+    expect(callout).toMatch(/bottom: calc\(.*\+ 72px\)/)
     expect(rule('.ov-assistant .ov-assistant-inshow-pencil')).toMatch(/right: max\(16px/)
+  })
+
+  it('the in-show pencil sits on a disc in the theme surface colour with a border token, with the focus ring on the disc', () => {
+    const disc = rule('.ov-assistant .ov-assistant-inshow-pencil')
+    expect(disc).toMatch(/background: var\(--ov-color-surface, #ffffff\)/)
+    expect(disc).toMatch(/border: 1px solid var\(--ov-color-border, #e4e4e7\)/)
+    expect(disc).toMatch(/border-radius: 50%/)
+    expect(disc).toMatch(/width: 64px/)
+    expect(disc).toMatch(/height: 64px/)
+    expect(disc).not.toMatch(/background: transparent/)
+    expect(ASSISTANT_CSS.indexOf('.ov-assistant .ov-assistant-inshow-pencil:focus-visible {')).toBeGreaterThan(-1)
   })
 
   it('no in-show rule animates', () => {
