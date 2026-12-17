@@ -257,7 +257,9 @@ nor `window`; the stylesheet is injected in an effect.
 - **One assistant per viewer.** Each assistant has its own tools object, and two tools objects on one viewer do not wait
   for each other's moves.
 - **`viewer` must be a stable ref** (from `useRef`, or `createRef` held in state). A different ref object starts a new
-  conversation, so an inline `{ current: handle }` would start one on every render of the parent.
+  conversation, so an inline `{ current: handle }` would start one on every render of the parent. A host that makes a
+  handle point at a different viewer must remount the assistant (or give it a new ref); otherwise a "Start slideshow"
+  prompt already open can start the new viewer at the old deck's slide index.
 - **Changing `limits` starts a new conversation.** `limits` is compared by value, so an equal inline object is fine;
   a changed value recreates the session and the conversation is gone.
 - **During a full-screen slideshow the assistant is hidden** (the show covers it) until a later release adds an
