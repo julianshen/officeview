@@ -236,7 +236,8 @@ export function Viewer({ file }: { file: Uint8Array }) {
 }
 ```
 
-`react` and `react-dom` (`>=18`) are optional peer dependencies: only `/ui` uses them, and the core
+TypeScript users of `/ui` need `@types/react` installed (or `skipLibCheck`), because its declarations name React's
+types. `react` and `react-dom` (`>=18`) are optional peer dependencies: only `/ui` uses them, and the core
 (`@officeview/assistant`) stays free of React. At run time `/ui` imports `react`, `react/jsx-runtime` and the core
 entry, so a page that uses both gets one copy of the tools. Importing and server rendering touch neither `document`
 nor `window`; the stylesheet is injected in an effect.
@@ -244,8 +245,9 @@ nor `window`; the stylesheet is injected in an effect.
 ### Host rules
 
 - **Floating needs a positioned box.** The floating pencil sits in the bottom-right corner of the nearest positioned
-  ancestor, and the popover opens above it (360 px wide, at most 520 px or 70% of the box tall). Wrap the viewer and the
-  assistant in a `position: relative` box. A docked assistant is a column you place; it fills its container's height.
+  ancestor, and the popover opens above it (`min(360px, 100% - 32px)` wide, `min(520px, 70%)` of the box tall). Wrap
+  the viewer and the assistant in a `position: relative` box. A docked assistant is a column you place; it fills its
+  container's height.
 - **Pass the same `theme` to both.** The viewer sets its theme on its own root, which a sibling does not inherit. The
   assistant root is its own theme root: it takes `theme`, or copies the nearest ancestor's `data-ov-theme`, else uses
   `system`.
@@ -272,7 +274,7 @@ nor `window`; the stylesheet is injected in an effect.
 | `placeholder` | `string` | `'Ask about this document'` | The input's placeholder. |
 | `limits` | `Partial<DocumentToolsLimits>` | | Passed to the tools (see Caps). Compared by value. |
 | `onError` | `(error: unknown) => void` | | Gets what the agent threw. It is never shown. |
-| `open`, `onOpenChange` | `boolean`, `(open: boolean) => void` | uncontrolled | The popover's open state, when the host controls it. |
+| `open`, `onOpenChange` | `boolean`, `(open: boolean) => void` | uncontrolled | The popover's open state, when the host controls it. Ignored when docked (the panel is always shown). |
 | `className` | `string` | | Added to the assistant's root. |
 
 ### The `Agent` contract
@@ -282,7 +284,7 @@ type Agent = (turn: {
   message: string                     // what the person typed
   history: readonly AssistantMessage[] // earlier turns, oldest first
   tools: DocumentTools                // this turn's tools: definitions and run(name, input)
-  signal: AbortSignal                 // aborts on Stop, or when the assistant unmounts
+  signal: AbortSignal                 // aborts on Stop, on unmount, or when viewer or limits change
 }) => AsyncIterable<string> | Promise<string>
 
 type AssistantStep = { tool: string; input: unknown; result: unknown }
@@ -296,6 +298,8 @@ type AssistantMessage =
   HTML, Markdown or links, because a document can steer what the model writes.
 - Every `tools.run` call through the turn's `tools` becomes a step, shown in the order it happened among the text.
   `result` is the tool's result as returned (already capped). An assistant entry's `text` is its text chunks joined.
+- `signal` aborts only on Stop or when the conversation ends (unmount, or a new `viewer` or `limits`). A turn that
+  ends `done` or `failed` does not abort it.
 - **Stop** aborts `signal`, calls `return()` on your iterator, ends the turn `stopped` and disposes the turn's tools:
   later calls through them answer `{ error: 'stopped' }`, add no step and never move the view. The next turn gets fresh
   tools.
@@ -354,11 +358,11 @@ The pencil shows what the assistant is doing. Its accessible name (and the penci
 | --- | --- | --- |
 | `idle` | nothing is happening | Assistant |
 | `listening` | the input has focus and text | Assistant is listening |
-| `thinking` | a turn is running and no tool call is | Assistant is thinking |
+| `thinking` | a turn is running and no tool call is (a `pointing` or `unsure` hold from the last step shows first) | Assistant is thinking |
 | `working` | a tool call is running | Assistant is working |
 | `pointing` | a step that moved the view just finished (1.5 s), or "Start slideshow" is up | Assistant is pointing at something |
-| `done` | a turn ended (2 s, then idle) | Assistant is done |
-| `unsure` | a turn failed or its last step returned an error (3 s, then idle) | Assistant is unsure |
+| `done` | a turn ended `done` and its last step did not fail (2 s, then idle); a stopped turn goes straight to idle, and a failed one shows `unsure` | Assistant is done |
+| `unsure` | a step returned an error, or a turn failed or ended after a failed step (3 s, then idle); "Not now" on the slideshow prompt does not count as a failure | Assistant is unsure |
 
 `<Pencil state size? />` is exported for hosts that build their own UI; `createAssistantSession` is the headless
 session the component uses.
@@ -375,7 +379,8 @@ import.
 ### Accessibility
 
 - Everything works from the keyboard. The pencil button has a name and `aria-expanded`. Opening the popover focuses the
-  input; Enter sends (Shift+Enter for a new line), and Esc closes the popover and returns focus to the pencil.
+  input; Enter sends (Shift+Enter for a new line), and Esc closes the popover. Closing returns focus to the pencil
+  when focus was inside the popover; otherwise focus stays where it is.
 - The conversation is a `role="log"` with `aria-live="polite"`. Send turns into Stop while a turn runs, on the same
   button, so focus stays put.
 - With `prefers-reduced-motion: reduce` the pencil shows stills only.
