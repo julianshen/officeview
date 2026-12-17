@@ -603,7 +603,7 @@ describe('Phase 22 bot review remediation', () => {
     expect(doc.footnotes!.find((n) => n.id === 99)!.paragraphs[0].runs[0].text).toBe('99')
   })
 
-  test('P1-pagination: overflowing footnotes clamp to the page with a diagnostic', async () => {
+  test('P1-pagination: footnotes too long for the page continue onto the next page', async () => {
     const filler = Array(3).fill('<w:p><w:r><w:t>filler line</w:t></w:r></w:p>').join('')
     const notes = Array(6).fill('<w:p><w:r><w:t>note content line that wraps the footnote block</w:t></w:r></w:p>').join('')
     const buf = await buildDocx({
@@ -613,13 +613,19 @@ describe('Phase 22 bot review remediation', () => {
     })
     const doc = await parseDocx(await OfficePackage.load(buf))
     const pages = layoutDocx(doc, measureFixed)
+    expect(pages).toHaveLength(2)
     const page = pages[0]
     expect(page.footnotes).toBeDefined()
     expect(page.footnotes!.separator).toBeDefined()
+    // the page's content bottom is its 144-twip (9.6 px) bottom margin above the page edge
+    const contentBottom = page.heightPx - 144 / 15
     for (const line of page.footnotes!.lines) {
-      expect(line.yPx).toBeLessThan(page.heightPx - 96)
+      expect(line.yPx + line.heightPx).toBeLessThanOrEqual(contentBottom + 1e-6)
     }
-    expect(page.diagnostics ?? []).toContain('footnote-overflow')
+    expect(page.footnotes!.lines).toHaveLength(5)
+    expect(pages[1].lines).toHaveLength(0)
+    expect(pages[1].footnotes!.lines).toHaveLength(1)
+    for (const each of pages) expect(each.diagnostics ?? []).not.toContain('footnote-overflow')
   })
 
   test('P1-pagination: overflowing endnotes clamp to the last page with a diagnostic', async () => {
@@ -756,7 +762,7 @@ describe('Phase 22 bot review round 3', () => {
     expect(segRight!.penOffset!).toBeGreaterThan(segLeft!.penOffset!)
   })
 
-  test('P2-noteimages-kept: images on retained note lines transfer, dropped lines do not', async () => {
+  test('P2-noteimages-kept: an image paints on the page that carries its note line', async () => {
     const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     const PIC_NS = `${W_NS} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
     const picPara = `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="609600"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="pic"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="609600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
@@ -772,12 +778,17 @@ describe('Phase 22 bot review round 3', () => {
     const doc = await parseDocx(await OfficePackage.load(buf))
     expect(doc.footnotes![0].paragraphs.flatMap((p) => p.images ?? [])).toHaveLength(1)
     const pages = layoutDocx(doc, measureFixed)
+    expect(pages).toHaveLength(2)
     const page = pages[0]
     expect(page.footnotes).toBeDefined()
-    // The intro paragraph is retained; the picture paragraph overflows the
-    // clamped note area, so no image box may reach the page image layer.
-    expect(page.images).toHaveLength(0)
-    expect(page.diagnostics ?? []).toContain('footnote-overflow')
+    // The intro paragraph and the picture paragraph fit page 1's note area, so the
+    // image paints there; the text paragraphs after it continue on page 2.
+    expect(page.images).toHaveLength(1)
+    expect(page.footnotes!.lines).toHaveLength(2)
+    expect(page.images[0].yPx + page.images[0].heightPx).toBeLessThanOrEqual(page.heightPx - 144 / 15 + 1e-6)
+    expect(pages[1].images).toHaveLength(0)
+    expect(pages[1].footnotes!.lines).toHaveLength(6)
+    for (const each of pages) expect(each.diagnostics ?? []).not.toContain('footnote-overflow')
   })
 
   test('P2-endnotes-unreferenced: endnotes without references stay unattached', async () => {
