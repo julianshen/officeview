@@ -1,32 +1,39 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 
 /**
- * The barrel and the face ink, by theme. The barrel stays yellow in the dark theme (a slightly deeper yellow, not the
- * viewer's find highlight, which turns olive there); the face ink is dark on the barrel in both.
+ * The colours the pencil draws with that depend on the theme. The barrel stays yellow in the dark theme (a slightly
+ * deeper yellow, not the viewer's find highlight, which turns olive there). The face ink is dark on the barrel in both.
+ * The limbs are drawn on the host's surface, so they follow it: dark on a light surface, light on a dark one.
  */
 export const PENCIL_PALETTE = {
-  light: { body: '#f4c84a', ink: '#45392e' },
-  dark: { body: '#e8b931', ink: '#45392e' },
+  ink: '#45392e',
+  light: { body: '#f4c84a', limb: '#45392e' },
+  dark: { body: '#e8b931', limb: '#e4e4e7' },
 } as const
 
 const PENCIL_CSS = `
 .ov-assistant {
   --ov-assistant-barrel: ${PENCIL_PALETTE.light.body};
+  --ov-assistant-limb-default: ${PENCIL_PALETTE.light.limb};
 }
 .ov-assistant-root .ov-assistant-pencil {
   --ov-assistant-barrel: inherit;
+  --ov-assistant-limb-default: inherit;
 }
 .ov-assistant-root[data-ov-theme=dark] {
   --ov-assistant-barrel: ${PENCIL_PALETTE.dark.body};
+  --ov-assistant-limb-default: ${PENCIL_PALETTE.dark.limb};
 }
 @media (prefers-color-scheme: dark) {
   .ov-assistant-root[data-ov-theme=system] {
     --ov-assistant-barrel: ${PENCIL_PALETTE.dark.body};
+    --ov-assistant-limb-default: ${PENCIL_PALETTE.dark.limb};
   }
 }
 .ov-assistant .ov-pencil {
   --body: var(--ov-assistant-body, var(--ov-assistant-barrel, ${PENCIL_PALETTE.light.body}));
-  --ink: var(--ov-assistant-ink, ${PENCIL_PALETTE.light.ink});
+  --ink: var(--ov-assistant-ink, ${PENCIL_PALETTE.ink});
+  --limb: var(--ov-assistant-limb, var(--ov-assistant-limb-default, ${PENCIL_PALETTE.light.limb}));
   --tip: var(--ov-assistant-tip, #39332e);
   --wood: var(--ov-assistant-wood, #e8a95e);
   --eraser: var(--ov-assistant-eraser, #e88991);
@@ -42,7 +49,7 @@ const PENCIL_CSS = `
 .ov-assistant .ov-pencil .graphite { fill: var(--tip); }
 .ov-assistant .ov-pencil .ferrule { fill: var(--metal); stroke: var(--ink); stroke-width: 1.5; }
 .ov-assistant .ov-pencil .eraser { fill: var(--eraser); stroke: var(--ink); stroke-width: 1.6; }
-.ov-assistant .ov-pencil .arms { fill: var(--glove); stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; }
+.ov-assistant .ov-pencil .arms { fill: var(--glove); stroke: var(--limb); stroke-width: 1.8; stroke-linecap: round; }
 .ov-assistant .ov-pencil .eye { fill: var(--ink); }
 .ov-assistant .ov-pencil .pupil { fill: var(--glove); }
 .ov-assistant .ov-pencil .brow,

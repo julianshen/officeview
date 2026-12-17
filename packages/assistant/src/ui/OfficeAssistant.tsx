@@ -288,7 +288,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const body: ReactNode = (
     <>
       <div className="ov-assistant-header">
-        {floating ? null : <Pencil state={pencil} size={24} />}
+        {floating ? null : <Pencil state={pencil} size={32} />}
         <h2 id={titleId} className="ov-assistant-title">
           {title}
         </h2>

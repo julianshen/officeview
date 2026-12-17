@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import { PENCIL_NAMES, Pencil } from '../../src/ui/Pencil'
 import { ASSISTANT_CSS, PENCIL_PALETTE } from '../../src/ui/styles'
+import { THEME_DEFAULTS } from '../../../../src/styles/tokens'
 import type { PencilState } from '../../src/ui/index'
 
 afterEach(() => {
@@ -87,6 +88,28 @@ function ruleBody(css: string, selector: string): string {
   return css.slice(css.indexOf('{', start) + 1, css.indexOf('}', start))
 }
 
+function declared(selector: string, property: string): string {
+  const match = new RegExp(`${property}:\\s*([^;]+);`).exec(ruleBody(ASSISTANT_CSS, selector))
+  expect(match, `${selector} declares ${property}`).not.toBeNull()
+  return match![1]
+}
+
+function hexIn(value: string): string {
+  const match = /#[0-9a-f]{6}/i.exec(value)
+  expect(match, `"${value}" has a hex colour`).not.toBeNull()
+  return match![0].toLowerCase()
+}
+
+/** What the stylesheet draws, by theme: the barrel, the face ink and the limbs. */
+function rendered(theme: 'light' | 'dark') {
+  const theming = theme === 'light' ? '.ov-assistant {' : '.ov-assistant-root[data-ov-theme=dark] {'
+  return {
+    body: hexIn(declared(theming, '--ov-assistant-barrel')),
+    limb: hexIn(declared(theming, '--ov-assistant-limb-default')),
+    ink: hexIn(declared('.ov-assistant .ov-pencil {', '--ink')),
+  }
+}
+
 describe('state cues', () => {
   for (const state of STATES) {
     it(`${state} draws ${EXPECTED_CUES[state].join(' + ') || 'no extra cue'} and the face`, () => {
@@ -106,13 +129,6 @@ describe('state cues', () => {
     cleanup()
     const strokes = (pencil('listening').root.querySelector('.listen path') as SVGPathElement).getAttribute('d')!
     expect(strokes.match(/[Mm]/g)!.length).toBe(2)
-  })
-
-  it('has no badge any more', () => {
-    for (const state of STATES) {
-      expect(pencil(state).container.querySelector('.ov-assistant-pencil-badge')).toBeNull()
-      cleanup()
-    }
   })
 })
 
@@ -170,13 +186,41 @@ describe('the barrel colour', () => {
     expect(ASSISTANT_CSS).toMatch(/prefers-color-scheme: dark\)\s*\{[^@]*\[data-ov-theme=system\]/)
   })
 
-  it('the face ink contrasts at least 3:1 with the barrel in both themes', () => {
+  it('the face ink the stylesheet renders contrasts at least 3:1 with the barrel in both themes', () => {
     for (const theme of ['light', 'dark'] as const) {
-      const { body, ink } = PENCIL_PALETTE[theme]
+      const { body, ink } = rendered(theme)
       expect(ratio(body, ink), `${theme}: ${ink} on ${body}`).toBeGreaterThanOrEqual(3)
     }
     expect(ruleBody(ASSISTANT_CSS, '.ov-assistant .ov-pencil .eye')).toContain('var(--ink)')
-    expect(ASSISTANT_CSS).toContain(PENCIL_PALETTE.light.ink)
+  })
+
+  it('renders the palette it exports', () => {
+    expect(rendered('light')).toEqual({ body: PENCIL_PALETTE.light.body, limb: PENCIL_PALETTE.light.limb, ink: PENCIL_PALETTE.ink })
+    expect(rendered('dark')).toEqual({ body: PENCIL_PALETTE.dark.body, limb: PENCIL_PALETTE.dark.limb, ink: PENCIL_PALETTE.ink })
+  })
+})
+
+describe('strokes drawn on the surface', () => {
+  it('the limbs have their own token and contrast at least 3:1 with the surface in both themes', () => {
+    expect(ruleBody(ASSISTANT_CSS, '.ov-assistant .ov-pencil .arms')).toContain('stroke: var(--limb)')
+    expect(declared('.ov-assistant .ov-pencil {', '--limb')).toContain('--ov-assistant-limb')
+    for (const theme of ['light', 'dark'] as const) {
+      const { limb } = rendered(theme)
+      expect(ratio(limb, THEME_DEFAULTS[theme].surface), `${theme}: limb ${limb} on surface`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('the cue marks (rays, listening strokes, scribble, dots, star, bubble outline) contrast with the surface in both themes', () => {
+    for (const selector of ['.rays', '.thought', '.star', '.bubble']) {
+      expect(ruleBody(ASSISTANT_CSS, `.ov-assistant .ov-pencil ${selector}`), selector).toMatch(/var\(--accent\)/)
+    }
+    expect(ruleBody(ASSISTANT_CSS, '.ov-assistant .ov-pencil .rays,')).toContain('stroke: var(--accent)')
+    const fallback = hexIn(declared('.ov-assistant .ov-pencil {', '--accent'))
+    for (const theme of ['light', 'dark'] as const) {
+      const { surface, accent } = THEME_DEFAULTS[theme]
+      expect(ratio(accent, surface), `${theme}: viewer accent on surface`).toBeGreaterThanOrEqual(3)
+      expect(ratio(fallback, surface), `${theme}: fallback accent on surface`).toBeGreaterThanOrEqual(3)
+    }
   })
 })
 

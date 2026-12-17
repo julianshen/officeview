@@ -379,8 +379,10 @@ The pencil shows what the assistant is doing. Its accessible name (and the penci
 | `done` | a turn ended `done` and its last step did not fail (2 s, then idle); a stopped turn goes straight to idle, and a failed one shows `unsure` | Assistant is done |
 | `unsure` | a step returned an error, or a turn failed or ended after a failed step (3 s, then idle); "Not now" on the slideshow prompt does not count as a failure | Assistant is unsure |
 
-`<Pencil state size? />` is exported for hosts that build their own UI; `createAssistantSession` is the headless
-session the component uses.
+`<Pencil state size? point? />` is exported for hosts that build their own UI; `point` (`'left' | 'up' | 'down'`, default
+`'down'`) says which side the rays turn to while the pencil is `pointing`, and the face stays upright. The drawing reads
+down to 48 px; the docked header shows it at 32 px as a header icon, where the state is carried by its accessible name
+rather than by the drawn cue. `createAssistantSession` is the headless session the component uses.
 
 ### Theming
 
@@ -391,6 +393,21 @@ The assistant uses the viewer's tokens (`--ov-color-*`, `--ov-radius-*`, `--ov-t
 names start with `ov-assistant-`. The stylesheet is a string injected once per document as a `<style>` element; there
 is no CSS file to import. A page with a strict Content Security Policy must allow that element in `style-src` (for
 example `'unsafe-inline'`); there is no nonce option yet.
+
+The pencil's own colours are custom properties you can set on the assistant or any ancestor:
+
+| Property | Default (light / dark) | Draws |
+| --- | --- | --- |
+| `--ov-assistant-body` | `#f4c84a` / `#e8b931` | the barrel |
+| `--ov-assistant-ink` | `#45392e` | the outlines and the face, drawn on the barrel |
+| `--ov-assistant-glove` | `#ffffff` | the hands, the eye glints and the unsure bubble's fill |
+| `--ov-assistant-limb` | `#45392e` / `#e4e4e7` | the arms, drawn on the host's surface |
+| `--ov-assistant-accent` | `--ov-color-accent`, else `#0f6cbd` | the rays, strokes, dots, star and bubble outline |
+| `--ov-assistant-tip`, `-wood`, `-eraser`, `-metal` | `#39332e`, `#e8a95e`, `#e88991`, `#b9c0c5` | the graphite, the wood, the eraser and the ferrule |
+
+Re-brand `--ov-assistant-body`, `--ov-assistant-ink` and `--ov-assistant-glove` together: the ink is drawn on the barrel
+and the glove carries the ink on the bubble, so changing one alone can drop the contrast (the defaults are at least 6:1).
+`--ov-assistant-limb` and the accent sit on the host's surface and should keep 3:1 against it.
 
 ### Accessibility
 
