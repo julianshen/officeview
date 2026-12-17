@@ -1469,7 +1469,9 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
       // does (rule 8). The rows between them are laid out as one chunk. A row inside a vertical merge is not cut out of
       // it: its notes are placed after its chunk.
       const continuesMerge = (row: DocxTableRow | undefined) => !!row?.cells.some((cell) => cell.vMerge === 'continue')
-      const noteRows = flow ? table.rows.flatMap((row, i) => !continuesMerge(row) && !continuesMerge(table.rows[i + 1]) && row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference))) ? [i] : []) : []
+      const holdsReference = (row: DocxTableRow) => row.cells.some((cell) => cell.paragraphs.some((para) => para.runs.some((r) => r.footnoteReference)))
+      const standsAlone = (i: number) => !continuesMerge(table.rows[i]) && !continuesMerge(table.rows[i + 1])
+      const noteRows = flow ? table.rows.flatMap((row, i) => standsAlone(i) && holdsReference(row) ? [i] : []) : []
       startedBy = undefined
       let fromRow = 0
       let firstChunk = true
@@ -1581,7 +1583,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
   // The endnotes go on the last page with body (pages of footnote text only may follow it), above its footnotes.
   let endnotePage = pages[pages.length - 1]
   if (flow) for (const candidate of pages) if (pageHoldsBody(candidate)) endnotePage = candidate
-  if (endnotePage) attachEndnotesToPages(endnotePage, referencedEndnoteBlocks(pages, document), flow?.areaTopPx(endnotePage), measure, defaults, imageIndex, math)
+  if (endnotePage) attachEndnotes(endnotePage, referencedEndnoteBlocks(pages, document), flow?.areaTopPx(endnotePage), measure, defaults, imageIndex, math)
   refreshRepeatedImages(pages, measure, totalPages)
   return pages
 }
@@ -2170,11 +2172,11 @@ function measureEndnotes(
 }
 
 /**
- * The endnotes go on `lastPage` under its body. They end at its content bottom (the footer line or the bottom margin
+ * The endnotes go on `page` under its body. They end at its content bottom (the footer line or the bottom margin
  * without footnotes) or, above footnotes, at the top of their separator band (`footnoteTop`).
  */
-function attachEndnotesToPages(
-  lastPage: PageLayout,
+function attachEndnotes(
+  page: PageLayout,
   noteBlocks: DocxBlock[],
   footnoteTop: number | undefined,
   measure: MeasureFn,
@@ -2183,10 +2185,10 @@ function attachEndnotesToPages(
   math: DocxMathContext | undefined
 ): void {
   if (noteBlocks.length === 0) return
-  const { xPx: margin, widthPx: contentWidth, topPx: startY } = endnotePlace(lastPage)
-  const pageBottomY = lastPage.contentBottomPx ?? (lastPage.footer ? lastPage.footer.yPx - 20 : lastPage.heightPx - 96)
+  const { xPx: margin, widthPx: contentWidth, topPx: startY } = endnotePlace(page)
+  const pageBottomY = page.contentBottomPx ?? (page.footer ? page.footer.yPx - 20 : page.heightPx - 96)
   const bottomY = footnoteTop === undefined ? pageBottomY : Math.min(pageBottomY, footnoteTop)
-  if (!(contentWidth > 0)) { pushNoteOverflow(lastPage, 'endnote-overflow'); return }
+  if (!(contentWidth > 0)) { pushNoteOverflow(page, 'endnote-overflow'); return }
 
   const enLines: LineBox[] = []
   const estUnits = noteBlocks.reduce((n, b) => n + (b.kind === 'p' ? 1 : b.table.rows.length), 0)
@@ -2196,10 +2198,10 @@ function attachEndnotesToPages(
   if (footnoteTop !== undefined) {
     // Above footnotes the estimate is not enough (a line too many would run into them): the endnotes are measured
     // first, then laid out to end at the bound.
-    const measured = measureEndnotes(lastPage, noteBlocks, measure, defaults, imageIndex, math, bottomY)
+    const measured = measureEndnotes(page, noteBlocks, measure, defaults, imageIndex, math, bottomY)
     curY = Math.max(bottomY - (measured.bottomPx - startY), startY)
   }
-  const laid = layoutNoteBlocks(noteBlocks, lastPage, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
+  const laid = layoutNoteBlocks(noteBlocks, page, margin, contentWidth, bottomY, curY, measure, noteDefaults, imageIndex, math)
   for (const e of laid.entries) enLines.push(e.line)
   const clamped = clampNoteLines(enLines, bottomY)
   // Above footnotes a line may not hang past the bound (it would run into them): it and the lines after it are left out.
@@ -2207,10 +2209,10 @@ function attachEndnotesToPages(
   const kept = past < 0 ? clamped.kept : clamped.kept.slice(0, past)
   const truncated = clamped.truncated || past >= 0
   const keptSet = new Set(kept)
-  for (const e of laid.entries) if (keptSet.has(e.line)) for (const box of e.images) lastPage.images.push(box)
-  if (truncated || laid.tableOverflow || (noteBlocks.length > 0 && kept.length === 0)) pushNoteOverflow(lastPage, 'endnote-overflow')
+  for (const e of laid.entries) if (keptSet.has(e.line)) for (const box of e.images) page.images.push(box)
+  if (truncated || laid.tableOverflow || (noteBlocks.length > 0 && kept.length === 0)) pushNoteOverflow(page, 'endnote-overflow')
   if (kept.length > 0) {
-    lastPage.endnotes = {
+    page.endnotes = {
       lines: kept,
       separator: { xPx: margin, yPx: kept[0].yPx - 6, widthPx: 144 }
     }
