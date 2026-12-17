@@ -264,6 +264,34 @@ describe('session: the running show', () => {
     expect(session.show()).toBeNull()
   })
 
+  it('an unsubscribe that triggers a nested follow of the next show leaves one summon listener on it, and dispose removes it', async () => {
+    const v = deckViewer()
+    const first = fakeShow()
+    const second = fakeShow()
+    const base = first.onSummon!.bind(first)
+    let nested = false
+    first.onSummon = (listener) => {
+      const off = base(listener)
+      return () => {
+        off()
+        if (nested) return
+        nested = true
+        v.emit({ type: 'slideshow', state: 'started' })
+      }
+    }
+    v.show.current = first
+    const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
+    await flush()
+    expect(first.summoners()).toBe(1)
+    v.show.current = second
+    v.emit({ type: 'slideshow', state: 'started' })
+    await flush()
+    expect(first.summoners()).toBe(0)
+    expect(second.summoners()).toBe(1)
+    session.dispose()
+    expect(second.summoners()).toBe(0)
+  })
+
   it('keeps one controller listener for the document and the show', async () => {
     const v = deckViewer()
     const session = createAssistantSession({ viewer: v.ref, agent: says('a') })

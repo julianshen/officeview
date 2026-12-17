@@ -205,6 +205,8 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   let sending: Entry | null = null
   /** The person pressed "Not now" on the prompt of the `slideshow start` call now running. */
   let declined = false
+  /** Counts `followShow` calls, so a call can tell that a nested one took over while it was in host code. */
+  let generation = 0
   /** The offered show: its summon unsubscribe and the view `show()` returns. */
   let stage: { readonly show: ViewerShow; off: () => void; view: InShow; readonly ended: EndedHook } | null = null
 
@@ -349,45 +351,54 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
    */
   function followShow(): void {
     if (disposed) return
+    generation += 1
+    const mine = generation
+    /** False once the session is gone or a nested `followShow` (started from inside a host call below) took over. */
+    const current = () => !disposed && generation === mine
     let next = runningShow()
+    if (!current()) return
     if (next && prompt) {
       prompt.showStarted()
-      if (disposed || runningShow() !== next) return
+      if (!current() || runningShow() !== next) return
     }
     const summon = next && typeof next.layer === 'function' && typeof next.onSummon === 'function' ? next.onSummon.bind(next) : null
     if (!summon) next = null
     if (next === (stage?.show ?? null)) return
     releaseShow()
-    if (disposed) return
+    if (!current()) return
+    let at: NonNullable<typeof stage> | null = null
     if (next && summon) {
-      const at: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN, ended: { run: null } }
-      stage = at
+      const made: NonNullable<typeof stage> = { show: next, off: () => undefined, view: HIDDEN, ended: { run: null } }
+      stage = made
       let off: (() => void) | undefined
       let refused = false
       try {
         off = summon(() => {
-          if (stage === at) setSummoned(!at.view.summoned)
+          if (stage === made) setSummoned(!made.view.summoned)
         })
       } catch {
         refused = true
       }
       if (refused) {
-        if (stage === at) stage = null
-      } else if (disposed || stage !== at) {
+        if (stage === made) stage = null
+      } else if (stage !== made) {
         quietly(() => off?.())
         return
-      } else at.off = off as () => void
+      } else {
+        made.off = off as () => void
+        at = made
+      }
     }
-    if (next && stage?.show === next) {
-      const at = stage
-      at.ended.run = () => {
-        if (stage !== at) return
+    if (at && next) {
+      const installed = at
+      installed.ended.run = () => {
+        if (stage !== installed) return
         releaseShow()
         emit()
       }
-      whenEnded(next, at.ended)
+      whenEnded(next, installed.ended)
     }
-    emit()
+    if (!disposed) emit()
   }
 
   watch.onChange(documentChanged)
