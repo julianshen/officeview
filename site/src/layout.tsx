@@ -73,6 +73,7 @@ export const Icon = {
   shield: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /></svg>,
   palette: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><circle cx="13.5" cy="6.5" r="1.5" /><circle cx="17.5" cy="10.5" r="1.5" /><circle cx="8.5" cy="7.5" r="1.5" /><circle cx="6.5" cy="12.5" r="1.5" /><path d="M12 2a10 10 0 0 0 0 20c.93 0 1.5-.75 1.5-1.5 0-.39-.15-.74-.39-1.01-.24-.27-.38-.62-.38-1.01 0-.83.67-1.5 1.5-1.5H16a6 6 0 0 0 6-6c0-4.97-4.48-9-10-9Z" /></svg>,
   grid: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18M15 3v18" /></svg>,
+  assistant: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" /></svg>,
   search: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>,
   phone: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><rect x="6" y="2" width="12" height="20" rx="2" /><path d="M11 18h2" /></svg>,
   stamp: () => <svg viewBox="0 0 24 24" aria-hidden="true" {...P}><path d="M5 22h14M5 18h14v-3a3 3 0 0 0-3-3h-2V8a3 3 0 1 0-4 0v4H8a3 3 0 0 0-3 3v3Z" /></svg>,

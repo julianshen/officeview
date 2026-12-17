@@ -29,7 +29,7 @@ function HeroViewer() {
   )
 }
 
-const FEATURES: Array<{ icon: keyof typeof Icon; title: string; body: string }> = [
+const FEATURES: Array<{ icon: keyof typeof Icon; title: string; body: string; link?: [text: string, to: string] }> = [
   { icon: 'canvas', title: 'Pixel-faithful canvas rendering', body: 'Documents are parsed from their XML and painted on <canvas>, not translated into HTML. Layout, pagination and fonts stay where the author put them.' },
   { icon: 'layers', title: 'Five formats, one component', body: 'Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Writer (.odt) and Rich Text (.rtf). The format is detected from the bytes.' },
   { icon: 'present', title: 'Full-screen slideshows', body: 'Present PowerPoint decks with their transitions, animations, media, Morph and 3-D effects, plus Presenter View with notes and a timer.' },
@@ -39,6 +39,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; title: string; body: string }> 
   { icon: 'stream', title: 'Streaming and authenticated loading', body: 'Pass bytes, a Blob, a fetch() Response, a ReadableStream or a URL with headers, and show real download progress. Or let your server render the file and stream the pages, so the file never reaches the browser.' },
   { icon: 'shield', title: 'Watermarks and copy deterrents', body: 'Stamp text into every page and turn off copying and printing, from props or from server response headers.' },
   { icon: 'palette', title: 'Themeable chrome', body: 'Light and dark themes that follow the OS, with every colour exposed as a CSS custom property. The stylesheet never touches your page.' },
+  { icon: 'assistant', title: 'An AI assistant, with your model', body: 'A controller lets code read and drive the open document, and an optional package turns it into tools for a language model, with a chat that works in a slideshow. Not on npm yet.', link: ['Read the docs', 'docs/#controller'] },
 ]
 
 const STEPS: Array<[string, string]> = [
@@ -101,7 +102,7 @@ function Home() {
                 <div className="feature" key={f.title}>
                   <div className="feature-icon"><I /></div>
                   <h3>{f.title}</h3>
-                  <p>{f.body}</p>
+                  <p>{f.body}{f.link && <> <a href={href(f.link[1])}>{f.link[0]}</a></>}</p>
                 </div>
               )
             })}
