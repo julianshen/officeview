@@ -152,7 +152,9 @@ A rejected `present()` passed to `reject` reaches the model by its `SlideShowErr
 `signal` aborts when `start` stops waiting for the hook (it timed out, a show started another way, or another document
 was opened), so the page can take its button down.
 
-`from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. On
+`from` is a 0-based deck index with hidden slides counted, which is what `present({ from })` takes on a local deck. A
+viewer's controller can do the mapping for you: `controller.presentFrom?.(from)` returns the value `present()` takes on
+either path, or a `no-such-page` error for a hidden slide on a stream (the `/ui` assistant uses it). By hand: on
 a streamed deck `present` counts shown slides only, so a hook for a streamed deck maps `from` with the controller
 outline's `hidden` list (0-based pages), read when the hook is asked so the click can call `present()` at once:
 subtract the hidden pages below `from`. A streamed show cannot open on a hidden slide, so for a hidden target the hook
@@ -393,7 +395,7 @@ example `'unsafe-inline'`); there is no nonce option yet.
 ### Accessibility
 
 - Everything works from the keyboard. The pencil button has a name and `aria-expanded`. Opening the popover focuses the
-  input; Enter sends (Shift+Enter for a new line), and Esc closes the popover. Closing returns focus to the pencil
+  input; Enter sends (Shift+Enter for a new line), and Esc closes the popover while focus is in the assistant. Closing returns focus to the pencil
   when focus was inside the popover; otherwise focus stays where it is.
 - The conversation is a `role="log"` with `aria-live="polite"`. Send turns into Stop while a turn runs, on the same
   button, so focus stays put.
