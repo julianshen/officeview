@@ -8,7 +8,7 @@
  *   types - the repo's tsc accepts a correct consumer and rejects a wrong one (node10, nodenext and bundler), for the
  *           core and for /ui
  *   decls - the installed declarations import only relative files inside the package and 'officeview' (and, under
- *           dist/ui/, React); dist/index.js imports nothing, dist/ui.js only React
+ *           dist/ui/, React); dist/index.js imports nothing, dist/ui.js only React and ./index.js
  *   files - the tarball lists dist/index.js, dist/index.d.ts, dist/ui.js, dist/ui/index.d.ts, package.json and
  *           README.md, and no src/, tests/ or scripts/
  *   git   - `git status --short` in the repo is the same after the run as before it
@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILD_MARKER, PEER, UI_PEERS, buildPackage, bundleImports, emitOfficeviewTypes } from './build-package'
+import { BUILD_MARKER, PEER, UI_PEERS, buildPackage, bundleImports, emitOfficeviewTypes, uiBundleProblems } from './build-package'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
@@ -208,20 +208,19 @@ function checkDeclarations(installed: string): string {
   if (!/from 'officeview'/.test(readFileSync(join(dist, 'types.d.ts'), 'utf8'))) throw new Error(`dist/types.d.ts does not import from '${PEER}'`)
   const markers = (js: string): string[] => [...js.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map(([, path]) => path)
   const js = readFileSync(join(dist, 'index.js'), 'utf8')
-  if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(/.test(js)) throw new Error('dist/index.js imports a module at run time')
+  if (/\bfrom\s*['"]|\bimport\s*['"(]|\brequire\s*\(/.test(js)) throw new Error('dist/index.js imports a module at run time')
   if (/['"]bun:/.test(js)) throw new Error('dist/index.js names a bun: module')
   const modules = markers(js)
   const foreign = modules.filter(path => !path.startsWith('packages/assistant/src/') || path.startsWith('packages/assistant/src/ui/'))
   if (modules.length === 0 || foreign.length > 0) throw new Error(`dist/index.js bundles modules outside the core's sources: ${foreign.join(', ') || '(no module markers found)'}`)
   const ui = readFileSync(join(dist, 'ui.js'), 'utf8')
   const uiImports = bundleImports(ui)
-  const strayImports = uiImports.filter(spec => !UI_PEERS.includes(spec))
-  if (strayImports.length > 0 || (ui.match(/\bfrom\s*['"]/g) ?? []).length !== uiImports.length) throw new Error(`dist/ui.js imports ${strayImports.join(', ') || 'a module other than by a top-level static import'}`)
-  if (/\bimport\s*\(|\brequire\s*\(|['"]bun:|jsxDEV/.test(ui)) throw new Error('dist/ui.js loads a module dynamically or uses the development JSX runtime')
+  const problems = uiBundleProblems(ui)
+  if (problems.length > 0) throw new Error(`dist/ui.js: ${problems.join('; ')}`)
   const uiModules = markers(ui)
-  const uiForeign = uiModules.filter(path => !path.startsWith('packages/assistant/src/'))
+  const uiForeign = uiModules.filter(path => !path.startsWith('packages/assistant/src/') || path === 'packages/assistant/src/index.ts')
   if (!uiModules.some(path => path.startsWith('packages/assistant/src/ui/')) || uiForeign.length > 0) throw new Error(`dist/ui.js bundles modules outside packages/assistant/src: ${uiForeign.join(', ') || '(no ui module markers found)'}`)
-  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}', ${reactImports} of React under dist/ui/; dist/index.js imports nothing and bundles only ${modules.length} core modules; dist/ui.js imports only ${[...new Set(uiImports)].join(', ')} and bundles only ${new Set(uiModules).size} package modules`
+  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}', ${reactImports} of React under dist/ui/; dist/index.js imports nothing and bundles only ${modules.length} core modules; dist/ui.js imports only ${[...new Set(uiImports)].join(', ')}, defines no tools engine, and bundles only ${new Set(uiModules).size} package modules`
 }
 
 function checkFiles(packDir: string, temp: string): string {

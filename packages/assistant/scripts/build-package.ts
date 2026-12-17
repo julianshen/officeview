@@ -1,7 +1,7 @@
 /**
  * Builds the publishable @officeview/assistant into one directory: dist/index.js and dist/ui.js (ES modules bundled by
- * Bun.build, one per entry: the core imports nothing at run time, and the React UI imports only React and carries its
- * own copy of the core's modules, so neither bundle imports the other), the .d.ts files under dist (tsc declarations
+ * Bun.build, one per entry: the core imports nothing at run time, and the React UI imports only React and the core
+ * entry, ./index.js, so there is one copy of the tools), the .d.ts files under dist (tsc declarations
  * whose relative imports carry .js and whose officeview types import from 'officeview'),
  * the README, the repo's MIT LICENSE and a generated manifest. The workspace package.json stays private; only this
  * directory is ever packed.
@@ -40,6 +40,12 @@ export const PEER = 'officeview'
 
 /** The bare modules the UI (dist/ui.js and the declarations under dist/ui/) may import besides the peer. */
 export const UI_PEERS: readonly string[] = ['react', 'react/jsx-runtime', 'react-dom']
+
+/** How dist/ui.js imports the core entry (dist/index.js). */
+export const CORE_IMPORT = './index.js'
+
+/** Functions of the tools engine; dist/ui.js gets them from the core entry and must not define them. */
+const ENGINE_FUNCTIONS = ['createDocumentTools', 'createRun', 'createQueue', 'createDefinitions', 'validateInput']
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
@@ -198,11 +204,28 @@ interface BunBuild {
     external: string[]
     minify: boolean
     jsx: { runtime: 'automatic'; importSource: string; development: boolean }
+    plugins: BunPlugin[]
   }): Promise<{
     success: boolean
     logs: Array<{ message: string }>
     outputs: Array<{ kind: string; text(): Promise<string> }>
   }>
+}
+
+interface BunPlugin {
+  name: string
+  setup(build: { onResolve(options: { filter: RegExp }, callback: (args: { path: string; importer: string }) => { path: string; external: boolean } | undefined): void }): void
+}
+
+/** Resolves the UI's imports of the core entry (src/index.ts) to the published core bundle, so the UI does not bundle it. */
+const coreEntryExternal: BunPlugin = {
+  name: 'assistant-core-entry',
+  setup(build) {
+    build.onResolve({ filter: /^\.{1,2}\/(.*\/)?index(\.ts)?$/ }, ({ path, importer }) => {
+      const target = resolve(dirname(importer), path).replace(/\.ts$/, '')
+      return target === join(srcDir, 'index') ? { path: CORE_IMPORT, external: true } : undefined
+    })
+  },
 }
 
 /** The specifiers of a bundle's static imports. */
@@ -211,9 +234,29 @@ export function bundleImports(js: string): string[] {
 }
 
 /**
+ * What is wrong with a UI bundle, or nothing: it may import only UI_PEERS and the core entry (which it must import),
+ * each by a top-level static `import … from`, and must not define the tools engine or load anything dynamically.
+ */
+export function uiBundleProblems(js: string): string[] {
+  const problems: string[] = []
+  const imports = bundleImports(js)
+  const stray = imports.filter(spec => spec !== CORE_IMPORT && !UI_PEERS.includes(spec))
+  if (stray.length > 0) problems.push(`it imports ${stray.join(', ')}; it may import only ${[...UI_PEERS, CORE_IMPORT].join(', ')}`)
+  if (!imports.includes(CORE_IMPORT)) problems.push(`it does not import the core entry ${CORE_IMPORT}`)
+  const statements = (js.match(/\bfrom\s*['"]/g) ?? []).length
+  if (statements !== imports.length) problems.push(`it has ${statements - imports.length} imports that are not a top-level static import`)
+  if (/\bimport\s*['"(]|\brequire\s*\(|['"]bun:/.test(js)) problems.push('it loads a module dynamically or for its side effects')
+  if (/jsxDEV|jsx-dev-runtime/.test(js)) problems.push('it uses the development JSX runtime')
+  const engine = ENGINE_FUNCTIONS.filter(name => new RegExp(`\\bfunction\\s+${name}\\b`).test(js))
+  if (engine.length > 0) problems.push(`it defines ${engine.join(', ')}, which the core entry provides`)
+  return problems
+}
+
+/**
  * Bundles one entry into one ES module with Bun.build. The core (src/index.ts) may import nothing at run time. The UI
- * (src/ui/index.ts) may import only UI_PEERS, each by a top-level static import, and bundles the core's modules it
- * uses. Every module the bundle carries must be one of the package's sources, so no copy of React or officeview gets in.
+ * (src/ui/index.ts) imports the core entry as ./index.js and React (see uiBundleProblems); the few core helpers it uses
+ * directly are bundled. Every module the bundle carries must be one of the package's sources, so no copy of React or
+ * officeview gets in.
  */
 async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports: string[]; modules: string[] }> {
   const bun = (globalThis as { Bun?: BunBuild }).Bun
@@ -228,6 +271,7 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
     external,
     minify: false,
     jsx: { runtime: 'automatic', importSource: 'react', development: false },
+    plugins: entry === 'ui' ? [coreEntryExternal] : [],
   })
   if (!result.success) throw new Error(`Bun.build failed:\n${result.logs.map(log => log.message).join('\n')}`)
   const chunks = result.outputs.filter(output => output.kind === 'entry-point')
@@ -235,14 +279,10 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
   const bundled = await chunks[0].text()
   const imports = bundleImports(bundled)
   if (entry === 'index') {
-    if (/\bfrom\s*['"]|\bimport\s*\(|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the core bundle imports a module at run time; the package has no runtime dependency')
+    if (/\bfrom\s*['"]|\bimport\s*['"(]|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the core bundle imports a module at run time; the package has no runtime dependency')
   } else {
-    const stray = imports.filter(spec => !UI_PEERS.includes(spec))
-    if (stray.length > 0) throw new Error(`the UI bundle imports ${stray.join(', ')}; it may import only ${UI_PEERS.join(', ')}`)
-    const statements = (bundled.match(/\bfrom\s*['"]/g) ?? []).length
-    if (statements !== imports.length) throw new Error(`the UI bundle has ${statements} imports, ${statements - imports.length} of them not a top-level static import`)
-    if (/\bimport\s*\(|\brequire\s*\(|['"]bun:/.test(bundled)) throw new Error('the UI bundle loads a module dynamically')
-    if (/jsxDEV|jsx-dev-runtime/.test(bundled)) throw new Error('the UI bundle uses the development JSX runtime')
+    const problems = uiBundleProblems(bundled)
+    if (problems.length > 0) throw new Error(`the UI bundle is wrong: ${problems.join('; ')}`)
   }
   const modules: string[] = []
   const js = bundled.replace(/^\/\/ (\S+\.tsx?)$/gm, (_line, path: string) => {
@@ -252,6 +292,7 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
     return `// ${source}`
   })
   if (entry === 'ui' && !modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the UI bundle has no module markers under packages/assistant/src/ui')
+  if (entry === 'ui' && modules.includes('packages/assistant/src/index.ts')) throw new Error('the UI bundle contains the core entry instead of importing it')
   if (entry === 'index' && modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the core bundle contains UI modules')
   if (modules.length === 0) throw new Error(`the ${entry} bundle has no module markers`)
   writeFileSync(outFile, js)
