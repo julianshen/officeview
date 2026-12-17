@@ -222,6 +222,28 @@ describe('session: the running show', () => {
     session.dispose()
   })
 
+  it('disposing from the prompt-close notification leaves no summon listener behind', async () => {
+    const v = deckViewer()
+    const agent: Agent = async function* ({ tools }) {
+      await tools.run('slideshow', { action: 'start' })
+      yield 'on'
+    }
+    const session = createAssistantSession({ viewer: v.ref, agent })
+    await flush()
+    session.send('present')
+    await flush()
+    expect(session.slideshowPrompt()).not.toBeNull()
+    session.subscribe(() => {
+      if (session.slideshowPrompt() === null) session.dispose()
+    })
+    const show = fakeShow()
+    v.show.current = show
+    v.emit({ type: 'slideshow', state: 'started' })
+    await flush()
+    expect(show.summoners()).toBe(0)
+    expect(session.show()).toBeNull()
+  })
+
   it('keeps one controller listener for the document and the show', async () => {
     const v = deckViewer()
     const session = createAssistantSession({ viewer: v.ref, agent: says('a') })
@@ -754,6 +776,49 @@ describe('in-show callout: a held Esc', () => {
     expect(show.running()).toBe(false)
   })
 
+  it('a show that ends mid-hold releases the hold: later Escape repeats are not swallowed', async () => {
+    const { v, show } = await summoned()
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    await endShow(v, show)
+    const seen: boolean[] = []
+    document.body.addEventListener('keydown', (event) => seen.push(event.defaultPrevented))
+    expect(fireEvent.keyDown(document.body, { key: 'Escape', repeat: true })).toBe(true)
+    expect(seen).toEqual([false])
+  })
+
+  it('disposing the assistant mid-hold releases the hold', async () => {
+    const v = deckViewer()
+    const { unmount } = await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    unmount()
+    expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(true)
+  })
+
+  it('a missed keyup ends the hold once the repeats stop for 1.5 s', async () => {
+    const { show } = await summoned()
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(false)
+      vi.advanceTimersByTime(1000)
+      expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(false)
+      vi.advanceTimersByTime(1000)
+      expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(false)
+      vi.advanceTimersByTime(1500)
+      expect(show.running()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(fireEvent.keyDown(show.host, { key: 'Escape', repeat: true })).toBe(true)
+    expect(show.running()).toBe(false)
+  })
+
   it('hiding without Esc leaves the next Esc alone', async () => {
     const { show } = await summoned()
     fireEvent.click(within(callout(show)).getByRole('button', { name: 'Hide assistant' }))
@@ -884,6 +949,39 @@ describe('in-show Esc under full screen', () => {
     expect(show.running()).toBe(true)
     expect(calls).toEqual(['lock Escape'])
     fireEvent.keyUp(show.host, { key: 'Escape' })
+    expect(calls).toEqual(['lock Escape', 'unlock'])
+  })
+
+  it('an old Esc hold does not release the lock of a callout reopened meanwhile', async () => {
+    const calls = stubKeyboard()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    await summon(show)
+    expect(callout(show)).toBeTruthy()
+    fireEvent.keyUp(show.host, { key: 'Escape' })
+    expect(calls).toEqual(['lock Escape'])
+    fireEvent.click(within(callout(show)).getByRole('button', { name: 'Hide assistant' }))
+    await settle()
+    expect(calls).toEqual(['lock Escape', 'unlock'])
+  })
+
+  it('a show that ends mid-hold releases the lock', async () => {
+    const calls = stubKeyboard()
+    const v = deckViewer()
+    await mount(<OfficeAssistant viewer={v.ref} agent={says('a')} />)
+    const show = fakeShow()
+    fullScreen(show.host)
+    await startShow(v, show)
+    await summon(show)
+    fireEvent.keyDown(calloutInput(show), { key: 'Escape' })
+    await settle()
+    await endShow(v, show)
     expect(calls).toEqual(['lock Escape', 'unlock'])
   })
 

@@ -62,75 +62,114 @@ function isComposing(event: { readonly keyCode: number; readonly isComposing?: b
   return event.isComposing === true || event.keyCode === 229
 }
 
+/** Who needs the document's Keyboard Lock: open callouts in full screen and Esc holds. It is released when none does. */
+interface LockLedger {
+  readonly owners: Set<object>
+  locked: boolean
+}
+
+const ledgers = new WeakMap<Document, LockLedger>()
+
+function ledgerOf(doc: Document): LockLedger {
+  let ledger = ledgers.get(doc)
+  if (!ledger) {
+    ledger = { owners: new Set(), locked: false }
+    ledgers.set(doc, ledger)
+  }
+  return ledger
+}
+
+function takeLock(doc: Document, owner: object): void {
+  const ledger = ledgerOf(doc)
+  ledger.owners.add(owner)
+  const keyboard = keyboardOf(doc)
+  if (ledger.locked || typeof keyboard?.lock !== 'function') return
+  ledger.locked = true
+  try {
+    keyboard.lock(['Escape']).catch(() => undefined)
+  } catch {
+    ledger.locked = false
+  }
+}
+
+function dropLock(doc: Document, owner: object): void {
+  const ledger = ledgerOf(doc)
+  ledger.owners.delete(owner)
+  if (ledger.owners.size > 0 || !ledger.locked) return
+  ledger.locked = false
+  keyboardOf(doc)?.unlock?.()
+}
+
+/** How long a held Esc may go without a repeat before its hold ends on its own (a keyup that never came). */
+export const ESCAPE_HOLD_IDLE_MS = 1500
+
+/**
+ * Called when an Esc hides the callout. Until that Esc is released, its auto-repeats are stopped on the layer's
+ * document before the show host hears them (the host would end the show), and the Keyboard Lock stays on if the
+ * callout held it. The hold ends on a fresh Esc keydown, the Esc keyup, the window losing focus, the show ending or
+ * the session going (the layer leaves the document, or the session has no show), or ESCAPE_HOLD_IDLE_MS without a repeat.
+ */
+function holdEscape(layer: HTMLElement, session: AssistantSession): void {
+  const doc = layer.ownerDocument
+  const win = doc.defaultView
+  const owner = {}
+  if (ledgerOf(doc).locked) ledgerOf(doc).owners.add(owner)
+  let idle: ReturnType<typeof setTimeout> | undefined
+  const gone = () => !layer.isConnected || session.show() === null
+  const release = () => {
+    doc.removeEventListener('keydown', onKeyDown, true)
+    doc.removeEventListener('keyup', onKeyUp, true)
+    win?.removeEventListener('blur', release)
+    if (idle !== undefined) clearTimeout(idle)
+    off()
+    dropLock(doc, owner)
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!isEscape(event)) return
+    if (!event.repeat || gone()) {
+      release()
+      return
+    }
+    event.stopPropagation()
+    event.stopImmediatePropagation()
+    event.preventDefault()
+    if (idle !== undefined) clearTimeout(idle)
+    idle = setTimeout(release, ESCAPE_HOLD_IDLE_MS)
+  }
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (isEscape(event)) release()
+  }
+  const off = session.subscribe(() => {
+    if (gone()) release()
+  })
+  doc.addEventListener('keydown', onKeyDown, true)
+  doc.addEventListener('keyup', onKeyUp, true)
+  win?.addEventListener('blur', release)
+  idle = setTimeout(release, ESCAPE_HOLD_IDLE_MS)
+}
+
 /**
  * While the layer is inside the full-screen element, asks the browser to deliver Esc to the page (Keyboard Lock), so
  * the callout's Esc does not leave full screen and end the show; a held Esc still leaves. Released when full screen
- * ends or the callout goes. A browser without the API, or one that refuses, leaves Esc to full screen.
- *
- * Returns `holdEscape`, called when an Esc hides the callout: until that Esc is released, its auto-repeats are stopped
- * on the document before the show host hears them (the host would end the show), and the lock stays on. A fresh Esc
- * keydown, the Esc keyup or the window losing focus ends the hold.
+ * ends or the callout goes, unless an Esc hold still needs it. A browser without the API, or one that refuses, leaves
+ * Esc to full screen.
  */
-function useEscapeLock(layer: HTMLElement): () => void {
-  const hold = useRef<() => void>(() => undefined)
+function useEscapeLock(layer: HTMLElement): void {
   useClientLayoutEffect(() => {
     const doc = layer.ownerDocument
-    let locked = false
-    let held = false
-    const unlock = () => {
-      if (!locked) return
-      locked = false
-      keyboardOf(doc)?.unlock?.()
-    }
+    const owner = {}
     const update = () => {
-      const keyboard = keyboardOf(doc)
       const full = doc.fullscreenElement
-      const wanted = full != null && full.contains(layer)
-      if (wanted && !locked && typeof keyboard?.lock === 'function') {
-        locked = true
-        try {
-          keyboard.lock(['Escape']).catch(() => undefined)
-        } catch {
-          locked = false
-        }
-      } else if (!wanted) unlock()
+      if (full != null && full.contains(layer)) takeLock(doc, owner)
+      else dropLock(doc, owner)
     }
     update()
     doc.addEventListener('fullscreenchange', update)
-    hold.current = () => {
-      if (held) return
-      held = true
-      const win = doc.defaultView
-      const release = () => {
-        doc.removeEventListener('keydown', onKeyDown, true)
-        doc.removeEventListener('keyup', onKeyUp, true)
-        win?.removeEventListener('blur', release)
-        unlock()
-      }
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (!isEscape(event)) return
-        if (!event.repeat) {
-          release()
-          return
-        }
-        event.stopPropagation()
-        event.stopImmediatePropagation()
-        event.preventDefault()
-      }
-      const onKeyUp = (event: KeyboardEvent) => {
-        if (isEscape(event)) release()
-      }
-      doc.addEventListener('keydown', onKeyDown, true)
-      doc.addEventListener('keyup', onKeyUp, true)
-      win?.addEventListener('blur', release)
-    }
     return () => {
       doc.removeEventListener('fullscreenchange', update)
-      hold.current = () => undefined
-      if (!held) unlock()
+      dropLock(doc, owner)
     }
   }, [layer])
-  return () => hold.current()
 }
 
 /**
@@ -145,7 +184,7 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useAssistantStyles(rootRef)
-  const holdEscape = useEscapeLock(layer)
+  useEscapeLock(layer)
   const titleId = useId()
   const [draft, setDraft] = useState('')
 
@@ -183,7 +222,7 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
       session.setTyping(false)
       return
     }
-    holdEscape()
+    holdEscape(layer, session)
     hide()
   }
   const onInputKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {

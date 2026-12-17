@@ -333,6 +333,14 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     emit()
   }
 
+  function runningShow(): ViewerShow | null {
+    try {
+      return watch.watched()?.slideshow() ?? null
+    } catch {
+      return null
+    }
+  }
+
   /**
    * Follows the watched controller's running show. A show that has both `layer` and `onSummon` is offered: one summon
    * listener is registered on it (toggling the callout) until it ends, another show runs, or the session goes. Checked
@@ -341,13 +349,11 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
    */
   function followShow(): void {
     if (disposed) return
-    let next: ViewerShow | null
-    try {
-      next = watch.watched()?.slideshow() ?? null
-    } catch {
-      next = null
+    let next = runningShow()
+    if (next && prompt) {
+      prompt.showStarted()
+      if (disposed || runningShow() !== next) return
     }
-    if (next) prompt?.showStarted()
     const summon = next && typeof next.layer === 'function' && typeof next.onSummon === 'function' ? next.onSummon.bind(next) : null
     if (!summon) next = null
     if (next === (stage?.show ?? null)) return

@@ -304,7 +304,8 @@ the show then covers the assistant until it ends.
 - **`viewer` must be a stable ref** (from `useRef`, or `createRef` held in state). A different ref object starts a new
   conversation, so an inline `{ current: handle }` would start one on every render of the parent. A host that makes a
   handle point at a different viewer must remount the assistant (or give it a new ref); otherwise a "Start slideshow"
-  prompt already open can start the new viewer at the old deck's slide index.
+  prompt already open can start the new viewer at the old deck's slide index, and a show on the old viewer can settle
+  the new viewer's open prompt as started.
 - **Changing `limits` starts a new conversation.** `limits` is compared by value, so an equal inline object is fine;
   a changed value recreates the session and the conversation is gone.
 - **During a slideshow** the show covers the floating assistant; the person summons it into the show (see
