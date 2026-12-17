@@ -1339,3 +1339,106 @@ describe('codex fix round 3', () => {
     expect(opened).toBe(0)
   })
 })
+
+describe('codex fix round 4', () => {
+  function scripted(a: FakeViewer) {
+    const queue: Array<Promise<ViewerController>> = []
+    const ref = {
+      current: { controller: () => queue.shift() ?? Promise.resolve(a.controller) } as unknown as OfficeViewerHandle,
+    }
+    return { ref, next: (answer: Promise<ViewerController>) => queue.push(answer) }
+  }
+  const never = () => new Promise<ViewerController>(() => undefined)
+
+  it('a dispose from the subscriber that sees the remembered marker stops send() from starting a turn', async () => {
+    const a = fakeViewer()
+    const { ref, next } = scripted(a)
+    const clock = manualClock()
+    const agent = vi.fn(async () => 'ok')
+    const session = createAssistantSession({ viewer: ref, agent, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    next(never())
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.send('two')
+    await flush()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    session.subscribe(() => {
+      if (session.messages().filter((m) => m.role === 'event').length === 2) session.dispose()
+    })
+    session.send('three')
+    await flush()
+    expect(agent).toHaveBeenCalledTimes(2)
+    expect(session.running()).toBe(false)
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+  })
+
+  it('a redundant remembered change does not crowd out a later one', async () => {
+    const a = fakeViewer()
+    const { ref, next } = scripted(a)
+    const clock = manualClock()
+    const session = createAssistantSession({ viewer: ref, agent: async () => 'ok', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+    session.send('one')
+    await flush()
+    next(never())
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    const pending = deferred<ViewerController>()
+    next(pending.promise)
+    session.send('two')
+    await flush()
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    pending.resolve(a.controller)
+    await flush()
+    expect(session.running()).toBe(false)
+    a.emit({ type: 'document', source: 'user' })
+    await flush()
+    clock.advance(1000)
+    await flush()
+    expect(session.messages().map((m) => m.role)).toEqual(['user', 'assistant', 'event', 'user', 'assistant', 'event'])
+  })
+
+  it('a Stop from the step subscriber keeps the tool from running', async () => {
+    const v = fakeViewer()
+    const { session } = setup(v, async ({ tools }) => {
+      await tools.run('get_outline', {})
+      return 'ok'
+    })
+    session.subscribe(() => {
+      if (session.running() && lastAssistant(session).parts.some((p) => p.type === 'step')) session.stop()
+    })
+    session.send('x')
+    await flush()
+    expect(lastAssistant(session).status).toBe('stopped')
+    expect(v.calls.outline).toEqual([])
+  })
+
+  it('handles the rejection of a reply promise abandoned while its iterator getter stops the turn', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const holder: { session?: AssistantSession } = {}
+      const late = deferred<string>()
+      Object.defineProperty(late.promise, Symbol.asyncIterator, {
+        get() {
+          holder.session?.stop()
+          return undefined
+        },
+      })
+      const { session } = setup(fakeViewer(), () => late.promise)
+      holder.session = session
+      session.send('x')
+      await flush()
+      late.reject(new Error('late'))
+      await flush()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(lastAssistant(session).status).toBe('stopped')
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+})

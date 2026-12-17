@@ -155,10 +155,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
   /** The controller watched when the pending reacquisition began (or after the hand-off it reported). */
   let reacquiredFrom: ViewerController | undefined
   /**
-   * A `document` event from the watched controller arrived while a reacquisition was pending: the entry it came after
-   * (null when there was none), or undefined when no change is remembered.
+   * Where each `document` event from the watched controller that arrived while a reacquisition was pending happened:
+   * the entry it came after (null when there was none).
    */
-  let remembered: Entry | null | undefined
+  let remembered: (Entry | null)[] = []
   /** Timers that stop a stalled reacquisition from hiding later changes after CONTROLLER_WAIT_MS. */
   const reacquireTimers = new Set<ReturnType<typeof setTimeout>>()
   /** The user entry of the send whose controller acquisition is still pending. */
@@ -214,12 +214,14 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     emit()
   }
 
-  /** Adds the marker of a remembered change, where the change happened. */
+  /** Adds the markers of the remembered changes, each where it happened (none right after a marker). */
   function placeRemembered(): void {
-    if (remembered === undefined) return
-    const after = remembered
-    remembered = undefined
-    addMarkerAfter(after)
+    const points = remembered
+    remembered = []
+    for (const after of points) {
+      if (disposed) return
+      addMarkerAfter(after)
+    }
   }
 
   /**
@@ -234,14 +236,17 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
     if (reacquiring > 0) {
       const watching = watch.watched()
       if (watching !== reacquiredFrom) reacquiredFrom = watching
-      else if (remembered === undefined) remembered = changePoint()
+      else {
+        const point = changePoint()
+        if (!remembered.includes(point)) remembered.push(point)
+      }
       return
     }
     addMarkerAfter(changePoint())
     if (disposed) return
     reacquiring += 1
     reacquiredFrom = watch.watched()
-    remembered = undefined
+    remembered = []
     let counted = true
     const uncount = () => {
       if (!counted) return
@@ -487,7 +492,10 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
         return
       }
       const factory = iteratorFactory(reply)
-      if (!live(turn)) return
+      if (!live(turn)) {
+        swallow(reply)
+        return
+      }
       if (factory) {
         const iterator = factory.call(reply)
         turn.iterator = iterator
@@ -533,6 +541,7 @@ export function createAssistantSession(opts: AssistantSessionOptions): Assistant
       const turn: Turn = { signal: new AbortController(), parts: [], status: 'running' }
       const user: Entry = { role: 'user', text }
       placeRemembered()
+      if (disposed || current) return
       current = turn
       entries.push(user, { role: 'assistant', turn })
       sending = user
