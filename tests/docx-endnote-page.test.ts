@@ -122,3 +122,13 @@ describe.each([
     expect(pages[0].diagnostics ?? []).not.toContain('endnote-overflow')
   })
 })
+
+describe('endnote page: a picture in front of the text', () => {
+  it('a picture in front of the text does not move the endnotes', async () => {
+    const inFront = floatingPicture(580, 30, true).replace('behindDoc="1"', 'behindDoc="0"')
+    // above a footnote: counted as body, the picture would leave the endnotes no room
+    const front = layoutDocx(await endnoteDocument(paragraph(inFront + run('Body') + footnoteReference + endnoteReference), true), measure)
+    const plain = layoutDocx(await endnoteDocument(paragraph(run('Body') + footnoteReference + endnoteReference), true), measure)
+    expect(endnoteTop(front[0])).toBe(endnoteTop(plain[0]))
+  })
+})
