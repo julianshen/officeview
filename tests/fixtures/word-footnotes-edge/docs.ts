@@ -214,9 +214,11 @@ export function edgeDocx(doc: EdgeDoc, contsepHalfPoints = CONTSEP_HALF_POINTS):
 /**
  * Item 2's sweep document: one 50-line section with a `noteLines`-line footnote at `refLine` and a 1-line footnote at
  * the line after it, whose continuation separator paragraph is `contsepHalfPoints` in size. With `tailPt`, the first
- * footnote ends with a line that tall.
+ * footnote ends with a line that tall. With `nextBottomTwips`, a 20-line next-page section with that bottom margin
+ * follows, so the note room shrinks after the first section (item 2b).
  */
-export function sweepDocx(contsepHalfPoints: number, refLine: number, noteLines: number, tailPt?: number): Promise<Uint8Array> {
-  const c: EdgeCase = { letter: 'S', sections: [{ start: 'nextPage', lines: 50, notes: { [refLine]: noteLines, [refLine + 1]: 1 }, ...(tailPt === undefined ? {} : { noteTails: { [refLine]: tailPt } }) }] }
+export function sweepDocx(contsepHalfPoints: number, refLine: number, noteLines: number, tailPt?: number, nextBottomTwips?: number): Promise<Uint8Array> {
+  const first: EdgeSection = { start: 'nextPage', lines: 50, notes: { [refLine]: noteLines, [refLine + 1]: 1 }, ...(tailPt === undefined ? {} : { noteTails: { [refLine]: tailPt } }) }
+  const c: EdgeCase = { letter: 'S', sections: nextBottomTwips === undefined ? [first] : [first, { start: 'nextPage', lines: 20, bottomTwips: nextBottomTwips }] }
   return pack(build([c]), contsepHalfPoints)
 }

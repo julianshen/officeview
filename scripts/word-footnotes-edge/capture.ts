@@ -3,8 +3,9 @@
  *   bun scripts/word-footnotes-edge/capture.ts docx <doc> <out.docx> [contsepHalfPoints]   one document, for Word
  *   (open in Word, save as PDF; swiftc -O scripts/word-page-breaks/lines.swift -o lines; ./lines <pdf> > <lines.txt>)
  *   bun scripts/word-footnotes-edge/capture.ts measure <doc> <lines.txt> <word version>   prints { word, date, pages, lines }
- * `measurements.json` maps each document (main, endnote-fit, endnote-over, contsep) to one printed object. Each line is
- * Word's line text, the 1-based page it is on and the top of its text selection in pt from the page top.
+ * `measurements.json` maps each document (main, title-one, title-default, endnote-fit, endnote-over, contsep) to one
+ * printed object. Each line is Word's line text, the 1-based page it is on and the top of its text selection in pt from
+ * the page top.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { DOCS, edgeDocx, type EdgeDoc } from '../../tests/fixtures/word-footnotes-edge/docs'

@@ -61,13 +61,48 @@ it('a note that fits a page whole is not lost to a taller continuation separator
   expect(lost).toEqual([])
 }, 60_000)
 
+/** Bottom margins of a next-page section after the first, in twips: 2 in and 4 in leave 576 pt and 432 pt of room. */
+const SMALLER_NEXT = [2880, 5760]
+
+/**
+ * Item 2b: a page closed to body for a part of a note that the next page then drops. A carried part fits every page
+ * of its own section, so it can only be dropped where the room shrinks after the section ends: both sweeps are run
+ * again with a smaller next-page section after the first. Text notes (every sixth length) and tall last lines, under
+ * every continuation separator size, lose nothing that fits a page of the first section; item 2b is closed by this
+ * test.
+ */
+it('a smaller section after the note loses no footnote text', async () => {
+  const lost: string[] = []
+  for (const next of SMALLER_NEXT) {
+    for (const contsep of CONTSEPS) {
+      for (let refLine = 30; refLine <= 49; refLine++) {
+        for (let noteLines = 1; noteLines <= 60; noteLines += 6) {
+          if (lostText(await layout(await sweepDocx(contsep, refLine, noteLines, undefined, next)))) lost.push(`next ${next}, ${contsep / 2} pt, line ${refLine}, ${noteLines} lines`)
+        }
+      }
+    }
+    for (const contsep of [24, 48, 72, 96]) {
+      for (let refLine = 30; refLine <= 49; refLine++) {
+        for (const noteLines of [1, 3]) {
+          for (let tailPt = 560; tailPt <= 620; tailPt += 8) {
+            if (BODY_LINE_PT + BAND_PT + noteLines * NOTE_LINE_PT + tailPt > ROOM_PT - 1) continue
+            if (lostText(await layout(await sweepDocx(contsep, refLine, noteLines, tailPt, next)))) lost.push(`next ${next}, ${contsep / 2} pt, line ${refLine}, ${noteLines} lines + ${tailPt} pt`)
+          }
+        }
+      }
+    }
+  }
+  expect(lost).toEqual([])
+}, 120_000)
+
 /**
  * Item 6: a note whose column has no width is reported ('footnote-overflow'). The report belongs on the page its
- * reference line lands on, not on a page the line was only tried on. It does today: the flow's check for a line runs
- * only once the line fits the page's body, and with no column it always passes, so a line that is tried is placed on
- * that page (a line that does not fit is tried again on the next page, whose start clears the notes laid out for the
- * first). Item 6 is closed by this test: a 3000-twip table cell in a section whose margins leave no text column, 60
- * rows, the reference in row 55, which lands on page 2.
+ * reference line lands on, not on a page the line was only tried on. No line reaches that: a note's column is laid out
+ * only for a line or row that fits the page's body (a row that does not fit leaves an empty chunk with no references),
+ * and with no column the check passes, so the line stays on that page; a new page clears the notes laid out before.
+ * Asking the flow first does not change that (checked by swapping the two tests of the table row loop). Item 6 is
+ * closed; this test pins the outcome at the boundary: a 3000-twip table cell in a section whose margins leave no text
+ * column, 60 rows, the reference in row 47, the first row of page 2.
  */
 it('a zero-width column reports its note on the page the line lands on', async () => {
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -75,7 +110,7 @@ it('a zero-width column reports its note on the page the line lands on', async (
   const para = (inner: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${inner}</w:p>`
   const run = (text: string) => `<w:r><w:rPr>${FONT}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
   const reference = `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>`
-  const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${para(run(`R${i}`) + (i === 55 ? reference : ''))}</w:tc></w:tr>`
+  const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${para(run(`R${i}`) + (i === 47 ? reference : ''))}</w:tc></w:tr>`
   const table = `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>${Array.from({ length: 60 }, (_, i) => row(i + 1)).join('')}</w:tbl>`
   const sectPr = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="6120" w:bottom="1440" w:left="6120" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
   const JSZip = (await import('jszip')).default
@@ -88,7 +123,7 @@ it('a zero-width column reports its note on the page the line lands on', async (
   zip.file('word/document.xml', `<w:document xmlns:w="${W}"><w:body>${table}${para(run('end'))}${sectPr}</w:body></w:document>`)
   zip.file('word/footnotes.xml', `<w:footnotes xmlns:w="${W}"><w:footnote w:id="1">${para(run('note one'))}</w:footnote></w:footnotes>`)
   const pages = await layout(await zip.generateAsync({ type: 'uint8array' }))
-  const rowPage = pages.findIndex(page => page.lines.some(line => line.segs.map(seg => seg.text).join('').startsWith('R55')))
+  const rowPage = pages.findIndex(page => page.lines.some(line => line.segs.map(seg => seg.text).join('').startsWith('R47')))
   expect(rowPage).toBe(1)
   expect(pages[1].diagnostics ?? []).toContain('footnote-overflow')
   expect(pages[0].diagnostics ?? []).not.toContain('footnote-overflow')
