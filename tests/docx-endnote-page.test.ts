@@ -247,8 +247,11 @@ describe('endnotes that do not fit', () => {
 })
 
 describe('endnotes that do not fit: tables and lines taller than a page', () => {
-  /** A Letter page document of `bodyLines` body lines, the first referencing endnote 1, which is `endnote` (XML). */
-  async function withEndnote(bodyLines: number, endnote: string) {
+  /**
+   * A Letter page document of `bodyLines` body lines, the first referencing endnote 1, which is `endnote` (XML); with
+   * `separators`, the endnotes part also holds those notes (XML).
+   */
+  async function withEndnote(bodyLines: number, endnote: string, separators = '') {
     const enRef = `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="1"/></w:r>`
     const body = Array.from({ length: bodyLines }, (_, i) => paragraph(run(`B${String(i + 1).padStart(2, '0')} body line`) + (i === 0 ? enRef : ''))).join('')
     const zip = new JSZip()
@@ -256,7 +259,7 @@ describe('endnotes that do not fit: tables and lines taller than a page', () => 
     zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
     zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdEn" Type="${REL}/endnotes" Target="endnotes.xml"/></Relationships>`)
     zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
-    zip.file('word/endnotes.xml', `<w:endnotes ${NS}><w:endnote w:id="1">${endnote}</w:endnote></w:endnotes>`)
+    zip.file('word/endnotes.xml', `<w:endnotes ${NS}>${separators}<w:endnote w:id="1">${endnote}</w:endnote></w:endnotes>`)
     return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
   }
   const rowsShown = (pages: PageLayout[]) => pages.flatMap(page => (page.endnotes?.lines ?? []).flatMap(line => /^row (\d+)$/.exec(textOf(line))?.[1] ?? []).map(Number))
@@ -282,5 +285,17 @@ describe('endnotes that do not fit: tables and lines taller than a page', () => 
     expect(pages).toHaveLength(1)
     expect(endnoteLabelsByPage(pages)).toEqual([allLabels('e1', 3)])
     expect(pages[0].diagnostics ?? []).toContain('endnote-overflow')
+  })
+
+  it('an endnote that fits under the body is kept, however tall the continuation separator', async () => {
+    // a 100 pt endnote line fits the body page under the normal separator; a 600 pt continuation separator would leave
+    // a later page no room for it, but no later page is needed (Codex review of #197)
+    const exact = (pt: number) => `<w:spacing w:before="0" w:after="0" w:line="${pt * 20}" w:lineRule="exact"/>`
+    const separators = `<w:endnote w:type="separator" w:id="-1"><w:p><w:pPr>${exact(12)}</w:pPr><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr>${exact(600)}</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>`
+    const tall = `<w:p><w:pPr>${exact(100)}</w:pPr>${run('tall line')}</w:p>`
+    const pages = layoutDocx(await withEndnote(3, tall, separators), measure)
+    expect(pages).toHaveLength(1)
+    expect((pages[0].endnotes?.lines ?? []).map(textOf).join('')).toContain('tall line')
+    expect(pages[0].diagnostics ?? []).not.toContain('endnote-overflow')
   })
 })

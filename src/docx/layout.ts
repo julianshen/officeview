@@ -2263,10 +2263,13 @@ function attachEndnotes(
   const scratch: PageLayout = { widthPx: 0, heightPx: 0, lines: [], tables: [], images: [] }
   const laid = layoutNoteBlocks(noteBlocks, scratch, margin, contentWidth, Number.POSITIVE_INFINITY, 0, measure, endnoteDefaults(defaults), imageIndex, math)
   if (laid.tableOverflow) pushNoteOverflow(first, 'endnote-overflow')
-  // the room of a later page of the section, which holds nothing else
+  // the endnote page's room under its body (normal separator), and that of a later page of the section, which holds
+  // nothing else (continuation separator): a unit taller than both can never be shown
+  const firstTop = where.areaTopPx(first)
+  const firstRoom = (firstTop === undefined ? noteBottomPx(first) : Math.min(noteBottomPx(first), firstTop)) - startY
   const emptyRoom = noteBottomPx(first) - (where.contentTops.get(first) ?? 0) - where.continuedBandPx
   const units = endnoteUnits(laid.entries).filter(unit => {
-    const fits = unit.heightPx <= emptyRoom + NOTE_EPSILON_PX
+    const fits = unit.heightPx <= Math.max(firstRoom, emptyRoom) + NOTE_EPSILON_PX
     if (!fits) pushNoteOverflow(first, 'endnote-overflow')
     return fits
   })
