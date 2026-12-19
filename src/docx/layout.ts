@@ -2201,14 +2201,48 @@ interface EndnotePages {
   continuedBandPx: number
 }
 
-/** An endnote line, or a whole endnote table: what a page's endnotes take, or leave for the next page, as one piece. */
-interface EndnoteUnit { entries: NoteEntry[]; top: number; heightPx: number; table?: NoteTable }
+/**
+ * An endnote line, or one row of an endnote table: what a page's endnotes take, or leave for the next page, as one
+ * piece. A row keeps its table's laid-out box and its index in it.
+ */
+interface EndnoteUnit { entries: NoteEntry[]; top: number; heightPx: number; row?: { table: NoteTable; index: number } }
+
+/** The units of laid-out endnote entries: each line, and each table row with the lines that start in it. */
+function endnoteUnits(entries: NoteEntry[]): EndnoteUnit[] {
+  const units: EndnoteUnit[] = []
+  const seen = new Set<NoteTable>()
+  for (const entry of entries) {
+    const table = entry.table
+    if (table === undefined) {
+      units.push({ entries: [entry], top: entry.line.yPx, heightPx: entry.line.heightPx })
+      continue
+    }
+    if (seen.has(table)) continue
+    seen.add(table)
+    const rows = table.box.rows
+    const rowOf = (line: LineBox) => {
+      const index = rows.findIndex(row => line.yPx - table.box.yPx < row.yPx + row.heightPx - NOTE_EPSILON_PX)
+      return index < 0 ? rows.length - 1 : index
+    }
+    const own = entries.filter(e => e.table === table)
+    rows.forEach((row, index) => units.push({ entries: own.filter(e => rowOf(e.line) === index), top: table.box.yPx + row.yPx, heightPx: row.heightPx, row: { table, index } }))
+  }
+  return units
+}
+
+/** The rows of `table` taken on one page, from `units` (in order), as a box at `topPx`. */
+function endnoteTableBox(table: NoteTable, units: EndnoteUnit[], topPx: number): TableBox {
+  const rows = units.map(u => table.box.rows[u.row!.index])
+  const dy = -rows[0].yPx
+  return { ...table.box, yPx: topPx, rows: rows.map(row => ({ ...row, yPx: row.yPx + dy, cells: row.cells.map(cell => ({ ...cell, yPx: cell.yPx + dy })) })) }
+}
 
 /**
  * The endnotes go on `pages[at]` under its body, stacked: they end at its content bottom (the footer line or the bottom
  * margin without footnotes) or, above footnotes, at the top of their separator band. Those that don't fit continue on
  * the pages after it, from the top of their text column and stacked the same way (owner, 2026-12-18), on new pages
- * once the document's pages run out. A unit taller than the room of a page holding nothing else is reported.
+ * once the document's pages run out; a table goes on by rows. A unit taller than an empty page's room is reported on
+ * the endnote page and left out.
  */
 function attachEndnotes(
   pages: PageLayout[],
@@ -2229,18 +2263,23 @@ function attachEndnotes(
   const scratch: PageLayout = { widthPx: 0, heightPx: 0, lines: [], tables: [], images: [] }
   const laid = layoutNoteBlocks(noteBlocks, scratch, margin, contentWidth, Number.POSITIVE_INFINITY, 0, measure, endnoteDefaults(defaults), imageIndex, math)
   if (laid.tableOverflow) pushNoteOverflow(first, 'endnote-overflow')
-  const units: EndnoteUnit[] = []
-  for (const entry of laid.entries) {
-    const last = units.at(-1)
-    if (entry.table !== undefined && last?.table === entry.table) last.entries.push(entry)
-    else if (entry.table !== undefined) units.push({ entries: [entry], top: entry.table.box.yPx, heightPx: entry.table.heightPx, table: entry.table })
-    else units.push({ entries: [entry], top: entry.line.yPx, heightPx: entry.line.heightPx })
-  }
+  // the room of a later page of the section, which holds nothing else
+  const emptyRoom = noteBottomPx(first) - (where.contentTops.get(first) ?? 0) - where.continuedBandPx
+  const units = endnoteUnits(laid.entries).filter(unit => {
+    const fits = unit.heightPx <= emptyRoom + NOTE_EPSILON_PX
+    if (!fits) pushNoteOverflow(first, 'endnote-overflow')
+    return fits
+  })
 
   let next = 0
   let shown = false
+  const made = new Set<PageLayout>()
   for (let index = at; next < units.length; index++) {
-    const page = pages[index] ?? where.pageAfter()
+    let page = pages[index]
+    if (page === undefined) {
+      page = where.pageAfter()
+      made.add(page)
+    }
     const top = index === at ? startY : (where.contentTops.get(page) ?? startY) + where.continuedBandPx
     const footnoteTop = where.areaTopPx(page)
     const bottomY = footnoteTop === undefined ? noteBottomPx(page) : Math.min(noteBottomPx(page), footnoteTop)
@@ -2248,30 +2287,40 @@ function attachEndnotes(
     let end = next
     while (end < units.length && top + height + units[end].heightPx <= bottomY + NOTE_EPSILON_PX) height += units[end++].heightPx
     if (end === next) {
-      // nothing fits here: a later page may take it, unless this one has nothing else on it to make way
-      const empty = index !== at && footnoteTop === undefined && !pageHoldsBody(page)
-      if (empty) {
-        pushNoteOverflow(page, 'endnote-overflow')
+      // nothing fits here: a later page takes it, unless this one has nothing else on it either (a page of its own,
+      // smaller than the section's); then it is reported and the page tried again with the next unit
+      if (made.has(page)) {
+        pushNoteOverflow(first, 'endnote-overflow')
         next++
+        index--
       }
       continue
     }
     const lines: LineBox[] = []
     let y = Math.max(bottomY - height, top)
-    for (const unit of units.slice(next, end)) {
+    const taken = units.slice(next, end)
+    for (const [i, unit] of taken.entries()) {
       const dy = y - unit.top
       for (const e of unit.entries) {
         lines.push(shiftLineY(e.line, dy))
         for (const box of e.images) page.images.push({ ...box, yPx: box.yPx + dy, clip: shiftedImageClip(box.clip, 0, dy) })
       }
-      if (unit.table) page.tables.push({ ...unit.table.box, yPx: unit.table.box.yPx + dy })
+      // a table's rows on this page make one box, from its first row here
+      const table = unit.row?.table
+      if (table && taken[i - 1]?.row?.table !== table) {
+        let k = i
+        while (k < taken.length && taken[k].row?.table === table) k++
+        page.tables.push(endnoteTableBox(table, taken.slice(i, k), y))
+      }
       y += unit.heightPx
     }
     // Word marks endnotes continued from an earlier page by a separator as wide as the text column
-    page.endnotes = { lines, separator: { xPx: margin, yPx: lines[0].yPx - 6, widthPx: shown ? contentWidth : 144 } }
+    if (lines.length > 0) page.endnotes = { lines, separator: { xPx: margin, yPx: lines[0].yPx - 6, widthPx: shown ? contentWidth : 144 } }
     shown = true
     next = end
   }
+  // a page made for endnotes that took none is not kept
+  while (made.has(pages[pages.length - 1]) && pages[pages.length - 1].endnotes === undefined && pages[pages.length - 1].tables.length === 0) pages.pop()
 }
 
 const HIGHLIGHT_CSS: Record<string, string> = {
