@@ -42,10 +42,10 @@ const BAND_PT = 13.8
 /**
  * Item 2a reaches with a tall last note line: one that fits under the normal separator but not under a taller
  * continuation separator. A note whose whole height, with its reference line, fits a page under the normal separator
- * can always be shown by moving that line to the next page; such a note must not be lost. Today it is with a 48 pt
- * continuation separator and a 593–608 pt last line (case S of the Word capture). Task 8 makes this pass.
+ * must not be lost. It was, with a 48 pt continuation separator and a 593–608 pt last line; Word 16.115 (case S of the
+ * edge capture) keeps the reference line and continues that line on the next page under the normal separator.
  */
-it.fails('a note that fits a page whole is not lost to a taller continuation separator', async () => {
+it('a note that fits a page whole is not lost to a taller continuation separator', async () => {
   const lost: string[] = []
   for (const contsep of [24, 48, 72, 96]) {
     for (let refLine = 30; refLine <= 49; refLine++) {

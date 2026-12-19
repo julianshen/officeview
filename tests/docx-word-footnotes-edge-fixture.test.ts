@@ -115,8 +115,16 @@ function mismatch(c: EdgeCase, word: WordLine, wordStart: number, placed: Map<st
   return undefined
 }
 
-/** Cases whose layout differs from Word's today. Each fix removes its letter; the ratchet test below enforces that. */
-const OPEN = new Set<string>(['C', 'H', 'U', 'S'])
+/**
+ * Cases whose layout differs from Word's, left documented with Word's capture as evidence; a fix removes its letter, and
+ * the ratchet test below enforces that:
+ * - C (item 3): Word applies a continuous section's larger bottom margin from the next page, keeping the old bottom on
+ *   the page it starts on; we apply it at once, in documents without footnotes too (owner, 2026-12-19: a page-geometry
+ *   follow-up, outside the footnote flow).
+ * - H (item 4) and U (item 5b): Word places a note taller than the room under the page's header on a page of its own and
+ *   draws its separator through the header text (main p5, title-default p3); matching that would overlap text.
+ */
+const OPEN = new Set<string>(['C', 'H', 'U'])
 
 describe('edge-case layout matches Word 16.115', () => {
   for (const doc of docsWithCases) {

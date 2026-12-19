@@ -1892,18 +1892,25 @@ function createFootnoteFlow(
     return units
   }
   const report = (units: NoteUnit[]) => { for (const unit of units) pushNoteOverflow(unit.fromPage, 'footnote-overflow') }
-  const bandFor = (unit: NoteUnit) => shown.has(unit.noteId) ? continuedBandPx : bandPx
   const room = () => placed.length === 0 ? 0 : (continuedArea ? continuedBandPx : bandPx) + placed.reduce((h, u) => h + u.heightPx, 0)
   /**
    * Taller, under the separator band `band` it takes when it opens a page's note area, than the note room of every
    * page from here on: it can never be placed.
    */
   const tooTall = (unit: NoteUnit, band: number) => unit.heightPx + band > roomFromHere + NOTE_EPSILON_PX
+  /**
+   * The band a unit takes when it opens a page's note area: the continuation separator's once its note is shown. A part
+   * too tall for every room under a continuation separator taller than the normal one takes the normal separator
+   * (Word 16.115, case S of the edge capture: a 600 pt part goes on under a 144 pt rule, not the 48 pt continuation
+   * separator, which leaves it no room).
+   */
+  const continues = (unit: NoteUnit) => shown.has(unit.noteId) && !(continuedBandPx > bandPx && tooTall(unit, continuedBandPx))
+  const bandFor = (unit: NoteUnit) => continues(unit) ? continuedBandPx : bandPx
   /** Whether `unit` fits below a body that ends at `bodyEndPx`, after the units already placed. */
   const unitFits = (unit: NoteUnit, bodyEndPx: number) =>
     bodyEndPx + room() + (placed.length === 0 ? bandFor(unit) : 0) + unit.heightPx <= area.bottomPx + NOTE_EPSILON_PX
   const add = (unit: NoteUnit) => {
-    if (placed.length === 0) continuedArea = shown.has(unit.noteId)
+    if (placed.length === 0) continuedArea = continues(unit)
     placed.push(unit)
     shown.add(unit.noteId)
   }
