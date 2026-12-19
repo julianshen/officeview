@@ -39,6 +39,8 @@ export interface EdgeSection {
    * some pages' note room, labelled like the first line of a footnote.
    */
   tallNotes?: Record<number, number>
+  /** Body line → the footnote there ends with a second paragraph: one line this many pt tall (exact line spacing). */
+  noteTails?: Record<number, number>
 }
 export interface EdgeCase { letter: string; sections: EdgeSection[] }
 export type EdgeDoc = 'main' | 'title-one' | 'title-default' | 'endnote-fit' | 'endnote-over' | 'contsep'
@@ -84,7 +86,12 @@ export const DOCS: Record<EdgeDoc, EdgeCase[]> = {
   'endnote-over': [
     { letter: 'F', sections: [{ start: 'nextPage', lines: 40, notes: { 5: 2 }, endnotes: { 10: 3, 20: 20 } }] },
   ],
-  contsep: [],
+  // Item 2a (written with a 48 pt continuation separator): a 1-line note from line 31 that ends with a 600 pt line. The
+  // tall line fits a page under the 13.8 pt normal separator, but not under the continuation separator, so continued
+  // on the next page it is dropped; with its reference line moved to the next page, the whole note fits there.
+  contsep: [
+    { letter: 'S', sections: [{ start: 'nextPage', lines: 50, notes: { 31: 1, 32: 1 }, noteTails: { 31: 600 } }] },
+  ],
 }
 
 /** The body line labels of a case, in order. */
@@ -96,8 +103,11 @@ export const bodyLabels = (c: EdgeCase) => {
 export const noteLabels = (c: EdgeCase, kind: 'n' | 'e') => c.sections.flatMap(s =>
   Object.entries((kind === 'n' ? s.notes : s.endnotes) ?? {}).flatMap(([line, count]) =>
     Array.from({ length: count }, (_, i) => noteLabel(kind, c.letter, Number(line), i + 1))))
-/** The labels of a case's tall note lines. */
-export const tallNoteLabels = (c: EdgeCase) => c.sections.flatMap(s => Object.keys(s.tallNotes ?? {}).map(line => noteLabel('n', c.letter, Number(line), 1)))
+/** The labels of a case's tall note lines (tall notes, and the tall last lines of notes). */
+export const tallNoteLabels = (c: EdgeCase) => c.sections.flatMap(s => [
+  ...Object.keys(s.tallNotes ?? {}).map(line => noteLabel('n', c.letter, Number(line), 1)),
+  ...Object.keys(s.noteTails ?? {}).map(line => noteLabel('n', c.letter, Number(line), (s.notes?.[Number(line)] ?? 0) + 1)),
+])
 
 const PG_SIZE = '<w:pgSz w:w="12240" w:h="15840"/>'
 const pgMar = (bottom = 1440) => `<w:pgMar w:top="1440" w:right="1440" w:bottom="${bottom}" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`
@@ -130,12 +140,14 @@ function build(cases: EdgeCase[]): Built {
     return `rIdH${headers.length}`
   }
   /** A note of `labels` lines; with `exactPt`, its one line is that tall (exact line spacing). */
-  const addNote = (kind: 'n' | 'e', labels: string[], exactPt?: number) => {
+  const addNote = (kind: 'n' | 'e', labels: string[], exactPt?: number, tail?: { label: string; pt: number }) => {
     const tag = kind === 'n' ? 'footnote' : 'endnote'
     const id = kind === 'n' ? nextFootnote++ : nextEndnote++
     const lines = labels.map(l => text(` ${l} ${tag} line`, NOTE_RPR))
-    const ppr = exactPt === undefined ? PPR_REST : `<w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${exactPt * 20}" w:lineRule="exact"/>`
-    const xml = `<w:${tag} w:id="${id}"><w:p><w:pPr>${ppr}${NOTE_RPR}</w:pPr><w:r><w:rPr>${font(20)}<w:vertAlign w:val="superscript"/></w:rPr><w:${tag}Ref/></w:r>${lines.join(BR(NOTE_RPR))}</w:p></w:${tag}>`
+    const exact = (pt: number) => `<w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${pt * 20}" w:lineRule="exact"/>`
+    const ppr = exactPt === undefined ? PPR_REST : exact(exactPt)
+    const tailXml = tail ? `<w:p><w:pPr>${exact(tail.pt)}${NOTE_RPR}</w:pPr>${text(` ${tail.label} ${tag} line`, NOTE_RPR)}</w:p>` : ''
+    const xml = `<w:${tag} w:id="${id}"><w:p><w:pPr>${ppr}${NOTE_RPR}</w:pPr><w:r><w:rPr>${font(20)}<w:vertAlign w:val="superscript"/></w:rPr><w:${tag}Ref/></w:r>${lines.join(BR(NOTE_RPR))}</w:p>${tailXml}</w:${tag}>`
     ;(kind === 'n' ? footnotes : endnotes).push(xml)
     return `<w:r><w:rPr>${font(24)}<w:vertAlign w:val="superscript"/></w:rPr><w:${tag}Reference w:id="${id}"/></w:r>`
   }
@@ -155,7 +167,11 @@ function build(cases: EdgeCase[]): Built {
       for (let k = 0; k < s.lines; k++) {
         line++
         let runs = text(`${label(c.letter, line)} body line`)
-        if (s.notes?.[line] !== undefined) runs += addNote('n', Array.from({ length: s.notes[line] }, (_, i) => noteLabel('n', c.letter, line, i + 1)))
+        if (s.notes?.[line] !== undefined) {
+          const count = s.notes[line]
+          const tailPt = s.noteTails?.[line]
+          runs += addNote('n', Array.from({ length: count }, (_, i) => noteLabel('n', c.letter, line, i + 1)), undefined, tailPt === undefined ? undefined : { label: noteLabel('n', c.letter, line, count + 1), pt: tailPt })
+        }
         if (s.tallNotes?.[line] !== undefined) runs += addNote('n', [noteLabel('n', c.letter, line, 1)], s.tallNotes[line])
         if (s.endnotes?.[line] !== undefined) runs += addNote('e', Array.from({ length: s.endnotes[line] }, (_, i) => noteLabel('e', c.letter, line, i + 1)))
         const last = k === s.lines - 1
@@ -187,7 +203,20 @@ async function pack(built: Built, contsepHalfPoints: number): Promise<Uint8Array
   return zip.generateAsync({ type: 'uint8array' })
 }
 
-/** `contsepHalfPoints`: the continuation separator paragraph's size; used only by 'contsep' (default 24). */
-export function edgeDocx(doc: EdgeDoc, contsepHalfPoints = 24): Promise<Uint8Array> {
+/** The continuation separator paragraph's size in the 'contsep' document (half-points): 48 pt, where item 2a reaches. */
+export const CONTSEP_HALF_POINTS = 96
+
+/** `contsepHalfPoints`: the continuation separator paragraph's size; used only by 'contsep'. */
+export function edgeDocx(doc: EdgeDoc, contsepHalfPoints = CONTSEP_HALF_POINTS): Promise<Uint8Array> {
   return pack(build(DOCS[doc]), doc === 'contsep' ? contsepHalfPoints : 24)
+}
+
+/**
+ * Item 2's sweep document: one 50-line section with a `noteLines`-line footnote at `refLine` and a 1-line footnote at
+ * the line after it, whose continuation separator paragraph is `contsepHalfPoints` in size. With `tailPt`, the first
+ * footnote ends with a line that tall.
+ */
+export function sweepDocx(contsepHalfPoints: number, refLine: number, noteLines: number, tailPt?: number): Promise<Uint8Array> {
+  const c: EdgeCase = { letter: 'S', sections: [{ start: 'nextPage', lines: 50, notes: { [refLine]: noteLines, [refLine + 1]: 1 }, ...(tailPt === undefined ? {} : { noteTails: { [refLine]: tailPt } }) }] }
+  return pack(build([c]), contsepHalfPoints)
 }
