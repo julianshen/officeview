@@ -60,3 +60,36 @@ it('a note that fits a page whole is not lost to a taller continuation separator
   }
   expect(lost).toEqual([])
 }, 60_000)
+
+/**
+ * Item 6: a note whose column has no width is reported ('footnote-overflow'). The report belongs on the page its
+ * reference line lands on, not on a page the line was only tried on. It does today: the flow's check for a line runs
+ * only once the line fits the page's body, and with no column it always passes, so a line that is tried is placed on
+ * that page (a line that does not fit is tried again on the next page, whose start clears the notes laid out for the
+ * first). Item 6 is closed by this test: a 3000-twip table cell in a section whose margins leave no text column, 60
+ * rows, the reference in row 55, which lands on page 2.
+ */
+it('a zero-width column reports its note on the page the line lands on', async () => {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const FONT = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/>'
+  const para = (inner: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${inner}</w:p>`
+  const run = (text: string) => `<w:r><w:rPr>${FONT}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const reference = `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>`
+  const row = (i: number) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${para(run(`R${i}`) + (i === 55 ? reference : ''))}</w:tc></w:tr>`
+  const table = `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>${Array.from({ length: 60 }, (_, i) => row(i + 1)).join('')}</w:tbl>`
+  const sectPr = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="6120" w:bottom="1440" w:left="6120" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
+  const JSZip = (await import('jszip')).default
+  const zip = new JSZip()
+  const REL_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/></Relationships>`)
+  zip.file('word/document.xml', `<w:document xmlns:w="${W}"><w:body>${table}${para(run('end'))}${sectPr}</w:body></w:document>`)
+  zip.file('word/footnotes.xml', `<w:footnotes xmlns:w="${W}"><w:footnote w:id="1">${para(run('note one'))}</w:footnote></w:footnotes>`)
+  const pages = await layout(await zip.generateAsync({ type: 'uint8array' }))
+  const rowPage = pages.findIndex(page => page.lines.some(line => line.segs.map(seg => seg.text).join('').startsWith('R55')))
+  expect(rowPage).toBe(1)
+  expect(pages[1].diagnostics ?? []).toContain('footnote-overflow')
+  expect(pages[0].diagnostics ?? []).not.toContain('footnote-overflow')
+})
