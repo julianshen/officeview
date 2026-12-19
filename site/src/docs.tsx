@@ -878,7 +878,7 @@ const createViewerWorker = () =>
         </p>
         <Note warn>
           <p>
-            The controller is not in a published release of {c('officeview')} yet. A host that implements or mocks{' '}
+            The controller is new in {c('officeview')} 0.13.0. A host that implements or mocks{' '}
             {c('OfficeViewerHandle')} must add a {c('controller()')} member.
           </p>
         </Note>
