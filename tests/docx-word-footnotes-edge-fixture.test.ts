@@ -50,9 +50,7 @@ describe('edge-case fixture layout', () => {
       expect(missing, `${doc}: labels missing from our layout`).toEqual([])
       expect(twice, `${doc}: labels laid out more than once`).toEqual([])
     }
-    // Item 1 (#193): endnotes with no room above the footnotes are reported, not drawn. Task 4 makes this pass.
-    if (doc === 'endnote-over') it.fails(`${doc}: every labelled line is laid out once`, check)
-    else it(`${doc}: every labelled line is laid out once`, check)
+    it(`${doc}: every labelled line is laid out once`, check)
   }
 })
 
@@ -118,7 +116,7 @@ function mismatch(c: EdgeCase, word: WordLine, wordStart: number, placed: Map<st
 }
 
 /** Cases whose layout differs from Word's today. Each fix removes its letter; the ratchet test below enforces that. */
-const OPEN = new Set<string>(['C', 'H', 'U', 'F', 'S'])
+const OPEN = new Set<string>(['C', 'H', 'U', 'S'])
 
 describe('edge-case layout matches Word 16.115', () => {
   for (const doc of docsWithCases) {

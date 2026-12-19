@@ -78,12 +78,15 @@ describe.each([
 
   it('the endnotes do not overlap a floating picture below the last text line', async () => {
     const pages = layoutDocx(await doc(paragraph(floatingPicture(580, 30, false) + run('Body') + footnote + endnoteReference)), measure)
-    expect(pages).toHaveLength(1)
-    // without footnotes they fit under the picture; above a footnote they have no room left and are reported
+    // without footnotes they fit under the picture; above a footnote they have no room left and continue on the next
+    // page (item 1 of the parked footnote items, owner 2026-12-18)
     if (footnotes) {
+      expect(pages).toHaveLength(2)
       expect(pages[0].endnotes).toBeUndefined()
-      expect(pages[0].diagnostics).toContain('endnote-overflow')
+      expect(endnotePages(pages)).toEqual([1])
+      expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('endnote-overflow')
     } else {
+      expect(pages).toHaveLength(1)
       expect(endnotePages(pages)).toEqual([0])
       expect(endnoteTop(pages[0])).toBeGreaterThanOrEqual(contentBottom(pages[0]))
     }
@@ -130,5 +133,115 @@ describe('endnote page: a picture in front of the text', () => {
     const front = layoutDocx(await endnoteDocument(paragraph(inFront + run('Body') + footnoteReference + endnoteReference), true), measure)
     const plain = layoutDocx(await endnoteDocument(paragraph(run('Body') + footnoteReference + endnoteReference), true), measure)
     expect(endnoteTop(front[0])).toBe(endnoteTop(plain[0]))
+  })
+})
+
+// Item 1 of the parked footnote items (#193): endnotes that don't fit continue on the next page, stacked there the same
+// way, bottom-anchored above that page's footnotes if it has any (owner, 2026-12-18).
+
+/** Lines `<prefix>.01` … joined by line breaks in one paragraph, 10 pt. */
+const brLines = (prefix: string, count: number) => paragraph(Array.from({ length: count }, (_, i) => `<w:r><w:rPr>${FONT.replace('w:val="24"', 'w:val="20"')}</w:rPr>${i > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${prefix}.${String(i + 1).padStart(2, '0')} note line</w:t></w:r>`).join(''))
+
+/**
+ * A Letter page document: `bodyLines` body lines `B01` …, the first holding the endnote references and the last the
+ * footnote reference; endnote k (1-based) of
+ * `endnoteLines[k - 1]` lines `e<k>.01` … in one paragraph; with `footnoteLines`, a footnote of that many lines `f.01` …;
+ * with `numPages`, a footer "page X of Y" with PAGE and NUMPAGES fields.
+ */
+async function continuedEndnoteDocument(bodyLines: number, endnoteLines: number[], footnoteLines = 0, numPages = false) {
+  const enRefs = endnoteLines.map((_, k) => `<w:r><w:rPr>${FONT}<w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="${k + 1}"/></w:r>`).join('')
+  const body = Array.from({ length: bodyLines }, (_, i) => paragraph(run(`B${String(i + 1).padStart(2, '0')} body line`) + (i === 0 ? enRefs : '') + (i === bodyLines - 1 && footnoteLines > 0 ? footnoteReference : ''))).join('')
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}${footnoteLines > 0 ? `<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/>` : ''}<Relationship Id="rIdEn" Type="${REL}/endnotes" Target="endnotes.xml"/>${numPages ? `<Relationship Id="rIdFt" Type="${REL}/footer" Target="footer1.xml"/>` : ''}</Relationships>`)
+  const footerRef = numPages ? '<w:footerReference w:type="default" r:id="rIdFt"/>' : ''
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${body}<w:sectPr>${footerRef}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+  if (footnoteLines > 0) zip.file('word/footnotes.xml', `<w:footnotes ${NS}><w:footnote w:id="1">${brLines('f', footnoteLines)}</w:footnote></w:footnotes>`)
+  zip.file('word/endnotes.xml', `<w:endnotes ${NS}>${endnoteLines.map((count, k) => `<w:endnote w:id="${k + 1}">${brLines(`e${k + 1}`, count)}</w:endnote>`).join('')}</w:endnotes>`)
+  if (numPages) zip.file('word/footer1.xml', `<w:ftr ${NS}>${paragraph(`${run('page ')}${field('PAGE')}${run(' of ')}${field('NUMPAGES')}`)}</w:ftr>`)
+  return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+}
+
+/** A complex field with the instruction `name` and a cached result of 1. */
+const field = (name: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${name} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${run('1')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+const LINE_LABEL = /\b([ef]\d?\.\d\d) note line/
+/** The endnote line labels on each page, in order. */
+const endnoteLabelsByPage = (pages: PageLayout[]) => pages.map(page => (page.endnotes?.lines ?? []).flatMap(line => LINE_LABEL.exec(textOf(line))?.[1] ?? []))
+const allLabels = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}.${String(i + 1).padStart(2, '0')}`)
+const diagnosticsOf = (pages: PageLayout[]) => pages.flatMap(page => page.diagnostics ?? [])
+
+/** Lines on one page that overlap each other, or run past `bottomPx`. */
+function expectStacked(lines: LineBox[], bottomPx: number) {
+  lines.forEach((line, i) => {
+    if (i > 0) expect(line.yPx).toBeGreaterThanOrEqual(lines[i - 1].yPx + lines[i - 1].heightPx - 1e-6)
+    expect(line.yPx + line.heightPx).toBeLessThanOrEqual(bottomPx + 1e-6)
+  })
+}
+
+describe('endnotes that do not fit', () => {
+  it('endnotes that do not fit continue on the next page', async () => {
+    // 40 body lines leave room for a few note lines: the 3 lines of the first endnote and the 40 of the second do not fit
+    const pages = layoutDocx(await continuedEndnoteDocument(40, [3, 40]), measure)
+    const byPage = endnoteLabelsByPage(pages)
+    expect(byPage.flat()).toEqual([...allLabels('e1', 3), ...allLabels('e2', 40)])
+    expect(pages).toHaveLength(2)
+    expect(byPage[1].at(-1)).toBe('e2.40')
+    expect(byPage[0].length).toBeGreaterThan(0)
+    for (const page of pages) expectStacked(page.endnotes?.lines ?? [], page.contentBottomPx ?? page.heightPx - 96)
+    expect(diagnosticsOf(pages)).not.toContain('endnote-overflow')
+  })
+
+  it('continued endnotes share a page with a continued footnote', async () => {
+    // a 50-line footnote referenced on the last of 40 body lines: part of it and of the endnotes go on to page 2
+    const pages = layoutDocx(await continuedEndnoteDocument(40, [3, 30], 50), measure)
+    const byPage = endnoteLabelsByPage(pages)
+    expect(byPage.flat()).toEqual([...allLabels('e1', 3), ...allLabels('e2', 30)])
+    const footnoteLabels = pages.flatMap(page => (page.footnotes?.lines ?? []).flatMap(line => LINE_LABEL.exec(textOf(line))?.[1] ?? []))
+    expect(footnoteLabels).toEqual(allLabels('f', 50))
+    const shared = pages.find((page, i) => i > 0 && (page.endnotes?.lines.length ?? 0) > 0 && (page.footnotes?.lines.length ?? 0) > 0)
+    expect(shared, 'a later page holds both continued endnotes and continued footnotes').toBeDefined()
+    // stacked above the footnotes: the endnotes end above the footnote separator
+    expectStacked(shared!.endnotes!.lines, shared!.footnotes!.separator!.yPx)
+    expect(diagnosticsOf(pages)).not.toContain('endnote-overflow')
+    expect(diagnosticsOf(pages)).not.toContain('footnote-overflow')
+  })
+
+  it('a NUMPAGES footer counts the endnote page', async () => {
+    const doc = await continuedEndnoteDocument(40, [3, 40], 0, true)
+    const pages = layoutDocx(doc, measure)
+    expect(pages).toHaveLength(2)
+    expect(diagnosticsOf(pages)).not.toContain('field-layout-nonconvergence')
+    expect(diagnosticsOf(pages)).not.toContain('endnote-overflow')
+    const { getPaintables } = await import('../src/render/paint')
+    const paintables = await getPaintables(doc as never)
+    expect(paintables).toHaveLength(2)
+    for (const [i, { spec, paint }] of paintables.entries()) {
+      const ctx = createCanvas(Math.ceil(spec.widthPx), Math.ceil(spec.heightPx)).getContext('2d')
+      const calls: string[] = []
+      const spy = new Proxy(ctx as unknown as object, {
+        get(target, prop) {
+          if (prop === 'fillText') return (t: string) => { calls.push(String(t)) }
+          const value = (target as Record<string | symbol, unknown>)[prop]
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+        set(target, prop, value) {
+          ;(target as Record<string | symbol, unknown>)[prop] = value
+          return true
+        },
+      }) as unknown as CanvasRenderingContext2D
+      await paint(spy)
+      expect(calls.join(''), `footer of page ${i + 1}`).toContain(`page ${i + 1} of 2`)
+    }
+  })
+
+  it('endnotes continue without footnotes', async () => {
+    // one endnote paragraph of 70 lines (more than a page): it fills the rest of page 1, all of page 2 and ends on page 3
+    const pages = layoutDocx(await continuedEndnoteDocument(10, [70]), measure)
+    const byPage = endnoteLabelsByPage(pages)
+    expect(byPage.flat()).toEqual(allLabels('e1', 70))
+    expect(byPage.filter(labels => labels.length > 0).length).toBeGreaterThanOrEqual(2)
+    for (const page of pages) expectStacked(page.endnotes?.lines ?? [], page.contentBottomPx ?? page.heightPx - 96)
+    expect(diagnosticsOf(pages)).not.toContain('endnote-overflow')
   })
 })
