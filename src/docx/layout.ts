@@ -2231,11 +2231,19 @@ function endnoteUnits(entries: NoteEntry[]): EndnoteUnit[] {
   return units
 }
 
-/** The rows of `table` taken on one page, from `units` (in order), as a box at `topPx`. */
+/**
+ * The rows of `table` taken on one page, from `units` (in order), as a box at `topPx`: stacked from its top, as their
+ * lines are, so a row after one left out (too tall for any page) follows the row before it.
+ */
 function endnoteTableBox(table: NoteTable, units: EndnoteUnit[], topPx: number): TableBox {
-  const rows = units.map(u => table.box.rows[u.row!.index])
-  const dy = -rows[0].yPx
-  return { ...table.box, yPx: topPx, rows: rows.map(row => ({ ...row, yPx: row.yPx + dy, cells: row.cells.map(cell => ({ ...cell, yPx: cell.yPx + dy })) })) }
+  let top = 0
+  const rows = units.map(u => {
+    const row = table.box.rows[u.row!.index]
+    const dy = top - row.yPx
+    top += row.heightPx
+    return { ...row, yPx: row.yPx + dy, cells: row.cells.map(cell => ({ ...cell, yPx: cell.yPx + dy })) }
+  })
+  return { ...table.box, yPx: topPx, rows }
 }
 
 /**

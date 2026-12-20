@@ -316,3 +316,27 @@ it('an endnote too tall for the endnote page under a tall first-page header goes
   expect((pages[1].endnotes?.lines ?? []).map(textOf).join('')).toContain('tall endnote')
   expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('endnote-overflow')
 })
+
+it('an endnote table row after a dropped row is boxed around its text', async () => {
+  // rows of 20, 700 and 20 pt: the 700 pt row fits no page and is reported; the rows kept are stacked, and the last
+  // row's cell box (what borders and shading are painted in) holds its text, not 700 pt below it (Codex review of #197)
+  const exact = (pt: number) => `<w:spacing w:before="0" w:after="0" w:line="${pt * 20}" w:lineRule="exact"/>`
+  const row = (pt: number, text: string) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr><w:p><w:pPr>${exact(pt)}</w:pPr>${run(text)}</w:p></w:tc></w:tr>`
+  const tbl = `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>${row(20, 'cell one')}${row(700, 'cell tall')}${row(20, 'cell three')}</w:tbl>`
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdEn" Type="${REL}/endnotes" Target="endnotes.xml"/></Relationships>`)
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${paragraph(run('Body') + endnoteReference)}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+  zip.file('word/endnotes.xml', `<w:endnotes ${NS}><w:endnote w:id="1">${tbl}</w:endnote></w:endnotes>`)
+  const pages = layoutDocx(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), measure)
+  expect(pages).toHaveLength(1)
+  const box = pages[0].tables[0]
+  expect(box.rows).toHaveLength(2)
+  expect(box.rows[1].yPx).toBeCloseTo(box.rows[0].yPx + box.rows[0].heightPx, 3)
+  const three = pages[0].endnotes!.lines.find(line => textOf(line) === 'cell three')!
+  const cell = box.rows[1].cells[0]
+  expect(three.yPx).toBeGreaterThanOrEqual(box.yPx + cell.yPx - 1e-6)
+  expect(three.yPx + three.heightPx).toBeLessThanOrEqual(box.yPx + cell.yPx + cell.heightPx + 1e-6)
+  expect(pages[0].diagnostics ?? []).toContain('endnote-overflow')
+})
