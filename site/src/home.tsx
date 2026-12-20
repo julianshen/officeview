@@ -39,7 +39,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; title: string; body: string; li
   { icon: 'stream', title: 'Streaming and authenticated loading', body: 'Pass bytes, a Blob, a fetch() Response, a ReadableStream or a URL with headers, and show real download progress. Or let your server render the file and stream the pages, so the file never reaches the browser.' },
   { icon: 'shield', title: 'Watermarks and copy deterrents', body: 'Stamp text into every page and turn off copying and printing, from props or from server response headers.' },
   { icon: 'palette', title: 'Themeable chrome', body: 'Light and dark themes that follow the OS, with every colour exposed as a CSS custom property. The stylesheet never touches your page.' },
-  { icon: 'assistant', title: 'An AI assistant, with your model', body: 'A controller lets code read and drive the open document, and an optional package turns it into tools for a language model, with a chat that works in a slideshow. Not on npm yet.', link: ['Read the docs', 'docs/#controller'] },
+  { icon: 'assistant', title: 'An AI assistant, with your model', body: 'A controller lets code read and drive the open document, and an optional package turns it into tools for a language model, with a chat that works in a slideshow.', link: ['Read the docs', 'docs/#controller'] },
 ]
 
 const STEPS: Array<[string, string]> = [
