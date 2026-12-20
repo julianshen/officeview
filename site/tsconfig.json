@@ -3,7 +3,11 @@
   "compilerOptions": {
     "types": ["vite/client", "node"],
     "baseUrl": ".",
-    "paths": { "officeview": ["../src/index.ts"] }
+    "paths": {
+      "officeview": ["../src/index.ts"],
+      "@officeview/assistant": ["../packages/assistant/src/index.ts"],
+      "@officeview/assistant/ui": ["../packages/assistant/src/ui/index.ts"]
+    }
   },
   "include": ["src", "../src/types", "../vite.site.config.ts", "../scripts/build-site-samples.ts"]
 }

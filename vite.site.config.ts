@@ -26,6 +26,8 @@ export default defineConfig({
     alias: [
       { find: /^officeview\/worker$/, replacement: at('./src/worker/worker-entry.ts') },
       { find: /^officeview$/, replacement: at('./src/index.ts') },
+      { find: /^@officeview\/assistant\/ui$/, replacement: at('./packages/assistant/src/ui/index.ts') },
+      { find: /^@officeview\/assistant$/, replacement: at('./packages/assistant/src/index.ts') },
     ],
   },
   // The viewer worker code-splits its lazy large-file modules.
