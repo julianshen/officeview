@@ -628,7 +628,7 @@ describe('Phase 22 bot review remediation', () => {
     for (const each of pages) expect(each.diagnostics ?? []).not.toContain('footnote-overflow')
   })
 
-  test('P1-pagination: overflowing endnotes clamp to the last page with a diagnostic', async () => {
+  test('P1-pagination: overflowing endnotes continue on further pages, inside the page', async () => {
     const filler = Array(3).fill('<w:p><w:r><w:t>filler line</w:t></w:r></w:p>').join('')
     const notes = Array(6).fill('<w:p><w:r><w:t>note content line that wraps the endnote block</w:t></w:r></w:p>').join('')
     const buf = await buildDocx({
@@ -640,10 +640,12 @@ describe('Phase 22 bot review remediation', () => {
     const pages = layoutDocx(doc, measureFixed)
     const last = pages[pages.length - 1]
     expect(last.endnotes).toBeDefined()
-    for (const line of last.endnotes!.lines) {
-      expect(line.yPx).toBeLessThan(last.heightPx - 96)
+    // item 1 of the parked footnote items (owner, 2026-12-18): what does not fit goes on to the next page
+    expect(pages.filter(page => page.endnotes).length).toBeGreaterThan(1)
+    for (const page of pages) {
+      for (const line of page.endnotes?.lines ?? []) expect(line.yPx).toBeLessThan(page.heightPx - 96)
+      expect(page.diagnostics ?? []).not.toContain('endnote-overflow')
     }
-    expect(last.diagnostics ?? []).toContain('endnote-overflow')
   })
 })
 

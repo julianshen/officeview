@@ -476,21 +476,22 @@ describe('footnotes and endnotes on the same last page', () => {
 describe('endnotes with little or no room above the footnotes', () => {
   const endRef = (id: number) => `<w:r><w:rPr>${FONT}</w:rPr><w:endnoteReference w:id="${id}"/></w:r>`
   const bottomOf = (lines: LineBox[]) => Math.max(...lines.map(line => line.yPx + line.heightPx))
-  it('endnote lines that do not fit above the footnotes are left out and reported', async () => {
-    // the body ends 90 px above the note bottom: two footnote lines fit, eight endnote lines above them do not
+  it('endnote lines that do not fit above the footnotes continue on the next page', async () => {
+    // the body ends 90 px above the note bottom: two footnote lines fit, eight endnote lines above them do not; the
+    // rest go on to the next page (item 1 of the parked footnote items, owner 2026-12-18)
     const k = await fillerEndingWithRoom(90)
     const doc = await load(body(k, { 0: 1 }) + p(r('last') + endRef(1)))
     doc.footnotes = [note(1, para(r('foot one')), para(r('foot two')))]
     doc.endnotes = [note(1, ...words('e', 8).map(w => para(r(w))))]
     const pages = layoutDocx(doc, measure())
-    expect(pages).toHaveLength(1)
+    expect(pages).toHaveLength(2)
     const page = pages[0]
     expect(lineWords(page.footnotes!.lines)).toEqual(['foot', 'one', 'foot', 'two'])
     const shown = lineWords(page.endnotes?.lines ?? [])
     expect(shown.length).toBeLessThan(8)
-    expect(shown).toEqual(words('e', 8).slice(0, shown.length))
+    expect([...shown, ...lineWords(pages[1].endnotes?.lines ?? [])]).toEqual(words('e', 8))
     if (page.endnotes) expect(bottomOf(page.endnotes.lines)).toBeLessThanOrEqual(page.footnotes!.separator!.yPx - 6 + 1e-6)
-    expect(page.diagnostics ?? []).toContain('endnote-overflow')
+    for (const each of pages) expect(each.diagnostics ?? []).not.toContain('endnote-overflow')
     expect(page.diagnostics ?? []).not.toContain('footnote-overflow')
   })
   it('an endnote table above the footnotes is drawn once, above them', async () => {

@@ -1,0 +1,2504 @@
+{
+  "main": {
+    "word": "16.115",
+    "date": "2026-12-19",
+    "pages": 7,
+    "lines": [
+      {
+        "text": "C01 body line",
+        "page": 1,
+        "topPt": 72.35
+      },
+      {
+        "text": "C02 body line",
+        "page": 1,
+        "topPt": 86.03
+      },
+      {
+        "text": "C03 body line",
+        "page": 1,
+        "topPt": 99.95
+      },
+      {
+        "text": "C04 body line",
+        "page": 1,
+        "topPt": 113.63
+      },
+      {
+        "text": "C05 body line",
+        "page": 1,
+        "topPt": 127.55
+      },
+      {
+        "text": "C06 body line",
+        "page": 1,
+        "topPt": 141.23
+      },
+      {
+        "text": "C07 body line",
+        "page": 1,
+        "topPt": 155.15
+      },
+      {
+        "text": "C08 body line",
+        "page": 1,
+        "topPt": 168.83
+      },
+      {
+        "text": "C09 body line",
+        "page": 1,
+        "topPt": 182.75
+      },
+      {
+        "text": "C10 body line",
+        "page": 1,
+        "topPt": 196.43
+      },
+      {
+        "text": "C11 body line",
+        "page": 1,
+        "topPt": 210.35
+      },
+      {
+        "text": "C12 body line",
+        "page": 1,
+        "topPt": 224.03
+      },
+      {
+        "text": "C13 body line",
+        "page": 1,
+        "topPt": 237.95
+      },
+      {
+        "text": "C14 body line",
+        "page": 1,
+        "topPt": 251.63
+      },
+      {
+        "text": "C15 body line",
+        "page": 1,
+        "topPt": 265.55
+      },
+      {
+        "text": "C16 body line",
+        "page": 1,
+        "topPt": 279.23
+      },
+      {
+        "text": "C17 body line",
+        "page": 1,
+        "topPt": 293.15
+      },
+      {
+        "text": "C18 body line",
+        "page": 1,
+        "topPt": 306.83
+      },
+      {
+        "text": "C19 body line",
+        "page": 1,
+        "topPt": 320.75
+      },
+      {
+        "text": "C20 body line",
+        "page": 1,
+        "topPt": 334.43
+      },
+      {
+        "text": "C21 body line",
+        "page": 1,
+        "topPt": 348.35
+      },
+      {
+        "text": "C22 body line",
+        "page": 1,
+        "topPt": 362.03
+      },
+      {
+        "text": "C23 body line",
+        "page": 1,
+        "topPt": 375.95
+      },
+      {
+        "text": "C24 body line",
+        "page": 1,
+        "topPt": 389.63
+      },
+      {
+        "text": "C25 body line1",
+        "page": 1,
+        "topPt": 403.1
+      },
+      {
+        "text": "C26 body line",
+        "page": 1,
+        "topPt": 417.23
+      },
+      {
+        "text": "C27 body line",
+        "page": 1,
+        "topPt": 431.15
+      },
+      {
+        "text": "C28 body line",
+        "page": 1,
+        "topPt": 444.83
+      },
+      {
+        "text": "C29 body line",
+        "page": 1,
+        "topPt": 458.75
+      },
+      {
+        "text": "C30 body line",
+        "page": 1,
+        "topPt": 472.43
+      },
+      {
+        "text": "C31 body line",
+        "page": 1,
+        "topPt": 486.35
+      },
+      {
+        "text": "C32 body line",
+        "page": 1,
+        "topPt": 500.03
+      },
+      {
+        "text": "C33 body line",
+        "page": 1,
+        "topPt": 513.95
+      },
+      {
+        "text": "C34 body line",
+        "page": 1,
+        "topPt": 527.63
+      },
+      {
+        "text": "C35 body line",
+        "page": 1,
+        "topPt": 541.55
+      },
+      {
+        "text": "C36 body line",
+        "page": 1,
+        "topPt": 555.23
+      },
+      {
+        "text": "C37 body line",
+        "page": 1,
+        "topPt": 569.15
+      },
+      {
+        "text": "C38 body line",
+        "page": 1,
+        "topPt": 582.83
+      },
+      {
+        "text": "C39 body line",
+        "page": 1,
+        "topPt": 596.75
+      },
+      {
+        "text": "C40 body line",
+        "page": 1,
+        "topPt": 610.43
+      },
+      {
+        "text": "C41 body line",
+        "page": 1,
+        "topPt": 624.35
+      },
+      {
+        "text": "C42 body line",
+        "page": 1,
+        "topPt": 638.03
+      },
+      {
+        "text": "C43 body line",
+        "page": 1,
+        "topPt": 651.95
+      },
+      {
+        "text": "C44 body line",
+        "page": 1,
+        "topPt": 665.63
+      },
+      {
+        "text": "1 nC25.01 footnote line",
+        "page": 1,
+        "topPt": 708.47
+      },
+      {
+        "text": "C45 body line2",
+        "page": 2,
+        "topPt": 71.9
+      },
+      {
+        "text": "C46 body line",
+        "page": 2,
+        "topPt": 86.03
+      },
+      {
+        "text": "C47 body line",
+        "page": 2,
+        "topPt": 99.95
+      },
+      {
+        "text": "C48 body line",
+        "page": 2,
+        "topPt": 113.63
+      },
+      {
+        "text": "C49 body line",
+        "page": 2,
+        "topPt": 127.55
+      },
+      {
+        "text": "C50 body line",
+        "page": 2,
+        "topPt": 141.23
+      },
+      {
+        "text": "2 nC45.01 footnote line",
+        "page": 2,
+        "topPt": 613.43
+      },
+      {
+        "text": "nC45.02 footnote line",
+        "page": 2,
+        "topPt": 625.34
+      },
+      {
+        "text": "nC45.03 footnote line",
+        "page": 2,
+        "topPt": 636.86
+      },
+      {
+        "text": "default header line 1",
+        "page": 3,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 3,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 3,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 3,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 3,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 3,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 3,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 3,
+        "topPt": 132.83
+      },
+      {
+        "text": "default header line 9",
+        "page": 3,
+        "topPt": 146.75
+      },
+      {
+        "text": "default header line 10",
+        "page": 3,
+        "topPt": 160.43
+      },
+      {
+        "text": "default header line 11",
+        "page": 3,
+        "topPt": 174.35
+      },
+      {
+        "text": "default header line 12",
+        "page": 3,
+        "topPt": 188.03
+      },
+      {
+        "text": "default header line 13",
+        "page": 3,
+        "topPt": 201.95
+      },
+      {
+        "text": "default header line 14",
+        "page": 3,
+        "topPt": 215.63
+      },
+      {
+        "text": "default header line 15",
+        "page": 3,
+        "topPt": 229.55
+      },
+      {
+        "text": "default header line 16",
+        "page": 3,
+        "topPt": 243.23
+      },
+      {
+        "text": "default header line 17",
+        "page": 3,
+        "topPt": 257.15
+      },
+      {
+        "text": "default header line 18",
+        "page": 3,
+        "topPt": 270.83
+      },
+      {
+        "text": "default header line 19",
+        "page": 3,
+        "topPt": 284.75
+      },
+      {
+        "text": "default header line 20",
+        "page": 3,
+        "topPt": 298.43
+      },
+      {
+        "text": "H01 body line",
+        "page": 3,
+        "topPt": 312.35
+      },
+      {
+        "text": "H02 body line",
+        "page": 3,
+        "topPt": 326.03
+      },
+      {
+        "text": "H03 body line",
+        "page": 3,
+        "topPt": 339.95
+      },
+      {
+        "text": "H04 body line",
+        "page": 3,
+        "topPt": 353.63
+      },
+      {
+        "text": "default header line 1",
+        "page": 4,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 4,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 4,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 4,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 4,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 4,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 4,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 4,
+        "topPt": 132.83
+      },
+      {
+        "text": "default header line 9",
+        "page": 4,
+        "topPt": 146.75
+      },
+      {
+        "text": "default header line 10",
+        "page": 4,
+        "topPt": 160.43
+      },
+      {
+        "text": "default header line 11",
+        "page": 4,
+        "topPt": 174.35
+      },
+      {
+        "text": "default header line 12",
+        "page": 4,
+        "topPt": 188.03
+      },
+      {
+        "text": "default header line 13",
+        "page": 4,
+        "topPt": 201.95
+      },
+      {
+        "text": "default header line 14",
+        "page": 4,
+        "topPt": 215.63
+      },
+      {
+        "text": "default header line 15",
+        "page": 4,
+        "topPt": 229.55
+      },
+      {
+        "text": "default header line 16",
+        "page": 4,
+        "topPt": 243.23
+      },
+      {
+        "text": "default header line 17",
+        "page": 4,
+        "topPt": 257.15
+      },
+      {
+        "text": "default header line 18",
+        "page": 4,
+        "topPt": 270.83
+      },
+      {
+        "text": "default header line 19",
+        "page": 4,
+        "topPt": 284.75
+      },
+      {
+        "text": "default header line 20",
+        "page": 4,
+        "topPt": 298.43
+      },
+      {
+        "text": "H05 body line3",
+        "page": 4,
+        "topPt": 311.9
+      },
+      {
+        "text": "H06 body line",
+        "page": 4,
+        "topPt": 326.03
+      },
+      {
+        "text": "H07 body line",
+        "page": 4,
+        "topPt": 339.95
+      },
+      {
+        "text": "H08 body line",
+        "page": 4,
+        "topPt": 353.63
+      },
+      {
+        "text": "H09 body line",
+        "page": 4,
+        "topPt": 367.55
+      },
+      {
+        "text": "H10 body line4",
+        "page": 4,
+        "topPt": 380.78
+      },
+      {
+        "text": "H11 body line",
+        "page": 4,
+        "topPt": 395.15
+      },
+      {
+        "text": "H12 body line",
+        "page": 4,
+        "topPt": 408.83
+      },
+      {
+        "text": "H13 body line",
+        "page": 4,
+        "topPt": 422.75
+      },
+      {
+        "text": "H14 body line",
+        "page": 4,
+        "topPt": 436.43
+      },
+      {
+        "text": "H15 body line",
+        "page": 4,
+        "topPt": 450.35
+      },
+      {
+        "text": "H16 body line",
+        "page": 4,
+        "topPt": 464.03
+      },
+      {
+        "text": "H17 body line",
+        "page": 4,
+        "topPt": 477.95
+      },
+      {
+        "text": "H18 body line",
+        "page": 4,
+        "topPt": 491.63
+      },
+      {
+        "text": "H19 body line",
+        "page": 4,
+        "topPt": 505.55
+      },
+      {
+        "text": "H20 body line",
+        "page": 4,
+        "topPt": 519.23
+      },
+      {
+        "text": "H21 body line",
+        "page": 4,
+        "topPt": 533.15
+      },
+      {
+        "text": "H22 body line",
+        "page": 4,
+        "topPt": 546.83
+      },
+      {
+        "text": "H23 body line",
+        "page": 4,
+        "topPt": 560.75
+      },
+      {
+        "text": "H24 body line",
+        "page": 4,
+        "topPt": 574.43
+      },
+      {
+        "text": "H25 body line",
+        "page": 4,
+        "topPt": 588.35
+      },
+      {
+        "text": "H26 body line",
+        "page": 4,
+        "topPt": 602.03
+      },
+      {
+        "text": "H27 body line",
+        "page": 4,
+        "topPt": 615.95
+      },
+      {
+        "text": "H28 body line",
+        "page": 4,
+        "topPt": 629.63
+      },
+      {
+        "text": "H29 body line",
+        "page": 4,
+        "topPt": 643.55
+      },
+      {
+        "text": "H30 body line",
+        "page": 4,
+        "topPt": 657.23
+      },
+      {
+        "text": "default header line 1",
+        "page": 5,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 5,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 5,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 5,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 5,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 5,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 5,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 5,
+        "topPt": 132.83
+      },
+      {
+        "text": "default header line 9",
+        "page": 5,
+        "topPt": 146.75
+      },
+      {
+        "text": "default header line 10",
+        "page": 5,
+        "topPt": 160.43
+      },
+      {
+        "text": "default header line 11",
+        "page": 5,
+        "topPt": 174.35
+      },
+      {
+        "text": "default header line 12",
+        "page": 5,
+        "topPt": 188.03
+      },
+      {
+        "text": "default header line 13",
+        "page": 5,
+        "topPt": 201.95
+      },
+      {
+        "text": "default header line 14",
+        "page": 5,
+        "topPt": 215.63
+      },
+      {
+        "text": "default header line 15",
+        "page": 5,
+        "topPt": 229.55
+      },
+      {
+        "text": "default header line 16",
+        "page": 5,
+        "topPt": 243.23
+      },
+      {
+        "text": "default header line 17",
+        "page": 5,
+        "topPt": 257.15
+      },
+      {
+        "text": "default header line 18",
+        "page": 5,
+        "topPt": 270.83
+      },
+      {
+        "text": "default header line 19",
+        "page": 5,
+        "topPt": 284.75
+      },
+      {
+        "text": "default header line 20",
+        "page": 5,
+        "topPt": 298.43
+      },
+      {
+        "text": "3 nH05.01 footnote line",
+        "page": 5,
+        "topPt": 598.79
+      },
+      {
+        "text": "default header line 1",
+        "page": 6,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 6,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 6,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 6,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 6,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 6,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 6,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 6,
+        "topPt": 132.83
+      },
+      {
+        "text": "default header line 9",
+        "page": 6,
+        "topPt": 146.75
+      },
+      {
+        "text": "default header line 10",
+        "page": 6,
+        "topPt": 160.43
+      },
+      {
+        "text": "default header line 11",
+        "page": 6,
+        "topPt": 174.35
+      },
+      {
+        "text": "default header line 12",
+        "page": 6,
+        "topPt": 188.03
+      },
+      {
+        "text": "default header line 13",
+        "page": 6,
+        "topPt": 201.95
+      },
+      {
+        "text": "default header line 14",
+        "page": 6,
+        "topPt": 215.63
+      },
+      {
+        "text": "default header line 15",
+        "page": 6,
+        "topPt": 229.55
+      },
+      {
+        "text": "default header line 16",
+        "page": 6,
+        "topPt": 243.23
+      },
+      {
+        "text": "default header line 17",
+        "page": 6,
+        "topPt": 257.15
+      },
+      {
+        "text": "default header line 18",
+        "page": 6,
+        "topPt": 270.83
+      },
+      {
+        "text": "default header line 19",
+        "page": 6,
+        "topPt": 284.75
+      },
+      {
+        "text": "default header line 20",
+        "page": 6,
+        "topPt": 298.43
+      },
+      {
+        "text": "4 nH10.01 footnote line",
+        "page": 6,
+        "topPt": 708.47
+      },
+      {
+        "text": "default header line 1",
+        "page": 7,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 7,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 7,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 7,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 7,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 7,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 7,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 7,
+        "topPt": 132.83
+      },
+      {
+        "text": "default header line 9",
+        "page": 7,
+        "topPt": 146.75
+      },
+      {
+        "text": "default header line 10",
+        "page": 7,
+        "topPt": 160.43
+      },
+      {
+        "text": "default header line 11",
+        "page": 7,
+        "topPt": 174.35
+      },
+      {
+        "text": "default header line 12",
+        "page": 7,
+        "topPt": 188.03
+      },
+      {
+        "text": "H31 body line",
+        "page": 7,
+        "topPt": 201.95
+      },
+      {
+        "text": "H32 body line",
+        "page": 7,
+        "topPt": 215.63
+      },
+      {
+        "text": "H33 body line",
+        "page": 7,
+        "topPt": 229.55
+      },
+      {
+        "text": "H34 body line",
+        "page": 7,
+        "topPt": 243.23
+      },
+      {
+        "text": "H35 body line5",
+        "page": 7,
+        "topPt": 256.7
+      },
+      {
+        "text": "H36 body line",
+        "page": 7,
+        "topPt": 270.83
+      },
+      {
+        "text": "H37 body line",
+        "page": 7,
+        "topPt": 284.75
+      },
+      {
+        "text": "H38 body line",
+        "page": 7,
+        "topPt": 298.43
+      },
+      {
+        "text": "H39 body line",
+        "page": 7,
+        "topPt": 312.35
+      },
+      {
+        "text": "H40 body line",
+        "page": 7,
+        "topPt": 326.03
+      },
+      {
+        "text": "H41 body line",
+        "page": 7,
+        "topPt": 339.95
+      },
+      {
+        "text": "H42 body line",
+        "page": 7,
+        "topPt": 353.63
+      },
+      {
+        "text": "H43 body line",
+        "page": 7,
+        "topPt": 367.55
+      },
+      {
+        "text": "H44 body line",
+        "page": 7,
+        "topPt": 381.23
+      },
+      {
+        "text": "H45 body line",
+        "page": 7,
+        "topPt": 395.15
+      },
+      {
+        "text": "H46 body line",
+        "page": 7,
+        "topPt": 408.83
+      },
+      {
+        "text": "H47 body line",
+        "page": 7,
+        "topPt": 422.75
+      },
+      {
+        "text": "H48 body line",
+        "page": 7,
+        "topPt": 436.43
+      },
+      {
+        "text": "H49 body line",
+        "page": 7,
+        "topPt": 450.35
+      },
+      {
+        "text": "H50 body line",
+        "page": 7,
+        "topPt": 464.03
+      },
+      {
+        "text": "5 nH35.01 footnote line",
+        "page": 7,
+        "topPt": 708.47
+      }
+    ]
+  },
+  "title-one": {
+    "word": "16.115",
+    "date": "2026-12-19",
+    "pages": 4,
+    "lines": [
+      {
+        "text": "first header line 1",
+        "page": 1,
+        "topPt": 36.35
+      },
+      {
+        "text": "first header line 2",
+        "page": 1,
+        "topPt": 50.03
+      },
+      {
+        "text": "first header line 3",
+        "page": 1,
+        "topPt": 63.95
+      },
+      {
+        "text": "first header line 4",
+        "page": 1,
+        "topPt": 77.63
+      },
+      {
+        "text": "first header line 5",
+        "page": 1,
+        "topPt": 91.55
+      },
+      {
+        "text": "first header line 6",
+        "page": 1,
+        "topPt": 105.23
+      },
+      {
+        "text": "first header line 7",
+        "page": 1,
+        "topPt": 119.15
+      },
+      {
+        "text": "first header line 8",
+        "page": 1,
+        "topPt": 132.83
+      },
+      {
+        "text": "first header line 9",
+        "page": 1,
+        "topPt": 146.75
+      },
+      {
+        "text": "first header line 10",
+        "page": 1,
+        "topPt": 160.43
+      },
+      {
+        "text": "T01 body line",
+        "page": 1,
+        "topPt": 174.35
+      },
+      {
+        "text": "T02 body line",
+        "page": 1,
+        "topPt": 188.03
+      },
+      {
+        "text": "T03 body line",
+        "page": 1,
+        "topPt": 201.95
+      },
+      {
+        "text": "T04 body line",
+        "page": 1,
+        "topPt": 215.63
+      },
+      {
+        "text": "T05 body line",
+        "page": 1,
+        "topPt": 229.55
+      },
+      {
+        "text": "T06 body line",
+        "page": 1,
+        "topPt": 243.23
+      },
+      {
+        "text": "T07 body line",
+        "page": 1,
+        "topPt": 257.15
+      },
+      {
+        "text": "T08 body line",
+        "page": 1,
+        "topPt": 270.83
+      },
+      {
+        "text": "T09 body line",
+        "page": 1,
+        "topPt": 284.75
+      },
+      {
+        "text": "T10 body line1",
+        "page": 2,
+        "topPt": 71.9
+      },
+      {
+        "text": "T11 body line",
+        "page": 2,
+        "topPt": 86.03
+      },
+      {
+        "text": "T12 body line",
+        "page": 2,
+        "topPt": 99.95
+      },
+      {
+        "text": "1 nT10.01 footnote line",
+        "page": 2,
+        "topPt": 594.71
+      },
+      {
+        "text": "T13 body line",
+        "page": 3,
+        "topPt": 72.35
+      },
+      {
+        "text": "T14 body line",
+        "page": 3,
+        "topPt": 86.03
+      },
+      {
+        "text": "T15 body line2",
+        "page": 3,
+        "topPt": 99.5
+      },
+      {
+        "text": "T16 body line",
+        "page": 3,
+        "topPt": 113.63
+      },
+      {
+        "text": "T17 body line",
+        "page": 3,
+        "topPt": 127.55
+      },
+      {
+        "text": "T18 body line",
+        "page": 3,
+        "topPt": 141.23
+      },
+      {
+        "text": "T19 body line",
+        "page": 3,
+        "topPt": 155.15
+      },
+      {
+        "text": "T20 body line",
+        "page": 3,
+        "topPt": 168.83
+      },
+      {
+        "text": "2 nT15.01 footnote line",
+        "page": 3,
+        "topPt": 708.47
+      },
+      {
+        "text": "T21 body line",
+        "page": 4,
+        "topPt": 72.35
+      },
+      {
+        "text": "T22 body line",
+        "page": 4,
+        "topPt": 86.03
+      },
+      {
+        "text": "T23 body line",
+        "page": 4,
+        "topPt": 99.95
+      },
+      {
+        "text": "T24 body line",
+        "page": 4,
+        "topPt": 113.63
+      },
+      {
+        "text": "T25 body line",
+        "page": 4,
+        "topPt": 127.55
+      },
+      {
+        "text": "T26 body line",
+        "page": 4,
+        "topPt": 141.23
+      },
+      {
+        "text": "T27 body line",
+        "page": 4,
+        "topPt": 155.15
+      },
+      {
+        "text": "T28 body line",
+        "page": 4,
+        "topPt": 168.83
+      },
+      {
+        "text": "T29 body line",
+        "page": 4,
+        "topPt": 182.75
+      },
+      {
+        "text": "T30 body line",
+        "page": 4,
+        "topPt": 196.43
+      }
+    ]
+  },
+  "title-default": {
+    "word": "16.115",
+    "date": "2026-12-19",
+    "pages": 4,
+    "lines": [
+      {
+        "text": "first header line 1",
+        "page": 1,
+        "topPt": 36.35
+      },
+      {
+        "text": "first header line 2",
+        "page": 1,
+        "topPt": 50.03
+      },
+      {
+        "text": "U01 body line",
+        "page": 1,
+        "topPt": 72.35
+      },
+      {
+        "text": "U02 body line",
+        "page": 1,
+        "topPt": 86.03
+      },
+      {
+        "text": "U03 body line",
+        "page": 1,
+        "topPt": 99.95
+      },
+      {
+        "text": "U04 body line",
+        "page": 1,
+        "topPt": 113.63
+      },
+      {
+        "text": "U05 body line",
+        "page": 1,
+        "topPt": 127.55
+      },
+      {
+        "text": "U06 body line",
+        "page": 1,
+        "topPt": 141.23
+      },
+      {
+        "text": "U07 body line",
+        "page": 1,
+        "topPt": 155.15
+      },
+      {
+        "text": "U08 body line",
+        "page": 1,
+        "topPt": 168.83
+      },
+      {
+        "text": "U09 body line",
+        "page": 1,
+        "topPt": 182.75
+      },
+      {
+        "text": "default header line 1",
+        "page": 2,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 2,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 2,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 2,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 2,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 2,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 2,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 2,
+        "topPt": 132.83
+      },
+      {
+        "text": "U10 body line1",
+        "page": 2,
+        "topPt": 146.3
+      },
+      {
+        "text": "U11 body line",
+        "page": 2,
+        "topPt": 160.43
+      },
+      {
+        "text": "U12 body line",
+        "page": 2,
+        "topPt": 174.35
+      },
+      {
+        "text": "U13 body line",
+        "page": 2,
+        "topPt": 188.03
+      },
+      {
+        "text": "U14 body line",
+        "page": 2,
+        "topPt": 201.95
+      },
+      {
+        "text": "U15 body line",
+        "page": 2,
+        "topPt": 215.63
+      },
+      {
+        "text": "U16 body line",
+        "page": 2,
+        "topPt": 229.55
+      },
+      {
+        "text": "U17 body line",
+        "page": 2,
+        "topPt": 243.23
+      },
+      {
+        "text": "U18 body line",
+        "page": 2,
+        "topPt": 257.15
+      },
+      {
+        "text": "U19 body line",
+        "page": 2,
+        "topPt": 270.83
+      },
+      {
+        "text": "U20 body line2",
+        "page": 2,
+        "topPt": 284.3
+      },
+      {
+        "text": "U21 body line",
+        "page": 2,
+        "topPt": 298.43
+      },
+      {
+        "text": "U22 body line",
+        "page": 2,
+        "topPt": 312.35
+      },
+      {
+        "text": "U23 body line",
+        "page": 2,
+        "topPt": 326.03
+      },
+      {
+        "text": "U24 body line",
+        "page": 2,
+        "topPt": 339.95
+      },
+      {
+        "text": "U25 body line",
+        "page": 2,
+        "topPt": 353.63
+      },
+      {
+        "text": "U26 body line",
+        "page": 2,
+        "topPt": 367.55
+      },
+      {
+        "text": "U27 body line",
+        "page": 2,
+        "topPt": 381.23
+      },
+      {
+        "text": "U28 body line",
+        "page": 2,
+        "topPt": 395.15
+      },
+      {
+        "text": "U29 body line",
+        "page": 2,
+        "topPt": 408.83
+      },
+      {
+        "text": "U30 body line",
+        "page": 2,
+        "topPt": 422.75
+      },
+      {
+        "text": "U31 body line",
+        "page": 2,
+        "topPt": 436.43
+      },
+      {
+        "text": "U32 body line",
+        "page": 2,
+        "topPt": 450.35
+      },
+      {
+        "text": "U33 body line",
+        "page": 2,
+        "topPt": 464.03
+      },
+      {
+        "text": "U34 body line",
+        "page": 2,
+        "topPt": 477.95
+      },
+      {
+        "text": "U35 body line",
+        "page": 2,
+        "topPt": 491.63
+      },
+      {
+        "text": "U36 body line",
+        "page": 2,
+        "topPt": 505.55
+      },
+      {
+        "text": "U37 body line",
+        "page": 2,
+        "topPt": 519.23
+      },
+      {
+        "text": "U38 body line",
+        "page": 2,
+        "topPt": 533.15
+      },
+      {
+        "text": "U39 body line",
+        "page": 2,
+        "topPt": 546.83
+      },
+      {
+        "text": "U40 body line",
+        "page": 2,
+        "topPt": 560.75
+      },
+      {
+        "text": "U41 body line",
+        "page": 2,
+        "topPt": 574.43
+      },
+      {
+        "text": "U42 body line",
+        "page": 2,
+        "topPt": 588.35
+      },
+      {
+        "text": "U43 body line",
+        "page": 2,
+        "topPt": 602.03
+      },
+      {
+        "text": "U44 body line",
+        "page": 2,
+        "topPt": 615.95
+      },
+      {
+        "text": "U45 body line",
+        "page": 2,
+        "topPt": 629.63
+      },
+      {
+        "text": "U46 body line",
+        "page": 2,
+        "topPt": 643.55
+      },
+      {
+        "text": "U47 body line",
+        "page": 2,
+        "topPt": 657.23
+      },
+      {
+        "text": "U48 body line",
+        "page": 2,
+        "topPt": 671.15
+      },
+      {
+        "text": "U49 body line",
+        "page": 2,
+        "topPt": 684.83
+      },
+      {
+        "text": "U50 body line",
+        "page": 2,
+        "topPt": 698.75
+      },
+      {
+        "text": "default header line 1",
+        "page": 3,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 3,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 3,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 3,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 3,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 3,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 3,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 3,
+        "topPt": 132.83
+      },
+      {
+        "text": "1 nU10.01 footnote line",
+        "page": 3,
+        "topPt": 590.63
+      },
+      {
+        "text": "default header line 1",
+        "page": 4,
+        "topPt": 36.35
+      },
+      {
+        "text": "default header line 2",
+        "page": 4,
+        "topPt": 50.03
+      },
+      {
+        "text": "default header line 3",
+        "page": 4,
+        "topPt": 63.95
+      },
+      {
+        "text": "default header line 4",
+        "page": 4,
+        "topPt": 77.63
+      },
+      {
+        "text": "default header line 5",
+        "page": 4,
+        "topPt": 91.55
+      },
+      {
+        "text": "default header line 6",
+        "page": 4,
+        "topPt": 105.23
+      },
+      {
+        "text": "default header line 7",
+        "page": 4,
+        "topPt": 119.15
+      },
+      {
+        "text": "default header line 8",
+        "page": 4,
+        "topPt": 132.83
+      },
+      {
+        "text": "U51 body line",
+        "page": 4,
+        "topPt": 146.75
+      },
+      {
+        "text": "U52 body line",
+        "page": 4,
+        "topPt": 160.43
+      },
+      {
+        "text": "U53 body line",
+        "page": 4,
+        "topPt": 174.35
+      },
+      {
+        "text": "U54 body line",
+        "page": 4,
+        "topPt": 188.03
+      },
+      {
+        "text": "U55 body line",
+        "page": 4,
+        "topPt": 201.95
+      },
+      {
+        "text": "U56 body line",
+        "page": 4,
+        "topPt": 215.63
+      },
+      {
+        "text": "U57 body line",
+        "page": 4,
+        "topPt": 229.55
+      },
+      {
+        "text": "U58 body line",
+        "page": 4,
+        "topPt": 243.23
+      },
+      {
+        "text": "U59 body line",
+        "page": 4,
+        "topPt": 257.15
+      },
+      {
+        "text": "U60 body line",
+        "page": 4,
+        "topPt": 270.83
+      },
+      {
+        "text": "2 nU20.01 footnote line",
+        "page": 4,
+        "topPt": 708.47
+      }
+    ]
+  },
+  "endnote-fit": {
+    "word": "16.115",
+    "date": "2026-12-19",
+    "pages": 1,
+    "lines": [
+      {
+        "text": "E01 body line",
+        "page": 1,
+        "topPt": 72.35
+      },
+      {
+        "text": "E02 body line",
+        "page": 1,
+        "topPt": 86.03
+      },
+      {
+        "text": "E03 body line",
+        "page": 1,
+        "topPt": 99.95
+      },
+      {
+        "text": "E04 body line",
+        "page": 1,
+        "topPt": 113.63
+      },
+      {
+        "text": "E05 body line1",
+        "page": 1,
+        "topPt": 127.1
+      },
+      {
+        "text": "E06 body line",
+        "page": 1,
+        "topPt": 141.23
+      },
+      {
+        "text": "E07 body line",
+        "page": 1,
+        "topPt": 155.15
+      },
+      {
+        "text": "E08 body line",
+        "page": 1,
+        "topPt": 168.83
+      },
+      {
+        "text": "E09 body line",
+        "page": 1,
+        "topPt": 182.75
+      },
+      {
+        "text": "E10 body linei",
+        "page": 1,
+        "topPt": 195.98
+      },
+      {
+        "text": "E11 body line",
+        "page": 1,
+        "topPt": 210.35
+      },
+      {
+        "text": "E12 body line",
+        "page": 1,
+        "topPt": 224.03
+      },
+      {
+        "text": "E13 body line",
+        "page": 1,
+        "topPt": 237.95
+      },
+      {
+        "text": "E14 body line",
+        "page": 1,
+        "topPt": 251.63
+      },
+      {
+        "text": "E15 body line",
+        "page": 1,
+        "topPt": 265.55
+      },
+      {
+        "text": "E16 body line",
+        "page": 1,
+        "topPt": 279.23
+      },
+      {
+        "text": "E17 body line",
+        "page": 1,
+        "topPt": 293.15
+      },
+      {
+        "text": "E18 body line",
+        "page": 1,
+        "topPt": 306.83
+      },
+      {
+        "text": "E19 body line",
+        "page": 1,
+        "topPt": 320.75
+      },
+      {
+        "text": "E20 body line",
+        "page": 1,
+        "topPt": 334.43
+      },
+      {
+        "text": "E21 body line",
+        "page": 1,
+        "topPt": 348.35
+      },
+      {
+        "text": "E22 body line",
+        "page": 1,
+        "topPt": 362.03
+      },
+      {
+        "text": "E23 body line",
+        "page": 1,
+        "topPt": 375.95
+      },
+      {
+        "text": "E24 body line",
+        "page": 1,
+        "topPt": 389.63
+      },
+      {
+        "text": "E25 body line",
+        "page": 1,
+        "topPt": 403.55
+      },
+      {
+        "text": "E26 body line",
+        "page": 1,
+        "topPt": 417.23
+      },
+      {
+        "text": "E27 body line",
+        "page": 1,
+        "topPt": 431.15
+      },
+      {
+        "text": "E28 body line",
+        "page": 1,
+        "topPt": 444.83
+      },
+      {
+        "text": "E29 body line",
+        "page": 1,
+        "topPt": 458.75
+      },
+      {
+        "text": "E30 body line",
+        "page": 1,
+        "topPt": 472.43
+      },
+      {
+        "text": "E31 body line",
+        "page": 1,
+        "topPt": 486.35
+      },
+      {
+        "text": "E32 body line",
+        "page": 1,
+        "topPt": 500.03
+      },
+      {
+        "text": "E33 body line",
+        "page": 1,
+        "topPt": 513.95
+      },
+      {
+        "text": "E34 body line",
+        "page": 1,
+        "topPt": 527.63
+      },
+      {
+        "text": "E35 body line",
+        "page": 1,
+        "topPt": 541.55
+      },
+      {
+        "text": "E36 body line",
+        "page": 1,
+        "topPt": 555.23
+      },
+      {
+        "text": "E37 body line",
+        "page": 1,
+        "topPt": 569.15
+      },
+      {
+        "text": "E38 body line",
+        "page": 1,
+        "topPt": 582.83
+      },
+      {
+        "text": "E39 body line",
+        "page": 1,
+        "topPt": 596.75
+      },
+      {
+        "text": "E40 body line",
+        "page": 1,
+        "topPt": 610.43
+      },
+      {
+        "text": "i eE10.01 endnote line",
+        "page": 1,
+        "topPt": 637.67
+      },
+      {
+        "text": "eE10.02 endnote line",
+        "page": 1,
+        "topPt": 649.58
+      },
+      {
+        "text": "eE10.03 endnote line",
+        "page": 1,
+        "topPt": 661.1
+      },
+      {
+        "text": "1 nE05.01 footnote line",
+        "page": 1,
+        "topPt": 696.95
+      },
+      {
+        "text": "nE05.02 footnote line",
+        "page": 1,
+        "topPt": 708.86
+      }
+    ]
+  },
+  "endnote-over": {
+    "word": "16.115",
+    "date": "2026-12-19",
+    "pages": 2,
+    "lines": [
+      {
+        "text": "F01 body line",
+        "page": 1,
+        "topPt": 72.35
+      },
+      {
+        "text": "F02 body line",
+        "page": 1,
+        "topPt": 86.03
+      },
+      {
+        "text": "F03 body line",
+        "page": 1,
+        "topPt": 99.95
+      },
+      {
+        "text": "F04 body line",
+        "page": 1,
+        "topPt": 113.63
+      },
+      {
+        "text": "F05 body line1",
+        "page": 1,
+        "topPt": 127.1
+      },
+      {
+        "text": "F06 body line",
+        "page": 1,
+        "topPt": 141.23
+      },
+      {
+        "text": "F07 body line",
+        "page": 1,
+        "topPt": 155.15
+      },
+      {
+        "text": "F08 body line",
+        "page": 1,
+        "topPt": 168.83
+      },
+      {
+        "text": "F09 body line",
+        "page": 1,
+        "topPt": 182.75
+      },
+      {
+        "text": "F10 body linei",
+        "page": 1,
+        "topPt": 195.98
+      },
+      {
+        "text": "F11 body line",
+        "page": 1,
+        "topPt": 210.35
+      },
+      {
+        "text": "F12 body line",
+        "page": 1,
+        "topPt": 224.03
+      },
+      {
+        "text": "F13 body line",
+        "page": 1,
+        "topPt": 237.95
+      },
+      {
+        "text": "F14 body line",
+        "page": 1,
+        "topPt": 251.63
+      },
+      {
+        "text": "F15 body line",
+        "page": 1,
+        "topPt": 265.55
+      },
+      {
+        "text": "F16 body line",
+        "page": 1,
+        "topPt": 279.23
+      },
+      {
+        "text": "F17 body line",
+        "page": 1,
+        "topPt": 293.15
+      },
+      {
+        "text": "F18 body line",
+        "page": 1,
+        "topPt": 306.83
+      },
+      {
+        "text": "F19 body line",
+        "page": 1,
+        "topPt": 320.75
+      },
+      {
+        "text": "F20 body lineii",
+        "page": 1,
+        "topPt": 333.98
+      },
+      {
+        "text": "F21 body line",
+        "page": 1,
+        "topPt": 348.35
+      },
+      {
+        "text": "F22 body line",
+        "page": 1,
+        "topPt": 362.03
+      },
+      {
+        "text": "F23 body line",
+        "page": 1,
+        "topPt": 375.95
+      },
+      {
+        "text": "F24 body line",
+        "page": 1,
+        "topPt": 389.63
+      },
+      {
+        "text": "F25 body line",
+        "page": 1,
+        "topPt": 403.55
+      },
+      {
+        "text": "F26 body line",
+        "page": 1,
+        "topPt": 417.23
+      },
+      {
+        "text": "F27 body line",
+        "page": 1,
+        "topPt": 431.15
+      },
+      {
+        "text": "F28 body line",
+        "page": 1,
+        "topPt": 444.83
+      },
+      {
+        "text": "F29 body line",
+        "page": 1,
+        "topPt": 458.75
+      },
+      {
+        "text": "F30 body line",
+        "page": 1,
+        "topPt": 472.43
+      },
+      {
+        "text": "F31 body line",
+        "page": 1,
+        "topPt": 486.35
+      },
+      {
+        "text": "F32 body line",
+        "page": 1,
+        "topPt": 500.03
+      },
+      {
+        "text": "F33 body line",
+        "page": 1,
+        "topPt": 513.95
+      },
+      {
+        "text": "F34 body line",
+        "page": 1,
+        "topPt": 527.63
+      },
+      {
+        "text": "F35 body line",
+        "page": 1,
+        "topPt": 541.55
+      },
+      {
+        "text": "F36 body line",
+        "page": 1,
+        "topPt": 555.23
+      },
+      {
+        "text": "F37 body line",
+        "page": 1,
+        "topPt": 569.15
+      },
+      {
+        "text": "F38 body line",
+        "page": 1,
+        "topPt": 582.83
+      },
+      {
+        "text": "F39 body line",
+        "page": 1,
+        "topPt": 596.75
+      },
+      {
+        "text": "F40 body line",
+        "page": 1,
+        "topPt": 610.43
+      },
+      {
+        "text": "i eF10.01 endnote line",
+        "page": 1,
+        "topPt": 637.67
+      },
+      {
+        "text": "eF10.02 endnote line",
+        "page": 1,
+        "topPt": 649.58
+      },
+      {
+        "text": "eF10.03 endnote line",
+        "page": 1,
+        "topPt": 661.1
+      },
+      {
+        "text": "1 nF05.01 footnote line",
+        "page": 1,
+        "topPt": 696.95
+      },
+      {
+        "text": "nF05.02 footnote line",
+        "page": 1,
+        "topPt": 708.86
+      },
+      {
+        "text": "ii eF20.01 endnote line",
+        "page": 2,
+        "topPt": 85.67
+      },
+      {
+        "text": "eF20.02 endnote line",
+        "page": 2,
+        "topPt": 97.58
+      },
+      {
+        "text": "eF20.03 endnote line",
+        "page": 2,
+        "topPt": 109.1
+      },
+      {
+        "text": "eF20.04 endnote line",
+        "page": 2,
+        "topPt": 120.62
+      },
+      {
+        "text": "eF20.05 endnote line",
+        "page": 2,
+        "topPt": 132.14
+      },
+      {
+        "text": "eF20.06 endnote line",
+        "page": 2,
+        "topPt": 143.66
+      },
+      {
+        "text": "eF20.07 endnote line",
+        "page": 2,
+        "topPt": 155.18
+      },
+      {
+        "text": "eF20.08 endnote line",
+        "page": 2,
+        "topPt": 166.7
+      },
+      {
+        "text": "eF20.09 endnote line",
+        "page": 2,
+        "topPt": 178.22
+      },
+      {
+        "text": "eF20.10 endnote line",
+        "page": 2,
+        "topPt": 189.74
+      },
+      {
+        "text": "eF20.11 endnote line",
+        "page": 2,
+        "topPt": 201.26
+      },
+      {
+        "text": "eF20.12 endnote line",
+        "page": 2,
+        "topPt": 212.54
+      },
+      {
+        "text": "eF20.13 endnote line",
+        "page": 2,
+        "topPt": 224.06
+      },
+      {
+        "text": "eF20.14 endnote line",
+        "page": 2,
+        "topPt": 235.58
+      },
+      {
+        "text": "eF20.15 endnote line",
+        "page": 2,
+        "topPt": 247.1
+      },
+      {
+        "text": "eF20.16 endnote line",
+        "page": 2,
+        "topPt": 258.62
+      },
+      {
+        "text": "eF20.17 endnote line",
+        "page": 2,
+        "topPt": 270.14
+      },
+      {
+        "text": "eF20.18 endnote line",
+        "page": 2,
+        "topPt": 281.66
+      },
+      {
+        "text": "eF20.19 endnote line",
+        "page": 2,
+        "topPt": 293.18
+      },
+      {
+        "text": "eF20.20 endnote line",
+        "page": 2,
+        "topPt": 304.7
+      }
+    ]
+  },
+  "contsep": {
+    "word": "16.115",
+    "date": "2026-12-19",
+    "pages": 3,
+    "lines": [
+      {
+        "text": "S01 body line",
+        "page": 1,
+        "topPt": 72.35
+      },
+      {
+        "text": "S02 body line",
+        "page": 1,
+        "topPt": 86.03
+      },
+      {
+        "text": "S03 body line",
+        "page": 1,
+        "topPt": 99.95
+      },
+      {
+        "text": "S04 body line",
+        "page": 1,
+        "topPt": 113.63
+      },
+      {
+        "text": "S05 body line",
+        "page": 1,
+        "topPt": 127.55
+      },
+      {
+        "text": "S06 body line",
+        "page": 1,
+        "topPt": 141.23
+      },
+      {
+        "text": "S07 body line",
+        "page": 1,
+        "topPt": 155.15
+      },
+      {
+        "text": "S08 body line",
+        "page": 1,
+        "topPt": 168.83
+      },
+      {
+        "text": "S09 body line",
+        "page": 1,
+        "topPt": 182.75
+      },
+      {
+        "text": "S10 body line",
+        "page": 1,
+        "topPt": 196.43
+      },
+      {
+        "text": "S11 body line",
+        "page": 1,
+        "topPt": 210.35
+      },
+      {
+        "text": "S12 body line",
+        "page": 1,
+        "topPt": 224.03
+      },
+      {
+        "text": "S13 body line",
+        "page": 1,
+        "topPt": 237.95
+      },
+      {
+        "text": "S14 body line",
+        "page": 1,
+        "topPt": 251.63
+      },
+      {
+        "text": "S15 body line",
+        "page": 1,
+        "topPt": 265.55
+      },
+      {
+        "text": "S16 body line",
+        "page": 1,
+        "topPt": 279.23
+      },
+      {
+        "text": "S17 body line",
+        "page": 1,
+        "topPt": 293.15
+      },
+      {
+        "text": "S18 body line",
+        "page": 1,
+        "topPt": 306.83
+      },
+      {
+        "text": "S19 body line",
+        "page": 1,
+        "topPt": 320.75
+      },
+      {
+        "text": "S20 body line",
+        "page": 1,
+        "topPt": 334.43
+      },
+      {
+        "text": "S21 body line",
+        "page": 1,
+        "topPt": 348.35
+      },
+      {
+        "text": "S22 body line",
+        "page": 1,
+        "topPt": 362.03
+      },
+      {
+        "text": "S23 body line",
+        "page": 1,
+        "topPt": 375.95
+      },
+      {
+        "text": "S24 body line",
+        "page": 1,
+        "topPt": 389.63
+      },
+      {
+        "text": "S25 body line",
+        "page": 1,
+        "topPt": 403.55
+      },
+      {
+        "text": "S26 body line",
+        "page": 1,
+        "topPt": 417.23
+      },
+      {
+        "text": "S27 body line",
+        "page": 1,
+        "topPt": 431.15
+      },
+      {
+        "text": "S28 body line",
+        "page": 1,
+        "topPt": 444.83
+      },
+      {
+        "text": "S29 body line",
+        "page": 1,
+        "topPt": 458.75
+      },
+      {
+        "text": "S30 body line",
+        "page": 1,
+        "topPt": 472.43
+      },
+      {
+        "text": "S31 body line1",
+        "page": 1,
+        "topPt": 485.9
+      },
+      {
+        "text": "1 nS31.01 footnote line",
+        "page": 1,
+        "topPt": 708.47
+      },
+      {
+        "text": "S32 body line2",
+        "page": 2,
+        "topPt": 71.9
+      },
+      {
+        "text": "nS31.02 footnote line",
+        "page": 2,
+        "topPt": 579.5
+      },
+      {
+        "text": "2 nS32.01 footnote line",
+        "page": 2,
+        "topPt": 708.47
+      },
+      {
+        "text": "S33 body line",
+        "page": 3,
+        "topPt": 72.35
+      },
+      {
+        "text": "S34 body line",
+        "page": 3,
+        "topPt": 86.03
+      },
+      {
+        "text": "S35 body line",
+        "page": 3,
+        "topPt": 99.95
+      },
+      {
+        "text": "S36 body line",
+        "page": 3,
+        "topPt": 113.63
+      },
+      {
+        "text": "S37 body line",
+        "page": 3,
+        "topPt": 127.55
+      },
+      {
+        "text": "S38 body line",
+        "page": 3,
+        "topPt": 141.23
+      },
+      {
+        "text": "S39 body line",
+        "page": 3,
+        "topPt": 155.15
+      },
+      {
+        "text": "S40 body line",
+        "page": 3,
+        "topPt": 168.83
+      },
+      {
+        "text": "S41 body line",
+        "page": 3,
+        "topPt": 182.75
+      },
+      {
+        "text": "S42 body line",
+        "page": 3,
+        "topPt": 196.43
+      },
+      {
+        "text": "S43 body line",
+        "page": 3,
+        "topPt": 210.35
+      },
+      {
+        "text": "S44 body line",
+        "page": 3,
+        "topPt": 224.03
+      },
+      {
+        "text": "S45 body line",
+        "page": 3,
+        "topPt": 237.95
+      },
+      {
+        "text": "S46 body line",
+        "page": 3,
+        "topPt": 251.63
+      },
+      {
+        "text": "S47 body line",
+        "page": 3,
+        "topPt": 265.55
+      },
+      {
+        "text": "S48 body line",
+        "page": 3,
+        "topPt": 279.23
+      },
+      {
+        "text": "S49 body line",
+        "page": 3,
+        "topPt": 293.15
+      },
+      {
+        "text": "S50 body line",
+        "page": 3,
+        "topPt": 306.83
+      }
+    ]
+  }
+}
