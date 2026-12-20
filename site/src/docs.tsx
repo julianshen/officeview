@@ -228,7 +228,7 @@ bun add officeview`}</Code>
             [c("'officeview'"), 'The components, the loaders and the low-level parse and paint API.'],
             [c("'officeview/style.css'"), 'The viewer stylesheet. Required.'],
             [c("'officeview/worker'"), <>The viewer worker for large spreadsheets. See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
-            [c("'@officeview/assistant'"), <>Separate package, not on npm yet: tools for a language model, and {c("'@officeview/assistant/ui'")}, a React assistant. See <a href="#document-tools">Document tools</a>.</>],
+            [c("'@officeview/assistant'"), <>Separate package ({c('npm install @officeview/assistant')}): tools for a language model, and {c("'@officeview/assistant/ui'")}, a React assistant. See <a href="#document-tools">Document tools</a>.</>],
             [c("'officeview/core'"), <>A React-free entry for <a href="#streaming">server streaming</a>: {c('isStreamSource')}, {c('StreamSourceMisuseError')}, the {c('StreamSource')} type and {c('loadStreamRuntime()')}, which loads the stream client on demand.</>],
           ]}
         />
@@ -994,12 +994,11 @@ if (typeof from === 'number') viewer.current?.present({ from })`}</Code>
       </Section>
 
       <Section id="document-tools" title="Document tools" lead="@officeview/assistant turns the viewer into seven tools a language model can call. It makes no model call itself.">
-        <Note warn>
+        <Note>
           <p>
-            <strong>Not on npm yet.</strong> The package is in the repository as{' '}
-            <a href={`${REPO}/tree/main/packages/assistant`}>packages/assistant</a>. Use that workspace package, or wait for
-            its first release. It needs an {c('officeview')} that has the <a href="#controller">controller</a> (peer
-            dependency {c('>=0.13.0')}).
+            Install it next to {c('officeview')}: {c('npm install @officeview/assistant')}. It needs an{' '}
+            {c('officeview')} that has the <a href="#controller">controller</a>, 0.13.0 or later (peer dependency{' '}
+            {c('>=0.13.0')}).
           </p>
         </Note>
         <p>
@@ -1132,8 +1131,8 @@ export async function ask(viewerRef: Parameters<typeof createDocumentTools>[0], 
         <p>
           The UI shows the agent's reply as it streams, a line for every tool step, a Stop button while a turn runs, and a
           “Start slideshow” button when the agent asks for a show. It makes no network request and has no model or vendor
-          SDK in it. It is part of the same package as the <a href="#document-tools">document tools</a>, so the not-on-npm
-          note applies.
+          SDK in it. It is part of the same package as the <a href="#document-tools">document tools</a>
+          ({c('@officeview/assistant')}).
         </p>
         <Code>{`import { useRef } from 'react'
 import { OfficeFile, type OfficeViewerHandle } from 'officeview'
