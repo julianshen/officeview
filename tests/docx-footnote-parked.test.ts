@@ -128,3 +128,39 @@ it('a zero-width column reports its note on the page the line lands on', async (
   expect(pages[1].diagnostics ?? []).toContain('footnote-overflow')
   expect(pages[0].diagnostics ?? []).not.toContain('footnote-overflow')
 })
+
+/**
+ * Item 2a, with two notes on one line: the first note's tall last line takes the normal separator on the next page
+ * (the fallback above), so the line's notes need more room than its page has; the line moves on with its notes, and
+ * each note starts on its reference's page (Codex review of #197). A 590 pt line: under the 72 pt continuation
+ * separator it fits no page, under the normal one it fits a page with the reference line and both notes.
+ */
+it('a line whose earlier note keeps a tall part moves on with its later note', async () => {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const font = (halfPoints: number) => `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="${halfPoints}"/>`
+  const exact = (pt: number) => `<w:spacing w:before="0" w:after="0" w:line="${pt * 20}" w:lineRule="exact"/>`
+  const para = (inner: string, pPr = '<w:spacing w:before="0" w:after="0"/>') => `<w:p><w:pPr>${pPr}</w:pPr>${inner}</w:p>`
+  const run = (text: string, halfPoints = 24) => `<w:r><w:rPr>${font(halfPoints)}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const reference = (id: number) => `<w:r><w:rPr>${font(24)}<w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${id}"/></w:r>`
+  const filler = Array.from({ length: 30 }, (_, i) => para(run(`F${i + 1} filler`))).join('')
+  const body = `${filler}${para(run('REF line') + reference(1) + reference(2))}${para(run('after'))}`
+  const separators = `<w:footnote w:type="separator" w:id="-1">${para('<w:r><w:separator/></w:r>', exact(12))}</w:footnote><w:footnote w:type="continuationSeparator" w:id="0">${para('<w:r><w:continuationSeparator/></w:r>', exact(72))}</w:footnote>`
+  const notes = `<w:footnote w:id="1">${para(run('n1 short', 20))}${para(run('n1 tall', 20), exact(590))}</w:footnote><w:footnote w:id="2">${para(run('n2 short', 20))}</w:footnote>`
+  const sectPr = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
+  const JSZip = (await import('jszip')).default
+  const zip = new JSZip()
+  const REL_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdFn" Type="${REL}/footnotes" Target="footnotes.xml"/></Relationships>`)
+  zip.file('word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}${sectPr}</w:body></w:document>`)
+  zip.file('word/footnotes.xml', `<w:footnotes xmlns:w="${W}">${separators}${notes}</w:footnotes>`)
+  const pages = await layout(await zip.generateAsync({ type: 'uint8array' }))
+  const textOf = (segs: Array<{ text: string }>) => segs.map(seg => seg.text).join('')
+  const refPage = pages.findIndex(page => page.lines.some(line => textOf(line.segs).startsWith('REF line')))
+  const notesOn = (i: number) => (pages[i].footnotes?.lines ?? []).map(line => textOf(line.segs)).join('|')
+  expect(notesOn(refPage)).toContain('n1 short')
+  expect(notesOn(refPage)).toContain('n2 short')
+  expect(lostText(pages)).toBe(false)
+})

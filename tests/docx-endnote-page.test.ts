@@ -299,3 +299,20 @@ describe('endnotes that do not fit: tables and lines taller than a page', () => 
     expect(pages[0].diagnostics ?? []).not.toContain('endnote-overflow')
   })
 })
+
+it('an endnote too tall for the endnote page under a tall first-page header goes on to the next page', async () => {
+  // a 350 pt first-page header leaves page 1 about 300 pt of room; a 400 pt endnote line fits page 2, which has the
+  // default (empty) header and the room of the margins (Codex review of #197)
+  const exact = (pt: number) => `<w:spacing w:before="0" w:after="0" w:line="${pt * 20}" w:lineRule="exact"/>`
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdEn" Type="${REL}/endnotes" Target="endnotes.xml"/><Relationship Id="rIdH" Type="${REL}/header" Target="header1.xml"/></Relationships>`)
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${paragraph(run('Body') + endnoteReference)}<w:sectPr><w:headerReference w:type="first" r:id="rIdH"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:titlePg/></w:sectPr></w:body></w:document>`)
+  zip.file('word/header1.xml', `<w:hdr ${NS}><w:p><w:pPr>${exact(350)}</w:pPr>${run('first header')}</w:p></w:hdr>`)
+  zip.file('word/endnotes.xml', `<w:endnotes ${NS}><w:endnote w:id="1"><w:p><w:pPr>${exact(400)}</w:pPr>${run('tall endnote')}</w:p></w:endnote></w:endnotes>`)
+  const pages = layoutDocx(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), measure)
+  expect(pages).toHaveLength(2)
+  expect((pages[1].endnotes?.lines ?? []).map(textOf).join('')).toContain('tall endnote')
+  expect(pages.flatMap(page => page.diagnostics ?? [])).not.toContain('endnote-overflow')
+})

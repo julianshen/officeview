@@ -2036,8 +2036,9 @@ function createFootnoteFlow(
     fits(ids, bottomPx) {
       // continued units still wait: this line's notes go after them, on a later page
       if (carry.length > 0) return true
-      // a note's first unit opens an area under the separator, its later ones under the continuation separator
-      const placeable = layNotes(ids).map((note) => note.units.filter((u, i) => !tooTall(u, i === 0 ? bandPx : continuedBandPx))).filter((units) => units.length > 0)
+      // a note's first unit opens an area under the separator, its later ones under the continuation separator or, too
+      // tall for that, the separator (as `continues` decides in `place`): a unit is left out only when neither takes it
+      const placeable = layNotes(ids).map((note) => note.units.filter((u, i) => !tooTall(u, i === 0 ? bandPx : Math.min(bandPx, continuedBandPx)))).filter((units) => units.length > 0)
       if (placeable.length === 0) return true
       const first = placeable[0][0]
       let need = room() + (placed.length === 0 ? bandFor(first) : 0)
@@ -2263,20 +2264,30 @@ function attachEndnotes(
   const scratch: PageLayout = { widthPx: 0, heightPx: 0, lines: [], tables: [], images: [] }
   const laid = layoutNoteBlocks(noteBlocks, scratch, margin, contentWidth, Number.POSITIVE_INFINITY, 0, measure, endnoteDefaults(defaults), imageIndex, math)
   if (laid.tableOverflow) pushNoteOverflow(first, 'endnote-overflow')
-  // the endnote page's room under its body (normal separator), and that of a later page of the section, which holds
-  // nothing else (continuation separator): a unit taller than both can never be shown
+  // Pages made after the last one for the endnotes; one that takes none is dropped again at the end.
+  const made = new Set<PageLayout>()
+  // the endnote page's room under its body (normal separator), and that of a page made after the last, which holds
+  // nothing else (continuation separator): a unit taller than both can never be shown. The later page's room is measured
+  // on a page made for it, only when a unit needs it: its header may differ from the endnote page's (a title page).
   const firstTop = where.areaTopPx(first)
   const firstRoom = (firstTop === undefined ? noteBottomPx(first) : Math.min(noteBottomPx(first), firstTop)) - startY
-  const emptyRoom = noteBottomPx(first) - (where.contentTops.get(first) ?? 0) - where.continuedBandPx
+  let laterRoom: number | undefined
+  const emptyRoom = () => {
+    if (laterRoom === undefined) {
+      const later = where.pageAfter()
+      made.add(later)
+      laterRoom = noteBottomPx(later) - (where.contentTops.get(later) ?? 0) - where.continuedBandPx
+    }
+    return laterRoom
+  }
   const units = endnoteUnits(laid.entries).filter(unit => {
-    const fits = unit.heightPx <= Math.max(firstRoom, emptyRoom) + NOTE_EPSILON_PX
+    const fits = unit.heightPx <= firstRoom + NOTE_EPSILON_PX || unit.heightPx <= emptyRoom() + NOTE_EPSILON_PX
     if (!fits) pushNoteOverflow(first, 'endnote-overflow')
     return fits
   })
 
   let next = 0
   let shown = false
-  const made = new Set<PageLayout>()
   for (let index = at; next < units.length; index++) {
     let page = pages[index]
     if (page === undefined) {
