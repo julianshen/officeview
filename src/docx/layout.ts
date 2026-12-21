@@ -2236,13 +2236,31 @@ function endnoteUnits(entries: NoteEntry[]): EndnoteUnit[] {
  * lines are, so a row after one left out (too tall for any page) follows the row before it.
  */
 function endnoteTableBox(table: NoteTable, units: EndnoteUnit[], topPx: number): TableBox {
+  const all = table.box.rows
+  const indices = units.map(u => u.row!.index)
   let top = 0
-  const rows = units.map(u => {
-    const row = table.box.rows[u.row!.index]
+  const rows = indices.map(index => {
+    const row = all[index]
     const dy = top - row.yPx
     top += row.heightPx
     return { ...row, yPx: row.yPx + dy, cells: row.cells.map(cell => ({ ...cell, yPx: cell.yPx + dy })) }
   })
+  // A cell merged down over later rows is one box, laid out over all of them: on this page it covers the rows of its
+  // merge taken here, and where the merge started on an earlier page a box without text continues it, as
+  // `layoutTableRows` draws a body table's merge across pages.
+  for (const [start, row] of all.entries()) {
+    for (const [c, cell] of row.cells.entries()) {
+      if (cell.heightPx <= row.heightPx + NOTE_EPSILON_PX) continue
+      const merged = (index: number) => index >= start && all[index].yPx < cell.yPx + cell.heightPx - NOTE_EPSILON_PX
+      const here = indices.flatMap((index, i) => merged(index) ? [i] : [])
+      if (here.length === 0) continue
+      const first = rows[here[0]]
+      const last = rows[here[here.length - 1]]
+      const heightPx = last.yPx + last.heightPx - first.yPx
+      if (indices[here[0]] === start) first.cells[c] = { ...first.cells[c], heightPx }
+      else first.cells.push({ ...cell, yPx: first.yPx, heightPx })
+    }
+  }
   return { ...table.box, yPx: topPx, rows }
 }
 

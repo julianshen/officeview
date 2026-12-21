@@ -340,3 +340,49 @@ it('an endnote table row after a dropped row is boxed around its text', async ()
   expect(three.yPx + three.heightPx).toBeLessThanOrEqual(box.yPx + cell.yPx + cell.heightPx + 1e-6)
   expect(pages[0].diagnostics ?? []).toContain('endnote-overflow')
 })
+
+describe('an endnote table with a cell merged across a page break', () => {
+  // three 300 pt rows; the first column is one shaded cell merged down all three. Two rows fit the endnote page, the
+  // third goes on to the next (Codex review of #197)
+  async function mergedTable() {
+    const tc = (merge: 'restart' | 'continue', text: string) => `<w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/><w:vMerge${merge === 'restart' ? ' w:val="restart"' : ''}/><w:shd w:val="clear" w:color="auto" w:fill="FFCC00"/></w:tcPr>${paragraph(run(text))}</w:tc>`
+    const plain = (text: string) => `<w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/></w:tcPr>${paragraph(run(text))}</w:tc>`
+    const row = (i: number) => `<w:tr><w:trPr><w:trHeight w:val="6000" w:hRule="exact"/></w:trPr>${tc(i === 1 ? 'restart' : 'continue', i === 1 ? 'merged' : '')}${plain(`row ${i}`)}</w:tr>`
+    const tbl = `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2500"/><w:gridCol w:w="2500"/></w:tblGrid>${row(1)}${row(2)}${row(3)}</w:tbl>`
+    const zip = new JSZip()
+    zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    zip.file('_rels/.rels', `${REL_HEAD}<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)
+    zip.file('word/_rels/document.xml.rels', `${REL_HEAD}<Relationship Id="rIdEn" Type="${REL}/endnotes" Target="endnotes.xml"/></Relationships>`)
+    zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${PIC_NS}><w:body>${paragraph(run('Body') + endnoteReference)}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`)
+    zip.file('word/endnotes.xml', `<w:endnotes ${NS}><w:endnote w:id="1">${tbl}</w:endnote></w:endnotes>`)
+    return layoutDocx(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), measure)
+  }
+  /** The shaded (merged) column's boxes on `page`, in page coordinates. */
+  const mergedBoxes = (page: PageLayout) => page.tables.flatMap(box => box.rows.flatMap(row => row.cells.filter(cell => cell.fill !== undefined).map(cell => ({ top: box.yPx + cell.yPx, bottom: box.yPx + cell.yPx + cell.heightPx }))))
+  const rowSpan = (page: PageLayout) => page.tables.map(box => ({ top: box.yPx + box.rows[0].yPx, bottom: box.yPx + box.rows.at(-1)!.yPx + box.rows.at(-1)!.heightPx }))
+
+  it('splits the table: two rows on the endnote page, the third on the next', async () => {
+    const pages = await mergedTable()
+    expect(pages).toHaveLength(2)
+    expect(pages.map(page => page.tables.flatMap(box => box.rows).length)).toEqual([2, 1])
+  })
+
+  it('clips the merged cell to the rows on the endnote page', async () => {
+    const [first] = await mergedTable()
+    expect(mergedBoxes(first)).toHaveLength(1)
+    const [box] = mergedBoxes(first)
+    const [rows] = rowSpan(first)
+    expect(box.top).toBeCloseTo(rows.top, 3)
+    expect(box.bottom).toBeCloseTo(rows.bottom, 3)
+    expect(box.bottom).toBeLessThanOrEqual((first.contentBottomPx ?? first.heightPx - 96) + 1e-6)
+  })
+
+  it('continues the merged cell, shaded, over its rows on the next page', async () => {
+    const [, second] = await mergedTable()
+    expect(mergedBoxes(second)).toHaveLength(1)
+    const [box] = mergedBoxes(second)
+    const [rows] = rowSpan(second)
+    expect(box.top).toBeCloseTo(rows.top, 3)
+    expect(box.bottom).toBeCloseTo(rows.bottom, 3)
+  })
+})
