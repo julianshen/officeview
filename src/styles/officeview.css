@@ -462,9 +462,21 @@
   gap: 8px;
   transition: opacity .2s;
 }
-[data-ov-theme-root] [data-officeview-show-menu]:not([data-shown]):not(:focus-within):not(:hover) {
-  opacity: 0;
-  pointer-events: none;
+/* Hover keeps the menu up only where a pointer hovers: a touch browser keeps :hover on the last tapped element, which left the menu stuck on screen. */
+@media (hover: none) {
+  [data-ov-theme-root] [data-officeview-show-menu]:not([data-shown]):not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (hover: hover) {
+  [data-ov-theme-root] [data-officeview-show-menu]:not([data-shown]):not(:focus-within):not(:hover) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  [data-ov-theme-root] [data-officeview-show-menu] [role="menuitem"]:hover {
+    background: var(--ov-color-hover);
+  }
 }
 [data-ov-theme-root] [data-officeview-show-menu] > button {
   width: 32px;
@@ -499,9 +511,6 @@
   font: 14px/1.4 var(--ov-font-family);
   text-align: left;
   cursor: pointer;
-}
-[data-ov-theme-root] [data-officeview-show-menu] [role="menuitem"]:hover {
-  background: var(--ov-color-hover);
 }
 [data-ov-theme-root] [data-officeview-show-menu] button:focus-visible {
   outline: 2px solid var(--ov-color-ring);

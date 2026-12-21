@@ -10,7 +10,10 @@
  * - `A` (no Ctrl, Alt or Meta, not typed into a text control, not part of an IME composition) calls the summon listeners; a held `A` repeats nothing.
  * - The corner menu exists only while a listener does: a button bottom-left that shows on pointer movement, hides
  *   after `MENU_HIDE_MS` idle or when the pointer leaves the show, stays while focused or under the pointer, and
- *   opens one "Assistant" item. The button keeps only Enter and Space; other keys reach the show.
+ *   opens one "Assistant" item. The closed button keeps only Enter and Space; other keys reach the show, so a
+ *   clicker still drives it. While the list is open every key in the menu is the menu's (arrows move among its items).
+ * - Focus the menu hands back to the host makes the host focusable only while it holds focus: a `tabindex` it adds
+ *   goes when focus moves on, or on dispose.
  */
 import type { CursorTimer } from './cursor'
 
@@ -49,8 +52,18 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   let swallow = false
   let settle: unknown
 
+  /** Set while the host carries a `tabindex` this module added; removing it is the cleanup. */
+  let untabbable: (() => void) | undefined
   const focusHost = () => {
-    if (!host.hasAttribute('tabindex')) host.tabIndex = -1
+    if (!host.hasAttribute('tabindex')) {
+      host.tabIndex = -1
+      const restore = untabbable = () => {
+        host.removeEventListener('blur', restore)
+        if (untabbable === restore) untabbable = undefined
+        if (host.getAttribute('tabindex') === '-1') host.removeAttribute('tabindex')
+      }
+      host.addEventListener('blur', restore)
+    }
     host.focus()
   }
   const summon = () => { for (const l of [...listeners]) l() }
@@ -133,7 +146,7 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       const t = e.target as Node | null
       if (!t) return undefined
       if (layer?.contains(t)) return e.key !== 'Escape' && e.key !== 'Esc'
-      if (menu?.root.contains(t)) return e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'
+      if (menu?.root.contains(t)) return menu.open() || e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'
       return undefined
     },
     owns(target) {
@@ -159,6 +172,7 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
       host.removeEventListener('click', clicked, true)
       forget()
       drop()
+      untabbable?.()
       layer?.remove()
       layer = undefined
     },
@@ -223,10 +237,24 @@ function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => 
     if (!now || now === doc.body || root.contains(now)) focusHost()
   }
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || list.hidden) return
+    if (list.hidden) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      close(true)
+      return
+    }
+    // The menu pattern's arrows: with one item, every move lands on it.
+    const items = Array.from(list.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const at = items.indexOf(doc.activeElement as HTMLElement)
+    const to = e.key === 'ArrowDown' ? (at + 1) % items.length
+      : e.key === 'ArrowUp' ? (at - 1 + items.length) % items.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : -1
+    if (to < 0) return
     e.preventDefault()
-    e.stopPropagation()
-    close(true)
+    items[to].focus()
   }
   const onFocus = () => { clear(); root.setAttribute('data-shown', '') }
   const onBlur = (e: FocusEvent) => {
