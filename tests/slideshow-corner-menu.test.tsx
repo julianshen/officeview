@@ -2,6 +2,7 @@
  * The in-show layer and summon (LLM assistant Stage 5, Task 2): the layer a host draws into above the slide, the
  * `A` key, and the corner menu's "Assistant" item, over a bare show host and a manual timer.
  */
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createShowSummon, MENU_HIDE_MS } from '../src/slideshow/player/corner-menu'
 import type { CursorTimer } from '../src/slideshow/player/cursor'
@@ -472,5 +473,91 @@ describe('minors (re-review)', () => {
     click(button)
     expect(onButton).toHaveBeenCalledTimes(1)
     expect(host.querySelector('[data-officeview-show-menu] button[aria-haspopup="menu"]')!.getAttribute('aria-expanded')).toBe('false')
+  })
+})
+
+describe('follow-ups', () => {
+  it('while the list is open every key in the menu is the menu\'s, so arrows and a clicker do not move the show; arrows keep focus on the items', () => {
+    const { host, summon } = setup()
+    summon.onSummon(() => {})
+    toggle(host)!.click()
+    const it0 = item(host)!
+    expect(document.activeElement).toBe(it0)
+    for (const k of ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'n', 'p', 'b', '3']) {
+      expect(summon.claims(key(it0, k))).toBe(true)
+      expect(document.activeElement).toBe(it0)
+    }
+    for (const k of ['ArrowDown', 'ArrowUp', 'Home', 'End']) expect(key(it0, k).defaultPrevented).toBe(true)
+    // Closed again, the button keeps only Enter and Space: a clicker's PageDown is the show's.
+    key(it0, 'Escape')
+    expect(document.activeElement).toBe(toggle(host))
+    expect(summon.claims(key(toggle(host)!, 'PageDown'))).toBe(false)
+  })
+
+  it('focus returned to a host that had no tabindex leaves no tabindex once focus moves on, or when disposed', () => {
+    const { host, summon } = setup()
+    host.removeAttribute('tabindex')
+    summon.onSummon(() => {})
+    toggle(host)!.click()
+    item(host)!.click()
+    expect(document.activeElement).toBe(host)
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    expect(host.hasAttribute('tabindex')).toBe(false)
+
+    toggle(host)!.click()
+    item(host)!.click()
+    expect(document.activeElement).toBe(host)
+    summon.dispose()
+    expect(host.hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('the window losing focus (Alt-Tab) keeps the tabindex while the host is still the focused element; moving on later removes it', () => {
+    const { host, summon } = setup()
+    host.removeAttribute('tabindex')
+    summon.onSummon(() => {})
+    toggle(host)!.click()
+    item(host)!.click()
+    expect(document.activeElement).toBe(host)
+    // A window blur: the element gets blur but stays the document's active element.
+    host.dispatchEvent(new FocusEvent('blur'))
+    expect(document.activeElement).toBe(host)
+    expect(host.getAttribute('tabindex')).toBe('-1')
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    expect(host.hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('a host that already had a tabindex keeps it', () => {
+    const { host, summon } = setup()
+    summon.onSummon(() => {})
+    toggle(host)!.click()
+    item(host)!.click()
+    document.body.append(document.createElement('button'))
+    ;(document.body.lastElementChild as HTMLElement).focus()
+    summon.dispose()
+    expect(host.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('the menu stays shown under hover only on devices that hover, so a tap does not leave it stuck on a touch screen', () => {
+    const style = document.createElement('style')
+    style.textContent = readFileSync('src/styles/officeview.css', 'utf8')
+    document.head.append(style)
+    const all = (rules: CSSRuleList): CSSRule[] => Array.from(rules).flatMap((r) => [r, ...('cssRules' in r ? all((r as CSSGroupingRule).cssRules) : [])])
+    const rules = all(style.sheet!.cssRules)
+    const hovering = rules.filter((r): r is CSSStyleRule =>
+      r instanceof CSSStyleRule && r.selectorText.includes('[data-officeview-show-menu]') && r.selectorText.includes(':hover'))
+    style.remove()
+    expect(hovering.length).toBeGreaterThan(0)
+    for (const r of hovering) {
+      const media = r.parentRule as CSSMediaRule | null
+      expect(media?.media?.mediaText, r.selectorText).toContain('hover: hover')
+    }
+    // And on touch screens the menu still hides once nothing shows it.
+    const touchHide = rules.filter((r): r is CSSStyleRule => r instanceof CSSStyleRule && r.selectorText.includes('[data-officeview-show-menu]:not([data-shown])')
+      && (r.parentRule as CSSMediaRule | null)?.media?.mediaText.includes('hover: none') === true)
+    expect(touchHide.map((r) => r.style.opacity)).toEqual(['0'])
   })
 })
