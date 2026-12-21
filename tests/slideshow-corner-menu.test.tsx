@@ -513,6 +513,23 @@ describe('follow-ups', () => {
     expect(host.hasAttribute('tabindex')).toBe(false)
   })
 
+  it('the window losing focus (Alt-Tab) keeps the tabindex while the host is still the focused element; moving on later removes it', () => {
+    const { host, summon } = setup()
+    host.removeAttribute('tabindex')
+    summon.onSummon(() => {})
+    toggle(host)!.click()
+    item(host)!.click()
+    expect(document.activeElement).toBe(host)
+    // A window blur: the element gets blur but stays the document's active element.
+    host.dispatchEvent(new FocusEvent('blur'))
+    expect(document.activeElement).toBe(host)
+    expect(host.getAttribute('tabindex')).toBe('-1')
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    expect(host.hasAttribute('tabindex')).toBe(false)
+  })
+
   it('a host that already had a tabindex keeps it', () => {
     const { host, summon } = setup()
     summon.onSummon(() => {})
@@ -529,7 +546,8 @@ describe('follow-ups', () => {
     style.textContent = readFileSync('src/styles/officeview.css', 'utf8')
     document.head.append(style)
     const all = (rules: CSSRuleList): CSSRule[] => Array.from(rules).flatMap((r) => [r, ...('cssRules' in r ? all((r as CSSGroupingRule).cssRules) : [])])
-    const hovering = all(style.sheet!.cssRules).filter((r): r is CSSStyleRule =>
+    const rules = all(style.sheet!.cssRules)
+    const hovering = rules.filter((r): r is CSSStyleRule =>
       r instanceof CSSStyleRule && r.selectorText.includes('[data-officeview-show-menu]') && r.selectorText.includes(':hover'))
     style.remove()
     expect(hovering.length).toBeGreaterThan(0)
@@ -537,5 +555,9 @@ describe('follow-ups', () => {
       const media = r.parentRule as CSSMediaRule | null
       expect(media?.media?.mediaText, r.selectorText).toContain('hover: hover')
     }
+    // And on touch screens the menu still hides once nothing shows it.
+    const touchHide = rules.filter((r): r is CSSStyleRule => r instanceof CSSStyleRule && r.selectorText.includes('[data-officeview-show-menu]:not([data-shown])')
+      && (r.parentRule as CSSMediaRule | null)?.media?.mediaText.includes('hover: none') === true)
+    expect(touchHide.map((r) => r.style.opacity)).toEqual(['0'])
   })
 })

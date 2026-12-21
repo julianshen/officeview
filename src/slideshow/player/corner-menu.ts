@@ -57,7 +57,10 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   const focusHost = () => {
     if (!host.hasAttribute('tabindex')) {
       host.tabIndex = -1
-      const restore = untabbable = () => {
+      const restore = untabbable = (e?: Event) => {
+        // The window losing focus (Alt-Tab, the address bar) blurs the host too, but it stays the active element:
+        // it must stay focusable for focus to come back to it.
+        if (e && doc.activeElement === host) return
         host.removeEventListener('blur', restore)
         if (untabbable === restore) untabbable = undefined
         if (host.getAttribute('tabindex') === '-1') host.removeAttribute('tabindex')
