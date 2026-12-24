@@ -893,6 +893,23 @@ function layoutParagraph(
   const orderLine = (): boolean => {
     if (!paraLevels || !segs.length) return false
     const base = para.bidi ? 1 : 0
+    // Rule L1 holds inside a piece too: a word ending the line with a space the tokenizer does not break at (an en
+    // space) gives that space up as a piece of its own at the paragraph's level, so it is placed at the line's end.
+    let last = segs.length - 1
+    while (last >= 0 && !segs[last].math && BIDI_SPACES.test(segs[last].text)) last--
+    const ending = last >= 0 && !segs[last].math ? segs[last] : undefined, own = ending?.style.levels
+    const trailing = ending && own?.length === ending.text.length ? TRAILING_BIDI_SPACES.exec(ending.text)![0].length : 0
+    if (ending && own && trailing && own.subarray(own.length - trailing).some(level => level !== base)) {
+      const cut = ending.text.length - trailing, text = ending.text.slice(0, cut)
+      const textStyle: RunStyle = { ...ending.style, levels: own.subarray(0, cut) }
+      const spaceStyle: RunStyle = { ...ending.style, levels: base ? new Uint8Array(trailing).fill(base) : undefined }
+      const pen = ending.penOffset ?? 0, textWidth = Math.min(ending.widthPx, measure(text, textStyle))
+      const range = ending.logical
+      segs.splice(last, 1,
+        { ...ending, text, style: textStyle, widthPx: textWidth, ...(range ? { logical: { ...range, end: range.end - trailing } } : {}) },
+        // The space takes what is left of the measured width, so the line's width and the pens after it stand.
+        { ...ending, text: ending.text.slice(cut), style: spaceStyle, widthPx: ending.widthPx - textWidth, penOffset: pen + textWidth, ...(range ? { logical: { ...range, start: range.end - trailing } } : {}) })
+    }
     const items = segs.map((seg, i) => {
       const from = (seg.logical?.start ?? sourceBase) - sourceBase, to = (seg.logical?.end ?? sourceBase) - sourceBase
       let level = Infinity
@@ -906,17 +923,6 @@ function layoutParagraph(
       }
     })
     // L1: white space at the end of the line, and a tab with the white space before it, take the paragraph's level.
-    // That holds inside a piece too: a word ending the line with a space the tokenizer does not break at (an en space)
-    // is shaped with that space at the paragraph's level, so it stays at the line's end. The piece's own level is its
-    // text's, taken above.
-    const ending = items.filter(item => !item.blank).pop()?.seg
-    const own = ending && !ending.math ? ending.style.levels : undefined
-    const trailing = ending && own?.length === ending.text.length ? TRAILING_BIDI_SPACES.exec(ending.text)![0].length : 0
-    if (ending && own && trailing && own.subarray(own.length - trailing).some(level => level !== base)) {
-      const levels = own.slice()
-      levels.fill(base, own.length - trailing)
-      ending.style = { ...ending.style, levels }
-    }
     for (let i = items.length - 1; i >= 0 && items[i].blank; i--) items[i].level = base
     items.forEach((item, i) => {
       if (!item.tab) return

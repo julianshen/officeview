@@ -138,22 +138,27 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
     expect(paragraph.diagnostics?.map(d => d.feature)).toEqual(['bidi-mixed-run-order'])
   })
 
-  it('keeps a space that ends the line inside a word at the paragraph level', async () => {
-    // An en space is not a break for the tokenizer, so it stays in the Hebrew word's piece. Followed by more Hebrew it
-    // resolves to level 1, but where the line wraps after it, it takes the paragraph's level (rule L1).
-    const word = `${ALEF}\u2002`, tail = Array.from({ length: 30 }, () => DALET).join(' ')
+  it('puts a space that ends the line inside a word at the line\'s end', async () => {
+    // An en space is not a break for the tokenizer, so it is measured with the Hebrew word before it. Followed by more
+    // Hebrew it resolves to level 1, but where the line wraps after it, it takes the paragraph's level (rule L1): it
+    // must end up after both Hebrew words, not between them.
+    const word = `${DALET}\u2002`, tail = Array.from({ length: 30 }, () => DALET).join(' ')
     const { shaper } = await loadShaper(options)
     const measure = withShaper(measurer(), shaper)
-    // Grow the text before the word until the word is the last thing on its line.
-    let found: ReturnType<typeof layoutDocx>[number]['lines'][number]['segs'][number] | undefined
+    // Grow the text before the words until the en space is the last thing on its line.
+    let found: ReturnType<typeof layoutDocx>[number]['lines'][number] | undefined
     for (let n = 1; n < 120 && !found; n++) {
-      const lines = layoutDocx(await docx(para(`${'x '.repeat(n)}${word} ${tail}`)), measure)[0].lines
-      const last = lines.map(line => line.segs.filter(seg => seg.text.trim()).at(-1)!).find(seg => seg.text === word)
-      if (last) found = last
+      const lines = layoutDocx(await docx(para(`${'x '.repeat(n)}${ALEF} ${word} ${tail}`)), measure)[0].lines
+      found = lines.find(line => line.segs.at(-1)!.text === '\u2002' || line.segs.at(-1)!.text === word)
     }
     expect(found).toBeDefined()
-    const ending = [found!], at = 0
-    expect([...ending[at].style.levels!]).toEqual([1, 1, 1, 0])
+    const visual = found!.segs.slice().sort((a, b) => a.penOffset! - b.penOffset!).map(seg => seg.text)
+    expect(visual.slice(-4)).toEqual([DALET, ' ', ALEF, '\u2002'])
+    const space = found!.segs.find(seg => seg.text === '\u2002')!, hebrew = found!.segs.filter(seg => seg.text === DALET).at(-1)!
+    expect(space.style.levels).toBeUndefined()
+    expect([...hebrew.style.levels!]).toEqual([1, 1, 1])
+    expect([hebrew.logical!.end - hebrew.logical!.start, space.logical!.end - space.logical!.start]).toEqual([3, 1])
+    expect(space.penOffset! + space.widthPx).toBeCloseTo(found!.widthPx, 6)
   })
 
   it('leaves text with nothing right to left alone', async () => {
