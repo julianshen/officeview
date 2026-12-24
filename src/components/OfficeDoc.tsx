@@ -123,6 +123,11 @@ export interface OfficeDocProps {
    */
   interactiveSheets?: boolean
   /**
+   * Show "This file contains macros. They are not run." for a file that carries macros (default true). The macros are
+   * never run either way; `document.macros` lists them.
+   */
+  macroNotice?: boolean
+  /**
    * Draw equations as math (default true), in the bundled STIX Two Math, which is fetched on the first
    * document that holds an equation and never for one without. Off (`officeMath={false}`), a Word equation shows as
    * its linear text and a PowerPoint or Excel equation as Office's saved picture. On, an equation still keeps its linear
@@ -1006,7 +1011,7 @@ const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (
 export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
-  const { interactiveSheets = false, document: source, ...rest } = props
+  const { interactiveSheets = false, document: source, macroNotice = true, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
   const document = source as LocalDocSource
   // A worker-backed (paged) shell document carries its source (S5.4) and has no
@@ -1029,7 +1034,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   if (sheet) {
     return (
       <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
-        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
       </Suspense>
     )
   }

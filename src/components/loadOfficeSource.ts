@@ -25,6 +25,7 @@ import { openByteStream, type ByteSource, type ByteStreamReader, type Progress, 
 import { isPackageError, throwIfAborted } from '../core/package-error'
 import { parseXml } from '../core/xml'
 import { mainContentKind } from '../core/package-sniff'
+import { MACRO_NOTICE } from '../core/macros'
 import type { SpooledSource, StorageEnv } from '../core/spool'
 import type { SpreadsheetAdmission } from '../xlsx/storage/admission'
 import { detectProfile, ImportRefusal, importLimitsFor, type ImportLimitOverrides, type ImportLimits } from '../xlsx/storage/importSession'
@@ -108,9 +109,11 @@ export const NOTICE_COMPATIBILITY = 'large-file-compatibility'
 export const NOTICE_DAMAGED = 'possibly-damaged'
 const NOTICE_FEATURES = new Set([NOTICE_ALTERNATE_CONTENT, NOTICE_CACHED_VALUES, NOTICE_COMPATIBILITY, NOTICE_DAMAGED])
 
-export function documentNotices(doc: AnyDoc): string[] {
+export function documentNotices(doc: AnyDoc, options: { macroNotice?: boolean } = {}): string[] {
   const diagnostics = (doc as { diagnostics?: Array<{ feature: string; message: string }> }).diagnostics ?? []
-  return diagnostics.filter((d) => NOTICE_FEATURES.has(d.feature)).map((d) => d.message)
+  const notices = diagnostics.filter((d) => NOTICE_FEATURES.has(d.feature)).map((d) => d.message)
+  if (options.macroNotice !== false && doc.macros?.length) notices.push(MACRO_NOTICE)
+  return notices
 }
 
 async function loadBytes(bytes: Uint8Array, ctx: LoadCtx, decided?: SpreadsheetAdmission): Promise<AnyDoc> {

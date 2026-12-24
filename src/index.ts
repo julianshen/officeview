@@ -16,7 +16,7 @@ export type { ViewerCells, ViewerController, ViewerEvent, ViewerError, ViewerKin
 
 // Low-level access
 export { OfficePackage } from './core/zip'
-export { detectMacros } from './core/macros'
+export { detectMacros, MACRO_NOTICE } from './core/macros'
 export type { MacroInfo, MacroBinding } from './core/macros'
 // Streaming byte ingestion (used by <OfficeFile> for fetch/Response/Blob/streams)
 export { readByteStream, readSource, protectionFromHeaders, PROTECTION_HEADER } from './core/stream'

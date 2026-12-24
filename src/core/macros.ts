@@ -29,6 +29,9 @@ export interface MacroInfo {
   bindings: MacroBinding[]
 }
 
+/** The line the viewer shows for a file that carries macros. */
+export const MACRO_NOTICE = 'This file contains macros. They are not run.'
+
 export type MacroHostKind = 'docx' | 'xlsx' | 'pptx'
 
 const MAIN: Record<MacroHostKind, { dir: string; name: string }> = {
