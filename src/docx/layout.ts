@@ -896,6 +896,17 @@ function layoutParagraph(
       }
     })
     // L1: white space at the end of the line, and a tab with the white space before it, take the paragraph's level.
+    // That holds inside a piece too: a word ending the line with a space the tokenizer does not break at (an en space)
+    // is shaped with that space at the paragraph's level, so it stays at the line's end. The piece's own level is its
+    // text's, taken above.
+    const ending = items.filter(item => !item.blank).pop()?.seg
+    const own = ending && !ending.math ? ending.style.levels : undefined
+    const trailing = ending && own?.length === ending.text.length ? /[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/.exec(ending.text)![0].length : 0
+    if (ending && own && trailing && own.subarray(own.length - trailing).some(level => level !== base)) {
+      const levels = own.slice()
+      levels.fill(base, own.length - trailing)
+      ending.style = { ...ending.style, levels }
+    }
     for (let i = items.length - 1; i >= 0 && items[i].blank; i--) items[i].level = base
     items.forEach((item, i) => {
       if (!item.tab) return

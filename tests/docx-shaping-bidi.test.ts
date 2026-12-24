@@ -108,6 +108,24 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
     expect(line.segs[1].penOffset).toBeCloseTo(line.segs[0].widthPx, 9)
   })
 
+  it('keeps a space that ends the line inside a word at the paragraph level', async () => {
+    // An en space is not a break for the tokenizer, so it stays in the Hebrew word's piece. Followed by more Hebrew it
+    // resolves to level 1, but where the line wraps after it, it takes the paragraph's level (rule L1).
+    const word = `${ALEF}\u2002`, tail = Array.from({ length: 30 }, () => DALET).join(' ')
+    const { shaper } = await loadShaper(options)
+    const measure = withShaper(measurer(), shaper)
+    // Grow the text before the word until the word is the last thing on its line.
+    let found: ReturnType<typeof layoutDocx>[number]['lines'][number]['segs'][number] | undefined
+    for (let n = 1; n < 120 && !found; n++) {
+      const lines = layoutDocx(await docx(para(`${'x '.repeat(n)}${word} ${tail}`)), measure)[0].lines
+      const last = lines.map(line => line.segs.filter(seg => seg.text.trim()).at(-1)!).find(seg => seg.text === word)
+      if (last) found = last
+    }
+    expect(found).toBeDefined()
+    const ending = [found!], at = 0
+    expect([...ending[at].style.levels!]).toEqual([1, 1, 1, 0])
+  })
+
   it('leaves text with nothing right to left alone', async () => {
     const shaped = await placed(para('one two three'))
     expect(shaped.order).toEqual(['one', 'two', 'three'])
