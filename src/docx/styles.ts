@@ -140,6 +140,34 @@ function textCssColor(color: DrawingColor): string {
   return color.a < 1 ? `rgba(${rgb.join(',')},${color.a})` : `#${rgb.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`
 }
 
+/** The run's OpenType settings (`w:kern` and the w14 typography properties), for shaped text. */
+function readOpenTypeProperties(rPr: XmlNode | undefined, out: Partial<DocxTextRun>): void {
+  const kern = getChildren(rPr, 'kern')[0]
+  if (kern) {
+    // Half-points: the smallest font size that is kerned. Zero turns kerning off.
+    const from = Number(attrs(kern).val)
+    out.kernFromPt = Number.isFinite(from) && from > 0 ? from / 2 : 0
+  }
+  const ligatures = attrs(getChildren(rPr, 'ligatures')[0]).val
+  if (ligatures !== undefined) {
+    const value = String(ligatures).toLowerCase(), all = value === 'all'
+    out.ligatures = { standard: all || value.includes('standard'), contextual: all || value.includes('contextual'), historical: all || value.includes('historical'), discretional: all || value.includes('discretional') }
+  }
+  const numForm = attrs(getChildren(rPr, 'numForm')[0]).val
+  if (numForm !== undefined) out.numForm = numForm === 'lining' || numForm === 'oldStyle' ? numForm : undefined
+  const numSpacing = attrs(getChildren(rPr, 'numSpacing')[0]).val
+  if (numSpacing !== undefined) out.numSpacing = numSpacing === 'proportional' || numSpacing === 'tabular' ? numSpacing : undefined
+  const sets = getChildren(rPr, 'stylisticSets')[0]
+  if (sets) {
+    out.stylisticSets = getChildren(sets, 'styleSet')
+      .filter(set => !['0', 'false', 'off'].includes(String(attrs(set).val)))
+      .map(set => Number(attrs(set).id))
+      .filter(id => Number.isInteger(id) && id >= 1 && id <= 20)
+  }
+  const alternates = getChildren(rPr, 'cntxtAlts')[0]
+  if (alternates) out.contextualAlternates = !['0', 'false', 'off'].includes(String(attrs(alternates).val))
+}
+
 export function readRunProperties(rPr: XmlNode | undefined, theme?: DocxTheme, issues?: TextAppearanceIssue[]): Partial<DocxTextRun> {
   const out: Partial<DocxTextRun> = {}
   const fonts = attrs(getChildren(rPr, 'rFonts')[0])
@@ -184,6 +212,7 @@ export function readRunProperties(rPr: XmlNode | undefined, theme?: DocxTheme, i
   if (vertAlign === 'superscript' || vertAlign === 'subscript') {
     out.vertAlign = vertAlign
   }
+  readOpenTypeProperties(rPr, out)
 
   const textFill = getChildren(rPr, 'textFill')[0]
   if (textFill) {

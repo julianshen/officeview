@@ -9,6 +9,7 @@
 import type { PaintableArray, PaintOptions } from '../render/paint'
 import type { FallbackFontsOptions } from '../core/fonts/fallback'
 import type { WatermarkOptions } from '../core/watermark'
+import type { ShapingOptions } from '../core/shaping/types'
 
 export type WorkerRenderKind = 'render-page' | 'render-sheet' | 'render-slide'
 export type WorkerRenderFormat = 'docx' | 'xlsx' | 'pptx'
@@ -20,6 +21,8 @@ export type WorkerRenderFormat = 'docx' | 'xlsx' | 'pptx'
 export interface WorkerRenderOptions {
   fallbackFonts?: FallbackFontsOptions
   watermark?: WatermarkOptions
+  /** Shape text with HarfBuzz (`PaintOptions.shaping`); the font bytes are copied to the worker. */
+  shaping?: ShapingOptions
   /** Draw equations as math (`PaintOptions.officeMath`): Word, and the slides and sheets of PowerPoint and Excel. The worker reads the bundled font itself. */
   officeMath?: boolean
 }

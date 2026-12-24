@@ -10,7 +10,7 @@
  */
 import JSZip from 'jszip'
 import { deflateSync } from 'node:zlib'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildPptxDeck, mainSeqXml, timingXmlOf, type PptxShapeSpec, type PptxSlideSpec } from '../src/testdata/ooxml-builders'
@@ -1417,3 +1417,9 @@ for (const [name, make] of samples) {
   writeFileSync(join(OUT, name), bytes)
   console.log(`${name.padEnd(24)} ${(bytes.length / 1024).toFixed(1).padStart(7)} KiB`)
 }
+
+// The shaping example draws Arial with Liberation Sans (same metrics, SIL OFL): its fonts ship beside the samples.
+const FONTS = fileURLToPath(new URL('../fontpack/', import.meta.url))
+mkdirSync(join(OUT, 'fonts'), { recursive: true })
+for (const face of ['Regular', 'Bold', 'Italic', 'BoldItalic']) copyFileSync(join(FONTS, `LiberationSans-${face}.ttf`), join(OUT, 'fonts', `LiberationSans-${face}.ttf`))
+copyFileSync(join(FONTS, 'LICENSE-Liberation'), join(OUT, 'fonts', 'LICENSE-Liberation'))

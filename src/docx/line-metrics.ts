@@ -60,7 +60,7 @@ export function lineMetrics(style: RunStyle, measure?: MeasureFn): LineMetricsPx
     return { ascent: font.ascender * scale, descent: font.descender * scale, gap: font.lineGap * scale }
   }
   const box = measure?.fontBox?.(style)
-  if (box) return { ascent: box.ascent, descent: box.descent, gap: 0 }
+  if (box) return { ascent: box.ascent, descent: box.descent, gap: box.gap ?? 0 }
   const line = sizePx * FALLBACK_LINE
   return { ascent: line * FALLBACK_ASCENT_SHARE, descent: line * (1 - FALLBACK_ASCENT_SHARE), gap: 0, estimated: true }
 }

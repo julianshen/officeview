@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Word documents can be shaped with HarfBuzz (`shaping`, off by default).** Give `<OfficeFile>` / `<OfficeDoc>` (or `PaintOptions`) the font files to use, and text in those families, or in fonts embedded in the document, is measured by HarfBuzz and drawn as glyph outlines: the same in every browser, whether or not the font is installed. It follows Word's own settings, which the browser ignores: kerning only from the size `w:kern` names, and only the ligatures, number forms, stylistic sets and contextual alternates the run asks for. Text in a family with no font given, or with a character none of the fonts has, is drawn by the browser as before. Covers body text, tables, notes, headers and footers; text boxes, PowerPoint, Excel and charts still use the browser. The shaper is a separate chunk (about 260 kB gzipped) that loads with the first document that uses it.
+
 ### Fixed
 
 - **The slideshow's corner menu no longer lets keys through while its list is open.** Arrow keys, Page Up/Down and a clicker's keys pressed with the "Assistant" item focused used to move the show; now every key in the open menu is the menu's (Up, Down, Home and End move among its items, Esc closes it). The closed button still keeps only Enter and Space, so a clicker drives the show.
