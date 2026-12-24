@@ -10,6 +10,15 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Macro-enabled files, templates and shows open on purpose, and the viewer says when a file carries macros.** `.docm`, `.xlsm`, `.pptm`, the templates and `.ppsx`/`.ppsm` are recognised by their own content types (they used to open only through a fallback). Macros are never run and the VBA project is never opened. A file that carries macros shows "This file contains macros. They are not run." (`macroNotice={false}` hides it); its document has `macros` (`MacroInfo[]`: the part, its size, whether it is signed, and what in the document points at a macro), which `<OfficeFile onMacros>` hands to the host and `detectMacros()` computes for an `OfficePackage`.
+- **The streaming server admits macro-enabled files, templates and shows.** They were refused as `unsupported-format`. Under `visible-only` the VBA project, its signature, Word's VBA data and Excel 4.0 macro sheets are stripped (a `macros-stripped` policy diagnostic each); under either policy the manifest carries the notice `macros-not-run` and the remote viewer shows the macro line.
+
+### Changed
+
+- **An Excel 4.0 macro sheet is no longer read as a worksheet.** Its tab stays, empty, with a `macro-sheet` diagnostic; before, its macro formulas were shown as cells and reached the formula engine.
+
 ### Fixed
 
 - **The slideshow's corner menu no longer lets keys through while its list is open.** Arrow keys, Page Up/Down and a clicker's keys pressed with the "Assistant" item focused used to move the show; now every key in the open menu is the menu's (Up, Down, Home and End move among its items, Esc closes it). The closed button still keeps only Enter and Space, so a clicker drives the show.

@@ -1,6 +1,17 @@
 # Macro Support Plan
 
-**Status:** proposal. The stages and the three decisions below need an answer before this is broken into tasks.
+**Status:** Stages 0, 1 and 3 are implemented with the recommended answers to the three decisions (no source viewer
+yet; server strips and says so). Stage 2 is not started. "Where the code stands" describes the code before this work.
+
+**What shipped differs from the stages below in four places:**
+
+- There is no separate `macros-not-run` diagnostic on the document: `doc.macros` is the report. `macros-not-run` is
+  the stream manifest's notice code.
+- A macro sheet was found to be read as a worksheet (its macro formulas shown as cells and passed to the formula
+  engine). It is now an empty tab with a `macro-sheet` diagnostic, in the resident parser and the paged importer.
+- The macro line is not dismissible; it uses the existing notice line. `macroNotice={false}` hides it.
+- A large workbook opened in the paged worker does not report `macros` (its macro sheets are still left empty).
+  Open follow-up.
 
 **Goal:** A macro-enabled Office file opens exactly like its macro-free sibling, the viewer says that it carries
 macros, a host can read what is there, and nothing in it ever runs.

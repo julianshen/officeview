@@ -32,6 +32,9 @@ export interface MacroInfo {
 /** The line the viewer shows for a file that carries macros. */
 export const MACRO_NOTICE = 'This file contains macros. They are not run.'
 
+/** The stream manifest's notice code for a document whose upload carries macros. */
+export const MACROS_NOTICE_CODE = 'macros-not-run'
+
 export type MacroHostKind = 'docx' | 'xlsx' | 'pptx'
 
 const MAIN: Record<MacroHostKind, { dir: string; name: string }> = {

@@ -1030,7 +1030,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
     present: (o) => remoteStart.current?.(o) ?? Promise.reject(new SlideShowError('not-presentable')),
     controller: () => link.c ??= (remote ? import('./controller/remote').then((m) => m.createRemoteController(link.ref, host)) : import('./controller/sheet').then((m) => m.createSheetController(link.ref as RefObject<SheetBridge | null>, host))).catch((e) => { link.c = null; throw e }),
   }), [sheet, remote, link])
-  if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
+  if (remote) return <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
   if (sheet) {
     return (
       <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>

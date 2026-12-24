@@ -10,6 +10,11 @@ function linked(ctx: Context, part: string, id: string | undefined): string | un
   const value = rel && attr(rel, 'Target')
   return value && attr(rel!, 'TargetMode') !== 'External' ? target(part, value) : undefined
 }
+function linkedType(ctx: Context, part: string, id: string | undefined): string {
+  const rels = ctx.parts.get(posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels'))
+  const rel = rels && all(rels, 'Relationship').find(r => attr(r, 'Id') === id)
+  return (rel && attr(rel, 'Type')) ?? ''
+}
 function diagnostic(ctx: Context, part: string, node: Node, key?: string) {
   ctx.diagnostics.push({ code: 'hidden-stripped', part, element: node.name, ...(key ? { attr: key, value: attr(node, key) } : {}) })
 }
@@ -23,6 +28,14 @@ export function projectXlsx(ctx: Context): void {
     const path = linked(ctx, 'xl/workbook.xml', sheet.attrs['r:id'] ?? attr(sheet, 'id'))
     const state = attr(sheet, 'state')
     const isHidden = state !== undefined && state !== 'visible'
+    // An Excel 4.0 macro sheet never travels, shown or hidden: its tab leaves the workbook with its part.
+    if (/\/xl(?:Intl)?Macrosheet$/.test(linkedType(ctx, 'xl/workbook.xml', sheet.attrs['r:id'] ?? attr(sheet, 'id')))) {
+      deleted.add(index)
+      removeDeep(ctx, 'xl/workbook.xml', wb!, sheet)
+      if (path) ctx.dropPart(path)
+      ctx.diagnostics.push({ code: 'macros-stripped', part: path ?? 'xl/workbook.xml', element: 'macrosheet' })
+      continue
+    }
     sheets.set(attr(sheet, 'name') ?? '', { path, hidden: isHidden, rows: [], cols: [] })
     if (isHidden) {
       deleted.add(index)

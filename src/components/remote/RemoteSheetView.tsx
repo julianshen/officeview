@@ -23,12 +23,15 @@ import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import type { ThemeMode } from '../theme'
 import { useRemotePrint } from './RemotePrint'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
+import { MACROS_NOTICE_CODE } from '../../core/macros'
 import { copyFailure } from './RemoteText'
 import type { RemoteBridge } from '../controller/remoteBridge'
 import type { SheetBridge } from '../controller/sheetBridge'
 
 export interface RemoteSheetViewProps {
   document: RemoteOfficeDoc
+  /** Show the macro line when the session says the upload carries macros (default true). */
+  macroNotice?: boolean
   theme?: ThemeMode
   className?: string
   style?: CSSProperties
@@ -60,7 +63,7 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 }
 
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
-  const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame, controllerRef, allowCopy: hostCopy } = props
+  const { document: doc, theme, className, style, background, allowPrint = true, title, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true } = props
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
@@ -85,7 +88,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
-        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
+        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>
   )
 }
