@@ -68,8 +68,16 @@ export interface TextShaper {
   /**
    * Shape `text`. Undefined when the shaper cannot draw all of it (no font for the family, a character no font
    * here has, a colour glyph): the caller then measures and draws that text with the canvas.
+   *
+   * `direction` is the base direction of text shaped on its own, or the embedding level of each UTF-16 unit when the
+   * text is a piece of a paragraph whose levels the caller resolved with `levels`.
    */
-  shape(text: string, style: ShapeStyle, direction?: ShapeDirection): ShapedText | undefined
+  shape(text: string, style: ShapeStyle, direction?: ShapeDirection | Uint8Array): ShapedText | undefined
+  /**
+   * The embedding level of each UTF-16 unit of a paragraph (UAX #9, before the line rules L1 and L2). Undefined when
+   * the text is left to right throughout, so needs no ordering.
+   */
+  levels(text: string, direction: ShapeDirection): Uint8Array | undefined
   /** Fill the shaped glyphs with the context's fill style, left edge at `x` on the baseline `y`. */
   paint(ctx: CanvasRenderingContext2D, shaped: ShapedText, x: number, y: number): void
   /** The family's own line metrics; undefined when the shaper has no font for it. */

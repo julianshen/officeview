@@ -774,8 +774,9 @@ const shaping = useMemo(() => ({
   measured by HarfBuzz and drawn as glyph outlines. It looks the same in every browser, whether or not the
   font is installed, and follows Word's own settings: kerning only from the size `w:kern` names, and only the
   ligatures, number forms, stylistic sets and contextual alternates the run asks for. Arabic, Hebrew, Indic
-  and Thai text is shaped by HarfBuzz, and mixed-direction text inside a word is ordered by the Unicode
-  bidirectional algorithm.
+  and Thai text is shaped by HarfBuzz, and lines that mix directions are ordered by the Unicode
+  bidirectional algorithm: English inside a right-to-left paragraph keeps its word order, and Hebrew or
+  Arabic inside a left-to-right paragraph runs right to left.
 - **Whose font wins.** Yours: a font in `fonts` for the family, then your alias, and only then a font the
   document embeds under that name. Embedded fonts are used whether or not a `registerFont` adapter registered
   them for the browser; `embedded: false` keeps the document's fonts from the shaper altogether.
@@ -783,8 +784,9 @@ const shaping = useMemo(() => ({
   given stays with the browser, as does any piece holding a character none of the given fonts has (CJK,
   emoji) or a colour glyph. Each piece is measured and drawn the same way, so the two never disagree.
 - **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers. Text boxes and
-  shapes, PowerPoint, Excel and charts still use the browser. A right-to-left line's words are still placed
-  in logical order from the left, as without shaping. Glyph outlines are not hinted.
+  shapes, PowerPoint, Excel and charts still use the browser. A line holding an inline picture, and text
+  in a table cell with rotated text, keep the simpler right-to-left placement used without shaping. Glyph
+  outlines are not hinted.
 - **Cost.** Off by default, and then nothing loads and no pixel moves. On, the shaper is a separate chunk
   (about 260 kB gzipped) that loads with the first document. Keep the options object's identity stable: a
   new object lays the document out again.

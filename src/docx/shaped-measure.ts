@@ -1,9 +1,8 @@
 /**
  * Word text measured and drawn by the shaper (`PaintOptions.shaping`). A piece of text goes to the shaper when it
  * has a font for the run's family and every character; otherwise it is measured and drawn by the canvas, as without
- * shaping. Measuring and drawing ask the same shaper, so they agree on which of the two sets a piece. A piece is
- * measured left to right; on a right-to-left line it is drawn right to left, which can differ by a kerning pair
- * across a direction boundary inside the piece until lines are ordered by the bidi algorithm.
+ * shaping. Measuring and drawing ask the same shaper the same question, so they always agree: a word of a paragraph
+ * with right-to-left text carries the embedding levels resolved for it (`RunStyle.levels`), and both use them.
  */
 import type { ShapeDirection, ShapedText, ShapeStyle, TextShaper } from '../core/shaping/types'
 import type { DocxTextRun } from './types'
@@ -50,7 +49,8 @@ export function shapeStyleOf(style: RunStyle): ShapeStyle {
 
 /** The shaped form of `text` in `style`, or undefined when the canvas measures and draws it. */
 export function shapedFor(shaper: TextShaper | undefined, text: string, style: RunStyle, direction: ShapeDirection = 'ltr'): ShapedText | undefined {
-  return shaper?.shape(text, shapeStyleOf(style), direction)
+  // A word of a paragraph whose levels were resolved carries them; they stand in place of a base direction.
+  return shaper?.shape(text, shapeStyleOf(style), style.levels?.length === text.length ? style.levels : direction)
 }
 
 /** `base` with every piece of text the shaper can set measured by it, and its fonts' own line metrics. */
@@ -64,5 +64,6 @@ export function withShaper(base: MeasureFn, shaper: TextShaper | undefined): Mea
     return { ...shaper.inkBox(shaped), normalHeight: box.ascent + box.descent }
   }
   measure.fontBox = style => shaper.fontBox(style) ?? base.fontBox?.(style)
+  measure.levels = (text, rtl) => shaper.levels(text, rtl ? 'rtl' : 'ltr')
   return measure
 }

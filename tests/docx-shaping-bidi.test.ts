@@ -1,0 +1,95 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { createCanvas } from 'canvas'
+import JSZip from 'jszip'
+import { OfficePackage } from '../src/core/zip'
+import { parseDocx } from '../src/docx/parse'
+import { createMeasurer, layoutDocx } from '../src/docx/layout'
+import { shapedFor, withShaper } from '../src/docx/shaped-measure'
+import { loadShaper } from '../src/core/shaping'
+import { visualOrder } from '../src/core/shaping/bidi-order'
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+const font = (file: string) => new Uint8Array(readFileSync(new URL(`../fontpack/${file}`, import.meta.url)))
+// Liberation Sans has Latin and Hebrew.
+const options = { fonts: [{ family: 'Liberation Sans', data: font('LiberationSans-Regular.ttf') }] }
+
+async function docx(body: string) {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+  zip.file('word/document.xml', `<w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`)
+  return parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+}
+const para = (text: string, pPr = '') => `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Liberation Sans"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
+const measurer = () => createMeasurer(createCanvas(4, 4).getContext('2d') as unknown as CanvasRenderingContext2D)
+const ALEF = 'אבג', DALET = 'דהו'
+
+/** The line's words, left to right as placed. */
+async function placed(body: string, shaped = true) {
+  const { shaper } = await loadShaper(options)
+  const measure = shaped ? withShaper(measurer(), shaper) : measurer()
+  const doc = await docx(body)
+  const line = layoutDocx(doc, measure)[0].lines[0]
+  const words = line.segs.filter(seg => seg.text.trim()).sort((a, b) => a.penOffset! - b.penOffset!)
+  return { doc, line, words, order: words.map(seg => seg.text), shaper: shaper! }
+}
+
+describe('lines ordered by the bidi algorithm when shaped', () => {
+  it('orders by level: the highest stretches are reversed first', () => {
+    const order = (levels: number[]) => visualOrder(levels.map((level, i) => ({ level, i }))).map(item => item.i)
+    expect(order([0, 0, 0])).toEqual([0, 1, 2])
+    expect(order([1, 1, 1])).toEqual([2, 1, 0])
+    expect(order([0, 1, 1, 0])).toEqual([0, 2, 1, 3])
+    // Left-to-right words inside a right-to-left line keep their own order.
+    expect(order([1, 2, 2, 2, 1])).toEqual([4, 1, 2, 3, 0])
+  })
+
+  it('places right-to-left words right to left inside a left-to-right paragraph', async () => {
+    const { order, words } = await placed(para(`abc ${ALEF} ${DALET} xyz`))
+    expect(order).toEqual(['abc', DALET, ALEF, 'xyz'])
+    // No gap or overlap: each word starts where the one before it (and its space) ends.
+    for (let i = 1; i < words.length; i++) expect(words[i].penOffset!).toBeGreaterThan(words[i - 1].penOffset! + words[i - 1].widthPx - 0.01)
+  })
+
+  it('keeps left-to-right words in their own order inside a right-to-left paragraph', async () => {
+    const { order, line, doc } = await placed(para(`${ALEF} hello world ${DALET}`, '<w:bidi/>'))
+    expect(order).toEqual([DALET, 'hello', 'world', ALEF])
+    expect(line.bidi).toBe(true)
+    expect(doc.sections[0].paragraphs[0].diagnostics ?? []).toEqual([])
+  })
+
+  it('still packs a right-to-left line against its right edge', async () => {
+    const { line, words } = await placed(para(`${ALEF} ${DALET}`, '<w:bidi/>'))
+    const last = words[words.length - 1]
+    expect(words.map(seg => seg.text)).toEqual([DALET, ALEF])
+    expect(last.penOffset! + last.widthPx).toBeCloseTo(line.widthPx, 6)
+    expect(words[0].penOffset!).toBeCloseTo(0, 6)
+  })
+
+  it('measures each word with the levels it is drawn with', async () => {
+    const { words, shaper } = await placed(para(`${ALEF} (hello) ${DALET}`, '<w:bidi/>'))
+    const latin = words.find(seg => seg.text === '(hello)')!
+    // Embedded left-to-right text in a right-to-left paragraph is level 2; its brackets take the paragraph's level.
+    expect([...latin.style.levels!]).toEqual([1, 2, 2, 2, 2, 2, 1])
+    expect(latin.widthPx).toBeCloseTo(shapedFor(shaper, latin.text, latin.style, 'rtl')!.width, 9)
+    const hebrew = words.find(seg => seg.text === ALEF)!
+    expect([...hebrew.style.levels!]).toEqual([1, 1, 1])
+    // A word that is all left to right in a left-to-right paragraph carries nothing.
+    const mixed = await placed(para(`abc ${ALEF}`))
+    expect(mixed.words.find(seg => seg.text === 'abc')!.style.levels).toBeUndefined()
+  })
+
+  it('leaves text with nothing right to left alone', async () => {
+    const shaped = await placed(para('one two three'))
+    expect(shaped.order).toEqual(['one', 'two', 'three'])
+    expect(shaped.words.every(seg => seg.style.levels === undefined)).toBe(true)
+  })
+
+  it('without a shaper a right-to-left paragraph is only reversed, and says so', async () => {
+    const { order, doc } = await placed(para(`${ALEF} hello world ${DALET}`, '<w:bidi/>'), false)
+    expect(order).toEqual([DALET, 'world', 'hello', ALEF])
+    expect(doc.sections[0].paragraphs[0].diagnostics?.[0]?.feature).toBe('bidi-mixed-run-order')
+  })
+})

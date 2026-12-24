@@ -24,6 +24,7 @@ import { clusterOrientation } from '../drawing/vertical-orientation'
 import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
 import type { TextShaper } from '../core/shaping/types'
+import { visualOrder } from '../core/shaping/bidi-order'
 import { runFeatures, shapedFor, withShaper } from './shaped-measure'
 
 export interface RunStyle {
@@ -33,12 +34,23 @@ export interface RunStyle {
   italic: boolean
   /** Word's OpenType settings for the run (`runFeatures`); read only when text is shaped. */
   features?: string
+  /**
+   * The embedding level of each UTF-16 unit of the text this style is measured and drawn with, when its paragraph
+   * holds right-to-left text and a shaper resolved it (`MeasureFn.levels`). Absent for text that is all left to right.
+   */
+  levels?: Uint8Array
 }
 
 export type MeasureFn = ((text: string, style: RunStyle) => number) & {
   metrics?: (style: RunStyle, text?: string) => { ascent: number; descent: number; normalHeight?: number }
   /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. A shaped font also gives its line gap. */
   fontBox?: (style: RunStyle) => { ascent: number; descent: number; gap?: number } | undefined
+  /**
+   * A shaper's bidi levels for a paragraph's text, one per UTF-16 unit; undefined when it is left to right throughout.
+   * With it, lines are ordered by the Unicode bidirectional algorithm; without it, a right-to-left paragraph's pieces
+   * are only reversed.
+   */
+  levels?: (text: string, rtl: boolean) => Uint8Array | undefined
 }
 
 export interface Segment {
@@ -526,7 +538,8 @@ function layoutParagraph(
   // Nothing is laid out, but the paragraph's text still takes its place in a shared source.
   if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: (opts.source?.start ?? 0) + paragraphSourceText(tokenize(para, defaults, opts.math, fullUsable)).length }
 
-  if (para.bidi && !para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) {
+  // With a shaper the line is ordered by the bidi algorithm below, so there is nothing to report.
+  if (para.bidi && !measure.levels && !para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) {
     const hasRtl = para.runs.some(r => /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff]/.test(r.text))
     const hasLtr = para.runs.some(r => /[A-Za-z]/.test(r.text))
     if (hasRtl && hasLtr) {
@@ -790,7 +803,8 @@ function layoutParagraph(
     // the ordered line box unchanged. Gating on alignment would silently
     // render explicit-left RTL paragraphs in LTR order.
     const isBidiRtl = !!para.bidi
-    if (isBidiRtl && !displayPlaced) {
+    if (paraLevels && !displayPlaced && !inlineImages.length && orderLine()) { /* placed in visual order */ }
+    else if (isBidiRtl && !displayPlaced) {
       let rightOffset = width
       for (const seg of segs) {
         rightOffset -= seg.widthPx
@@ -847,9 +861,60 @@ function layoutParagraph(
     width += w
   }
 
+  /**
+   * `style` for the `length` source characters at token offset `at`, carrying their embedding levels when any is not
+   * zero; `hyphen` adds the level of the last one for a painted soft hyphen.
+   */
+  const leveled = (style: RunStyle, at: number, length: number, hyphen = false): RunStyle => {
+    if (!paraLevels) return style
+    const slice = paraLevels.subarray(at, at + length)
+    if (slice.length !== length || !slice.some(level => level !== 0)) return style.levels ? { ...style, levels: undefined } : style
+    if (!hyphen) return { ...style, levels: slice }
+    const levels = new Uint8Array(length + 1)
+    levels.set(slice)
+    levels[length] = slice[length - 1]
+    return { ...style, levels }
+  }
+
+  /**
+   * Places the line's pieces in visual order (UAX #9 rules L1 and L2) from the levels resolved for the paragraph.
+   * False when every piece is left to right, so the line is already in order.
+   */
+  const orderLine = (): boolean => {
+    if (!paraLevels || !segs.length) return false
+    const base = para.bidi ? 1 : 0
+    const items = segs.map((seg, i) => {
+      const from = (seg.logical?.start ?? sourceBase) - sourceBase, to = (seg.logical?.end ?? sourceBase) - sourceBase
+      let level = Infinity
+      for (let k = Math.max(0, from); k < to && k < paraLevels!.length; k++) level = Math.min(level, paraLevels![k])
+      const pen = seg.penOffset ?? 0
+      return {
+        seg, level: level === Infinity ? base : level,
+        // A right-to-left line is packed without the justified stretch, as it is without a shaper.
+        advance: para.bidi ? seg.widthPx : (segs[i + 1]?.penOffset ?? pen + seg.widthPx) - pen,
+        blank: !seg.math && seg.text.trim() === '', tab: ownText[from] === '\t',
+      }
+    })
+    // L1: white space at the end of the line, and a tab with the white space before it, take the paragraph's level.
+    for (let i = items.length - 1; i >= 0 && items[i].blank; i--) items[i].level = base
+    items.forEach((item, i) => {
+      if (!item.tab) return
+      item.level = base
+      for (let k = i - 1; k >= 0 && items[k].blank && !items[k].tab; k--) items[k].level = base
+    })
+    if (items.every(item => item.level === 0)) return false
+    let pen = para.bidi ? width - items.reduce((sum, item) => sum + item.advance, 0) : segs[0].penOffset ?? 0
+    for (const item of visualOrder(items)) {
+      item.seg.penOffset = pen
+      pen += item.advance
+    }
+    return true
+  }
+
   /** Places `word`, whose first source character is at token offset `at`. */
-  const pushWord = (word: string, run: DocxTextRun, style: RunStyle, at: number): boolean => {
+  const pushWord = (word: string, run: DocxTextRun, base: RunStyle, at: number): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
+    const style = leveled(base, at, cleanWord.length)
     const w = measure(cleanWord, style)
     // a word with soft hyphens can start a line where its first part and a hyphen fit
     refreshBand(word.includes('\u00AD') ? measure(`${word.split('\u00AD')[0]}-`, style) : w)
@@ -876,11 +941,12 @@ function layoutParagraph(
           // miscount once several parts (and their separators) are consumed.
           // The painted hyphen is not in the source: the range covers the prefix alone.
           const hyphenated = prefix + '-'
-          pushSeg(hyphenated, run, style, measure(hyphenated, style), rangeOf(at, prefix.length), { softHyphen: true })
+          const hyphenStyle = leveled(base, at, prefix.length, true)
+          pushSeg(hyphenated, run, hyphenStyle, measure(hyphenated, hyphenStyle), rangeOf(at, prefix.length), { softHyphen: true })
           flush(false)
           firstLine = false
           const remainder = parts.slice(consumed).join('\u00AD')
-          return pushWord(remainder, run, style, at + prefix.length)
+          return pushWord(remainder, run, base, at + prefix.length)
         }
       }
       if (width > 0) return false // needs new line
@@ -891,6 +957,9 @@ function layoutParagraph(
 
   const tokens = tokenize(para, defaults, opts.math, fullUsable)
   const ownText = paragraphSourceText(tokens)
+  // Resolved once for the paragraph, before its lines are broken (UAX #9): each word is then measured and drawn with
+  // its own levels, and each line ordered from them.
+  const paraLevels = measure.levels?.(ownText, !!para.bidi)
   const source: LogicalTextSource = opts.source?.source ?? { text: ownText }
   const sourceBase = opts.source?.start ?? 0
   const resume = opts.resume
