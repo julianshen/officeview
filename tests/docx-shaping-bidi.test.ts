@@ -96,16 +96,46 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
 
   it('wraps a mixed word by the widths of the pieces it is placed as', async () => {
     const { shaper } = await loadShaper(options)
-    const base = measurer()
-    // A measurer whose whole-word answer differs from its pieces': only the pieces' sum may decide the fit.
-    const calls: string[] = []
-    const measure = withShaper(base, shaper)
-    const spy = Object.assign((text: string, style: Parameters<typeof measure>[1]) => { calls.push(text); return measure(text, style) }, measure)
-    const doc = await docx(para(`${DALET}abc`))
-    const line = layoutDocx(doc, spy)[0].lines[0]
-    expect(line.segs.map(seg => seg.text)).toEqual([DALET, 'abc'])
-    expect(calls).not.toContain(`${DALET}abc`)
-    expect(line.segs[1].penOffset).toBeCloseTo(line.segs[0].widthPx, 9)
+    const shaped = withShaper(measurer(), shaper)
+    // A measurer whose whole-word answer is far wider than its pieces', as when a font covers only part of the word.
+    const word = `${DALET}abc`, calls: string[] = []
+    const measure = Object.assign((text: string, style: Parameters<typeof shaped>[1]) => { calls.push(text); return text === word ? 5000 : shaped(text, style) }, shaped)
+    // The word follows other text, so the fit check runs: by its pieces it fits on the first line.
+    const lines = layoutDocx(await docx(para(`xyz ${word}`)), measure)[0].lines
+    expect(lines).toHaveLength(1)
+    expect(lines[0].segs.map(seg => seg.text)).toEqual(['xyz', ' ', DALET, 'abc'])
+    expect(calls).not.toContain(word)
+    expect(lines[0].segs[3].penOffset).toBeCloseTo(lines[0].segs[2].penOffset! + lines[0].segs[2].widthPx, 9)
+  })
+
+  it('orders a word\'s pieces inside the word on a line that holds a picture', async () => {
+    const { shaper } = await loadShaper(options)
+    // Hebrew, digits, Hebrew in a left-to-right paragraph: levels 1, 2, 1, so the two Hebrew pieces swap.
+    const doc = await docx(para(`xyz ${ALEF}123${DALET}`))
+    const paragraph = doc.sections[0].paragraphs[0]
+    paragraph.images = [{ data: new Uint8Array(0), widthEmu: 914400, heightEmu: 914400 }]
+    const line = layoutDocx(doc, withShaper(measurer(), shaper))[0].lines[0]
+    const visual = line.segs.filter(seg => seg.text.trim()).sort((a, b) => a.penOffset! - b.penOffset!)
+    expect(visual.map(seg => seg.text)).toEqual(['xyz', DALET, '123', ALEF])
+    // The word keeps its own span: its pieces start where the word started and abut.
+    const first = line.segs.find(seg => seg.text === ALEF)!, firstVisual = visual[1]
+    expect(firstVisual.penOffset).toBeLessThan(first.penOffset!)
+    for (let i = 2; i < visual.length; i++) expect(visual[i].penOffset!).toBeCloseTo(visual[i - 1].penOffset! + visual[i - 1].widthPx, 6)
+  })
+
+  it('reports segment reversal only for the placement a layout used', async () => {
+    const { shaper } = await loadShaper(options)
+    const doc = await docx(para(`${ALEF} hello world ${DALET}`, '<w:bidi/>'))
+    const paragraph = doc.sections[0].paragraphs[0]
+    layoutDocx(doc, measurer())
+    expect(paragraph.diagnostics?.map(d => d.feature)).toEqual(['bidi-mixed-run-order'])
+    // The same document laid out with a shaper is ordered, so the earlier report is withdrawn.
+    layoutDocx(doc, withShaper(measurer(), shaper))
+    expect(paragraph.diagnostics ?? []).toEqual([])
+    // A line holding a picture is still reversed, and says so.
+    paragraph.images = [{ data: new Uint8Array(0), widthEmu: 914400, heightEmu: 914400 }]
+    layoutDocx(doc, withShaper(measurer(), shaper))
+    expect(paragraph.diagnostics?.map(d => d.feature)).toEqual(['bidi-mixed-run-order'])
   })
 
   it('keeps a space that ends the line inside a word at the paragraph level', async () => {

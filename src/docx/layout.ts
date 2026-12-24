@@ -82,6 +82,10 @@ export interface Segment {
   justifyPx?: number
 }
 
+/** White space as UAX #9 rule L1 means it (Bidi_Class WS): a no-break space is not, though `trim` removes it. */
+const BIDI_SPACES = /^[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/
+const TRAILING_BIDI_SPACES = /[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/
+
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
   return clip ? { ...clip, xPx: clip.xPx + x, yPx: clip.yPx + y } : undefined
 }
@@ -538,8 +542,11 @@ function layoutParagraph(
   // Nothing is laid out, but the paragraph's text still takes its place in a shared source.
   if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: (opts.source?.start ?? 0) + paragraphSourceText(tokenize(para, defaults, opts.math, fullUsable)).length }
 
-  // With a shaper the line is ordered by the bidi algorithm below, so there is nothing to report.
-  if (para.bidi && !measure.levels && !para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) {
+  // A right-to-left paragraph placed by reversing its pieces says so when it mixes directions. With a shaper its lines
+  // are ordered by the bidi algorithm instead, so a report left by an earlier layout without one is withdrawn; a line
+  // the shaper's ordering leaves alone (one holding a picture) reports again, below.
+  const reportReversal = (): void => {
+    if (!para.bidi || para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) return
     const hasRtl = para.runs.some(r => /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff]/.test(r.text))
     const hasLtr = para.runs.some(r => /[A-Za-z]/.test(r.text))
     if (hasRtl && hasLtr) {
@@ -551,6 +558,8 @@ function layoutParagraph(
       })
     }
   }
+  if (!measure.levels) reportReversal()
+  else if (para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) para.diagnostics = para.diagnostics.filter(d => d.feature !== 'bidi-mixed-run-order')
 
   // Per-line band: a floating image narrows the column on the lines it spans.
   // Recomputed at each line start (Word snaps wrapping to line granularity).
@@ -805,12 +814,13 @@ function layoutParagraph(
     const isBidiRtl = !!para.bidi
     if (paraLevels && !displayPlaced && !inlineImages.length && orderLine()) { /* placed in visual order */ }
     else if (isBidiRtl && !displayPlaced) {
+      if (paraLevels) reportReversal()
       let rightOffset = width
       for (const seg of segs) {
         rightOffset -= seg.widthPx
         seg.penOffset = rightOffset
       }
-    }
+    } else if (paraLevels) orderWords()
     lines.push({
       yPx: y,
       xPx: lineX + lineIndent,
@@ -892,7 +902,7 @@ function layoutParagraph(
         seg, level: level === Infinity ? base : level,
         // A right-to-left line is packed without the justified stretch, as it is without a shaper.
         advance: para.bidi ? seg.widthPx : (segs[i + 1]?.penOffset ?? pen + seg.widthPx) - pen,
-        blank: !seg.math && seg.text.trim() === '', tab: ownText[from] === '\t',
+        blank: !seg.math && BIDI_SPACES.test(seg.text), tab: ownText[from] === '\t',
       }
     })
     // L1: white space at the end of the line, and a tab with the white space before it, take the paragraph's level.
@@ -901,7 +911,7 @@ function layoutParagraph(
     // text's, taken above.
     const ending = items.filter(item => !item.blank).pop()?.seg
     const own = ending && !ending.math ? ending.style.levels : undefined
-    const trailing = ending && own?.length === ending.text.length ? /[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/.exec(ending.text)![0].length : 0
+    const trailing = ending && own?.length === ending.text.length ? TRAILING_BIDI_SPACES.exec(ending.text)![0].length : 0
     if (ending && own && trailing && own.subarray(own.length - trailing).some(level => level !== base)) {
       const levels = own.slice()
       levels.fill(base, own.length - trailing)
@@ -920,6 +930,26 @@ function layoutParagraph(
       pen += item.advance
     }
     return true
+  }
+
+  /**
+   * Where the line is not ordered as a whole (it holds an inline picture, whose place is kept), the pieces of each
+   * word are still put in visual order inside the word's own span, as the shaper ordered the unsplit word.
+   */
+  const orderWords = (): void => {
+    for (let i = 0; i < segs.length;) {
+      let end = i
+      while (end + 1 < segs.length && !segs[end].math && !segs[end + 1].math && segs[end].run === segs[end + 1].run && segs[end].style.levels !== segs[end + 1].style.levels
+        && (segs[end].style.levels || segs[end + 1].style.levels) && segs[end].logical?.end === segs[end + 1].logical?.start && !BIDI_SPACES.test(segs[end].text) && !BIDI_SPACES.test(segs[end + 1].text)) end++
+      if (end > i) {
+        let pen = segs[i].penOffset ?? 0
+        for (const item of visualOrder(segs.slice(i, end + 1).map(seg => ({ seg, level: seg.style.levels?.[0] ?? 0 })))) {
+          item.seg.penOffset = pen
+          pen += item.seg.widthPx
+        }
+      }
+      i = end + 1
+    }
   }
 
   /** `text` as one measured piece per stretch of one embedding level of `style.levels` (one piece when it has none). */
