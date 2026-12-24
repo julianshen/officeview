@@ -23,18 +23,22 @@ import { layoutTextBody } from '../drawing/text-layout'
 import { clusterOrientation } from '../drawing/vertical-orientation'
 import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
+import type { TextShaper } from '../core/shaping/types'
+import { runFeatures, shapedFor, withShaper } from './shaped-measure'
 
 export interface RunStyle {
   fontFamily: string
   fontSizePt: number
   bold: boolean
   italic: boolean
+  /** Word's OpenType settings for the run (`runFeatures`); read only when text is shaped. */
+  features?: string
 }
 
 export type MeasureFn = ((text: string, style: RunStyle) => number) & {
   metrics?: (style: RunStyle, text?: string) => { ascent: number; descent: number; normalHeight?: number }
-  /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. */
-  fontBox?: (style: RunStyle) => { ascent: number; descent: number } | undefined
+  /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. A shaped font also gives its line gap. */
+  fontBox?: (style: RunStyle) => { ascent: number; descent: number; gap?: number } | undefined
 }
 
 export interface Segment {
@@ -253,7 +257,10 @@ function defaultRunStyle(defaults: { fontFamily: string; fontSizePt: number }): 
   return { fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt, bold: false, italic: false }
 }
 
-function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt: number }): RunStyle {
+/** The document's default run style; `openType` false when its settings turn OpenType features off. */
+type LayoutDefaults = { fontFamily: string; fontSizePt: number; openType?: boolean }
+
+function runStyleOf(run: DocxTextRun, defaults: LayoutDefaults): RunStyle {
   const baseSize = run.fontSizePt ?? defaults.fontSizePt
   const fontSizePt = run.vertAlign === 'superscript' || run.vertAlign === 'subscript' ? Math.max(6, baseSize * 0.7) : baseSize
   return {
@@ -261,6 +268,7 @@ function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt
     fontSizePt,
     bold: !!run.bold,
     italic: !!run.italic,
+    features: runFeatures(run, fontSizePt, defaults.openType),
   }
 }
 
@@ -1234,7 +1242,8 @@ function isEmptyParagraph(para: DocxParagraph): boolean {
 
 function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>, math: DocxMathContext | undefined): PageLayout[] {
   const pages: PageLayout[] = []
-  const defaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt }
+  // `openType` rides the defaults to wherever a run's style is built; only shaped text reads it.
+  const defaults: LayoutDefaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt, ...(document.openTypeFeatures === false ? { openType: false } : {}) }
   const docImages = collectDocImages(document)
   const imageIndex = new Map(docImages.map((img, i) => [img, i]))
   let previousEndY = 0
@@ -1862,7 +1871,7 @@ function createFootnoteFlow(
 ): FootnoteFlow | undefined {
   const notes = new Map((document.footnotes ?? []).filter((n) => (n.type === 'normal' || !n.type) && n.blocks.length > 0).map((n) => [n.id, n]))
   if (notes.size === 0) return undefined
-  const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
+  const noteDefaults = { ...defaults, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
   const bandPx = footnoteSeparatorHeightPx(document, measure, defaults, false)
   const continuedBandPx = footnoteSeparatorHeightPx(document, measure, defaults, true)
   let page: PageLayout | undefined
@@ -2173,7 +2182,7 @@ function endnotePlace(page: PageLayout, bandPx: number): { xPx: number; widthPx:
   return { xPx, widthPx, topPx: (bodyBottomPx(page) ?? xPx) + bandPx }
 }
 
-const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
+const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ ...defaults, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
 
 /** The endnotes laid out under the body of `page` (on a scratch page): where they end. */
 function measureEndnotes(
@@ -2383,6 +2392,8 @@ export interface RenderPagesOptions {
   watermark?: WatermarkOptions | ResolvedWatermark
   /** Optional decoded-asset lookup for nested picture paint. */
   assets?: ContentPaintAssets
+  /** The shaper the pages were laid out with (`PaintOptions.shaping`): text it measured is drawn by it. */
+  shaper?: TextShaper
 }
 
 export function renderPages(
@@ -2397,7 +2408,14 @@ export function renderPages(
   let lastFont = ''
   const resolveFont = options?.resolveFont ?? options?.assets?.resolveFont
   const resolveFamily = withFallbackFonts(resolveFont ? family => fontFamilyCss(resolveFont(family)) : fontFamilyCss, options?.assets?.fallbackFonts)
-  const measure = createMeasurer(ctx, resolveFamily)
+  const shaper = options?.shaper
+  const measure = withShaper(createMeasurer(ctx, resolveFamily), shaper)
+  /** Draws text where the layout measured it: as shaped glyphs when the shaper set it, else by the canvas. */
+  const drawText = (text: string, style: RunStyle, x: number, y: number, rtl: boolean | undefined): void => {
+    const shaped = shapedFor(shaper, text, style, rtl ? 'rtl' : 'ltr')
+    if (shaped) shaper!.paint(ctx, shaped, x, y)
+    else ctx.fillText(text, x, y)
+  }
   const firstNumber = options?.pageNumberStart ?? 1
   const totalPages = options?.totalPages ?? pages.length
   pages.forEach((page, pageIndex) => {
@@ -2447,8 +2465,8 @@ export function renderPages(
             const markerText = line.marker.text.trimEnd(), markerX = line.xPx - line.marker.widthPx
             // Search and copy see the marker as a line of its own that introduces the item's paragraph source.
             const itemSource = line.segs.find(seg => seg.logical)?.logical?.source ?? line.logical?.source
-            if (record && itemSource) record(markerText, markerX, baseline, ctx.measureText(markerText).width, undefined, itemSource)
-            else ctx.fillText(markerText, markerX, baseline)
+            if (record && itemSource) record(markerText, markerX, baseline, measure(markerText, markerStyle), undefined, itemSource)
+            else drawText(markerText, markerStyle, markerX, baseline, line.bidi)
           }
           for (const seg of line.segs) {
             const decorated = !!(seg.run.underline || seg.run.strike)
@@ -2474,7 +2492,7 @@ export function renderPages(
                 }
                 ctx.fillStyle = seg.run.color ? resolveColor(seg.run.color) : '#000000'
                 if (record && seg.logical) record(seg.text, 0, 0, seg.widthPx, seg.logical)
-                else ctx.fillText(seg.text, 0, 0)
+                else drawText(seg.text, seg.style, 0, 0, line.bidi)
                 if (decorated) {
                   decorate?.('line')
                   ctx.strokeStyle = ctx.fillStyle
@@ -2521,10 +2539,10 @@ export function renderPages(
               if (seg.softHyphen) {
                 // The hyphen a soft hyphen paints is not in the source and is not recorded: search and copy never see it.
                 // Only the index omits it; every real canvas paints `prefix-` through fillText below.
-                const hyphen = ctx.measureText('-').width
+                const hyphen = measure('-', seg.style)
                 record(seg.text.slice(0, -1), segX, y, seg.widthPx - hyphen, seg.logical)
               } else record(seg.text, segX, y, seg.widthPx + (seg.justifyPx ?? 0), seg.logical)
-            } else ctx.fillText(seg.text, segX, baseline + vertDy)
+            } else drawText(seg.text, seg.style, segX, baseline + vertDy, line.bidi)
             if (decorated) {
               decorate?.('line')
               ctx.strokeStyle = ctx.fillStyle
@@ -3308,6 +3326,7 @@ function layoutVerticalCellParagraphs(
   innerH?: number,
   cellAlign: 'top' | 'center' | 'bottom' = 'top'
 ): { lines: LineBox[]; endY: number; perPara: Array<{ lines: LineBox[]; endY: number }> } {
+  const openType = (defaults as LayoutDefaults).openType
   // Preserve shaped authored runs and paragraph-local source provenance.
   // The shared engine handles grapheme alignment across style boundaries. All paragraphs
   // share one engine call so consecutive paragraphs continue into fresh
@@ -3338,7 +3357,9 @@ function layoutVerticalCellParagraphs(
         fontFamily: run.fontFamily ?? defaults.fontFamily,
         color: run.color,
         bold: run.bold,
-        italic: run.italic
+        italic: run.italic,
+        // Rides the drawing layout's run styles back to the measurer, so a shaped run keeps its OpenType settings.
+        features: runFeatures(run, run.fontSizePt ?? defaults.fontSizePt, openType)
       }
       sources[paraIndex].push(run)
       runs.push({ ...style, text }); sourceOffset += text.length
@@ -3371,16 +3392,18 @@ function layoutVerticalCellParagraphs(
   // Auto/atLeast rows first measure their natural writing-local flow length.
   // Exact rows and the final projection use the actual cell interior instead.
   // In particular vert270's bottom origin must be a cell bound, not a sentinel.
+  const featuresOf = (style: object): string | undefined => (style as { features?: string }).features
   const localMetrics = (style: RunStyle, text?: string) => measure.metrics?.(style, text) ?? { ascent: style.fontSizePt * .8, descent: style.fontSizePt * .2, normalHeight: style.fontSizePt * 96 / 72 * 1.2 }
   const naturalFlowH = Math.max(1, ...bodyParagraphs.map(bodyPara => {
     const para = paras[bodyPara.paraIndex]
     const advance = bodyPara.runs.reduce((sum, run) => {
       const size = run.fontSizePt ?? defaults.fontSizePt
-      const width = measure(run.text, { fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic })
+      const runStyle: RunStyle = { fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic, features: featuresOf(run) }
+      const width = measure(run.text, runStyle)
       const advance = direction === 'eaVert' || mode === 'tbLrV' ? graphemes(run.text).reduce((total, cluster) => {
         const orientation = clusterOrientation(cluster.text)
-        const clusterWidth = measure(cluster.text, { fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic })
-        const ink = localMetrics({ fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic }, cluster.text)
+        const clusterWidth = measure(cluster.text, runStyle)
+        const ink = localMetrics(runStyle, cluster.text)
         return total + (orientation === 'U' || orientation === 'Tu' ? Math.max(size * 96 / 72, clusterWidth, ink.ascent + ink.descent) : clusterWidth)
       }, 0) : width
       return sum + advance
@@ -3402,8 +3425,8 @@ function layoutVerticalCellParagraphs(
     { direction, paragraphs: bodyParagraphs, anchor: 't', wrap: true,
       insetLeftEmu: 0, insetRightEmu: 0, insetTopEmu: 0, insetBottomEmu: 0 },
     flowW, flowH, (text, style) => {
-      const runStyle = { fontFamily: style.fontFamily ?? defaults.fontFamily, fontSizePt: style.fontSizePt ?? defaults.fontSizePt,
-        bold: !!style.bold, italic: !!style.italic }
+      const runStyle: RunStyle = { fontFamily: style.fontFamily ?? defaults.fontFamily, fontSizePt: style.fontSizePt ?? defaults.fontSizePt,
+        bold: !!style.bold, italic: !!style.italic, features: featuresOf(style) }
       const metrics = localMetrics(runStyle, text)
       const projectedHeight = mode === 'lrTbV' ? Math.max(0, ...graphemes(text).filter(cluster => isRotated(cluster.text)).map(cluster => measure(cluster.text, runStyle))) : 0
       return { width: projectedAdvance(text, runStyle), ...metrics, normalHeight: Math.max(metrics.normalHeight ?? metrics.ascent + metrics.descent, projectedHeight) }
@@ -3434,7 +3457,8 @@ function layoutVerticalCellParagraphs(
           fontFamily: origin.fontFamily ?? defaults.fontFamily,
           fontSizePt: origin.fontSizePt ?? defaults.fontSizePt,
           bold: !!origin.bold,
-          italic: !!origin.italic
+          italic: !!origin.italic,
+          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt, openType)
         }
         for (const cluster of graphemes(seg.text)) {
           const orientation = clusterOrientation(cluster.text)
@@ -3481,7 +3505,8 @@ function layoutVerticalCellParagraphs(
           fontFamily: origin.fontFamily ?? defaults.fontFamily,
           fontSizePt: origin.fontSizePt ?? defaults.fontSizePt,
           bold: !!origin.bold,
-          italic: !!origin.italic
+          italic: !!origin.italic,
+          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt, openType)
         }
         out.maxSize = Math.max(out.maxSize, style.fontSizePt)
         const widthPx = measure(seg.text, style)

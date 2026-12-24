@@ -30,7 +30,7 @@ OOXML/ODF bytes (zip) ──▶ OfficePackage (cached part reader)
 - Per-page `<canvas>` stacked in a native scroll container; native momentum scroll at fit, transform-pan while zoomed
 - `devicePixelRatio`-aware backing store (capped 3x); when zoomed, only *visible* pages re-render at the zoom-aware scale
 - `ResizeObserver` (with fallback) keeps page scale responsive to container width
-- Canvas 2D text layout via `measureText` (no font shaping guarantees)
+- Canvas 2D text layout via `measureText`; Word documents can opt in to [HarfBuzz shaping](#text-shaping-harfbuzz)
 
 This diagram describes the default page path. Opt-in XLSX sheet mode uses a
 resident/paged source and bounded viewport tiles; see the interactive viewer below.
@@ -751,6 +751,51 @@ The font is built into the math chunk and read with `fetch` from a `data:` URL, 
 must allow `data:` in `connect-src` (or in `default-src`, when there is no `connect-src`); if it does not,
 equations fall back as above.
 
+### Text shaping (HarfBuzz)
+
+By default the browser shapes text: officeview measures with `measureText` and draws with `fillText`. That
+always kerns and always sets standard ligatures, which Word does only when the document asks, and it depends
+on the fonts installed. `shaping` hands Word documents to [HarfBuzz](https://harfbuzz.github.io/) instead:
+
+```tsx
+const shaping = useMemo(() => ({
+  fonts: [
+    { family: 'Carlito', data: carlitoRegular },            // ArrayBuffer or Uint8Array of a .ttf / .otf
+    { family: 'Carlito', bold: true, data: carlitoBold },
+  ],
+  aliases: { Calibri: 'Carlito' },   // draw Calibri text with Carlito (same metrics)
+  fallback: ['Noto Sans'],           // families tried for characters the run's font lacks
+}), [carlitoRegular, carlitoBold])
+
+<OfficeFile data={source} shaping={shaping} />
+```
+
+- **What it changes.** Text in a family that has a font (from `fonts`, or embedded in the document) is
+  measured by HarfBuzz and drawn as glyph outlines. It looks the same in every browser, whether or not the
+  font is installed, and follows Word's own settings: kerning only from the size `w:kern` names, and only the
+  ligatures, number forms, stylistic sets and contextual alternates the run asks for. Arabic, Hebrew, Indic
+  and Thai text is shaped by HarfBuzz, and mixed-direction text inside a word is ordered by the Unicode
+  bidirectional algorithm.
+- **Whose font wins.** Yours: a font in `fonts` for the family, then your alias, and only then a font the
+  document embeds under that name. Embedded fonts are used whether or not a `registerFont` adapter registered
+  them for the browser; `embedded: false` keeps the document's fonts from the shaper altogether.
+- **What it leaves alone.** A browser cannot read installed font files, so text in a family with no font
+  given stays with the browser, as does any piece holding a character none of the given fonts has (CJK,
+  emoji) or a colour glyph. Each piece is measured and drawn the same way, so the two never disagree.
+- **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers. Text boxes and
+  shapes, PowerPoint, Excel and charts still use the browser. A right-to-left line's words are still placed
+  in logical order from the left, as without shaping. Glyph outlines are not hinted.
+- **Cost.** Off by default, and then nothing loads and no pixel moves. On, the shaper is a separate chunk
+  (about 260 kB gzipped) that loads with the first document. Keep the options object's identity stable: a
+  new object lays the document out again.
+- **Content Security Policy.** In the published build HarfBuzz's WebAssembly is read from a `data:` URL, so
+  the policy must allow `data:` in `connect-src` and `'wasm-unsafe-eval'` in `script-src`. If the shaper
+  cannot load, the document is drawn by the browser and `getPaintables(...).shapingDiagnostics` says why.
+
+Fonts must be TrueType or OpenType files (not WOFF). `PaintOptions.shaping` and the worker's render option
+take the same object. The design and the later stages are in
+[docs/superpowers/specs/2026-12-24-harfbuzz-shaping-design.md](docs/superpowers/specs/2026-12-24-harfbuzz-shaping-design.md).
+
 ### Slide appearance
 
 PowerPoint slide backgrounds (solid, gradient, pattern, picture and theme
@@ -1323,8 +1368,9 @@ next, with each page painting only its own part of the range.
 
 ## Not implemented
 
-Text layout uses browser `measureText` with no font shaping, so line breaks can
-differ slightly from Word's exact metrics. Floating images are positioned from
+Text layout uses browser `measureText`, so line breaks can differ slightly from
+Word's exact metrics; Word documents can opt in to
+[HarfBuzz shaping](#text-shaping-harfbuzz) in fonts the host supplies. Floating images are positioned from
 their anchor but do not yet reflow surrounding text around them (wrap modes are
 parsed and preserved, not applied), and triple-click selects the visual line
 rather than the source paragraph.

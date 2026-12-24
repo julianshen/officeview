@@ -3,6 +3,8 @@ import type { CfPaintBatch } from '../xlsx/cf/render'
 import { acquireFonts, type RegisterFont } from '../core/fonts/register'
 import { withFallbackFonts, type FallbackFontsOptions } from '../core/fonts/fallback'
 import type { FontDiagnostic } from '../core/fonts/types'
+import { loadShaper, type ShaperLease, type ShapingDiagnostic, type ShapingOptions } from '../core/shaping'
+import { withShaper } from '../docx/shaped-measure'
 /**
  * Shared "document → canvas paintables" extraction. Single source of truth
  * used by <OfficeDoc> (React) and the pixel-diff/golden harness.
@@ -45,15 +47,17 @@ export interface PaintableArray extends Array<Paintable> {
    * the equation could not be drawn. Present only when there is one.
    */
   mathDiagnostics?: MathDiagnostic[]
+  /** With `shaping`: why the shaper did not load, and the fonts it refused. Present only when there is one. */
+  shapingDiagnostics?: ShapingDiagnostic[]
 }
 /**
  * A unit (page, slide or sheet) whose equations, or some of them, are not drawn as math although `officeMath` asked
  * for it: Word keeps their linear text, PowerPoint and Excel keep the saved picture.
  */
 export interface MathDiagnostic { unit: number; kind: 'math-linear-fallback' | 'math-picture-fallback'; message: string }
-function withLease(pages: Paintable[], dispose: () => void = () => {}, fontDiagnostics: FontDiagnostic[] = [], decoded: Array<CanvasImageSource | undefined> = [], charts?: Pick<ChartPaintables, 'diagnostics'>, mathDiagnostics: MathDiagnostic[] = []): PaintableArray {
+function withLease(pages: Paintable[], dispose: () => void = () => {}, fontDiagnostics: FontDiagnostic[] = [], decoded: Array<CanvasImageSource | undefined> = [], charts?: Pick<ChartPaintables, 'diagnostics'>, mathDiagnostics: MathDiagnostic[] = [], shapingDiagnostics: ShapingDiagnostic[] = []): PaintableArray {
   let released = false
-  return Object.assign(pages, { fontDiagnostics, ...(charts?.diagnostics.length ? { chartDiagnostics: charts.diagnostics } : {}), ...(mathDiagnostics.length ? { mathDiagnostics } : {}), dispose: () => {
+  return Object.assign(pages, { fontDiagnostics, ...(charts?.diagnostics.length ? { chartDiagnostics: charts.diagnostics } : {}), ...(mathDiagnostics.length ? { mathDiagnostics } : {}), ...(shapingDiagnostics.length ? { shapingDiagnostics } : {}), dispose: () => {
     if (released) return
     released = true
     dispose()
@@ -245,6 +249,13 @@ export interface PaintOptions {
    * rendering (and goldens) never move; pinned chains are host-deterministic.
    */
   fallbackFonts?: FallbackFontsOptions
+  /**
+   * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
+   * document. Absent by default: text is measured and drawn by the canvas and nothing loads. Word documents only for
+   * now (body text, tables, notes, headers and footers); text in a family with no font here stays with the canvas.
+   * Pass the same object every call: the fonts are read once per document.
+   */
+  shaping?: ShapingOptions
   /**
    * The receiving document's chart budget (spec 6.4): transferred chart models are charged to this context, or to
    * one created once per document with `chartProfile` (the viewer profile; mobile is 32 MiB; default desktop).
@@ -439,9 +450,12 @@ export function getPaintables(
       // The receiving chart context these pages charge their transferred charts to (released with the pages).
       let charts: ChartReceiverLease | undefined
       let metadata: ChartPaintables | undefined
+      let shaping: ShaperLease | undefined
       try {
         const baseFamilyCss = (family: string) => fontFamilyCssDocx(lease.resolve(family))
-        const measure = await measurerFromDoc(withFallbackFonts(baseFamilyCss, options?.fallbackFonts))
+        shaping = options?.shaping ? await loadShaper(options.shaping, doc.embeddedFonts) : undefined
+        const shaper = shaping?.shaper
+        const measure = withShaper(await measurerFromDoc(withFallbackFonts(baseFamilyCss, options?.fallbackFonts)), shaper)
         const layoutOptions = await mathLayoutOptions(doc, options)
         const pages = layoutDocx(doc, measure, layoutOptions)
         const mathMessage = layoutOptions?.mathUnavailable !== undefined ? `Equations shown as linear text: ${layoutOptions.mathUnavailable}` : 'An equation could not be drawn as math and is shown as linear text'
@@ -472,6 +486,7 @@ export function getPaintables(
               pageNumberStart: index + 1,
               totalPages: total,
               resolveFont: lease.resolve,
+              ...(shaper ? { shaper } : {}),
               ...(watermark ? { watermark } : {}),
               assets: {
                 imageFor: (image) => decodedByObject.get(image),
@@ -481,8 +496,8 @@ export function getPaintables(
               },
             })
           },
-        })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathDiagnostics)
-      } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
+        })), () => { metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathDiagnostics, shaping?.diagnostics)
+      } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose(); throw error }
     })
   }
   if ('sheets' in doc) {

@@ -57,6 +57,19 @@ export interface DocxTextRun {
   commentReference?: { id: number }
   /** Vertical alignment (e.g. 'superscript' | 'subscript') */
   vertAlign?: 'superscript' | 'subscript'
+  /**
+   * OpenType settings, used only when text is shaped (`PaintOptions.shaping`). Word kerns a run only when `w:kern`
+   * names a size at or below the run's (`kernFromPt`, 0 for off), and applies only the ligatures, number forms,
+   * stylistic sets and contextual alternates the w14 run properties ask for.
+   */
+  kernFromPt?: number
+  /** `w14:ligatures`: which of standard, contextual, historical and discretional ligatures apply. */
+  ligatures?: { standard: boolean; contextual: boolean; historical: boolean; discretional: boolean }
+  numForm?: 'lining' | 'oldStyle'
+  numSpacing?: 'proportional' | 'tabular'
+  /** `w14:stylisticSets`: the set numbers (1 to 20) that are on. */
+  stylisticSets?: number[]
+  contextualAlternates?: boolean
 }
 
 export type ParagraphAlign = 'left' | 'center' | 'right' | 'justify'
@@ -237,6 +250,11 @@ export interface DocxDocument {
   autoHyphenation?: boolean
   /** settings.xml `w:compatSetting compatibilityMode` (15 = Word 2013 and later); unset when the document has none. */
   compatibilityMode?: number
+  /**
+   * False when settings.xml turns OpenType features off (`w:compatSetting enableOpenTypeFeatures` 0): shaped text then
+   * ignores the runs' ligature, number-form, stylistic-set and contextual-alternate settings. Unset otherwise.
+   */
+  openTypeFeatures?: false
   /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
   mathPr?: XmlNode
 }

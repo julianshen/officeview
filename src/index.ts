@@ -42,6 +42,7 @@ export type {
 // Explicit font fallback chains/regions (also used internally by <OfficeDoc>)
 export { withFallbackFonts, REGIONAL_FALLBACKS } from './core/fonts/fallback'
 export type { FallbackFontsOptions, CjkFallbackRegion } from './core/fonts/fallback'
+export type { ShapingOptions, ShapingFontSource, ShapingDiagnostic } from './core/shaping/types'
 // Worker render-to-bitmap protocol + client (worker bundle at dist/worker.js)
 export { handleWorkerRequest, renderPageBitmap, isWorkerRenderSupported } from './worker/office-worker'
 // Stream sources (spec §6.1); the stream runtime itself ships as officeview/core

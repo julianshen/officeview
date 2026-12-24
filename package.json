@@ -98,7 +98,9 @@
     "react": ">=18"
   },
   "dependencies": {
+    "bidi-js": "^1.1.0",
     "fast-xml-parser": "^5.11.1",
+    "harfbuzzjs": "^1.6.4",
     "jszip": "^3.10.2",
     "lucide-react": "^1.59.0",
     "motion": "14.4.0",

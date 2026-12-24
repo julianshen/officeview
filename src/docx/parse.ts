@@ -1494,7 +1494,7 @@ async function loadCommentsPart(
   }
 }
 
-async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number }> {
+async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false }> {
   try {
     const rel = [...docRels.values()].find(r => r.type.endsWith('/settings'))
     const defaultPath = 'word/settings.xml'
@@ -1505,11 +1505,14 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     const part = await pkg.xml(path)
     if (!part) return {}
     const autoHyphen = getChildren(part, 'autoHyphenation')[0]
-    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number } = {}
+    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false } = {}
     if (autoHyphen) out.autoHyphenation = !['0', 'false', 'off'].includes(attrs(autoHyphen).val as string)
-    const mode = getChildren(getChildren(part, 'compat')[0], 'compatSetting').map(attrs)
-      .find(a => a.name === 'compatibilityMode' && a.uri === 'http://schemas.microsoft.com/office/word')?.val
+    const compat = getChildren(getChildren(part, 'compat')[0], 'compatSetting').map(attrs)
+      .filter(a => a.uri === 'http://schemas.microsoft.com/office/word')
+    const mode = compat.find(a => a.name === 'compatibilityMode')?.val
     if (mode !== undefined && /^\s*\d+\s*$/.test(mode)) out.compatibilityMode = Number(mode)
+    const openType = compat.find(a => a.name === 'enableOpenTypeFeatures')?.val
+    if (openType !== undefined && ['0', 'false', 'off'].includes(String(openType).trim())) out.openTypeFeatures = false
     // The ordered reader records namespaces on every element, which the OMML package needs to recognise m:mathPr's children.
     const mathPr = getChildren(await pkg.xmlOrdered(path), 'mathPr')[0]
     if (mathPr) out.mathPr = mathPr
@@ -1712,6 +1715,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     commentDiagnostics,
     autoHyphenation: settings.autoHyphenation,
     compatibilityMode: settings.compatibilityMode,
+    ...(settings.openTypeFeatures === false ? { openTypeFeatures: false as const } : {}),
     mathPr: settings.mathPr,
   }
 }

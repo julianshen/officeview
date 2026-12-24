@@ -11,6 +11,7 @@ import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useL
 import { getPaintables, type PageSpec, type Paintable, type PaintableArray } from '../render/paint'
 import type { WatermarkOptions } from '../core/watermark'
 import type { FallbackFontsOptions } from '../core/fonts/fallback'
+import type { ShapingOptions } from '../core/shaping/types'
 import { buildTextIndex, findMatches, type SearchMatch, type TextIndex } from '../core/search'
 import {
   hitTest,
@@ -104,6 +105,14 @@ export interface OfficeDocProps {
    * <FallbackFontsOptions>.
    */
   fallbackFonts?: FallbackFontsOptions
+  /**
+   * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
+   * document (default off). Word documents only for now. Text is then measured and drawn the same in every browser,
+   * with Word's own kerning and ligature settings, whether or not the font is installed. The shaper (about 450 KB of
+   * WebAssembly) loads with the first document that uses it. Keep the object's identity stable (`useMemo`): a new
+   * object lays the document out again.
+   */
+  shaping?: ShapingOptions
   /**
    * Opt in to the interactive spreadsheet viewport for XLSX documents (default
    * false). Off, spreadsheets render exactly as before (fit-to-width pages).
@@ -302,6 +311,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   allowPrint = true,
   watermark,
   fallbackFonts,
+  shaping,
   officeMath = true,
   theme,
   showToolbar = true,
@@ -360,7 +370,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // identity every render (and from looping).
   const markKey = watermark ? JSON.stringify(watermark) : ''
   const fontKey = fallbackFonts ? JSON.stringify(fallbackFonts) : ''
-  const owner = useMemo(() => ({ document, markKey, fontKey, officeMath }), [document, markKey, fontKey, officeMath])
+  const owner = useMemo(() => ({ document, markKey, fontKey, officeMath, shaping }), [document, markKey, fontKey, officeMath, shaping])
   const [printRequest, requestPrint] = useState<{ owner: typeof owner }>()
   const ownerRef = useRef<typeof owner | null>(owner)
   ownerRef.current = owner
@@ -374,7 +384,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setPages([])
     commit(IDENTITY)
     pending.current = 0
-    getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}) }).then(p => {
+    getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) }).then(p => {
       if (cancelled) { p.dispose(); return }
       lease = p
       setPages(p)
@@ -706,7 +716,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       try {
         // Own a consumer even when pages already exist: recording awaits its
         // canvas and may outlive the viewer that owns those page closures.
-        const paintables = fallback = await getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}) })
+        const paintables = fallback = await getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
         const built = await buildTextIndex(paintables)
         if (ownerRef.current === owner) { indexRef.current = built; indexOwnerRef.current = owner }
         return built
