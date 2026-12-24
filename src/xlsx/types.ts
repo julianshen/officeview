@@ -1,4 +1,5 @@
 import type { XlsxFrozenPane } from './frozenPane'
+import type { MacroInfo } from '../core/macros'
 /** XLSX document model. */
 import type { MathAlternate, SceneImage, SceneNode } from '../drawing/scene'
 import type { DrawingContent } from '../drawing/content'
@@ -233,6 +234,8 @@ export interface XlsxDocument {
   sheets: XlsxSheet[]
   images?: XlsxImage[]
   embeddedFonts?: EmbeddedFontFace[]
+  /** The macros the file carries (a VBA project, Excel 4.0 macro sheets) and what refers to them. Absent when it carries none. They are never run. */
+  macros?: MacroInfo[]
   fontDiagnostics?: FontDiagnostic[]
   /** Formula-evaluation diagnostics (unsupported constructs reached while a
    * recalculation ran; cached values retained). Deduped by feature+message. */
