@@ -17,6 +17,8 @@ import BrandTheme from './examples/BrandTheme'
 import BrandThemeSrc from './examples/BrandTheme.tsx?raw'
 import UserWatermark from './examples/UserWatermark'
 import UserWatermarkSrc from './examples/UserWatermark.tsx?raw'
+import ShapedText from './examples/ShapedText'
+import ShapedTextSrc from './examples/ShapedText.tsx?raw'
 import StreamViewer from './examples/StreamViewer'
 import StreamViewerSrc from './examples/StreamViewer.tsx?raw'
 import AssistantChat from './examples/AssistantChat'
@@ -46,6 +48,7 @@ const EXAMPLES: Example[] = [
   { id: 'custom-states', title: 'Custom loading and errors', summary: 'Own the loading, error and notice UI with the useOfficeFile hook, then render with <OfficeDoc>.', uses: ['useOfficeFile()', '<OfficeDoc>'], Component: CustomStates, source: CustomStatesSrc, name: 'CustomStates.tsx', file: 'operating-budget.xlsx' },
   { id: 'brand-theme', title: 'Brand colours', summary: 'Re-brand the viewer chrome in light and dark themes by overriding its CSS tokens.', uses: ['theme', '--ov-color-*'], Component: BrandTheme, source: BrandThemeSrc, name: 'BrandTheme.tsx', file: 'product-launch.pptx' },
   { id: 'user-watermark', title: 'Per-user watermark', summary: 'Stamp each page with the viewer\'s identity and the date, and turn off copy and print.', uses: ['watermark', 'allowCopy', 'allowPrint'], Component: UserWatermark, source: UserWatermarkSrc, name: 'UserWatermark.tsx', file: 'quarterly-review.docx' },
+  { id: 'shaping', title: 'HarfBuzz text shaping', summary: 'Measure and draw a Word document with HarfBuzz in fonts you ship, with Word\'s own kerning and ligature settings, so it looks the same in every browser.', uses: ['shaping', 'ShapingOptions'], Component: ShapedText, source: ShapedTextSrc, name: 'ShapedText.tsx', file: 'quarterly-review.docx' },
   { id: 'assistant', title: 'AI assistant (fake model)', summary: 'Put @officeview/assistant\'s chat and pencil over a deck. A scripted stand-in plays the language model inside a real tool loop, so it runs with no API key; swap in your provider\'s call.', uses: ['<OfficeAssistant>', 'Agent', 'tools.run()', '<Pencil>'], Component: AssistantChat, source: AssistantChatSrc, name: 'AssistantChat.tsx', file: 'product-launch.pptx' },
   { id: 'stream', title: 'Server streaming', summary: 'Open a document your server renders and streams over a WebSocket, so the file never reaches the browser. Needs a stream server: run the reference one locally with bun run stream:demo --origin set to this page\'s origin.', uses: ['StreamSource', 'onStreamNotice'], Component: StreamViewer, source: StreamViewerSrc, name: 'StreamViewer.tsx' },
 ]

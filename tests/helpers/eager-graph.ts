@@ -60,6 +60,10 @@ export const EAGER_FORBIDDEN: readonly RegExp[] = [
   /node_modules\/@officeview\/omml\//,
   /src\/docx\/math-font\.ts(?:$|\?)/,
   /src\/docx\/omml\.ts(?:$|\?)/,
+  // The HarfBuzz shaper (`shaping`) is lazy: the engine, HarfBuzz and the bidi algorithm load with its first use.
+  /src\/core\/shaping\/engine\.ts(?:$|\?)/,
+  /node_modules\/harfbuzzjs\//,
+  /node_modules\/bidi-js\//,
 ]
 
 // The paged worker's chunks (spec §1.5, §6.2): a large workbook loads the table-style

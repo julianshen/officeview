@@ -56,6 +56,19 @@ export interface DocxTextRun {
   commentReference?: { id: number }
   /** Vertical alignment (e.g. 'superscript' | 'subscript') */
   vertAlign?: 'superscript' | 'subscript'
+  /**
+   * OpenType settings, used only when text is shaped (`PaintOptions.shaping`). Word kerns a run only when `w:kern`
+   * names a size at or below the run's (`kernFromPt`, 0 for off), and applies only the ligatures, number forms,
+   * stylistic sets and contextual alternates the w14 run properties ask for.
+   */
+  kernFromPt?: number
+  /** `w14:ligatures`: which of standard, contextual, historical and discretional ligatures apply. */
+  ligatures?: { standard: boolean; contextual: boolean; historical: boolean; discretional: boolean }
+  numForm?: 'lining' | 'oldStyle'
+  numSpacing?: 'proportional' | 'tabular'
+  /** `w14:stylisticSets`: the set numbers (1 to 20) that are on. */
+  stylisticSets?: number[]
+  contextualAlternates?: boolean
 }
 
 export type ParagraphAlign = 'left' | 'center' | 'right' | 'justify'

@@ -23,18 +23,22 @@ import { layoutTextBody } from '../drawing/text-layout'
 import { clusterOrientation } from '../drawing/vertical-orientation'
 import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
+import type { TextShaper } from '../core/shaping/types'
+import { runFeatures, shapedFor, withShaper } from './shaped-measure'
 
 export interface RunStyle {
   fontFamily: string
   fontSizePt: number
   bold: boolean
   italic: boolean
+  /** Word's OpenType settings for the run (`runFeatures`); read only when text is shaped. */
+  features?: string
 }
 
 export type MeasureFn = ((text: string, style: RunStyle) => number) & {
   metrics?: (style: RunStyle, text?: string) => { ascent: number; descent: number; normalHeight?: number }
-  /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. */
-  fontBox?: (style: RunStyle) => { ascent: number; descent: number } | undefined
+  /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. A shaped font also gives its line gap. */
+  fontBox?: (style: RunStyle) => { ascent: number; descent: number; gap?: number } | undefined
 }
 
 export interface Segment {
@@ -261,6 +265,7 @@ function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt
     fontSizePt,
     bold: !!run.bold,
     italic: !!run.italic,
+    features: runFeatures(run, fontSizePt),
   }
 }
 
@@ -2383,6 +2388,8 @@ export interface RenderPagesOptions {
   watermark?: WatermarkOptions | ResolvedWatermark
   /** Optional decoded-asset lookup for nested picture paint. */
   assets?: ContentPaintAssets
+  /** The shaper the pages were laid out with (`PaintOptions.shaping`): text it measured is drawn by it. */
+  shaper?: TextShaper
 }
 
 export function renderPages(
@@ -2397,7 +2404,14 @@ export function renderPages(
   let lastFont = ''
   const resolveFont = options?.resolveFont ?? options?.assets?.resolveFont
   const resolveFamily = withFallbackFonts(resolveFont ? family => fontFamilyCss(resolveFont(family)) : fontFamilyCss, options?.assets?.fallbackFonts)
-  const measure = createMeasurer(ctx, resolveFamily)
+  const shaper = options?.shaper
+  const measure = withShaper(createMeasurer(ctx, resolveFamily), shaper)
+  /** Draws text where the layout measured it: as shaped glyphs when the shaper set it, else by the canvas. */
+  const drawText = (text: string, style: RunStyle, x: number, y: number, rtl: boolean | undefined): void => {
+    const shaped = shapedFor(shaper, text, style, rtl ? 'rtl' : 'ltr')
+    if (shaped) shaper!.paint(ctx, shaped, x, y)
+    else ctx.fillText(text, x, y)
+  }
   const firstNumber = options?.pageNumberStart ?? 1
   const totalPages = options?.totalPages ?? pages.length
   pages.forEach((page, pageIndex) => {
@@ -2447,8 +2461,8 @@ export function renderPages(
             const markerText = line.marker.text.trimEnd(), markerX = line.xPx - line.marker.widthPx
             // Search and copy see the marker as a line of its own that introduces the item's paragraph source.
             const itemSource = line.segs.find(seg => seg.logical)?.logical?.source ?? line.logical?.source
-            if (record && itemSource) record(markerText, markerX, baseline, ctx.measureText(markerText).width, undefined, itemSource)
-            else ctx.fillText(markerText, markerX, baseline)
+            if (record && itemSource) record(markerText, markerX, baseline, measure(markerText, markerStyle), undefined, itemSource)
+            else drawText(markerText, markerStyle, markerX, baseline, line.bidi)
           }
           for (const seg of line.segs) {
             const decorated = !!(seg.run.underline || seg.run.strike)
@@ -2474,7 +2488,7 @@ export function renderPages(
                 }
                 ctx.fillStyle = seg.run.color ? resolveColor(seg.run.color) : '#000000'
                 if (record && seg.logical) record(seg.text, 0, 0, seg.widthPx, seg.logical)
-                else ctx.fillText(seg.text, 0, 0)
+                else drawText(seg.text, seg.style, 0, 0, line.bidi)
                 if (decorated) {
                   decorate?.('line')
                   ctx.strokeStyle = ctx.fillStyle
@@ -2521,10 +2535,10 @@ export function renderPages(
               if (seg.softHyphen) {
                 // The hyphen a soft hyphen paints is not in the source and is not recorded: search and copy never see it.
                 // Only the index omits it; every real canvas paints `prefix-` through fillText below.
-                const hyphen = ctx.measureText('-').width
+                const hyphen = measure('-', seg.style)
                 record(seg.text.slice(0, -1), segX, y, seg.widthPx - hyphen, seg.logical)
               } else record(seg.text, segX, y, seg.widthPx + (seg.justifyPx ?? 0), seg.logical)
-            } else ctx.fillText(seg.text, segX, baseline + vertDy)
+            } else drawText(seg.text, seg.style, segX, baseline + vertDy, line.bidi)
             if (decorated) {
               decorate?.('line')
               ctx.strokeStyle = ctx.fillStyle

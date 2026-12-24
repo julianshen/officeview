@@ -1,0 +1,333 @@
+/**
+ * The HarfBuzz shaper. Loaded on demand (`loadShaper` in ./index): importing this module fetches and starts the
+ * HarfBuzz WebAssembly, so nothing reachable from the eager viewer code may import it.
+ *
+ * A piece of text is split into runs of one direction (Unicode bidi), one script and one font (the run's own, or
+ * the first fallback that has the characters), each run is shaped by HarfBuzz with the text around it as context,
+ * and the runs are placed in visual order. Glyphs are drawn as outlines, so the drawn text is exactly the measured
+ * text in every browser and without the font being installed.
+ */
+import * as hb from 'harfbuzzjs'
+import bidiFactory from 'bidi-js'
+import { graphemes } from '../text-recording'
+import { isIgnorable, isSimpleScript, needsBidi, scriptOf } from './script'
+import type { ShapeDirection, ShapedText, ShapeStyle, ShaperFontBox, ShapingDiagnostic, ShapingFontSource, ShapingOptions, TextShaper } from './types'
+
+const PX_PER_PT = 96 / 72
+/** The slant of an italic made from an upright font, and the stroke that thickens a bold made from a regular one. */
+const SYNTHETIC_SLANT = 0.2
+const SYNTHETIC_BOLD_EM = 1 / 28
+/** Shaped pieces and glyph outlines kept per shaper. */
+const SHAPE_CACHE = 20000
+const OUTLINE_CACHE = 8192
+/** Fonts and bytes one shaper accepts; more are refused with a diagnostic. */
+export const SHAPING_LIMITS = { faces: 128, bytesPerFace: 64 * 1024 * 1024 } as const
+
+/** A glyph outline in em units, y up: `ops` holds one of M L Q C Z per command, `at` its coordinates in order. */
+interface Outline { ops: string; at: Float32Array }
+
+interface LoadedFace {
+  face: hb.Face
+  font: hb.Font
+  upem: number
+  /** hhea ascender, descender (positive) and line gap, em. */
+  box: { ascent: number; descent: number; gap: number }
+  colour: boolean
+  covered: Map<number, boolean>
+  outlines: Map<number, Outline>
+}
+
+interface Family { regular?: LoadedFace; bold?: LoadedFace; italic?: LoadedFace; boldItalic?: LoadedFace }
+type Variant = keyof Family
+
+/** A face as a run uses it: the loaded font and what has to be synthesised for the variant asked for. */
+interface UsedFace { loaded: LoadedFace; slant: boolean; embolden: boolean }
+
+interface Part { used: UsedFace; ids: number[]; xs: number[]; ys: number[] }
+
+/** Shaped text in em units; `width` (px) is filled in per size by the public wrapper. */
+interface Shaped extends ShapedText { parts: Part[]; em: number; sizePx: number }
+
+const variantOf = (bold: boolean | undefined, italic: boolean | undefined): Variant => bold ? italic ? 'boldItalic' : 'bold' : italic ? 'italic' : 'regular'
+const familyKey = (family: string): string => family.trim().replace(/^["']|["']$/g, '').toLocaleLowerCase('en-US')
+
+function readInt16(bytes: Uint8Array, offset: number): number {
+  const value = (bytes[offset] << 8) | bytes[offset + 1]
+  return value & 0x8000 ? value - 0x10000 : value
+}
+
+function loadFace(data: ArrayBuffer | Uint8Array): LoadedFace {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  if (bytes.byteLength > SHAPING_LIMITS.bytesPerFace) throw new Error('font file too large')
+  // A font file starts with a known SFNT tag; anything else (WOFF, a web page) is refused before HarfBuzz reads it.
+  const tag = bytes.length >= 4 ? String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) : ''
+  if (tag !== '\u0000\u0001\u0000\u0000' && tag !== 'OTTO' && tag !== 'true' && tag !== 'ttcf') throw new Error('not a TrueType or OpenType font')
+  const face = new hb.Face(new hb.Blob(bytes))
+  const upem = face.upem
+  if (!(upem > 0)) throw new Error('font has no units per em')
+  const font = new hb.Font(face)
+  const hhea = face.referenceTable('hhea')
+  const extents = font.hExtents()
+  const box = hhea && hhea.length >= 10
+    ? { ascent: readInt16(hhea, 4) / upem, descent: -readInt16(hhea, 6) / upem, gap: readInt16(hhea, 8) / upem }
+    : { ascent: extents.ascender / upem, descent: -extents.descender / upem, gap: extents.lineGap / upem }
+  return { face, font, upem, box, colour: face.hasColorLayers() || face.hasColorPaint() || face.hasColorPng(), covered: new Map(), outlines: new Map() }
+}
+
+function covers(loaded: LoadedFace, cluster: string): boolean {
+  for (const char of cluster) {
+    if (isIgnorable(char)) continue
+    const codePoint = char.codePointAt(0)!
+    let has = loaded.covered.get(codePoint)
+    if (has === undefined) {
+      has = !!loaded.font.nominalGlyph(codePoint)
+      loaded.covered.set(codePoint, has)
+    }
+    if (!has) return false
+  }
+  return true
+}
+
+function outlineOf(loaded: LoadedFace, glyph: number): Outline {
+  const known = loaded.outlines.get(glyph)
+  if (known) return known
+  const commands = loaded.font.glyphToJson(glyph)
+  let ops = ''
+  const at: number[] = []
+  for (const command of commands) {
+    ops += command.type
+    for (const value of command.values) at.push(value / loaded.upem)
+  }
+  const outline = { ops, at: Float32Array.from(at) }
+  if (loaded.outlines.size >= OUTLINE_CACHE) loaded.outlines.delete(loaded.outlines.keys().next().value!)
+  loaded.outlines.set(glyph, outline)
+  return outline
+}
+
+function parseFeatures(list: string | undefined): hb.Feature[] {
+  if (!list) return []
+  const out: hb.Feature[] = []
+  for (const item of list.split(',')) {
+    const feature = item.trim() ? hb.Feature.fromString(item.trim()) : undefined
+    if (feature) out.push(feature)
+  }
+  return out
+}
+
+/** A run of one bidi level in logical order, as [start, end) UTF-16 offsets. */
+interface LevelRun { start: number; end: number; level: number }
+
+/** Runs in visual order (UAX #9 rule L2): from the highest level down, each stretch at or above it is reversed. */
+function visualOrder(runs: LevelRun[]): LevelRun[] {
+  const order = runs.slice()
+  let highest = 0, lowestOdd = Infinity
+  for (const run of order) {
+    highest = Math.max(highest, run.level)
+    if (run.level & 1) lowestOdd = Math.min(lowestOdd, run.level)
+  }
+  for (let level = highest; level >= lowestOdd; level--) {
+    for (let i = 0; i < order.length; i++) {
+      if (order[i].level < level) continue
+      let end = i
+      while (end + 1 < order.length && order[end + 1].level >= level) end++
+      for (let a = i, b = end; a < b; a++, b--) { const swap = order[a]; order[a] = order[b]; order[b] = swap }
+      i = end
+    }
+  }
+  return order
+}
+
+export interface ShaperInit {
+  options?: ShapingOptions
+  /** The document's embedded fonts (already permission-checked SFNT), offered after the host's own. */
+  embedded?: Array<{ family: string; variant: 'regular' | 'bold' | 'italic' | 'boldItalic'; bytes: Uint8Array }>
+}
+
+export interface CreatedShaper { shaper: TextShaper; diagnostics: ShapingDiagnostic[] }
+
+export function createShaper(init: ShaperInit = {}): CreatedShaper {
+  const options = init.options ?? {}
+  const diagnostics: ShapingDiagnostic[] = []
+  const families = new Map<string, Family>()
+  let faces = 0
+  const add = (family: string, variant: Variant, data: ArrayBuffer | Uint8Array) => {
+    const key = familyKey(family)
+    const entry = families.get(key) ?? {}
+    // The first font given for a family and variant wins: the host's fonts come before the document's.
+    if (entry[variant]) return
+    if (faces >= SHAPING_LIMITS.faces) { diagnostics.push({ kind: 'shaping-font-refused', family, message: `more than ${SHAPING_LIMITS.faces} fonts` }); return }
+    try {
+      entry[variant] = loadFace(data)
+      families.set(key, entry)
+      faces++
+    } catch (error) {
+      diagnostics.push({ kind: 'shaping-font-refused', family, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  for (const source of (options.fonts ?? []) as ShapingFontSource[]) add(source.family, variantOf(source.bold, source.italic), source.data)
+  if (options.embedded !== false) for (const face of init.embedded ?? []) add(face.family, face.variant, face.bytes)
+
+  const aliases = new Map(Object.entries(options.aliases ?? {}).map(([from, to]) => [familyKey(from), familyKey(to)]))
+  const familyOf = (name: string): Family | undefined => {
+    const key = familyKey(name)
+    return families.get(key) ?? families.get(aliases.get(key) ?? '')
+  }
+  const useFace = (name: string, bold: boolean, italic: boolean): UsedFace | undefined => {
+    const family = familyOf(name)
+    if (!family) return undefined
+    const exact = family[variantOf(bold, italic)]
+    if (exact) return { loaded: exact, slant: false, embolden: false }
+    // The nearest font the family has; what it lacks is synthesised when drawn, as a browser does.
+    const sameWeight = bold ? family.bold : family.regular
+    if (sameWeight) return { loaded: sameWeight, slant: italic, embolden: false }
+    const sameSlant = italic ? family.italic ?? family.boldItalic : family.regular ?? family.bold
+    if (sameSlant) return { loaded: sameSlant, slant: false, embolden: bold && sameSlant !== family.bold && sameSlant !== family.boldItalic }
+    const any = family.regular ?? family.bold ?? family.italic ?? family.boldItalic
+    return any ? { loaded: any, slant: italic && any !== family.italic && any !== family.boldItalic, embolden: bold && any !== family.bold && any !== family.boldItalic } : undefined
+  }
+  const used = new Map<string, UsedFace | undefined>()
+  const faceFor = (name: string, bold: boolean, italic: boolean): UsedFace | undefined => {
+    const key = `${familyKey(name)}|${bold ? 1 : 0}${italic ? 1 : 0}`
+    if (!used.has(key)) used.set(key, useFace(name, bold, italic))
+    return used.get(key)
+  }
+
+  const bidi = bidiFactory()
+  const buffer = new hb.Buffer()
+  const featureLists = new Map<string, hb.Feature[]>()
+  const featuresFor = (list: string): hb.Feature[] => {
+    let parsed = featureLists.get(list)
+    if (!parsed) { parsed = parseFeatures(list); featureLists.set(list, parsed) }
+    return parsed
+  }
+  const cache = new Map<string, Shaped | null>()
+
+  /** Shape in em units. Null when some character has no font here or a glyph is a colour glyph. */
+  const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection, primary: UsedFace): Shaped | null => {
+    const fallbacks = (options.fallback ?? []).map(name => faceFor(name, style.bold, style.italic)).filter((face): face is UsedFace => !!face)
+    // 1. Direction: runs of one embedding level.
+    const base = direction === 'rtl' ? 1 : 0
+    let levels: Uint8Array | undefined
+    if (base || needsBidi(text)) levels = bidi.getEmbeddingLevels(text, direction).levels
+    // 2. Script and font: each grapheme cluster takes the first font that has all of it.
+    interface Item extends LevelRun { used: UsedFace; script: string }
+    const items: Item[] = []
+    for (const cluster of graphemes(text)) {
+      const level = levels ? levels[cluster.start] : 0
+      let own = 'Zyyy'
+      for (const char of cluster.text) { own = scriptOf(char.codePointAt(0)!); if (own !== 'Zyyy') break }
+      let face: UsedFace | undefined = covers(primary.loaded, cluster.text) ? primary : fallbacks.find(candidate => covers(candidate.loaded, cluster.text))
+      const last = items[items.length - 1]
+      // Text that draws nothing (a joiner alone) and has no glyph anywhere stays with the font around it.
+      if (!face && [...cluster.text].every(isIgnorable)) face = last?.used ?? primary
+      if (!face) return null
+      // Common characters (digits, punctuation, spaces) continue the script before them.
+      if (last && last.level === level && last.used === face && (own === 'Zyyy' || last.script === 'Zyyy' || own === last.script)) {
+        last.end = cluster.start + cluster.text.length
+        if (last.script === 'Zyyy') last.script = own
+      } else items.push({ start: cluster.start, end: cluster.start + cluster.text.length, level, used: face, script: own })
+    }
+    // 3. Shape each run with the whole text as context, placed left to right in visual order.
+    const parts: Part[] = []
+    let pen = 0
+    for (const item of visualOrder(items) as Item[]) {
+      const { loaded } = item.used
+      buffer.reset()
+      buffer.addText(text, item.start, item.end - item.start)
+      buffer.setDirection(item.level & 1 ? hb.Direction.RTL : hb.Direction.LTR)
+      if (style.lang) buffer.setLanguage(style.lang)
+      buffer.guessSegmentProperties()
+      const features = [style.features, isSimpleScript(item.script) ? style.simpleFeatures : undefined].filter(Boolean).join(',')
+      hb.shape(loaded.font, buffer, featuresFor(features))
+      const glyphs = buffer.getGlyphInfosAndPositions()
+      const part: Part = { used: item.used, ids: [], xs: [], ys: [] }
+      for (const glyph of glyphs) {
+        if (loaded.colour && (loaded.face.glyphHasColorPaint(glyph.codepoint) || loaded.face.getGlyphColorLayers(glyph.codepoint).length || loaded.font.getGlyphColorPng(glyph.codepoint))) return null
+        part.ids.push(glyph.codepoint)
+        part.xs.push(pen + (glyph.xOffset ?? 0) / loaded.upem)
+        part.ys.push((glyph.yOffset ?? 0) / loaded.upem)
+        pen += (glyph.xAdvance ?? 0) / loaded.upem
+      }
+      parts.push(part)
+    }
+    return { parts, em: pen, width: 0, sizePx: 0 }
+  }
+
+  const shape = (text: string, style: ShapeStyle, direction: ShapeDirection = 'ltr'): ShapedText | undefined => {
+    const primary = faceFor(style.fontFamily, style.bold, style.italic)
+    if (!primary) return undefined
+    const key = `${familyKey(style.fontFamily)}|${style.bold ? 1 : 0}${style.italic ? 1 : 0}|${direction}|${style.features ?? ''}|${style.simpleFeatures ?? ''}|${style.lang ?? ''}|${text}`
+    let shaped = cache.get(key)
+    if (shaped === undefined) {
+      shaped = shapeEm(text, style, direction, primary)
+      if (cache.size >= SHAPE_CACHE) cache.delete(cache.keys().next().value!)
+      cache.set(key, shaped)
+    }
+    if (!shaped) return undefined
+    const sizePx = style.fontSizePt * PX_PER_PT
+    return { parts: shaped.parts, em: shaped.em, sizePx, width: shaped.em * sizePx } as Shaped
+  }
+
+  const paint = (ctx: CanvasRenderingContext2D, text: ShapedText, x: number, y: number): void => {
+    const { parts, sizePx } = text as Shaped
+    for (const part of parts) {
+      const { loaded, slant, embolden } = part.used
+      ctx.beginPath()
+      for (let i = 0; i < part.ids.length; i++) {
+        const outline = outlineOf(loaded, part.ids[i])
+        const ox = x + part.xs[i] * sizePx, oy = y - part.ys[i] * sizePx
+        const at = outline.at
+        // Font units are y up; an italic made from an upright font leans each point by its height.
+        const px = (k: number): number => ox + (at[k] + (slant ? at[k + 1] * SYNTHETIC_SLANT : 0)) * sizePx
+        const py = (k: number): number => oy - at[k + 1] * sizePx
+        let k = 0
+        for (const op of outline.ops) {
+          if (op === 'M') { ctx.moveTo(px(k), py(k)); k += 2 }
+          else if (op === 'L') { ctx.lineTo(px(k), py(k)); k += 2 }
+          else if (op === 'Q') { ctx.quadraticCurveTo(px(k), py(k), px(k + 2), py(k + 2)); k += 4 }
+          else if (op === 'C') { ctx.bezierCurveTo(px(k), py(k), px(k + 2), py(k + 2), px(k + 4), py(k + 4)); k += 6 }
+          else ctx.closePath()
+        }
+      }
+      ctx.fill()
+      if (embolden) {
+        ctx.save()
+        ctx.strokeStyle = ctx.fillStyle
+        ctx.lineWidth = sizePx * SYNTHETIC_BOLD_EM
+        ctx.lineJoin = 'round'
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+  }
+
+  const fontBox = (style: Pick<ShapeStyle, 'fontFamily' | 'bold' | 'italic' | 'fontSizePt'>): ShaperFontBox | undefined => {
+    const face = faceFor(style.fontFamily, style.bold, style.italic)
+    if (!face) return undefined
+    const sizePx = style.fontSizePt * PX_PER_PT, { box } = face.loaded
+    return { ascent: box.ascent * sizePx, descent: box.descent * sizePx, gap: box.gap * sizePx }
+  }
+
+  const inkBox = (text: ShapedText): { ascent: number; descent: number } => {
+    const { parts, sizePx } = text as Shaped
+    let ascent = 0, descent = 0
+    for (const part of parts) {
+      for (let i = 0; i < part.ids.length; i++) {
+        const extents = part.used.loaded.font.glyphExtents(part.ids[i])
+        if (!extents || (!extents.width && !extents.height)) continue
+        const top = part.ys[i] + extents.yBearing / part.used.loaded.upem
+        const bottom = top + extents.height / part.used.loaded.upem
+        ascent = Math.max(ascent, top)
+        descent = Math.max(descent, -bottom)
+      }
+    }
+    return { ascent: ascent * sizePx, descent: descent * sizePx }
+  }
+
+  const shaper: TextShaper = {
+    covers: style => !!faceFor(style.fontFamily, style.bold, style.italic),
+    shape, paint, fontBox, inkBox,
+    dispose: () => { families.clear(); used.clear(); cache.clear(); featureLists.clear() },
+  }
+  return { shaper, diagnostics }
+}
