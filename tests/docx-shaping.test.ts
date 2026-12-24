@@ -56,6 +56,22 @@ describe('Word text shaped with HarfBuzz', () => {
     expect(kerned).toBeLessThan(unkerned - 2)
   })
 
+  it("keeps a run's settings in a table cell with rotated text", async () => {
+    const { shaper } = await loadShaper(carlito)
+    const measure = withShaper(measurer(), shaper)
+    const cell = (direction: string, rPr: string) => `<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4000"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="6000"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/><w:textDirection w:val="${direction}"/></w:tcPr><w:p>${run('AVATAR', rPr)}</w:p></w:tc></w:tr></w:tbl>`
+    for (const direction of ['btLr', 'tbRl', 'lrTbV']) {
+      const segOf = async (rPr: string) => {
+        const pages = layoutDocx(await docx(cell(direction, rPr)), measure)
+        return pages[0].lines.flatMap(line => line.segs).find(seg => seg.text === 'AVATAR')!
+      }
+      const unkerned = await segOf(''), kerned = await segOf('<w:kern w:val="2"/>')
+      expect(kerned.style.features, direction).toContain('kern=1')
+      expect(unkerned.widthPx, direction).toBeCloseTo(6827 / 2048 * 32, 2)
+      expect(kerned.widthPx, direction).toBeLessThan(unkerned.widthPx - 2)
+    }
+  })
+
   it('leaves a family with no font to the canvas', async () => {
     const { shaper } = await loadShaper(carlito)
     const base = measurer(), measure = withShaper(base, shaper)

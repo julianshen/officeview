@@ -3352,7 +3352,9 @@ function layoutVerticalCellParagraphs(
         fontFamily: run.fontFamily ?? defaults.fontFamily,
         color: run.color,
         bold: run.bold,
-        italic: run.italic
+        italic: run.italic,
+        // Rides the drawing layout's run styles back to the measurer, so a shaped run keeps its OpenType settings.
+        features: runFeatures(run, run.fontSizePt ?? defaults.fontSizePt)
       }
       sources[paraIndex].push(run)
       runs.push({ ...style, text }); sourceOffset += text.length
@@ -3385,16 +3387,18 @@ function layoutVerticalCellParagraphs(
   // Auto/atLeast rows first measure their natural writing-local flow length.
   // Exact rows and the final projection use the actual cell interior instead.
   // In particular vert270's bottom origin must be a cell bound, not a sentinel.
+  const featuresOf = (style: object): string | undefined => (style as { features?: string }).features
   const localMetrics = (style: RunStyle, text?: string) => measure.metrics?.(style, text) ?? { ascent: style.fontSizePt * .8, descent: style.fontSizePt * .2, normalHeight: style.fontSizePt * 96 / 72 * 1.2 }
   const naturalFlowH = Math.max(1, ...bodyParagraphs.map(bodyPara => {
     const para = paras[bodyPara.paraIndex]
     const advance = bodyPara.runs.reduce((sum, run) => {
       const size = run.fontSizePt ?? defaults.fontSizePt
-      const width = measure(run.text, { fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic })
+      const runStyle: RunStyle = { fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic, features: featuresOf(run) }
+      const width = measure(run.text, runStyle)
       const advance = direction === 'eaVert' || mode === 'tbLrV' ? graphemes(run.text).reduce((total, cluster) => {
         const orientation = clusterOrientation(cluster.text)
-        const clusterWidth = measure(cluster.text, { fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic })
-        const ink = localMetrics({ fontFamily: run.fontFamily ?? defaults.fontFamily, fontSizePt: size, bold: !!run.bold, italic: !!run.italic }, cluster.text)
+        const clusterWidth = measure(cluster.text, runStyle)
+        const ink = localMetrics(runStyle, cluster.text)
         return total + (orientation === 'U' || orientation === 'Tu' ? Math.max(size * 96 / 72, clusterWidth, ink.ascent + ink.descent) : clusterWidth)
       }, 0) : width
       return sum + advance
@@ -3416,8 +3420,8 @@ function layoutVerticalCellParagraphs(
     { direction, paragraphs: bodyParagraphs, anchor: 't', wrap: true,
       insetLeftEmu: 0, insetRightEmu: 0, insetTopEmu: 0, insetBottomEmu: 0 },
     flowW, flowH, (text, style) => {
-      const runStyle = { fontFamily: style.fontFamily ?? defaults.fontFamily, fontSizePt: style.fontSizePt ?? defaults.fontSizePt,
-        bold: !!style.bold, italic: !!style.italic }
+      const runStyle: RunStyle = { fontFamily: style.fontFamily ?? defaults.fontFamily, fontSizePt: style.fontSizePt ?? defaults.fontSizePt,
+        bold: !!style.bold, italic: !!style.italic, features: featuresOf(style) }
       const metrics = localMetrics(runStyle, text)
       const projectedHeight = mode === 'lrTbV' ? Math.max(0, ...graphemes(text).filter(cluster => isRotated(cluster.text)).map(cluster => measure(cluster.text, runStyle))) : 0
       return { width: projectedAdvance(text, runStyle), ...metrics, normalHeight: Math.max(metrics.normalHeight ?? metrics.ascent + metrics.descent, projectedHeight) }
@@ -3448,7 +3452,8 @@ function layoutVerticalCellParagraphs(
           fontFamily: origin.fontFamily ?? defaults.fontFamily,
           fontSizePt: origin.fontSizePt ?? defaults.fontSizePt,
           bold: !!origin.bold,
-          italic: !!origin.italic
+          italic: !!origin.italic,
+          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt)
         }
         for (const cluster of graphemes(seg.text)) {
           const orientation = clusterOrientation(cluster.text)
@@ -3495,7 +3500,8 @@ function layoutVerticalCellParagraphs(
           fontFamily: origin.fontFamily ?? defaults.fontFamily,
           fontSizePt: origin.fontSizePt ?? defaults.fontSizePt,
           bold: !!origin.bold,
-          italic: !!origin.italic
+          italic: !!origin.italic,
+          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt)
         }
         out.maxSize = Math.max(out.maxSize, style.fontSizePt)
         const widthPx = measure(seg.text, style)
