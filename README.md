@@ -776,6 +776,9 @@ const shaping = useMemo(() => ({
   ligatures, number forms, stylistic sets and contextual alternates the run asks for. Arabic, Hebrew, Indic
   and Thai text is shaped by HarfBuzz, and mixed-direction text inside a word is ordered by the Unicode
   bidirectional algorithm.
+- **Whose font wins.** Yours: a font in `fonts` for the family, then your alias, and only then a font the
+  document embeds under that name. Embedded fonts are used whether or not a `registerFont` adapter registered
+  them for the browser; `embedded: false` keeps the document's fonts from the shaper altogether.
 - **What it leaves alone.** A browser cannot read installed font files, so text in a family with no font
   given stays with the browser, as does any piece holding a character none of the given fonts has (CJK,
   emoji) or a colour glyph. Each piece is measured and drawn the same way, so the two never disagree.

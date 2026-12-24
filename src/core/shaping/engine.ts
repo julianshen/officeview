@@ -188,12 +188,17 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     }
   }
   for (const source of (options.fonts ?? []) as ShapingFontSource[]) add(source.family, variantOf(source.bold, source.italic), source.data)
+  // Families the host gave fonts for, before the document's own are added.
+  const hostFamilies = new Set(families.keys())
   if (options.embedded !== false) for (const face of init.embedded ?? []) add(face.family, face.variant, face.bytes)
 
   const aliases = new Map(Object.entries(options.aliases ?? {}).map(([from, to]) => [familyKey(from), familyKey(to)]))
   const familyOf = (name: string): Family | undefined => {
     const key = familyKey(name)
-    return families.get(key) ?? families.get(aliases.get(key) ?? '')
+    // The host's choices come before the document's: its own font for the family, then its alias, and only then a
+    // font the document embeds under that name. A document cannot override a substitution the host asked for.
+    if (hostFamilies.has(key)) return families.get(key)
+    return families.get(aliases.get(key) ?? '') ?? families.get(key)
   }
   const useFace = (name: string, bold: boolean, italic: boolean): UsedFace | undefined => {
     const family = familyOf(name)

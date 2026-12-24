@@ -97,6 +97,24 @@ describe('HarfBuzz shaper', () => {
     expect(top).toBeLessThan(25)
   })
 
+  it("puts the host's fonts and aliases before a font the document embeds", async () => {
+    // The document embeds a font it calls Calibri (Liberation Sans here, so the two are told apart by width).
+    const embedded = [{ family: 'Calibri', variant: 'regular' as const, bytes: font('LiberationSans-Regular.ttf') }]
+    const calibri = style({ fontFamily: 'Calibri' })
+    const widthOf = async (options: Parameters<typeof loadShaper>[0]) => (await loadShaper(options, embedded)).shaper!.shape('Hello', calibri)?.width
+    const carlitoWidth = 4315 / 2048 * 16
+    const embeddedWidth = (await widthOf({}))!
+    expect(embeddedWidth).not.toBeCloseTo(carlitoWidth, 1)
+    // An alias the host asked for is not overridden by the document.
+    expect(await widthOf({ fonts: carlito, aliases: { Calibri: 'Carlito' } })).toBeCloseTo(carlitoWidth, 3)
+    // Nor is a font the host gave under the same name.
+    expect(await widthOf({ fonts: [{ family: 'Calibri', data: font('Carlito-Regular.ttf') }] })).toBeCloseTo(carlitoWidth, 3)
+    // An alias to a family with no font falls back to the embedded one.
+    expect(await widthOf({ aliases: { Calibri: 'Missing' } })).toBeCloseTo(embeddedWidth, 6)
+    // `embedded: false` keeps the document's fonts out altogether.
+    expect(await widthOf({ embedded: false })).toBeUndefined()
+  })
+
   it('refuses a file that is not a font', async () => {
     const { shaper, diagnostics } = await loadShaper({ fonts: [{ family: 'Bad', data: new TextEncoder().encode('<html>') }] })
     expect(diagnostics).toEqual([{ kind: 'shaping-font-refused', family: 'Bad', message: 'not a TrueType or OpenType font' }])

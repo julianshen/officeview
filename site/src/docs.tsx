@@ -894,7 +894,7 @@ const createViewerWorker = () =>
             [c('fonts'), c('ShapingFontSource[]'), <>Font files to shape and draw with: {c('family')}, optional {c('bold')} and {c('italic')}, and {c('data')} (TrueType or OpenType, not WOFF).</>],
             [c('aliases'), c('Record<string, string>'), 'Document family names that use another family\'s fonts.'],
             [c('fallback'), c('string[]'), 'Families tried in order for characters the run\'s own font lacks.'],
-            [c('embedded'), c('boolean'), 'Use the fonts embedded in the document. Default true.'],
+            [c('embedded'), c('boolean'), <>Use the fonts embedded in the document. Default true. Your own fonts and aliases come first; {c('false')} keeps the document's fonts from the shaper altogether, whatever a {c('registerFont')} adapter does.</>],
           ]}
         />
         <ul>

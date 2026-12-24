@@ -19,11 +19,17 @@ export interface ShapingOptions {
    * measured and drawn by the browser, as without shaping.
    */
   fonts?: ShapingFontSource[]
-  /** Family names that use another family's fonts, for example `{ Calibri: 'Carlito' }`. */
+  /**
+   * Family names that use another family's fonts, for example `{ Calibri: 'Carlito' }`. An alias comes before a font
+   * the document embeds under the aliased name; a font given in `fonts` under that name comes before both.
+   */
   aliases?: Record<string, string>
   /** Families tried in order for characters the text's own font lacks. */
   fallback?: string[]
-  /** Use the fonts embedded in the document (default true). */
+  /**
+   * Use the fonts embedded in the document (default true). They are used whether or not a `registerFont` adapter
+   * registered them for the browser; false keeps the document's fonts from the shaper altogether.
+   */
   embedded?: boolean
 }
 
