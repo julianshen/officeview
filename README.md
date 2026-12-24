@@ -784,8 +784,9 @@ const shaping = useMemo(() => ({
   given stays with the browser, as does any piece holding a character none of the given fonts has (CJK,
   emoji) or a colour glyph. Each piece is measured and drawn the same way, so the two never disagree.
 - **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers. Text boxes and
-  shapes, PowerPoint, Excel and charts still use the browser. A line holding an inline picture, and text
-  in a table cell with rotated text, keep the simpler right-to-left placement used without shaping. Glyph
+  shapes, PowerPoint, Excel and charts still use the browser. A left-to-right line holding an inline
+  picture orders each word but not the line, and text in a table cell with rotated text keeps the simpler
+  placement used without shaping. Glyph
   outlines are not hinted.
 - **Cost.** Off by default, and then nothing loads and no pixel moves. On, the shaper is a separate chunk
   (about 260 kB gzipped) that loads with the first document. Keep the options object's identity stable: a

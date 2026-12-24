@@ -75,9 +75,10 @@ export interface TextShaper {
   shape(text: string, style: ShapeStyle, direction?: ShapeDirection | Uint8Array): ShapedText | undefined
   /**
    * The embedding level of each UTF-16 unit of a paragraph (UAX #9, before the line rules L1 and L2). Undefined when
-   * the text is left to right throughout, so needs no ordering.
+   * the text is left to right throughout, so needs no ordering. Optional: without it, Word lines are not ordered by
+   * the bidi algorithm.
    */
-  levels(text: string, direction: ShapeDirection): Uint8Array | undefined
+  levels?(text: string, direction: ShapeDirection): Uint8Array | undefined
   /** Fill the shaped glyphs with the context's fill style, left edge at `x` on the baseline `y`. */
   paint(ctx: CanvasRenderingContext2D, shaped: ShapedText, x: number, y: number): void
   /** The family's own line metrics; undefined when the shaper has no font for it. */

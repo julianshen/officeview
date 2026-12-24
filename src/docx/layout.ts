@@ -84,7 +84,12 @@ export interface Segment {
 
 /** White space as UAX #9 rule L1 means it (Bidi_Class WS): a no-break space is not, though `trim` removes it. */
 const BIDI_SPACES = /^[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/
-const TRAILING_BIDI_SPACES = /[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/
+/** How many `BIDI_SPACES` characters end `text`; scanned from the end, so a long run inside the text costs nothing. */
+function trailingBidiSpaces(text: string): number {
+  let at = text.length
+  while (at > 0 && BIDI_SPACES.test(text[at - 1])) at--
+  return text.length - at
+}
 
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
   return clip ? { ...clip, xPx: clip.xPx + x, yPx: clip.yPx + y } : undefined
@@ -543,8 +548,7 @@ function layoutParagraph(
   if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: (opts.source?.start ?? 0) + paragraphSourceText(tokenize(para, defaults, opts.math, fullUsable)).length }
 
   // A right-to-left paragraph placed by reversing its pieces says so when it mixes directions. With a shaper its lines
-  // are ordered by the bidi algorithm instead, so a report left by an earlier layout without one is withdrawn; a line
-  // the shaper's ordering leaves alone (one holding a picture) reports again, below.
+  // are ordered by the bidi algorithm instead, so a report left by an earlier layout without one is withdrawn.
   const reportReversal = (): void => {
     if (!para.bidi || para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) return
     const hasRtl = para.runs.some(r => /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff]/.test(r.text))
@@ -812,9 +816,10 @@ function layoutParagraph(
     // the ordered line box unchanged. Gating on alignment would silently
     // render explicit-left RTL paragraphs in LTR order.
     const isBidiRtl = !!para.bidi
-    if (paraLevels && !displayPlaced && !inlineImages.length && orderLine()) { /* placed in visual order */ }
+    // A right-to-left line is packed from its text's widths alone, with or without a picture, so it is ordered either
+    // way; a left-to-right line holding a picture keeps its pens, and only its words are ordered (`orderWords`).
+    if (paraLevels && !displayPlaced && (isBidiRtl || !inlineImages.length) && orderLine()) { /* placed in visual order */ }
     else if (isBidiRtl && !displayPlaced) {
-      if (paraLevels) reportReversal()
       let rightOffset = width
       for (const seg of segs) {
         rightOffset -= seg.widthPx
@@ -898,7 +903,7 @@ function layoutParagraph(
     let last = segs.length - 1
     while (last >= 0 && !segs[last].math && BIDI_SPACES.test(segs[last].text)) last--
     const ending = last >= 0 && !segs[last].math ? segs[last] : undefined, own = ending?.style.levels
-    const trailing = ending && own?.length === ending.text.length ? TRAILING_BIDI_SPACES.exec(ending.text)![0].length : 0
+    const trailing = ending && own?.length === ending.text.length ? trailingBidiSpaces(ending.text) : 0
     if (ending && own && trailing && own.subarray(own.length - trailing).some(level => level !== base)) {
       const cut = ending.text.length - trailing, text = ending.text.slice(0, cut)
       const textStyle: RunStyle = { ...ending.style, levels: own.subarray(0, cut) }

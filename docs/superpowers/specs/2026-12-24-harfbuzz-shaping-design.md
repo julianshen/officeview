@@ -115,6 +115,8 @@ UAX #9 resolves levels over a paragraph, breaks lines, then orders each line. Th
    A left-to-right paragraph keeps each piece's advance, so tabs and justification survive; a right-to-left
    paragraph is packed against its right edge without the justified stretch, as it is without a shaper.
 
-Not ordered this way, and unchanged from stage 1: a line that holds an inline picture, a display equation's
+A left-to-right line that holds an inline picture keeps its pens (the picture's place is among them), so only
+the pieces inside each word are ordered; a right-to-left one is packed from its text alone and is ordered in
+full. Not ordered, and unchanged from stage 1: a display equation's
 line, and text in a table cell with a non-default text direction. Without `shaping` nothing changes: a
 right-to-left paragraph's pieces are reversed and a mixed one reports `bidi-mixed-run-order`.

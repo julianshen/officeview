@@ -132,10 +132,26 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
     // The same document laid out with a shaper is ordered, so the earlier report is withdrawn.
     layoutDocx(doc, withShaper(measurer(), shaper))
     expect(paragraph.diagnostics ?? []).toEqual([])
-    // A line holding a picture is still reversed, and says so.
+  })
+
+  it('orders a right-to-left line that holds a picture, keeping left-to-right words in order', async () => {
+    const { shaper } = await loadShaper(options)
+    const doc = await docx(para(`${ALEF} abc def ${ALEF}123${DALET}`, '<w:bidi/>'))
+    const paragraph = doc.sections[0].paragraphs[0]
     paragraph.images = [{ data: new Uint8Array(0), widthEmu: 914400, heightEmu: 914400 }]
-    layoutDocx(doc, withShaper(measurer(), shaper))
-    expect(paragraph.diagnostics?.map(d => d.feature)).toEqual(['bidi-mixed-run-order'])
+    const line = layoutDocx(doc, withShaper(measurer(), shaper))[0].lines[0]
+    const visual = line.segs.filter(seg => seg.text.trim()).sort((a, b) => a.penOffset! - b.penOffset!).map(seg => seg.text)
+    expect(visual).toEqual([DALET, '123', ALEF, 'abc', 'def', ALEF])
+    expect(paragraph.diagnostics ?? []).toEqual([])
+  })
+
+  it('a shaper without levels still shapes; its lines are placed as without one', async () => {
+    const { shaper } = await loadShaper(options)
+    const { levels: _levels, ...old } = shaper!
+    const measure = withShaper(measurer(), old)
+    expect(measure.levels).toBeUndefined()
+    const line = layoutDocx(await docx(para(`${ALEF} hello world ${DALET}`, '<w:bidi/>')), measure)[0].lines[0]
+    expect(line.segs.filter(seg => seg.text.trim()).sort((a, b) => a.penOffset! - b.penOffset!).map(seg => seg.text)).toEqual([DALET, 'world', 'hello', ALEF])
   })
 
   it('puts a space that ends the line inside a word at the line\'s end', async () => {

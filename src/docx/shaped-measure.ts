@@ -64,6 +64,7 @@ export function withShaper(base: MeasureFn, shaper: TextShaper | undefined): Mea
     return { ...shaper.inkBox(shaped), normalHeight: box.ascent + box.descent }
   }
   measure.fontBox = style => shaper.fontBox(style) ?? base.fontBox?.(style)
-  measure.levels = (text, rtl) => shaper.levels(text, rtl ? 'rtl' : 'ltr')
+  // A shaper written before `levels` existed still shapes; its lines are placed as they are without one.
+  if (shaper.levels) measure.levels = (text, rtl) => shaper.levels!(text, rtl ? 'rtl' : 'ltr')
   return measure
 }
