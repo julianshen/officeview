@@ -8,6 +8,7 @@ import type { CanvasColors } from './canvasColors'
  *  - touch scrolling is native (overflow scroll), no custom gesture code needed
  */
 import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref, type RefObject } from 'react'
+import { MACRO_NOTICE } from '../core/macros'
 import { getPaintables, type PageSpec, type Paintable, type PaintableArray } from '../render/paint'
 import type { WatermarkOptions } from '../core/watermark'
 import type { FallbackFontsOptions } from '../core/fonts/fallback'
@@ -1048,7 +1049,16 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
       </Suspense>
     )
   }
-  return <LegacyOfficeDoc ref={ref} document={document} {...rest} />
+  const legacy = <LegacyOfficeDoc ref={ref} document={document} {...rest} />
+  // The page views' macro line (the sheet and remote views above show their own): here, not in <OfficeFile>, so a
+  // host that renders an already parsed document sees it too.
+  if (!macroNotice || !document.macros?.length) return legacy
+  return (
+    <>
+      <div role="status" data-officeview-notice="" data-officeview-macro-notice="">{MACRO_NOTICE}</div>
+      {legacy}
+    </>
+  )
 })
 
 export default OfficeDoc

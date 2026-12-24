@@ -10,7 +10,7 @@ import type { ByteSource, HttpSource, Progress, ProtectionListener, ProtectionPo
 import { mergeWatermark, type WatermarkOptions } from '../core/watermark'
 import type { PackageErrorCode } from '../core/package-error'
 import { documentNotices, loadOfficeSource, type AnyDoc } from './loadOfficeSource'
-import { MACRO_NOTICE, type MacroInfo } from '../core/macros'
+import type { MacroInfo } from '../core/macros'
 import { ImportRefusal, type RefusalReason } from '../xlsx/storage/importSession'
 import { pagedWorkbookOf } from './pagedDocument'
 import { isStreamSource, type StreamSource } from '../stream/source'
@@ -332,7 +332,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
       {...(title ? { title } : {})}
     />
   )
-  const notices = macroNotice ? state.notices : state.notices?.filter(n => n !== MACRO_NOTICE)
+  const notices = state.notices
   if (!notices?.length || ((rest.interactiveSheets || pagedWorkbookOf(state.document)) && 'sheets' in state.document)) return doc
   return (
     <>
