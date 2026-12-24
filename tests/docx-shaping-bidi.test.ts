@@ -68,17 +68,30 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
     expect(words[0].penOffset!).toBeCloseTo(0, 6)
   })
 
-  it('measures each word with the levels it is drawn with', async () => {
-    const { words, shaper } = await placed(para(`${ALEF} (hello) ${DALET}`, '<w:bidi/>'))
-    const latin = words.find(seg => seg.text === '(hello)')!
-    // Embedded left-to-right text in a right-to-left paragraph is level 2; its brackets take the paragraph's level.
-    expect([...latin.style.levels!]).toEqual([1, 2, 2, 2, 2, 2, 1])
+  it('measures each piece with the levels it is drawn with', async () => {
+    const { words, shaper } = await placed(para(`${ALEF} hello ${DALET}`, '<w:bidi/>'))
+    const latin = words.find(seg => seg.text === 'hello')!
+    // Embedded left-to-right text in a right-to-left paragraph is level 2.
+    expect([...latin.style.levels!]).toEqual([2, 2, 2, 2, 2])
     expect(latin.widthPx).toBeCloseTo(shapedFor(shaper, latin.text, latin.style, 'rtl')!.width, 9)
     const hebrew = words.find(seg => seg.text === ALEF)!
     expect([...hebrew.style.levels!]).toEqual([1, 1, 1])
     // A word that is all left to right in a left-to-right paragraph carries nothing.
     const mixed = await placed(para(`abc ${ALEF}`))
     expect(mixed.words.find(seg => seg.text === 'abc')!.style.levels).toBeUndefined()
+  })
+
+  it('splits a word at its level boundaries so the line orders across it', async () => {
+    // The Hebrew run spans a space and the start of the last word: it reverses as a whole, the space staying inside.
+    const { line } = await placed(para(`${ALEF} ${DALET}abc`))
+    const visual = line.segs.slice().sort((a, b) => a.penOffset! - b.penOffset!)
+    expect(visual.map(seg => seg.text)).toEqual([DALET, ' ', ALEF, 'abc'])
+    expect(visual.map(seg => [seg.logical!.start, seg.logical!.end])).toEqual([[4, 7], [3, 4], [0, 3], [7, 10]])
+    expect(visual[0].penOffset).toBeCloseTo(0, 6)
+    for (let i = 1; i < visual.length; i++) expect(visual[i].penOffset!).toBeCloseTo(visual[i - 1].penOffset! + visual[i - 1].widthPx, 6)
+    // Brackets around left-to-right text in a right-to-left paragraph take the paragraph's level and swap sides.
+    const brackets = await placed(para(`${ALEF} (hello) ${DALET}`, '<w:bidi/>'))
+    expect(brackets.order).toEqual([DALET, ')', 'hello', '(', ALEF])
   })
 
   it('leaves text with nothing right to left alone', async () => {

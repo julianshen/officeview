@@ -106,7 +106,10 @@ UAX #9 resolves levels over a paragraph, breaks lines, then orders each line. Th
    `RunStyle.levels` (a view into the paragraph's levels), and the engine takes them in place of running the
    bidi algorithm on the word alone. The segment keeps that style, so drawing shapes the word exactly as it
    was measured. This closes the measure/draw difference left open in stage 1.
-3. **Line order.** When a line is finished, each piece takes the lowest level of its source characters; trailing
+3. **One level per piece.** Wrapping is still by word, but a word whose characters have more than one level is
+   placed as one piece per level stretch (Hebrew letters then Latin ones are two pieces; a bracket at the
+   paragraph's level is its own), so ordering works across word boundaries.
+4. **Line order.** When a line is finished, each piece takes the level of its source characters; trailing
    white space, and a tab with the white space before it, take the paragraph's level (rule L1); the pieces are
    placed in visual order (rule L2, `visualOrder` in `src/core/shaping/bidi-order.ts`, shared with the engine).
    A left-to-right paragraph keeps each piece's advance, so tabs and justification survive; a right-to-left

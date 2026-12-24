@@ -911,6 +911,25 @@ function layoutParagraph(
     return true
   }
 
+  /**
+   * Places `text` (source characters from token offset `at`; a painted soft hyphen is its last character) as one piece
+   * per stretch of one embedding level, so the line can be ordered across word boundaries (rule L2): a word such as
+   * Hebrew letters followed by Latin ones is two pieces, and its brackets and commas go where their level puts them.
+   */
+  const pushLeveled = (text: string, run: DocxTextRun, style: RunStyle, w: number, at: number, softHyphen: boolean) => {
+    const levels = style.levels, sourceLength = text.length - (softHyphen ? 1 : 0)
+    const extra = softHyphen ? { softHyphen: true as const } : undefined
+    if (!levels || levels.every(level => level === levels[0])) { pushSeg(text, run, style, w, rangeOf(at, sourceLength), extra); return }
+    for (let from = 0; from < text.length;) {
+      let to = from + 1
+      while (to < text.length && levels[to] === levels[from]) to++
+      const piece = text.slice(from, to), last = to === text.length
+      const pieceStyle: RunStyle = { ...style, levels: levels[from] ? levels.subarray(from, to) : undefined }
+      pushSeg(piece, run, pieceStyle, measure(piece, pieceStyle), rangeOf(at + from, Math.min(to, sourceLength) - from), last ? extra : undefined)
+      from = to
+    }
+  }
+
   /** Places `word`, whose first source character is at token offset `at`. */
   const pushWord = (word: string, run: DocxTextRun, base: RunStyle, at: number): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
@@ -942,7 +961,7 @@ function layoutParagraph(
           // The painted hyphen is not in the source: the range covers the prefix alone.
           const hyphenated = prefix + '-'
           const hyphenStyle = leveled(base, at, prefix.length, true)
-          pushSeg(hyphenated, run, hyphenStyle, measure(hyphenated, hyphenStyle), rangeOf(at, prefix.length), { softHyphen: true })
+          pushLeveled(hyphenated, run, hyphenStyle, measure(hyphenated, hyphenStyle), at, true)
           flush(false)
           firstLine = false
           const remainder = parts.slice(consumed).join('\u00AD')
@@ -951,7 +970,7 @@ function layoutParagraph(
       }
       if (width > 0) return false // needs new line
     }
-    pushSeg(cleanWord, run, style, w, rangeOf(at, cleanWord.length))
+    pushLeveled(cleanWord, run, style, w, at, false)
     return true
   }
 
