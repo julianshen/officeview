@@ -94,6 +94,20 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
     expect(brackets.order).toEqual([DALET, ')', 'hello', '(', ALEF])
   })
 
+  it('wraps a mixed word by the widths of the pieces it is placed as', async () => {
+    const { shaper } = await loadShaper(options)
+    const base = measurer()
+    // A measurer whose whole-word answer differs from its pieces': only the pieces' sum may decide the fit.
+    const calls: string[] = []
+    const measure = withShaper(base, shaper)
+    const spy = Object.assign((text: string, style: Parameters<typeof measure>[1]) => { calls.push(text); return measure(text, style) }, measure)
+    const doc = await docx(para(`${DALET}abc`))
+    const line = layoutDocx(doc, spy)[0].lines[0]
+    expect(line.segs.map(seg => seg.text)).toEqual([DALET, 'abc'])
+    expect(calls).not.toContain(`${DALET}abc`)
+    expect(line.segs[1].penOffset).toBeCloseTo(line.segs[0].widthPx, 9)
+  })
+
   it('leaves text with nothing right to left alone', async () => {
     const shaped = await placed(para('one two three'))
     expect(shaped.order).toEqual(['one', 'two', 'three'])

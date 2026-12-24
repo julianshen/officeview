@@ -911,32 +911,42 @@ function layoutParagraph(
     return true
   }
 
+  /** `text` as one measured piece per stretch of one embedding level of `style.levels` (one piece when it has none). */
+  const piecesOf = (text: string, style: RunStyle): { text: string; style: RunStyle; w: number; from: number }[] => {
+    const levels = style.levels
+    if (!levels || levels.every(level => level === levels[0])) return [{ text, style, w: measure(text, style), from: 0 }]
+    const pieces: { text: string; style: RunStyle; w: number; from: number }[] = []
+    for (let from = 0; from < text.length;) {
+      let to = from + 1
+      while (to < text.length && levels[to] === levels[from]) to++
+      const piece = text.slice(from, to), pieceStyle: RunStyle = { ...style, levels: levels[from] ? levels.subarray(from, to) : undefined }
+      pieces.push({ text: piece, style: pieceStyle, w: measure(piece, pieceStyle), from })
+      from = to
+    }
+    return pieces
+  }
+  /** The width `text` takes on the line: the sum of the pieces it is placed as, so wrapping and placement agree. */
+  const widthOf = (text: string, style: RunStyle): number => piecesOf(text, style).reduce((sum, piece) => sum + piece.w, 0)
+
   /**
    * Places `text` (source characters from token offset `at`; a painted soft hyphen is its last character) as one piece
    * per stretch of one embedding level, so the line can be ordered across word boundaries (rule L2): a word such as
    * Hebrew letters followed by Latin ones is two pieces, and its brackets and commas go where their level puts them.
    */
-  const pushLeveled = (text: string, run: DocxTextRun, style: RunStyle, w: number, at: number, softHyphen: boolean) => {
-    const levels = style.levels, sourceLength = text.length - (softHyphen ? 1 : 0)
-    const extra = softHyphen ? { softHyphen: true as const } : undefined
-    if (!levels || levels.every(level => level === levels[0])) { pushSeg(text, run, style, w, rangeOf(at, sourceLength), extra); return }
-    for (let from = 0; from < text.length;) {
-      let to = from + 1
-      while (to < text.length && levels[to] === levels[from]) to++
-      const piece = text.slice(from, to), last = to === text.length
-      const pieceStyle: RunStyle = { ...style, levels: levels[from] ? levels.subarray(from, to) : undefined }
-      pushSeg(piece, run, pieceStyle, measure(piece, pieceStyle), rangeOf(at + from, Math.min(to, sourceLength) - from), last ? extra : undefined)
-      from = to
-    }
+  const pushLeveled = (text: string, run: DocxTextRun, style: RunStyle, at: number, softHyphen: boolean) => {
+    const sourceLength = text.length - (softHyphen ? 1 : 0)
+    const pieces = piecesOf(text, style)
+    pieces.forEach((piece, i) => pushSeg(piece.text, run, piece.style, piece.w, rangeOf(at + piece.from, Math.min(piece.from + piece.text.length, sourceLength) - piece.from),
+      softHyphen && i === pieces.length - 1 ? { softHyphen: true } : undefined))
   }
 
   /** Places `word`, whose first source character is at token offset `at`. */
   const pushWord = (word: string, run: DocxTextRun, base: RunStyle, at: number): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
     const style = leveled(base, at, cleanWord.length)
-    const w = measure(cleanWord, style)
+    const w = widthOf(cleanWord, style)
     // a word with soft hyphens can start a line where its first part and a hyphen fit
-    refreshBand(word.includes('\u00AD') ? measure(`${word.split('\u00AD')[0]}-`, style) : w)
+    refreshBand(word.includes('\u00AD') ? widthOf(`${word.split('\u00AD')[0]}-`, leveled(base, at, word.split('\u00AD')[0].length, true)) : w)
     // An oversized word on an empty line still attempts a soft-hyphen break;
     // words with no usable break fall through to whole-word overflow so the
     // retry in the caller always makes progress (no empty-line retry loop).
@@ -947,7 +957,7 @@ function layoutParagraph(
         let consumed = 0
         for (let pIdx = 0; pIdx < parts.length - 1; pIdx++) {
           const candidate = (prefix ? prefix + parts[pIdx] : parts[pIdx]) + '-'
-          const candidateW = measure(candidate, style)
+          const candidateW = widthOf(candidate, leveled(base, at, candidate.length - 1, true))
           if (width + candidateW <= lineUsable) {
             prefix = prefix ? prefix + parts[pIdx] : parts[pIdx]
             consumed = pIdx + 1
@@ -961,7 +971,7 @@ function layoutParagraph(
           // The painted hyphen is not in the source: the range covers the prefix alone.
           const hyphenated = prefix + '-'
           const hyphenStyle = leveled(base, at, prefix.length, true)
-          pushLeveled(hyphenated, run, hyphenStyle, measure(hyphenated, hyphenStyle), at, true)
+          pushLeveled(hyphenated, run, hyphenStyle, at, true)
           flush(false)
           firstLine = false
           const remainder = parts.slice(consumed).join('\u00AD')
@@ -970,7 +980,7 @@ function layoutParagraph(
       }
       if (width > 0) return false // needs new line
     }
-    pushLeveled(cleanWord, run, style, w, at, false)
+    pushLeveled(cleanWord, run, style, at, false)
     return true
   }
 
