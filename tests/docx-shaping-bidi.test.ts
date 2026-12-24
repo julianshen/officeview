@@ -5,7 +5,7 @@ import { createCanvas } from 'canvas'
 import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
-import { createMeasurer, layoutDocx } from '../src/docx/layout'
+import { createMeasurer, layoutDocx, renderPages } from '../src/docx/layout'
 import { shapedFor, withShaper } from '../src/docx/shaped-measure'
 import { loadShaper } from '../src/core/shaping'
 import { visualOrder } from '../src/core/shaping/bidi-order'
@@ -159,6 +159,21 @@ describe('lines ordered by the bidi algorithm when shaped', () => {
     expect([...hebrew.style.levels!]).toEqual([1, 1, 1])
     expect([hebrew.logical!.end - hebrew.logical!.start, space.logical!.end - space.logical!.start]).toEqual([3, 1])
     expect(space.penOffset! + space.widthPx).toBeCloseTo(found!.widthPx, 6)
+  })
+
+  it('draws a piece the shaper cannot set by the canvas in the piece\'s own direction', async () => {
+    const { shaper } = await loadShaper(options)
+    // A shaper that resolves levels but has no font for anything: every piece falls back to the canvas.
+    const bare = { ...shaper!, covers: () => false, shape: () => undefined, fontBox: () => undefined }
+    const canvas = createCanvas(816, 1056), ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+    const pages = layoutDocx(await docx(para(`${ALEF}(123) abc`)), withShaper(measurer(), bare))
+    expect(pages[0].lines[0].segs.map(seg => seg.text)).toEqual([`${ALEF}(`, '123', ')', ' ', 'abc'])
+    const drawn: [string, string][] = []
+    const fillText = ctx.fillText.bind(ctx)
+    ctx.fillText = (...args: Parameters<typeof fillText>) => { drawn.push([args[0], ctx.direction]); fillText(...args) }
+    renderPages(pages, ctx, [], { shaper: bare })
+    expect(drawn).toEqual([[`${ALEF}(`, 'rtl'], ['123', 'ltr'], [')', 'rtl'], [' ', 'ltr'], ['abc', 'ltr']])
+    expect(ctx.direction).toBe('ltr')
   })
 
   it('leaves text with nothing right to left alone', async () => {

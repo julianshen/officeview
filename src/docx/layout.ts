@@ -2558,8 +2558,15 @@ export function renderPages(
   /** Draws text where the layout measured it: as shaped glyphs when the shaper set it, else by the canvas. */
   const drawText = (text: string, style: RunStyle, x: number, y: number, rtl: boolean | undefined): void => {
     const shaped = shapedFor(shaper, text, style, rtl ? 'rtl' : 'ltr')
-    if (shaped) shaper!.paint(ctx, shaped, x, y)
-    else ctx.fillText(text, x, y)
+    if (shaped) { shaper!.paint(ctx, shaped, x, y); return }
+    // A piece the shaper cannot set still has the direction the paragraph's levels gave it: the canvas, seeing the
+    // piece alone, would resolve an unpaired bracket or a number by the line's direction instead.
+    const level = style.levels?.[0]
+    if (level === undefined) { ctx.fillText(text, x, y); return }
+    const direction = ctx.direction
+    ctx.direction = level & 1 ? 'rtl' : 'ltr'
+    ctx.fillText(text, x, y)
+    ctx.direction = direction
   }
   const firstNumber = options?.pageNumberStart ?? 1
   const totalPages = options?.totalPages ?? pages.length
