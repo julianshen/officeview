@@ -1,7 +1,9 @@
 /**
  * Word text measured and drawn by the shaper (`PaintOptions.shaping`). A piece of text goes to the shaper when it
  * has a font for the run's family and every character; otherwise it is measured and drawn by the canvas, as without
- * shaping. Measuring and drawing ask the same question of the same shaper, so they always agree.
+ * shaping. Measuring and drawing ask the same shaper, so they agree on which of the two sets a piece. A piece is
+ * measured left to right; on a right-to-left line it is drawn right to left, which can differ by a kerning pair
+ * across a direction boundary inside the piece until lines are ordered by the bidi algorithm.
  */
 import type { ShapeDirection, ShapedText, ShapeStyle, TextShaper } from '../core/shaping/types'
 import type { DocxTextRun } from './types'
@@ -14,8 +16,11 @@ const features = new WeakMap<DocxTextRun, Map<number, string>>()
 /**
  * Word's OpenType settings for a run at a size, as a feature list for Latin, Greek and Cyrillic text. Word kerns
  * only from the size `w:kern` names and sets no ligatures or contextual alternates unless the run asks for them.
+ * `openType` false is a document whose settings turn the `w14` features off.
  */
-export function runFeatures(run: DocxTextRun, fontSizePt: number): string {
+export function runFeatures(run: DocxTextRun, fontSizePt: number, openType = true): string {
+  // A document that turns OpenType features off (see `DocxDocument.openTypeFeatures`) keeps only `w:kern`, which predates them.
+  if (!openType) return `kern=${run.kernFromPt && fontSizePt >= run.kernFromPt ? 1 : 0},liga=0,clig=0,hlig=0,dlig=0,calt=0`
   let bySize = features.get(run)
   if (!bySize) { bySize = new Map(); features.set(run, bySize) }
   const known = bySize.get(fontSizePt)

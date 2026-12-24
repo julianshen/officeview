@@ -102,4 +102,30 @@ describe('HarfBuzz shaper', () => {
     expect(diagnostics).toEqual([{ kind: 'shaping-font-refused', family: 'Bad', message: 'not a TrueType or OpenType font' }])
     expect(shaper!.covers({ fontFamily: 'Bad', bold: false, italic: false })).toBe(false)
   })
+
+  it('refuses a font file cut short, and still takes a good one for the same family', async () => {
+    const { shaper, diagnostics } = await loadShaper({ fonts: [
+      { family: 'Carlito', data: new Uint8Array([0, 1, 0, 0]) },
+      { family: 'Carlito', data: font('Carlito-Regular.ttf').slice(0, 4000) },
+      ...carlito,
+    ] })
+    expect(diagnostics).toEqual([
+      { kind: 'shaping-font-refused', family: 'Carlito', message: 'font file is incomplete' },
+      { kind: 'shaping-font-refused', family: 'Carlito', message: 'font file is incomplete' },
+    ])
+    expect(shaper!.shape('Hello', style())).toBeDefined()
+  })
+
+  it('leaves a font with SVG colour glyphs to the canvas', async () => {
+    // Carlito with one directory entry renamed to `SVG `: the table HarfBuzz cannot draw as outlines.
+    const bytes = font('Carlito-Regular.ttf').slice()
+    const count = (bytes[4] << 8) | bytes[5]
+    const tagAt = (i: number) => String.fromCharCode(...bytes.subarray(12 + i * 16, 16 + i * 16))
+    const spare = Array.from({ length: count }, (_, i) => i).find(i => ['gasp', 'prep', 'fpgm', 'cvt '].includes(tagAt(i)))!
+    bytes.set([0x53, 0x56, 0x47, 0x20], 12 + spare * 16)
+    const { shaper, diagnostics } = await loadShaper({ fonts: [{ family: 'Carlito', data: bytes }] })
+    expect(diagnostics).toEqual([])
+    expect(shaper!.covers(style())).toBe(true)
+    expect(shaper!.shape('Hello', style())).toBeUndefined()
+  })
 })

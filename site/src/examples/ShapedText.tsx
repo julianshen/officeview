@@ -15,6 +15,7 @@ export default function ShapedText({ url }: { url: string }) {
   const source = useMemo(() => ({ url }), [url])
   const [shaping, setShaping] = useState<ShapingOptions>()
   const [on, setOn] = useState(true)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -26,7 +27,8 @@ export default function ShapedText({ url }: { url: string }) {
     })).then(
       // Set once: the options object must keep its identity, or the document is laid out again.
       (list) => { if (live) setShaping({ fonts: list, aliases: { Arial: 'Liberation Sans' } }) },
-      () => { /* without the fonts the browser draws the text */ },
+      // Without the fonts the browser draws the text.
+      () => { if (live) setFailed(true) },
     )
     return () => { live = false }
   }, [url])
@@ -35,7 +37,7 @@ export default function ShapedText({ url }: { url: string }) {
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', padding: 12, borderBottom: '1px solid #e1dfdd', font: '14px system-ui' }}>
         <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} disabled={!shaping} />
-        Shape with HarfBuzz {shaping ? '' : '(loading fonts…)'}
+        Shape with HarfBuzz {shaping ? '' : failed ? '(fonts did not load: drawn by the browser)' : '(loading fonts…)'}
       </label>
       <OfficeFile data={source} shaping={on ? shaping : undefined} />
     </div>

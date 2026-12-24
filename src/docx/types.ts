@@ -247,6 +247,11 @@ export interface DocxDocument {
   autoHyphenation?: boolean
   /** settings.xml `w:compatSetting compatibilityMode` (15 = Word 2013 and later); unset when the document has none. */
   compatibilityMode?: number
+  /**
+   * False when settings.xml turns OpenType features off (`w:compatSetting enableOpenTypeFeatures` 0): shaped text then
+   * ignores the runs' ligature, number-form, stylistic-set and contextual-alternate settings. Unset otherwise.
+   */
+  openTypeFeatures?: false
   /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
   mathPr?: XmlNode
 }

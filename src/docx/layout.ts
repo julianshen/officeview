@@ -257,7 +257,10 @@ function defaultRunStyle(defaults: { fontFamily: string; fontSizePt: number }): 
   return { fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt, bold: false, italic: false }
 }
 
-function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt: number }): RunStyle {
+/** The document's default run style; `openType` false when its settings turn OpenType features off. */
+type LayoutDefaults = { fontFamily: string; fontSizePt: number; openType?: boolean }
+
+function runStyleOf(run: DocxTextRun, defaults: LayoutDefaults): RunStyle {
   const baseSize = run.fontSizePt ?? defaults.fontSizePt
   const fontSizePt = run.vertAlign === 'superscript' || run.vertAlign === 'subscript' ? Math.max(6, baseSize * 0.7) : baseSize
   return {
@@ -265,7 +268,7 @@ function runStyleOf(run: DocxTextRun, defaults: { fontFamily: string; fontSizePt
     fontSizePt,
     bold: !!run.bold,
     italic: !!run.italic,
-    features: runFeatures(run, fontSizePt),
+    features: runFeatures(run, fontSizePt, defaults.openType),
   }
 }
 
@@ -1239,7 +1242,8 @@ function isEmptyParagraph(para: DocxParagraph): boolean {
 
 function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>, math: DocxMathContext | undefined): PageLayout[] {
   const pages: PageLayout[] = []
-  const defaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt }
+  // `openType` rides the defaults to wherever a run's style is built; only shaped text reads it.
+  const defaults: LayoutDefaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt, ...(document.openTypeFeatures === false ? { openType: false } : {}) }
   const docImages = collectDocImages(document)
   const imageIndex = new Map(docImages.map((img, i) => [img, i]))
   let previousEndY = 0
@@ -1867,7 +1871,7 @@ function createFootnoteFlow(
 ): FootnoteFlow | undefined {
   const notes = new Map((document.footnotes ?? []).filter((n) => (n.type === 'normal' || !n.type) && n.blocks.length > 0).map((n) => [n.id, n]))
   if (notes.size === 0) return undefined
-  const noteDefaults = { fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
+  const noteDefaults = { ...defaults, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) }
   const bandPx = footnoteSeparatorHeightPx(document, measure, defaults, false)
   const continuedBandPx = footnoteSeparatorHeightPx(document, measure, defaults, true)
   let page: PageLayout | undefined
@@ -2178,7 +2182,7 @@ function endnotePlace(page: PageLayout, bandPx: number): { xPx: number; widthPx:
   return { xPx, widthPx, topPx: (bodyBottomPx(page) ?? xPx) + bandPx }
 }
 
-const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ fontFamily: defaults.fontFamily, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
+const endnoteDefaults = (defaults: { fontFamily: string; fontSizePt: number }) => ({ ...defaults, fontSizePt: Math.max(8, defaults.fontSizePt * 0.85) })
 
 /** The endnotes laid out under the body of `page` (on a scratch page): where they end. */
 function measureEndnotes(
@@ -3322,6 +3326,7 @@ function layoutVerticalCellParagraphs(
   innerH?: number,
   cellAlign: 'top' | 'center' | 'bottom' = 'top'
 ): { lines: LineBox[]; endY: number; perPara: Array<{ lines: LineBox[]; endY: number }> } {
+  const openType = (defaults as LayoutDefaults).openType
   // Preserve shaped authored runs and paragraph-local source provenance.
   // The shared engine handles grapheme alignment across style boundaries. All paragraphs
   // share one engine call so consecutive paragraphs continue into fresh
@@ -3354,7 +3359,7 @@ function layoutVerticalCellParagraphs(
         bold: run.bold,
         italic: run.italic,
         // Rides the drawing layout's run styles back to the measurer, so a shaped run keeps its OpenType settings.
-        features: runFeatures(run, run.fontSizePt ?? defaults.fontSizePt)
+        features: runFeatures(run, run.fontSizePt ?? defaults.fontSizePt, openType)
       }
       sources[paraIndex].push(run)
       runs.push({ ...style, text }); sourceOffset += text.length
@@ -3453,7 +3458,7 @@ function layoutVerticalCellParagraphs(
           fontSizePt: origin.fontSizePt ?? defaults.fontSizePt,
           bold: !!origin.bold,
           italic: !!origin.italic,
-          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt)
+          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt, openType)
         }
         for (const cluster of graphemes(seg.text)) {
           const orientation = clusterOrientation(cluster.text)
@@ -3501,7 +3506,7 @@ function layoutVerticalCellParagraphs(
           fontSizePt: origin.fontSizePt ?? defaults.fontSizePt,
           bold: !!origin.bold,
           italic: !!origin.italic,
-          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt)
+          features: runFeatures(origin, origin.fontSizePt ?? defaults.fontSizePt, openType)
         }
         out.maxSize = Math.max(out.maxSize, style.fontSizePt)
         const widthPx = measure(seg.text, style)

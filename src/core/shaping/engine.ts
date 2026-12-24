@@ -33,6 +33,8 @@ interface LoadedFace {
   /** hhea ascender, descender (positive) and line gap, em. */
   box: { ascent: number; descent: number; gap: number }
   colour: boolean
+  /** The face has an OpenType SVG table: its text is left to the canvas. */
+  svg: boolean
   covered: Map<number, boolean>
   outlines: Map<number, Outline>
 }
@@ -56,22 +58,43 @@ function readInt16(bytes: Uint8Array, offset: number): number {
   return value & 0x8000 ? value - 0x10000 : value
 }
 
+/** Where each table of the (first) font in the file lies, read from its directory. Empty when the directory is cut short. */
+function tableDirectory(bytes: Uint8Array): Map<string, { offset: number; length: number }> {
+  const u32 = (at: number): number => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0
+  const tables = new Map<string, { offset: number; length: number }>()
+  let start = 0
+  if (bytes.length >= 16 && String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'ttcf') start = u32(12)
+  if (start + 12 > bytes.length) return tables
+  const count = (bytes[start + 4] << 8) | bytes[start + 5]
+  for (let i = 0, at = start + 12; i < count && at + 16 <= bytes.length; i++, at += 16) {
+    const offset = u32(at + 8), length = u32(at + 12)
+    if (offset + length <= bytes.length) tables.set(String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]), { offset, length })
+  }
+  return tables
+}
+
 function loadFace(data: ArrayBuffer | Uint8Array): LoadedFace {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
   if (bytes.byteLength > SHAPING_LIMITS.bytesPerFace) throw new Error('font file too large')
   // A font file starts with a known SFNT tag; anything else (WOFF, a web page) is refused before HarfBuzz reads it.
   const tag = bytes.length >= 4 ? String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) : ''
   if (tag !== '\u0000\u0001\u0000\u0000' && tag !== 'OTTO' && tag !== 'true' && tag !== 'ttcf') throw new Error('not a TrueType or OpenType font')
+  // The directory is read from the file itself: harfbuzzjs's Face.referenceTable never releases the blob it takes,
+  // which would keep every font's memory for the life of the page.
+  const tables = tableDirectory(bytes)
+  // HarfBuzz opens a cut-short file as an empty face. One with no character map or no outlines can set no text.
+  if (!tables.has('cmap') || !tables.has('hhea') || !(tables.has('glyf') || tables.has('CFF ') || tables.has('CFF2'))) throw new Error('font file is incomplete')
   const face = new hb.Face(new hb.Blob(bytes))
   const upem = face.upem
   if (!(upem > 0)) throw new Error('font has no units per em')
   const font = new hb.Font(face)
-  const hhea = face.referenceTable('hhea')
+  const hhea = tables.get('hhea')!
   const extents = font.hExtents()
-  const box = hhea && hhea.length >= 10
-    ? { ascent: readInt16(hhea, 4) / upem, descent: -readInt16(hhea, 6) / upem, gap: readInt16(hhea, 8) / upem }
+  const box = hhea.length >= 10
+    ? { ascent: readInt16(bytes, hhea.offset + 4) / upem, descent: -readInt16(bytes, hhea.offset + 6) / upem, gap: readInt16(bytes, hhea.offset + 8) / upem }
     : { ascent: extents.ascender / upem, descent: -extents.descender / upem, gap: extents.lineGap / upem }
-  return { face, font, upem, box, colour: face.hasColorLayers() || face.hasColorPaint() || face.hasColorPng(), covered: new Map(), outlines: new Map() }
+  // SVG colour glyphs cannot be told apart per glyph without reading the SVG index, so such a face is never shaped.
+  return { face, font, upem, box, colour: face.hasColorLayers() || face.hasColorPaint() || face.hasColorPng(), svg: tables.has('SVG '), covered: new Map(), outlines: new Map() }
 }
 
 function covers(loaded: LoadedFace, cluster: string): boolean {
@@ -242,6 +265,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
       const glyphs = buffer.getGlyphInfosAndPositions()
       const part: Part = { used: item.used, ids: [], xs: [], ys: [] }
       for (const glyph of glyphs) {
+        if (loaded.svg) return null
         if (loaded.colour && (loaded.face.glyphHasColorPaint(glyph.codepoint) || loaded.face.getGlyphColorLayers(glyph.codepoint).length || loaded.font.getGlyphColorPng(glyph.codepoint))) return null
         part.ids.push(glyph.codepoint)
         part.xs.push(pen + (glyph.xOffset ?? 0) / loaded.upem)

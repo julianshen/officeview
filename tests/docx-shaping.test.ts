@@ -72,6 +72,23 @@ describe('Word text shaped with HarfBuzz', () => {
     }
   })
 
+  it('ignores w14 features when the document turns OpenType features off, but still kerns', async () => {
+    const settings = (value: string) => (zip: JSZip) => {
+      zip.file('word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>')
+      zip.file('word/settings.xml', `<w:settings ${W}><w:compat><w:compatSetting w:name="enableOpenTypeFeatures" w:uri="http://schemas.microsoft.com/office/word" w:val="${value}"/></w:compat></w:settings>`)
+    }
+    const body = `<w:p>${run('office 123', '<w:kern w:val="2"/><w14:ligatures w14:val="standard"/><w14:numForm w14:val="oldStyle"/>')}</w:p>`
+    const featuresOf = async (value: string) => {
+      const doc = await docx(body, settings(value))
+      return { doc, features: layoutDocx(doc, measurer())[0].lines[0].segs[0].style.features }
+    }
+    const off = await featuresOf('0'), on = await featuresOf('1')
+    expect(off.doc.openTypeFeatures).toBe(false)
+    expect(off.features).toBe('kern=1,liga=0,clig=0,hlig=0,dlig=0,calt=0')
+    expect(on.doc.openTypeFeatures).toBeUndefined()
+    expect(on.features).toBe('kern=1,liga=1,clig=0,hlig=0,dlig=0,calt=0,onum')
+  })
+
   it('leaves a family with no font to the canvas', async () => {
     const { shaper } = await loadShaper(carlito)
     const base = measurer(), measure = withShaper(base, shaper)
