@@ -12,13 +12,13 @@ export interface Effects {
 // Execution is private to the disposable worker. Each frame has independent
 // locals, saved For limits/steps and a value stack. A return resumes the
 // caller's expression at its next AST node, never a JS callback from VBA.
-export function interpret(program: Program, values: Scalars, entry: number, effects: Effects) {
+export function interpret(program: Program, values: Scalars, entry: number, argc: number, effects: Effects) {
   const { s } = program
   const savedSp = s.words(LIMIT.frames), resumes = s.words(LIMIT.frames)
   const destinations = s.words(LIMIT.frames), loops = s.words(LIMIT.frames)
   const procedures = s.words(LIMIT.frames), returnPc = s.words(LIMIT.frames)
   let frame = -1, base = 0, pc = 0, expr = 0, sp = 0, branch = false
-  function enter(proc: number, args: number) {
+  function enter(proc: number, args: number, supplied: number) {
     const t = s.token[proc]
     if (++frame >= LIMIT.frames) s.fail('Limit', 'call frames', t)
     procedures[frame] = proc
@@ -26,7 +26,21 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
     loops[frame] = 0
     base = (frame + 1) * STRIDE
     if (s.c[proc]) values.put(base + 1, program.locals[proc], 0, t)
-    for (let a = s.b[proc]; a; a = s.next[a]) values.copy(base + program.slot[a], args++, t, program.locals[a])
+    for (let a = s.b[proc]; a; a = s.next[a]) {
+      const slot = base + program.slot[a], type = program.locals[a], root = s.c[a]
+      s.spend(s.token[a])
+      if (supplied > 0) {
+        values.copy(slot, args++, t, type)
+        supplied--
+      } else if (type === Kind.Long && program.minimumLong(root)) {
+        values.put(slot, Kind.Long, -2147483648, t)
+      } else if (root) {
+        const id = s.tag[root] === Tag.Unary ? s.a[root] : root
+        literal(s.tag[id], slot, s.token[id])
+        if (root !== id) values.unary(slot, s.token[root])
+        values.copy(slot, slot, s.token[root], type)
+      } else values.put(slot, Kind.Missing, 0, t)
+    }
     for (let i = s.next[proc]; i !== s.jump[proc]; i = s.next[i]) {
       s.spend(t)
       if (s.tag[i] === Tag.Local) values.put(base + program.slot[i], program.locals[i], 0, t)
@@ -43,7 +57,8 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
   }
 
   function literal(kind: Tag, slot: number, token: number) {
-    if (kind === Tag.Currency) values.amount(slot, currencyLiteral(s, token), token)
+    if (kind === Tag.Empty) values.put(slot, Kind.Empty, 0, token)
+    else if (kind === Tag.Currency) values.amount(slot, currencyLiteral(s, token), token)
     else if (kind === Tag.Number) {
       const raw = s.raw(token), number = Number(raw)
       if (number > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', token)
@@ -91,7 +106,7 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
     return s.next[end]
   }
 
-  enter(entry, 0)
+  enter(entry, 0, argc)
   dispatch: while (pc) {
     const t = s.token[pc], tag = s.tag[pc]
     s.spend(t)
@@ -122,14 +137,16 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
         resumes[frame] = expr
         savedSp[frame] = sp + 1
         const parent = pc
-        enter(program.callee[id], sp)
+        enter(program.callee[id], sp, n)
         // Statement to resume is recorded separately from the stack pointer.
         returnPc[frame] = parent
         continue dispatch
       }
       if (program.member[id]) effects.member(id, program.member[id], sp)
       else if (program.slot[id]) values.copy(sp, base + program.slot[id], token)
-      else if (kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
+      else if (kind === Tag.Call && s.flags[id])
+        values.put(sp, Kind.Boolean, Number(values.type[base + s.flags[id]] === Kind.Missing), token)
+      else if (kind === Tag.Empty || kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
         literal(kind, sp, token)
       else if (kind === Tag.Binary) values.binary(sp, token)
       else {
@@ -151,7 +168,7 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
         break
       case Tag.EndSelect: break
       case Tag.Assign:
-        if (program.slot[pc]) values.copy(slot, first, t, values.type[slot])
+        if (program.slot[pc]) values.copy(slot, first, t, program.locals[pc])
         else effects.assign(first, first + 1, t)
         break
       case Tag.If: case Tag.ElseIf:

@@ -6,7 +6,8 @@ The owner approved the Stage B design in #210. Stage C adds experimental, separa
 for resident workbooks only. The README describes deployment, limitations and the tested workflows. This is a
 review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block `Select Case` in the same worker.
 [D2](2026-12-25-vba-currency.md) adds fixed-point Currency arithmetic and rounding for invoices and fees.
-The eight synthetic workflow families in `tests/helpers/vba-cases.ts` have 32 distinct inputs with fixed hashes.
+[D3](2026-12-25-vba-variant.md) adds scalar Variant values and trailing optional arguments for quotes and fees.
+The ten synthetic workflow families in `tests/helpers/vba-cases.ts` have 42 distinct inputs with fixed hashes.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

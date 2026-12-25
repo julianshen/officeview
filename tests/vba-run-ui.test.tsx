@@ -10,9 +10,9 @@ import { fixture, metadata } from './helpers/vba-fixture'
 
 afterEach(cleanup)
 const source = 'Sub Total()\r\nCells(1,1).Value = 3\r\nEnd Sub\r\nFunction Tax(ByVal n As Double) As Double\r\nTax = n * 2\r\nEnd Function'
-async function mount(locked = false) {
+async function mount(locked = false, moduleText = source) {
   const data = await asVariant(await buildXlsx([{ name: 'Data', rows: [{ r: 1, cells: [{ ref: 'A1', v: 5 }, { ref: 'B1', formula: 'Tax(A1)', v: 10 }] }] }]),
-    'xlsm', { signed: true, parts: { 'xl/vbaProject.bin': fixture(locked ? '' : metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, source) } })
+    'xlsm', { signed: true, parts: { 'xl/vbaProject.bin': fixture(locked ? '' : metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, moduleText) } })
   const doc = await parseXlsx(await OfficePackage.load(data))
   const read = vi.fn(projectReader(doc)!)
   const ui = render(<MacroSheet doc={doc} read={read} title="Budget.xlsm">
@@ -43,4 +43,17 @@ it('withholds controls from locked and indeterminate projects', async () => {
   const ui = await mount(true)
   await ui.findByText(/Unavailable/)
   expect(ui.queryByRole('combobox')).toBeNull()
+})
+
+it('discovers Variant functions with quoted parentheses but excludes parameterized Subs', async () => {
+  const ui = await mount(false, [
+    'Sub Bad(Optional ByVal note As String = "(none)")', 'End Sub',
+    'Function Tax(ByVal n As Double, Optional ByVal note As String = "a""(b)") As Variant',
+    'Tax = n', 'End Function',
+  ].join('\r\n'))
+  await ui.findByRole('combobox')
+  fireEvent.click(ui.getByText('B1 10'))
+  expect(await ui.findByText('Book.Tax')).toBeTruthy()
+  expect(ui.queryByText('Book.Bad')).toBeNull()
+  expect(ui.queryByText('Calculate this cell once')).toBeNull()
 })
