@@ -27,6 +27,8 @@ import { ensureTableStyleEngine } from '../../xlsx/tableStyleLoader'
 import { sheetHasRegionStyles } from '../../xlsx/pivots/stub'
 import { acquireFonts } from '../../core/fonts/register'
 import { withFallbackFonts } from '../../core/fonts/fallback'
+import { withAttachedShaper } from '../../core/shaping/attach'
+import type { TextShaper } from '../../core/shaping/types'
 import type { FontDiagnostic } from '../../core/fonts/types'
 import { releaseDecodedImage, type ImageCandidates, type ImageDecodeFn } from '../../core/images'
 import { looksLikeSvg } from '../../core/svg'
@@ -88,6 +90,11 @@ export class SheetImageCache {
 }
 
 export interface SheetAssetsOptions extends PaintOptions {
+  /**
+   * A shaper the caller already loaded and owns (the viewer's one shaper for the document). It rides on the lease's
+   * font resolver, where the drawing painter and the print renderer find it. `shaping` is not read here.
+   */
+  shaper?: TextShaper
   /** Live committed values, including overlays; static exports use their document. */
   cfStore?: import('../../xlsx/view/contracts').SourceStore
   /** Task 36 (S5-K): the workbook's canonical stores, so cross-sheet rules read the other sheets' committed values. */
@@ -300,7 +307,7 @@ export function prepareSheetAssets(doc: XlsxDocument, options: SheetAssetsOption
       await Promise.all(cached.map(async image => { byObject.set(image, await take(image)) }))
       let released = false
       return {
-        assets: { conditionalFormatting, images, imageFor: image => byObject.get(image), resolveFont: withFallbackFonts(lease.resolve, options.fallbackFonts), ...(charts ? { chartContext: charts.context } : {}), ...(drawingMath?.math ? { math: drawingMath.math } : {}) },
+        assets: { conditionalFormatting, images, imageFor: image => byObject.get(image), resolveFont: withAttachedShaper(withFallbackFonts(lease.resolve, options.fallbackFonts), options.shaper), ...(charts ? { chartContext: charts.context } : {}), ...(drawingMath?.math ? { math: drawingMath.math } : {}) },
         fontDiagnostics: lease.diagnostics,
         decodedBytes,
         imageBudgetBytes: cache.limitBytes,

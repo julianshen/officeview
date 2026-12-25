@@ -13,6 +13,8 @@ import type { CanvasLike } from '../../core/canvas-backend'
 import { TILE_CANVAS_BYTES, shapeCacheBytes } from './mainLedger'
 import type { XlsxCell, XlsxCellStyle, XlsxSheet } from '../types'
 import { cellDisplayText } from '../render'
+import { shapedCellText } from '../cellFont'
+import type { TextShaper } from '../../core/shaping/types'
 import type { FormatAllocation } from '../formula/format'
 
 
@@ -116,8 +118,9 @@ export interface FitMeasure {
  * created. With an injected `measureText` no context is created or charged.
  * `createCanvas` supplies the admitted pair's canvases where there is no
  * document (the stream server's canvas backend); everything else, the
- * canonical `layoutHeight` included, is unchanged. */
-export function createFitMeasure(options: { admit: (charge: FitCharge) => boolean; measureText?: Measure; sheet?: XlsxSheet; createCanvas?: () => CanvasLike }): FitMeasure {
+ * canonical `layoutHeight` included, is unchanged. With `shaper`, text it can set
+ * is measured by it, as the painter does; that text never reaches the context. */
+export function createFitMeasure(options: { admit: (charge: FitCharge) => boolean; measureText?: Measure; sheet?: XlsxSheet; createCanvas?: () => CanvasLike; shaper?: TextShaper }): FitMeasure {
   let ctx: CanvasRenderingContext2D | null | undefined = options.measureText ? null : undefined
   let host: ReturnType<typeof createCellLayoutHost> | null = null
   const fonts = new Map<string, { entries: number; units: number }>()
@@ -160,7 +163,10 @@ export function createFitMeasure(options: { admit: (charge: FitCharge) => boolea
     if (width !== undefined) return width
     const c = context()
     reserve(key.length * 2 + MEASURE_ENTRY_BYTES, 0)
-    if (c) {
+    // As the painter measures: the shaper where it sets the text, else the context.
+    const shapedWidth = shapedCellText(options.shaper, font, text)?.width
+    if (shapedWidth !== undefined) width = shapedWidth
+    else if (c) {
       c.font = font
       width = c.measureText(text).width
     } else width = options.measureText ? options.measureText(font, text) : text.length * (Number(/([\d.]+)pt/.exec(font)?.[1] ?? 10) * 96 / 72) * 0.55
@@ -175,7 +181,7 @@ export function createFitMeasure(options: { admit: (charge: FitCharge) => boolea
     let widthDependent = false
     const text = cellDisplayText(options.sheet!, cell, allocation, () => { widthDependent = true })
     reserve(text.length * 4 + LAYOUT_HEAP_BYTES, 0)
-    host ??= createCellLayoutHost(c, options.sheet!)
+    host ??= createCellLayoutHost(c, options.sheet!, options.shaper)
     const body = host.layoutBody(cell, widthCss, RESIZE_LIMITS.row.max, undefined, widthDependent ? undefined : text, allocation)
     if (body.text?.kind !== 'layout') return undefined
     return body.text.rotation ? rotatedExtent(body.text.layout, c) : body.text.layout.height
