@@ -18,7 +18,7 @@ export enum Token { End, Line, Word, Number, Text, Symbol, Currency }
 export enum Tag {
   Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
-  Select, Case, Test, EndSelect, Currency, Empty,
+  Select, Case, Test, EndSelect, Currency, Empty, Dimension,
 }
 // Stored in a parameter's flags.
 export enum ParamMode { ByVal, Optional, ByRef }
@@ -31,6 +31,8 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // Test: a = literal, b = optional upper endpoint, c = optional Is operator token.
 // Local / parameter: a = name, b = scalar type. For: a = initializer assignment,
 // b = upper bound, c = optional step. Other statement fields are expression IDs.
+// Local: c = first Dimension (0 for a scalar). Dimension: a, b = inclusive lower
+// and upper bounds as signed values, next = second Dimension.
 // Parameter: c = default literal, flags = ParamMode. Name: flags = 1 if grouped,
 // which makes an argument a value rather than a variable reference.
 export class Syntax {

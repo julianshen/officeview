@@ -76,6 +76,7 @@ export class Program {
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
+    if (s.tag[id] === Tag.Local && s.c[id]) s.fail('Unsupported', 'array local', t)
     if (this.local(t) || this.reserved(s.word(t)) || (id !== this.proc && this.resolve(t)))
       s.fail('Unsupported', 'ambiguous declaration', t)
     if (++this.variables >= LOCALS) s.fail('Limit', 'locals', t)
@@ -197,6 +198,7 @@ export class Program {
     this.last = 0
     if (tag === Tag.Assign) {
       const lhs = s.a[i]
+      if (s.tag[lhs] === Tag.Call) s.fail('Unsupported', 'indexed assignment', t)
       if (s.tag[lhs] === Tag.Name) {
         this.slot[i] = this.local(s.token[lhs])
         if (!this.slot[i]) s.fail('Unsupported', 'assignment', t)
