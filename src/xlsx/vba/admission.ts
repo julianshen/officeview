@@ -1,8 +1,12 @@
-import { attrs, getChildren, parseXml, type XmlNode } from '../../core/xml'
+import { attrs, getChildren, parseXml, xmlRoot, type XmlNode } from '../../core/xml'
 import type { OfficePackage } from '../../core/zip'
 import { columnWidthPx, DEFAULT_COLUMN_METRICS } from '../columnWidth'
 import type { XlsxDocument } from '../types'
 
+const worksheetNamespaces = new Set([
+  'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
+  'http://purl.oclc.org/ooxml/spreadsheetml/main',
+])
 const visible = (px: number) => Number.isFinite(px) && px > 0
 const visibleRow = (pt?: number) => pt === undefined || visible(Math.round(pt * (96 / 72)))
 
@@ -40,7 +44,15 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       if (getChildren(rels, 'Relationship').some(r => attrs(r).Type?.endsWith('/pivotTable'))) return
       seen.add(name)
       const root = await pkg.xml(sheet.sourcePartPath)
-      if (!root || getChildren(root, 'pivotTableParts').length || getChildren(root, 'sheetProtection').length || getChildren(root, 'protectedRanges').length ||
+      if (!root) return
+      const element = xmlRoot(root)
+      if (element?.name !== 'worksheet' || element.collision || !element.uri || !worksheetNamespaces.has(element.uri)) return
+      // Ordinary viewing takes the first container and merges duplicate rows.
+      // Their discarded geometry cannot establish visibility for a macro.
+      if (getChildren(root, 'worksheet').length || getChildren(root, 'cols').length > 1 ||
+        getChildren(root, 'sheetData').length !== 1 || getChildren(root, 'sheetFormatPr').length > 1 ||
+        sheet.diagnostics?.some(d => d.feature === 'duplicate-row')) return
+      if (getChildren(root, 'pivotTableParts').length || getChildren(root, 'sheetProtection').length || getChildren(root, 'protectedRanges').length ||
         attrs(getChildren(root, 'sheetFormatPr')[0]).zeroHeight !== undefined) return
     }
     admitted.add(doc)
