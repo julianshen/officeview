@@ -76,10 +76,10 @@ async function mount(props: Record<string, unknown> = {}): Promise<Mounted> {
   return { ...ui, region: ui.getByRole('region', { name: 'Document viewer' }), c, ref }
 }
 const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-async function withTrackingFrames(ui: Mounted, check: () => Promise<void>) {
+async function withTrackingFrames(ui: RenderResult, check: () => Promise<void>) {
   // The chrome installs tracking in an effect. Drain its initial frame, then
   // drive the tracking frames inside act, before goTo's settle deadline.
-  await ui.findByRole('searchbox')
+  await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT)
   await frame()
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'Date', 'setTimeout', 'clearTimeout'] })
   try {
@@ -87,6 +87,19 @@ async function withTrackingFrames(ui: Mounted, check: () => Promise<void>) {
   } finally {
     vi.useRealTimers()
   }
+}
+async function expectNavigation(ui: RenderResult, c: ViewerController, region: HTMLElement, events: ViewerEvent[]) {
+  await withTrackingFrames(ui, async () => {
+    const move = c.goTo({ page: 1 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+    expect(region.scrollTop).toBe(PAD + offsets.top[1])
+    expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' })
+    expect(await move).toMatchObject({ page: 1 })
+    region.scrollTop = PAD + offsets.top[2]
+    fireEvent.scroll(region)
+    await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+    expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' })
+  })
 }
 async function scrollTo(region: HTMLElement, top: number) {
   region.scrollTop = top
@@ -211,6 +224,31 @@ const SLOW_MS = 600
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('legacy controller on a slow viewer (stub bridge)', () => {
+  test('a late report belongs to the pending goTo, but a later visit belongs to the user', async () => {
+    const { c, set, state, goTo } = await legacyStub()
+    const events: ViewerEvent[] = []
+    c.on(e => events.push(e))
+    vi.useFakeTimers()
+    try {
+      const moving = c.goTo({ page: 2 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(goTo).toHaveBeenCalledWith(2)
+      state.view = 2
+      await vi.advanceTimersByTimeAsync(1200)
+      set({ page: 1 }) // Only the requested page can belong to the late move.
+      set({ page: 2 })
+      expect(await moving).toMatchObject({ page: 2 })
+      set({ page: 1 })
+      set({ page: 2 })
+      expect(events.filter(e => e.type === 'navigate')).toEqual([
+        { type: 'navigate', page: 1, source: 'user' },
+        { type: 'navigate', page: 2, source: 'controller' },
+        { type: 'navigate', page: 1, source: 'user' },
+        { type: 'navigate', page: 2, source: 'user' },
+      ])
+    } finally { vi.useRealTimers() }
+  })
+
   test('goTo waits for a move the view has made and not yet reported', async () => {
     const { c, set, state } = await legacyStub()
     const moving = c.goTo({ page: 2 })
@@ -305,7 +343,7 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('text of page 2', async () => {
+  test('text of page 2', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
     const index = await indexOf()
     const lines = index.pages[1].lines
@@ -334,10 +372,10 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('search sets the visible find state', async () => {
+  test('search sets the visible find state', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
     const result = await ui.c.search('beta')
-    expect((await ui.findByRole('searchbox') as HTMLInputElement).value).toBe('beta')
+    expect((await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement).value).toBe('beta')
     const total = findMatches(await indexOf(), 'beta').length
     expect(total).toBe(25)
     if ('error' in result) throw new Error(result.message)
@@ -367,9 +405,9 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('empty query', async () => {
+  test('empty query', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     fireEvent.change(box, { target: { value: 'gamma' } })
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
     expect(await ui.c.search('  ')).toMatchObject({ error: 'empty-query' })
@@ -394,10 +432,10 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('showMatch after the person retyped the query', async () => {
+  test('showMatch after the person retyped the query', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
     await ui.c.search('beta')
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     fireEvent.change(box, { target: { value: 'omega' } })
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
     expect(await ui.c.showMatch(3)).toMatchObject({ error: 'search-changed' })
@@ -420,21 +458,11 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('events', async () => {
+  test('events', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
     const events: ViewerEvent[] = []
     const off = ui.c.on((e) => events.push(e))
-    await withTrackingFrames(ui, async () => {
-      const move = ui.c.goTo({ page: 1 })
-      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
-      expect(ui.region.scrollTop).toBe(PAD + offsets.top[1])
-      expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' })
-      expect(await move).toMatchObject({ page: 1 })
-      ui.region.scrollTop = PAD + offsets.top[2]
-      fireEvent.scroll(ui.region)
-      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
-      expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' })
-    })
+    await expectNavigation(ui, ui.c, ui.region, events)
     fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'omega' } })
     await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' }))
     await ui.c.search('gamma')
@@ -446,9 +474,9 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('clearSearch: its search event is the controller\'s; the person clearing later is the person\'s', async () => {
+  test('clearSearch: its search event is the controller\'s; the person clearing later is the person\'s', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     const events: ViewerEvent[] = []
     ui.c.on((e) => events.push(e))
     await ui.c.search('gamma')
@@ -542,9 +570,9 @@ describe('legacy controller', () => {
     expect(Date.now() - started).toBeLessThan(500)
   })
 
-  test('the person typing while a controller search waits for the viewer resolves search-changed', async () => {
+  test('the person typing while a controller search waits for the viewer resolves search-changed', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     let calls = 0
     // The second "omega" search is the viewer's own, made after the controller's query is shown.
     h.onFind = (q) => { if (q === 'omega' && ++calls === 2) fireEvent.change(box, { target: { value: 'gamma' } }) }
@@ -557,9 +585,9 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('when the person\'s query wins over a controller search, the view move it causes is the person\'s', async () => {
+  test('when the person\'s query wins over a controller search, the view move it causes is the person\'s', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     const events: ViewerEvent[] = []
     ui.c.on((e) => events.push(e))
     let calls = 0
@@ -570,9 +598,9 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('when the person\'s query wins over showMatch, the view move it causes is the person\'s', async () => {
+  test('when the person\'s query wins over showMatch, the view move it causes is the person\'s', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     await ui.c.search('beta')
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 25'))
     await frame()
@@ -596,9 +624,9 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('the person typing while a controller search waits for the text index resolves search-changed', async () => {
+  test('the person typing while a controller search waits for the text index resolves search-changed', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     let open!: () => void
     h.gate = new Promise<void>((resolve) => { open = resolve })
     const pending = ui.c.search('omega')
@@ -612,9 +640,9 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('the person changing the query while showMatch waits for the reveal resolves search-changed', async () => {
+  test('the person changing the query while showMatch waits for the reveal resolves search-changed', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const box = await ui.findByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
     await ui.c.search('beta')
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 25'))
     await frame()
@@ -640,7 +668,7 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('on() right after mount, before pages are laid out, delivers every event', async () => {
+  test('on() right after mount, before pages are laid out, delivers every event', FIRST_PAINT_TEST, async () => {
     let open!: () => void
     h.gate = new Promise<void>((resolve) => { open = resolve })
     const ref = createRef<OfficeViewerHandle>()
@@ -652,11 +680,7 @@ describe('legacy controller', () => {
     open()
     await waitFor(() => expect(ui.container.querySelectorAll('canvas').length).toBe(3))
     const region = ui.getByRole('region', { name: 'Document viewer' })
-    await c.goTo({ page: 1 })
-    await scrollTo(region, region.scrollTop)
-    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' }))
-    await scrollTo(region, PAD + offsets.top[2])
-    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' }))
+    await expectNavigation(ui, c, region, events)
     await c.search('gamma')
     await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'gamma', total: 1, source: 'controller' }))
     ui.unmount()
@@ -837,7 +861,7 @@ describe('legacy controller on a spreadsheet', () => {
     ui.unmount()
   })
 
-  test('goTo a sheet by name or index', async () => {
+  test('goTo a sheet by name or index', FIRST_PAINT_TEST, async () => {
     h.pages = SHEET_PAGES
     const ui = await mount({ document: await sheetsBook() })
     await withTrackingFrames(ui, async () => {
@@ -946,7 +970,7 @@ describe('legacy controller on a spreadsheet', () => {
     ui.unmount()
   })
 
-  test('cells moves the view only with reveal', async () => {
+  test('cells moves the view only with reveal', FIRST_PAINT_TEST, async () => {
     h.pages = SHEET_PAGES
     const ui = await mount({ document: await sheetsBook() })
     const before = ui.region.scrollTop

@@ -84,7 +84,7 @@ const snippet = (index: TextIndex, m: SearchMatch) => around(index.pages[m.pageI
  */
 export function createLegacyController(ref: RefObject<LegacyBridge | null>, subscribe: LegacyBridge['subscribe']): ViewerController {
   const listeners = new Set<(e: ViewerEvent) => void>()
-  type Asked = { page: number; at: number; first: boolean }
+  type Asked = { page: number; at: number; first: boolean; pendingEpoch?: number }
   let asked: Asked | undefined
   const move = (page: number): Asked => ({ page, at: Date.now(), first: true })
   let searched: { epoch: number; query: string; caseSensitive: boolean; found: SearchMatch[] } | undefined
@@ -144,16 +144,22 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   }
   /** Moves the view to `page` and waits for page tracking to report it there. */
   const reach = async (b: LegacyBridge, page: number): Promise<LegacyBridge | ViewerError> => {
-    asked = move(page)
-    b.goTo(page)
-    const reached = (x: LegacyBridge) => x.epoch !== b.epoch || x.current() === page
-    await until(reached, SETTLE_MS)
-    // The scroll position already shows the page and tracking has not reported it yet: the viewer is busy, not stuck.
-    const late = live(b)
-    if (late && late.current() !== page && late.viewPage() === page) await until(reached, READY_MS - SETTLE_MS)
-    const now = live(b)
-    if (!now) return changed()
-    return now.current() === page ? now : stuck(page)
+    const own = move(page)
+    own.pendingEpoch = b.epoch
+    asked = own
+    try {
+      b.goTo(page)
+      const reached = (x: LegacyBridge) => x.epoch !== b.epoch || x.current() === page
+      await until(reached, SETTLE_MS)
+      // The scroll position already shows the page and tracking has not reported it yet: the viewer is busy, not stuck.
+      const late = live(b)
+      if (late && late.current() !== page && late.viewPage() === page) await until(reached, READY_MS - SETTLE_MS)
+      const now = live(b)
+      if (!now) return changed()
+      return now.current() === page ? now : stuck(page)
+    } finally {
+      own.pendingEpoch = undefined
+    }
   }
 
   /**
@@ -206,7 +212,12 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
     const page = b.current()
     if (b.tracking() && page !== seen.page) {
       seen.page = page
-      const mine = asked && Date.now() - asked.at < SOURCE_MS && (asked.first || asked.page === page)
+      // Tracking can report a successful move after the usual attribution window.
+      // Keep only its exact target while reach is still waiting on this document.
+      const mine = asked && (
+        (asked.pendingEpoch === b.epoch && asked.page === page) ||
+        (Date.now() - asked.at < SOURCE_MS && (asked.first || asked.page === page))
+      )
       if (asked) asked.first = false
       emit({ type: 'navigate', page, source: mine ? 'controller' : 'user' })
     }

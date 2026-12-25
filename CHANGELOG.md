@@ -14,6 +14,10 @@ in git history.
 
 - Large workbooks opened in the paged worker now report macros through the interactive notice and `onMacros`, including after fallback to compatibility mode. Import progress includes the macro scan.
 
+### Fixed
+
+- The page viewer now attributes a delayed navigation event to the controller while `goTo` is still waiting for that page.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added
