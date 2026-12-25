@@ -113,6 +113,32 @@ describe('cell text shaping', () => {
     expect(withoutShaper.formattedText).toBe('123456789')
   })
 
+  it('keeps Excel\'s fit for a number the shaper has the face for but cannot set', () => {
+    // The shaper knows the family and still cannot set this text (a missing glyph, say), so the canvas draws it,
+    // in a fallback face a third wider than Calibri here. Excel's own widths then decide, as without a shaper.
+    const { ctx } = canvas(), canvasMeasure = textMeasurer(ctx)
+    const refusing = { covers: () => true, shape: () => undefined } as unknown as NonNullable<Awaited<ReturnType<typeof loadShaper>>['shaper']>
+    const measured = Object.assign((_font: string, text: string) => canvasMeasure(cellFontString(undefined, 11), text) * 4 / 3, { shaper: refusing })
+    const width = Math.ceil(canvasMeasure(cellFontString(undefined, 11), '123456789') * 1.15)
+    expect(layoutCellBody(ctx, sheet, cell(123456789, { fontName: 'Digits', numFmtId: 1 }), 0, 0, width, 20, measured).formattedText).toBe('123456789')
+  })
+
+  it('shapes control whitespace as spaces, as the canvas draws it', async () => {
+    const { shaper } = await loadShaper(carlito)
+    const { ctx } = canvas(), measured = textMeasurer(ctx, shaper), fontString = cellFontString(undefined, 11)
+    for (const control of ['\t', '\n', '\f', '\r']) expect(measured(fontString, `A${control}B`), JSON.stringify(control)).toBe(measured(fontString, 'A B'))
+  })
+
+  it('asks the shaper for the same face on the plain and the laid-out path', async () => {
+    const { shaper } = await loadShaper({ fonts: [{ family: 'Wide', data: font('LiberationMono-Regular.ttf') }] })
+    for (const style of [{}, { horizontal: 'center' }] as Array<Partial<XlsxCellStyle>>) {
+      const { ctx, texts } = canvas()
+      // The font string drops the characters CSS cannot carry in a name; both paths shape "Wide".
+      paintCellLayout(ctx, layoutCellBody(ctx, sheet, cell('AVATAR', { fontName: 'Wi;de', ...style }), 0, 0, 300, 20, textMeasurer(ctx, shaper)), { width: 600, height: 200 }, 'all', shaper)
+      expect(texts, JSON.stringify(style)).toEqual([])
+    }
+  })
+
   it('shapes the cells of a sheet page, and still records their text for search', async () => {
     const doc = await parseXlsx(await OfficePackage.load(await buildXlsx([{ name: 'One', rows: [
       { r: 1, cells: [{ ref: 'A1', v: 'Cell', t: 'str' }, { ref: 'B1', v: 42 }] },

@@ -29,7 +29,7 @@ import { RectangleIndex } from './view/structure'
 import { DEFAULT_COLUMN_METRICS, columnWidthPx } from './columnWidth'
 import { cellSourceRow, drawingExtent } from './view/sheetCells'
 import type { CellBodyLayout, CellTextDecoration } from './view/textLayout'
-import { cellFaceAvailable, cellFontFamily as cellFaceFamily, cellFontString, isCalibriFace, shapedCellText } from './cellFont'
+import { cellFace, cellFaceAvailable, cellFontFamily as cellFaceFamily, cellFontString, isCalibriFace, shapedCellText } from './cellFont'
 import { attachedShaper, withAttachedShaper } from '../core/shaping/attach'
 import type { TextShaper } from '../core/shaping/types'
 import { paintSparklinesIn } from './sparklineLoader'
@@ -184,7 +184,8 @@ function layoutCellText(ctx: CanvasRenderingContext2D, text: string, style: Xlsx
   const horizontal = style?.horizontal === undefined || style.horizontal === 'general' ? defaultHorizontal : style.horizontal
   const vertical = style?.vertical ?? 'center'
   const wrap = style?.wrapText ?? !!stacked
-  const fontFamily = style?.fontName ?? 'Calibri'
+  // The name the cell's font string carries, so the shaper is asked for the same face on the plain and laid-out paths.
+  const fontFamily = cellFace(style?.fontName) || 'Calibri'
   // alignment@indent (left, right, distributed) narrows the box the text is
   // fitted and aligned in, from the aligned side; the clip stays the cell.
   const indent = textIndent(style, numeric, center, w, indentPx)
@@ -1352,10 +1353,11 @@ export function layoutCellBody(
   // the fallback stack). An available authored face (Courier New, Arial…) is measured
   // in itself, so a value it cannot fit shows '#' even where Calibri would fit it.
   let lenient: boolean | undefined
-  // A face the shaper has is the cell's own too, whatever the canvas has: the text is measured and drawn in it.
+  // Text the shaper sets is in the cell's own face too, whatever the canvas has: it is measured and drawn in it.
+  // That is judged per text (a face may lack a glyph, and the canvas then draws that text), so it is not cached.
   const shaper = measured.shaper
-  const ownFace = (): boolean => cellFaceAvailable(ctx, cell.style?.fontName) || !!shaper?.covers({ fontFamily: cell.style!.fontName!, bold: !!cell.style!.bold, italic: !!cell.style!.italic })
-  const excelFits = (text: string): boolean => (lenient ??= isCalibriFace(cell.style?.fontName) || !ownFace())
+  const excelFits = (text: string): boolean => (lenient ??= isCalibriFace(cell.style?.fontName) || !cellFaceAvailable(ctx, cell.style?.fontName))
+    && (isCalibriFace(cell.style?.fontName) || !shapedCellText(shaper, font, text))
     && (calibriWidth(text, fontSize, cell.style?.bold) ?? Infinity) <= inner + EXCEL_FIT_TOLERANCE_PX
   // Shrink-to-fit keeps full General precision and scales the font instead.
   const fitsGeneral = !rotated && !shrinkable ? (text: string) => measured(font, text) <= inner : undefined

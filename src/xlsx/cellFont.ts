@@ -24,7 +24,8 @@ export function isCalibriFace(name: string | undefined): boolean {
   return !face || face.toLowerCase() === 'calibri'
 }
 
-const cellFace = (name: string | undefined) => name?.replace(/["\\;{}]/g, '').trim()
+/** A cell's face name as the font string carries it (CSS-unsafe characters dropped); the shaper is asked for this name. */
+export const cellFace = (name: string | undefined) => name?.replace(/["\\;{}]/g, '').trim()
 
 /** The canvas font string of a cell style at `sizePt`. */
 export function cellFontString(style: { bold?: boolean; italic?: boolean; fontName?: string } | undefined, sizePt: number): string {
@@ -46,7 +47,8 @@ const CELL_FEATURES = 'kern=0,liga=0,clig=0,hlig=0,dlig=0,calt=0'
 /** `text` in a cell font string, shaped; undefined when the shaper cannot set all of it (the canvas then does). */
 export function shapedCellText(shaper: TextShaper | undefined, font: string, text: string): ShapedText | undefined {
   const style = shaper && cellShapeStyle(font)
-  return style ? shaper!.shape(text, style) : undefined
+  // Tab, line feed, form feed and carriage return are spaces to `fillText`; a font would draw its missing glyph.
+  return style ? shaper!.shape(text.replace(/[\t\n\f\r]/g, ' '), style) : undefined
 }
 
 /** Mixed narrow and wide glyphs, so two different faces measure differently. */
