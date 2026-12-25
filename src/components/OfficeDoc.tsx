@@ -109,7 +109,8 @@ export interface OfficeDocProps {
   fallbackFonts?: FallbackFontsOptions
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
-   * document (default off). Word documents only for now. Text is then measured and drawn the same in every browser,
+   * document (default off). Covers Word documents, PowerPoint slides, shape text and Excel cells, on sheet pages
+   * and in the interactive sheet viewer; charts and streamed sheets are not shaped. Text is then measured and drawn the same in every browser,
    * with Word's own kerning and ligature settings, whether or not the font is installed. The shaper (about 450 KB of
    * WebAssembly) loads with the first document that uses it. Keep the object's identity stable (`useMemo`): a new
    * object lays the document out again.
