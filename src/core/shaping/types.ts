@@ -45,6 +45,11 @@ export interface ShapeStyle {
   simpleFeatures?: string
   /** BCP 47 language of the text, for language-specific forms. */
   lang?: string
+  /**
+   * Space added after each cluster that advances, pt (negative tightens). Glyphs keep the forms they have unspaced,
+   * so joined scripts stay joined in shape and only move apart.
+   */
+  letterSpacingPt?: number
 }
 
 export type ShapeDirection = 'ltr' | 'rtl'
@@ -79,8 +84,11 @@ export interface TextShaper {
    * the bidi algorithm.
    */
   levels?(text: string, direction: ShapeDirection): Uint8Array | undefined
-  /** Fill the shaped glyphs with the context's fill style, left edge at `x` on the baseline `y`. */
-  paint(ctx: CanvasRenderingContext2D, shaped: ShapedText, x: number, y: number): void
+  /**
+   * Draw the shaped glyphs, left edge at `x` on the baseline `y`: filled with the context's fill style, or with
+   * `mode` `'stroke'` outlined with its stroke style and line settings.
+   */
+  paint(ctx: CanvasRenderingContext2D, shaped: ShapedText, x: number, y: number, mode?: 'fill' | 'stroke'): void
   /** The family's own line metrics; undefined when the shaper has no font for it. */
   fontBox(style: Pick<ShapeStyle, 'fontFamily' | 'bold' | 'italic' | 'fontSizePt'>): ShaperFontBox | undefined
   /** Ink extent of shaped text above and below the baseline, px. */

@@ -197,6 +197,9 @@ interface SearchOverlay extends PageOverlay {
  * while the ctx still carries the page transform, so rectangles are in page
  * coordinates.
  */
+/** With `shaping`: the pages were set without a shaper, because the engine did not load. */
+const shapingUnavailable = (p: PaintableArray): boolean => !!p.shapingDiagnostics?.some(d => d.kind === 'shaping-unavailable')
+
 function paintHighlights(ctx: CanvasRenderingContext2D, overlay: SearchOverlay, colors: Pick<CanvasColors, 'find' | 'find-active' | 'text-selection'> = {}): void {
   ctx.save()
   ctx.fillStyle = colors.find ?? 'rgba(255,214,0,.45)'
@@ -380,6 +383,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   ownerRef.current = owner
   const copyAllowed = useRef(allowCopy)
   copyAllowed.current = allowCopy
+  /** Whether the displayed pages got a shaper; undefined when they did not load at all. */
+  const displayShaped = useRef<{ owner: typeof owner; shaped: Promise<boolean | undefined> } | null>(null)
   useEffect(() => {
     let cancelled = false
     let lease: PaintableArray | undefined
@@ -388,7 +393,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setPages([])
     commit(IDENTITY)
     pending.current = 0
-    getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) }).then(p => {
+    const loading = getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+    // The search index sets its text the way these pages did: with the shaper, or without it when it did not load.
+    displayShaped.current = { owner, shaped: shaping ? loading.then(p => !shapingUnavailable(p), () => undefined) : Promise.resolve(false) }
+    loading.then(p => {
       if (cancelled) { p.dispose(); return }
       lease = p
       setPages(p)
@@ -720,7 +728,15 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       try {
         // Own a consumer even when pages already exist: recording awaits its
         // canvas and may outlive the viewer that owns those page closures.
-        const paintables = fallback = await getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+        // Text the index measures one way and the page draws another puts highlights and clicks off the glyphs,
+        // so the index follows what the display got: no shaper there, none here; a shaper there, one more try here.
+        const shaped = shaping ? (displayShaped.current?.owner === owner ? await displayShaped.current.shaped : undefined) : false
+        const load = () => getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping && shaped !== false ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+        let paintables = fallback = await load()
+        if (shaped && shapingUnavailable(paintables)) {
+          paintables.dispose()
+          paintables = fallback = await load()
+        }
         const built = await buildTextIndex(paintables)
         if (ownerRef.current === owner) { indexRef.current = built; indexOwnerRef.current = owner }
         return built
@@ -874,7 +890,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     if (e.owner !== owner) { e.owner = owner; e.n++ }
     bridgeRef.current = {
       epoch: e.n, document, copyAllowed: () => copyAllowed.current, pageCount: () => pages.length,
-      current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
+      current: () => trackingRef.current?.current ?? 0, viewPage: () => trackingRef.current?.pageNow() ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
       show: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),

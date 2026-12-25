@@ -36,6 +36,8 @@ export interface ContentPaintAssets {
   fallbackFonts?: import('../core/fonts/fallback').FallbackFontsOptions
   /** Optional embedded font resolver for mapping families to registered aliases. */
   resolveFont?: import('../core/fonts/register').FontResolver
+  /** False for a Word document whose settings turn OpenType features off (`DocxDocument.openTypeFeatures`): read by shaped text boxes. */
+  openTypeFeatures?: false
   /** The chart context a synchronous paint charges its chart construction to (spec 6.4; A1a). */
   chartContext?: import('../charts/context').ChartDocumentContext
 }
