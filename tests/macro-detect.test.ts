@@ -161,11 +161,18 @@ describe('Excel 4.0 macro sheets in the paged (large-file) import', () => {
       expect(await session.done).toMatchObject({ kind: 'complete' })
       return { session, keys }
     }
-    const { session, keys } = await run(bytes)
+    const mixed = await asVariant(bytes, 'xlsm', { signed: true, parts: {
+      'xl/drawings/drawing1.xml': '<xdr:wsDr><xdr:sp macro="Refresh"/></xdr:wsDr>',
+    } })
+    const { session, keys } = await run(mixed)
+    expect(session.workbook.macros).toEqual((await parse(mixed)).macros)
+    expect((await run(bytes)).session.workbook.macros).toEqual((await parse(bytes)).macros)
     const tab = session.workbook.sheets.find(s => s.name === 'Macro1')!
     expect(tab).toMatchObject({ kind: 'other', state: 'complete' })
     expect(session.workbook.diagnostics).toContainEqual(expect.objectContaining({ code: 'macro-sheet', partId: 'xl/macrosheets/sheet1.xml' }))
     // No page was stored for it: the same records as the workbook without the macro sheet.
-    expect(keys.length).toBe((await run(await xlsx())).keys.length)
+    const plain = await run(await xlsx())
+    expect(plain.session.workbook.macros).toBeUndefined()
+    expect(keys.length).toBe(plain.keys.length)
   })
 })

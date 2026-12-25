@@ -10,8 +10,8 @@ yet; server strips and says so). Stage 2 is not started. "Where the code stands"
 - A macro sheet was found to be read as a worksheet (its macro formulas shown as cells and passed to the formula
   engine). It is now an empty tab with a `macro-sheet` diagnostic, in the resident parser and the paged importer.
 - The macro line is not dismissible; it uses the existing notice line. `macroNotice={false}` hides it.
-- A large workbook opened in the paged worker does not report `macros` (its macro sheets are still left empty).
-  Open follow-up.
+- The paged worker now returns the same macro report as the resident parser. Its shell document drives the
+  interactive notice and `onMacros` once per open. Macro sheet tabs remain empty.
 
 **Goal:** A macro-enabled Office file opens exactly like its macro-free sibling, the viewer says that it carries
 macros, a host can read what is there, and nothing in it ever runs.

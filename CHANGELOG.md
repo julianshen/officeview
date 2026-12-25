@@ -19,6 +19,7 @@ in git history.
 
 ### Changed
 
+- Large workbooks opened in the paged worker now report macros through the interactive notice and `onMacros`.
 - **An Excel 4.0 macro sheet is no longer read as a worksheet.** Its tab stays, empty, with a `macro-sheet` diagnostic; before, its macro formulas were shown as cells and reached the formula engine.
 
 ### Fixed

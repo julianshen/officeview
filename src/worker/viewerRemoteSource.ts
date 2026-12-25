@@ -141,6 +141,7 @@ export type RemoteCommit =
   | { kind: 'stale' | 'cancelled' | 'incomplete' }
   | { kind: 'error'; message: string }
 export interface RemoteOpen {
+  readonly macros?: import('../core/macros').MacroInfo[]
   docId: string
   valuePolicy: ValuePolicy
   sheets: readonly { sheetId: string; name: string }[]
@@ -176,7 +177,7 @@ export async function openRemoteWorkbook(client: ViewerClient, docId: string, bl
     }
     layouts.set(sheet.sheetId, active.result.layout)
   }
-  return { docId, valuePolicy, sheets, diagnostics: open.diagnostics, layouts, profile, ...(hasFormulaCellsOutsidePivots !== undefined ? { hasFormulaCellsOutsidePivots } : {}), ...(formatting ? { formatting } : {}) }
+  return { docId, valuePolicy, sheets, macros: open.result.macros, diagnostics: open.diagnostics, layouts, profile, ...(hasFormulaCellsOutsidePivots !== undefined ? { hasFormulaCellsOutsidePivots } : {}), ...(formatting ? { formatting } : {}) }
 }
 
 export class RemoteWorkbook implements WorkbookSource {
