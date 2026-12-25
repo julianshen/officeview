@@ -104,6 +104,38 @@ describe('drawing text shaped with HarfBuzz', () => {
     expect(doc.slides[0].shapes[0].textBody!.paragraphs[0].runs[0].kernFromPt).toBe(12)
   })
 
+  it('judges kerning at the size the text is set in, with an adapter\'s other settings', async () => {
+    const { shaper } = await loadShaper(carlito)
+    const { ctx } = canvas(), measure = createTextBodyMeasurer(ctx, withAttachedShaper(plain, shaper))
+    const at = (fontSizePt: number, extra: Partial<DrawingTextRun> = {}) => measure('AVATAR', run('AVATAR', { fontSizePt, ...extra })).width / fontSizePt
+    const word = { kernFromPt: 20, shapingFeatures: 'liga=0,clig=0,hlig=0,dlig=0,calt=0' }
+    // The same run shrunk by autofit from 24 pt to 12 pt falls below its threshold and is no longer kerned.
+    expect(at(24, word)).toBeLessThan(at(24) - 0.05)
+    expect(at(12, word)).toBeCloseTo(at(12), 6)
+  })
+
+  it('keeps text the shaper cannot set apart from the text it can', async () => {
+    const { shaper } = await loadShaper(carlito)
+    const resolve = withAttachedShaper(plain, shaper), { ctx, texts } = canvas()
+    const text = body([run('ABC \u{1F600} DEF')])
+    const measure = createTextBodyMeasurer(ctx, resolve)
+    const segments = layoutTextBody(text, 600, 200, measure).lines[0].segments
+    expect(segments.map(segment => [segment.text, measure.shapes!(segment.text, segment.style)])).toEqual([['ABC ', true], ['\u{1F600}', false], [' DEF', true]])
+    // Each piece has the width of whoever sets it, so the line is as wide as the wrap check took it to be.
+    for (const segment of segments) expect(segment.width).toBeCloseTo(measure(segment.text, segment.style).width, 6)
+    paintTextBody(text, ctx, 0, 0, 600, 200, resolve)
+    expect(texts).toEqual(['\u{1F600}'])
+  })
+
+  it('shapes the same after the cache has turned over its glyph budget', async () => {
+    const { shaper } = await loadShaper(carlito)
+    const style = { fontFamily: 'Calibri', fontSizePt: 12, bold: false, italic: false }
+    const first = shaper!.shape('AVATAR', style)!.width
+    // Sixty distinct lines of twenty thousand glyphs: more than the cache may hold.
+    for (let line = 0; line < 60; line++) expect(shaper!.shape(`${line} `.padEnd(20000, 'ab'), style)!.width).toBeGreaterThan(0)
+    expect(shaper!.shape('AVATAR', style)!.width).toBe(first)
+  })
+
   it('adds character spacing after each cluster, measured and drawn alike', async () => {
     const { shaper } = await loadShaper(carlito)
     const resolve = withAttachedShaper(plain, shaper), { ctx, texts, ink } = canvas()

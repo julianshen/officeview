@@ -20,6 +20,8 @@ const SYNTHETIC_SLANT = 0.2
 const SYNTHETIC_BOLD_EM = 1 / 28
 /** Shaped pieces and glyph outlines kept per shaper. */
 const SHAPE_CACHE = 20000
+/** Glyphs the shape cache may hold in all: a layout that measures ever longer prefixes of a long line fills few entries with many glyphs. */
+const SHAPE_CACHE_GLYPHS = 1_000_000
 const OUTLINE_CACHE = 8192
 /** Fonts and bytes one shaper accepts; more are refused with a diagnostic. */
 export const SHAPING_LIMITS = { faces: 128, bytesPerFace: 64 * 1024 * 1024 } as const
@@ -211,6 +213,8 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     return parsed
   }
   const cache = new Map<string, Shaped | null>()
+  let cachedGlyphs = 0
+  const glyphsOf = (shaped: Shaped | null | undefined): number => shaped ? shaped.parts.reduce((sum, part) => sum + part.ids.length, 0) : 0
 
   /** Shape in em units. Null when some character has no font here or a glyph is a colour glyph. */
   const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection | Uint8Array, primary: UsedFace): Shaped | null => {
@@ -283,8 +287,15 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     let shaped = cache.get(key)
     if (shaped === undefined) {
       shaped = shapeEm(text, style, direction, primary)
-      if (cache.size >= SHAPE_CACHE) cache.delete(cache.keys().next().value!)
-      cache.set(key, shaped)
+      cachedGlyphs += glyphsOf(shaped)
+      // Oldest out, by entries and by the glyphs they hold; a shape too large for the budget alone is not kept.
+      while (cache.size && (cache.size >= SHAPE_CACHE || cachedGlyphs > SHAPE_CACHE_GLYPHS)) {
+        const oldest = cache.keys().next().value!
+        cachedGlyphs -= glyphsOf(cache.get(oldest))
+        cache.delete(oldest)
+      }
+      if (cachedGlyphs <= SHAPE_CACHE_GLYPHS) cache.set(key, shaped)
+      else cachedGlyphs -= glyphsOf(shaped)
     }
     if (!shaped) return undefined
     // Spacing is added to the cached shape, as advances are scaled: the glyphs chosen do not depend on either.
@@ -352,7 +363,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
   const shaper: TextShaper = {
     covers: style => !!faceFor(style.fontFamily, style.bold, style.italic),
     shape, paint, fontBox, inkBox, levels: levelsOf,
-    dispose: () => { families.clear(); used.clear(); cache.clear(); featureLists.clear() },
+    dispose: () => { families.clear(); used.clear(); cache.clear(); cachedGlyphs = 0; featureLists.clear() },
   }
   return { shaper, diagnostics }
 }

@@ -31,8 +31,9 @@ export interface DrawingTextStyle {
   /** `kern`: pairs are kerned from this size up, pt. Absent or 0: never (DrawingML's default). Used by the shaper only. */
   kernFromPt?: number
   /**
-   * OpenType settings for Latin, Greek and Cyrillic text (`kern=1,liga=0`), given by an adapter whose source has its
-   * own (a Word run in a text box). Takes the place of `kernFromPt` and the defaults. Used by the shaper only.
+   * OpenType settings other than kerning for Latin, Greek and Cyrillic text (`liga=1,onum`), given by an adapter whose
+   * source has its own (a Word run in a text box). Takes the place of the defaults; kerning stays with `kernFromPt`,
+   * judged at the size the text is finally set in. Used by the shaper only.
    */
   shapingFeatures?: string
   language?: string

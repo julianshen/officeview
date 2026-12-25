@@ -146,6 +146,14 @@ fallback to the canvas as Word text.
 - **Outline and fills.** `TextShaper.paint(..., 'stroke')` strokes the glyph paths for `textOutline`. Gradient and
   pattern fills, shadows and highlights are canvas state and apply to the filled paths as they did to `fillText`.
 - **Bullets** are shaped when the bullet's run style has a font.
+- **Word text boxes** carry the Word run's own settings: its `w:kern` threshold as `kernFromPt`, and its ligature,
+  number and stylistic settings as `shapingFeatures`, under the document's `enableOpenTypeFeatures` setting.
+  Kerning is judged at the size the text is finally set in, since autofit may shrink it.
+- **Shaped and canvas text stay separate segments.** The layout joins the pieces of a run into one segment; a piece
+  the shaper cannot set (an emoji) would pull the whole segment onto the canvas at a width the wrap check never
+  measured. `MeasureText.shapes` tells the layout which is which, and it joins only like with like.
+- **Cache budget.** The layout measures ever longer prefixes of a line, so the shape cache is bounded by the glyphs
+  it holds (1,000,000) as well as by entries.
 - **Warped text is not shaped.** A text warp is drawn from a canvas raster of the run. A body with an effective
   warp is measured by the canvas measurer (`MeasureText.canvas`) and painted by the canvas, both keyed on
   `effectiveTextWarp(body)`.

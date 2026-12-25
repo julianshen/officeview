@@ -127,7 +127,8 @@ function shapedDrawingText(shaper: TextShaper | undefined, text: string, style: 
   const fontSizePt = style.fontSizePt ?? 12
   return shaper.shape(canvasText(text), {
     fontFamily: style.fontFamily ?? 'Calibri', fontSizePt, bold: !!style.bold, italic: !!style.italic,
-    simpleFeatures: style.shapingFeatures ?? `kern=${style.kernFromPt && fontSizePt >= style.kernFromPt ? 1 : 0},liga=0,clig=0,hlig=0,dlig=0,calt=0`,
+    // Kerning is judged here, at the size the text is set in: autofit may have shrunk it below the run's threshold.
+    simpleFeatures: `kern=${style.kernFromPt && fontSizePt >= style.kernFromPt ? 1 : 0},${style.shapingFeatures ?? 'liga=0,clig=0,hlig=0,dlig=0,calt=0'}`,
     ...(style.language ? { lang: style.language } : {}),
     ...(style.characterSpacingPt ? { letterSpacingPt: style.characterSpacingPt } : {}),
   })
@@ -147,6 +148,7 @@ export function createTextBodyMeasurer(ctx: CanvasRenderingContext2D, resolveFon
     return { width: shaped.width, ascent: ink.ascent, descent: ink.descent, normalHeight: box ? box.ascent + box.descent : ink.ascent + ink.descent }
   }
   measure.canvas = canvas
+  measure.shapes = (text, style) => !!shapedDrawingText(shaper, text, style)
   return measure
 }
 function createCanvasTextBodyMeasurer(ctx: CanvasRenderingContext2D, resolveFont: FontResolver): MeasureText {
