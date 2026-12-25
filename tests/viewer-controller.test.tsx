@@ -337,7 +337,7 @@ describe('legacy controller', () => {
   test('search sets the visible find state', async () => {
     const ui = await mount()
     const result = await ui.c.search('beta')
-    expect((ui.getByRole('searchbox') as HTMLInputElement).value).toBe('beta')
+    expect((await ui.findByRole('searchbox') as HTMLInputElement).value).toBe('beta')
     const total = findMatches(await indexOf(), 'beta').length
     expect(total).toBe(25)
     if ('error' in result) throw new Error(result.message)
@@ -369,7 +369,7 @@ describe('legacy controller', () => {
 
   test('empty query', async () => {
     const ui = await mount()
-    const box = ui.getByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
     fireEvent.change(box, { target: { value: 'gamma' } })
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
     expect(await ui.c.search('  ')).toMatchObject({ error: 'empty-query' })
@@ -397,7 +397,7 @@ describe('legacy controller', () => {
   test('showMatch after the person retyped the query', async () => {
     const ui = await mount()
     await ui.c.search('beta')
-    const box = ui.getByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
     fireEvent.change(box, { target: { value: 'omega' } })
     await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe('1 of 1'))
     expect(await ui.c.showMatch(3)).toMatchObject({ error: 'search-changed' })
@@ -544,7 +544,7 @@ describe('legacy controller', () => {
 
   test('the person typing while a controller search waits for the viewer resolves search-changed', async () => {
     const ui = await mount()
-    const box = ui.getByRole('searchbox') as HTMLInputElement
+    const box = await ui.findByRole('searchbox') as HTMLInputElement
     let calls = 0
     // The second "omega" search is the viewer's own, made after the controller's query is shown.
     h.onFind = (q) => { if (q === 'omega' && ++calls === 2) fireEvent.change(box, { target: { value: 'gamma' } }) }
