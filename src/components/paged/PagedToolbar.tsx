@@ -97,6 +97,7 @@ const isInput = (t: unknown): t is HTMLInputElement => (t as Element | null)?.ta
 /**
  * The zoom slider (Precision Paper §5 `ov-slider`): the viewer's own range, 100% to its maximum, in 10% steps, with a
  * tick at each 100%. It sets the same zoom the buttons step through; arrow keys step it as on any native range.
+ * `appearance: auto` brings back the native track and ticks, which the theme root's reset removes.
  */
 function ZoomSlider({ zoom, max, onZoomTo }: { zoom: number; max: number; onZoomTo(zoom: number): void }): ReactElement {
   const id = useId()
@@ -105,7 +106,7 @@ function ZoomSlider({ zoom, max, onZoomTo }: { zoom: number; max: number; onZoom
     <>
       <input type="range" data-ov-control="zoom-slider" aria-label="Zoom" min={100} max={max * 100} step={10} value={Math.min(max * 100, Math.max(100, percent))} aria-valuetext={`${percent}%`} list={id}
         onChange={(e) => onZoomTo(Number(e.target.value) / 100)}
-        className={`ov:w-28 ov:h-(--ov-control-height) ov:my-0 ov:mx-1 ov:p-0 ov:border-0 ov:bg-transparent ov:text-ring ov:accent-ring ov:cursor-pointer ov:shrink-0 ov:rounded-item ${focusRing}`} />
+        className={`ov:w-28 ov:h-(--ov-control-height) ov:my-0 ov:mx-1 ov:p-0 ov:border-0 ov:bg-transparent ov:appearance-auto ov:text-ring ov:accent-ring ov:cursor-pointer ov:shrink-0 ov:rounded-item ${focusRing}`} />
       <datalist id={id}>{Array.from({ length: Math.floor(max) }, (_, i) => <option key={i} value={(i + 1) * 100} />)}</datalist>
     </>
   )
