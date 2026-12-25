@@ -352,11 +352,24 @@ describe('legacy controller', () => {
     const ui = await mount()
     const events: ViewerEvent[] = []
     const off = ui.c.on((e) => events.push(e))
-    await ui.c.goTo({ page: 1 })
-    await scrollTo(ui.region, ui.region.scrollTop)
-    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' }))
-    await scrollTo(ui.region, PAD + offsets.top[2])
-    await waitFor(() => expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' }))
+    // The chrome installs tracking in an effect. Drain its initial frame, then
+    // drive the tracking frames inside act, before goTo's settle deadline.
+    await ui.findByRole('searchbox')
+    await frame()
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      const move = ui.c.goTo({ page: 1 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+      expect(ui.region.scrollTop).toBe(PAD + offsets.top[1])
+      expect(events).toContainEqual({ type: 'navigate', page: 1, source: 'controller' })
+      expect(await move).toMatchObject({ page: 1 })
+      ui.region.scrollTop = PAD + offsets.top[2]
+      fireEvent.scroll(ui.region)
+      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+      expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' })
+    } finally {
+      vi.useRealTimers()
+    }
     fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'omega' } })
     await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' }))
     await ui.c.search('gamma')
