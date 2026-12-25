@@ -157,8 +157,10 @@ export class Parser {
           expecting = false
         }
       } else if (w === '.') {
-        // `Helper .Value` passes a With member as an implicit argument.
-        if (this.receiver && s.start[t] !== s.end[t - 1]) s.fail('Unsupported', 'implicit argument', t)
+        // After a space, the dot starts a With member: `Helper .Value` passes
+        // it as an implicit argument. It never continues the operand before it.
+        if (s.start[t] !== s.end[t - 1])
+          s.fail(this.receiver ? 'Unsupported' : 'Syntax', this.receiver ? 'implicit argument' : 'member outside With', t)
         this.t++
         const base = values[--size]
         push(s.node(Tag.Member, this.name(), base), s.depth[base] + 1)
