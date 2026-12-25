@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D6 acceptance workbooks. Expected values were written from the
+// D1–D7 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -412,6 +412,67 @@ const basketInput = (qty: number): Cells => ({
   A1: 'Sets', B1: 'Total', C1: 'With tax', A2: qty, B2: -1, C2: -99,
 })
 
+const transactions: Workflow = {
+  workflow: 'B9', entry: 'Process', target: { button: 'Process batch' }, formulas: { E2: 'C2*2' },
+  source: lines(
+    'Sub Process()',
+    'Dim amounts() As Currency',
+    'Dim n As Long',
+    'Dim i As Long',
+    'Dim total As Currency',
+    'n = Cells(2, 1).Value',
+    'If n > 0 Then',
+    'ReDim amounts(1 To n)',
+    'For i = 1 To n',
+    'amounts(i) = CCur(Cells(i + 2, 1).Value)',
+    'Next i',
+    'End If',
+    'ReDim Preserve amounts(1 To n + 1)',
+    'For i = 1 To n',
+    'total = total + amounts(i)',
+    'Next i',
+    'amounts(n + 1) = total',
+    'Range("C2").Value2 = amounts(n + 1)',
+    'Range("D2").Value = UBound(amounts)',
+    'Erase amounts',
+    'End Sub',
+  ),
+}
+const transactionsInput = (amounts: readonly number[]): Cells => ({
+  A1: 'Amount', C1: 'Total', D1: 'Rows including total', E1: 'Double',
+  A2: amounts.length, ...Object.fromEntries(amounts.map((value, index) => ['A' + (index + 3), value])),
+  C2: -1, D2: -1, E2: -99, F2: 7,
+})
+
+const table: Workflow = {
+  workflow: 'F9', entry: 'TableTotal', target: { cell: 'B2' }, formulas: { B2: 'TableTotal(A2)', C2: 'B2+5' },
+  source: lines(
+    'Function TableTotal(ByVal qty As Long) As Currency',
+    'Dim t() As Currency',
+    'Dim i As Long',
+    'Dim total As Currency',
+    'If qty > 0 Then',
+    'ReDim t(1 To 2, 1 To qty)',
+    'For i = 1 To qty',
+    't(1, i) = 2.5@',
+    't(2, i) = 0.5@',
+    'Next i',
+    'End If',
+    'ReDim Preserve t(1 To 2, 1 To qty + 1)',
+    't(1, qty + 1) = 10@',
+    't(2, qty + 1) = 1@',
+    'For i = 1 To qty + 1',
+    'total = total + t(1, i) + t(2, i)',
+    'Next i',
+    'Erase t',
+    'TableTotal = total',
+    'End Function',
+  ),
+}
+const tableInput = (qty: number): Cells => ({
+  A1: 'Sets', B1: 'Total', C1: 'With tax', A2: qty, B2: -1, C2: -99,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -500,6 +561,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(basket, 'seven', basketInput(7), { B2: 245 }),
   define(basket, 'credit', basketInput(-3), { B2: -105 }),
   define(basket, 'dozen', basketInput(12), { B2: 420 }),
+
+  define(transactions, 'ordinary', transactionsInput([125, 80, 49]), { C2: 254, D2: 4 }),
+  define(transactions, 'cents', transactionsInput([19.95, 8.04, 3.5]), { C2: 31.49, D2: 4 }),
+  define(transactions, 'credits', transactionsInput([0, -12.5]), { C2: -12.5, D2: 3 }),
+  define(transactions, 'zero', transactionsInput([]), { C2: 0, D2: 1 }),
+
+  define(table, 'zero', tableInput(0), { B2: 11 }),
+  define(table, 'one', tableInput(1), { B2: 14 }),
+  define(table, 'four', tableInput(4), { B2: 23 }),
+  define(table, 'nine', tableInput(9), { B2: 38 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

@@ -3,6 +3,7 @@
 // half-open UTF-8 byte offsets, never excerpts of document text.
 export const LIMIT = {
   memory: 16 * 1024 * 1024, source: 1024 * 1024, tokens: 50_000, nodes: 20_000,
+  arrayElements: 4096, arrayStorage: 8192,
   depth: 64, steps: 100_000, string: 32 * 1024, modules: 256, frames: 32,
 } as const
 

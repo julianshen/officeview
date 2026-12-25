@@ -1,7 +1,8 @@
 import { currencyLiteral } from './currency'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
-import { ArrayOp, LOCALS, Program, STACK, STRIDE } from './program'
+import { LocalArrays } from './arrays'
+import { LOCALS, Program, STACK, STRIDE } from './program'
 
 export interface Effects {
   message(text: string, t: number): void
@@ -22,32 +23,22 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
   // Map each bound local to its storage slot. A forwarded reference points
   // straight to its owner, never to another mapping or to an expression slot.
   const locations = s.words(LIMIT.frames * LOCALS)
-  // Arrays grow down from the end of the existing scalar arena. Restore
-  // the cursor on return. Slots 57344..65535 are above the worksheet's
-  // last sheet-name slot (35000 + 16384 + 255).
-  const cursors = s.words(LIMIT.frames)
-  let cursor = values.type.length
+  const arrays = new LocalArrays(program, values)
   function local(offset: number, owner = frame) {
     return locations[owner * LOCALS + offset]
   }
   function initialize(id: number) {
     const offset = program.slot[id], slot = base + offset
-    const size = program.count[id], t = s.token[id]
-    if (size) {
-      if (cursor - size < values.type.length - 8192) s.fail('Limit', 'array storage', t)
-      s.spend(t, size)
-      cursor -= size
-      locations[frame * LOCALS + offset] = cursor
-      for (let i = 0; i < size; i++) values.put(cursor + i, program.locals[id], 0, t)
-    } else {
+    if (program.array[id]) arrays.declare(frame, id)
+    else {
       locations[frame * LOCALS + offset] = slot
-      values.put(slot, program.locals[id], 0, t)
+      values.put(slot, program.locals[id], 0, s.token[id])
     }
   }
   function enter(proc: number, args: number, valueCount: number, actual: number) {
     const t = s.token[proc]
     if (++frame >= LIMIT.frames) s.fail('Limit', 'call frames', t)
-    cursors[frame] = cursor
+    arrays.enter(frame)
     procedures[frame] = proc
     destinations[frame] = args
     loops[frame] = 0
@@ -86,61 +77,16 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     }
     pc = s.next[proc]
   }
-  function subscript(slot: number, t: number, arg: number) {
-    if (values.type[slot] === Kind.Double && program.minimumLong(arg)) return -2147483648
-    if (values.type[slot] !== Kind.Long) s.fail('Unsupported', 'array index type', t)
-    return values.value[slot]
-  }
-  function arrayOperation(id: number, decl: number, slot: number, t: number) {
-    const op = s.flags[id], first = s.c[decl], second = s.next[first]
-    if (op === ArrayOp.Lower || op === ArrayOp.Upper) {
-      const rank = program.count[id] ? subscript(slot, t, s.next[s.b[id]]) : 1
-      const d = rank === 1 ? first : rank === 2 ? second : 0
-      if (!d) s.fail('Runtime', 'array dimension', t)
-      values.put(slot, Kind.Long, op === ArrayOp.Lower ? s.a[d] : s.b[d], t)
-      return 0
-    }
-    let offset = 0
-    for (let d = first, i = slot, arg = s.b[id]; d; d = s.next[d], i++, arg = s.next[arg]) {
-      s.spend(t)
-      const n = subscript(i, t, arg)
-      if (n < s.a[d] || n > s.b[d]) s.fail('Runtime', 'array subscript', t)
-      offset = offset * (s.b[d] - s.a[d] + 1) + n - s.a[d]
-    }
-    const element = local(program.slot[decl]) + offset
-    if (op === ArrayOp.Write) return element
-    values.copy(slot, element, t)
-    return 0
-  }
-  // Reuse the counted-loop slots. The iterator index never comes from
-  // the control variable, which the loop body can change.
+  // A counter separate from the control variable survives body assignments.
   function each(start: number, loop: number, index: number, t: number) {
     const decl = program.array[start]
-    if (decl ? index >= program.count[decl] : !effects.advance(start, base, index)) {
-      // MS-VBAL 5.4.2.4: normal completion leaves the last element
-      // in the variable even if the body reassigned it. Exit For bypasses
-      // this path. Both storage orders end at the same nonempty slot.
-      if (decl) {
-        s.spend(t)
-        values.copy(local(program.slot[start]), local(program.slot[decl]) + program.count[decl] - 1, t)
-      }
+    const more = decl ? arrays.visit(frame, decl, index, local(program.slot[start]), t)
+      : effects.advance(start, base, index)
+    if (!more) {
       loops[frame]--
       return s.next[s.jump[start]]
     }
     values.put(loop, Kind.Long, index, t)
-    if (decl) {
-      s.spend(t)
-      const first = s.c[decl], second = s.next[first]
-      let offset = index
-      if (second) {
-        // VBA advances the first subscript fastest. Indexed storage
-        // keeps the second subscript contiguous.
-        const rows = s.b[first] - s.a[first] + 1
-        const cols = s.b[second] - s.a[second] + 1
-        offset = (index % rows) * cols + Math.floor(index / rows)
-      }
-      values.copy(local(program.slot[start]), local(program.slot[decl]) + offset, t)
-    }
     return s.next[start]
   }
   function testFor(start: number, slot: number, loop: number, t: number) {
@@ -240,7 +186,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         returnPc[frame] = parent
         continue dispatch
       }
-      if (program.array[id]) target = arrayOperation(id, program.array[id], sp, token)
+      if (program.array[id]) target = arrays.operation(frame, id, sp, token)
       else if (program.member[id]) effects.member(id, program.member[id], sp, base)
       else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
       else if (kind === Tag.Call && s.flags[id])
@@ -281,6 +227,9 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         next = s.a[pc]
         break
       case Tag.With: case Tag.EndWith: break // receiver captured by the bound expression
+      case Tag.ReDim: case Tag.Erase:
+        arrays.change(frame, pc, first)
+        break
       case Tag.Each:
         next = each(pc, base + LOCALS + 2 * loops[frame]++, 0, t)
         break
@@ -315,7 +264,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
         else values.put(dest, Kind.Empty, 0, t)
         if (!frame) return
-        cursor = cursors[frame]
+        arrays.leave(frame)
         next = returnPc[frame--]
         base -= STRIDE
         break

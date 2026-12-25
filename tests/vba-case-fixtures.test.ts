@@ -10,10 +10,10 @@ import hashes from './helpers/vba-case-hashes.json'
 
 it('pins every workbook once and counts workflow families separately for each track', () => {
   expect(VBA_CASES.map(item => item.id).sort()).toEqual(Object.keys(hashes).sort())
-  for (const [track, inputs] of [['B', 32], ['F', 36]] as const) {
+  for (const [track, inputs] of [['B', 36], ['F', 40]] as const) {
     const cases = VBA_CASES.filter(item => ('button' in item.target ? 'B' : 'F') === track)
     expect(cases).toHaveLength(inputs)
-    expect(new Set(cases.map(item => item.workflow))).toEqual(new Set(Array.from({ length: 8 }, (_, i) => track + (i + 1))))
+    expect(new Set(cases.map(item => item.workflow))).toEqual(new Set(Array.from({ length: 9 }, (_, i) => track + (i + 1))))
   }
 })
 
