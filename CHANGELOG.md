@@ -12,8 +12,18 @@ in git history.
 
 ### Added
 
+- **Inspect VBA source** with the local viewer’s Macros button. Protected projects are withheld.
+
 - **`shaping` now covers charts.** With `shaping` on, the text of a chart in a Word document, a slide or a sheet (paged or in the interactive viewer) is measured and drawn by HarfBuzz in the fonts given: titles, axis titles and tick labels, data labels, legends, trendline labels and the labels of the newer chart kinds (treemap, sunburst, funnel). The chart is laid out with the same widths it is drawn with, so labels fit and centre as measured. Chart text is set without kerning or ligatures; text in a family the shaper has no font for, or with a character its fonts lack, stays with the browser.
 - **`shaping` now covers the interactive sheet viewer (`interactiveSheets`).** Cell text, shapes and text boxes in the interactive viewer, resident and worker-backed, are measured and drawn by HarfBuzz in the fonts given, as on the sheet pages: the grid, double-click auto-fit of a column or row, and the viewer's print pages all use the same shaper, so a width that was measured is the width that is drawn. The viewer loads one shaper per workbook, with smaller caches than a painted page uses, and charges its fonts and caches to the viewer's main-thread memory budget; a shaper that does not fit is not used, the browser draws the text as before, and the viewer's load notices say so. Streamed workbooks, whose tiles are painted by the server, are not shaped.
+
+### Changed
+
+- Large workbooks opened in the paged worker now report macros through the interactive notice and `onMacros`, including after fallback to compatibility mode. Import progress includes the macro scan.
+
+### Fixed
+
+- The page viewer now attributes a delayed navigation event to the controller while `goTo` is still waiting for that page.
 
 ## [0.14.0] - 2026-12-25
 

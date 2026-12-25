@@ -144,8 +144,26 @@ describe('a formula that calls a VBA function', () => {
   })
 })
 
-describe('Excel 4.0 macro sheets in the paged (large-file) import', () => {
-  it('stay empty tabs with a diagnostic', async () => {
+describe('Macro detection in the paged (large-file) import', () => {
+  it('counts the signature and binding scans in paged import progress', async () => {
+    const { openImportSession } = await import('../src/xlsx/storage/pagedImport')
+    const bytes = await asVariant(await xlsx(), 'xlsm', { signed: true, parts: {
+      'xl/drawings/drawing1.xml': '<xdr:wsDr><xdr:sp macro="Refresh"/></xdr:wsDr>',
+    } })
+    const progress: import('../src/xlsx/storage/importSession').ImportProgress[] = []
+    const session = await openImportSession({ kind: 'blob', blob: new Blob([bytes as BlobPart]) }, {
+      docId: 'progress', profile: 'D', onProgress: p => progress.push(p),
+    })
+    expect(await session.done).toMatchObject({ kind: 'complete' })
+    expect(session.workbook.macros?.[0]).toMatchObject({
+      signed: true, bindings: [{ where: 'xl/drawings/drawing1.xml', name: 'Refresh' }],
+    })
+    expect(progress.at(-1)?.phase).toBe('done')
+    expect(progress.at(-1)?.expandedTotal).toBe(progress.at(-1)?.expandedBytes)
+    for (const event of progress) expect(event.expandedBytes).toBeLessThanOrEqual(Number(event.expandedTotal))
+  })
+
+  it('keeps Excel 4.0 macro sheets as empty tabs with a diagnostic', async () => {
     const { openImportSession } = await import('../src/xlsx/storage/pagedImport')
     const { SourcePageStore, memoryPageBackend } = await import('../src/xlsx/storage/sourcePages')
     const bytes = await edit(await xlsx(), async zip => {
@@ -161,11 +179,18 @@ describe('Excel 4.0 macro sheets in the paged (large-file) import', () => {
       expect(await session.done).toMatchObject({ kind: 'complete' })
       return { session, keys }
     }
-    const { session, keys } = await run(bytes)
+    const mixed = await asVariant(bytes, 'xlsm', { signed: true, parts: {
+      'xl/drawings/drawing1.xml': '<xdr:wsDr><xdr:sp macro="Refresh"/></xdr:wsDr>',
+    } })
+    const { session, keys } = await run(mixed)
+    expect(session.workbook.macros).toEqual((await parse(mixed)).macros)
+    expect((await run(bytes)).session.workbook.macros).toEqual((await parse(bytes)).macros)
     const tab = session.workbook.sheets.find(s => s.name === 'Macro1')!
     expect(tab).toMatchObject({ kind: 'other', state: 'complete' })
     expect(session.workbook.diagnostics).toContainEqual(expect.objectContaining({ code: 'macro-sheet', partId: 'xl/macrosheets/sheet1.xml' }))
     // No page was stored for it: the same records as the workbook without the macro sheet.
-    expect(keys.length).toBe((await run(await xlsx())).keys.length)
+    const plain = await run(await xlsx())
+    expect(plain.session.workbook.macros).toBeUndefined()
+    expect(keys.length).toBe(plain.keys.length)
   })
 })

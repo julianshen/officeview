@@ -2,12 +2,14 @@
  * Macro detection for OOXML packages. A macro-enabled file is read exactly
  * like its macro-free sibling; this module only reports that macros are there
  * and what in the document points at one. Nothing here opens a VBA project or
- * evaluates a macro sheet, and nothing in officeview ever runs one.
+ * evaluates a macro sheet, and reporting a macro never triggers execution.
  *
  * A package without a VBA project or an Excel 4.0 macro sheet costs one
  * bounded read of the main part's relationships and no more.
  */
 import type { OfficePackage } from './zip'
+
+type MacroPackage = Pick<OfficePackage, 'has' | 'paths' | 'declaredSize' | 'prefixText'>
 
 export interface MacroBinding {
   /** The part that holds the reference, e.g. `xl/drawings/drawing1.xml`. */
@@ -74,7 +76,7 @@ function resolve(dir: string, target: string): string {
 }
 
 interface Rel { type: string; target: string }
-async function relsOf(pkg: OfficePackage, part: string): Promise<Rel[]> {
+async function relsOf(pkg: MacroPackage, part: string): Promise<Rel[]> {
   const slash = part.lastIndexOf('/')
   const path = `${part.slice(0, slash + 1)}_rels/${part.slice(slash + 1)}.rels`
   if (!pkg.has(path)) return []
@@ -117,7 +119,7 @@ const SCANS: Record<MacroHostKind, Scan[]> = {
   ],
 }
 
-async function bindingsOf(pkg: OfficePackage, kind: MacroHostKind): Promise<MacroBinding[]> {
+async function bindingsOf(pkg: MacroPackage, kind: MacroHostKind): Promise<MacroBinding[]> {
   const out: MacroBinding[] = []
   const seen = new Set<string>()
   const paths = pkg.paths()
@@ -146,7 +148,7 @@ async function bindingsOf(pkg: OfficePackage, kind: MacroHostKind): Promise<Macr
  * project is found through the main part's relationship (or, without one, at
  * its conventional path); macro sheets through the workbook's relationships.
  */
-export async function detectMacros(pkg: OfficePackage, kind: MacroHostKind): Promise<MacroInfo[] | undefined> {
+export async function detectMacros(pkg: MacroPackage, kind: MacroHostKind): Promise<MacroInfo[] | undefined> {
   const { dir, name } = MAIN[kind]
   const rels = await relsOf(pkg, `${dir}/${name}`)
   const found: MacroInfo[] = []

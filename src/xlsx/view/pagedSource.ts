@@ -2822,6 +2822,7 @@ export function createPagedWorkbookSource(session: PagedImportSession, options: 
       const status = valueStatus('cached', workbook.completeness === 'complete' ? workbook.loadEvaluatedFormulas : undefined)
       return Object.freeze([{ code: SAVED_VALUES_DIAGNOSTIC, message: status.message ?? SAVED_VALUES_STATUS }])
     },
+    macros: workbook.macros,
     sheets: Object.freeze(workbook.sheets.map(s => Object.freeze({ sheetId: s.sheetId, name: s.name }))),
     hasSparklines(sheetId) { return Boolean(find(sheetId).metadata.sparklineGroups?.length) },
     hasConditionalFormatting(sheetId) { return find(sheetId).metadata.hasConditionalFormatting === true },
