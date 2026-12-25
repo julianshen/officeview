@@ -30,7 +30,7 @@ OOXML/ODF bytes (zip) ──▶ OfficePackage (cached part reader)
 - Per-page `<canvas>` stacked in a native scroll container; native momentum scroll at fit, transform-pan while zoomed
 - `devicePixelRatio`-aware backing store (capped 3x); when zoomed, only *visible* pages re-render at the zoom-aware scale
 - `ResizeObserver` (with fallback) keeps page scale responsive to container width
-- Canvas 2D text layout via `measureText`; Word documents can opt in to [HarfBuzz shaping](#text-shaping-harfbuzz)
+- Canvas 2D text layout via `measureText`; Word documents, slides and shape text can opt in to [HarfBuzz shaping](#text-shaping-harfbuzz)
 
 This diagram describes the default page path. Opt-in XLSX sheet mode uses a
 resident/paged source and bounded viewport tiles; see the interactive viewer below.
@@ -758,7 +758,8 @@ equations fall back as above.
 
 By default the browser shapes text: officeview measures with `measureText` and draws with `fillText`. That
 always kerns and always sets standard ligatures, which Word does only when the document asks, and it depends
-on the fonts installed. `shaping` hands Word documents to [HarfBuzz](https://harfbuzz.github.io/) instead:
+on the fonts installed. `shaping` hands Word documents, PowerPoint slides and the text of shapes to
+[HarfBuzz](https://harfbuzz.github.io/) instead:
 
 ```tsx
 const shaping = useMemo(() => ({
@@ -786,11 +787,17 @@ const shaping = useMemo(() => ({
 - **What it leaves alone.** A browser cannot read installed font files, so text in a family with no font
   given stays with the browser, as does any piece holding a character none of the given fonts has (CJK,
   emoji) or a colour glyph. Each piece is measured and drawn the same way, so the two never disagree.
-- **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers. Text boxes and
-  shapes, PowerPoint, Excel and charts still use the browser. A left-to-right line holding an inline
-  picture orders each word but not the line, and text in a table cell with rotated text keeps the simpler
-  placement used without shaping. Glyph
-  outlines are not hinted.
+- **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers, text boxes and
+  shapes. PowerPoint: slide text, tables and diagrams as painted by `<OfficeFile>` and `getPaintables`.
+  Excel: cells, shapes and text boxes on the sheet pages and print pages painted by `<OfficeFile>` and
+  `getPaintables`; cell text is set without kerning or ligatures, as Excel sets it. The interactive sheet
+  viewer (`interactiveSheets`, worker-backed and streamed sheets), the slideshow player and charts still use
+  the browser. In shapes and slides, kerning follows the
+  run's `kern` size, character spacing is added between clusters (joined scripts keep their forms), and
+  outlined text is stroked along the glyph paths; WordArt that bends its text (a text warp) stays with the
+  browser. A left-to-right Word line holding an inline picture orders each word but not the line, and text
+  in a Word table cell with rotated text keeps the simpler placement used without shaping. Glyph outlines
+  are not hinted.
 - **Cost.** Off by default, and then nothing loads and no pixel moves. On, the shaper is a separate chunk
   (about 260 kB gzipped) that loads with the first document. Keep the options object's identity stable: a
   new object lays the document out again.
