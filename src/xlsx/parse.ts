@@ -1,5 +1,6 @@
 /** Parse XLSX parts into the XlsxDocument model. */
 import { detectMacros } from '../core/macros'
+import { checkWorkbook } from './vba/admission'
 import { cfKeyFontStyle } from './rowFont'
 import { admittedFormatCode } from './formatCodeLimit'
 import type { OfficePackage } from '../core/zip'
@@ -593,6 +594,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   resolveWorkbookSparklines(sheets, { cached: options.valuePolicy === 'cached' })
   const macros = await detectMacros(pkg, 'xlsx')
   if (macros) doc.macros = macros
+  if (macros) await checkWorkbook(doc, pkg, workbook)
   return doc
 }
 

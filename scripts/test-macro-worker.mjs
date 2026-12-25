@@ -19,20 +19,29 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
       w.write(+pure); w.write(0); w.string(name)
       w.write(1); w.string(source, 1048576)
       w.write(args.length); for (const value of args) w.scalar(value)
+      if (!pure) {
+        w.write(workbook.length); w.write(0)
+        for (const [name, cells] of workbook) {
+          w.string(name); w.write(cells.length)
+          for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
+        }
+      }
     })
     if (cancel) controller.abort()
     const r = await result, messages = []
     while (r.uint() === 1) messages.push(r.text(1024))
     const value = r.value()
+    const changes = []
+    for (let n = r.uint(); n; n--) changes.push([r.uint(), r.uint(), r.uint(), r.value()])
     r.done()
-    output.textContent = JSON.stringify({messages, value})
+    output.textContent = JSON.stringify({messages, value, ...(changes.length ? {changes} : {})})
   } catch (e) { output.textContent = e.message }
 }
 </script>`
@@ -64,7 +73,7 @@ try {
   const output = page.locator('output')
   let tests = 0
   async function check(source, expected, options = {}) {
-    await page.locator('textarea').fill(JSON.stringify({ source, name: 'Main', pure: false, args: [], enabled: true, ...options }))
+    await page.locator('textarea').fill(JSON.stringify({ source, name: 'Main', pure: false, args: [], workbook: [['Data', []]], enabled: true, ...options }))
     await output.evaluate(el => { el.textContent = '' })
     if (options.synthetic) await page.locator('button').evaluate(button => button.click())
     else await page.getByRole('button').click()
@@ -104,6 +113,18 @@ try {
     await check(sub('If False Then\n' + operation + ' "inert"\nEnd If'), 'MacroForbiddenError')
   }
   await check(good, { messages: ['ok'], value: null })
+  const workbook = [['Data', [[1,1,0,11],[2,2,1,3]]], ['Totals', []]]
+  await check(sub('Worksheets("Totals").Cells(2, 1).Value2 = Range("A1").Value + 2\nRange("A1").ClearContents'),
+    { messages: [], value: null, changes: [[1,1,0,13],[0,0,0,null]] }, { workbook })
+  await check(sub('Range("C1:C2").Value = "yes"\nCells(2, 3).Value = "done"'),
+    { messages: [], value: null, changes: [[0,0,2,'yes'],[0,1,2,'done']] })
+  await check(sub('Range("A1").Value = Range("A2:D4").Columns.Count'),
+    { messages: [], value: null, changes: [[0,0,0,4]] })
+  await check(sub('Range("A1:B2").Value = 0'), 'MacroProtectionError', { workbook })
+  await check(sub('Cells(1, 16385).Value = 1'), 'MacroProtectionError')
+  await check(sub('Range("A1:A1001").ClearContents'), 'MacroLimitError')
+  await check(sub('Range("[Other]Sheet!B1").Value = 1'), 'MacroUnsupportedError')
+  await check('Function Main() As Double\nMain = Range("A1").Value\nEnd Function', 'MacroUnsupportedError', {pure: true})
   assert.deepEqual(unexpected, [])
   console.log(tests, 'isolated worker checks passed')
 } finally {
