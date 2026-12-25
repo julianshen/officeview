@@ -9,7 +9,16 @@ import type { DrawingInlineSlot, DrawingTextParagraph as PptxParagraph, DrawingT
 import { clusterOrientation } from './vertical-orientation'
 
 export interface TextMeasure { width: number; ascent?: number; descent?: number; normalHeight?: number }
-export type MeasureText = (text: string, style: PptxTextStyle) => TextMeasure
+export interface MeasureText {
+  (text: string, style: PptxTextStyle): TextMeasure
+  /**
+   * Present on a measurer that sets text with a shaper: the canvas measurer under it. Warped text is drawn from a
+   * canvas raster, so its body is measured with this one.
+   */
+  canvas?: MeasureText
+  /** Present with `canvas`: whether the shaper sets this text (false: the canvas measures and draws it). */
+  shapes?: (text: string, style: PptxTextStyle) => boolean
+}
 export interface PlacedTextSegment {
   text: string; x: number; width: number; style: PptxTextStyle; sourceStart: number; sourceEnd: number
   runIndex: number
@@ -340,7 +349,10 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
     }
     const append = (text: string, style: PptxTextStyle, start: number, runIndex: number, fixedWidth?: number) => {
       const last = segments[segments.length - 1]
-      if (paragraph.align !== 'justify' && fixedWidth === undefined && previousRun === runIndex && previousStyle === style && last && !/[\n\t]/.test(last.text)) {
+      // Text the shaper sets and text it leaves to the canvas (an emoji, say) stay separate segments: joined, the
+      // whole would fall to the canvas, at a width the wrap check, which measured the pieces, never saw.
+      const sameSetter = !measure.shapes || !last || measure.shapes(last.text, style) === measure.shapes(text, style)
+      if (sameSetter && paragraph.align !== 'justify' && fixedWidth === undefined && previousRun === runIndex && previousStyle === style && last && !/[\n\t]/.test(last.text)) {
         const combinedWidth = measure(last.text + text, style).width
         const previousEnd = last.sourceEnd
         advance += combinedWidth - last.width; last.width = combinedWidth; last.text += text; last.sourceEnd = start + text.length
@@ -350,7 +362,7 @@ function doLayoutHorizontalTextBody(body: PptxTextBody, width: number, height: n
         const w = fixedWidth ?? measure(text, style).width
         // Separate word-gap segments for justification while keeping natural
         // kerning/tracking across adjacent pieces of the same source run.
-        if (paragraph.align === 'justify' && fixedWidth === undefined && previousRun === runIndex && previousStyle === style && last && !/[\n\t]/.test(last.text)) {
+        if (sameSetter && paragraph.align === 'justify' && fixedWidth === undefined && previousRun === runIndex && previousStyle === style && last && !/[\n\t]/.test(last.text)) {
           const bridge = measure(last.text + text, style).width - measure(last.text, style).width - w
           last.width += bridge; advance += bridge
         }
@@ -763,6 +775,8 @@ function graphemeAlignedParagraph(paragraph: PptxParagraph): PptxParagraph {
 /** Local direction placement. The reviewed horizontal engine remains the one
  * tokenization, wrapping and style path for every direction. */
 export function layoutTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, options?: TextLayoutOptions): TextLayout {
+  // Warped text is drawn by the canvas (see `MeasureText.canvas`), so it is measured by it too.
+  if (measure.canvas && effectiveTextWarp(body)) measure = measure.canvas
   if (!body.direction || body.direction === 'horz') return layoutHorizontalTextBody(body, width, height, measure, theme, undefined, textBodyMath(body, options?.math))
   // Vertical text never hosts equations (mathRefusal): its math runs are their linear text.
   const direction = body.direction

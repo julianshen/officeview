@@ -1,5 +1,7 @@
 import type { FontResolver } from '../core/fonts/register'
 import type { MathContextLike } from '../core/math-types'
+import { attachedShaper } from '../core/shaping/attach'
+import type { ShapedText, TextShaper } from '../core/shaping/types'
 import { createLocalTextMeasurer } from '../core/text-metrics'
 import { graphemes, PAINT_MATH, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { ThemeContext } from './style'
@@ -115,7 +117,41 @@ function settings(ctx: CanvasRenderingContext2D, style: PptxTextStyle, resolveFo
   if (nativeTracking) ctx.letterSpacing = `${(style.characterSpacingPt ?? 0) * 96 / 72}px`
   return nativeTracking
 }
+/**
+ * Drawing text as the shaper sets it, or undefined when the canvas measures and draws it (no shaper, no font for the
+ * family, a character no font has). Measuring and painting both ask here, so they agree. Kerning follows the run's
+ * `kern` size; ligatures and contextual alternates are off for Latin, Greek and Cyrillic, as in Word.
+ */
+function shapedDrawingText(shaper: TextShaper | undefined, text: string, style: PptxTextStyle): ShapedText | undefined {
+  if (!shaper) return undefined
+  const fontSizePt = style.fontSizePt ?? 12
+  return shaper.shape(canvasText(text), {
+    fontFamily: style.fontFamily ?? 'Calibri', fontSizePt, bold: !!style.bold, italic: !!style.italic,
+    // Kerning is judged here, at the size the text is set in: autofit may have shrunk it below the run's threshold.
+    simpleFeatures: `kern=${style.kernFromPt && fontSizePt >= style.kernFromPt ? 1 : 0},${style.shapingFeatures ?? 'liga=0,clig=0,hlig=0,dlig=0,calt=0'}`,
+    ...(style.language ? { lang: style.language } : {}),
+    ...(style.characterSpacingPt ? { letterSpacingPt: style.characterSpacingPt } : {}),
+  })
+}
+
+/**
+ * Measures drawing text with the canvas, or with the shaper `resolveFont` carries (`withAttachedShaper`) where it can
+ * set the text. `paintTextBody` given the same resolver draws each piece with whichever measured it.
+ */
 export function createTextBodyMeasurer(ctx: CanvasRenderingContext2D, resolveFont: FontResolver): MeasureText {
+  const canvas = createCanvasTextBodyMeasurer(ctx, resolveFont), shaper = attachedShaper(resolveFont)
+  if (!shaper) return canvas
+  const measure: MeasureText = (text, style) => {
+    const shaped = shapedDrawingText(shaper, text, style)
+    if (!shaped) return canvas(text, style)
+    const ink = shaper.inkBox(shaped), box = shaper.fontBox({ fontFamily: style.fontFamily ?? 'Calibri', fontSizePt: style.fontSizePt ?? 12, bold: !!style.bold, italic: !!style.italic })
+    return { width: shaped.width, ascent: ink.ascent, descent: ink.descent, normalHeight: box ? box.ascent + box.descent : ink.ascent + ink.descent }
+  }
+  measure.canvas = canvas
+  measure.shapes = (text, style) => !!shapedDrawingText(shaper, text, style)
+  return measure
+}
+function createCanvasTextBodyMeasurer(ctx: CanvasRenderingContext2D, resolveFont: FontResolver): MeasureText {
     const measureLocal = createLocalTextMeasurer(ctx)
     return (text, style) => {
       const nativeTracking = settings(ctx, style, resolveFont), m = measureLocal(canvasText(text))
@@ -984,9 +1020,12 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
       ctx.beginPath(); ctx.rect(viewport.x, viewport.y, viewport.width, viewport.height); ctx.clip()
     }
     const measureLocal = createLocalTextMeasurer(ctx)
-    const measure = createTextBodyMeasurer(ctx, resolveFont)
     const patternCache = new Map<string, CanvasPattern | null>()
     const warp = effectiveTextWarp(body)
+    // Warped text is drawn from a canvas raster: the canvas measures and draws all of such a body.
+    const shaper = warp ? undefined : attachedShaper(resolveFont)
+    const bodyMeasure = createTextBodyMeasurer(ctx, resolveFont)
+    const measure = warp ? bodyMeasure.canvas ?? bodyMeasure : bodyMeasure
     // Equations are drawn only in unwarped text (mathRefusal); otherwise, or without a context, they are their linear text.
     const math = warp ? undefined : textBodyMath(body, options?.math)
     const layout = options?.layout ?? layoutTextBody(body, w, h, measure, theme, math ? { math } : undefined)
@@ -1047,6 +1086,22 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
           ctx.strokeText(text, px, py)
         }
       }
+      // Text the shaper measured is drawn by it, letter spacing included: the same question, the same answer.
+      const shaped = shapedDrawingText(shaper, segment.text, segment.style)
+      if (shaped) {
+        const ink = shaper!.inkBox(shaped), asc = ink.ascent > 0 ? ink.ascent : size * 0.8, desc = ink.descent > 0 ? ink.descent : size * 0.2
+        if (fillIt) {
+          ctx.fillStyle = resolveTextFill(ctx, segment.style, { x: sx, y: sy - asc, width: Math.max(segment.width, 0.5), height: asc + desc }, patternCache)
+          shaper!.paint(ctx, shaped, sx, sy)
+        }
+        if (outline) {
+          ctx.strokeStyle = outline.color
+          ctx.lineWidth = Math.min(outline.widthPx, MAX_OUTLINE_WIDTH_PX)
+          ctx.lineJoin = 'round'
+          shaper!.paint(ctx, shaped, sx, sy, 'stroke')
+        }
+        return
+      }
       const tracking = !nativeTracking && needsContextualShaping(segment.text) ? 0 : (segment.style.characterSpacingPt ?? 0) * 96 / 72
       if (nativeTracking || tracking === 0) {
         const gm = measureLocal(canvasText(segment.text))
@@ -1100,7 +1155,9 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
           // earlier line can never leak into them.
           applyTextShadow(ctx, {})
           // Bullet glyphs are presentation, not part of the source text string.
-          if (!record) ctx.fillText(line.bullet, x + line.x - measureLocal(line.bullet).width - 4, y + line.baseline)
+          const shapedBullet = record ? undefined : shapedDrawingText(shaper, line.bullet, style)
+          if (shapedBullet) shaper!.paint(ctx, shapedBullet, x + line.x - shapedBullet.width - 4, y + line.baseline)
+          else if (!record) ctx.fillText(line.bullet, x + line.x - measureLocal(line.bullet).width - 4, y + line.baseline)
         }
         if (!line.segments.length && record) {
           const style = { ...body.paragraphs[line.paragraphIndex].defaultProperties, ...body.paragraphs[line.paragraphIndex].endProperties }

@@ -1,6 +1,6 @@
 # HarfBuzz text shaping
 
-Status: stage 1 implemented (Word documents). Stages 2 to 5 are planned below.
+Status: stages 1 to 3 implemented (Word documents, line-level bidi, drawing text). Stages 4 and 5 are planned below.
 
 ## Problem
 
@@ -82,9 +82,9 @@ painting continues on the canvas.
 ## Later stages
 
 2. Line-level bidi for Word (done): see "Stage 2" below.
-3. Drawing text (`src/drawing/text-layout.ts`): PowerPoint slides, and shapes and text boxes in Word and Excel.
-   Replaces `needsContextualShaping` tracking workaround with real per-cluster tracking.
-4. Excel cells and the interactive sheet viewer (tile painter, auto-fit).
+3. Drawing text (done): see "Stage 3" below.
+4. Excel cells. The static path (sheet pages and print pages) is done: see "Stage 4" below. The interactive
+   sheet viewer (tile painter, auto-fit) is not.
 5. Charts, and exact carets from cluster advances for search and selection.
 
 ## Verification
@@ -120,3 +120,89 @@ the pieces inside each word are ordered; a right-to-left one is packed from its 
 full. Not ordered, and unchanged from stage 1: a display equation's
 line, and text in a table cell with a non-default text direction. Without `shaping` nothing changes: a
 right-to-left paragraph's pieces are reversed and a mixed one reports `bidi-mixed-run-order`.
+
+## Stage 3: drawing text
+
+Drawing text (`src/drawing/text-layout.ts`, `text-paint.ts`) sets PowerPoint slides and the shapes and text boxes of
+Word and Excel. With `shaping` it is measured and drawn by the shaper, piece by piece, with the same per-piece
+fallback to the canvas as Word text.
+
+- **The shaper travels with the font resolver.** Drawing text is measured in several places (layout, autofit, the
+  callers that lay a body out before painting it) and painted in another, and every one of them is handed the
+  document's font resolver. `withAttachedShaper(resolve, shaper)` returns a resolver that carries the shaper;
+  `createTextBodyMeasurer` and `paintTextBody` look it up (`attachedShaper`). So text is drawn by whatever measured
+  it without a shaper parameter on every path, and a path whose resolver carries none (the slideshow
+  player, the interactive sheet viewer) stays on the canvas on both sides.
+- **Where it is attached.** `getPaintables`: PowerPoint (one resolver for all slides), Excel (the sheet's drawing
+  resolver; cells use their own), Word (the page assets' resolver, which `docx/drawing.ts` carries onto the stack it
+  builds for text boxes and shapes).
+- **Features.** DrawingML's `kern` attribute is read as `kernFromPt`: pairs are kerned from that size up, and not
+  at all when it is absent or 0. Ligatures and contextual alternates are off for Latin, Greek and Cyrillic, as in
+  Word. This is assumed from Word's behaviour and the shared text stack; it has not been measured against
+  PowerPoint.
+- **Character spacing.** `ShapeStyle.letterSpacingPt` adds space after every cluster that advances. The glyphs are
+  those of the unspaced shape, so Arabic and Indic text keeps its joined forms and only moves apart. This replaces
+  the canvas workaround (`needsContextualShaping`), which drops the spacing for such text where the canvas has no
+  native letter spacing; the workaround remains for text the canvas draws.
+- **Outline and fills.** `TextShaper.paint(..., 'stroke')` strokes the glyph paths for `textOutline`. Gradient and
+  pattern fills, shadows and highlights are canvas state and apply to the filled paths as they did to `fillText`.
+- **Bullets** are shaped when the bullet's run style has a font.
+- **Word text boxes** carry the Word run's own settings: its `w:kern` threshold as `kernFromPt`, and its ligature,
+  number and stylistic settings as `shapingFeatures`, under the document's `enableOpenTypeFeatures` setting.
+  Kerning is judged at the size the text is finally set in, since autofit may shrink it.
+- **Shaped and canvas text stay separate segments.** The layout joins the pieces of a run into one segment; a piece
+  the shaper cannot set (an emoji) would pull the whole segment onto the canvas at a width the wrap check never
+  measured. `MeasureText.shapes` tells the layout which is which, and it joins only like with like.
+- **Cache budget.** The layout measures ever longer prefixes of a line, so the shape cache is bounded by the glyphs
+  it holds (1,000,000) as well as by entries.
+- **Warped text is not shaped.** A text warp is drawn from a canvas raster of the run. A body with an effective
+  warp is measured by the canvas measurer (`MeasureText.canvas`) and painted by the canvas, both keyed on
+  `effectiveTextWarp(body)`.
+- **Direction.** Each segment is shaped on its own with a left-to-right base, which orders mixed-direction text
+  inside the segment as the canvas did. Drawing text has no paragraph-level right-to-left model yet (`a:pPr rtl`
+  is not read), so line-level ordering as in stage 2 is not done here.
+- **Tests.** `tests/drawing-shaping.test.ts`: the resolver carrier, advances against Carlito's tables, no
+  `fillText` for shaped text, per-piece canvas fallback, `kern`, character spacing measured and drawn, outline
+  strokes, bullets, warped bodies on the canvas, and a slide, a Word text box and a sheet shape through
+  `getPaintables`.
+
+## Stage 4: Excel cells (static path)
+
+Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's shaper.
+
+- **Where the shaper comes from.** `renderSheet` reads it off the sheet's drawing resolver
+  (`attachedShaper(prepared.resolveFont)`), which `getPaintables` already attaches for the sheet's shapes. So the
+  sheet pages and the print pages (`renderPrintPage` calls `renderSheet`) are shaped, and nothing else is.
+- **Plain text** (default alignment, one line) is measured through `textMeasurer(ctx, shaper)` and drawn by
+  `paintCellLayout(..., shaper)`. Both are keyed by the cell's canvas font string, so the cached layout record is
+  unchanged; `cellShapeStyle` reads the family, size and variant back out of the string `cellFontString` built.
+  The measurer carries its shaper (`MeasureCached.shaper`), which is how `layoutCellBody` and conditional
+  formatting's `layoutCell` reach it without a new parameter.
+- **Laid-out text** (wrapped, aligned, rotated, stacked) is drawing text: its measurer and painter get the cell
+  font resolver with the shaper attached, as in stage 3.
+- **Features.** Kerning, ligatures and contextual alternates are off for Latin, Greek and Cyrillic on both paths.
+  Excel does not kern cell text or set ligatures; this is assumed from its behaviour, not measured.
+- **Fit rules.** General number fitting, shrink-to-fit and the `#` fill use the same measurer, so they follow the
+  shaper's widths. Excel's own Calibri widths still decide fit for a Calibri cell and for a face nobody has; a face
+  the shaper has (`TextShaper.covers`) counts as the cell's own, as one the canvas has does.
+- **Search and selection.** A recording context hears only `fillText`, so shaped plain text reports itself through
+  `RECORD_TEXT` with its shaped width. Laid-out text records through drawing text as before.
+- **Not shaped.** The interactive sheet viewer (its layout hosts, tile painter, auto-fit and print preparation hold
+  no shaper, and its memory admission does not account for one), slicers, and the text-width estimate that decides
+  whether a conditional-formatting icon fits beside its cell's text (measured on the canvas before the page paints).
+- **Tests.** `tests/xlsx-cell-shaping.test.ts`: the font string round trip, shaper and canvas measurement side by
+  side, plain and laid-out cells drawn without `fillText`, canvas fallback, the fit rule in a face only the shaper
+  has, and a sheet page through `getPaintables` with its text still recorded.
+
+## Search index and display
+
+`<OfficeDoc>` loads the document twice: once for the pages it shows, once for the search index, which owns its own
+paintables. Each load brings up its own shaper, and a failed engine load is not remembered, so the two could end
+differently. The index now follows the display:
+
+- the displayed pages report `shaping-unavailable`: the index is built without `shaping`;
+- the displayed pages have a shaper and the index's load reports `shaping-unavailable`: the index loads once more;
+  if that fails too, it is built unshaped and positions in shaped text are approximate;
+- the displayed pages did not load at all: the index asks for `shaping` as before.
+
+A font the shaper refuses is deterministic for a document and options, so both loads refuse the same ones.
