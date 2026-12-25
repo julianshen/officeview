@@ -32,14 +32,31 @@ function u32(b: Uint8Array, at: number): number {
 }
 
 /**
- * The same substring tests, in the same order, as the legacy detectAndParse
- * (main content types first), with the part-name fallback expressed through
- * the content types' own Override part names for a hint.
+ * Main-part content types, by format: the plain document, its template (and,
+ * for PowerPoint, its show), and the macro-enabled variant of each. A
+ * macro-enabled package is read exactly like the plain one; its VBA project is
+ * never opened here.
+ */
+const MAIN_CONTENT_TYPES: ReadonlyArray<readonly [Exclude<OfficeKind, 'other'>, readonly string[]]> = [
+  ['docx', ['wordprocessingml.document.main', 'wordprocessingml.template.main', 'ms-word.document.macroEnabled.main', 'ms-word.template.macroEnabledTemplate.main']],
+  ['xlsx', ['spreadsheetml.sheet.main', 'spreadsheetml.template.main', 'ms-excel.sheet.macroEnabled.main', 'ms-excel.template.macroEnabled.main']],
+  ['pptx', ['presentationml.presentation.main', 'presentationml.template.main', 'presentationml.slideshow.main', 'ms-powerpoint.presentation.macroEnabled.main', 'ms-powerpoint.template.macroEnabled.main', 'ms-powerpoint.slideshow.macroEnabled.main']],
+]
+
+/** The format a main content type names anywhere in `text`, Word first, as the legacy loader tested them. */
+export function mainContentKind(text: string): OfficeKind {
+  for (const [kind, types] of MAIN_CONTENT_TYPES) if (types.some(type => text.includes(type))) return kind
+  return 'other'
+}
+
+/**
+ * The same decision, in the same order, as the legacy detectAndParse (main
+ * content types first), with the part-name fallback expressed through the
+ * content types' own Override part names for a hint.
  */
 export function classifyContentTypes(text: string, has?: (part: string) => boolean): OfficeKind {
-  if (text.includes('wordprocessingml.document.main')) return 'docx'
-  if (text.includes('spreadsheetml.sheet.main')) return 'xlsx'
-  if (text.includes('presentationml.presentation.main')) return 'pptx'
+  const main = mainContentKind(text)
+  if (main !== 'other') return main
   const present = has ?? ((part: string) => text.includes(`"/${part}"`))
   if (present('word/document.xml')) return 'docx'
   if (present('xl/workbook.xml')) return 'xlsx'

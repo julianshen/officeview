@@ -27,9 +27,12 @@ import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
 import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
+import { MACRO_NOTICE, MACROS_NOTICE_CODE } from '../../core/macros'
 
 export interface RemoteDocViewProps {
   document: RemoteOfficeDoc
+  /** Show the macro line when the session says the upload carries macros (default true). */
+  macroNotice?: boolean
   theme?: ThemeMode
   className?: string
   style?: CSSProperties
@@ -96,7 +99,7 @@ export default function RemoteDocView(props: RemoteDocViewProps): ReactElement {
 function RemoteUnitsView({
   document: doc, theme, className, style, background, pageGapPx = 16, allowPrint = true, title,
   allowPresent = true, presentShortcuts = true, slideShowMotion = 'auto', onSlideShowStart, onSlideShowEnd, onSlideShowSlideChange, onSlideShowDiagnostic,
-  presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy,
+  presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
 }: RemoteDocViewProps): ReactElement {
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
@@ -219,7 +222,7 @@ function RemoteUnitsView({
         style={{ overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)' }}>
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. It comes first, so no floating control covers it. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? (textOff ? TEXT_UNAVAILABLE : '')}</div>
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? TEXT_UNAVAILABLE : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? MACRO_NOTICE : ''].filter(Boolean).join(' · ')}</div>
         {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
             mid-print chip and Find, all placed under that row, then cover none of them. */}
         {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}

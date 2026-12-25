@@ -328,3 +328,25 @@ describe('stream sort and filter menus (P16)', { timeout: 30_000 }, () => {
     expect(v.queryByRole('button', { name: /^Filter column/ })).toBeNull()
   })
 })
+
+describe('macro notice in the tiles-mode sheet view', { timeout: 30_000 }, () => {
+  const MACRO_LINE = 'This file contains macros. They are not run.'
+  it('is shown once when the manifest says the upload carries macros, and not otherwise', async () => {
+    const { doc } = fakeDoc()
+    ;(doc.manifest.notices as string[]).push('macros-not-run')
+    const v = view(doc)
+    await filterButton(v, 'A')
+    await waitFor(() => expect(occurrences(statusText(v), MACRO_LINE)).toBe(1))
+    cleanup()
+    const plain = view(fakeDoc().doc)
+    await filterButton(plain, 'A')
+    expect(occurrences(statusText(plain), MACRO_LINE)).toBe(0)
+  })
+  it('macroNotice={false} hides it', async () => {
+    const { doc } = fakeDoc()
+    ;(doc.manifest.notices as string[]).push('macros-not-run')
+    const v = render(<RemoteDocView document={doc as unknown as RemoteOfficeDoc} macroNotice={false} />)
+    await filterButton(v, 'A')
+    expect(occurrences(statusText(v), MACRO_LINE)).toBe(0)
+  })
+})

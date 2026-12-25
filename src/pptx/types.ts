@@ -1,3 +1,4 @@
+import type { MacroInfo } from '../core/macros'
 import type { OfficePackage } from '../core/zip'
 import type { EmbeddedFontFace, FontDiagnostic } from '../core/fonts/types'
 import type { ContentDiagnostic } from '../drawing/parts'
@@ -161,6 +162,8 @@ export interface PptxDocument {
   slides: PptxSlide[]
   /** Unique images across all slides, in first-use order (matches shape.imageIndex). Enrichment appends underlay images. */
   images: PptxImageRef[]
+  /** The macros the file carries (a VBA project, Excel 4.0 macro sheets) and what refers to them. Absent when it carries none. They are never run. */
+  macros?: MacroInfo[]
   /** Document-level diagnostics: enrichment skips and failures, and theme issues (each once per document). */
   diagnostics?: PptxDiagnostic[]
 }

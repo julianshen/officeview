@@ -1,4 +1,5 @@
 /** Parse XLSX parts into the XlsxDocument model. */
+import { detectMacros } from '../core/macros'
 import { cfKeyFontStyle } from './rowFont'
 import { admittedFormatCode } from './formatCodeLimit'
 import type { OfficePackage } from '../core/zip'
@@ -312,7 +313,11 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
     const relType = relTypes.get(relId) ?? ''
     const kind = relType.endsWith('/worksheet') ? 'worksheet' : relType !== '' ? 'other' : 'worksheet'
     const path = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\.\//, '')}`
-    const sheet = await parseSheet(pkg, path, name, strings, styles, theme, sheetId, workbookIndex, kind, dynamicIndices, cellStyles, workbookDigitWidth(styles))
+    // An Excel 4.0 macro sheet is a grid of macro formulas. It is never read as a worksheet, so its
+    // formulas reach neither the cell model nor the evaluator: the tab stays, empty, and says why.
+    const sheet: XlsxSheet = /\/xl(?:Intl)?Macrosheet$/.test(relType)
+      ? { name, sourcePartPath: path, sheetId, workbookIndex, kind, rows: [], cols: [], merges: [], mergeRanges: [], diagnostics: [{ kind: 'unsupported', feature: 'macro-sheet', message: 'Excel 4.0 macro sheet: its contents are not shown and its macros are never run' }] }
+      : await parseSheet(pkg, path, name, strings, styles, theme, sheetId, workbookIndex, kind, dynamicIndices, cellStyles, workbookDigitWidth(styles))
     sheets.push(sheet)
     sheetPartPaths.push(path)
     workbookSheets.push({ sheetId, workbookIndex, name, kind })
@@ -586,6 +591,8 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   }
   // Sparkline points are read from the final cell values (same policy as the grid and the chart fill above).
   resolveWorkbookSparklines(sheets, { cached: options.valuePolicy === 'cached' })
+  const macros = await detectMacros(pkg, 'xlsx')
+  if (macros) doc.macros = macros
   return doc
 }
 

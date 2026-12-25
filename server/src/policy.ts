@@ -13,6 +13,36 @@ export type {PolicyDiagnostic} from './policy/tree'
 export type Format='docx'|'xlsx'|'pptx'
 export class PolicyError extends Error {readonly code='unsupported-format';constructor(cause?:unknown){super(`unsupported-format${cause instanceof Error?`: ${cause.message}`:''}`)}}
 
+/** The main part's content type, by format: the document, its template (for PowerPoint also its show) and the
+ * macro-enabled variant of each. A macro-enabled upload is admitted; its macros never run, and `visible-only`
+ * strips them (see `dropMacros`). */
+const OOXML='application/vnd.openxmlformats-officedocument.'
+const MAIN_TYPES:Record<Format,ReadonlySet<string>>={
+ docx:new Set([`${OOXML}wordprocessingml.document.main+xml`,`${OOXML}wordprocessingml.template.main+xml`,'application/vnd.ms-word.document.macroEnabled.main+xml','application/vnd.ms-word.template.macroEnabledTemplate.main+xml']),
+ xlsx:new Set([`${OOXML}spreadsheetml.sheet.main+xml`,`${OOXML}spreadsheetml.template.main+xml`,'application/vnd.ms-excel.sheet.macroEnabled.main+xml','application/vnd.ms-excel.template.macroEnabled.main+xml']),
+ pptx:new Set([`${OOXML}presentationml.presentation.main+xml`,`${OOXML}presentationml.template.main+xml`,`${OOXML}presentationml.slideshow.main+xml`,'application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml','application/vnd.ms-powerpoint.template.macroEnabled.main+xml','application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml']),
+}
+
+/** Macro parts never travel under `visible-only`: the VBA project, its signature and Word's VBA data, found by their
+ * relationship type from any part and by their conventional names. (Excel 4.0 macro sheets leave with their workbook
+ * entry in `projectXlsx`.) Each dropped part is a `macros-stripped` diagnostic. */
+const MACRO_REL=/\/(?:vbaProject|vbaProjectSignature\w*|wordVbaData)$/
+const MACRO_PATH=/(?:^|\/)(?:vbaProject(?:Signature\w*)?\.bin|vbaData\.xml)$/i
+function dropMacros(ctx:Context,paths:Iterable<string>):void{
+ const found=new Set<string>()
+ for(const path of paths)if(MACRO_PATH.test(path))found.add(path)
+ for(const [path,tree]of ctx.parts){
+  if(!path.endsWith('.rels'))continue
+  const base=path==='_rels/.rels'?'':posix.dirname(path).replace(/(?:^|\/)\_rels$/,'')
+  for(const n of all(tree,'Relationship')){
+   if(attr(n,'TargetMode')==='External'||!MACRO_REL.test(attr(n,'Type')??''))continue
+   const target=attr(n,'Target')??''
+   found.add(target.startsWith('/')?target.slice(1):posix.normalize(posix.join(base,target)))
+  }
+ }
+ for(const path of found){ctx.dropPart(path);ctx.diagnostics.push({code:'macros-stripped',part:path,element:'vbaProject'})}
+}
+
 /** Synchronous, bounded inspection of the original ZIP directory. Admission
  * reads only content types; projection subsequently validates all XML parts. */
 export function admit(bytes:Uint8Array):{ok:true;format:Format}|{ok:false;code:'unsupported-format'}{
@@ -38,8 +68,8 @@ export function admit(bytes:Uint8Array):{ok:true;format:Format}|{ok:false;code:'
   const compressed=bytes.subarray(start,start+entry.size),cap=1024*1024
   const data=entry.method===8?inflateRawSync(compressed,{maxOutputLength:cap}):entry.method===0&&compressed.length<=cap?compressed:undefined
   if(!data)throw Error('compression')
-  const ct=readTree(decoder.decode(data)),formats:Array<[Format,string,string]>=[['docx','word/document.xml','wordprocessingml.document.main+xml'],['xlsx','xl/workbook.xml','spreadsheetml.sheet.main+xml'],['pptx','ppt/presentation.xml','presentationml.presentation.main+xml']]
-  const matches=formats.filter(([,path,type])=>entries.has(path)&&all(ct,'Override').some(n=>attr(n,'PartName')===`/${path}`&&attr(n,'ContentType')===`application/vnd.openxmlformats-officedocument.${type}`))
+  const ct=readTree(decoder.decode(data)),formats:Array<[Format,string]>=[['docx','word/document.xml'],['xlsx','xl/workbook.xml'],['pptx','ppt/presentation.xml']]
+  const matches=formats.filter(([format,path])=>entries.has(path)&&all(ct,'Override').some(n=>attr(n,'PartName')===`/${path}`&&MAIN_TYPES[format].has(attr(n,'ContentType')??'')))
   if(matches.length!==1)throw Error('main part');return{ok:true,format:matches[0][0]}
  }catch{return{ok:false,code:'unsupported-format'}}
 }
@@ -113,6 +143,7 @@ async function project(pkg:OfficePackage,format:Format,contentPolicy:'visible-on
   // customXml/ holds data-store items (e.g. SharePoint schema metadata with
   // `ma:hidden`); no painter reads them, so they never travel (§6.4).
   for(const path of [...original.keys()])if(/^customXml\//i.test(path))ctx.dropPart(path)
+  dropMacros(ctx,original.keys())
   if(format==='docx')projectDocx(ctx);else if(format==='xlsx')projectXlsx(ctx);else projectPptx(ctx)
   // Delete relationships/content-types to removed parts, not merely their bytes.
   for(const [path,tree]of parts){

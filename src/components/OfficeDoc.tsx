@@ -8,6 +8,7 @@ import type { CanvasColors } from './canvasColors'
  *  - touch scrolling is native (overflow scroll), no custom gesture code needed
  */
 import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref, type RefObject } from 'react'
+import { MACRO_NOTICE } from '../core/macros'
 import { getPaintables, type PageSpec, type Paintable, type PaintableArray } from '../render/paint'
 import type { WatermarkOptions } from '../core/watermark'
 import type { FallbackFontsOptions } from '../core/fonts/fallback'
@@ -131,6 +132,11 @@ export interface OfficeDocProps {
    * review; its behaviour may change between minor versions.
    */
   interactiveSheets?: boolean
+  /**
+   * Show "This file contains macros. They are not run." for a file that carries macros (default true). The macros are
+   * never run either way; `document.macros` lists them.
+   */
+  macroNotice?: boolean
   /**
    * Draw equations as math (default true), in the bundled STIX Two Math, which is fetched on the first
    * document that holds an equation and never for one without. Off (`officeMath={false}`), a Word equation shows as
@@ -1016,7 +1022,7 @@ const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (
 export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
-  const { interactiveSheets = false, document: source, ...rest } = props
+  const { interactiveSheets = false, document: source, macroNotice = true, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
   const document = source as LocalDocSource
   // A worker-backed (paged) shell document carries its source (S5.4) and has no
@@ -1035,15 +1041,24 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
     present: (o) => remoteStart.current?.(o) ?? Promise.reject(new SlideShowError('not-presentable')),
     controller: () => link.c ??= (remote ? import('./controller/remote').then((m) => m.createRemoteController(link.ref, host)) : import('./controller/sheet').then((m) => m.createSheetController(link.ref as RefObject<SheetBridge | null>, host))).catch((e) => { link.c = null; throw e }),
   }), [sheet, remote, link])
-  if (remote) return <Suspense><RemoteDocView {...rest} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
+  if (remote) return <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
   if (sheet) {
     return (
       <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
-        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
       </Suspense>
     )
   }
-  return <LegacyOfficeDoc ref={ref} document={document} {...rest} />
+  const legacy = <LegacyOfficeDoc ref={ref} document={document} {...rest} />
+  // The page views' macro line (the sheet and remote views above show their own): here, not in <OfficeFile>, so a
+  // host that renders an already parsed document sees it too.
+  if (!macroNotice || !document.macros?.length) return legacy
+  return (
+    <>
+      <div role="status" data-officeview-notice="" data-officeview-macro-notice="">{MACRO_NOTICE}</div>
+      {legacy}
+    </>
+  )
 })
 
 export default OfficeDoc

@@ -500,7 +500,7 @@ function App() {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <label style={{ background: '#2f6fed', color: '#fff', padding: '8px 14px', borderRadius: 8, fontSize: 14, cursor: 'pointer' }}>
             Open file…
-            <input type="file" accept=".docx,.xlsx,.pptx,.odt" onChange={onFile} style={{ display: 'none' }} />
+            <input type="file" accept=".docx,.docm,.dotx,.dotm,.xlsx,.xlsm,.xltx,.xltm,.pptx,.pptm,.potx,.potm,.ppsx,.ppsm,.odt" onChange={onFile} style={{ display: 'none' }} />
           </label>
           {SAMPLES.map((s) => (
             <button key={s.label} onClick={() => void openSample(s)} disabled={busy}
