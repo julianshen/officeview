@@ -216,6 +216,9 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
+    // Grammar lands before dispatch. An unhandled opener must never let
+    // its body fall through, including in a reachable but unchosen branch.
+    if (tag === Tag.Each || tag === Tag.With) s.fail('Unsupported', tag === Tag.Each ? 'For Each' : 'With', t)
     if (tag === Tag.Assign) {
       const lhs = s.a[i]
       // A function on the right may update an index through ByRef. Finish
