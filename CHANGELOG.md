@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **`shaping` now covers the interactive sheet viewer (`interactiveSheets`).** Cell text, shapes and text boxes in the interactive viewer, resident and worker-backed, are measured and drawn by HarfBuzz in the fonts given, as on the sheet pages: the grid, double-click auto-fit of a column or row, and the viewer's print pages all use the same shaper, so a width that was measured is the width that is drawn. The viewer loads one shaper per workbook, with smaller caches than a painted page uses, and charges its fonts and caches to the viewer's main-thread memory budget; a shaper that does not fit is not used, the browser draws the text as before, and the viewer's load notices say so. Streamed workbooks, whose tiles are painted by the server, are not shaped.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added
