@@ -73,6 +73,30 @@ export const SHAPE_MIN_BUCKETS = 64
  * Charged at the highest figure, rounded up.
  */
 export const TILE_CANVAS_BYTES = 4600
+/**
+ * What a viewer's HarfBuzz shaper (the `shaping` option) may keep, and what that costs on the main heap. The engine's
+ * defaults suit a page that is painted once and released; a viewer holds its shaper for as long as it is open, so it
+ * gives these smaller bounds and charges them in full when the shaper loads.
+ *
+ * Calibrated in Node 22 (V8) with Carlito Regular, forced-GC heap deltas:
+ * - shaped texts: 4,000 texts of 30,890 glyphs took 5.66 MB, 4,000 of 174,890 took 9.01 MB and 16,000 of 260,890 took
+ *   21.44 MB. The two fits give 799 to 1,236 B per text and 23 to 33 B per glyph; charged at the higher of each,
+ *   rounded up.
+ * - glyph outlines: 732 Latin, Greek and Cyrillic outlines took 790 B each on the heap, plus their coordinates
+ *   (a Float32Array outside it, about 240 B at 30 points); charged at 1,100 B.
+ * The glyph bound also counts each cached key's UTF-16 units (2 B each, well under the per-glyph charge), so text no
+ * font can set, which has no glyphs, is bounded too.
+ * Each font file is also copied into the engine's memory, byte for byte, until the shaper is disposed.
+ * Not charged: the engine itself (its WebAssembly module and heap), which every viewer on the page shares.
+ */
+export const VIEWER_SHAPER_CACHE = Object.freeze({ entries: 2048, glyphs: 65536, outlines: 512 })
+export const SHAPER_ENTRY_BYTES = 1300
+export const SHAPER_GLYPH_BYTES = 34
+export const SHAPER_OUTLINE_BYTES = 1100
+/** Main-heap bytes charged for a viewer's shaper holding `faces` font files of `fontBytes` in all, with its caches full. */
+export function viewerShaperBytes(fontBytes: number, faces: number): number {
+  return fontBytes + VIEWER_SHAPER_CACHE.entries * SHAPER_ENTRY_BYTES + VIEWER_SHAPER_CACHE.glyphs * SHAPER_GLYPH_BYTES + faces * VIEWER_SHAPER_CACHE.outlines * SHAPER_OUTLINE_BYTES
+}
 /** Estimated shaping-cache bytes of one font's cache holding `entries` texts of `units` UTF-16 units in all. */
 export function shapeCacheBytes(entries: number, units: number): number {
   if (entries <= 0) return 0
@@ -269,9 +293,12 @@ export class MainMemoryLedger {
   }
   ownerBytes(pool: MainPool, owner: string): number { return this.charges.get(`${pool}\u0000${owner}`)?.bytes ?? 0 }
   release(pool: MainPool, owner: string): void { this.set(pool, owner, 0) }
-  /** Releases every owner of `pool` (or of every pool). */
-  releaseAll(pool?: MainPool): void {
-    for (const [key, charge] of [...this.charges]) if (pool === undefined || charge.pool === pool) this.set(charge.pool, key.slice(key.indexOf('\u0000') + 1), 0)
+  /** Releases every owner of `pool` (or of every pool), except those `keep` holds back. */
+  releaseAll(pool?: MainPool, keep?: (owner: string) => boolean): void {
+    for (const [key, charge] of [...this.charges]) {
+      const owner = key.slice(key.indexOf('\u0000') + 1)
+      if ((pool === undefined || charge.pool === pool) && !keep?.(owner)) this.set(charge.pool, owner, 0)
+    }
   }
   snapshot(): MainLedgerSnapshot {
     return { bytes: this.bytes, peakBytes: this.peakBytes, byPool: { ...this.pools }, atPeak: { ...this.peakPools } }

@@ -13,6 +13,7 @@ import { frozenViewportSize, paneRegions, type FrozenExtent } from '../../xlsx/v
 import { TILE_CANVAS_BYTES, shapeCacheBytes } from '../../xlsx/view/mainLedger'
 import type { CacheIdentity, LogicalCellBox, LogicalViewport, ProfileId } from '../../xlsx/view/contracts'
 import type { RenderSheetAssets } from '../../xlsx/render'
+import type { TextShaper } from '../../core/shaping/types'
 import type { SparklineViewState } from '../../xlsx/view/renderViewport'
 import { renderSheetViewport } from '../../xlsx/view/renderViewport'
 import { paintWatermark, type ResolvedWatermark } from '../../core/watermark'
@@ -57,6 +58,8 @@ export interface SheetFrame {
   layoutAdmission?: LayoutAdmission
   /** Shared admitted measurement host for record layout. */
   layoutHost?: CellLayoutHost
+  /** The shaper `layoutHost` measures with: shaped cell text is painted by it. */
+  shaper?: TextShaper
   merges: MergeQueryCache
   /** Stamped into the pane bitmap after the tiles (tiles stay mark-free and
    * cacheable), so it travels with the presented pixels like the page path. */
@@ -376,7 +379,7 @@ export class SheetTileRenderer {
         result = renderSheetViewport(frame.sheet, ctx, frame.geometry, viewport, frame.assets, {
           sparklineViews: frame.sparklineViews,
           colors: frame.colors, preparedPlan: plan, profile: this.profile, owner: frame.identity, cache: frame.layoutCache, merges: frame.merges, frameBudget: budget,
-          ...(admission ? { layoutAdmission: admission } : {}), ...(frame.layoutHost ? { layoutHost: frame.layoutHost } : {}),
+          ...(admission ? { layoutAdmission: admission } : {}), ...(frame.layoutHost ? { layoutHost: frame.layoutHost } : {}), ...(frame.shaper ? { shaper: frame.shaper } : {}),
         })
       } catch (error) {
         // Text shaping on this tile's context was not admitted: the declared

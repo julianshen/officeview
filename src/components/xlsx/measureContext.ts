@@ -17,10 +17,13 @@
  * - trim() retires the pair once its caches pass a cap: every host built on it
  *   is dropped with it (hosts handed out never capture a context), so its
  *   charge is returned only when nothing references the pair;
- * - a font publication (setFontGen) drops the hosts and their width caches.
+ * - a font publication (setFontGen) drops the hosts and their width caches;
+ * - a shaper (setShaper) measures text in its fonts in place of the contexts. That text is never handed to a
+ *   context, so it adds nothing to their shaping caches; the shaper's own memory is charged by its owner.
  */
 import type { CanvasLike } from '../../core/canvas-backend'
 import type { XlsxSheet } from '../../xlsx/types'
+import type { TextShaper } from '../../core/shaping/types'
 import { createCellLayoutHost } from '../../xlsx/view/renderViewport'
 import { LayoutAdmissionError, type CellLayoutHost, type LayoutAdmission } from '../../xlsx/view/textLayout'
 import { TILE_CANVAS_BYTES, shapeCacheBytes } from '../../xlsx/view/mainLedger'
@@ -81,6 +84,7 @@ export class SharedMeasureContext {
   private ctx: CanvasRenderingContext2D | null = null
   private hosts = new WeakMap<object, CellLayoutHost>()
   private fontGen: number | undefined
+  private shaper: TextShaper | undefined
   private charged = 0
   private readonly caches = new Map<string, { seen: Set<string>; units: number }>()
   constructor(private readonly admission: () => LayoutAdmission, private readonly cap = MEASURE_CONTEXT_CAP) {}
@@ -120,6 +124,12 @@ export class SharedMeasureContext {
     this.fontGen = fontGen
     this.hosts = new WeakMap()
   }
+  /** The shaper records are laid out with from now on: hosts (and their measured-width caches) rebuild. */
+  setShaper(shaper: TextShaper | undefined): void {
+    if (shaper === this.shaper) return
+    this.shaper = shaper
+    this.hosts = new WeakMap()
+  }
   /** Retires the pair once its caches pass the cap (between frames). */
   trim(): void {
     if (this.charged <= this.cap) return
@@ -133,7 +143,7 @@ export class SharedMeasureContext {
   private inner(sheet: Partial<XlsxSheet>): CellLayoutHost {
     const ctx = this.context()
     let host = this.hosts.get(sheet)
-    if (!host) this.hosts.set(sheet, host = createCellLayoutHost(ctx, sheet))
+    if (!host) this.hosts.set(sheet, host = createCellLayoutHost(ctx, sheet, this.shaper))
     return host
   }
   /** A layout host for `sheet`. It never captures a context: each layout uses
