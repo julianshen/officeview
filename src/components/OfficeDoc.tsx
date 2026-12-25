@@ -32,7 +32,7 @@ import type { PublishedTracking } from './paged/usePageTracking'
 import type { LegacyBridge, SheetBridge, SheetHost } from './controller/bridge'
 import type { RemoteBridge } from './controller/remoteBridge'
 import type { ViewerController } from './controller/types'
-import { PAGE_PADDING_PX as PAD, PAGED_BAND_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, SPINE_WIDTH, isCompact, isWide, spineState } from './paged/metrics'
+import { PAGE_PADDING_PX as PAD, PAGED_BAND_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, SPINE_PANE_PX, SPINE_WIDTH, isCompact, isWide, spineState } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
@@ -934,6 +934,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setTransform: commit,
     zoom: fitMode ? fitWidth / naturalWidth : transform.zoom,
     onZoom: zoomBy,
+    onZoomTo: (zoom: number) => zoomAround(center(), () => zoom),
+    maxZoom: MAX_ZOOM,
+    roomy: paneWidth >= SPINE_PANE_PX && !compact,
     onReset: reset,
     fitActive: fitMode,
     onFit: toggleFit,

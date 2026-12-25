@@ -328,6 +328,23 @@ describe('placement and theming', () => {
     expect(root.getAttribute('data-ov-theme')).toBe('dark')
   })
 
+  it('carries the accent of the nearest ancestor that has one, a custom accent’s inline tiers included, and none otherwise', async () => {
+    const { container } = await mount(
+      <div>
+        <div data-ov-theme="dark" data-ov-accent="custom" style={{ ['--ov-accent' as string]: '#336699', ['--ov-accent-signal' as string]: '#88aacc' }}>
+          <OfficeAssistant className="inside" viewer={fakeViewer().ref} agent={says('a')} />
+        </div>
+        <OfficeAssistant className="outside" viewer={fakeViewer().ref} agent={says('a')} />
+      </div>,
+    )
+    const inside = container.querySelector('.ov-assistant.inside') as HTMLElement
+    expect(inside.getAttribute('data-ov-accent')).toBe('custom')
+    expect([inside.style.getPropertyValue('--ov-accent'), inside.style.getPropertyValue('--ov-accent-signal')]).toEqual(['#336699', '#88aacc'])
+    const outside = container.querySelector('.ov-assistant.outside') as HTMLElement
+    expect(outside.hasAttribute('data-ov-accent')).toBe(false)
+    expect(outside.style.getPropertyValue('--ov-accent')).toBe('')
+  })
+
   it('defaults to system and lets the theme prop win over an ancestor', async () => {
     const { container } = await mount(
       <>

@@ -132,8 +132,12 @@ The chrome has three parts:
 - **Status pill** and **zoom pill**, at the band's left and right: the current
   page or slide and, for Word, RTF and ODT, a **word count** (body paragraphs,
   table cells, text boxes, footnotes and endnotes; not headers, footers or
-  comments); zoom out / zoom % / zoom in and a **fit-to-width** button. Below
-  820 px the status becomes one line above the dock.
+  comments); zoom out / zoom % / zoom in and a **fit-to-width** button, and
+  from a 1280 px pane a **zoom slider** over the same range. Below 820 px the
+  status becomes one line above the dock.
+- **Tooltips**: a control's `title` shows as an ink card on hover or keyboard
+  focus, with its keyboard shortcut on a second line. The card is decoration;
+  the control's accessible name does not change, and touch shows none.
 
 On touch devices and panes narrower than 600 px the dock spans the width with
 44px targets: zoom moves into the dock, Find collapses to a button that opens

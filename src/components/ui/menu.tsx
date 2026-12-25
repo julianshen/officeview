@@ -11,6 +11,10 @@ import { Check } from 'lucide-react'
 import { Icon } from '../Icon'
 import { menuItemCls, menuItemTouchCls, panelCls, sectionLabelCls, separatorCls } from './kit'
 
+/** Precision Paper `ov-menu`: 320 to 380 px wide (never wider than the viewport) with 48 px rows; touch rows keep their 44 px floor. */
+const MENU_WIDTH = 'ov:min-w-[min(320px,calc(100vw-16px))] ov:max-w-[min(380px,calc(100vw-16px))]'
+const MENU_ROW = menuItemCls.replace('ov:h-(--ov-control-height)', 'ov:h-12')
+
 const ITEMS = '[role^=menuitem]:not(:disabled)'
 
 export interface RovingOptions {
@@ -152,7 +156,7 @@ export function Menu({ label, trigger, children, align = 'end', prefer = 'below'
               transform: placement.shift ? `translateX(${placement.shift}px)` : undefined,
               maxHeight: placement.maxHeight, overflowY: placement.maxHeight === undefined ? undefined : 'auto',
             }}
-            className={`${panelCls('popover')} ov:absolute ${side} ${vertical} ov:z-10 ov:min-w-44`}
+            className={`${panelCls('popover')} ov:absolute ${side} ${vertical} ov:z-10 ${MENU_WIDTH}`}
           >
             {children}
           </div>
@@ -195,7 +199,7 @@ function Item({ role, checked, disabled, focusableWhenDisabled, icon, descriptio
       // Enter and Space activate here, not through the browser's click, so the Space keyup cannot activate twice.
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate() } }}
       onKeyUp={e => { if (e.key === ' ') e.preventDefault() }}
-      className={touch ? menuItemTouchCls : menuItemCls}
+      className={touch ? menuItemTouchCls : MENU_ROW}
     >
       {role === 'menuitemradio' ? <span className="ov:inline-flex ov:size-4 ov:shrink-0">{checked && <Icon icon={Check} name="check" />}</span> : icon && <span className="ov:inline-flex ov:shrink-0" aria-hidden="true">{icon}</span>}
       <span id={labelId} className="ov:grow">{children}</span>

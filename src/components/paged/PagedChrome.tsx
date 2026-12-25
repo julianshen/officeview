@@ -5,7 +5,7 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * below the pages), page tracking, the word count and the Find bar. Zoom
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { Paintable } from '../../render/paint'
 import { stepMatch, type SearchMatch } from '../../core/search'
@@ -21,6 +21,7 @@ import { dockButton } from '../ui/chrome'
 import { PAGED_BAND_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
+import { useTooltips } from '../ui/tooltip'
 import { Spine } from './Spine'
 import { FindInspector } from './FindInspector'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
@@ -64,6 +65,11 @@ export interface PagedChromeProps {
   /** The zoom shown in the readout (z0 while fit mode is on). */
   zoom: number
   onZoom(direction: 1 | -1): void
+  /** Zoom to a factor of the natural size, for the zoom slider; with `maxZoom`, its upper end. */
+  onZoomTo?(zoom: number): void
+  maxZoom?: number
+  /** The pane has room for the zoom slider beside the dock (the spine's threshold). */
+  roomy?: boolean
   onReset(): void
   fitActive: boolean
   onFit(): void
@@ -101,10 +107,13 @@ export function kindOf(doc: OfficeDocSource): PagedKind {
 // remount or re-enabled search never replays an old Cmd/Ctrl-F.
 const honoured = new WeakMap<object, number>()
 
+const NO_MATCHES: readonly SearchMatch[] = []
+
 export default function PagedChrome(p: PagedChromeProps): ReactElement {
   const { containerRef, search } = p
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.
+  useTooltips(containerRef)
   const tracking = usePageTracking(containerRef, p.layout, p.transform, p.setTransform)
   useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest)
   const { trackingRef } = p
@@ -187,6 +196,9 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
 // toolbar unmounts this subtree and runs its cleanup. Page tracking and match
 // reveal stay in PagedChrome, which the visible viewer mounts either way.
 function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void }): ReactElement {
+  // The Find inspector lists matches a render behind: bringing the active match into view never waits on the list.
+  const listed = useDeferredValue(p.search?.matches ?? NO_MATCHES)
+  const listedActive = useDeferredValue(p.search?.active ?? -1)
   const { containerRef, layout, search, tracking, beginPrint } = p
   const words = useWordCount(p.document, p.officeMath)
   const kind = kindOf(p.document)
@@ -206,6 +218,8 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         zoom={p.zoom}
         onZoomIn={() => p.onZoom(1)}
         onZoomOut={() => p.onZoom(-1)}
+        onZoomTo={p.roomy ? p.onZoomTo : undefined}
+        maxZoom={p.maxZoom}
         onResetZoom={p.onReset}
         onFit={p.onFit}
         fitActive={p.fitActive}
@@ -243,8 +257,8 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         <FindInspector
           top={PAGED_TOOLBAR_HEIGHT.regular + 12}
           kind={kind}
-          matches={search.matches}
-          active={search.active}
+          matches={listed}
+          active={listedActive}
           indexing={search.indexing}
           snippet={p.snippet}
           onPick={(i) => search.setActive(() => i)}

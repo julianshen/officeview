@@ -472,6 +472,8 @@ Re-brand `--ov-assistant-body`, `--ov-assistant-ink` and `--ov-assistant-glove` 
 and the glove carries the ink on the bubble, so changing one alone can drop the contrast (the defaults are at least 6:1).
 `--ov-assistant-limb` and the accent sit on the host's surface and should keep 3:1 against it.
 
+Mounted inside a viewer, the assistant takes that viewer's accent (`data-ov-accent`, and a custom accent's colours) the way it takes its theme, so the cue marks, the send button and the focus rings match the viewer without any token being set.
+
 ### Accessibility
 
 - Everything works from the keyboard. The pencil button has a name and `aria-expanded`. Opening the popover focuses the

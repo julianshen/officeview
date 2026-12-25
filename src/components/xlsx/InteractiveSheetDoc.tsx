@@ -112,6 +112,7 @@ import { SearchBar, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
 import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
 import { AppearanceMenu } from '../ui/appearance'
+import { useTooltips } from '../ui/tooltip'
 import { warnIfStylesMissing } from '../styleWarning'
 import { sheetSourceOf, type ViewerSheetSource } from './viewerSource'
 import { streamSheetGeometry } from '../../xlsx/view/streamGeometry'
@@ -1644,6 +1645,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const baseRef = useRef<HTMLCanvasElement | null>(null)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const palette = useCanvasColors(wrapperRef, look.theme)
+  useTooltips(wrapperRef)
   const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const device = { width: Math.ceil(viewport.width * dpr), height: Math.ceil(viewport.height * dpr) }

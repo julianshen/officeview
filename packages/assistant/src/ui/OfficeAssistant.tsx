@@ -84,6 +84,35 @@ function useInheritedTheme(node: { readonly current: Element | null }, own: Assi
   return own ?? inherited
 }
 
+/** The accent an assistant takes from the nearest ancestor that has one: its key and, for a custom accent, its inline tiers. */
+export interface InheritedAccent { readonly key?: string; readonly style?: Record<string, string> }
+const ACCENT_VARS = ['--ov-accent', '--ov-accent-signal'] as const
+const NO_ACCENT: InheritedAccent = {}
+
+/**
+ * Follows the accent of the nearest ancestor with `data-ov-accent` (a viewer the assistant is mounted in). The
+ * assistant is its own theme root, so without this it would always draw the default accent.
+ */
+function useInheritedAccent(node: { readonly current: Element | null }): InheritedAccent {
+  const [accent, setAccent] = useState<InheritedAccent>(NO_ACCENT)
+  useClientLayoutEffect(() => {
+    const host = node.current?.parentElement?.closest<HTMLElement>('[data-ov-accent]') ?? null
+    if (!host) return undefined
+    const read = () => {
+      const key = host.getAttribute('data-ov-accent') ?? undefined
+      const style: Record<string, string> = {}
+      for (const name of ACCENT_VARS) { const value = host.style.getPropertyValue(name); if (value) style[name] = value }
+      setAccent((was) => (was.key === key && JSON.stringify(was.style ?? {}) === JSON.stringify(style) ? was : { ...(key ? { key } : {}), ...(Object.keys(style).length ? { style } : {}) }))
+    }
+    read()
+    if (typeof MutationObserver !== 'function') return undefined
+    const observer = new MutationObserver(read)
+    observer.observe(host, { attributes: true, attributeFilter: ['data-ov-accent', 'style'] })
+    return () => observer.disconnect()
+  }, [node])
+  return accent
+}
+
 function Message({ message }: { message: SessionMessage }) {
   if (message.role === 'user') return <div className="ov-assistant-user">{message.text}</div>
   if (message.role === 'event') {
@@ -182,6 +211,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const logRef = useRef<HTMLDivElement>(null)
   useAssistantStyles(rootRef)
   const themeValue = useInheritedTheme(rootRef, theme) ?? 'system'
+  const accent = useInheritedAccent(rootRef)
 
   const floating = placement === 'floating'
   const [ownOpen, setOwnOpen] = useState(false)
@@ -346,13 +376,14 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
         title={title}
         placeholder={placeholder}
         theme={themeValue}
+        accent={accent}
       />
     ) : null
 
   const rootClass = ['ov-assistant', 'ov-assistant-root', floating ? 'ov-assistant-floating' : 'ov-assistant-docked', className].filter(Boolean).join(' ')
 
   return (
-    <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} onKeyDown={onRootKeyDown}>
+    <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} data-ov-accent={accent.key} style={accent.style} onKeyDown={onRootKeyDown}>
       {callout}
       {floating ? (
         showLayer ? null : (

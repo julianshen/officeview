@@ -19,6 +19,8 @@ export interface ShowCalloutProps {
   placeholder: string
   /** The resolved theme of the assistant, set on the portal's own theme root. */
   theme: string
+  /** The accent the assistant took from its viewer, set on the portal's theme root too. */
+  accent?: { readonly key?: string; readonly style?: Record<string, string> }
 }
 
 interface Latest {
@@ -194,7 +196,7 @@ function useEscapeLock(layer: HTMLElement): void {
  * until it is released). In full screen that Esc reaches the page only under Keyboard Lock (useEscapeLock); the close button, the pencil and `A` (from the show, or with
  * focus on a callout button) hide the callout without Esc.
  */
-export function ShowCallout({ session, layer, messages, pencil, running, title, placeholder, theme }: ShowCalloutProps) {
+export function ShowCallout({ session, layer, messages, pencil, running, title, placeholder, theme, accent }: ShowCalloutProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useAssistantStyles(rootRef)
@@ -248,7 +250,7 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
   const latest = latestOf(messages)
 
   return createPortal(
-    <div ref={rootRef} className="ov-assistant ov-assistant-root ov-assistant-inshow" data-ov-theme-root="" data-ov-theme={theme} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="ov-assistant ov-assistant-root ov-assistant-inshow" data-ov-theme-root="" data-ov-theme={theme} data-ov-accent={accent?.key} style={accent?.style} onKeyDown={onKeyDown}>
       <div role="dialog" aria-labelledby={titleId} className="ov-assistant-callout">
         <div className="ov-assistant-callout-header">
           <h2 id={titleId} className="ov-assistant-title">

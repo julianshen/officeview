@@ -9,13 +9,13 @@
  * the field in the identity bar, and Fit/Copy/Print in a More menu.
  * Presentational: all document state arrives as props (see PagedChrome).
  */
-import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, Minus, MoveHorizontal, PanelLeft, Plus, Presentation, Printer, Search } from 'lucide-react'
 import { showLoader } from '../present'
 import { Icon } from '../Icon'
 import { MoreMenu, type MoreItem } from './MoreMenu'
 import { Menu, MenuItem } from '../ui/menu'
-import { buttonCls, iconButtonCls } from '../ui/kit'
+import { buttonCls, focusRing, iconButtonCls } from '../ui/kit'
 import { m } from 'motion/react'
 import { Presence, Tick, tick, useMotionProps } from '../motion/presets'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
@@ -35,6 +35,9 @@ export interface PagedToolbarProps {
   zoom: number
   onZoomIn(): void
   onZoomOut(): void
+  /** The zoom slider (a roomy pane only): zoom to a factor of the natural size, up to `maxZoom`. */
+  onZoomTo?(zoom: number): void
+  maxZoom?: number
   /** The readout button resets the zoom (aria-label "Reset zoom"). */
   onResetZoom(): void
   onFit(): void
@@ -91,6 +94,23 @@ const PRESENT_MORE = `${buttonCls('default', 'icon').replace('ov:rounded-control
 const isInput = (t: unknown): t is HTMLInputElement => (t as Element | null)?.tagName === 'INPUT'
 
 /** Where focus goes when the layout crosses the compact threshold. */
+/**
+ * The zoom slider (Precision Paper §5 `ov-slider`): the viewer's own range, 100% to its maximum, in 10% steps, with a
+ * tick at each 100%. It sets the same zoom the buttons step through; arrow keys step it as on any native range.
+ */
+function ZoomSlider({ zoom, max, onZoomTo }: { zoom: number; max: number; onZoomTo(zoom: number): void }): ReactElement {
+  const id = useId()
+  const percent = Math.round(zoom * 100)
+  return (
+    <>
+      <input type="range" data-ov-control="zoom-slider" aria-label="Zoom" min={100} max={max * 100} step={10} value={Math.min(max * 100, Math.max(100, percent))} aria-valuetext={`${percent}%`} list={id}
+        onChange={(e) => onZoomTo(Number(e.target.value) / 100)}
+        className={`ov:w-28 ov:h-(--ov-control-height) ov:my-0 ov:mx-1 ov:p-0 ov:border-0 ov:bg-transparent ov:text-ring ov:accent-ring ov:cursor-pointer ov:shrink-0 ov:rounded-item ${focusRing}`} />
+      <datalist id={id}>{Array.from({ length: Math.floor(max) }, (_, i) => <option key={i} value={(i + 1) * 100} />)}</datalist>
+    </>
+  )
+}
+
 const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 'more', more: 'fit', find: 'search', present: 'more', 'present-more': 'more', spine: 'more' }
 
 /** Present items for the compact More menu (the split control does not fit
@@ -369,6 +389,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       {p.showZoom && !compact && (
         <div data-testid="officeview-zoom-controls" data-officeview-ui="zoom-pill" className={`${PILL} ov:absolute ov:right-3 ov:bottom-3 ov:z-5 ov:gap-0.5 ov:px-1`}>
           <button type="button" data-ov-control="zoom-out" aria-label="Zoom out" disabled={p.zoom <= 1} onClick={p.onZoomOut} className={PILL_BUTTON}><Icon icon={Minus} name="minus" /></button>
+          {p.onZoomTo && <ZoomSlider zoom={p.zoom} max={p.maxZoom ?? 4} onZoomTo={p.onZoomTo} />}
           <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(false)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
           <button type="button" data-ov-control="zoom-in" aria-label="Zoom in" onClick={p.onZoomIn} className={PILL_BUTTON}><Icon icon={Plus} name="plus" /></button>
           <button type="button" data-ov-control="fit" aria-label="Fit to width" title="Fit to width" aria-pressed={p.fitActive} onClick={p.onFit} className={PILL_BUTTON}>{fitIcon}</button>
