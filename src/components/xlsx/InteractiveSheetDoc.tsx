@@ -25,7 +25,9 @@ import { useCanvasColors } from '../canvasColors'
  * copy read through the same source; the object path is unchanged.
  */
 import { tilePlanSource, WorkerViewportPlans } from './workerViewport'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { projectReader } from '../../core/vba/access'
+import { eligible } from '../../xlsx/vba/admission'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
@@ -200,6 +202,10 @@ export interface InteractiveSheetDocProps {
   doc: XlsxDocument
   /** Show the macro line for a workbook that carries macros (default true). */
   macroNotice?: boolean
+  allowMacroExecution?: boolean
+  title?: string
+  /** Internal, source coordinates only. */
+  macroCursor?: (sheet: number, row?: number, col?: number) => void
   /** @internal Authoritative source port; the viewer owns its release. */
   source?: WorkbookSource
   background?: string
@@ -377,12 +383,24 @@ function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
   return [`Font${families.length === 1 ? '' : 's'} not available, shown with a fallback: ${named}${more}`]
 }
 
+// The public gate opens only after the bound-button and UDF integration suite.
+const executionReady = false
+const MacroSheet = lazy(() => import('./MacroSheet').catch(() => ({ default: () => <p role="alert">Unable to load the macro viewer.</p> })))
+
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
   // Stage 4a (S4 §6.11, R6): a stream has no cell data, so no copy and no find; its screen never prints (print is
   // the server's static units, through `remoteChrome.print`), so the local print path stays off. Stage 4b (a stream
   // with text ops): find and copy are the server's, and the host's `showSearch`/`allowCopy` stand.
   const stream = sheetSourceOf(props.source).stream
+  const read = executionReady && props.allowMacroExecution === true && !props.source && props.allowCopy !== false &&
+    eligible(props.doc) && projectReader(props.doc)
+  if (read) return <Suspense fallback={<p role="status">Loading spreadsheet viewer…</p>}>
+    <MacroSheet key={docId} doc={props.doc} read={read} title={props.title}>
+      {(view, cursor) => <SheetViewer key={documentIdOf(view)} {...props} macroNotice={false} doc={view}
+        docId={documentIdOf(view)} macroCursor={cursor} allowPrint={view === props.doc && props.allowPrint !== false} />}
+    </MacroSheet>
+  </Suspense>
   return <SheetViewer key={`${documentIdOf(props.doc)}:${props.source ? documentIdOf(props.source) : ''}`} docId={docId} {...props}
     {...(stream ? stream.textOps ? { allowPrint: false } : { allowCopy: false, allowPrint: false, showSearch: false } : {})} />
 }
@@ -1212,6 +1230,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const streamViewGen = streamText && activeSheetId ? streamText.wireLayout(activeSheetId).viewGen : 0
   const streamLoaded = Boolean(streamText && activeSheetId && streamText.loadState(activeSheetId).completeness === 'complete')
   const activeCell = selection.active
+  useLayoutEffect(() => {
+    props.macroCursor?.(sheetIds.indexOf(activeSheetId), activeCell?.row, activeCell?.col)
+  }, [props.macroCursor, sheetIds, activeSheetId, activeCell?.row, activeCell?.col])
   useEffect(() => {
     if (!streamCells || !streamLoaded || !entry || !scroll || !activeSheetId) return
     if (streamA11yMode === 'focused') { if (activeCell) streamCells.focus(activeSheetId, streamViewGen, activeCell); return }
