@@ -139,7 +139,7 @@ export class OfficePackage {
 }
 
 /** Count actual inflate chunks before retaining them. Declared ZIP sizes are untrusted. */
-async function boundedBytes(file: JSZip.JSZipObject, maxBytes: number): Promise<Uint8Array> {
+export async function boundedBytes(file: JSZip.JSZipObject, maxBytes: number): Promise<Uint8Array> {
   const chunks: Uint8Array[] = []
   let length: number
   try {

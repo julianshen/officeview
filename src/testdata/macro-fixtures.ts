@@ -2,8 +2,7 @@
  * Turns a package from the OOXML builders into its macro-enabled, template or
  * show variant: the main part's content type changes, and a macro-enabled
  * variant gains a VBA project part with its content type and relationship.
- * The project bytes are a placeholder, not a compound file: nothing in the
- * viewer opens them.
+ * Detection uses a placeholder. Source tests supply a compound file via parts.
  */
 import JSZip from 'jszip'
 

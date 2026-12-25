@@ -14,8 +14,8 @@ it('OfficeFile delegates interactive XLSX saved-value notices to the viewer exac
   doc.diagnostics = [{ kind: 'large-source', feature: 'cached-value-policy', message: 'Showing saved values; formulas are not recalculated' }]
   vi.spyOn(loader, 'loadOfficeSource').mockResolvedValue(doc)
   const ui = render(<OfficeFile data={new Uint8Array([1])} interactiveSheets />)
-  // The notice is the interactive viewer's, so it waits on this file's first mount of the lazy viewer chunk.
-  await waitFor(() => expect(ui.container.textContent).toMatch(/Showing saved values/), FIRST_PAINT_WAIT)
+  // Wait for the grid to mount before checking the notice count.
+  await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
   expect(ui.container.textContent?.match(/Showing saved values/g)).toHaveLength(1)
 })
 it('worker completion replies reread progressive source diagnostics instead of retaining the count-free open snapshot', async () => {

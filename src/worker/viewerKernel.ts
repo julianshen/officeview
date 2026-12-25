@@ -750,6 +750,7 @@ export class ViewerKernel {
     this.stats.opens++
     const formatting = source.formatting?.()
     return reply(command, owner, { kind: 'complete', result: { kind: 'open', valuePolicy: source.valuePolicy, sheets: source.sheets,
+      ...(source.macros ? { macros: source.macros } : {}),
       ...(formatting ? { formatting } : {}) } }, source.openDiagnostics ?? [])
   }
   /** Open is the only place source bytes are read or parsed. A blob is copied

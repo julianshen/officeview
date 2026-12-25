@@ -1,4 +1,5 @@
 /** Parse XLSX parts into the XlsxDocument model. */
+import { bindProject } from '../core/vba/access'
 import { detectMacros } from '../core/macros'
 import { cfKeyFontStyle } from './rowFont'
 import { admittedFormatCode } from './formatCodeLimit'
@@ -592,7 +593,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // Sparkline points are read from the final cell values (same policy as the grid and the chart fill above).
   resolveWorkbookSparklines(sheets, { cached: options.valuePolicy === 'cached' })
   const macros = await detectMacros(pkg, 'xlsx')
-  if (macros) doc.macros = macros
+  if (macros) { doc.macros = macros; bindProject(doc, macros, pkg) }
   return doc
 }
 

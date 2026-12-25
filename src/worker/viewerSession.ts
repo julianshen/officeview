@@ -245,6 +245,7 @@ export interface SheetGeometry {
 /** Resident workbook source boundary. S1 swaps the implementation (paged
  * adapters, blob/page handles) without changing the session. */
 export interface WorkbookSource {
+  readonly macros?: import('../core/macros').MacroInfo[]
   readonly valuePolicy: ValuePolicy
   readonly sheets: readonly { sheetId: string; name: string }[]
   /** Workbook-level formula scan for the paged dependent fallback, excluding saved pivot rectangles. */
