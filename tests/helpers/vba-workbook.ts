@@ -4,6 +4,8 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { metadata, fixture } from './vba-fixture'
 
 const code = [
+  'Sub TooLarge()', 'Cells(1,1).Value = 4@', 'MsgBox "discard"', 'Cells(1,1).Value = 922337203685477.5807@ + 1', 'End Sub',
+  'Sub Lossy()', 'Cells(1,1).Value = 4@', 'MsgBox "discard"', 'Cells(1,1).Value = 922337203685477.5807@', 'End Sub',
   'Sub Total()', 'Cells(1,1).Value = 7', 'End Sub',
   'Sub Clear()', 'Cells(1,1).Value = 9', 'End Sub',
   'Function Tax(ByVal n As Double) As Double', 'Tax = n * 3', 'End Function',

@@ -1,3 +1,4 @@
+import { currencyChecks } from './vba-currency-checks.mjs'
 import { caseChecks } from './vba-case-checks.mjs'
 // Dedicated browser test host. Only synthetic, in-memory fixtures. Each
 // invocation requires a new trusted browser click through the production gate.
@@ -164,9 +165,7 @@ try {
   }
   await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
   await caseChecks(check, sub)
-  // The grammar alone grants no runtime support.
-  await check(sub('Dim amount As Currency\namount = 1'), 'MacroUnsupportedError (scalar type')
-  await check(sub('Cells(1,1).Value = 2.50@'), 'MacroUnsupportedError (Currency literal')
+  await currencyChecks(check, sub)
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'

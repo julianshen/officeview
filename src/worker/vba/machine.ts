@@ -1,5 +1,6 @@
+import { currencyLiteral } from './currency'
 import { LIMIT, Tag } from './syntax'
-import { Kind, Scalars } from './scalars'
+import { Kind, numberKind, Scalars } from './scalars'
 import { LOCALS, Program, STACK, STRIDE } from './program'
 
 export interface Effects {
@@ -42,10 +43,11 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
   }
 
   function literal(kind: Tag, slot: number, token: number) {
-    if (kind === Tag.Number) {
+    if (kind === Tag.Currency) values.amount(slot, currencyLiteral(s, token), token)
+    else if (kind === Tag.Number) {
       const raw = s.raw(token), number = Number(raw)
       if (number > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', token)
-      values.put(slot, raw.includes('.') || number > 2147483647 ? Kind.Double : Kind.Long, number, token)
+      values.put(slot, numberKind(raw), number, token)
     } else if (kind === Tag.Boolean) values.put(slot, Kind.Boolean, Number(s.word(token) === 'true'), token)
     else if (kind === Tag.Text) values.string(slot, s.raw(token).slice(1, -1).replace(/""/g, '"'), token)
     else if (kind === Tag.Unary) values.unary(slot, token)
@@ -58,6 +60,9 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
     const t = s.token[start], selector = base + LOCALS + 2 * LIMIT.depth + s.depth[start] - 1
     if (!s.depth[start] || selector >= first) s.fail('Limit', 'selector slots', t)
     if (values.type[first] === Kind.Empty) s.fail('Unsupported', 'empty selector', t)
+    const kind = values.type[first]
+    if ((kind === Kind.Double || kind === Kind.Currency) && !(s.flags[start] & (1 << kind)))
+      s.fail('Unsupported', 'incompatible Case literals', t)
     values.copy(selector, first, t)
     const end = s.jump[start]
     for (let clause = s.next[start]; clause !== end; clause = s.jump[clause]) {
@@ -124,7 +129,7 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
       }
       if (program.member[id]) effects.member(id, program.member[id], sp)
       else if (program.slot[id]) values.copy(sp, base + program.slot[id], token)
-      else if (kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
+      else if (kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
         literal(kind, sp, token)
       else if (kind === Tag.Binary) values.binary(sp, token)
       else {

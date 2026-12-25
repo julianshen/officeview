@@ -73,12 +73,11 @@ function execute(memory: ArrayBuffer) {
     assign(target, source, t) { excel!.assign(target, source, t) },
   })
   output.write(0)
-  const result = values.value[0]
   switch (values.type[0]) {
     case Kind.Empty: output.scalar(null); break
-    case Kind.Boolean: output.scalar(!!result); break
+    case Kind.Boolean: output.scalar(!!values.value[0]); break
     case Kind.String: output.scalar(values.text(0, 0)); break
-    default: output.scalar(result)
+    default: output.scalar(values.worksheetNumber(0, 0))
   }
   if (excel) excel.publish(output)
   else output.write(0)
