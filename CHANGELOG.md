@@ -10,10 +10,15 @@ in git history.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25
+
 ### Added
 
 - **Word documents can be shaped with HarfBuzz (`shaping`, off by default).** Give `<OfficeFile>` / `<OfficeDoc>` (or `PaintOptions`) the font files to use, and text in those families, or in fonts embedded in the document, is measured by HarfBuzz and drawn as glyph outlines: the same in every browser, whether or not the font is installed. It follows Word's own settings, which the browser ignores: kerning only from the size `w:kern` names, and only the ligatures, number forms, stylistic sets and contextual alternates the run asks for. Text in a family with no font given, or with a character none of the fonts has, is drawn by the browser as before. Covers body text, tables, notes, headers and footers; text boxes, PowerPoint, Excel and charts still use the browser. The shaper is a separate chunk (about 260 kB gzipped) that loads with the first document that uses it.
 - **Shaped Word documents order mixed-direction lines by the Unicode bidirectional algorithm.** With `shaping` on, English inside a right-to-left paragraph keeps its word order (it used to come out word-reversed), Hebrew or Arabic phrases inside a left-to-right paragraph run right to left, and numbers and punctuation land where Word puts them. Each word is measured with the same direction levels it is drawn with. Without `shaping` nothing changes.
+- **`shaping` now covers PowerPoint slides and the text of shapes.** With `shaping` on, slide text (tables and diagrams included), Word text boxes and shapes, and shapes on an Excel sheet painted by `getPaintables` are measured by HarfBuzz and drawn as glyph outlines in the fonts you supply. Kerning follows the run's `kern` size, character spacing is added between clusters so Arabic and Indic text keeps its joined forms while spaced, and outlined text is stroked along its glyph paths. WordArt with a text warp, Excel cells, the interactive sheet viewer, the slideshow player and charts still use the browser. `TextShaper.paint` takes an optional `'stroke'` mode and `ShapeStyle` an optional `letterSpacingPt`; `DrawingTextStyle` gains `kernFromPt`. Without `shaping` nothing changes.
+- **`shaping` now covers Excel cells on paged sheets.** With `shaping` on, the cells of the sheet pages and print pages painted by `<OfficeFile>` and `getPaintables` are measured by HarfBuzz and drawn as glyph outlines in the fonts you supply: plain, wrapped, aligned, rotated and stacked text, shrink-to-fit, and the `#` fill of a number that does not fit, all judged at the shaper's widths. Cell text is set without kerning or ligatures, as Excel sets it. A cell in a family with no font given, or holding a character none of the fonts has, is drawn by the browser as before, and search and selection still find shaped cells. The interactive sheet viewer (`interactiveSheets`, worker-backed and streamed sheets), slicers and charts still use the browser. Without `shaping` nothing changes.
+- **Search follows the shaper the page got.** With `shaping` on, `<OfficeDoc>` builds its search index the way the displayed pages were set: without the shaper when the engine did not load for them, and with one more try when it loaded for them and not for the index. Find highlights and click positions then line up with the page when the two loads would have ended differently. If the index's second try fails as well, it is built unshaped and positions in shaped text stay approximate.
 - **Macro-enabled files, templates and shows open on purpose, and the viewer says when a file carries macros.** `.docm`, `.xlsm`, `.pptm`, the templates and `.ppsx`/`.ppsm` are recognised by their own content types (they used to open only through a fallback). Macros are never run and the VBA project is never opened. A file that carries macros shows "This file contains macros. They are not run." (`macroNotice={false}` hides it); its document has `macros` (`MacroInfo[]`: the part, its size, whether it is signed, and what in the document points at a macro), which `<OfficeFile onMacros>` hands to the host and `detectMacros()` computes for an `OfficePackage`.
 - **The streaming server admits macro-enabled files, templates and shows.** They were refused as `unsupported-format`. Under `visible-only` the VBA project, its signature, Word's VBA data and Excel 4.0 macro sheets are stripped (a `macros-stripped` policy diagnostic each); under either policy the manifest carries the notice `macros-not-run` and the remote viewer shows the macro line.
 
@@ -23,6 +28,7 @@ in git history.
 
 ### Fixed
 
+- **Viewer controller on a busy device**: on the page views, `goTo`, `showMatch` and reads with `reveal` no longer answer `not-moved` when the view has made the move and is only slow to report it. They wait for it (up to 2 s); a view that truly cannot move still answers `not-moved` after 250 ms.
 - **The slideshow's corner menu no longer lets keys through while its list is open.** Arrow keys, Page Up/Down and a clicker's keys pressed with the "Assistant" item focused used to move the show; now every key in the open menu is the menu's (Up, Down, Home and End move among its items, Esc closes it). The closed button still keeps only Enter and Space, so a clicker drives the show.
 - **The corner menu hides on touch screens.** A touch browser keeps `:hover` on the last tapped element, so after a tap the menu stayed on screen for the rest of the show. Hover keeps it up only on devices that hover.
 - **The corner menu leaves no `tabindex` behind.** When the "Assistant" item handed focus back to a show host without a `tabindex`, it added `tabindex="-1"` and never removed it; now it removes it when focus moves on or the show ends.
@@ -603,6 +609,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.14.0]: https://github.com/julianshen/officeview/releases/tag/v0.14.0
 [0.13.0]: https://github.com/julianshen/officeview/releases/tag/v0.13.0
 [0.12.1]: https://github.com/julianshen/officeview/releases/tag/v0.12.1
 [0.12.0]: https://github.com/julianshen/officeview/releases/tag/v0.12.0
