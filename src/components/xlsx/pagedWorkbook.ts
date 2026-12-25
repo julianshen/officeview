@@ -6,6 +6,7 @@
  * and compact layouts. The returned shell XlsxDocument carries sheet names only
  * and marks its worker-backed source (pagedDocument.ts).
  */
+import { bindProject } from '../../core/vba/access'
 import type { ProfileId } from '../../xlsx/view/contracts'
 import type { XlsxDocument } from '../../xlsx/types'
 import { ViewerClient, type ViewerPort } from '../../worker/viewerClient'
@@ -79,6 +80,7 @@ export async function openPagedWorkbook(blob: Blob, options: PagedOpenOptions): 
       ...(opened.formatting?.maxDigitWidthPx !== undefined ? { maxDigitWidthPx: opened.formatting.maxDigitWidthPx } : {}) })),
     ...(opened.valuePolicy === 'cached' ? { valuePolicy: 'cached' as const } : {}),
   }
+  if (doc.macros) bindProject(doc, doc.macros, blob)
   const handle: PagedWorkbookHandle = { source: remote, release: () => remote.close() }
   Object.defineProperty(doc, PAGED_WORKBOOK, { value: handle })
   return doc
