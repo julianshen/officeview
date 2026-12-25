@@ -183,6 +183,7 @@ export async function openRemoteWorkbook(client: ViewerClient, docId: string, bl
 export class RemoteWorkbook implements WorkbookSource {
   /** Stage 4a (S4 §6.1): the viewer's source discriminant (`sheetSourceOf`, components/xlsx/viewerSource.ts). */
   readonly kind = 'paged' as const
+  readonly macros: RemoteOpen['macros']
   queryNotice?: string
   /** Ruling S5-C7: set with a query-timeout notice, which tells the user what to do; the status line leads with it. */
   queryNoticeLevel?: 'warning'
@@ -248,6 +249,7 @@ export class RemoteWorkbook implements WorkbookSource {
 
   constructor(private readonly client: ViewerClient, open: RemoteOpen, private readonly onRelease: () => Promise<void> | void = () => {}) {
     this.docId = open.docId
+    this.macros = open.macros
     this.valuePolicy = open.valuePolicy
     this.sheets = open.sheets
     this.hasFormulaCellsOutsidePivots = open.hasFormulaCellsOutsidePivots

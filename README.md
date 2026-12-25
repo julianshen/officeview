@@ -300,7 +300,7 @@ const createViewerWorker = () => new Worker(
 <OfficeFile data={file} interactiveSheets viewerWorker={createViewerWorker} />
 ```
 
-Large workbooks opened by the worker report the same `macros` as the resident parser. The interactive
+Large workbooks opened by the worker report the same `macros` as the resident parser, including in compatibility mode. The interactive
 viewer shows one macro notice and calls `onMacros` once per workbook. Hiding the notice keeps the callback active.
 
 With Vite, set `worker: { format: 'es' }` in `vite.config`: the worker code-splits

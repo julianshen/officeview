@@ -12,7 +12,7 @@ in git history.
 
 ### Changed
 
-- Large workbooks opened in the paged worker now report macros through the interactive notice and `onMacros`.
+- Large workbooks opened in the paged worker now report macros through the interactive notice and `onMacros`, including after fallback to compatibility mode. Import progress includes the macro scan.
 
 ## [0.14.0] - 2026-12-25
 

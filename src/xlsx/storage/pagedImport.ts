@@ -188,6 +188,7 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
   const relsText = await smallPart('xl/_rels/workbook.xml.rels')
   // Reuse the two already bounded 4 MiB reads. Only additional binding and
   // signature relationship parts need a prefix read on the import ledger.
+  const beforeScan = ledger.snapshot().totalExpanded
   const macros = await detectMacros({
     has: path => !!inventory.find(path),
     paths: () => inventory.entries.map(entry => entry.name),
@@ -208,6 +209,9 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
     },
   }, 'xlsx')
   throwIfAborted(signal)
+  // Prefix reads are additional work even if a drawing is later opened
+  // for its anchors. Count only what actually expanded during detection.
+  const scanBytes = ledger.snapshot().totalExpanded - beforeScan
   const relMap = new Map<string, string>(), relTypes = new Map<string, string>()
   let metadataPath: string | undefined, themePath: string | undefined
   if (relsText !== undefined) {
@@ -292,7 +296,7 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
   const stamp: SourceStamp = { docId: options.docId, sheetId: sheets[0]?.sheetId ?? '', valueGen: 0 }
   const plannedParts = ['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', sstPath, metadataPath, ...sheets.map((s) => s.partPath)]
     .filter((p): p is string => p !== undefined && inventory.find(p) !== undefined)
-  let expandedTotal = plannedParts.reduce((sum, p) => sum + inventory.find(p)!.uncompressedSize, 0)
+  let expandedTotal = plannedParts.reduce((sum, p) => sum + inventory.find(p)!.uncompressedSize, scanBytes)
   // Parts discovered later (worksheet rels, tables, drawings) join the total
   // before they are read, so expandedBytes never exceeds the reported total.
   const planned = new Set(plannedParts)
