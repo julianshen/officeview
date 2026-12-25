@@ -3,7 +3,7 @@ import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop next not on option optional paramarray private public redim select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop next not on option optional paramarray preserve private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -81,7 +81,7 @@ export class Parser {
     return id
   }
 
-  private expression(stopAtAssignment = false) {
+  private expression(stopAtAssignment = false, delimited = false) {
     const { s, ops, values, priority, arity, heads, tails } = this
     let top = 0, size = 0, expecting = true
     const push = (id: number, depth: number) => {
@@ -121,7 +121,11 @@ export class Parser {
       } else if (w === ')' || w === ',') {
         if (expecting && !(w === ')' && top && !priority[top] && arity[top] && !heads[top])) s.fail('Syntax', 'argument', t)
         while (top && priority[top]) reduce()
-        if (!top) s.fail('Syntax', 'parenthesis', t)
+        if (!top) {
+          // The caller owns the delimiter after a ReDim bound.
+          if (delimited) break
+          s.fail('Syntax', 'parenthesis', t)
+        }
         const target = arity[top]
         if (!target) {
           if (w === ',') s.fail('Syntax', 'group', t)
@@ -252,7 +256,7 @@ export class Parser {
   private dimensions() {
     const s = this.s
     if (!this.eat('(')) return 0
-    if (this.word() === ')') s.fail('Unsupported', 'dynamic array', this.t)
+    if (this.eat(')')) return s.node(Tag.Dynamic, this.t - 1)
     let head = 0
     do {
       const t = this.t, lower = this.bound()
@@ -263,6 +267,24 @@ export class Parser {
       if (lower > upper) s.fail('Syntax', 'reversed array bounds', t)
       if (head && s.next[head]) s.fail('Unsupported', 'array dimensions', t)
       const id = s.node(Tag.Dimension, t, lower, upper)
+      if (head) s.next[head] = id
+      else head = id
+    } while (this.eat(','))
+    this.need(')')
+    return head
+  }
+
+  private bounds() {
+    const s = this.s
+    this.need('(')
+    let head = 0
+    do {
+      const t = this.t, lower = this.expression(false, true)
+      if (this.word() === ',' || this.word() === ')') s.fail('Unsupported', 'array lower bound', t)
+      this.need('to')
+      const upper = this.expression(false, true)
+      if (head && s.next[head]) s.fail('Unsupported', 'array dimensions', t)
+      const id = s.node(Tag.Bounds, t, lower, upper)
       if (head) s.next[head] = id
       else head = id
     } while (this.eat(','))
@@ -315,6 +337,15 @@ export class Parser {
     } else if (this.eat('dim')) {
       const id = this.name(), dimensions = this.dimensions()
       this.statement(Tag.Local, t, id, this.scalar(!dimensions), dimensions)
+    } else if (this.eat('redim')) {
+      const preserve = this.eat('preserve')
+      const id = this.statement(Tag.ReDim, t, this.name(), this.bounds())
+      s.flags[id] = Number(preserve)
+      if (this.word() === 'as') s.fail('Unsupported', 'ReDim type', this.t)
+      if (this.word() === ',') s.fail('Unsupported', 'multiple arrays', this.t)
+    } else if (this.eat('erase')) {
+      this.statement(Tag.Erase, t, this.name())
+      if (this.word() === ',') s.fail('Unsupported', 'multiple arrays', this.t)
     } else if (this.eat('if')) {
       this.push(this.statement(Tag.If, t, this.expression()))
       this.need('then')
@@ -399,7 +430,7 @@ export class Parser {
     } else if (this.eat('msgbox')) {
       this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
     } else {
-      if (['on', 'goto', 'set', 'static', 'let', 'redim', 'erase'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      if (['on', 'goto', 'set', 'static', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
       if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)
