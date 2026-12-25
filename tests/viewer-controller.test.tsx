@@ -76,6 +76,18 @@ async function mount(props: Record<string, unknown> = {}): Promise<Mounted> {
   return { ...ui, region: ui.getByRole('region', { name: 'Document viewer' }), c, ref }
 }
 const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+async function withTrackingFrames(ui: Mounted, check: () => Promise<void>) {
+  // The chrome installs tracking in an effect. Drain its initial frame, then
+  // drive the tracking frames inside act, before goTo's settle deadline.
+  await ui.findByRole('searchbox')
+  await frame()
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    await check()
+  } finally {
+    vi.useRealTimers()
+  }
+}
 async function scrollTo(region: HTMLElement, top: number) {
   region.scrollTop = top
   fireEvent.scroll(region)
@@ -352,12 +364,7 @@ describe('legacy controller', () => {
     const ui = await mount()
     const events: ViewerEvent[] = []
     const off = ui.c.on((e) => events.push(e))
-    // The chrome installs tracking in an effect. Drain its initial frame, then
-    // drive the tracking frames inside act, before goTo's settle deadline.
-    await ui.findByRole('searchbox')
-    await frame()
-    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'Date', 'setTimeout', 'clearTimeout'] })
-    try {
+    await withTrackingFrames(ui, async () => {
       const move = ui.c.goTo({ page: 1 })
       await act(async () => { await vi.advanceTimersByTimeAsync(16) })
       expect(ui.region.scrollTop).toBe(PAD + offsets.top[1])
@@ -367,9 +374,7 @@ describe('legacy controller', () => {
       fireEvent.scroll(ui.region)
       await act(async () => { await vi.advanceTimersByTimeAsync(16) })
       expect(events).toContainEqual({ type: 'navigate', page: 2, source: 'user' })
-    } finally {
-      vi.useRealTimers()
-    }
+    })
     fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'omega' } })
     await waitFor(() => expect(events).toContainEqual({ type: 'search', query: 'omega', total: 1, source: 'user' }))
     await ui.c.search('gamma')
@@ -775,10 +780,17 @@ describe('legacy controller on a spreadsheet', () => {
   test('goTo a sheet by name or index', async () => {
     h.pages = SHEET_PAGES
     const ui = await mount({ document: await sheetsBook() })
-    expect(await ui.c.goTo({ sheet: 'Notes' })).toMatchObject({ kind: 'sheets', page: 1, sheet: 'Notes' })
-    expect(ui.c.where()).toMatchObject({ page: 1, sheet: 'Notes' })
-    expect(await ui.c.goTo({ sheet: 0 })).toMatchObject({ page: 0, sheet: 'Data' })
-    expect(await ui.c.goTo({ sheet: 1 })).toMatchObject({ page: 1, sheet: 'Notes' })
+    await withTrackingFrames(ui, async () => {
+      const show = async (sheet: string | number) => {
+        const move = ui.c.goTo({ sheet })
+        await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+        return move
+      }
+      expect(await show('Notes')).toMatchObject({ kind: 'sheets', page: 1, sheet: 'Notes' })
+      expect(ui.c.where()).toMatchObject({ page: 1, sheet: 'Notes' })
+      expect(await show(0)).toMatchObject({ page: 0, sheet: 'Data' })
+      expect(await show(1)).toMatchObject({ page: 1, sheet: 'Notes' })
+    })
     const at = ui.region.scrollTop
     expect(await ui.c.goTo({ sheet: 'Nope' })).toMatchObject({ error: 'no-such-sheet' })
     expect(await ui.c.goTo({ sheet: 2 })).toMatchObject({ error: 'no-such-sheet' })
