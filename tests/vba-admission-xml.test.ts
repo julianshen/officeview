@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { asVariant } from '../src/testdata/macro-fixtures'
 import { buildXlsx } from '../src/testdata/ooxml-builders'
@@ -42,6 +43,7 @@ describe('VBA workbook admission raw worksheet XML checks', () => {
     '<sheetData><row r="1"/><row r="1" hidden="1"/></sheetData>',
     '<sheetData><row r="1"/><row r="1" ht="0" customHeight="1"/></sheetData>',
     '<sheetData/><sheetData><row r="1" hidden="1"/></sheetData>',
+    '<sheetData/><mergeCells count="0"/><mergeCells count="1"><mergeCell ref="A1:B2"/></mergeCells>',
     '<sheetFormatPr/><sheetFormatPr zeroHeight="1"/><sheetData/>',
     '<x:cols><x:col min="1" max="1" hidden="1"/></x:cols><cols/><sheetData/>',
     '<sheetData><x:row r="1" hidden="1"/><row r="2"/></sheetData>',
@@ -61,6 +63,29 @@ describe('VBA workbook admission raw worksheet XML checks', () => {
   ])('keeps viewing available but refuses an unverified worksheet root %s', async xml => {
     const doc = await parseMacroSheet(xml)
     expect(doc.sheets).toHaveLength(1)
+    expect(eligible(doc)).toBe(false)
+  })
+
+  it.each([
+    ['xl/workbook.xml', '<sheet ', '<sheet xmlns:x="urn:other" state="hidden" x:state="visible" '],
+    ['xl/workbook.xml', '</sheets>', '</sheets><sheets/>'],
+    ['xl/_rels/workbook.xml.rels', '<Relationship ', '<Relationship xmlns:x="urn:other" x:Type="urn:other" '],
+    ['[Content_Types].xml', '<Override ', '<Override xmlns:x="urn:other" x:ContentType="urn:other" '],
+  ])('refuses ambiguous package evidence in %s (%s)', async (path, before, after) => {
+    const zip = await JSZip.loadAsync(await asVariant(await buildXlsx([{ name: 'Data', rows: [] }]), 'xlsm'))
+    const text = await zip.file(path)!.async('string')
+    expect(text).toContain(before)
+    zip.file(path, text.replace(before, after))
+    const doc = await parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+    expect(doc.sheets).toHaveLength(1)
+    expect(eligible(doc)).toBe(false)
+  })
+
+  it('refuses a pivot relationship hidden by a prefix collision', async () => {
+    const zip = await JSZip.loadAsync(await asVariant(await buildXlsx([{ name: 'Data', rows: [] }]), 'xlsm'))
+    zip.file('xl/worksheets/_rels/sheet1.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:other">' +
+      '<Relationship Id="a" Type="urn:test/pivotTable" Target="a"/><x:Relationship Id="b" Type="urn:other" Target="b"/></Relationships>')
+    const doc = await parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
     expect(eligible(doc)).toBe(false)
   })
 })
