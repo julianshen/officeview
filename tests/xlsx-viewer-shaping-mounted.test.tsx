@@ -38,9 +38,8 @@ it('gives every lease the viewer\'s one shaper, bounded and charged, and release
   ui.unmount()
   // Released and disposed: the charge is returned and the shaper no longer sets text.
   const after = set.mock.calls.filter(([pool, owner]) => pool === 'canvasText' && String(owner).startsWith('shaper-')).map(call => call[2])
-  expect(after[0]).toBe(charge)
-  expect(after.length).toBeGreaterThan(1)
-  expect(after.slice(1).every(bytes => bytes === 0)).toBe(true)
+  // Released once, by the shaper's own cleanup: the viewer's sweep of its pools leaves shaper charges alone.
+  expect(after).toEqual([charge, 0])
   expect(shaper.shape('ab', { fontFamily: 'Wide', fontSizePt: 11, bold: false, italic: false })).toBeUndefined()
 })
 
@@ -72,4 +71,30 @@ it('charges each viewer\'s shaper under its own ledger owner', FIRST_PAINT_TEST,
   render(<InteractiveSheetDoc doc={{ sheets: [sheet] }} shaping={options} />)
   await waitFor(() => expect(owners()).toHaveLength(2), FIRST_PAINT_WAIT)
   expect(new Set(owners()).size).toBe(2)
+})
+
+it('keeps a replaced shaper working until a lease with the new one is committed', FIRST_PAINT_TEST, async () => {
+  const seen: Array<ReturnType<typeof attachedShaper>> = []
+  const assetLoader: typeof prepareSheetAssets = async (doc, o) => {
+    const lease = await prepareSheetAssets(doc, o)
+    seen.push(attachedShaper(lease.assets.resolveFont))
+    return lease
+  }
+  const doc = { sheets: [sheet] }, style = { fontFamily: 'Wide', fontSizePt: 11, bold: false, italic: false }
+  const ui = render(<InteractiveSheetDoc doc={doc} shaping={options} assetLoader={assetLoader} />)
+  await waitFor(() => expect(seen.some(Boolean)).toBe(true), FIRST_PAINT_WAIT)
+  const first = seen.find(Boolean)!
+  ui.rerender(<InteractiveSheetDoc doc={doc} shaping={{ ...options }} assetLoader={assetLoader} />)
+  // The committed lease still paints with it.
+  expect(first.shape('ab', style)).toBeDefined()
+  await waitFor(() => expect(seen.some(shaper => shaper && shaper !== first)).toBe(true), FIRST_PAINT_WAIT)
+  await waitFor(() => expect(first.shape('ab', style)).toBeUndefined(), FIRST_PAINT_WAIT)
+})
+
+it('refuses fonts that cannot fit before loading them', FIRST_PAINT_TEST, async () => {
+  const load = vi.spyOn(shaping, 'loadShaper')
+  const huge = { fonts: [{ family: 'Wide', data: { byteLength: MAIN_THREAD_BUDGETS.D } as unknown as Uint8Array }] }
+  const ui = render(<InteractiveSheetDoc doc={{ sheets: [sheet] }} shaping={huge} />)
+  await waitFor(() => expect(ui.container.textContent).toContain('Text shaping needs more memory than this viewer has'), FIRST_PAINT_WAIT)
+  expect(load).not.toHaveBeenCalled()
 })

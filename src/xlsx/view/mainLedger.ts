@@ -293,9 +293,12 @@ export class MainMemoryLedger {
   }
   ownerBytes(pool: MainPool, owner: string): number { return this.charges.get(`${pool}\u0000${owner}`)?.bytes ?? 0 }
   release(pool: MainPool, owner: string): void { this.set(pool, owner, 0) }
-  /** Releases every owner of `pool` (or of every pool). */
-  releaseAll(pool?: MainPool): void {
-    for (const [key, charge] of [...this.charges]) if (pool === undefined || charge.pool === pool) this.set(charge.pool, key.slice(key.indexOf('\u0000') + 1), 0)
+  /** Releases every owner of `pool` (or of every pool), except those `keep` holds back. */
+  releaseAll(pool?: MainPool, keep?: (owner: string) => boolean): void {
+    for (const [key, charge] of [...this.charges]) {
+      const owner = key.slice(key.indexOf('\u0000') + 1)
+      if ((pool === undefined || charge.pool === pool) && !keep?.(owner)) this.set(charge.pool, owner, 0)
+    }
   }
   snapshot(): MainLedgerSnapshot {
     return { bytes: this.bytes, peakBytes: this.peakBytes, byPool: { ...this.pools }, atPeak: { ...this.peakPools } }

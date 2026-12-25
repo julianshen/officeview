@@ -219,10 +219,12 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     const any = family.regular ?? family.bold ?? family.italic ?? family.boldItalic
     return any ? { loaded: any, slant: italic && any !== family.italic && any !== family.boldItalic, embolden: bold && any !== family.bold && any !== family.boldItalic } : undefined
   }
+  const FACE_MEMO = 1024
   const used = new Map<string, UsedFace | undefined>()
   const faceFor = (name: string, bold: boolean, italic: boolean): UsedFace | undefined => {
     const key = `${familyKey(name)}|${bold ? 1 : 0}${italic ? 1 : 0}`
-    if (!used.has(key)) used.set(key, useFace(name, bold, italic))
+    // Names come from the document: the memo is bounded, and a dropped answer is found again.
+    if (!used.has(key)) { if (used.size >= FACE_MEMO) used.clear(); used.set(key, useFace(name, bold, italic)) }
     return used.get(key)
   }
 

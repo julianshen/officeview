@@ -386,6 +386,9 @@ function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
 
 /** Ledger owners of viewer shapers, counted across every viewer on the page. */
 let shaperOwners = 0
+const SHAPER_OWNER = 'shaper-'
+/** The bytes of the font files `shaping` names, known before anything is loaded. */
+const givenFontBytes = (shaping: ShapingOptions): number => (shaping.fonts ?? []).reduce((sum, font) => sum + (font.data?.byteLength ?? 0), 0)
 
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
@@ -645,7 +648,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // views, replies, the resident document) end when nothing reaches them.
   // Submitted clipboard jobs retain their own charge until they settle.
   useEffect(() => () => {
-    for (const pool of ['dom', 'canvasText', 'layout'] as const) mainLedger.releaseAll(pool)
+    // A shaper's charge ends with its shaper: viewers of one worker-backed workbook share this ledger, and a
+    // sibling's shaper outlives this viewer.
+    for (const pool of ['dom', 'canvasText', 'layout'] as const) mainLedger.releaseAll(pool, owner => owner.startsWith(SHAPER_OWNER))
     // Adopted merge pages may still have callers after unmount. Only the
     // legacy aggregate ends here; each adopted page ends with its aliases.
     mainLedger.release('merges', 'caches')
@@ -693,16 +698,22 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // ---- shaping: one shaper per (document, options), charged in full while it is held ----
   // The shaper is published with a serial; the asset key carries it, so the lease that lands next was prepared with
   // this shaper and bumps fontGen. Records, tiles and fits switch to it with that lease, never before: text is always
-  // painted by what measured it. A shaper over the budget is released at once and reported.
+  // painted by what measured it. A shaper over the budget is released at once and reported. A shaper that is replaced
+  // (new options, new document) is withdrawn from the asset key at once but kept, still charged, until no committed
+  // lease uses it: records it measured are painted by it to the end.
   const shaperSerial = useRef(0)
   const [shaperState, setShaperState] = useState<{ serial: number; shaper?: TextShaper; notice?: string } | null>(null)
+  const retiredShapers = useRef<Array<{ lease: ShaperLease; release: () => void }>>([])
   useEffect(() => {
     // A streamed workbook's tiles are painted by its server: nothing here would use a shaper.
     if (!shaping || stream) { setShaperState(null); return }
     let cancelled = false, held: ShaperLease | undefined
+    const refused = 'Text shaping needs more memory than this viewer has; text is drawn by the browser.'
     // Unique on the page: viewers of one worker-backed workbook share a ledger, and a charge replaces its owner's.
-    const owner = `shaper-${++shaperOwners}`
+    const owner = `${SHAPER_OWNER}${++shaperOwners}`
     shaperSerial.current++
+    // Fonts that cannot fit are refused before the engine copies them.
+    if (mainLedger.bytes + viewerShaperBytes(givenFontBytes(shaping), 0) > MAIN_THREAD_BUDGETS[budgetProfile]) { setShaperState({ serial: shaperSerial.current, notice: refused }); return }
     void loadShaper(shaping, doc.embeddedFonts, VIEWER_SHAPER_CACHE).then(lease => {
       if (cancelled) { lease.dispose(); return }
       const serial = shaperSerial.current
@@ -710,17 +721,32 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       const bytes = viewerShaperBytes(lease.fontBytes, lease.faces)
       if (mainLedger.bytes + bytes > MAIN_THREAD_BUDGETS[budgetProfile]) {
         lease.dispose()
-        setShaperState({ serial, notice: 'Text shaping needs more memory than this viewer has; text is drawn by the browser.' })
+        setShaperState({ serial, notice: refused })
         return
       }
       mainLedger.set('canvasText', owner, bytes)
       held = lease
       setShaperState({ serial, shaper: lease.shaper })
     })
-    return () => { cancelled = true; if (held) { mainLedger.release('canvasText', owner); held.dispose() } }
+    return () => {
+      cancelled = true
+      if (!held) return
+      retiredShapers.current.push({ lease: held, release: () => mainLedger.release('canvasText', owner) })
+      setShaperState(null)
+    }
   }, [doc, shaping, stream, mainLedger, budgetProfile])
   const assetKey = `${fontKey}|${officeMath ? 'math' : ''}|${shaperState?.shaper ? shaperState.serial : ''}`
   const [assets, setAssets] = useState<{ lease: SheetAssetsLease; fontGen: number; fontKey: string; shaper?: TextShaper; sheetId: string; sparklineGen: number; cfLiveKey?: string; cfViewportKey?: string; cfBoxes?: readonly LogicalCellBox[] } | null>(null)
+  // Retired shapers go once the committed lease is no longer theirs, and all of them with the viewer.
+  const leasedShaper = assets?.shaper
+  useEffect(() => {
+    retiredShapers.current = retiredShapers.current.filter(retired => {
+      if (retired.lease.shaper === leasedShaper) return true
+      retired.release(); retired.lease.dispose()
+      return false
+    })
+  }, [leasedShaper, shaperState])
+  useEffect(() => () => { for (const retired of retiredShapers.current.splice(0)) { retired.release(); retired.lease.dispose() } }, [])
   const [residentDrawingGen, setResidentDrawingGen] = useState(0)
   const fontGenRef = useRef<{ key: string; gen: number }>({ key: assetKey, gen: 0 })
   // Ruling M2: Advance clockGen and invalidate cfLiveKey across local midnight

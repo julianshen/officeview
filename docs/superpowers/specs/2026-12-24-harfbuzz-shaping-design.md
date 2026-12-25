@@ -207,8 +207,8 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   hosts), tile frames (`ViewportPaintOptions.shaper`), auto-fit (`createFitMeasure({ shaper })`) and print
   preparation. So a record is always painted by what measured it, and until the lease lands the viewer keeps
   drawing with the canvas.
-  One exception: when `shaping` itself changes, the old shaper is disposed at once, so until the next lease lands
-  (one asset load) records it measured are drawn by the canvas at the widths it gave.
+  A shaper that is replaced (new `shaping`, new document) leaves the asset key at once but is kept, and stays
+  charged, until no committed lease carries it, so the records it measured are painted by it to the end.
 - **Memory.** The viewer's main-thread ledger (64 MiB desktop, 32 MiB mobile) had no line for a shaper, and the
   engine's default caches (20,000 texts, 1,000,000 glyphs, 8,192 outlines a face) could outgrow it. A viewer
   shaper therefore gets `VIEWER_SHAPER_CACHE` (2,048 texts, 65,536 glyphs, 512 outlines a face) through the new
@@ -218,6 +218,10 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   glyphs, so long text that no font can set (cached as a miss, with no glyphs) cannot be kept past it. The constants are measured heap deltas, recorded beside them in
   `src/xlsx/view/mainLedger.ts`. Charging the bound up front, instead of metering the cache as it fills, keeps
   the engine free of ledger callbacks and makes admission a single decision.
+- **Before loading.** The bytes of the fonts `shaping` names are known up front: if they and the caches cannot
+  fit, nothing is loaded. Embedded fonts are only known after the load, which the check below covers.
+- **Shared ledgers.** Viewers of one worker-backed workbook share a ledger. Each shaper is charged under a
+  page-unique owner, and a viewer's unmount sweep of its pools leaves shaper owners to their own cleanup.
 - **Refusal.** If the charge does not fit what the budget has left, the lease is disposed, nothing is charged,
   the canvas draws as without `shaping`, and the load notices say "Text shaping needs more memory than this viewer
   has". There is no partial mode. The check runs once, when the shaper loads; later pressure evicts tiles and

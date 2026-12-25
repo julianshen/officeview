@@ -9,7 +9,7 @@ import { cellFontString } from '../src/xlsx/cellFont'
 import { renderSheetViewport, createCellLayoutHost } from '../src/xlsx/view/renderViewport'
 import { buildSheetGeometry } from '../src/xlsx/view/viewport'
 import { createFitMeasure } from '../src/xlsx/view/autoFit'
-import { SHAPER_ENTRY_BYTES, SHAPER_GLYPH_BYTES, SHAPER_OUTLINE_BYTES, VIEWER_SHAPER_CACHE, viewerShaperBytes } from '../src/xlsx/view/mainLedger'
+import { MainMemoryLedger, SHAPER_ENTRY_BYTES, SHAPER_GLYPH_BYTES, SHAPER_OUTLINE_BYTES, VIEWER_SHAPER_CACHE, viewerShaperBytes } from '../src/xlsx/view/mainLedger'
 import { SharedMeasureContext } from '../src/components/xlsx/measureContext'
 import { preparePrintUnits, prepareSheetAssets } from '../src/components/xlsx/sheetAssets'
 import type { XlsxCellStyle, XlsxSheet } from '../src/xlsx/types'
@@ -60,6 +60,16 @@ describe('interactive sheet viewer shaping', () => {
     // Together they pass the bound, so the oldest entry went.
     expect(parts()).not.toBe(first)
     lease.dispose()
+  })
+
+  it('releases a pool without the owners held back', () => {
+    const ledger = new MainMemoryLedger()
+    ledger.set('canvasText', 'shaper-1', 100)
+    ledger.set('canvasText', 'measure', 10)
+    ledger.releaseAll('canvasText', owner => owner.startsWith('shaper-'))
+    expect(ledger.bytes).toBe(100)
+    ledger.releaseAll('canvasText')
+    expect(ledger.bytes).toBe(0)
   })
 
   it('charges a viewer shaper its fonts plus full caches', () => {
