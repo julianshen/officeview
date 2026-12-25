@@ -10,12 +10,9 @@ in git history.
 
 ## [Unreleased]
 
-### Fixed
-
-- Applying or resetting Excel macro results keeps the last row and column in view on narrow or short screens.
-
 ### Added
 
+- Excel macro views preserve the last row and column on narrow or short screens when applying or resetting results.
 - **Inspect VBA source** with the local viewer’s Macros button. Protected projects are withheld.
 - **Experimental, opt-in Excel macros** for local interactive XLSM and XLTM workbooks. Deploy the isolated worker and set `allowMacroExecution` to offer individually confirmed procedures, shapes, buttons and direct formula functions. Changes stay in a resettable view. Applying or resetting results preserves the sheet, selection, zoom and scroll position. Later runs can read confirmed formula results. Hidden controls and ambiguous bindings are excluded. Automatic execution and operating-system automation are permanently excluded.
 
