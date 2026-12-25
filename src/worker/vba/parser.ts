@@ -3,7 +3,7 @@ import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if is let loop next not on option optional paramarray private public redim select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop next not on option optional paramarray private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -23,6 +23,7 @@ export class Parser {
   private t = 0
   private proc = 0
   private level = 0
+  private receiver = 0 // nearest open With
   private readonly block: Int32Array
   private readonly ops: Int32Array
   private readonly values: Int32Array
@@ -55,9 +56,9 @@ export class Parser {
     if (events.test(w)) this.s.fail('Forbidden', 'event procedure', this.t)
     return this.t++
   }
-  private scalar() {
+  private scalar(range = false) {
     this.need('as')
-    if (!scalar.has(this.word())) this.s.fail('Unsupported', 'scalar type', this.t)
+    if (!scalar.has(this.word()) && !(range && this.word() === 'range')) this.s.fail('Unsupported', 'scalar type', this.t)
     return this.t++
   }
   private statement(tag: Tag, t: number, a = 0, b = 0, c = 0) {
@@ -137,7 +138,14 @@ export class Parser {
         }
         expecting = w === ','
       } else if (expecting) {
-        if (w === '-' || w === '+' || w === 'not') {
+        if (w === '.') {
+          if (!this.receiver) s.fail('Syntax', 'member outside With', t)
+          push(s.node(Tag.WithRef, t, this.receiver), 1)
+          this.t++
+          push(s.node(Tag.Member, this.name(), values[--size]), 2)
+          expecting = false
+          continue
+        } else if (w === '-' || w === '+' || w === 'not') {
           operator(t, w === 'not' ? 3 : 8, 1)
         } else {
           if (type === Token.Text) push(s.node(Tag.Text, t), 1)
@@ -149,6 +157,8 @@ export class Parser {
           expecting = false
         }
       } else if (w === '.') {
+        // `Helper .Value` passes a With member as an implicit argument.
+        if (this.receiver && s.start[t] !== s.end[t - 1]) s.fail('Unsupported', 'implicit argument', t)
         this.t++
         const base = values[--size]
         push(s.node(Tag.Member, this.name(), base), s.depth[base] + 1)
@@ -302,7 +312,7 @@ export class Parser {
       this.clause(current, t)
     } else if (this.eat('dim')) {
       const id = this.name(), dimensions = this.dimensions()
-      this.statement(Tag.Local, t, id, this.scalar(), dimensions)
+      this.statement(Tag.Local, t, id, this.scalar(!dimensions), dimensions)
     } else if (this.eat('if')) {
       this.push(this.statement(Tag.If, t, this.expression()))
       this.need('then')
@@ -315,8 +325,21 @@ export class Parser {
       if (conditional) this.need('then')
       s.jump[prev] = id
       this.push(id)
+    } else if (this.eat('with')) {
+      // A leading dot in the receiver still refers to the enclosing With.
+      const id = this.statement(Tag.With, t, this.expression())
+      this.push(id)
+      s.depth[id] = this.level
+      this.receiver = id
     } else if (this.eat('for')) {
-      const name = this.name()
+      const each = this.eat('each'), name = this.name()
+      if (each) {
+        this.need('in')
+        const id = this.statement(Tag.Each, t, s.node(Tag.Name, name), this.expression())
+        this.push(id)
+        s.depth[id] = this.level
+        return
+      }
       this.need('=')
       const init = s.node(Tag.Assign, t, s.node(Tag.Name, name), this.expression())
       this.need('to')
@@ -328,21 +351,26 @@ export class Parser {
     } else if (this.word() === 'next' || this.word() === 'loop') {
       const counted = this.eat('next')
       if (!counted) this.need('loop')
-      const start = this.pop(counted ? Tag.For : Tag.While, t)
-      if (counted && s.type[this.t] !== Token.Line && s.word(this.name()) !== s.word(s.token[s.a[s.a[start]]]))
-        s.fail('Syntax', 'Next variable', t)
+      const each = s.tag[current] === Tag.Each
+      const start = this.pop(!counted ? Tag.While : each ? Tag.Each : Tag.For, t)
+      if (counted && s.type[this.t] !== Token.Line) {
+        const variable = each ? s.a[start] : s.a[s.a[start]]
+        if (s.word(this.name()) !== s.word(s.token[variable])) s.fail('Syntax', 'Next variable', t)
+      }
       s.jump[start] = this.statement(counted ? Tag.Next : Tag.Loop, t, start)
     } else if (this.eat('exit')) {
       if (this.word() === 'for' || this.word() === 'do') {
-        const target = this.eat('for') ? Tag.For : Tag.While
-        if (target === Tag.While) this.need('do')
+        const counted = this.eat('for')
+        if (!counted) this.need('do')
         let level = this.level, unwind = 0
-        while (level && s.tag[this.block[level]] !== target) {
-          if (s.tag[this.block[level]] === Tag.For) unwind++
+        while (level) {
+          const tag = s.tag[this.block[level]], iterating = tag === Tag.For || tag === Tag.Each
+          if (counted ? iterating : tag === Tag.While) break
+          if (iterating) unwind++
           level--
         }
         if (!level) s.fail('Syntax', 'unmatched loop exit', t)
-        this.statement(Tag.Exit, t, this.block[level], unwind + Number(target === Tag.For))
+        this.statement(Tag.Exit, t, this.block[level], unwind + Number(counted))
       } else {
         this.need(s.c[this.proc] ? 'function' : 'sub')
         this.statement(Tag.Exit, t, this.proc)
@@ -351,6 +379,12 @@ export class Parser {
       if (this.eat('select')) {
         const last = this.pop(Tag.Case, t)
         s.jump[s.b[last]] = s.jump[last] = this.statement(Tag.EndSelect, t)
+      } else if (this.eat('with')) {
+        const start = this.pop(Tag.With, t)
+        s.jump[start] = this.statement(Tag.EndWith, t, start)
+        let level = this.level
+        while (level && s.tag[this.block[level]] !== Tag.With) level--
+        this.receiver = level && this.block[level]
       } else if (this.eat('if')) {
         const prev = this.pop(Tag.If, t)
         s.jump[prev] = this.statement(Tag.EndIf, t)
@@ -363,7 +397,7 @@ export class Parser {
     } else if (this.eat('msgbox')) {
       this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
     } else {
-      if (['on', 'goto', 'set', 'static', 'with', 'let', 'redim', 'erase'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      if (['on', 'goto', 'set', 'static', 'let', 'redim', 'erase'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
       if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)

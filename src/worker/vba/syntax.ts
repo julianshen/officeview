@@ -19,6 +19,7 @@ export enum Tag {
   Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
   Select, Case, Test, EndSelect, Currency, Empty, Dimension,
+  Each, With, EndWith, WithRef,
 }
 // Stored in a parameter's flags.
 export enum ParamMode { ByVal, Optional, ByRef }
@@ -28,8 +29,13 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // Procedure: a = name, b = parameters, c = return type (0 for Sub), flags = private.
 // Select: a = selector, depth = lexical block slot, jump = EndSelect.
 // Case: a = linked tests (0 for Else), b = Select, jump = next Case or EndSelect.
+// Each: a = Name node of the variable, b = source, depth = lexical block slot,
+// jump = Next. Next: a = start (For or Each).
+// With: a = receiver, depth = lexical block slot, jump = EndWith. EndWith: a = With.
+// WithRef: a = nearest open With. It is only the base of a leading-dot Member.
+// Exit: a = target, b = number of For and Each blocks left by a loop exit.
 // Test: a = literal, b = optional upper endpoint, c = optional Is operator token.
-// Local / parameter: a = name, b = scalar type. For: a = initializer assignment,
+// Local / parameter: a = name, b = scalar type (or Range for a scalar Local). For: a = initializer assignment,
 // b = upper bound, c = optional step. Other statement fields are expression IDs.
 // Local: c = first Dimension (0 for a scalar). Dimension: a, b = inclusive lower
 // and upper bounds as signed values, next = second Dimension.
