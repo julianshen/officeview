@@ -103,15 +103,24 @@ function charAtX(line: IndexLine, x: number): number {
     offset = spanEnd
     if (span.text.length === 0) continue
     const spanRight = span.x + span.width
-    if (x < span.x) return spanStart
+    if (x < span.x) return endOfSpan(span, spanStart, 0, spanStart)
     if (x <= spanRight) {
       // snap to the nearer edge, like every text editor
       const raw = spanStart + offsetInSpan(span, x - span.x, false)
       return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
     }
-    lastEnd = spanEnd
+    lastEnd = endOfSpan(span, spanStart, span.width, spanEnd)
   }
   return lastEnd
+}
+
+/**
+ * The offset a point beyond one end of a span takes: the caret that stands at that end. With recorded unit edges
+ * that is what a point just inside the end gives (a right-to-left run ends on its left); without them it is
+ * `fallback`, the end the line's reading direction implies.
+ */
+function endOfSpan(span: TextSpan, spanStart: number, along: number, fallback: number): number {
+  return span.placement?.edges && span.width > 0 ? spanStart + offsetInSpan(span, along, false) : fallback
 }
 
 /** `charAtX` mirrored: reading order runs from the right edge to the left one. */
@@ -124,12 +133,12 @@ function charAtXRightToLeft(line: IndexLine, x: number): number {
     offset = spanEnd
     if (span.text.length === 0) continue
     const spanRight = span.x + span.width
-    if (x > spanRight) return spanStart
+    if (x > spanRight) return endOfSpan(span, spanStart, span.width, spanStart)
     if (x >= span.x) {
       const raw = spanStart + offsetInSpan(span, x - span.x, true)
       return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
     }
-    lastEnd = spanEnd
+    lastEnd = endOfSpan(span, spanStart, 0, spanEnd)
   }
   return lastEnd
 }

@@ -290,14 +290,19 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
       const part: Part = { used: item.used, ids: [], xs: [], ys: [], gaps: [] }
       let cluster = -1, clusterAdvance = 0
       // A cluster ends where the next one of its run starts, in text order.
-      const starts = clusters ? [...new Set(glyphs.map(glyph => glyph.cluster))].sort((a, b) => a - b) : undefined
+      // Looked up per cluster, so built once: a long cell has tens of thousands of clusters.
+      let ends: Map<number, number> | undefined
+      if (clusters) {
+        const starts = [...new Set(glyphs.map(glyph => glyph.cluster))].sort((a, b) => a - b)
+        ends = new Map(starts.map((start, k) => [start, starts[k + 1] ?? item.end]))
+      }
       let open = -1
       const close = (): void => { if (clusters && open >= 0) { clusters[open + 4] = pen; clusters[open + 5] = spaced + (clusterAdvance > 0 ? 1 : 0) } }
       for (const glyph of glyphs) {
         if (glyph.cluster !== cluster) {
           close()
           if (clusterAdvance > 0) spaced++; cluster = glyph.cluster; clusterAdvance = 0
-          if (clusters) { open = clusters.length; clusters.push(cluster, starts![starts!.indexOf(cluster) + 1] ?? item.end, pen, spaced, pen, spaced, item.level & 1) }
+          if (clusters) { open = clusters.length; clusters.push(cluster, ends!.get(cluster) ?? item.end, pen, spaced, pen, spaced, item.level & 1) }
         }
         clusterAdvance += glyph.xAdvance ?? 0
         if (loaded.svg) return null

@@ -155,6 +155,8 @@ export class SharedMeasureContext {
       layoutBody: (cell, width, height, overflow, preformatted, allocation) => this.inner(sheet).layoutBody(cell, width, height, overflow, preformatted, allocation),
       canReuseOverflow: (body, overflow) => pure.canReuseOverflow!(body, overflow),
       paintedText: (cell, width, admission) => pure.paintedText!(cell, width, admission),
+      // The current shaper's, as layoutBody's is: a find highlight is placed by what set the text.
+      carets: (font, text, width) => this.inner(sheet).carets?.(font, text, width),
     }
   }
 }

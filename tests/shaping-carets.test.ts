@@ -20,8 +20,9 @@ import { MAX_COLS, MAX_ROWS } from '../src/xlsx/view/coordinates'
 import { initialIdentity } from '../src/worker/viewerProtocol'
 import { createSheetMetrics } from '../src/xlsx/view/projection'
 import { createAxisMetrics } from '../src/xlsx/view/axes'
-import { LayoutCache } from '../src/xlsx/view/textLayout'
+import { LayoutCache, type CellLayoutHost } from '../src/xlsx/view/textLayout'
 import { createCellLayoutHost } from '../src/xlsx/view/renderViewport'
+import { SharedMeasureContext } from '../src/components/xlsx/measureContext'
 import { WorkbookFind, hitGeometry } from '../src/xlsx/view/find'
 import { drain, findInputOf, workbookOf } from './helpers/xlsx-find'
 
@@ -64,7 +65,7 @@ describe('shaper carets', () => {
     expect(spaced[3]).toBeCloseTo(spacedShape.width, 3)
   })
 
-  it('leads a right-to-left unit on its right, and keeps a surrogate pair together', async () => {
+  it('leads a right-to-left unit on its right, and gives the units of one grapheme the same edges', async () => {
     const { shaper } = await loadShaper(sans)
     const hebrew = '\u05d0\u05d1\u05d2'
     const shaped = shaper!.shape(hebrew, style('Sans'), 'rtl')!
@@ -76,7 +77,29 @@ describe('shaper carets', () => {
     const mixed = shaper!.carets!(shaper!.shape(`ab${hebrew}`, style('Sans'))!)!
     expect(mixed[0]).toBe(0)
     expect(mixed[2 * 2]).toBeGreaterThan(mixed[4 * 2])
-    expect(spanOffsetAt({ width: 100, edges: [0, 10, 10, 30, 30, 30, 30, 50] }, 4, 28)).toBe(2)
+    // A letter and its combining accent are one grapheme of two units: both stand on the same edges.
+    const accented = shaper!.carets!(shaper!.shape('ae\u0301b', style('Sans'))!)!
+    expect(accented[4]).toBe(accented[2])
+    expect(accented[5]).toBe(accented[3])
+    expect(accented[3]).toBeGreaterThan(accented[2])
+    expect(accented[6]).toBeCloseTo(accented[3], 4)
+    // A point past such a grapheme lands after all of it, never between its units.
+    expect(spanOffsetAt({ width: 100, edges: [0, 10, 10, 30, 10, 30, 30, 50] }, 4, 28)).toBe(3)
+  })
+
+  it('places the units of a very long text in time that grows with its length', async () => {
+    const { shaper } = await loadShaper(carlito)
+    const long = 'iW'.repeat(16000)
+    const shaped = shaper!.shape(long, style('Carlito'))!
+    const started = performance.now()
+    const edges = shaper!.carets!(shaped)!
+    const took = performance.now() - started
+    expect(edges.length).toBe(long.length * 2)
+    expect(edges[edges.length - 1]).toBeCloseTo(shaped.width, 0)
+    // Shaping it the first time is the yardstick: a per-cluster scan of the cluster list took many times longer.
+    const again = performance.now()
+    shaper!.shape(`${long}i`, style('Carlito'))
+    expect(took).toBeLessThan((performance.now() - again) * 4 + 50)
   })
 
   it('answers nothing once disposed', async () => {
@@ -127,6 +150,23 @@ describe('carets in the search index', () => {
     const plain = await record(false)
     const even = { pages: [{ index: 0, lines: spansToLines(plain.spans) }] }
     expect(hitTest(even, 0, 100 + shaped.width / 2, 195)!.charIndex).toBe(4)
+  })
+
+  it('gives a point beyond either end of a right-to-left span the caret at that end', async () => {
+    const { shaper } = await loadShaper(sans)
+    const hebrew = '\u05d0\u05d1\u05d2\u05d3'
+    const shaped = shaper!.shape(hebrew, style('Sans'), 'rtl')!
+    const spans: TextSpan[] = []
+    const ctx = createRecordingContext(context(), spans) as TextRecordingContext
+    ctx.font = '40px sans-serif'
+    ctx[RECORD_TEXT]!(hebrew, 100, 200, shaped.width, undefined, undefined, shaper!.carets!(shaped))
+    const index = { pages: [{ index: 0, lines: spansToLines(spans) }] }
+    const at = (x: number) => hitTest(index, 0, x, 195)!.charIndex
+    // Reading starts on the right: just inside and just outside each end agree.
+    expect(at(100 + shaped.width - 1)).toBe(0)
+    expect(at(100 + shaped.width + 30)).toBe(0)
+    expect(at(101)).toBe(4)
+    expect(at(60)).toBe(4)
   })
 
   it('drops edges that do not fit the text or its width', async () => {
@@ -217,7 +257,7 @@ describe('carets in the interactive viewer\'s find highlight', () => {
       cols: createAxisMetrics({ logicalCount: MAX_COLS, defaultSizeCss: 200 }),
     })
     const cell = { ref: '', row: 5, col: 3, value: TEXT, styleIndex: 0 }
-    const width = (host: ReturnType<typeof createCellLayoutHost>) => {
+    const width = (host: CellLayoutHost) => {
       const geometry = hitGeometry(hit, cell, metrics, initialIdentity('doc', 'A'), host, new LayoutCache())!
       const body = geometry.record!.body.text!
       expect(body.kind).toBe('plain')
@@ -228,5 +268,16 @@ describe('carets in the interactive viewer\'s find highlight', () => {
     expect(shaped.rects[0].width / shaped.body.width).toBeLessThan(.3)
     const plain = width(createCellLayoutHost(context(), {}))
     expect(plain.rects[0].width / plain.body.width).toBeCloseTo(.5, 5)
+    // The viewer's own host: the shared measure context, which holds the committed shaper.
+    const admission = { admit: () => true, release: () => {} }
+    const measure = new SharedMeasureContext(() => admission as never)
+    const scope = globalThis as { document?: unknown }, saved = scope.document
+    scope.document = { createElement: () => createCanvas(1, 1), documentElement: null }
+    try {
+      expect(width(measure.host({})).rects[0].width / plain.body.width).toBeCloseTo(.5, 1)
+      measure.setShaper(shaper)
+      const shared = width(measure.host({}))
+      expect(shared.rects[0].width / shared.body.width).toBeLessThan(.3)
+    } finally { scope.document = saved }
   })
 })
