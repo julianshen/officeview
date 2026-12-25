@@ -40,7 +40,8 @@ export function shapedChartContext(ctx: CanvasRenderingContext2D, shaper: TextSh
   const known = families
   const css: FamilyCss = family => {
     const list = familyCss(family)
-    if (known.size < 256) known.set(list, family)
+    // Kept for every list (one per distinct family name): a list dropped here would be read back by its first name.
+    known.set(list, family)
     return list
   }
 
