@@ -2713,7 +2713,7 @@ Animation names retain the LibreOffice reference spelling where the Microsoft UI
 | build:smartart | SmartArt build (fallback drawing) | transform | approximate | 1 | no | — | 0.08 | 0.3 |
 | build:fallback | Fallback picture / card animation | transform | approximate | 1 | no | — | 0.08 | 0.3 |
 | media:codec | Unavailable media codec (poster / silent no-op) | stand-in | approximate | 2 | no | poster picture, or silence | 0.08 | 0.3 |
-| never:macro | VBA / program execution | stand-in | never | 1 | no | — | 0.08 | 0.3 |
+| never:automatic-macro | Automatic macro or external program execution | stand-in | never | 1 | no | — | 0.08 | 0.3 |
 | never:ole | OLE activation | stand-in | never | 1 | no | — | 0.08 | 0.3 |
 | never:recorded | Recorded ink / narration beyond stored timing | stand-in | never | 1 | no | — | 0.08 | 0.3 |
 

@@ -36,6 +36,8 @@ export function forbiddenEager(map: ModuleMap, rules: readonly RegExp[]): string
 // metrics.ts may be eager. Rules are tested against /-normalised ids; the
 // end anchor allows a ?query suffix.
 export const EAGER_FORBIDDEN: readonly RegExp[] = [
+  /src\/core\/vba\/(compound|compression|source)\.ts/,
+  /src\/components\/MacroSource\.tsx/,
   /src\/xlsx\/cf\//,
   /node_modules\/lucide-react\//,
   /node_modules\/motion\//,
