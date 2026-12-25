@@ -89,7 +89,7 @@ describe('VML button and DrawingML macro control identity', () => {
 
     const doc = await loadWorkbook({ drawing, sheets: 2 })
     expect(controlsFor(doc.sheets[0])).toEqual([
-      { binding: { module: 'book', name: 'clear' }, label: 'RunPic', x: 10, y: 20, width: 100, height: 40 },
+      { binding: { module: 'book', name: 'clear' }, label: 'RunPic', drawingIndex: 0, x: 10, y: 20, width: 100, height: 40 },
     ])
     expect(controlsFor(doc.sheets[1])).toEqual([])
   })

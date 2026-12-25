@@ -10,6 +10,7 @@ export interface Control {
   width: number
   height: number
   legacy?: boolean
+  drawingIndex?: number
 }
 
 // [0] is the current workbook. Never shorten a malformed or foreign name.
@@ -69,16 +70,30 @@ export function bindButtons(sheet: XlsxSheet, root: XmlNode) {
   if (controls.length) buttons.set(sheet, controls)
 }
 
+function drawingBox(d: XlsxDrawing) {
+  const box = { x: d.xEmu / 9525, y: d.yEmu / 9525, width: d.widthEmu / 9525, height: d.heightEmu / 9525 }
+  if (Object.values(box).every(n => Number.isFinite(n) && Math.abs(n) <= 1e7) && box.width > 0 && box.height > 0)
+    return box
+}
+
+// remapDrawings preserves array order and the original source object. Only
+// borrow the painted box, never the binding, from a session-sized copy.
+export function controlBox(control: Control, sheet: XlsxSheet, sized?: readonly XlsxDrawing[]) {
+  const i = control.drawingIndex
+  if (i === undefined || !sized) return control
+  const placed = sized[i]
+  if (placed && placed.source === sheet.drawings?.[i]?.source) return drawingBox(placed)
+}
+
 export function controlsFor(sheet: XlsxSheet): Control[] {
   const result = [...buttons.get(sheet) ?? []]
-  for (const d of sheet.drawings ?? []) {
+  for (const [drawingIndex, d] of (sheet.drawings ?? []).entries()) {
     if (result.length >= 256) break
     const binding = shapes.get(d)
     if (!binding || d.group || d.rotationDeg || d.transformValid === false) continue
     const { name, id } = d.source
-    const box = { x: d.xEmu / 9525, y: d.yEmu / 9525, width: d.widthEmu / 9525, height: d.heightEmu / 9525 }
-    if (Object.values(box).every(n => Number.isFinite(n) && Math.abs(n) <= 1e7) && box.width > 0 && box.height > 0)
-      result.push({ binding, label: (name || id || 'Shape').slice(0, 128), ...box })
+    const box = drawingBox(d)
+    if (box) result.push({ binding, drawingIndex, label: (name || id || 'Shape').slice(0, 128), ...box })
   }
   return result
 }

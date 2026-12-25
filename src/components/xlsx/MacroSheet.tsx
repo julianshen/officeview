@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from 'react'
-import { controlsFor, type Binding } from '../../xlsx/vba/bindings'
+import { controlBox, controlsFor, type Binding } from '../../xlsx/vba/bindings'
 import { logicalToViewport, type ViewportSize } from '../../xlsx/view/scrollWindow'
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../xlsx/view/contracts'
@@ -9,12 +9,12 @@ import type { ProjectReader } from '../../core/vba/access'
 import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
-import type { XlsxDocument } from '../../xlsx/types'
+import type { XlsxDocument, XlsxDrawing } from '../../xlsx/types'
 
 interface Choice { index: number; name: string; fn: boolean }
 interface Source { modules: VbaModule[]; choices: Choice[]; snapshot: WorkbookSnapshot }
 interface Cursor { sheet: number; cell?: Address }
-export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize) => ReactElement | null
+export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize, sized?: readonly XlsxDrawing[]) => ReactElement | null
 interface Props {
   doc: XlsxDocument
   title?: string
@@ -106,10 +106,14 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     } finally { if (state.current.generation === generation) setBusy(false) }
   }
 
-  const layer: MacroLayer = (sheet, scroll, viewport) => {
+  const layer: MacroLayer = (sheet, scroll, viewport, sized) => {
     if (sheet !== cursor.sheet || !controls[sheet]?.length) return null
     const clips = paneRegionClips(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport)
-    return <>{controls[sheet].map(({ x, y, width, height, label, binding, legacy }, index) => {
+    return <>{controls[sheet].map((control, index) => {
+      const box = controlBox(control, doc.sheets[sheet], sized)
+      if (!box) return null
+      const { x, y, width, height } = box
+      const { label, binding, legacy } = control
       const pos = logicalToViewport(scroll, { x, y })
       const rect = clipBoxToPaneRegion(clips, paneRegionKind(scroll.frozen, x, y),
         { ...pos, width: width * scroll.zoom, height: height * scroll.zoom })
