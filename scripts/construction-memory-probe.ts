@@ -190,6 +190,8 @@ const CASES: Record<string, { sizes: number[]; run: Case }> = {
 const wanted = process.argv.slice(2)
 /** Cases that run only when named. */
 const OPT_IN = new Set(['control'])
+/** Items in the small run that follows each warm-up; a multiple of 64 so the grouped sweep gets a whole owner. */
+const FLUSH_SIZE = 64
 const results: Result[] = []
 const sink: unknown[] = []
 for (const [name, { sizes, run }] of Object.entries(CASES)) {
@@ -197,10 +199,17 @@ for (const [name, { sizes, run }] of Object.entries(CASES)) {
   for (const count of sizes) {
     // Synchronous cases never yield (an await between setup and reading changes what the GC keeps).
     // Warm the code path so JIT/compiler allocations are not attributed.
-    const warm = run(Math.min(count, 2048))
-    if (warm instanceof Promise) await warm.then(async (w) => { sink.push(w.keep); await w.finish?.() })
-    else sink.push(warm.keep)
-    sink.length = 0
+    // Then a small run of the same case. Under CPU load about 1 full run in 20 kept the warm-up's working set alive
+    // past the measured run's own baseline and freed it inside the measured window, so 'leftover-sweep' read low by
+    // about 72 bytes per warm-up item (227 KB against 300 KB at x1024, 976 KB against 1.12 MB at x4096: the two sizes
+    // warm at 1024 and 2048). What holds it is unidentified, as in the header note. After the small run, whatever is
+    // held is that run's: at most FLUSH_SIZE items, about 5 KB.
+    for (const size of [Math.min(count, 2048), FLUSH_SIZE]) {
+      const warm = run(size)
+      if (warm instanceof Promise) await warm.then(async (w) => { sink.push(w.keep); await w.finish?.() })
+      else sink.push(warm.keep)
+      sink.length = 0
+    }
     // Let the previous case's leftovers (settled promises, conservatively scanned
     // stack slots) die first: otherwise they can be reclaimed between the two
     // readings and understate the delta. Readings agreeing within 4 KiB, at most 20 turns.

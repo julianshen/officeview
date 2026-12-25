@@ -20,6 +20,8 @@ const SYNTHETIC_SLANT = 0.2
 const SYNTHETIC_BOLD_EM = 1 / 28
 /** Shaped pieces and glyph outlines kept per shaper. */
 const SHAPE_CACHE = 20000
+/** Glyphs the shape cache may hold in all: a layout that measures ever longer prefixes of a long line fills few entries with many glyphs. */
+const SHAPE_CACHE_GLYPHS = 1_000_000
 const OUTLINE_CACHE = 8192
 /** Fonts and bytes one shaper accepts; more are refused with a diagnostic. */
 export const SHAPING_LIMITS = { faces: 128, bytesPerFace: 64 * 1024 * 1024 } as const
@@ -46,10 +48,11 @@ type Variant = keyof Family
 /** A face as a run uses it: the loaded font and what has to be synthesised for the variant asked for. */
 interface UsedFace { loaded: LoadedFace; slant: boolean; embolden: boolean }
 
-interface Part { used: UsedFace; ids: number[]; xs: number[]; ys: number[] }
+/** `gaps[i]` is how many spaced clusters come before glyph `i` on the line: its share of the letter spacing. */
+interface Part { used: UsedFace; ids: number[]; xs: number[]; ys: number[]; gaps: number[] }
 
 /** Shaped text in em units; `width` (px) is filled in per size by the public wrapper. */
-interface Shaped extends ShapedText { parts: Part[]; em: number; sizePx: number }
+interface Shaped extends ShapedText { parts: Part[]; em: number; sizePx: number; spaced: number; trackPx: number }
 
 const variantOf = (bold: boolean | undefined, italic: boolean | undefined): Variant => bold ? italic ? 'boldItalic' : 'bold' : italic ? 'italic' : 'regular'
 const familyKey = (family: string): string => family.trim().replace(/^["']|["']$/g, '').toLocaleLowerCase('en-US')
@@ -210,6 +213,8 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     return parsed
   }
   const cache = new Map<string, Shaped | null>()
+  let cachedGlyphs = 0
+  const glyphsOf = (shaped: Shaped | null | undefined): number => shaped ? shaped.parts.reduce((sum, part) => sum + part.ids.length, 0) : 0
 
   /** Shape in em units. Null when some character has no font here or a glyph is a colour glyph. */
   const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection | Uint8Array, primary: UsedFace): Shaped | null => {
@@ -239,7 +244,8 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     }
     // 3. Shape each run with the whole text as context, placed left to right in visual order.
     const parts: Part[] = []
-    let pen = 0
+    // Letter spacing follows each cluster that advances; a cluster of marks or of characters that draw nothing has none.
+    let pen = 0, spaced = 0
     for (const item of visualOrder(items)) {
       const { loaded } = item.used
       buffer.reset()
@@ -250,18 +256,23 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
       const features = [style.features, isSimpleScript(item.script) ? style.simpleFeatures : undefined].filter(Boolean).join(',')
       hb.shape(loaded.font, buffer, featuresFor(features))
       const glyphs = buffer.getGlyphInfosAndPositions()
-      const part: Part = { used: item.used, ids: [], xs: [], ys: [] }
+      const part: Part = { used: item.used, ids: [], xs: [], ys: [], gaps: [] }
+      let cluster = -1, clusterAdvance = 0
       for (const glyph of glyphs) {
+        if (glyph.cluster !== cluster) { if (clusterAdvance > 0) spaced++; cluster = glyph.cluster; clusterAdvance = 0 }
+        clusterAdvance += glyph.xAdvance ?? 0
         if (loaded.svg) return null
         if (loaded.colour && (loaded.face.glyphHasColorPaint(glyph.codepoint) || loaded.face.getGlyphColorLayers(glyph.codepoint).length || loaded.font.getGlyphColorPng(glyph.codepoint))) return null
         part.ids.push(glyph.codepoint)
         part.xs.push(pen + (glyph.xOffset ?? 0) / loaded.upem)
         part.ys.push((glyph.yOffset ?? 0) / loaded.upem)
+        part.gaps.push(spaced)
         pen += (glyph.xAdvance ?? 0) / loaded.upem
       }
+      if (clusterAdvance > 0) spaced++
       parts.push(part)
     }
-    return { parts, em: pen, width: 0, sizePx: 0 }
+    return { parts, em: pen, spaced, width: 0, sizePx: 0, trackPx: 0 }
   }
 
   const levelsOf = (text: string, direction: ShapeDirection): Uint8Array | undefined =>
@@ -276,22 +287,30 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     let shaped = cache.get(key)
     if (shaped === undefined) {
       shaped = shapeEm(text, style, direction, primary)
-      if (cache.size >= SHAPE_CACHE) cache.delete(cache.keys().next().value!)
-      cache.set(key, shaped)
+      cachedGlyphs += glyphsOf(shaped)
+      // Oldest out, by entries and by the glyphs they hold; a shape too large for the budget alone is not kept.
+      while (cache.size && (cache.size >= SHAPE_CACHE || cachedGlyphs > SHAPE_CACHE_GLYPHS)) {
+        const oldest = cache.keys().next().value!
+        cachedGlyphs -= glyphsOf(cache.get(oldest))
+        cache.delete(oldest)
+      }
+      if (cachedGlyphs <= SHAPE_CACHE_GLYPHS) cache.set(key, shaped)
+      else cachedGlyphs -= glyphsOf(shaped)
     }
     if (!shaped) return undefined
-    const sizePx = style.fontSizePt * PX_PER_PT
-    return { parts: shaped.parts, em: shaped.em, sizePx, width: shaped.em * sizePx } as Shaped
+    // Spacing is added to the cached shape, as advances are scaled: the glyphs chosen do not depend on either.
+    const sizePx = style.fontSizePt * PX_PER_PT, trackPx = (style.letterSpacingPt ?? 0) * PX_PER_PT
+    return { parts: shaped.parts, em: shaped.em, spaced: shaped.spaced, sizePx, trackPx, width: Math.max(0, shaped.em * sizePx + shaped.spaced * trackPx) } as Shaped
   }
 
-  const paint = (ctx: CanvasRenderingContext2D, text: ShapedText, x: number, y: number): void => {
-    const { parts, sizePx } = text as Shaped
+  const paint = (ctx: CanvasRenderingContext2D, text: ShapedText, x: number, y: number, mode: 'fill' | 'stroke' = 'fill'): void => {
+    const { parts, sizePx, trackPx } = text as Shaped
     for (const part of parts) {
       const { loaded, slant, embolden } = part.used
       ctx.beginPath()
       for (let i = 0; i < part.ids.length; i++) {
         const outline = outlineOf(loaded, part.ids[i])
-        const ox = x + part.xs[i] * sizePx, oy = y - part.ys[i] * sizePx
+        const ox = x + part.xs[i] * sizePx + part.gaps[i] * trackPx, oy = y - part.ys[i] * sizePx
         const at = outline.at
         // Font units are y up; an italic made from an upright font leans each point by its height.
         const px = (k: number): number => ox + (at[k] + (slant ? at[k + 1] * SYNTHETIC_SLANT : 0)) * sizePx
@@ -305,6 +324,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
           else ctx.closePath()
         }
       }
+      if (mode === 'stroke') { ctx.stroke(); continue }
       ctx.fill()
       if (embolden) {
         ctx.save()
@@ -343,7 +363,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
   const shaper: TextShaper = {
     covers: style => !!faceFor(style.fontFamily, style.bold, style.italic),
     shape, paint, fontBox, inkBox, levels: levelsOf,
-    dispose: () => { families.clear(); used.clear(); cache.clear(); featureLists.clear() },
+    dispose: () => { families.clear(); used.clear(); cache.clear(); cachedGlyphs = 0; featureLists.clear() },
   }
   return { shaper, diagnostics }
 }
