@@ -1,6 +1,10 @@
 import { attrs, getChildren, parseXml, type XmlNode } from '../../core/xml'
 import type { OfficePackage } from '../../core/zip'
+import { columnWidthPx, DEFAULT_COLUMN_METRICS } from '../columnWidth'
 import type { XlsxDocument } from '../types'
+
+const visible = (px: number) => Number.isFinite(px) && px > 0
+const visibleRow = (pt?: number) => pt === undefined || visible(Math.round(pt * (96 / 72)))
 
 // Only a locally parsed workbook can carry this evidence. Do not trust a
 // deserialised model or assume an omitted protection flag means permission.
@@ -20,12 +24,23 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
     const seen = new Set<string>()
     for (const [i, sheet] of doc.sheets.entries()) {
       const name = sheet.name.toUpperCase()
+      const metrics = sheet.columnMetrics ?? DEFAULT_COLUMN_METRICS
+      // Pivot discovery can succeed even if the optional definitions fail.
+      // Unreadable worksheet relationships also leave the inventory unknown.
+      if (sheet.pivotRegions?.length || sheet.pivotTables?.length ||
+        sheet.diagnostics?.some(d => d.feature === 'pivot-location-unreadable' || d.feature === 'pivot-control-refs-unreadable')) return
       if (!sheet.sourcePartPath || sheet.kind !== 'worksheet' || !name || name.length > 31 || seen.has(name) ||
-        (attrs(sheets[i]).state ?? 'visible') !== 'visible' || sheet.merges.length || sheet.pivotTables?.length ||
-        sheet.rows.some(r => r.hidden || r.heightPt === 0) || sheet.cols.some(c => c.hidden || c.widthChars === 0)) return
+        (attrs(sheets[i]).state ?? 'visible') !== 'visible' || sheet.merges.length ||
+        !visible(metrics.defaultWidthPx) || !visibleRow(sheet.defaultRowHeightPt) ||
+        sheet.rows.some(r => r.hidden || !visibleRow(r.heightPt)) || sheet.cols.some(c => c.hidden || (c.widthChars !== undefined && !visible(columnWidthPx(c.widthChars, metrics.maxDigitWidthPx))))) return
+      // A missing or repeated Id can hide a pivot from the resolved relationship map.
+      const path = sheet.sourcePartPath
+      const slash = path.lastIndexOf('/') + 1
+      const rels = await pkg.xml(`${path.slice(0, slash)}_rels/${path.slice(slash)}.rels`)
+      if (getChildren(rels, 'Relationship').some(r => attrs(r).Type?.endsWith('/pivotTable'))) return
       seen.add(name)
       const root = await pkg.xml(sheet.sourcePartPath)
-      if (!root || getChildren(root, 'sheetProtection').length || getChildren(root, 'protectedRanges').length ||
+      if (!root || getChildren(root, 'pivotTableParts').length || getChildren(root, 'sheetProtection').length || getChildren(root, 'protectedRanges').length ||
         attrs(getChildren(root, 'sheetFormatPr')[0]).zeroHeight !== undefined) return
     }
     admitted.add(doc)
