@@ -16,8 +16,8 @@ const code = [
 // UDF whose unchosen helper attempts to read a cell.
 const rollback = [
   'Sub Total()', 'Select Case 1', 'Case 1', 'Cells(1,1).Value = 7', 'End Select', 'End Sub',
-  'Sub Clear()', 'Dim n As Long', 'Call Stage(n)', 'Select Case n', 'Case 3',
-  'Cells(1,1).Value = 1 / 0', 'End Select', 'End Sub',
+  'Sub Clear()', 'Dim n As Long', 'Dim a(1 To 2) As Long', 'Call Stage(n)',
+  'a(n) = 1', 'End Sub',
   'Private Sub Stage(ByRef x As Long)', 'x = 3', 'Cells(1,1).Value = x', 'MsgBox "discard"', 'End Sub',
   'Function Tax(ByVal n As Double) As Double', 'Select Case n', 'Case 7', 'Tax = 14',
   'Case Else', 'Tax = ReadCell()', 'End Select', 'End Function',

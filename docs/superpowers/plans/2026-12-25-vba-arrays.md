@@ -15,8 +15,9 @@ execution ban, server stripping and operating-system exclusions stay unchanged.
 - Initialize every element on procedure entry with the scalar default, including
   Empty for Variant. A declaration inside a loop still belongs to the procedure.
   Recursive calls receive independent storage. Release it on every return.
-- Use Long subscripts. Evaluate the indices once from left to right, validate
-  each dimension before flattening, then evaluate the right side of a write.
+- Use Long subscripts. For an indexed [Let assignment](https://learn.microsoft.com/en-us/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/ce2a98d4-2625-4cb7-982c-5c58e568cd18),
+  compute the right side before resolving the destination. Evaluate indices
+  once from left to right and check each dimension before flattening.
   `LBound(amounts)` and `UBound(amounts, 2)` return Long values. An omitted
   dimension selects the first. Dimension numbers start at one.
 - Validate declarations, rank, targets and calls in all reachable branches.

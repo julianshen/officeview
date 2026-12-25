@@ -171,7 +171,7 @@ try {
   await verify(7,10)
   await button('Review macro for New order').click()
   await button('Run once').click()
-  await page.getByText(/MacroRuntimeError .*division by zero/).waitFor()
+  await page.getByText(/MacroRuntimeError .*array subscript/).waitFor()
   assert.equal(await page.getByText(/Macro message: discard/).count(), 0)
   await verify(7,10)
   await grid.press('ArrowRight')
@@ -199,7 +199,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 50)
+  assert.equal(workflows.length, 59)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -228,7 +228,8 @@ try {
     assert.ok((await page.getByLabel('Manual Excel macros').innerText()).includes('Book.' + entry))
     assert.equal(requests.length, count)
     if (id === 'B1-code-a' || id === 'F1-9' || id === 'B4-bulk-tie-down' || id === 'F4-tie-even-down' ||
-        id === 'B5-plain' || id === 'F5-zero' || id === 'B6-partial' || id === 'F6-ordinary') {
+        id === 'B5-plain' || id === 'F5-zero' || id === 'B6-partial' || id === 'F6-ordinary' ||
+        id === 'B7-ordinary' || id === 'F7-10') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()

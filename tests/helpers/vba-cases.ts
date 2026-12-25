@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D4 acceptance workbooks. Expected values were written from the
+// D1–D5 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -318,6 +318,59 @@ const settlement: Workflow = {
 }
 const settlementInput = (amount: number): Cells => ({ A2: amount, B2: -1, C2: -99, D2: 3 })
 
+// Load the whole batch before computing net receipts so overlapping array
+// slots would corrupt an earlier row. D2 keeps its saved total.
+const receipts: Workflow = {
+  workflow: 'B7', entry: 'NetReceipts', target: { button: 'Net receipts' }, formulas: { D2: 'C2+C3+C4' },
+  source: lines(
+    'Sub NetReceipts()',
+    'Dim cash(-1 To 1, 1 To 2) As Currency',
+    'Dim i As Long',
+    'Dim j As Long',
+    'For i = LBound(cash) To UBound(cash)',
+    'For j = LBound(cash, 2) To UBound(cash, 2)',
+    'cash(i, j) = CCur(Cells(i + 3, j).Value)',
+    'Next j',
+    'Next i',
+    'For i = LBound(cash, 1) To UBound(cash, 1)',
+    'Cells(i + 3, 3).Value = cash(i, 1) - cash(i, 2)',
+    'Next i',
+    'End Sub',
+  ),
+}
+const receiptsInput = (sales: [number, number, number], refunds: [number, number, number]): Cells => ({
+  A1: 'Sales', B1: 'Refunds', C1: 'Net', D1: 'Total', E1: 'Batch',
+  A2: sales[0], B2: refunds[0], C2: -1, D2: -99, E2: 7,
+  A3: sales[1], B3: refunds[1], C3: -1,
+  A4: sales[2], B4: refunds[2], C4: -1,
+})
+
+// The highest qualifying tier sets the price for every unit in the order.
+const tierPrice: Workflow = {
+  workflow: 'F7', entry: 'VolumePrice', target: { cell: 'B2' }, formulas: { B2: 'VolumePrice(A2)', C2: 'B2+5' },
+  source: lines(
+    'Function VolumePrice(ByVal qty As Long) As Currency',
+    'Dim minimum(1 To 3) As Long',
+    'Dim unitPrice(1 To 3) As Currency',
+    'Dim i As Long',
+    'minimum(1) = 1',
+    'minimum(2) = 10',
+    'minimum(3) = 50',
+    'unitPrice(1) = 2.5@',
+    'unitPrice(2) = 2.3@',
+    'unitPrice(3) = 2.1@',
+    'For i = LBound(minimum) To UBound(minimum)',
+    'If qty >= minimum(i) Then',
+    'VolumePrice = qty * unitPrice(i)',
+    'End If',
+    'Next i',
+    'End Function',
+  ),
+}
+const tierInput = (qty: number): Cells => ({
+  A1: 'Units', B1: 'Subtotal', C1: 'With shipping', A2: qty, B2: -1, C2: -99,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -384,6 +437,17 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(settlement, 'tie-even', settlementInput(5), { B2: 4.88 }),
   define(settlement, 'tie-odd', settlementInput(15), { B2: 14.62 }),
   define(settlement, 'refund', settlementInput(-30), { B2: -30 }),
+
+  define(receipts, 'ordinary', receiptsInput([125, 80, 49], [5, 12, 3]), { C2: 120, C3: 68, C4: 46 }),
+  define(receipts, 'cents', receiptsInput([19.95, 8.04, 3.5], [0.05, 1.99, 0.75]), { C2: 19.9, C3: 6.05, C4: 2.75 }),
+  define(receipts, 'refunds', receiptsInput([0, 10, 4], [7, 12.5, 4.25]), { C2: -7, C3: -2.5, C4: -0.25 }),
+  define(receipts, 'offset', receiptsInput([15, 0, 20], [15, 20, 0]), { C2: 0, C3: -20, C4: 20 }),
+
+  define(tierPrice, 'zero', tierInput(0), { B2: 0 }),
+  define(tierPrice, '9', tierInput(9), { B2: 22.5 }),
+  define(tierPrice, '10', tierInput(10), { B2: 23 }),
+  define(tierPrice, '49', tierInput(49), { B2: 112.7 }),
+  define(tierPrice, '50', tierInput(50), { B2: 105 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
