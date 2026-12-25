@@ -1,6 +1,7 @@
 /**
  * Parse DOCX parts (document.xml, styles.xml) into the DocxDocument model.
  */
+import { bindProject } from '../core/vba/access'
 import { detectMacros } from '../core/macros'
 import type { OfficePackage } from '../core/zip'
 import type { ChartDocumentContext } from '../charts/context'
@@ -1700,7 +1701,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
   // relabelNoteMarkers): w:id only links a reference to its note.
   relabelNoteMarkers(sections, footnotes, endnotes)
   const macros = await detectMacros(pkg, 'docx')
-  return {
+  const parsedDoc: DocxDocument = {
     ...(macros ? { macros } : {}),
     drawingCoverage: uniqueCoverage,
     sections,
@@ -1718,6 +1719,8 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     ...(settings.openTypeFeatures === false ? { openTypeFeatures: false as const } : {}),
     mathPr: settings.mathPr,
   }
+  if (macros) bindProject(parsedDoc, macros, pkg)
+  return parsedDoc
 }
 
 type TableCellBorder = DocxTableBorders['top']

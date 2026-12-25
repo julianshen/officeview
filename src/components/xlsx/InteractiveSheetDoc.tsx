@@ -25,7 +25,9 @@ import { useCanvasColors } from '../canvasColors'
  * copy read through the same source; the object path is unchanged.
  */
 import { tilePlanSource, WorkerViewportPlans } from './workerViewport'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { projectReader } from '../../core/vba/access'
+import { eligible } from '../../xlsx/vba/admission'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
@@ -200,6 +202,11 @@ export interface InteractiveSheetDocProps {
   doc: XlsxDocument
   /** Show the macro line for a workbook that carries macros (default true). */
   macroNotice?: boolean
+  allowMacroExecution?: boolean
+  title?: string
+  /** Internal, source coordinates only. */
+  macroLayer?: import('./MacroSheet').MacroLayer
+  macroCursor?: (sheet: number, row?: number, col?: number) => void
   /** @internal Authoritative source port; the viewer owns its release. */
   source?: WorkbookSource
   background?: string
@@ -377,12 +384,22 @@ function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
   return [`Font${families.length === 1 ? '' : 's'} not available, shown with a fallback: ${named}${more}`]
 }
 
+const MacroSheet = lazy(() => import('./MacroSheet').catch(() => ({ default: () => <p role="alert">Unable to load the macro viewer.</p> })))
+
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
   // Stage 4a (S4 §6.11, R6): a stream has no cell data, so no copy and no find; its screen never prints (print is
   // the server's static units, through `remoteChrome.print`), so the local print path stays off. Stage 4b (a stream
   // with text ops): find and copy are the server's, and the host's `showSearch`/`allowCopy` stand.
   const stream = sheetSourceOf(props.source).stream
+  const read = props.allowMacroExecution === true && !props.source && props.allowCopy !== false &&
+    eligible(props.doc) && projectReader(props.doc)
+  if (read) return <Suspense fallback={<p role="status">Loading spreadsheet viewer…</p>}>
+    <MacroSheet key={docId} doc={props.doc} read={read} title={props.title}>
+      {(view, cursor, layer) => <SheetViewer key={documentIdOf(view)} {...props} macroNotice={false} doc={view}
+        docId={documentIdOf(view)} macroCursor={cursor} macroLayer={layer} allowPrint={view === props.doc && props.allowPrint !== false} />}
+    </MacroSheet>
+  </Suspense>
   return <SheetViewer key={`${documentIdOf(props.doc)}:${props.source ? documentIdOf(props.source) : ''}`} docId={docId} {...props}
     {...(stream ? stream.textOps ? { allowPrint: false } : { allowCopy: false, allowPrint: false, showSearch: false } : {})} />
 }
@@ -1212,6 +1229,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const streamViewGen = streamText && activeSheetId ? streamText.wireLayout(activeSheetId).viewGen : 0
   const streamLoaded = Boolean(streamText && activeSheetId && streamText.loadState(activeSheetId).completeness === 'complete')
   const activeCell = selection.active
+  useLayoutEffect(() => {
+    props.macroCursor?.(sheetIds.indexOf(activeSheetId), activeCell?.row, activeCell?.col)
+  }, [props.macroCursor, sheetIds, activeSheetId, activeCell?.row, activeCell?.col])
   useEffect(() => {
     if (!streamCells || !streamLoaded || !entry || !scroll || !activeSheetId) return
     if (streamA11yMode === 'focused') { if (activeCell) streamCells.focus(activeSheetId, streamViewGen, activeCell); return }
@@ -3881,7 +3901,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
               })} pendingSortColumn={sortPending?.col ?? null} onNotice={setAnnouncement}
               popup={popup?.kind === 'pivot' ? pivotUi && pivotController ? { invoker: popup.invoker, close: closePopup, anchor: 'invoker', label: popup.request.kind === 'valueSettings' ? 'Value field settings' : pivotMenuLabel(pivotController, popup.request), ...(popup.request.anchor ? { anchorElement: popup.request.anchor } : {}), content: <pivotUi.PivotMenu controller={pivotController} request={popup.request} owner={identity} onClose={closePopup} onNotice={setAnnouncement} /> } : undefined
                 : popup && controls ? { invoker: popup.invoker, close: closePopup, label: popup.kind === 'filter' ? 'Column filter' : 'Sort worksheet', content: popup.kind === 'filter' ? <FilterDropdown owner={identity} client={controls.client} applied={entry.view.filter} appliedSort={entry.view.sort} col={popup.col} invoker={popup.invoker} typedConditions={stream ? stream.typedFilters : true} headerText={filterHeaderText} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={setAnnouncement} /> : <SortDialog owner={identity} client={controls.client} applied={entry.view.sort} col={popup.col} invoker={popup.invoker} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={setAnnouncement} /> } : undefined}
-              cellControls={scroll && ((pivotUi && pivotController && activePivots?.length) || (pivotUi && slicerController && activeSlicerDrawings.length) || (pivotUi && timelineController && activeTimelineDrawings.length)) ? <>
+              cellControls={scroll && (props.macroLayer || (pivotUi && pivotController && activePivots?.length) || (pivotUi && slicerController && activeSlicerDrawings.length) || (pivotUi && timelineController && activeTimelineDrawings.length)) ? <>
+                {props.macroLayer?.(activeIndex, scroll, viewport)}
                 {pivotUi && pivotController && activePivots?.length ? <pivotUi.PivotButtonLayer controller={pivotController} sheet={activeIndex} defs={activePivots} projection={entry.metrics} window={scroll} viewport={viewport} touch={touchControls}
                   cellText={pivotCellText} isFiltered={(cacheId, field) => slicerController?.isFieldFiltered(cacheId, field) ?? false} /> : null}
                 {pivotUi && slicerController && activeSlicerDrawings.map(({ drawing, model }) => {

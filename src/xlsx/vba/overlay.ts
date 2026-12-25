@@ -1,0 +1,170 @@
+import { isDateNumberStyle } from '../dateNumberFormat'
+import { FUNCTIONS } from '../formula/functions'
+import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
+import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
+import type { Value, Wire } from '../../worker/vba/wire'
+import { eligible } from './admission'
+
+export interface Address { sheet: number; row: number; col: number }
+interface Change extends Address { value: Value }
+export type Overlay = ReadonlyMap<string, Change>
+export interface Invocation { name: string; args: Value[]; cell?: Address }
+const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
+const size = (value: Value) => typeof value === 'string' ? new TextEncoder().encode(value).length : 8
+function requireValid(valid: unknown): asserts valid {
+  if (!valid) throw new Error('MacroProtectionError')
+}
+function budget(valid: boolean) {
+  if (!valid) throw new Error('MacroLimitError')
+}
+
+// Constructed once per immutable document. A first release conservatively
+// refuses workbooks with any inaccessible sheets, merges or oversized inputs.
+export class WorkbookSnapshot {
+  private readonly cells = new Map<string, XlsxCell>()
+  constructor(readonly doc: XlsxDocument) {
+    requireValid(eligible(doc))
+    let bytes = 0, rows = 0
+    for (const [sheet, ws] of doc.sheets.entries()) {
+      for (const row of ws.rows) {
+        budget(++rows <= 10000)
+        for (const cell of row.cells) {
+          const id = key({ sheet, ...cell })
+          requireValid(isValidCoordinate(cell.row, cell.col) && row.index === cell.row && !this.cells.has(id) &&
+            !isDateNumberStyle(cell.style) && !cell.arrayRef && !cell.dynamicArray && !cell.sharedFormula && (!cell.formulaType || cell.formulaType === 'normal'))
+          budget(this.cells.size < 10000 && (typeof cell.value !== 'string' || cell.value.length <= 32768))
+          const length = size(cell.value)
+          bytes += length + 20
+          budget(length <= 32768 && bytes <= 2097152)
+          this.cells.set(id, cell)
+        }
+      }
+    }
+  }
+  // Match one direct function call only. This never invokes the formula
+  // engine. Only literals or single local scalar cells may enter the worker.
+  formula(cell: Address, overlay: Overlay): Invocation | undefined {
+    const source = this.cells.get(key(cell))?.formula
+    if (!source || source.length > 8192) return
+    const match = /^=?([a-z][a-z0-9_]*)\((.*)\)$/i.exec(source)
+    if (!match || match[1].length > 255 || Object.prototype.hasOwnProperty.call(FUNCTIONS, match[1].toUpperCase()) ||
+        this.doc.definedNames?.some(n => n.name.toUpperCase() === match[1].toUpperCase())) return
+    const args: Value[] = []
+    const token = /\s*("(?:[^"]|"")*"|true|false|[+-]?\d+(?:\.\d+)?|\$?[a-z]{1,3}\$?[1-9]\d{0,6})\s*(,|$)/iy
+    const input = match[2]
+    while (token.lastIndex < input.length) {
+      const part = token.exec(input)
+      if (!part || args.length >= 64 || (part[2] && token.lastIndex === input.length)) return
+      const text = part[1]
+      if (text.startsWith('"')) args.push(text.slice(1, -1).replace(/""/g, '"'))
+      else if (/^(true|false)$/i.test(text)) args.push(text.toLowerCase() === 'true')
+      else if (Number.isFinite(Number(text)) && Math.abs(Number(text)) <= Number.MAX_SAFE_INTEGER) args.push(Number(text))
+      else {
+        const ref = /^\$?([a-z]{1,3})\$?(\d+)$/i.exec(text)
+        if (!ref) return
+        let col: number
+        try { col = lettersToColumn(ref[1]) } catch { return }
+        const id = key({ sheet: cell.sheet, row: Number(ref[2]) - 1, col })
+        const sourceCell = this.cells.get(id)
+        if (sourceCell?.valueIsError || sourceCell?.formula !== undefined) return
+        const value = overlay.has(id) ? overlay.get(id)!.value : sourceCell?.value
+        if (value == null) return
+        args.push(value)
+      }
+    }
+    return { name: match[1], args, cell }
+  }
+
+  encode(w: Wire, overlay: Overlay, active: number) {
+    requireValid(this.doc.sheets[active])
+    const sheets = this.doc.sheets.map(() => new Map<string, Change>())
+    let bytes = 8, count = 0
+    for (const [sheet, ws] of this.doc.sheets.entries()) {
+      for (const row of ws.rows) for (const { row: r, col, value } of row.cells) {
+        const change = { sheet, row: r, col, value }
+        sheets[sheet].set(key(change), change)
+      }
+    }
+    for (const [id, change] of overlay) sheets[change.sheet].set(id, change)
+    w.write(sheets.length)
+    w.write(active)
+    for (const [index, cells] of sheets.entries()) {
+      const name = this.doc.sheets[index].name
+      bytes += 8 + size(name)
+      w.string(name, 128)
+      w.write(cells.size)
+      for (const [id, change] of cells) {
+        const source = this.cells.get(id)
+        // A confirmed formula result supersedes a missing or erroneous cache.
+        // The cell remains read-only even though a subsequent Sub can read it.
+        const formula = source?.formula !== undefined
+        const unavailable = !overlay.has(id) && (source?.valueIsError || (formula && source.value == null))
+        const state = unavailable ? 2 : formula ? 1 : 0
+        bytes += 20 + size(change.value)
+        budget(++count <= 10000 && bytes <= 2097152)
+        w.write(change.row + 1)
+        w.write(change.col + 1)
+        w.write(state)
+        w.scalar(state === 2 ? null : change.value)
+      }
+    }
+    budget(bytes <= 2097152)
+  }
+
+  // Stage everything privately until every record, including the last byte,
+  // is validated. Never fold untrusted output into the parsed workbook.
+  accept(w: Wire, overlay: Overlay, target?: Address) {
+    const messages: string[] = []
+    for (let field = w.uint(); field; field = w.uint()) {
+      requireValid(!target && field === 1 && messages.length < 8)
+      messages.push(w.text(1024))
+    }
+    const result = w.value(), n = w.uint()
+    const staged = new Map<string, Change>()
+    if (target) {
+      requireValid(result !== null && n === 0 && this.formula(target, overlay))
+      staged.set(key(target), { ...target, value: result })
+    } else {
+      requireValid(result === null && n <= 1000)
+      for (let i = 0; i < n; i++) {
+        const patch = { sheet: w.uint(), row: w.uint(), col: w.uint(), value: w.value() }
+        const id = key(patch), cell = this.cells.get(id)
+        requireValid(this.doc.sheets[patch.sheet] && isValidCoordinate(patch.row, patch.col) &&
+          !staged.has(id) && cell?.formula === undefined && !cell?.valueIsError)
+        staged.set(id, patch)
+      }
+    }
+    w.done()
+    const next = new Map(overlay)
+    for (const [id, change] of staged) next.set(id, change)
+    let bytes = 0
+    for (const change of next.values()) bytes += 20 + size(change.value)
+    budget(next.size <= 10000 && bytes <= 2097152)
+    return { overlay: next, messages }
+  }
+
+  view(overlay: Overlay): XlsxDocument {
+    if (!overlay.size) return this.doc
+    const sheets = this.doc.sheets.map(ws => ({ ...ws, rows: ws.rows.map(r => ({ ...r, cells: [...r.cells] })) }))
+    const rows = sheets.map(ws => new Map<number, XlsxRow>(ws.rows.map(r => [r.index, r])))
+    for (const patch of overlay.values()) {
+      const { sheet, row, col, value } = patch
+      let dest = rows[sheet].get(row)
+      if (!dest) {
+        dest = { index: row, cells: [] }
+        rows[sheet].set(row, dest)
+        sheets[sheet].rows.push(dest)
+      }
+      const index = dest.cells.findIndex(c => c.col === col)
+      const old = dest.cells[index] ?? { row, col, ref: columnToLetters(col) + String(row + 1), styleIndex: 0 }
+      const cell = { ...old, value, hasCachedValue: true, valueIsError: false }
+      if (index < 0) dest.cells.push(cell)
+      else dest.cells[index] = cell
+    }
+    for (const sheet of sheets) {
+      sheet.rows.sort((a, b) => a.index - b.index)
+      for (const row of sheet.rows) row.cells.sort((a, b) => a.col - b.col)
+    }
+    return { ...this.doc, sheets }
+  }
+}

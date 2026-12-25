@@ -10,6 +10,11 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Inspect VBA source** with the local viewer’s Macros button. Protected projects are withheld.
+- **Experimental, opt-in Excel macros** for local interactive XLSM and XLTM workbooks. Deploy the isolated worker and set `allowMacroExecution` to offer individually confirmed procedures, shapes, buttons and direct formula functions. Changes stay in a resettable view. Later runs can read confirmed formula results. Hidden controls and ambiguous bindings are excluded. Automatic execution and operating-system automation are permanently excluded.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added

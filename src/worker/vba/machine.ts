@@ -1,0 +1,150 @@
+import { LIMIT, Tag } from './syntax'
+import { Kind, Scalars } from './scalars'
+import { LOCALS, Program, STACK, STRIDE } from './program'
+
+export interface Effects {
+  message(text: string, t: number): void
+  member(id: number, op: number, slot: number): void
+  assign(target: number, source: number, t: number): void
+}
+
+// Execution is private to the disposable worker. Each frame has independent
+// locals, saved For limits/steps and a value stack. A return resumes the
+// caller's expression at its next AST node, never a JS callback from VBA.
+export function interpret(program: Program, values: Scalars, entry: number, effects: Effects) {
+  const { s } = program
+  const savedSp = s.words(LIMIT.frames), resumes = s.words(LIMIT.frames)
+  const destinations = s.words(LIMIT.frames), loops = s.words(LIMIT.frames)
+  const procedures = s.words(LIMIT.frames), returnPc = s.words(LIMIT.frames)
+  let frame = -1, base = 0, pc = 0, expr = 0, sp = 0, branch = false
+  function enter(proc: number, args: number) {
+    const t = s.token[proc]
+    if (++frame >= LIMIT.frames) s.fail('Limit', 'call frames', t)
+    procedures[frame] = proc
+    destinations[frame] = args
+    loops[frame] = 0
+    base = (frame + 1) * STRIDE
+    if (s.c[proc]) values.put(base + 1, program.locals[proc], 0, t)
+    for (let a = s.b[proc]; a; a = s.next[a]) values.copy(base + program.slot[a], args++, t, program.locals[a])
+    for (let i = s.next[proc]; i !== s.jump[proc]; i = s.next[i]) {
+      s.spend(t)
+      if (s.tag[i] === Tag.Local) values.put(base + program.slot[i], program.locals[i], 0, t)
+    }
+    pc = s.next[proc]
+  }
+  function testFor(start: number, slot: number, loop: number, t: number) {
+    const v = values.number(slot, t), end = values.number(loop, t), step = values.number(loop + 1, t)
+    if (step >= 0 ? v > end : v < end) {
+      loops[frame]--
+      return s.next[s.jump[start]]
+    }
+    return s.next[start]
+  }
+
+  enter(entry, 0)
+  dispatch: while (pc) {
+    const t = s.token[pc], tag = s.tag[pc]
+    s.spend(t)
+    // A resumed ElseIf is already evaluating its condition. The callee has
+    // consumed the branch flag, but the caller still owns the saved stack.
+    if ((tag === Tag.ElseIf || tag === Tag.Else) && !branch && !savedSp[frame]) {
+      do { s.spend(t); pc = s.jump[pc] } while (s.tag[pc] !== Tag.EndIf)
+      pc = s.next[pc]
+      continue
+    }
+    branch = false
+    const first = base + STACK
+    sp = first
+    expr = program.begin[pc]
+    if (savedSp[frame]) {
+      expr = resumes[frame]
+      sp = savedSp[frame]
+      savedSp[frame] = 0
+    }
+    while (expr) {
+      const id = expr, token = s.token[id], kind = s.tag[id]
+      s.spend(token)
+      expr = program.after[id]
+      const n = program.count[id]
+      sp -= n
+      if (sp < first || sp >= base + STRIDE) s.fail('Limit', 'value stack', token)
+      if (program.callee[id]) {
+        resumes[frame] = expr
+        savedSp[frame] = sp + 1
+        const parent = pc
+        enter(program.callee[id], sp)
+        // Statement to resume is recorded separately from the stack pointer.
+        returnPc[frame] = parent
+        continue dispatch
+      }
+      if (program.member[id]) effects.member(id, program.member[id], sp)
+      else if (program.slot[id]) values.copy(sp, base + program.slot[id], token)
+      else if (kind === Tag.Number) {
+        const raw = s.raw(token), number = Number(raw)
+        if (number > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', token)
+        values.put(sp, raw.includes('.') || number > 2147483647 ? Kind.Double : Kind.Long, number, token)
+      } else if (kind === Tag.Boolean) values.put(sp, Kind.Boolean, Number(s.word(token) === 'true'), token)
+      else if (kind === Tag.Text) values.string(sp, s.raw(token).slice(1, -1).replace(/""/g, '"'), token)
+      else if (kind === Tag.Unary) values.unary(sp, token)
+      else if (kind === Tag.Binary) values.binary(sp, token)
+      else {
+        const name = s.token[s.a[id]]
+        if (s.word(name) === 'msgbox') effects.message(values.text(sp, name), name)
+        else values.builtin(sp, name, n)
+      }
+      sp++
+    }
+    let next = s.next[pc]
+    const slot = base + program.slot[pc]
+    switch (tag) {
+      case Tag.Assign:
+        if (program.slot[pc]) values.copy(slot, first, t, values.type[slot])
+        else effects.assign(first, first + 1, t)
+        break
+      case Tag.If: case Tag.ElseIf:
+        if (!values.bool(first, t)) { next = s.jump[pc]; branch = true }
+        break
+      case Tag.While:
+        if (!values.bool(first, t)) next = s.next[s.jump[pc]]
+        break
+      case Tag.Loop:
+        next = s.a[pc]
+        break
+      case Tag.For: {
+        const loop = base + LOCALS + 2 * loops[frame]++
+        if (values.type[slot] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
+        values.copy(slot, first, t, Kind.Long)
+        values.copy(loop, first + 1, t, Kind.Long)
+        if (s.c[pc]) values.copy(loop + 1, first + 2, t, Kind.Long)
+        else values.put(loop + 1, Kind.Long, 1, t)
+        next = testFor(pc, slot, loop, t)
+        break
+      }
+      case Tag.Next: {
+        const start = s.a[pc], counter = base + program.slot[start]
+        const loop = base + LOCALS + 2 * (loops[frame] - 1)
+        values.put(counter, Kind.Long, values.number(counter, t) + values.number(loop + 1, t), t)
+        next = testFor(start, counter, loop, t)
+        break
+      }
+      case Tag.Exit: case Tag.End: {
+        if (tag === Tag.Exit && s.tag[s.a[pc]] !== Tag.Procedure) {
+          loops[frame] -= s.b[pc]
+          next = s.next[s.jump[s.a[pc]]]
+          break
+        }
+        const dest = destinations[frame]
+        if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
+        else values.put(dest, Kind.Empty, 0, t)
+        if (!frame) return
+        next = returnPc[frame--]
+        base -= STRIDE
+        break
+      }
+      case Tag.Local: case Tag.Invoke: case Tag.Else: case Tag.EndIf: break
+      default: s.fail('Unsupported', 'instruction', t)
+    }
+    pc = next
+  }
+  s.fail('Syntax', 'procedure end')
+}

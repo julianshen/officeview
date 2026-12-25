@@ -2,7 +2,7 @@
  * Macro detection for OOXML packages. A macro-enabled file is read exactly
  * like its macro-free sibling; this module only reports that macros are there
  * and what in the document points at one. Nothing here opens a VBA project or
- * evaluates a macro sheet, and nothing in officeview ever runs one.
+ * evaluates a macro sheet, and reporting a macro never triggers execution.
  *
  * A package without a VBA project or an Excel 4.0 macro sheet costs one
  * bounded read of the main part's relationships and no more.
