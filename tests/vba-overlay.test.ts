@@ -41,6 +41,12 @@ describe('local macro view transaction', () => {
     w.finish()
     expect(new Wire(w.bytes, true).uint()).toBe(1)
   })
+  it('refuses dates before interpreting a serial as a plain Double', async () => {
+    const doc = await load(await book())
+    const cell = doc.sheets[0].rows[0].cells[0]
+    cell.style = { ...cell.style!, numFmtId: 14, formatCode: undefined }
+    expect(() => new WorkbookSnapshot(doc)).toThrow('MacroProtectionError')
+  })
   it('rejects forged coordinates, duplicate patches, formula writes and trailing data atomically', async () => {
     const snapshot = new WorkbookSnapshot(await load(await book()))
     const overlay = new Map()

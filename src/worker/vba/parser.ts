@@ -226,8 +226,20 @@ export class Parser {
         s.fail('Syntax', 'Next variable', t)
       s.jump[start] = this.statement(counted ? Tag.Next : Tag.Loop, t, start)
     } else if (this.eat('exit')) {
-      this.need(s.c[this.proc] ? 'function' : 'sub')
-      this.statement(Tag.Exit, t, this.proc)
+      if (this.word() === 'for' || this.word() === 'do') {
+        const target = this.eat('for') ? Tag.For : Tag.While
+        if (target === Tag.While) this.need('do')
+        let level = this.level, unwind = 0
+        while (level && s.tag[this.block[level]] !== target) {
+          if (s.tag[this.block[level]] === Tag.For) unwind++
+          level--
+        }
+        if (!level) s.fail('Syntax', 'unmatched loop exit', t)
+        this.statement(Tag.Exit, t, this.block[level], unwind + Number(target === Tag.For))
+      } else {
+        this.need(s.c[this.proc] ? 'function' : 'sub')
+        this.statement(Tag.Exit, t, this.proc)
+      }
     } else if (this.eat('end')) {
       if (this.eat('if')) {
         const prev = this.pop(Tag.If, t)
