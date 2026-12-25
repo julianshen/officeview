@@ -14,6 +14,8 @@ export interface LegacyBridge {
   copyAllowed(): boolean
   pageCount(): number
   current(): number
+  /** The page the view shows most of at this instant; `current` follows it a frame and a render later. */
+  viewPage(): number
   /** False until the lazy chrome has published page tracking. */
   tracking(): boolean
   goTo(page: number): void

@@ -28,6 +28,14 @@ export interface DrawingTextStyle {
   fontFamilyEastAsia?: string
   fontFamilyComplexScript?: string
   characterSpacingPt?: number
+  /** `kern`: pairs are kerned from this size up, pt. Absent or 0: never (DrawingML's default). Used by the shaper only. */
+  kernFromPt?: number
+  /**
+   * OpenType settings other than kerning for Latin, Greek and Cyrillic text (`liga=1,onum`), given by an adapter whose
+   * source has its own (a Word run in a text box). Takes the place of the defaults; kerning stays with `kernFromPt`,
+   * judged at the size the text is finally set in. Used by the shaper only.
+   */
+  shapingFeatures?: string
   language?: string
   /** a:highlight: CSS colour painted behind the run's line band. */
   highlight?: string
