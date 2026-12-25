@@ -1,0 +1,259 @@
+import JSZip from 'jszip'
+import { asVariant } from '../../src/testdata/macro-fixtures'
+import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
+import { fixture, metadata } from './vba-fixture'
+
+// D1 acceptance workbooks (Select Case). Expected values were written from the
+// plan and the VBA language rules before any implementation ran. Correct an
+// expectation only with evidence about VBA, never to agree with the worker.
+
+export type CellValue = string | number | boolean
+export type Cells = Readonly<Record<string, CellValue>>
+export interface VbaCase {
+  /** Unique, e.g. `B1-code-a`. */
+  id: string
+  /** Inputs of one workflow count once for coverage. */
+  workflow: 'B1' | 'B2' | 'B3' | 'F1' | 'F2' | 'F3'
+  /** The procedure to select in module `Book`. */
+  entry: string
+  /** Sub: the button's accessible label. Function: the cell to select. */
+  target: { button: string } | { cell: string }
+  source: string
+  /** Every populated cell of sheet `Data`. A formula cell holds its saved value. */
+  input: Cells
+  formulas: Readonly<Record<string, string>>
+  /** Only the cells that the confirmed action changes. */
+  changes: Cells
+  /** Every populated cell afterwards, untouched controls included. */
+  expected: Cells
+}
+
+/** Conditions shared by every case. Numbers compare exactly. */
+export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', dateSystem: '1900', tolerance: 0 })
+
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source'> & { formulas?: VbaCase['formulas'] }
+const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
+function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
+  return Object.freeze({
+    ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
+    input: Object.freeze(input), changes: Object.freeze(changes), expected: Object.freeze({ ...input, ...changes }),
+  })
+}
+
+const shipping: Workflow = {
+  workflow: 'B1', entry: 'ShipOrder', target: { button: 'Ship order' },
+  source: lines(
+    'Sub ShipOrder()',
+    'Dim code As String',
+    'code = Range("A2").Value',
+    'Select Case code',
+    'Case "A", "B"',
+    'Range("B2").Value = "Ground"',
+    'Case Else',
+    'Range("B2").Value = "Review"',
+    'End Select',
+    'End Sub',
+  ),
+}
+const order = (code: string): Cells => ({ A1: 'Product', B1: 'Shipping', C1: 'Quantity', A2: code, B2: 'Pending', C2: 12 })
+
+// The overlap makes order observable: 100 is in the range and equals the later
+// literal. The helper counts how often the selector is evaluated.
+const reconciliation: Workflow = {
+  workflow: 'B2', entry: 'Reconcile', target: { button: 'Reconcile' },
+  source: lines(
+    'Sub Reconcile()',
+    'Select Case Amount()',
+    'Case 90 To 110',
+    'Range("B2").Value = "Range"',
+    'Case 100',
+    'Range("B2").Value = "Exact"',
+    'Case Is > 110',
+    'Range("B2").Value = "Over"',
+    'Case Else',
+    'Range("B2").Value = "Under"',
+    'End Select',
+    'End Sub',
+    'Function Amount() As Double',
+    'Range("C2").Value = Range("C2").Value + 1',
+    'Amount = Range("A2").Value',
+    'End Function',
+  ),
+}
+const ledger = (amount: number): Cells => ({ A1: 'Amount', B1: 'Result', C1: 'Reads', D1: 'Batch', A2: amount, B2: 'Open', C2: 4, D2: 71 })
+
+// Column C is written after the inner End Select, inside the outer selection.
+// E2 is the loop counter after the loop: the row of an early exit, else 7.
+const batch: Workflow = {
+  workflow: 'B3', entry: 'Pack', target: { button: 'Pack batch' },
+  source: lines(
+    'Sub Pack()',
+    'Dim i As Long',
+    'Dim n As Long',
+    'Dim s As String',
+    'For i = 2 To 6',
+    'Select Case i',
+    'Case 2 To 6',
+    's = Cells(i, 1).Value',
+    'Select Case s',
+    'Case "ship"',
+    'n = n + 1',
+    'Cells(i, 2).Value = "Done"',
+    'Case "stop"',
+    'Exit For',
+    'End Select',
+    'Cells(i, 3).Value = i',
+    'End Select',
+    'Next i',
+    'Range("D2").Value = n',
+    'Range("E2").Value = i',
+    'End Sub',
+  ),
+}
+const queue = (...actions: [string, string, string, string, string]): Cells => ({
+  A1: 'Action', B1: 'State', C1: 'Row', D1: 'Packed', E1: 'Last',
+  ...Object.fromEntries(actions.flatMap((action, i) => [['A' + (i + 2), action], ['B' + (i + 2), 'Open'], ['C' + (i + 2), 0]])),
+  D2: 99, E2: 99,
+})
+
+// Saved values are deliberately wrong, so an unchanged cell cannot pass as a
+// calculated one. C2 depends on the result and must keep its stale value.
+const discount: Workflow = {
+  workflow: 'F1', entry: 'TierDiscount', target: { cell: 'B2' }, formulas: { B2: 'TierDiscount(A2)', C2: 'A2*B2' },
+  source: lines(
+    'Function TierDiscount(ByVal qty As Double) As Double',
+    'Select Case qty',
+    'Case Is < 10',
+    'TierDiscount = 0',
+    'Case 10 To 19',
+    'TierDiscount = 0.05',
+    'Case Else',
+    'TierDiscount = 0.1',
+    'End Select',
+    'End Function',
+  ),
+}
+const quantity = (qty: number): Cells => ({ A1: 'Quantity', B1: 'Discount', C1: 'Rebate', A2: qty, B2: -1, C2: -50 })
+
+const classifier: Workflow = {
+  workflow: 'F2', entry: 'RiskBand', target: { cell: 'B2' }, formulas: { B2: 'RiskBand(A2)', C2: 'LEN(B2)' },
+  source: lines(
+    'Function RiskBand(ByVal score As Double) As String',
+    'RiskBand = "Unrated"',
+    'Select Case score',
+    'Case 1, 2, 3',
+    'RiskBand = "Low"',
+    'Case 4 To 6',
+    'RiskBand = "Medium"',
+    'End Select',
+    'End Function',
+  ),
+}
+const score = (value: number): Cells => ({ A1: 'Score', B1: 'Band', C1: 'Total', A2: value, B2: 'Stale', C2: 99 })
+
+// The left operand `ok` must survive a helper with its own selection. The text
+// "True" is both an input and a result, and neither may become a Boolean.
+const approval: Workflow = {
+  workflow: 'F3', entry: 'Approval', target: { cell: 'C2' }, formulas: { C2: 'Approval(A2,B2)' },
+  source: lines(
+    'Function Approval(ByVal ok As Boolean, ByVal code As String) As String',
+    'Select Case ok = Known(code)',
+    'Case False',
+    'Approval = "Mismatch"',
+    'Case True',
+    'If Known(code) Then',
+    'Approval = "True"',
+    'Else',
+    'Approval = "False"',
+    'End If',
+    'End Select',
+    'End Function',
+    'Function Known(ByVal code As String) As Boolean',
+    'Select Case code',
+    'Case "True"',
+    'Known = True',
+    'End Select',
+    'End Function',
+  ),
+}
+const request = (ok: boolean, code: string): Cells => ({ A1: 'Approved', B1: 'Code', C1: 'Status', D1: 'Batch', A2: ok, B2: code, C2: 'Stale', D2: true })
+
+export const VBA_CASES: readonly VbaCase[] = Object.freeze([
+  define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
+  define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
+  define(shipping, 'unknown', order('Z'), { B2: 'Review' }),
+  // Module default is Option Compare Binary.
+  define(shipping, 'lowercase', order('a'), { B2: 'Review' }),
+
+  define(reconciliation, 'overlap', ledger(100), { B2: 'Range', C2: 5 }),
+  define(reconciliation, 'over', ledger(125), { B2: 'Over', C2: 5 }),
+  define(reconciliation, 'fallback', ledger(40), { B2: 'Under', C2: 5 }),
+
+  define(batch, 'loop-exit', queue('ship', 'hold', 'ship', 'stop', 'ship'),
+    { B2: 'Done', C2: 2, C3: 3, B4: 'Done', C4: 4, D2: 2, E2: 5 }),
+  define(batch, 'complete', queue('ship', 'hold', 'ship', 'hold', 'ship'),
+    { B2: 'Done', C2: 2, C3: 3, B4: 'Done', C4: 4, C5: 5, B6: 'Done', C6: 6, D2: 3, E2: 7 }),
+
+  define(discount, '9', quantity(9), { B2: 0 }),
+  define(discount, '10', quantity(10), { B2: 0.05 }),
+  define(discount, '19', quantity(19), { B2: 0.05 }),
+  define(discount, '20', quantity(20), { B2: 0.1 }),
+
+  define(classifier, 'no-match', score(7), { B2: 'Unrated' }),
+  define(classifier, 'list', score(2), { B2: 'Low' }),
+
+  define(approval, 'both-true', request(true, 'True'), { C2: 'True' }),
+  define(approval, 'both-false', request(false, 'Other'), { C2: 'False' }),
+  define(approval, 'mismatch', request(false, 'True'), { C2: 'Mismatch' }),
+])
+
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+// JSZip stores the UTC fields, so the bytes do not depend on the time zone.
+const ZIP_DATE = new Date(Date.UTC(2026, 0, 1))
+
+function rowsOf(item: VbaCase, strings: string[]) {
+  const rows = new Map<number, XlsxCellSpec[]>()
+  for (const ref of Object.keys(item.input).sort()) {
+    const value = item.input[ref], r = Number(ref.slice(1)), formula = item.formulas[ref]
+    const cell: XlsxCellSpec = { ref, ...(formula === undefined ? {} : { formula }) }
+    if (typeof value === 'number') cell.v = value
+    else if (typeof value === 'boolean') Object.assign(cell, { t: 'b', v: Number(value) })
+    else if (formula !== undefined) Object.assign(cell, { t: 'str', v: value })
+    else {
+      if (!strings.includes(value)) strings.push(value)
+      Object.assign(cell, { t: 's', v: strings.indexOf(value) })
+    }
+    rows.set(r, [...rows.get(r) ?? [], cell])
+  }
+  return [...rows].sort(([a], [b]) => a - b).map(([r, cells]) => ({ r, cells }))
+}
+
+/** The case as an XLSM. The same case always gives the same bytes. */
+export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
+  const strings: string[] = []
+  const rows = rowsOf(item, strings)
+  const base = await buildXlsx([{ name: CASE_CONTEXT.sheet, rows }], strings)
+  const parts: Record<string, string | Uint8Array> = {
+    'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, item.source),
+  }
+  if ('button' in item.target) {
+    const path = 'xl/worksheets/sheet1.xml'
+    const sheet = await (await JSZip.loadAsync(base)).file(path)!.async('string')
+    parts[path] = sheet.replace('<worksheet ', `<worksheet xmlns:r="${REL}" `)
+      .replace('</worksheet>', '<legacyDrawing r:id="b"/></worksheet>')
+    parts['xl/worksheets/_rels/sheet1.xml.rels'] = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      `<Relationship Id="b" Type="${REL}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/></Relationships>`
+    parts['xl/drawings/vmlDrawing1.vml'] = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">' +
+      `<v:shape id="${item.target.button}" style="position:absolute;margin-left:20pt;margin-top:120pt;width:90pt;height:24pt">` +
+      `<x:ClientData ObjectType="Button"><x:FmlaMacro>[0]!${item.entry}</x:FmlaMacro></x:ClientData></v:shape></xml>`
+  }
+  const source = await JSZip.loadAsync(await asVariant(base, 'xlsm', {
+    parts, contentTypes: '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>',
+  }))
+  const zip = new JSZip()
+  for (const path of Object.keys(source.files).sort()) {
+    if (!source.files[path].dir) zip.file(path, await source.files[path].async('uint8array'), { date: ZIP_DATE, createFolders: false })
+  }
+  // Stored, not deflated: the bytes do not depend on the compressor's version.
+  return zip.generateAsync({ type: 'uint8array', compression: 'STORE', platform: 'DOS' })
+}

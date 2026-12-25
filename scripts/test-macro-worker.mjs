@@ -162,6 +162,8 @@ try {
     await check('Sub ' + name + '()\nEnd Sub', 'MacroForbiddenError', { name })
   }
   await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
+  // D1 syntax and binding alone must never dispatch a selection.
+  await check(sub('Select Case 1\nCase 1\nMsgBox "hit"\nEnd Select'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'

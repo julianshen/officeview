@@ -110,6 +110,10 @@ export class Program {
       }
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) this.statement(i)
     }
+    // D1 syntax is reviewable separately. No selector runs until dispatch ships.
+    for (let i = s.first; i; i = s.next[i]) {
+      if (s.tag[i] === Tag.Select) s.fail('Unsupported', 'Select Case', s.token[i])
+    }
     return entry
   }
   private statement(i: number) {
@@ -129,6 +133,15 @@ export class Program {
       this.expression(i, s.b[init])
       this.expression(i, s.b[i])
       if (s.c[i]) this.expression(i, s.c[i])
+    } else if (tag === Tag.Select) {
+      this.expression(i, s.a[i])
+    } else if (tag === Tag.Case) {
+      for (let test = s.a[i]; test; test = s.next[test]) {
+        s.spend(s.token[test])
+        this.last = 0
+        this.expression(test, s.a[test])
+        if (s.b[test]) this.expression(test, s.b[test])
+      }
     } else if (tag === Tag.If || tag === Tag.ElseIf || tag === Tag.While || tag === Tag.Invoke) {
       this.expression(i, s.a[i])
     }
