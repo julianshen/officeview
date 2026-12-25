@@ -14,8 +14,8 @@ The slideshow catalogue permanently excludes automatic execution. “Where the c
 - A macro sheet was found to be read as a worksheet (its macro formulas shown as cells and passed to the formula
   engine). It is now an empty tab with a `macro-sheet` diagnostic, in the resident parser and the paged importer.
 - The macro line is not dismissible; it uses the existing notice line. `macroNotice={false}` hides it.
-- A large workbook opened in the paged worker does not report `macros` (its macro sheets are still left empty).
-  Open follow-up.
+- The paged worker now returns the same macro report as the resident parser. Its shell document drives the
+  interactive notice and `onMacros` once per open. Macro sheet tabs remain empty.
 
 **Goal:** Open macro-enabled files, report their macros and let a person inspect unlocked VBA source.
 XLM sheets remain inert. The server never runs macros or offers a source panel.

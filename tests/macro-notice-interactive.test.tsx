@@ -21,7 +21,9 @@ it('the interactive spreadsheet viewer shows the macro line exactly once', async
 
 it('macroNotice={false} hides it there too', async () => {
   vi.spyOn(loader, 'loadOfficeSource').mockResolvedValue(macroWorkbook())
-  const ui = render(<OfficeFile data={new Uint8Array([1])} interactiveSheets macroNotice={false} />)
+  const onMacros = vi.fn()
+  const ui = render(<OfficeFile data={new Uint8Array([1])} interactiveSheets macroNotice={false} onMacros={onMacros} />)
   await waitFor(() => { expect(ui.container.textContent).not.toMatch(/Loading/); expect(ui.container.querySelector('canvas')).toBeTruthy() }, { timeout: 15000 })
   expect(count(ui.container)).toBe(0)
+  expect(onMacros).toHaveBeenCalledExactlyOnceWith(macroWorkbook().macros)
 }, 20000)
