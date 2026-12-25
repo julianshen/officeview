@@ -134,6 +134,8 @@ export interface OfficeDocProps {
    * review; its behaviour may change between minor versions.
    */
   interactiveSheets?: boolean
+  /** Experimental host opt-in for confirmed, sandboxed Excel runs. Off by default. */
+  allowMacroExecution?: boolean
   /**
    * Show "This file contains macros. They are not run." for a file that carries macros (default true). The macros are
    * never run either way; `document.macros` lists them.
@@ -1098,7 +1100,7 @@ function MacroPanel({ read, copy }: { read: ProjectReader; copy: boolean }) {
 }
 
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
-  const { interactiveSheets = false, document: source, macroNotice = true, ...rest } = props
+  const { interactiveSheets = false, document: source, macroNotice = true, allowMacroExecution = false, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
   const document = source as LocalDocSource
   // A worker-backed (paged) shell document carries its source (S5.4) and has no
@@ -1125,7 +1127,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
       <>
         {panel}
         <Suspense fallback={<SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} text="Loading spreadsheet viewer…" />}>
-          <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+          <InteractiveSheetDoc doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
         </Suspense>
       </>
     )
