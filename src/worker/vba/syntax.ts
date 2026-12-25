@@ -18,7 +18,7 @@ export enum Token { End, Line, Word, Number, Text, Symbol, Currency }
 export enum Tag {
   Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
-  Select, Case, Test, EndSelect, Currency,
+  Select, Case, Test, EndSelect, Currency, Empty,
 }
 
 // A module's statements form a linked list. Control nodes point to the next
