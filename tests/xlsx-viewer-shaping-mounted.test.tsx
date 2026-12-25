@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
+import InteractiveSheetDoc, { shaperFontBytes } from '../src/components/xlsx/InteractiveSheetDoc'
 import { preparePrintUnits, prepareSheetAssets } from '../src/components/xlsx/sheetAssets'
 import { attachedShaper } from '../src/core/shaping/attach'
 import * as shaping from '../src/core/shaping'
@@ -128,4 +128,18 @@ it('keeps a replaced shaper for a print that was started with it', FIRST_PAINT_T
   expect(first.shape('ab', style)).toBeDefined()
   act(() => { window.dispatchEvent(new Event('afterprint')) })
   await waitFor(() => expect(first.shape('ab', style)).toBeUndefined(), FIRST_PAINT_WAIT)
+})
+
+it('counts the workbook\'s embedded fonts before loading, unless they are off or overridden', FIRST_PAINT_TEST, async () => {
+  const embedded = [{ family: 'Body', bytes: { byteLength: 700 } }, { family: 'Wide', bytes: { byteLength: 90 } }]
+  const given = { fonts: [{ family: 'wide', data: { byteLength: 5 } as unknown as Uint8Array }] }
+  expect(shaperFontBytes(given, embedded)).toBe(705)
+  expect(shaperFontBytes({ ...given, aliases: { Body: 'Wide' } }, embedded)).toBe(5)
+  expect(shaperFontBytes({ ...given, embedded: false }, embedded)).toBe(5)
+  // Mounted: embedded fonts as large as the budget are refused without a load.
+  const load = vi.spyOn(shaping, 'loadShaper')
+  const big = [{ family: 'Body', variant: 'regular', partPath: 'a', relationshipId: 'r', bytes: { byteLength: MAIN_THREAD_BUDGETS.D } }]
+  const ui = render(<InteractiveSheetDoc doc={{ sheets: [sheet], embeddedFonts: big } as never} shaping={options} />)
+  await waitFor(() => expect(ui.container.textContent).toContain('Text shaping needs more memory than this viewer has'), FIRST_PAINT_WAIT)
+  expect(load).not.toHaveBeenCalled()
 })

@@ -219,8 +219,9 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   glyphs, so long text that no font can set (cached as a miss, with no glyphs) cannot be kept past it. The constants are measured heap deltas, recorded beside them in
   `src/xlsx/view/mainLedger.ts`. Charging the bound up front, instead of metering the cache as it fills, keeps
   the engine free of ledger callbacks and makes admission a single decision.
-- **Before loading.** The bytes of the fonts `shaping` names are known up front: if they and the caches cannot
-  fit, nothing is loaded. Embedded fonts are only known after the load, which the check below covers.
+- **Before loading.** The bytes of the fonts `shaping` names and of the workbook's embedded fonts (unless turned
+  off, or their family is taken by a named font or an alias) are known up front: if they and the caches cannot
+  fit, nothing is loaded. The check after the load uses what the shaper actually took.
 - **Shared ledgers.** Viewers of one worker-backed workbook share a ledger. Each shaper is charged under a
   page-unique owner, and a viewer's unmount sweep of its pools leaves shaper owners to their own cleanup.
 - **Refusal.** If the charge does not fit what the budget has left, the lease is disposed, nothing is charged,

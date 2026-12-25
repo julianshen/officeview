@@ -387,8 +387,17 @@ function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
 /** Ledger owners of viewer shapers, counted across every viewer on the page. */
 let shaperOwners = 0
 const SHAPER_OWNER = 'shaper-'
-/** The bytes of the font files `shaping` names, known before anything is loaded. */
-const givenFontBytes = (shaping: ShapingOptions): number => (shaping.fonts ?? []).reduce((sum, font) => sum + (font.data?.byteLength ?? 0), 0)
+/**
+ * The font bytes a shaper for `shaping` would copy, known before anything is loaded: the files it names, and the
+ * workbook's embedded fonts unless they are turned off or their family is taken by a named font or an alias.
+ */
+export function shaperFontBytes(shaping: ShapingOptions, embedded: readonly { family: string; bytes: { byteLength: number } }[] = []): number {
+  const key = (family: string) => family.trim().toLocaleLowerCase('en-US')
+  const taken = new Set([...(shaping.fonts ?? []).map(font => key(font.family)), ...Object.keys(shaping.aliases ?? {}).map(key)])
+  const given = (shaping.fonts ?? []).reduce((sum, font) => sum + (font.data?.byteLength ?? 0), 0)
+  if (shaping.embedded === false) return given
+  return embedded.reduce((sum, font) => taken.has(key(font.family)) ? sum : sum + font.bytes.byteLength, given)
+}
 
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
@@ -713,7 +722,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const owner = `${SHAPER_OWNER}${++shaperOwners}`
     shaperSerial.current++
     // Fonts that cannot fit are refused before the engine copies them.
-    if (mainLedger.bytes + viewerShaperBytes(givenFontBytes(shaping), 0) > MAIN_THREAD_BUDGETS[budgetProfile]) { setShaperState({ serial: shaperSerial.current, notice: refused }); return }
+    if (mainLedger.bytes + viewerShaperBytes(shaperFontBytes(shaping, doc.embeddedFonts), 0) > MAIN_THREAD_BUDGETS[budgetProfile]) { setShaperState({ serial: shaperSerial.current, notice: refused }); return }
     void loadShaper(shaping, doc.embeddedFonts, VIEWER_SHAPER_CACHE).then(lease => {
       if (cancelled) { lease.dispose(); return }
       const serial = shaperSerial.current
