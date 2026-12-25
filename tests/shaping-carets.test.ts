@@ -279,5 +279,10 @@ describe('carets in the interactive viewer\'s find highlight', () => {
       const shared = width(measure.host({}))
       expect(shared.rects[0].width / shared.body.width).toBeLessThan(.3)
     } finally { scope.document = saved }
+    // Carets need no measurement context: a refused admission (after a trim, say) must not surface through them.
+    const refused = new SharedMeasureContext(() => ({ admit: () => false, release: () => {} }) as never)
+    expect(refused.host({}).carets!('16px "Sans"', 'iiiiWWWW', 100)).toBeUndefined()
+    refused.setShaper(shaper)
+    expect(() => refused.host({}).carets!('16px "Sans"', 'iiiiWWWW', 100)).not.toThrow()
   })
 })
