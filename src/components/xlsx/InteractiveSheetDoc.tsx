@@ -384,6 +384,9 @@ function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
   return [`Font${families.length === 1 ? '' : 's'} not available, shown with a fallback: ${named}${more}`]
 }
 
+/** Ledger owners of viewer shapers, counted across every viewer on the page. */
+let shaperOwners = 0
+
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
   // Stage 4a (S4 §6.11, R6): a stream has no cell data, so no copy and no find; its screen never prints (print is
@@ -697,7 +700,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // A streamed workbook's tiles are painted by its server: nothing here would use a shaper.
     if (!shaping || stream) { setShaperState(null); return }
     let cancelled = false, held: ShaperLease | undefined
-    const owner = `shaper-${++shaperSerial.current}`
+    // Unique on the page: viewers of one worker-backed workbook share a ledger, and a charge replaces its owner's.
+    const owner = `shaper-${++shaperOwners}`
+    shaperSerial.current++
     void loadShaper(shaping, doc.embeddedFonts, VIEWER_SHAPER_CACHE).then(lease => {
       if (cancelled) { lease.dispose(); return }
       const serial = shaperSerial.current

@@ -63,3 +63,13 @@ it('does not use a shaper that does not fit the viewer\'s memory budget, and say
   await waitFor(() => expect(ui.container.textContent).toContain('Text shaping needs more memory than this viewer has'), FIRST_PAINT_WAIT)
   expect(seen.some(Boolean)).toBe(false)
 })
+
+it('charges each viewer\'s shaper under its own ledger owner', FIRST_PAINT_TEST, async () => {
+  const set = vi.spyOn(MainMemoryLedger.prototype, 'set')
+  const charge = viewerShaperBytes(data.byteLength, 1)
+  const owners = () => set.mock.calls.filter(([pool, owner, bytes]) => pool === 'canvasText' && String(owner).startsWith('shaper-') && bytes === charge).map(call => call[1])
+  render(<InteractiveSheetDoc doc={{ sheets: [sheet] }} shaping={options} />)
+  render(<InteractiveSheetDoc doc={{ sheets: [sheet] }} shaping={options} />)
+  await waitFor(() => expect(owners()).toHaveLength(2), FIRST_PAINT_WAIT)
+  expect(new Set(owners()).size).toBe(2)
+})
