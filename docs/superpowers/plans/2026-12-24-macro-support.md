@@ -9,7 +9,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [D3](2026-12-25-vba-variant.md) adds scalar Variant values and trailing optional arguments for quotes and fees.
 [D4](2026-12-25-vba-byref.md) adds local scalar references for payment allocation and settlement helpers.
 [D5](2026-12-25-vba-arrays.md) adds fixed local arrays for batch receipts and volume pricing.
-The fourteen synthetic workflow families in `tests/helpers/vba-cases.ts` have 59 distinct inputs with fixed hashes.
+[D6](2026-12-26-vba-each-with.md) adds For Each and With for deposit totals and basket pricing.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers eight button workflows (32 inputs)
+and eight formula workflows (36 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

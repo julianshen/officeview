@@ -8,6 +8,15 @@ import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
 import { VBA_CASES, buildVbaCase } from './helpers/vba-cases'
 import hashes from './helpers/vba-case-hashes.json'
 
+it('pins every workbook once and counts workflow families separately for each track', () => {
+  expect(VBA_CASES.map(item => item.id).sort()).toEqual(Object.keys(hashes).sort())
+  for (const [track, inputs] of [['B', 32], ['F', 36]] as const) {
+    const cases = VBA_CASES.filter(item => ('button' in item.target ? 'B' : 'F') === track)
+    expect(cases).toHaveLength(inputs)
+    expect(new Set(cases.map(item => item.workflow))).toEqual(new Set(Array.from({ length: 8 }, (_, i) => track + (i + 1))))
+  }
+})
+
 it.each(VBA_CASES)('preserves the input and entry for $id', async item => {
   const bytes = await buildVbaCase(item)
   expect(createHash('sha256').update(bytes).digest('hex')).toBe(hashes[item.id as keyof typeof hashes])

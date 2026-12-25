@@ -5,7 +5,8 @@ import { ArrayOp, LOCALS, Program, STACK, STRIDE } from './program'
 
 export interface Effects {
   message(text: string, t: number): void
-  member(id: number, op: number, slot: number): void
+  member(id: number, op: number, slot: number, base: number): void
+  advance(start: number, base: number, index: number): boolean
   assign(target: number, source: number, t: number): void
 }
 
@@ -111,6 +112,37 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     values.copy(slot, element, t)
     return 0
   }
+  // Reuse the counted-loop slots. The iterator index never comes from
+  // the control variable, which the loop body can change.
+  function each(start: number, loop: number, index: number, t: number) {
+    const decl = program.array[start]
+    if (decl ? index >= program.count[decl] : !effects.advance(start, base, index)) {
+      // MS-VBAL 5.4.2.4: normal completion leaves the last element
+      // in the variable even if the body reassigned it. Exit For bypasses
+      // this path. Both storage orders end at the same nonempty slot.
+      if (decl) {
+        s.spend(t)
+        values.copy(local(program.slot[start]), local(program.slot[decl]) + program.count[decl] - 1, t)
+      }
+      loops[frame]--
+      return s.next[s.jump[start]]
+    }
+    values.put(loop, Kind.Long, index, t)
+    if (decl) {
+      s.spend(t)
+      const first = s.c[decl], second = s.next[first]
+      let offset = index
+      if (second) {
+        // VBA advances the first subscript fastest. Indexed storage
+        // keeps the second subscript contiguous.
+        const rows = s.b[first] - s.a[first] + 1
+        const cols = s.b[second] - s.a[second] + 1
+        offset = (index % rows) * cols + Math.floor(index / rows)
+      }
+      values.copy(local(program.slot[start]), local(program.slot[decl]) + offset, t)
+    }
+    return s.next[start]
+  }
   function testFor(start: number, slot: number, loop: number, t: number) {
     const v = values.number(slot, t), end = values.number(loop, t), step = values.number(loop + 1, t)
     if (step >= 0 ? v > end : v < end) {
@@ -209,7 +241,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         continue dispatch
       }
       if (program.array[id]) target = arrayOperation(id, program.array[id], sp, token)
-      else if (program.member[id]) effects.member(id, program.member[id], sp)
+      else if (program.member[id]) effects.member(id, program.member[id], sp, base)
       else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
       else if (kind === Tag.Call && s.flags[id])
         values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
@@ -248,6 +280,10 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       case Tag.Loop:
         next = s.a[pc]
         break
+      case Tag.With: case Tag.EndWith: break // receiver captured by the bound expression
+      case Tag.Each:
+        next = each(pc, base + LOCALS + 2 * loops[frame]++, 0, t)
+        break
       case Tag.For: {
         const loop = base + LOCALS + 2 * loops[frame]++
         if (values.type[slot] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
@@ -261,6 +297,10 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       case Tag.Next: {
         const start = s.a[pc], counter = local(program.slot[start])
         const loop = base + LOCALS + 2 * (loops[frame] - 1)
+        if (s.tag[start] === Tag.Each) {
+          next = each(start, loop, values.number(loop, t) + 1, t)
+          break
+        }
         values.put(counter, Kind.Long, values.number(counter, t) + values.number(loop + 1, t), t)
         next = testFor(start, counter, loop, t)
         break

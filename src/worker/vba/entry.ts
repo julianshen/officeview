@@ -69,7 +69,8 @@ function execute(memory: ArrayBuffer) {
       output.write(1)
       output.string(text, 1024)
     },
-    member(id, op, slot) { excel!.member(id, op, slot) },
+    member(id, op, slot, base) { excel!.member(id, op, slot, base) },
+    advance(start, base, index) { return excel!.advance(start, base, index) },
     assign(target, source, t) { excel!.assign(target, source, t) },
   })
   output.write(0)

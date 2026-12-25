@@ -1133,6 +1133,25 @@ Use fixed local arrays for batch calculations and pricing tables. For example, `
 
 Specify both bounds as signed Long literals for each of one or two dimensions. Indices and dimension numbers must be Long values. Arrays support the same six scalar types as local variables. The limits are 4,096 elements per procedure and 8,192 across active calls. A bad subscript cancels the whole action. You can pass an element by value. Whole-array operations, references to elements, dynamic arrays and `ReDim` are unsupported.
 
+Use `For Each` with a local `Variant` to visit a fixed array in a confirmed procedure or formula function. For two dimensions the first index advances fastest. The loop copies each element. You can change the copy, but writes to the array during traversal are unsupported.
+
+In a confirmed procedure, `With` evaluates its worksheet or range once. A leading dot refers to the innermost `With`. Declare a local `Range` to visit up to 4,096 cells in a rectangle, left to right and then down. Use the iterator only inside the loop. For example, this button procedure totals three numeric deposits and changes C2 in the current view.
+
+```vb
+Sub DepositTotal()
+    Dim cell As Range
+    Dim total As Currency
+    With Worksheets("Data")
+        For Each cell In .Range("A2:A4")
+            total = total + CCur(cell.Value2)
+        Next cell
+        .Range("C2").Value2 = total
+    End With
+End Sub
+```
+
+Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Range`, `Cells` and the current range iterator. Use explicit members such as `.Value2`, `.ClearContents` and `.Rows.Count`. Unqualified `Range` and `Cells` still use the active sheet. Worksheet functions and their helpers cannot access worksheet objects.
+
 OfficeView reads VBA source only. Desktop Office can behave differently. No OS or other application automation, external files or network, ActiveX, event handlers, Excel 4.0 macros or server execution. Word and PowerPoint support source inspection only. The Chrome checks in `bun run test:macros` use synthetic workbooks. Native Office parity has not been established.
 
 ## Charts

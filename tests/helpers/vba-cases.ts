@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D5 acceptance workbooks. Expected values were written from the
+// D1–D6 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -371,6 +371,47 @@ const tierInput = (qty: number): Cells => ({
   A1: 'Units', B1: 'Subtotal', C1: 'With shipping', A2: qty, B2: -1, C2: -99,
 })
 
+const deposits: Workflow = {
+  workflow: 'B8', entry: 'DepositTotal', target: { button: 'Total deposits' }, formulas: { D2: 'C2*2' },
+  source: lines(
+    'Sub DepositTotal()',
+    'Dim cell As Range',
+    'Dim total As Currency',
+    'With Worksheets("Data")',
+    'For Each cell In .Range("A2:A4")',
+    'total = total + CCur(cell.Value2)',
+    'Next cell',
+    '.Range("C2").Value2 = total',
+    'End With',
+    'End Sub',
+  ),
+}
+const depositsInput = (amounts: [number, number, number]): Cells => ({
+  A1: 'Deposit', C1: 'Total', D1: 'Double',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], C2: -1, D2: -99, E2: 7,
+})
+
+const basket: Workflow = {
+  workflow: 'F8', entry: 'BasketTotal', target: { cell: 'B2' }, formulas: { B2: 'BasketTotal(A2)', C2: 'B2+5' },
+  source: lines(
+    'Function BasketTotal(ByVal qty As Long) As Currency',
+    'Dim amounts(1 To 3) As Long',
+    'Dim item As Variant',
+    'Dim total As Currency',
+    'amounts(1) = 5',
+    'amounts(2) = 10',
+    'amounts(3) = 20',
+    'For Each item In amounts',
+    'total = total + qty * item',
+    'Next item',
+    'BasketTotal = total',
+    'End Function',
+  ),
+}
+const basketInput = (qty: number): Cells => ({
+  A1: 'Sets', B1: 'Total', C1: 'With tax', A2: qty, B2: -1, C2: -99,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -448,6 +489,17 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(tierPrice, '10', tierInput(10), { B2: 23 }),
   define(tierPrice, '49', tierInput(49), { B2: 112.7 }),
   define(tierPrice, '50', tierInput(50), { B2: 105 }),
+
+  define(deposits, 'ordinary', depositsInput([125, 80, 49]), { C2: 254 }),
+  define(deposits, 'cents', depositsInput([19.95, 8.04, 3.5]), { C2: 31.49 }),
+  define(deposits, 'credits', depositsInput([0, -12.5, 4.25]), { C2: -8.25 }),
+  define(deposits, 'zero', depositsInput([0, 0, 0]), { C2: 0 }),
+
+  define(basket, 'zero', basketInput(0), { B2: 0 }),
+  define(basket, 'two', basketInput(2), { B2: 70 }),
+  define(basket, 'seven', basketInput(7), { B2: 245 }),
+  define(basket, 'credit', basketInput(-3), { B2: -105 }),
+  define(basket, 'dozen', basketInput(12), { B2: 420 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

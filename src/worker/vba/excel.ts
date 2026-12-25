@@ -1,11 +1,18 @@
 import { Kind, Scalars } from './scalars'
-import { Syntax, Tag } from './syntax'
-import type { Adapter } from './program'
+import { LIMIT, Syntax, Tag } from './syntax'
+import { STACK, type Adapter } from './program'
 import type { Wire, Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
-const HASH = 16384, FIRST = 35000
+const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096
+const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
+// The target table is independent of scalar storage. Use two 64-slot
+// bands below the expression stack, private to the current call frame.
+const CAPTURE_OFFSET = STACK - LIMIT.depth, EACH_OFFSET = CAPTURE_OFFSET - LIMIT.depth
+const TARGET_SLOTS = 35000
+const HASH = 16384, FIRST = TARGET_SLOTS
 const ROWS_MAX = 1048576, COLS_MAX = 16384
+const EACH_MAX_CELLS = 4096
 const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX + row - 1) * COLS_MAX + col - 1)
 
 // The adapter receives only scalar cells in admitted sheets. No Office handles,
@@ -16,11 +23,17 @@ export class Excel implements Adapter {
   private readonly flags: Int32Array
   private readonly dirty: Int32Array
   private readonly target: Int32Array
+  private readonly receiver: Int32Array
+  private readonly source: Int32Array
+  private readonly dest: Int32Array
   private readonly active: number
   private readonly sheets: number
   private changes = 0
   constructor(private readonly s: Syntax, private readonly v: Scalars, input: Wire) {
-    this.target = s.words(5 * 35000)
+    this.target = s.words(5 * TARGET_SLOTS)
+    this.receiver = s.words(LIMIT.nodes + 1)
+    this.source = s.words(LIMIT.nodes + 1)
+    this.dest = s.words(LIMIT.nodes + 1)
     this.names = s.words(256)
     this.flags = s.words(HASH)
     this.dirty = s.words(1000)
@@ -61,69 +74,172 @@ export class Excel implements Adapter {
     this.keys[id] = key
     return id
   }
+  private slotOf(base: number, offset: number, stmt: number, t: number) {
+    const depth = this.s.depth[stmt]
+    if (depth < 1 || depth > LIMIT.depth) this.s.fail('Limit', 'block depth', t)
+    const slot = base + offset + depth - 1
+    if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
+    return slot
+  }
+  private resolveSheet(slot: number, t: number) {
+    const v = this.v
+    if (v.type[slot] === Kind.String) {
+      const name = v.text(slot, t).toUpperCase()
+      let sheet = -1
+      for (let i = 0; i < this.sheets; i++) {
+        if (v.text(this.names[i], t).toUpperCase() !== name) continue
+        if (sheet !== -1) this.s.fail('Protection', 'ambiguous worksheet', t)
+        sheet = i
+      }
+      return sheet
+    }
+    return v.number(slot, t) - 1
+  }
   reserves(name: string) {
     return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells'
   }
-  bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void) {
+  bind(
+    id: number,
+    write: boolean,
+    invoke: boolean,
+    argument: (id: number) => void,
+    capture: number,
+    reference: (node: number) => number,
+  ): number {
     const s = this.s
     const name = (node: number) => s.word(s.token[node])
-    if (s.tag[id] !== Tag.Member) return 0
-    let ref = s.a[id], mode = 0
-    if (name(id) === 'count' && !write && !invoke && s.tag[ref] === Tag.Member) {
+    const ungroupedName = (node: number) => s.tag[node] === Tag.Name && !s.flags[node]
+    const sheetArgOf = (node: number) => {
+      if (s.tag[node] !== Tag.Call || !ungroupedName(s.a[node]) || name(s.a[node]) !== 'worksheets') return 0
+      const sheet = s.b[node]
+      return sheet && !s.next[sheet] && (s.tag[sheet] === Tag.Number || s.tag[sheet] === Tag.Text) ? sheet : 0
+    }
+    const bindSheet = (owner: number, node: number) => {
+      if (ungroupedName(node) && name(node) === 'activesheet') return SHEET_OP
+      const sheet = sheetArgOf(node)
+      if (sheet) {
+        argument(sheet)
+        return SHEET_OP | QUALIFIED
+      }
+      const ref = reference(node)
+      if (ref && this.receiver[ref] === RECEIVER_SHEET) {
+        this.source[owner] = ref
+        return SHEET_OP | REF_SHEET
+      }
+      return 0
+    }
+    const bindRange = (owner: number, node: number) => {
+      const ref = reference(node)
+      if (ref && this.receiver[ref] === RECEIVER_RANGE) {
+        this.source[owner] = ref
+        return REF_RANGE
+      }
+      if (s.tag[node] !== Tag.Call) return 0
+      const target = s.a[node], args = s.b[node], cells = name(target) === 'cells'
+      if ((!cells && name(target) !== 'range') || !args) return 0
+      // Validate arguments before appending any qualifier so failed binds leave no side effects.
+      if (cells) {
+        if (!s.next[args] || s.next[s.next[args]]) return 0
+      } else if (s.next[args] || s.tag[args] !== Tag.Text) return 0
+      let flags = RANGE_OP | (cells ? CELLS : 0)
+      if (s.tag[target] === Tag.Member) {
+        const sheetFlags = bindSheet(owner, s.a[target])
+        if (!sheetFlags) return 0
+        flags |= sheetFlags & ~SHEET_OP
+      } else if (!ungroupedName(target)) return 0
+      argument(args)
+      if (cells) argument(s.next[args])
+      return flags
+    }
+    if (capture) {
+      if (write || invoke) return 0
+      const tag = s.tag[capture]
+      const isEach = tag === Tag.Each, isWith = tag === Tag.With
+      if (!isEach && !isWith) return 0
+      const rangeFlags = bindRange(id, id)
+      if (rangeFlags) {
+        this.receiver[capture] = RECEIVER_RANGE
+        this.dest[id] = capture
+        return CAPTURE | (isEach ? EACH : 0) | rangeFlags
+      }
+      if (isWith) {
+        const sheetFlags = bindSheet(id, id)
+        if (sheetFlags) {
+          this.receiver[capture] = RECEIVER_SHEET
+          this.dest[id] = capture
+          return CAPTURE | sheetFlags
+        }
+      }
+      return 0
+    }
+    // Call .ClearContents() and .ClearContents have the same receiver.
+    const member = invoke && s.tag[id] === Tag.Call && !s.b[id] ? s.a[id] : id
+    if (s.tag[member] !== Tag.Member) return 0
+    let ref = s.a[member], mode = 0
+    if (name(member) === 'count' && !write && !invoke && s.tag[ref] === Tag.Member) {
       mode = name(ref) === 'rows' ? ROWS : name(ref) === 'columns' ? COLUMNS : 0
       ref = s.a[ref]
-    } else if (name(id) === 'clearcontents' && invoke) mode = CLEAR
-    else if ((name(id) === 'value' || name(id) === 'value2') && !invoke) mode = write ? WRITE : READ
-    if (!mode || s.tag[ref] !== Tag.Call) return 0
-    const target = s.a[ref], args = s.b[ref], cells = name(target) === 'cells'
-    if ((!cells && name(target) !== 'range') || !args) return 0
-    if (s.tag[target] === Tag.Member) {
-      const parent = s.a[target]
-      if (s.tag[parent] === Tag.Call && s.tag[s.a[parent]] === Tag.Name && name(s.a[parent]) === 'worksheets') {
-        const sheet = s.b[parent]
-        if (!sheet || s.next[sheet] || (s.tag[sheet] !== Tag.Number && s.tag[sheet] !== Tag.Text)) return 0
-        argument(s.b[parent])
-        mode |= QUALIFIED
-      } else if (s.tag[parent] !== Tag.Name || name(parent) !== 'activesheet') return 0
-    }
-    argument(args)
-    if (cells) {
-      if (!s.next[args] || s.next[s.next[args]]) return 0
-      argument(s.next[args])
-      mode |= CELLS
-    } else if (s.next[args] || s.tag[args] !== Tag.Text) return 0
-    return mode
+    } else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
+    else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = write ? WRITE : READ
+    if (!mode) return 0
+    const rangeFlags = bindRange(id, ref)
+    return rangeFlags ? mode | rangeFlags : 0
   }
 
-  member(id: number, op: number, slot: number) {
+  member(id: number, op: number, slot: number, base: number) {
     const s = this.s, v = this.v, t = s.token[id]
-    let sheet = this.active, arg = slot
-    if (op & QUALIFIED) {
-      if (v.type[arg] === Kind.String) {
-        const name = v.text(arg, t).toUpperCase()
-        sheet = -1
-        for (let i = 0; i < this.sheets; i++) if (v.text(this.names[i], t).toUpperCase() === name) sheet = i
-      } else sheet = v.number(arg, t) - 1
-      arg++
+    if (op & SHEET_OP) {
+      let sheet = this.active
+      if (op & QUALIFIED) sheet = this.resolveSheet(slot, t)
+      else if (op & REF_SHEET) sheet = this.target[this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5]
+      if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
+      const dest = this.slotOf(base, CAPTURE_OFFSET, this.dest[id], t)
+      this.target.set([sheet, 0, 0, 0, 0], dest * 5)
+      return
+    }
+    let sheet: number, r: number, c: number, lastRow: number, lastCol: number
+    if (op & REF_RANGE) {
+      const from = this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5
+      sheet = this.target[from]
+      r = this.target[from + 1]
+      c = this.target[from + 2]
+      lastRow = this.target[from + 3]
+      lastCol = this.target[from + 4]
+    } else {
+      let arg = slot
+      if (op & QUALIFIED) {
+        sheet = this.resolveSheet(arg, t)
+        arg++
+      } else if (op & REF_SHEET) {
+        sheet = this.target[this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5]
+      } else sheet = this.active
+      if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
+      if (op & CELLS) {
+        r = lastRow = v.number(arg, t)
+        c = lastCol = v.number(arg + 1, t)
+      } else {
+        const ref = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6}))?$/.exec(v.text(arg, t))
+        if (!ref) return s.fail('Unsupported', 'range address', t)
+        const column = (str: string) => {
+          let n = 0
+          for (const ch of str.toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64
+          return n
+        }
+        r = Number(ref[2]); c = column(ref[1])
+        lastRow = Number(ref[4] ?? ref[2]); lastCol = column(ref[3] ?? ref[1])
+      }
     }
     if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
-    let r: number, c: number, lastRow: number, lastCol: number
-    if (op & CELLS) {
-      r = lastRow = v.number(arg, t)
-      c = lastCol = v.number(arg + 1, t)
-    } else {
-      const ref = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6}))?$/.exec(v.text(arg, t))
-      if (!ref) return s.fail('Unsupported', 'range address', t)
-      const column = (str: string) => {
-        let n = 0
-        for (const ch of str.toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64
-        return n
-      }
-      r = Number(ref[2]); c = column(ref[1])
-      lastRow = Number(ref[4] ?? ref[2]); lastCol = column(ref[3] ?? ref[1])
-    }
     if (!Number.isInteger(r) || !Number.isInteger(c) || r < 1 || c < 1 || lastRow < r || lastCol < c ||
         lastRow > ROWS_MAX || lastCol > COLS_MAX) s.fail('Protection', 'range bounds', t)
+    if (op & CAPTURE) {
+      const stmt = this.dest[id]
+      if ((op & EACH) && (lastRow - r + 1) * (lastCol - c + 1) > EACH_MAX_CELLS)
+        s.fail('Limit', 'range elements', t)
+      const dest = this.slotOf(base, op & EACH ? EACH_OFFSET : CAPTURE_OFFSET, stmt, t)
+      this.target.set([sheet, r, c, lastRow, lastCol], dest * 5)
+      return
+    }
     if (op & (ROWS | COLUMNS)) return v.put(slot, Kind.Long, op & ROWS ? lastRow - r + 1 : lastCol - c + 1, t)
     if (op & READ) {
       if (lastRow !== r || lastCol !== c) s.fail('Unsupported', 'array read', t)
@@ -136,8 +252,24 @@ export class Excel implements Adapter {
         return v.put(slot, Kind.Long, v.value[source], t)
       return v.copy(slot, source, t)
     }
+    if (slot < 0 || slot >= TARGET_SLOTS) s.fail('Limit', 'target slots', t)
     this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
     if (op & CLEAR) this.assign(slot, -1, t)
+  }
+
+  advance(start: number, base: number, index: number): boolean {
+    const t = this.s.token[start]
+    const rectSlot = this.slotOf(base, EACH_OFFSET, start, t) * 5
+    const sheet = this.target[rectSlot], r = this.target[rectSlot + 1], c = this.target[rectSlot + 2]
+    const lastRow = this.target[rectSlot + 3], lastCol = this.target[rectSlot + 4]
+    const rows = lastRow - r + 1, cols = lastCol - c + 1
+    if (rows < 1 || cols < 1 || !Number.isInteger(index) || index < 0 || index >= rows * cols) return false
+    this.s.spend(t)
+    const row = r + Math.floor(index / cols)
+    const col = c + (index % cols)
+    const cellSlot = this.slotOf(base, CAPTURE_OFFSET, start, t)
+    this.target.set([sheet, row, col, row, col], cellSlot * 5)
+    return true
   }
 
   assign(target: number, slot: number, t: number) {
