@@ -1,7 +1,7 @@
 /**
  * `officeview/core` — the React-free entry (spec §8.1). Built in its own Vite
  * pass (`vite.core.config.ts`); its static-import closure must stay under the
- * 41,600 B eager ceiling and reach no parser or painter module
+ * 42,000 B eager ceiling and reach no parser or painter module
  * (`bun run gates:core`). Everything heavier loads through
  * `loadStreamRuntime()`.
  */
