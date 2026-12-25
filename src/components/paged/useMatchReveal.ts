@@ -20,14 +20,29 @@ function viewBox(el: HTMLElement, transform: Transform) {
   return { top: contentYAt(0, v), bottom: contentYAt(el.clientHeight, v), left: contentYAt(0, h), right: contentYAt(el.clientWidth, h) }
 }
 
-const fitsY = (b: ReturnType<typeof viewBox>, m: Span) => m.y >= b.top && m.y + m.height <= b.bottom
+/** What lies over the viewport's top right corner (the Find card), in the container's client px. */
+export type Cover = { left: number; bottom: number }
+
+/**
+ * The top edge the match must clear, in content px: the viewport's, or the cover's bottom edge when the match
+ * reaches under the cover's columns and the viewport has room for it below.
+ */
+function clearTop(el: HTMLElement, transform: Transform, b: ReturnType<typeof viewBox>, m: Span, cover: Cover | null | undefined): number {
+  if (!cover) return b.top
+  const h = { scrollTop: el.scrollLeft, panY: transform.panX, zoom: transform.zoom, padding: PAGE_PADDING_PX }
+  if (m.x + m.width <= contentYAt(cover.left, h)) return b.top
+  const under = contentYAt(cover.bottom, { scrollTop: el.scrollTop, panY: transform.panY, zoom: transform.zoom, padding: PAGE_PADDING_PX })
+  return under + m.height <= b.bottom ? under : b.top
+}
+
+const fitsY = (b: ReturnType<typeof viewBox>, m: Span, top = b.top) => m.y >= top && m.y + m.height <= b.bottom
 const fitsX = (b: ReturnType<typeof viewBox>, m: Span) => m.x >= b.left && m.x + m.width <= b.right
 
-/** Whether the whole of the match's first rect is inside the viewer's viewport. */
-export function matchInView(el: HTMLElement, layout: PagedLayout, transform: Transform, match: SearchMatch): boolean {
+/** Whether the whole of the match's first rect is inside the viewer's viewport, and clear of `cover`. */
+export function matchInView(el: HTMLElement, layout: PagedLayout, transform: Transform, match: SearchMatch, cover?: Cover | null): boolean {
   if (!layout.specs[match.pageIndex]) return false
   const b = viewBox(el, transform), m = matchSpan(layout, match)
-  return fitsY(b, m) && fitsX(b, m)
+  return fitsY(b, m, clearTop(el, transform, b, m, cover)) && fitsX(b, m)
 }
 
 /** Pages stack at content x 0; the rect is in page px. */
@@ -43,7 +58,7 @@ function matchSpan(layout: PagedLayout, match: SearchMatch): Span {
 
 /**
  * `reveal(y, x)` puts content y at the viewport top and, given x, centres content x across while zoomed.
- * An axis already showing the match keeps its position.
+ * An axis already showing the match keeps its position. A match under the Find card counts as out of view.
  */
 export function useMatchReveal(
   container: RefObject<HTMLElement | null>,
@@ -52,14 +67,22 @@ export function useMatchReveal(
   match: SearchMatch | undefined,
   reveal: (contentY: number, contentX?: number) => void,
   request = 0,
+  /** What covers the viewport's top right corner now; `coverRev` changes when its box does. */
+  cover?: () => Cover | null,
+  coverRev = 0,
 ): void {
   useEffect(() => {
     const el = container.current
     if (!el || !match || !layout.specs[match.pageIndex]) return
     const b = viewBox(el, transform), m = matchSpan(layout, match)
-    const inY = fitsY(b, m), inX = fitsX(b, m)
+    const top = clearTop(el, transform, b, m, cover?.())
+    const inY = fitsY(b, m, top), inX = fitsX(b, m)
     if (inY && inX) return
-    reveal(inY ? b.top : Math.max(m.top, m.y - (b.bottom - b.top) / 3), inX ? undefined : m.x + m.width / 2)
+    // Under a cover the match goes just below it, which can show the end of the page before; otherwise a third of
+    // the way down, never above its own page's top.
+    const third = (b.bottom - b.top) / 3
+    const y = top > b.top ? m.y - Math.max(third, top - b.top + m.height) : Math.max(m.top, m.y - third)
+    reveal(inY ? b.top : y, inX ? undefined : m.x + m.width / 2)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [match, request])
+  }, [match, request, coverRev])
 }

@@ -206,7 +206,7 @@ function E2EPage(): JSX.Element {
       {...(factory ? { viewerWorker: factory } : {})}
       loading={<div role="status">Loading workbook…</div>}
       error={message => <div role="alert" data-testid="e2e-error">{message}</div>}
-      style={{ flex: '1 1 auto', minHeight: 0 }}
+      style={{ flex: '1 1 auto', minHeight: 0, ...(params.get('width') ? { width: params.get('width')! } : {}), ...(params.get('margin') ? { margin: params.get('margin')! } : {}) }}
       {...internal}
     />
   )

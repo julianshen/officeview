@@ -47,6 +47,7 @@ import { SlideGrid } from './grid'
 import { NotesPane, type ImageNotes } from './notes'
 import type { PresenterPlacement } from './placement'
 import { createPresenterSurfaces, END_CURSOR, mirrorFrame, nextCheckpoint, paintPreview, previewTimeline, primePreview, releasePreview, type PresenterSurfaces, type PreviewOptions, type PreviewPosition } from './preview'
+import { adoptAccent } from './window'
 import { formatElapsed, formatWallClock, type ElapsedTimer } from './timer'
 
 /** What the session hands Presenter View (additive `SessionController.presenterSource`). */
@@ -195,6 +196,9 @@ export function PresenterView({ session, host, doc }: PresenterViewProps): React
 
   // Focus moves into the view: the popup's own document, or the swapped surface (spec 9).
   useLayoutEffect(() => { section.current?.focus() }, [])
+  // This section is its own theme root: without the accent of the root around it (the viewer's, or the presenter
+  // window's, which adopted the viewer's) it would show the default accent.
+  useLayoutEffect(() => { const el = section.current; if (el) adoptAccent(el, el.parentElement?.closest('[data-ov-accent]')) }, [])
 
   // Keys on the popup's own document (the swapped view's keys reach the show host's listener).
   useEffect(() => {

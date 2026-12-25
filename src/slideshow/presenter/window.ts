@@ -42,12 +42,23 @@ export const PRESENTER_STYLES_BLOCKED = 'presenter-styles-blocked'
  */
 export function adoptAppearance(root: HTMLElement, viewer: HTMLElement | null | undefined): void {
   if (!viewer) return
-  for (const name of ['data-ov-theme', 'data-ov-accent']) {
-    const value = viewer.getAttribute(name)
-    if (value) root.setAttribute(name, value)
-  }
+  const theme = viewer.getAttribute('data-ov-theme')
+  if (theme) root.setAttribute('data-ov-theme', theme)
+  adoptAccent(root, viewer)
+}
+
+/**
+ * The accent alone: its attribute and a custom accent's inline properties. A theme root that names no accent takes
+ * the default one, whatever its ancestors carry, so the Presenter View's own (always dark) root copies it from the
+ * root around it.
+ */
+export function adoptAccent(root: HTMLElement, from: Element | null | undefined): void {
+  if (!from) return
+  const source = from as HTMLElement
+  const accent = source.getAttribute('data-ov-accent')
+  if (accent) root.setAttribute('data-ov-accent', accent)
   for (const name of ['--ov-accent', '--ov-accent-signal']) {
-    const value = viewer.style.getPropertyValue(name)
+    const value = source.style.getPropertyValue(name)
     if (value) root.style.setProperty(name, value)
   }
 }

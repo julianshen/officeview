@@ -33,6 +33,10 @@ export interface SpineProps {
   onEscape?(): void
 }
 
+/** The page list each thumbnail was last painted from: a canvas React reuses for another document, or for the same
+ * pages repainted (a watermark), is painted again. */
+const paintedFrom = new WeakMap<HTMLCanvasElement, readonly Paintable[]>()
+
 type Idle = (cb: () => void) => void
 const idle = (view: Window | null): Idle => (cb) => {
   const ric = (view as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number } | null)?.requestIdleCallback
@@ -54,8 +58,8 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
     const later = idle(view)
     const paintOne = (canvas: HTMLCanvasElement) => {
       const page = pages[Number(canvas.dataset.spineIndex)]
-      if (!page || canvas.dataset.painted) return
-      canvas.dataset.painted = '1'
+      if (!page || paintedFrom.get(canvas) === pages) return
+      paintedFrom.set(canvas, pages)
       const dpr = Math.min(MAX_DPR, view?.devicePixelRatio || 1)
       const k = THUMB * dpr / page.spec.widthPx
       canvas.width = Math.max(1, Math.round(page.spec.widthPx * k))
@@ -78,7 +82,7 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
       if (queue.length) { running = true; later(pump) }
     }
     const want = (canvas: HTMLCanvasElement) => {
-      if (canvas.dataset.painted || queue.includes(canvas)) return
+      if (paintedFrom.get(canvas) === pages || queue.includes(canvas)) return
       queue.push(canvas)
       if (!running) { running = true; later(pump) }
     }

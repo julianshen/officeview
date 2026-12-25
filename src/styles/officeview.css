@@ -23,7 +23,9 @@
   --color-hover: var(--ov-color-hover);
   --color-accent: var(--ov-color-accent);
   --color-on-accent: var(--ov-color-on-accent);
-  --color-accent-hover: var(--ov-accent-hover);
+  /* A primary button's hover follows whatever the accent is, a host's own --ov-color-accent included: 20% darker
+   * (within a shade of each built-in accent's hover tier), or the host's --ov-color-accent-hover. */
+  --color-accent-hover: var(--ov-color-accent-hover, color-mix(in srgb, var(--ov-color-accent) 80%, #000000));
   --color-accent-signal: var(--ov-accent-signal);
   --color-accent-pale: var(--ov-color-header-active);
   --color-header: var(--ov-color-header);

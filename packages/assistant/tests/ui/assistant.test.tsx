@@ -345,6 +345,55 @@ describe('placement and theming', () => {
     expect(outside.style.getPropertyValue('--ov-accent')).toBe('')
   })
 
+  it('beside a viewer (no themed ancestor) it follows that viewer’s theme and accent, and what the reader changes there', async () => {
+    const { container } = await mount(
+      <div className="layout">
+        <div className="viewer" data-ov-theme-root="" data-ov-instance="v1" data-ov-theme="system" data-ov-accent="red" />
+        <aside><OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} /></aside>
+      </div>,
+    )
+    const root = container.querySelector('.ov-assistant') as HTMLElement
+    const viewer = container.querySelector('.viewer') as HTMLElement
+    expect([root.getAttribute('data-ov-theme'), root.getAttribute('data-ov-accent')]).toEqual(['system', 'red'])
+    // the reader picks Dark and a custom colour in the viewer's Appearance popover
+    await act(async () => {
+      viewer.setAttribute('data-ov-theme', 'dark')
+      viewer.setAttribute('data-ov-accent', 'custom')
+      viewer.style.setProperty('--ov-accent', '#336699')
+      await Promise.resolve()
+    })
+    expect([root.getAttribute('data-ov-theme'), root.getAttribute('data-ov-accent'), root.style.getPropertyValue('--ov-accent')]).toEqual(['dark', 'custom', '#336699'])
+    await act(async () => { viewer.setAttribute('data-ov-accent', 'blue'); viewer.style.removeProperty('--ov-accent'); await Promise.resolve() })
+    expect([root.getAttribute('data-ov-accent'), root.style.getPropertyValue('--ov-accent')]).toEqual(['blue', ''])
+  })
+
+  it('a viewer that mounts after the assistant is followed once it is there', async () => {
+    const { container } = await mount(<div className="layout"><aside><OfficeAssistant viewer={fakeViewer().ref} agent={says('a')} /></aside></div>)
+    const root = container.querySelector('.ov-assistant') as HTMLElement
+    expect(root.hasAttribute('data-ov-accent')).toBe(false)
+    await act(async () => {
+      const viewer = document.createElement('div')
+      for (const [k, v] of Object.entries({ 'data-ov-theme-root': '', 'data-ov-instance': 'v2', 'data-ov-theme': 'dark', 'data-ov-accent': 'teal' })) viewer.setAttribute(k, v)
+      container.querySelector('.layout')!.prepend(viewer)
+      await Promise.resolve()
+    })
+    expect([root.getAttribute('data-ov-theme'), root.getAttribute('data-ov-accent')]).toEqual(['dark', 'teal'])
+  })
+
+  it('the accent prop wins over the viewer beside it and an ancestor; custom takes customAccent', async () => {
+    const { container } = await mount(
+      <div data-ov-accent="teal">
+        <div data-ov-theme-root="" data-ov-instance="v1" data-ov-theme="dark" data-ov-accent="red" />
+        <OfficeAssistant className="named" accent="blue" viewer={fakeViewer().ref} agent={says('a')} />
+        <OfficeAssistant className="own" accent="custom" customAccent="#224466" viewer={fakeViewer().ref} agent={says('a')} />
+      </div>,
+    )
+    const named = container.querySelector('.ov-assistant.named') as HTMLElement
+    expect([named.getAttribute('data-ov-accent'), named.style.getPropertyValue('--ov-accent')]).toEqual(['blue', ''])
+    const own = container.querySelector('.ov-assistant.own') as HTMLElement
+    expect([own.getAttribute('data-ov-accent'), own.style.getPropertyValue('--ov-accent')]).toEqual(['custom', '#224466'])
+  })
+
   it('defaults to system and lets the theme prop win over an ancestor', async () => {
     const { container } = await mount(
       <>

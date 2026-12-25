@@ -44,6 +44,24 @@ describe('Spine', () => {
     expect(nav.textContent).toBe('Pages123')
   })
 
+  it('thumbnails are painted again from another document\'s pages, and from the same pages re-made (issue #238)', async () => {
+    const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 20)) }
+    const a = pages(2), b = pages(2)
+    const ui = render(<Spine pages={a} kind="document" current={1} onGo={() => {}} />)
+    await settle()
+    expect(a.map((p) => (p.paint as ReturnType<typeof vi.fn>).mock.calls.length)).toEqual([1, 1])
+    const canvases = [...ui.container.querySelectorAll('canvas')]
+    // React keeps the canvases (same keys): they must not count as painted for the new pages
+    ui.rerender(<Spine pages={b} kind="document" current={1} onGo={() => {}} />)
+    await settle()
+    expect([...ui.container.querySelectorAll('canvas')]).toEqual(canvases)
+    expect(b.map((p) => (p.paint as ReturnType<typeof vi.fn>).mock.calls.length)).toEqual([1, 1])
+    // the same pages re-rendering paint nothing more
+    ui.rerender(<Spine pages={b} kind="document" current={2} onGo={() => {}} />)
+    await settle()
+    expect(b.map((p) => (p.paint as ReturnType<typeof vi.fn>).mock.calls.length)).toEqual([1, 1])
+  })
+
   it('says Slides for a deck, and its arrow keys, Home and End move between thumbnails', () => {
     const ui = render(<Spine pages={pages(3)} kind="slides" current={1} onGo={() => {}} />)
     const nav = ui.getByRole('navigation', { name: 'Slides' })
