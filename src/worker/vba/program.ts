@@ -110,11 +110,17 @@ export class Program {
       }
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) this.statement(i)
     }
-    // D1 syntax is reviewable separately. No selector runs until dispatch ships.
-    for (let i = s.first; i; i = s.next[i]) {
-      if (s.tag[i] === Tag.Select) s.fail('Unsupported', 'Select Case', s.token[i])
-    }
     return entry
+  }
+  private caseLiteral(start: number, test: number, id: number) {
+    const s = this.s, literal = s.tag[id] === Tag.Unary ? s.a[id] : id
+    const tag = s.tag[literal], t = s.token[literal]
+    // Validate even a later clause that would never be visited. Numbers
+    // share a comparison domain, with exact Long to Double widening.
+    if (s.flags[start] && s.flags[start] !== tag) s.fail('Unsupported', 'mixed Case literals', t)
+    s.flags[start] = tag
+    if (tag === Tag.Number && Number(s.raw(t)) > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', t)
+    this.expression(test, id)
   }
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
@@ -139,8 +145,8 @@ export class Program {
       for (let test = s.a[i]; test; test = s.next[test]) {
         s.spend(s.token[test])
         this.last = 0
-        this.expression(test, s.a[test])
-        if (s.b[test]) this.expression(test, s.b[test])
+        this.caseLiteral(s.b[i], test, s.a[test])
+        if (s.b[test]) this.caseLiteral(s.b[i], test, s.b[test])
       }
     } else if (tag === Tag.If || tag === Tag.ElseIf || tag === Tag.While || tag === Tag.Invoke) {
       this.expression(i, s.a[i])

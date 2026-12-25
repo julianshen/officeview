@@ -1,3 +1,4 @@
+import { caseChecks } from './vba-case-checks.mjs'
 // Dedicated browser test host. Only synthetic, in-memory fixtures. Each
 // invocation requires a new trusted browser click through the production gate.
 import assert from 'node:assert/strict'
@@ -162,8 +163,7 @@ try {
     await check('Sub ' + name + '()\nEnd Sub', 'MacroForbiddenError', { name })
   }
   await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
-  // D1 syntax and binding alone must never dispatch a selection.
-  await check(sub('Select Case 1\nCase 1\nMsgBox "hit"\nEnd Select'), 'MacroUnsupportedError')
+  await caseChecks(check, sub)
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'

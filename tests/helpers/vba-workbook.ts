@@ -8,7 +8,17 @@ const code = [
   'Sub Clear()', 'Cells(1,1).Value = 9', 'End Sub',
   'Function Tax(ByVal n As Double) As Double', 'Tax = n * 3', 'End Function',
 ].join('\r\n')
-export async function businessWorkbook(kind: 'normal' | 'signed' | 'locked' | 'automatic' = 'normal') {
+// A successful button edit must survive a later failed Sub and a refused
+// UDF whose unchosen helper attempts to read a cell.
+const rollback = [
+  'Sub Total()', 'Select Case 1', 'Case 1', 'Cells(1,1).Value = 7', 'End Select', 'End Sub',
+  'Sub Clear()', 'Select Case 1', 'Case 1', 'Cells(1,1).Value = 3', 'MsgBox "discard"',
+  'Cells(1,1).Value = 1 / 0', 'End Select', 'End Sub',
+  'Function Tax(ByVal n As Double) As Double', 'Select Case n', 'Case 7', 'Tax = 14',
+  'Case Else', 'Tax = ReadCell()', 'End Select', 'End Function',
+  'Private Function ReadCell() As Double', 'ReadCell = Cells(1,1).Value', 'End Function',
+].join('\r\n')
+export async function businessWorkbook(kind: 'rollback' | 'normal' | 'signed' | 'locked' | 'automatic' = 'normal') {
   const bytes = await buildXlsx([{ name: 'Data', rows: [
     { r: 1, cells: [{ ref: 'A1', v: 5 }, { ref: 'B1', formula: 'Tax(A1)', v: 10 }] },
   ] }, { name: 'Orders', rows: [
@@ -17,7 +27,7 @@ export async function businessWorkbook(kind: 'normal' | 'signed' | 'locked' | 'a
   const zip = await JSZip.loadAsync(bytes)
   const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-  const moduleText = kind === 'automatic' ? ['Auto_Open', 'Workbook_Open', 'Document_Open'].map(name =>
+  const moduleText = kind === 'rollback' ? rollback : kind === 'automatic' ? ['Auto_Open', 'Workbook_Open', 'Document_Open'].map(name =>
     'Sub ' + name + '()\r\nCells(1,1).Value = 99\r\nEnd Sub').join('\r\n') : code
   const project = fixture(kind === 'locked' ? '' : metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, moduleText)
   return asVariant(bytes, 'xlsm', { signed: kind === 'signed', parts: {

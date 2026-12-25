@@ -4,7 +4,9 @@
 The policy is “macros never run automatically; they run only when the host opts in and the person asks, inside a sandbox.”
 The owner approved the Stage B design in #210. Stage C adds experimental, separately confirmed Excel actions
 for resident workbooks only. The README describes deployment, limitations and the tested workflows. This is a
-draft implementation. Native Office comparison and release review are outstanding.
+review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block `Select Case` in the same worker.
+The six synthetic workflow families in `tests/helpers/vba-cases.ts` have 18 distinct inputs with fixed hashes.
+Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

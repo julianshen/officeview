@@ -192,10 +192,82 @@ try {
     assert.equal(await cell(3).getAttribute('aria-selected'), 'true')
     assert.equal(await button('Reset zoom').textContent(), zoom)
   }
+  await switchTo('rollback')
+  await button('Choose a macro').waitFor()
+  await button('Review macro for Submit').click()
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await verify(7,10)
+  await button('Review macro for New order').click()
+  await button('Run once').click()
+  await page.getByText(/MacroRuntimeError .*division by zero/).waitFor()
+  assert.equal(await page.getByText(/Macro message: discard/).count(), 0)
+  await verify(7,10)
+  await grid.press('ArrowRight')
+  await menu.selectOption({ label: 'Book.Tax' })
+  await button('Calculate this cell once').click()
+  await page.getByText(/MacroUnsupportedError .*unbound member/).waitFor()
+  await verify(7,10)
+  await button('Reset to saved values').click()
+  await verify(5,10)
+  const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
+  assert.equal(workflows.length, 18)
+  async function checkCells(id, expected) {
+    const cells = await grid.getByRole('gridcell').allTextContents()
+    for (const [address, value] of Object.entries(expected)) {
+      const text = cells.find(s => s.startsWith(address + ', value '))
+      const display = typeof value === 'boolean' ? String(value).toUpperCase() : String(value)
+      assert.equal(text?.split(', value ')[1]?.split(', ')[0], display, id + ' ' + address + ' ' + text)
+    }
+  }
+  for (const { id, entry, target, input, expected } of workflows) {
+    await switchTo(id)
+    await button('Choose a macro').waitFor()
+    await cell(2).waitFor({ state: 'attached' })
+    await checkCells(id, input)
+    let count = requests.length
+    if (target.button) {
+      await button('Review macro for ' + target.button).click()
+    } else {
+      await page.getByRole('textbox', { name: 'Go To cell' }).fill(target.cell)
+      await button('Go To').press('Enter')
+      await grid.locator('[role="gridcell"][aria-selected="true"]').filter({ hasText: target.cell + ',' }).waitFor({ state: 'attached' })
+      await button('Choose a macro').click()
+      await menu.selectOption({ label: 'Book.' + entry })
+    }
+    const confirm = button(target.button ? 'Run once' : 'Calculate this cell once')
+    await confirm.waitFor()
+    assert.ok((await page.getByLabel('Manual Excel macros').innerText()).includes('Book.' + entry))
+    assert.equal(requests.length, count)
+    if (id === 'B1-code-a' || id === 'F1-9') {
+      holdPreflight = true
+      const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
+      await confirm.click()
+      const [response] = await pending
+      const closed = once(response, 'close', { signal: AbortSignal.timeout(3000) })
+      await button('Cancel').click()
+      await closed
+      holdPreflight = false
+      assert.deepEqual(requests.slice(count), ['HEAD'])
+      await checkCells(id, input)
+      assert.equal(await confirm.count(), 0)
+      if (target.button) await button('Review macro for ' + target.button).click()
+      else await menu.selectOption({ label: 'Book.' + entry })
+      count++
+    }
+    await confirm.click()
+    await button('Reset to saved values').waitFor()
+    assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
+    await checkCells(id, expected)
+    await button('Reset to saved values').click()
+    await checkCells(id, input)
+    console.log('Verified', id)
+  }
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   console.log('Passed button, UDF, shape, Sub, reset, preflight cancellation, source change, opt-out, copy restrictions, signed, locked, automatic and original bytes')
 } catch (error) {
+  console.error('selection', await page?.locator('[role="gridcell"][aria-selected="true"]').allTextContents())
   console.error((await page?.locator('body').innerText())?.slice(0, 700), requests)
   throw error
 } finally {
