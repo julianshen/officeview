@@ -3,7 +3,7 @@
  * accent), its contrast guard, its localStorage record and the Appearance
  * popover. The host's props win over the stored choice.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { APPEARANCE_KEY, accentVars, guardAccent, setAppearance, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../src/components/theme'
 import { AppearanceMenu } from '../src/components/ui/appearance'
@@ -82,6 +82,21 @@ describe('useAppearance', () => {
     expect(attrs(render(<Probe accent="custom" />).getByTestId('root'))).toEqual(['dark', 'custom', '', 'false,true'])
     cleanup()
     expect(attrs(render(<Probe theme="system" accent="custom" customAccent="#112233" />).getByTestId('root'))).toEqual(['system', 'custom', '#112233', 'true,true'])
+  })
+
+  it('storage that refuses the write: the choice still applies, to every viewer, for this page; a later saved choice replaces it', () => {
+    const ui = render(<><Probe /><Probe /></>)
+    const roots = ui.getAllByTestId('root')
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    try {
+      act(() => setAppearance({ mode: 'dark' }))
+      act(() => setAppearance({ accent: 'teal' }))
+      for (const r of roots) expect(attrs(r)).toEqual(['dark', 'teal', '', 'false,false'])
+      expect(localStorage.getItem(APPEARANCE_KEY)).toBeNull()
+    } finally { full.mockRestore() }
+    act(() => setAppearance({ accent: 'blue' }))
+    for (const r of roots) expect(attrs(r)).toEqual(['dark', 'blue', '', 'false,false'])
+    expect(JSON.parse(localStorage.getItem(APPEARANCE_KEY)!)).toEqual({ mode: 'dark', accent: 'blue' })
   })
 
   it('unknown stored values are dropped, and unreadable storage is the default', () => {

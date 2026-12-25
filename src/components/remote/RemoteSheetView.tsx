@@ -42,6 +42,8 @@ export interface RemoteSheetViewProps {
   /** The host's effective copy setting (RemoteDocView's): `false` stops the viewer controller's reads only. */
   allowCopy?: boolean
   title?: string
+  /** False hides the Appearance button, as on a local sheet (default true). */
+  showAppearance?: boolean
   /** @internal The viewer's frame stats (the stream harness page). */
   onFrame?: (stats: SheetFrameStats) => void
   /** @internal The host's controller link (OfficeDoc): the sheet viewer publishes its SheetBridge on it. */
@@ -65,7 +67,7 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 }
 
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
-  const { document: doc, theme, accent, customAccent, className, style, background, allowPrint = true, title, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true } = props
+  const { document: doc, theme, accent, customAccent, className, style, background, allowPrint = true, title, showAppearance, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true } = props
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
@@ -88,7 +90,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
     <div ref={root} data-ov-remote-sheet="" className={className} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, ...style }}>
       {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
-        {...(theme !== undefined ? { theme } : {})} {...(accent !== undefined ? { accent } : {})} {...(customAccent !== undefined ? { customAccent } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
+        {...(theme !== undefined ? { theme } : {})} {...(accent !== undefined ? { accent } : {})} {...(customAccent !== undefined ? { customAccent } : {})} {...(showAppearance !== undefined ? { showAppearance } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
         remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>

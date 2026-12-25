@@ -327,7 +327,8 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       {!searching && p.look && <AppearanceMenu look={p.look} touch={compact} />}
 
       {/* The command dock, over the desk band under the pages. */}
-      <div data-officeview-ui="dock" data-testid="officeview-dock" className={`${DOCK} ${compact ? 'ov:left-1 ov:right-1 ov:bottom-1 ov:gap-0 ov:px-0 ov:justify-between' : `ov:left-1/2 ov:-translate-x-1/2 ${p.wide ? 'ov:bottom-2' : 'ov:bottom-1'} ov:gap-1 ov:px-2`}`}>
+      {/* Below the wide breakpoint a centred dock would run under the zoom pill (a deck's dock is the widest), so it sits at the left. */}
+      <div data-officeview-ui="dock" data-testid="officeview-dock" className={`${DOCK} ${compact ? 'ov:left-1 ov:right-1 ov:bottom-1 ov:gap-0 ov:px-0 ov:justify-between' : `${!p.wide && p.showZoom ? 'ov:left-3' : 'ov:left-1/2 ov:-translate-x-1/2'} ${p.wide ? 'ov:bottom-2' : 'ov:bottom-1'} ov:gap-1 ov:px-2`}`}>
         {p.spine && !compact && (
           <>
             <button type="button" data-ov-control="spine" aria-label={kind === 'slides' ? 'Slides' : 'Pages'} title={kind === 'slides' ? 'Slide thumbnails' : 'Page thumbnails'} aria-pressed={p.spine.pressed} onClick={p.spine.onToggle} className={btn}><Icon icon={PanelLeft} name="panel-left" /></button>

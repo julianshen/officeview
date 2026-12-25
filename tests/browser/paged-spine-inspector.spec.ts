@@ -6,7 +6,7 @@
  * chrome sits, that it never moves or resizes a page beyond the spine's own column, and its keyboard contract.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { buildDocx } from '../../src/testdata/ooxml-builders'
+import { buildDocx, buildPptx } from '../../src/testdata/ooxml-builders'
 
 const doc = buildDocx(Array.from({ length: 150 }, (_, i) => ({ runs: [{ text: `Line ${i + 1}: revenue grew while support tickets fell.` }] })))
 
@@ -178,4 +178,18 @@ test('the title of a control shows as an ink tooltip on hover and keyboard focus
   await expect(tip).toHaveText('Fit to width')
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
+})
+
+test('a deck between 600 and 820 px: the dock and the zoom pill never overlap, and Present is clickable', async ({ page }) => {
+  await page.route((url) => url.pathname === '/__fixtures/Deck.pptx', async (route) => route.fulfill({ body: Buffer.from(await buildPptx([1, 2, 3].map((n) => ({ off: ['914400', '914400'], ext: ['7315200', '1828800'], paragraphs: [{ runs: [{ text: `Slide ${n}` }] }] })) as never)), contentType: 'application/octet-stream' }))
+  for (const width of [601, 640, 700, 760, 819]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: '/__fixtures/Deck.pptx', name: '1', theme: 'light' })}`)
+    await page.locator('[data-officeview-root] canvas').first().waitFor({ timeout: 60_000 })
+    const [dock, zoom] = [await box(page, '[data-testid="officeview-dock"]'), await box(page, '[data-testid="officeview-zoom-controls"]')]
+    expect(dock.x, `dock inside the pane at ${width}`).toBeGreaterThanOrEqual(0)
+    expect(dock.x + dock.width, `dock clear of the zoom pill at ${width}`).toBeLessThanOrEqual(zoom.x)
+    // nothing covers the dock's last control
+    await page.locator('[data-testid="officeview-dock"] button').last().click({ trial: true, timeout: 5_000 })
+  }
 })

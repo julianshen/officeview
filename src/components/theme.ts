@@ -53,12 +53,15 @@ export const ACCENT_KEYS = ['red', 'blue', 'silver', 'forest', 'amber', 'violet'
 const NONE: StoredAppearance = {}
 let raw: string | null = null, stored = NONE
 const listeners = new Set<() => void>()
+/** A choice that could not be saved; it stands until the stored text changes. */
+let unsaved: StoredAppearance | null = null
 /** The stored choice, re-read only when the stored text changes; unknown values are dropped. */
 function read(): StoredAppearance {
   let text: string | null = null
   try { text = localStorage.getItem(APPEARANCE_KEY) } catch { /* storage is unavailable */ }
-  if (text === raw) return stored
+  if (text === raw) return unsaved ?? stored
   raw = text
+  unsaved = null
   stored = NONE
   try {
     const v = JSON.parse(text ?? '{}') as StoredAppearance
@@ -73,7 +76,9 @@ function subscribe(fn: () => void): () => void {
 }
 /** Save part of the reader's choice; every viewer on the page follows. */
 export function setAppearance(patch: StoredAppearance): void {
-  try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ ...read(), ...patch })) } catch { /* the choice lasts for this page only when storage is unavailable */ }
+  const next = { ...read(), ...patch }
+  // Storage that is denied or full: the choice still holds, for this page only.
+  try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(next)); unsaved = null } catch { unsaved = next }
   for (const fn of [...listeners]) fn()
 }
 
