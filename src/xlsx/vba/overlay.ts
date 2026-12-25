@@ -1,3 +1,4 @@
+import { isDateNumberStyle } from '../dateNumberFormat'
 import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
@@ -30,7 +31,7 @@ export class WorkbookSnapshot {
         for (const cell of row.cells) {
           const id = key({ sheet, ...cell })
           requireValid(isValidCoordinate(cell.row, cell.col) && row.index === cell.row && !this.cells.has(id) &&
-            !cell.arrayRef && !cell.dynamicArray && !cell.sharedFormula && (!cell.formulaType || cell.formulaType === 'normal'))
+            !isDateNumberStyle(cell.style) && !cell.arrayRef && !cell.dynamicArray && !cell.sharedFormula && (!cell.formulaType || cell.formulaType === 'normal'))
           budget(this.cells.size < 10000 && (typeof cell.value !== 'string' || cell.value.length <= 32768))
           const length = size(cell.value)
           bytes += length + 20

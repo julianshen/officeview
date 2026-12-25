@@ -206,6 +206,7 @@ export interface InteractiveSheetDocProps {
   allowMacroExecution?: boolean
   title?: string
   /** Internal, source coordinates only. */
+  macroLayer?: import('./MacroSheet').MacroLayer
   macroCursor?: (sheet: number, row?: number, col?: number) => void
   /** @internal Authoritative source port; the viewer owns its release. */
   source?: WorkbookSource
@@ -405,9 +406,15 @@ export function shaperFontBytes(shaping: ShapingOptions, embedded: readonly { fa
   return embedded.reduce((sum, font) => taken.has(key(font.family)) ? sum : sum + font.bytes.byteLength, given)
 }
 
-// The public gate opens only after the bound-button and UDF integration suite.
-const executionReady = false
 const MacroSheet = lazy(() => import('./MacroSheet').catch(() => ({ default: () => <p role="alert">Unable to load the macro viewer.</p> })))
+
+// Overlay commits refresh every cell and invalidate data-dependent caches.
+// Keep only committed navigation, scoped to the original, opted-in workbook.
+interface MacroNavigation {
+  active?: string
+  pane?: typeof FALLBACK_PANE
+  sheets: Map<string, { selection: GridSelection; zoom: number; gutter: number; offset: ScrollWindow['logicalOrigin'] }>
+}
 
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
@@ -415,12 +422,13 @@ export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): Re
   // the server's static units, through `remoteChrome.print`), so the local print path stays off. Stage 4b (a stream
   // with text ops): find and copy are the server's, and the host's `showSearch`/`allowCopy` stand.
   const stream = sheetSourceOf(props.source).stream
-  const read = executionReady && props.allowMacroExecution === true && !props.source && props.allowCopy !== false &&
+  const read = props.allowMacroExecution === true && !props.source && props.allowCopy !== false &&
     eligible(props.doc) && projectReader(props.doc)
+  const navigation = useMemo<MacroNavigation>(() => ({ sheets: new Map() }), [props.doc, read])
   if (read) return <Suspense fallback={<p role="status">Loading spreadsheet viewer…</p>}>
     <MacroSheet key={docId} doc={props.doc} read={read} title={props.title}>
-      {(view, cursor) => <SheetViewer key={documentIdOf(view)} {...props} macroNotice={false} doc={view}
-        docId={documentIdOf(view)} macroCursor={cursor} allowPrint={view === props.doc && props.allowPrint !== false} />}
+      {(view, cursor, layer) => <SheetViewer key={documentIdOf(view)} {...props} macroNotice={false} doc={view}
+        docId={documentIdOf(view)} navigation={navigation} macroCursor={cursor} macroLayer={layer} allowPrint={view === props.doc && props.allowPrint !== false} />}
     </MacroSheet>
   </Suspense>
   return <SheetViewer key={`${documentIdOf(props.doc)}:${props.source ? documentIdOf(props.source) : ''}`} docId={docId} {...props}
@@ -512,11 +520,11 @@ function tilePaletteFor(mode: ThemeMode | undefined): TilePalette {
 // Ledger owners must stay unique across remounts with the same remote workbook.
 let copySerial = 0
 
-function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): ReactElement {
+function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigation?: MacroNavigation }): ReactElement {
   const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
-  const [activeSheetId, setActiveSheetId] = useState(sheetIds[0] ?? '')
+  const [activeSheetId, setActiveSheetId] = useState(props.navigation?.active ?? sheetIds[0] ?? '')
   const [, setTick] = useState(0)
   const rerender = useCallback(() => setTick(tick => tick + 1), [])
   const session = useRef(new SheetNavigationSession(docId)).current
@@ -1188,7 +1196,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     entries.set(sheetId, entry)
     holds.own(entry)
     if (previous) holds.retire(previous, serials.rendering ? serials.render : serials.render + 1)
-    if (!previous) session.register(sheetId, { view, projection: entry.metrics, body: entry.body })
+    if (!previous) session.register(sheetId, { ...props.navigation?.sheets.get(sheetId), view, projection: entry.metrics, body: entry.body })
     else session.updateProjection(sheetId, entry.metrics, entry.body, view)
     return entry
   }
@@ -1221,7 +1229,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
 
   // ---- pane size and device scale ----
   const paneRef = useRef<HTMLDivElement | null>(null)
-  const [pane, setPane] = useState(FALLBACK_PANE)
+  // Restoring a far-edge origin against a larger fallback viewport would
+  // clamp it before the first measurement. Seed both pane and row gutter
+  // from the committed view, then let normal resize handling take over.
+  const [pane, setPane] = useState(props.navigation?.pane ?? FALLBACK_PANE)
   const live = useLive()
   // A layout effect: its cleanup disconnects the observer inside the commit
   // that removes the pane, before the browser can report the removal. A report
@@ -1257,7 +1268,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const viewportHeight = Math.max(1, pane.height - headerHeight)
   const gutterOf = (sheetEntry: SheetEntry, win: ScrollWindow | undefined) => win ? rowGutterWidth(lastVisibleRowLabel(sheetEntry.metrics, win, viewportHeight)) : GRID_HEADER_SIZE
   const presented = entry ? windows.get(activeSheetId) : undefined
-  const gutter = entry ? gutterOf(entry, presented) : GRID_HEADER_SIZE
+  const gutter = entry && presented ? gutterOf(entry, presented)
+    : props.navigation?.sheets.get(activeSheetId)?.gutter ?? GRID_HEADER_SIZE
   const scrollInset = useMemo(() => showZoomControls && !touchControls ? Object.freeze({ right: 60, bottom: 136 }) : undefined, [showZoomControls, touchControls])
   const viewportOf = (g: number): ViewportSize => ({ width: Math.max(1, pane.width - g), height: viewportHeight, ...(scrollInset ? { inset: scrollInset } : {}) })
   const viewport: ViewportSize = useMemo(() => viewportOf(gutter), [pane, headerHeight, gutter, scrollInset]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1284,9 +1296,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const frozen = sheetEntry.frozen ? { frozen: { rows: sheetEntry.frozen.rows, cols: sheetEntry.frozen.cols } } : {}
     let current = windows.get(sheetId)
     if (!current) {
-      const created = createScrollWindow(sheetEntry.metrics, viewport, { zoom, deviceScale: dpr, ...frozen })
+      const offset = props.navigation?.sheets.get(sheetId)?.offset
+      const created = createScrollWindow(sheetEntry.metrics, viewport, { zoom, deviceScale: dpr, offset, ...frozen })
       // The authored top-left cell of the scrolling pane is the first position.
-      current = sheetEntry.frozen ? setScrollOffset(created, sheetEntry.metrics, viewport, initialOrigin(sheetEntry.frozen, created.frozen, sheetEntry.metrics)) : created
+      current = !offset && sheetEntry.frozen ? setScrollOffset(created, sheetEntry.metrics, viewport, initialOrigin(sheetEntry.frozen, created.frozen, sheetEntry.metrics)) : created
     } else if (current.deviceScale !== dpr || !sameFreeze(current.frozen, sheetEntry.frozen)) current = createScrollWindow(sheetEntry.metrics, viewport, { zoom: current.zoom, deviceScale: dpr, offset: current.logicalOrigin, ...frozen })
     else current = refreshScrollWindow(current, sheetEntry.metrics, viewport)
     windows.set(sheetId, current)
@@ -1312,6 +1325,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const streamViewGen = streamText && activeSheetId ? streamText.wireLayout(activeSheetId).viewGen : 0
   const streamLoaded = Boolean(streamText && activeSheetId && streamText.loadState(activeSheetId).completeness === 'complete')
   const activeCell = selection.active
+  useLayoutEffect(() => {
+    if (!props.navigation || !scroll) return
+    props.navigation.active = activeSheetId
+    props.navigation.pane = pane
+    props.navigation.sheets.set(activeSheetId, { selection, zoom: scroll.zoom, gutter, offset: scroll.logicalOrigin })
+  }, [props.navigation, activeSheetId, selection, scroll, pane, gutter])
   useLayoutEffect(() => {
     props.macroCursor?.(sheetIds.indexOf(activeSheetId), activeCell?.row, activeCell?.col)
   }, [props.macroCursor, sheetIds, activeSheetId, activeCell?.row, activeCell?.col])
@@ -4001,7 +4020,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
               })} pendingSortColumn={sortPending?.col ?? null} onNotice={setAnnouncement}
               popup={popup?.kind === 'pivot' ? pivotUi && pivotController ? { invoker: popup.invoker, close: closePopup, anchor: 'invoker', label: popup.request.kind === 'valueSettings' ? 'Value field settings' : pivotMenuLabel(pivotController, popup.request), ...(popup.request.anchor ? { anchorElement: popup.request.anchor } : {}), content: <pivotUi.PivotMenu controller={pivotController} request={popup.request} owner={identity} onClose={closePopup} onNotice={setAnnouncement} /> } : undefined
                 : popup && controls ? { invoker: popup.invoker, close: closePopup, label: popup.kind === 'filter' ? 'Column filter' : 'Sort worksheet', content: popup.kind === 'filter' ? <FilterDropdown owner={identity} client={controls.client} applied={entry.view.filter} appliedSort={entry.view.sort} col={popup.col} invoker={popup.invoker} typedConditions={stream ? stream.typedFilters : true} headerText={filterHeaderText} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={setAnnouncement} /> : <SortDialog owner={identity} client={controls.client} applied={entry.view.sort} col={popup.col} invoker={popup.invoker} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={setAnnouncement} /> } : undefined}
-              cellControls={scroll && ((pivotUi && pivotController && activePivots?.length) || (pivotUi && slicerController && activeSlicerDrawings.length) || (pivotUi && timelineController && activeTimelineDrawings.length)) ? <>
+              cellControls={scroll && (props.macroLayer || (pivotUi && pivotController && activePivots?.length) || (pivotUi && slicerController && activeSlicerDrawings.length) || (pivotUi && timelineController && activeTimelineDrawings.length)) ? <>
+                {props.macroLayer?.(activeIndex, scroll, viewport, entry.geometry.sizedDrawings)}
                 {pivotUi && pivotController && activePivots?.length ? <pivotUi.PivotButtonLayer controller={pivotController} sheet={activeIndex} defs={activePivots} projection={entry.metrics} window={scroll} viewport={viewport} touch={touchControls}
                   cellText={pivotCellText} isFiltered={(cacheId, field) => slicerController?.isFieldFiltered(cacheId, field) ?? false} /> : null}
                 {pivotUi && slicerController && activeSlicerDrawings.map(({ drawing, model }) => {

@@ -45,16 +45,17 @@ document.querySelector('button').onclick = async event => {
   } catch (e) { output.textContent = e.message }
 }
 </script>`
-let policy = true, stall = false
+let policy = true, stall = false, transportFixture
 const unexpected = []
 const server = createServer((req, res) => {
   if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); return res.end(html) }
   res.setHeader('Content-Type', 'text/javascript')
   if (req.url === '/host.js') return res.end(host)
   if (req.url === '/officeview-vba.js') {
+    res.setHeader('Cache-Control', 'no-store')
     if (policy) res.setHeader('Content-Security-Policy', "default-src 'none'; connect-src 'none'; script-src 'none'; worker-src 'none'")
     if (stall && req.method === 'GET') return setTimeout(() => res.destroy(), 2100)
-    return res.end(worker)
+    return res.end(transportFixture ?? worker)
   }
   if (req.url !== '/favicon.ico') unexpected.push(req.url)
   res.writeHead(404).end()
@@ -69,7 +70,10 @@ try {
   page.on('pageerror', e => console.error(e.message))
   const origin = 'http://127.0.0.1:' + server.address().port
   page.on('request', r => { if (!r.url().startsWith(origin + '/')) unexpected.push(r.url()) })
+  page.on('dialog', d => { unexpected.push(d.type()); void d.dismiss() })
   await page.goto(origin)
+  const storage = () => page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])
+  const before = await storage()
   const output = page.locator('output')
   let tests = 0
   async function check(source, expected, options = {}) {
@@ -143,6 +147,34 @@ try {
       '\nPrivate Function CheckIt() As Boolean\nCheckIt = ' + result + '\nEnd Function'
     await check(source, { messages: [result === 'True' ? 'match' : 'fallback'], value: null })
   }
+  await check('Function Main() As Double\nMain = Hidden()\nEnd Function\nPrivate Function Hidden() As Double\nIf False Then\nHidden = Range("A1").Value\nEnd If\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  await check(sub('Call Other()') + '\nPrivate Sub Other()\nCall Main()\nEnd Sub', 'MacroLimitError')
+  await check(sub('If False Then\nCall Other()\nEnd If') + '\nPrivate Sub Other()\nsHeLl "inert"\nEnd Sub', 'MacroForbiddenError')
+  await check(sub('Cells(1,1).Value = 1\nMsgBox "discard"\nDo While True\nLoop'), 'MacroLimitError')
+  await check(good, { messages: ['ok'], value: null })
+  await check(sub('Dim i As Long\nFor i = 1 To 2\nIf True Then\nExit For\nEnd If\nNext i\nCells(1,1).Value = i'),
+    { messages: [], value: null, changes: [[0,0,0,1]] })
+  await check(sub('Dim i As Long\nDo While True\nFor i = 1 To 2\nExit Do\nNext i\nLoop\nFor i = 1 To 2\nMsgBox "ok"\nNext i'),
+    { messages: ['ok','ok'], value: null })
+  await check(sub('Range("A" & "1").Value = 3'), 'MacroUnsupportedError')
+  await check(sub('Worksheets("Da" & "ta").Range("A1").Value = 3'), 'MacroUnsupportedError')
+  for (const name of ['Auto_Open', 'Workbook_Open', 'Document_Open']) {
+    await check('Sub ' + name + '()\nEnd Sub', 'MacroForbiddenError', { name })
+  }
+  await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
+  // Transport-only fixtures have empty input and contain no interpreter.
+  // Both a truncated reply and a valid-size previous run must be rejected.
+  transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
+  await check('', 'MacroProtocolError')
+  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,1,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  await check('', 'MacroStaleError')
+  transportFixture = undefined
+  await page.evaluate(() => { window.Worker = undefined })
+  await check('', 'MacroIsolationError')
+  await page.reload()
+  await check(good, { messages: ['ok'], value: null })
+  assert.equal(page.url(), origin + '/')
+  assert.deepEqual(await storage(), before)
   assert.deepEqual(unexpected, [])
   console.log(tests, 'isolated worker checks passed')
 } finally {

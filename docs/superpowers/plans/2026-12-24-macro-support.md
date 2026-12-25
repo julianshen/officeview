@@ -2,7 +2,9 @@
 
 **Status:** Stages 0, 1 and 3 shipped. Stage 2 (execution roadmap Stage A) adds local, read-only VBA source.
 The policy is “macros never run automatically; they run only when the host opts in and the person asks, inside a sandbox.”
-Execution is unavailable pending owner approval of a separate Stage B design and subsequent Stage C implementation.
+The owner approved the Stage B design in #210. Stage C adds experimental, separately confirmed Excel actions
+for resident workbooks only. The README describes deployment, limitations and the tested workflows. This is a
+draft implementation. Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

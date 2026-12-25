@@ -12,7 +12,7 @@ export interface Adapter {
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void): number
 }
 
-// Validate all procedures before dispatch, including dead branches. Every
+// Validate reachable procedures before dispatch, including dead branches. Every
 // executable expression has a postorder list, so nested calls resume without
 // recursion. No bytecode or JS is generated from source.
 export class Program {
@@ -27,11 +27,16 @@ export class Program {
   private readonly declarations: Int32Array
   private readonly todo: Int32Array
   private readonly args: Int32Array
+  private readonly reachable: Int32Array
+  private readonly queue: Int32Array
+  private end = 0
   private proc = 0
   private variables = 0
   private last = 0
   constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
     const table = () => s.words(LIMIT.nodes + 1)
+    this.reachable = table()
+    this.queue = table()
     this.locals = table()
     this.count = table()
     this.slot = table()
@@ -72,6 +77,11 @@ export class Program {
     this.slot[id] = this.variables
     this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
   }
+  private enqueue(p: number) {
+    if (this.reachable[p]) return
+    this.reachable[p] = 1
+    this.queue[this.end++] = p
+  }
   bind(module: number, name: string) {
     const s = this.s
     let entry = 0
@@ -85,7 +95,11 @@ export class Program {
     }
     if (!entry || !!s.c[entry] !== this.pure || (!this.pure && this.params[entry]))
       s.fail('Unsupported', 'entry point')
-    for (let p = s.first; p; p = s.next[s.jump[p]]) {
+    // Unrelated button procedures may use the workbook even when the
+    // selected function is pure. Validate every branch of every callee.
+    this.enqueue(entry)
+    for (let cursor = 0; cursor < this.end; cursor++) {
+      const p = this.queue[cursor]
       this.proc = p
       this.variables = 0
       if (s.c[p]) this.declare(p)
@@ -154,6 +168,7 @@ export class Program {
             if (s.flags[proc] && s.mod[s.a[proc]] !== s.mod[nt]) s.fail('Unsupported', 'private procedure', nt)
             if (count !== this.params[proc] || invoke === !!s.c[proc] || (this.pure && !s.c[proc]))
               s.fail('Unsupported', 'call signature', nt)
+            this.enqueue(proc)
             this.callee[id] = proc
           } else if (name === 'msgbox') {
             if (!invoke || this.pure || s.c[this.proc] || count !== 1) s.fail('Forbidden', 'MsgBox context', nt)

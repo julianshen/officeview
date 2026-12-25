@@ -128,6 +128,11 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
         break
       }
       case Tag.Exit: case Tag.End: {
+        if (tag === Tag.Exit && s.tag[s.a[pc]] !== Tag.Procedure) {
+          loops[frame] -= s.b[pc]
+          next = s.next[s.jump[s.a[pc]]]
+          break
+        }
         const dest = destinations[frame]
         if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
         else values.put(dest, Kind.Empty, 0, t)

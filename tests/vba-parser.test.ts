@@ -83,7 +83,7 @@ describe('VBA parser', () => {
   it('rejects malformed blocks, declarations, statements and calls', () => {
     for (const body of ['Else', 'If True Then', 'If True Then\nElse\nElse\nEnd If', 'Dim x As Variant',
       'x = (1,2)', 'x = (1', 'x = f(,1)', 'x = f(1,)', 'x = 2 +', 'x = 1: x = 2', 'x = "unclosed',
-      'For x = 1 To 5\nNext y', 'Do While True\nNext', 'Exit Function', 'a = f()()', 'x = ()', 'x = 2 3']) {
+      'For x = 1 To 5\nNext y', 'Do While True\nNext', 'Exit Function', 'Exit For', 'Exit Do', 'a = f()()', 'x = ()', 'x = 2 3']) {
       expect(['Unsupported', 'Syntax']).toContain(fault(sub(body)).fault)
     }
     expect(fault('Function F(x As Long) As Long\nEnd Function').name).toBe('MacroUnsupportedError')
