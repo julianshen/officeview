@@ -1,12 +1,15 @@
 import { checked, fromNumber, product, rounded, toNumber } from './currency'
 import { LIMIT, Syntax } from './syntax'
 
-export enum Kind { Empty, Long, Double, String, Boolean, Currency }
+// Variant is a declaration only. Missing is a private, unreadable slot
+// state, observable only through a bound IsMissing(parameter) call.
+export enum Kind { Empty, Long, Double, String, Boolean, Currency, Variant, Missing }
 export function numberKind(raw: string) {
   return raw.includes('.') || Number(raw) > 2147483647 ? Kind.Double : Kind.Long
 }
 export function scalar(name: string) {
   switch (name) {
+    case 'variant': return Kind.Variant
     case 'currency': return Kind.Currency
     case 'long': return Kind.Long
     case 'double': return Kind.Double
@@ -55,11 +58,13 @@ export class Scalars {
     if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)
     if (kind === Kind.Currency) return this.amount(slot, fromNumber(this.s, t, value), t)
     if (!Number.isFinite(value) || (kind === Kind.Long && (value | 0) !== value)) this.s.fail('Runtime', 'overflow', t)
-    this.type[slot] = kind
+    this.type[slot] = kind === Kind.Variant ? Kind.Empty : kind
     this.value[slot] = value
   }
   copy(to: number, from: number, t: number, required?: Kind) {
     const type = this.type[from]
+    if (type === Kind.Missing) this.s.fail('Unsupported', 'missing argument', t)
+    if (required === Kind.Variant) required = undefined
     if ((required ?? type) === Kind.Currency) return this.amount(to, this.money(from, t, true), t)
     if (required !== undefined && type !== required && !(required === Kind.Double && type === Kind.Long))
       this.s.fail('Unsupported', 'implicit conversion', t)
@@ -155,6 +160,7 @@ export class Scalars {
       return n
     }
     switch (name) {
+      case 'isempty': return this.put(slot, Kind.Boolean, Number(this.type[slot] === Kind.Empty), t)
       case 'ccur': return this.amount(slot, this.money(slot, t, true), t)
       case 'round': {
         if (this.type[slot] !== Kind.Currency || (count === 2 && this.type[slot + 1] !== Kind.Long))

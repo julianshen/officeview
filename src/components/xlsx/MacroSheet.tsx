@@ -37,8 +37,11 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
     const unit = module.name.toLowerCase()
     if (names.has(unit) || !/^[a-z][a-z0-9_]{0,254}$/.test(unit) || bytes > 1048576) throw new Error('Unsupported module inventory.')
     names.add(unit)
-    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:long|double|currency|boolean|string)[ \t]*)?(?:'[^\r\n]*)?$/gim
-    for (const m of module.text.matchAll(declarations)) {
+    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:long|double|currency|boolean|string|variant)[ \t]*)?(?:'[^\r\n]*)?$/gim
+    // Mask quoted defaults for discovery only. Parentheses within a string
+    // do not close the parameter list. The worker still receives the original.
+    const headers = module.text.replace(/"[^"\r\n]*"/g, '""')
+    for (const m of headers.matchAll(declarations)) {
       const fn = m[1].toLowerCase() === 'function'
       if ((!fn && m[3]?.trim()) || /^(auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/i.test(m[2])) continue
       if (choices.length >= 256) throw new Error('Too many procedures.')

@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1 and D2 acceptance workbooks. Expected values were written from the
+// D1–D3 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'F1' | 'F2' | 'F3' | 'F4'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -223,6 +223,57 @@ const fee: Workflow = {
 }
 const feeInput = (qty: number): Cells => ({ A2: qty, B2: -1, C2: -99, D2: 5 })
 
+const quote: Workflow = {
+  workflow: 'B5', entry: 'Quote', target: { button: 'Quote' }, formulas: { E2: 'A2*2' },
+  source: lines(
+    'Sub Quote()',
+    'Dim a As Currency',
+    'a = CCur(Range("A2").Value)',
+    'Range("B2").Value = Total(a)',
+    'Range("C2").Value = Total(a, 0.2@)',
+    'Range("D2").Value = Total(a, 0.2@, 3)',
+    'End Sub',
+    'Private Function Total(ByVal a As Currency, Optional ByVal r As Variant, Optional ByVal n As Long = 2, Optional ByVal k As Variant = -2) As Currency',
+    'Dim d As Currency',
+    'If IsMissing(r) Then',
+    'd = 0.1@',
+    'Else',
+    'd = CCur(r)',
+    'End If',
+    'Total = (a - a * d) * n + CCur(k)',
+    'End Function',
+  ),
+}
+const quoteInput = (amount: number): Cells => ({ A2: amount, B2: -1, C2: -1, D2: -1, E2: -99, F2: 7 })
+
+const feeSource = lines(
+  'Function Fee(ByVal qty As Double, Optional ByVal pct As Variant) As Variant',
+  'Dim rate As Variant',
+  'Dim net As Currency',
+  'rate = Band(qty)',
+  'If IsEmpty(rate) Then',
+  'rate = 0.5@',
+  'End If',
+  'If IsMissing(pct) Then',
+  'pct = 10',
+  'End If',
+  'net = Round(CCur(qty) * CCur(rate), 2)',
+  'Fee = net + Round(net * CCur(pct) * 0.01@, 2)',
+  'End Function',
+  'Private Function Band(ByVal q As Double) As Variant',
+  'If q >= 10 Then',
+  'Band = 0.4@',
+  'End If',
+  'End Function',
+)
+const feeOmitted: Workflow = {
+  workflow: 'F5', entry: 'Fee', target: { cell: 'C2' }, formulas: { C2: 'Fee(A2)', D2: 'C2*2' }, source: feeSource,
+}
+const feeSupplied: Workflow = {
+  workflow: 'F5', entry: 'Fee', target: { cell: 'C2' }, formulas: { C2: 'Fee(A2,B2)', D2: 'C2*2' }, source: feeSource,
+}
+const optionalFeeInput = (qty: number, pct: number): Cells => ({ A2: qty, B2: pct, C2: -1, D2: -99, E2: 5 })
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -266,6 +317,19 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(fee, 'bulk', feeInput(10), { B2: 0.25 }),
   define(fee, 'credit-tie', feeInput(-3), { B2: -0.38 }),
   define(fee, 'credit-bulk', feeInput(-11), { B2: -2.38 }),
+
+  define(quote, 'plain', quoteInput(50), { B2: 88, C2: 78, D2: 118 }),
+  define(quote, 'fraction', quoteInput(19.95), { B2: 33.91, C2: 29.92, D2: 45.88 }),
+  define(quote, 'credit', quoteInput(-19.95), { B2: -37.91, C2: -33.92, D2: -49.88 }),
+  define(quote, 'tiny', quoteInput(0.05), { B2: -1.91, C2: -1.92, D2: -1.88 }),
+
+  define(feeOmitted, 'tie-down', optionalFeeInput(2.5, 15), { C2: 1.37 }),
+  define(feeOmitted, 'bulk', optionalFeeInput(12, 15), { C2: 5.28 }),
+  define(feeOmitted, 'credit-tie', optionalFeeInput(-2.5, 15), { C2: -1.37 }),
+
+  define(feeSupplied, 'fifteen', optionalFeeInput(4, 15), { C2: 2.3 }),
+  define(feeSupplied, 'zero', optionalFeeInput(12, 0), { C2: 4.8 }),
+  define(feeSupplied, 'negative', optionalFeeInput(12, -25), { C2: 3.6 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
