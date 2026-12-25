@@ -19,20 +19,29 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
       w.write(+pure); w.write(0); w.string(name)
       w.write(1); w.string(source, 1048576)
       w.write(args.length); for (const value of args) w.scalar(value)
+      if (!pure) {
+        w.write(workbook.length); w.write(0)
+        for (const [name, cells] of workbook) {
+          w.string(name); w.write(cells.length)
+          for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
+        }
+      }
     })
     if (cancel) controller.abort()
     const r = await result, messages = []
     while (r.uint() === 1) messages.push(r.text(1024))
     const value = r.value()
+    const changes = []
+    for (let n = r.uint(); n; n--) changes.push([r.uint(), r.uint(), r.uint(), r.value()])
     r.done()
-    output.textContent = JSON.stringify({messages, value})
+    output.textContent = JSON.stringify({messages, value, ...(changes.length ? {changes} : {})})
   } catch (e) { output.textContent = e.message }
 }
 </script>`
@@ -64,7 +73,7 @@ try {
   const output = page.locator('output')
   let tests = 0
   async function check(source, expected, options = {}) {
-    await page.locator('textarea').fill(JSON.stringify({ source, name: 'Main', pure: false, args: [], enabled: true, ...options }))
+    await page.locator('textarea').fill(JSON.stringify({ source, name: 'Main', pure: false, args: [], workbook: [['Data', []]], enabled: true, ...options }))
     await output.evaluate(el => { el.textContent = '' })
     if (options.synthetic) await page.locator('button').evaluate(button => button.click())
     else await page.getByRole('button').click()
@@ -104,6 +113,31 @@ try {
     await check(sub('If False Then\n' + operation + ' "inert"\nEnd If'), 'MacroForbiddenError')
   }
   await check(good, { messages: ['ok'], value: null })
+  const workbook = [['Data', [[1,1,0,11],[2,2,1,3]]], ['Totals', []]]
+  await check(sub('Dim n As Long\nn = Cells(1,1).Value\nDim i As Long\nFor i = 1 To Range("B2").Value2\nn = n + i\nNext i\nCells(1,2).Value = n'),
+    { messages: [], value: null, changes: [[0,0,1,17]] }, { workbook })
+  await check(sub('Cells(1,1).Value = 6 / 2\nDim n As Long\nn = Cells(1,1).Value\nCells(1,2).Value = n'),
+    { messages: [], value: null, changes: [[0,0,0,3],[0,0,1,3]] })
+  for (const value of [1.5, 2147483648, -2147483649]) {
+    await check(sub('Dim n As Long\nn = Cells(1,1).Value'), 'MacroUnsupportedError (implicit conversion', { workbook: [['Data', [[1,1,0,value]]]] })
+  }
+  await check(sub('Worksheets("Totals").Cells(2, 1).Value2 = Range("A1").Value + 2\nRange("A1").ClearContents'),
+    { messages: [], value: null, changes: [[1,1,0,13],[0,0,0,null]] }, { workbook })
+  await check(sub('Range("C1:C2").Value = "yes"\nCells(2, 3).Value = "done"'),
+    { messages: [], value: null, changes: [[0,0,2,'yes'],[0,1,2,'done']] })
+  await check(sub('Range("A1").Value = Range("A2:D4").Columns.Count'),
+    { messages: [], value: null, changes: [[0,0,0,4]] })
+  await check(sub('Range("A1:B2").Value = 0'), 'MacroProtectionError', { workbook })
+  await check(sub('Cells(1, 16385).Value = 1'), 'MacroProtectionError')
+  await check(sub('Range("A1:A1001").ClearContents'), 'MacroLimitError')
+  await check(sub('Range("[Other]Sheet!B1").Value = 1'), 'MacroUnsupportedError')
+  await check('Function Main() As Double\nMain = Range("A1").Value\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  for (const [root, ref] of [['ActiveSheet', 'ActiveSheet.Range("A1")'], ['rAnGe', 'Range("A1")'],
+    ['Cells', 'Cells(1, 1)'], ['Worksheets', 'Worksheets("Data").Range("A1")']]) {
+    await check(sub('Dim ' + root + ' As Long\n' + ref + '.Value = 7'), 'MacroUnsupportedError', { workbook })
+  }
+  await check(sub('Call SetCell(1)') + '\nPrivate Sub SetCell(ByVal Cells As Long)\nCells(1, 1).Value = 7\nEnd Sub', 'MacroUnsupportedError')
+  await check(sub('ActiveSheet.Range("A1").Value = 7') + '\nPrivate Sub ActiveSheet()\nEnd Sub', 'MacroUnsupportedError')
   for (const result of ['True','False']) {
     const source = sub('If False Then\nMsgBox "first"\nElseIf CheckIt() And True Then\nMsgBox "match"\nElse\nMsgBox "fallback"\nEnd If') +
       '\nPrivate Function CheckIt() As Boolean\nCheckIt = ' + result + '\nEnd Function'

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 
 const dir = resolve('src/worker/vba')
-const allowed = new Set(['entry', 'lexer', 'parser', 'syntax', 'scalars', 'machine', 'program', 'wire'].map(m => resolve(dir, m + '.ts')))
+const allowed = new Set(['entry', 'excel', 'lexer', 'parser', 'syntax', 'scalars', 'machine', 'program', 'wire'].map(m => resolve(dir, m + '.ts')))
 const globals = new Set(('undefined Infinity ArrayBuffer DataView Int32Array Uint16Array Uint8Array Float64Array ' +
   'Object Map Set Number String Math Error TextDecoder TextEncoder performance globalThis Reflect document').split(' '))
 function audit(code) {
