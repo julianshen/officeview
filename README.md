@@ -786,8 +786,10 @@ const shaping = useMemo(() => ({
   emoji) or a colour glyph. Each piece is measured and drawn the same way, so the two never disagree.
 - **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers, text boxes and
   shapes. PowerPoint: slide text, tables and diagrams as painted by `<OfficeFile>` and `getPaintables`.
-  Excel: shapes and text boxes on a sheet painted by `getPaintables`. Excel cells, the interactive sheet
-  viewer, the slideshow player and charts still use the browser. In shapes and slides, kerning follows the
+  Excel: cells, shapes and text boxes on the sheet pages and print pages painted by `<OfficeFile>` and
+  `getPaintables`; cell text is set without kerning or ligatures, as Excel sets it. The interactive sheet
+  viewer (`interactiveSheets`, worker-backed and streamed sheets), the slideshow player and charts still use
+  the browser. In shapes and slides, kerning follows the
   run's `kern` size, character spacing is added between clusters (joined scripts keep their forms), and
   outlined text is stroked along the glyph paths; WordArt that bends its text (a text warp) stays with the
   browser. A left-to-right Word line holding an inline picture orders each word but not the line, and text

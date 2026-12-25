@@ -1,3 +1,5 @@
+import type { ShapedText, ShapeStyle, TextShaper } from '../core/shaping/types'
+
 /**
  * The one cell font string: the static, interactive and worker painters and
  * auto-fit measurement all build it here, so what is measured is what is
@@ -27,6 +29,24 @@ const cellFace = (name: string | undefined) => name?.replace(/["\\;{}]/g, '').tr
 /** The canvas font string of a cell style at `sizePt`. */
 export function cellFontString(style: { bold?: boolean; italic?: boolean; fontName?: string } | undefined, sizePt: number): string {
   return `${style?.italic ? 'italic ' : ''}${style?.bold ? 'bold ' : ''}${sizePt}pt ${cellFontFamily(style?.fontName)}`
+}
+
+/**
+ * The shaper's view of a cell font string built by `cellFontString` (its inverse): the cell's own face, size and
+ * variant. Excel sets cell text without pair kerning or ligatures, so both are off for Latin, Greek and Cyrillic.
+ * Undefined for a string this module did not build.
+ */
+export function cellShapeStyle(font: string): ShapeStyle | undefined {
+  const parts = /^(italic )?(bold )?([\d.]+)pt "([^"]*)"/.exec(font)
+  return parts ? { fontFamily: parts[4], fontSizePt: Number(parts[3]), bold: !!parts[2], italic: !!parts[1], simpleFeatures: CELL_FEATURES } : undefined
+}
+/** As drawing text sets a run with no `kern` (text-paint `shapedDrawingText`), so a cell's plain and laid-out text agree. */
+const CELL_FEATURES = 'kern=0,liga=0,clig=0,hlig=0,dlig=0,calt=0'
+
+/** `text` in a cell font string, shaped; undefined when the shaper cannot set all of it (the canvas then does). */
+export function shapedCellText(shaper: TextShaper | undefined, font: string, text: string): ShapedText | undefined {
+  const style = shaper && cellShapeStyle(font)
+  return style ? shaper!.shape(text, style) : undefined
 }
 
 /** Mixed narrow and wide glyphs, so two different faces measure differently. */

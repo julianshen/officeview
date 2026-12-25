@@ -15,7 +15,7 @@ import type { MathContextLike } from '../core/math-types'
 import { paintDrawingContent } from '../drawing/content-paint'
 import type { ContentPaintAssets } from '../drawing/content'
 import { createTextBodyMeasurer, paintTextBody } from '../drawing/text-paint'
-import { graphemes, PAINT_DECORATION, RECORD_GROUP, type TextRecordingContext } from '../core/text-recording'
+import { graphemes, PAINT_DECORATION, RECORD_GROUP, RECORD_TEXT, type TextRecordingContext } from '../core/text-recording'
 import { isFormulaError, isEvaluationError } from './formula/evaluator'
 import { formatCommon, numericSectionIsText, type FormatAllocation } from './formula/format'
 import { BUILTIN_DATE_FORMATS, formatBuiltinDate } from './builtinDate'
@@ -29,7 +29,9 @@ import { RectangleIndex } from './view/structure'
 import { DEFAULT_COLUMN_METRICS, columnWidthPx } from './columnWidth'
 import { cellSourceRow, drawingExtent } from './view/sheetCells'
 import type { CellBodyLayout, CellTextDecoration } from './view/textLayout'
-import { cellFaceAvailable, cellFontFamily as cellFaceFamily, cellFontString, isCalibriFace } from './cellFont'
+import { cellFaceAvailable, cellFontFamily as cellFaceFamily, cellFontString, isCalibriFace, shapedCellText } from './cellFont'
+import { attachedShaper, withAttachedShaper } from '../core/shaping/attach'
+import type { TextShaper } from '../core/shaping/types'
 import { paintSparklinesIn } from './sparklineLoader'
 import { paintControlIn, paintPivotButtonsIn } from './pivotLoader'
 import { intersectInterval, mayHaveRegionGrid, regionGrid, subtractIntervals } from './regionGrid'
@@ -107,13 +109,24 @@ function calibriWidth(text: string, sizePt: number, bold: boolean | undefined): 
 
 /** Measured glyph bands also cover the canonical recording band, so fitting
  * cell text has the same physical and selectable bounds on every Canvas host. */
-function cellTextMeasurer(ctx: CanvasRenderingContext2D): MeasureText {
-  const native = createTextBodyMeasurer(ctx, cellFontFamily)
-  return (text, style) => {
+function cellTextMeasurer(ctx: CanvasRenderingContext2D, shaper?: TextShaper): MeasureText {
+  const native = createTextBodyMeasurer(ctx, cellFontResolver(shaper))
+  const measure: MeasureText = (text, style) => {
     const m = native(text, style), size = (style.fontSizePt ?? 10) * 96 / 72
     const ascent = Math.max(m.ascent ?? 0, size * .85), descent = Math.max(m.descent ?? 0, size * .25)
     return { width: m.width, ascent, descent, normalHeight: Math.max(m.normalHeight ?? 0, ascent + descent) }
   }
+  // With a shaper: which text it sets, so the layout keeps that apart from text left to the canvas.
+  if (native.shapes) measure.shapes = native.shapes
+  return measure
+}
+/** The cell font resolver carrying `shaper` (one per shaper), so laid-out cell text is measured and drawn by it. */
+const shapedResolvers = new WeakMap<TextShaper, (family: string) => string>()
+function cellFontResolver(shaper: TextShaper | undefined): (family: string) => string {
+  if (!shaper) return cellFontFamily
+  let resolve = shapedResolvers.get(shaper)
+  if (!resolve) shapedResolvers.set(shaper, resolve = withAttachedShaper(cellFontFamily, shaper))
+  return resolve
 }
 function rotatedLayout(layout: TextLayout, radians: number): TextLayout {
   const a = Math.cos(radians), b = Math.sin(radians)
@@ -164,7 +177,7 @@ function textIndent(style: XlsxCellStyle | undefined, numeric: boolean, center: 
  * Layout and paint are separate so the viewer can cache the layout (computed
  * in a box at the origin) and replay it; the static path runs both back to back
  * at absolute coordinates, exactly as before. */
-function layoutCellText(ctx: CanvasRenderingContext2D, text: string, style: XlsxCellStyle | undefined, numeric: boolean, x: number, y: number, w: number, h: number, color: string, center = false, overflow?: OverflowAllowance, indentPx = 0): Extract<NonNullable<CellBodyLayout['text']>, { kind: 'layout' }> {
+function layoutCellText(ctx: CanvasRenderingContext2D, text: string, style: XlsxCellStyle | undefined, numeric: boolean, x: number, y: number, w: number, h: number, color: string, center = false, overflow?: OverflowAllowance, indentPx = 0, shaper?: TextShaper): Extract<NonNullable<CellBodyLayout['text']>, { kind: 'layout' }> {
   const mapped = cellTextRotation(style?.textRotation), stacked = mapped && 'stacked' in mapped
   const radians = mapped && 'radians' in mapped ? mapped.radians : 0
   const defaultHorizontal = numeric ? 'right' : center ? 'center' : 'left'
@@ -183,7 +196,7 @@ function layoutCellText(ctx: CanvasRenderingContext2D, text: string, style: Xlsx
       ...(stacked ? {} : { wordLineSpacing: { rule: 'auto', value: 240 } }) }] }
   ctx.save()
   try {
-    const measure = cellTextMeasurer(ctx)
+    const measure = cellTextMeasurer(ctx, shaper)
     let layout: TextLayout
     if (stacked) {
       const run = body.paragraphs[0].runs[0]
@@ -238,10 +251,10 @@ function layoutCellText(ctx: CanvasRenderingContext2D, text: string, style: Xlsx
       ...(stacked ? { stacked: true } : radians ? { rotation: radians } : {}), wrap, lines: placed.lines.length }
   } finally { ctx.restore() }
 }
-function paintCellText(ctx: CanvasRenderingContext2D, text: Extract<NonNullable<CellBodyLayout['text']>, { kind: 'layout' }>): void {
+function paintCellText(ctx: CanvasRenderingContext2D, text: Extract<NonNullable<CellBodyLayout['text']>, { kind: 'layout' }>, shaper?: TextShaper): void {
   ctx.save()
   try {
-    paintTextBody(text.body, ctx, 0, 0, text.clip.width, text.clip.height, cellFontFamily, undefined, { layout: text.layout, clip: text.clip })
+    paintTextBody(text.body, ctx, 0, 0, text.clip.width, text.clip.height, cellFontResolver(shaper), undefined, { layout: text.layout, clip: text.clip })
   } finally { ctx.restore() }
 }
 /** How much wider than the used range a <col> declaration may be and still
@@ -836,7 +849,9 @@ export function renderSheet(
   // drawings may expand the bitmap beyond the cells). Per-frame text
   // measurement is cached by face+text.
   const vp = viewport ?? { x: 0, y: 0, width: m.widthPx, height: m.heightPx }
-  const measured = textMeasurer(ctx)
+  // The sheet's shaper, when its paintables were made with `shaping`: cells are then measured and drawn by it.
+  const shaper = attachedShaper(prepared?.resolveFont)
+  const measured = textMeasurer(ctx, shaper)
   const regionStyles = prepared?.conditionalFormatting?.layer ?? regionStylesFor(sheet)
   if (!isTableStyleEngineLoaded() && (sheet.tables?.some(table => Boolean(table.styleInfo?.name)) || sheet.pivotTables?.length)) {
     const diagnostics = (sheet.diagnostics ??= [])
@@ -883,7 +898,7 @@ export function renderSheet(
       yield layoutCellBody(ctx, sheet, cell, x, y, w, h, measured, NO_OVERFLOW)
     }
   }
-  for (const layout of blankLayouts()) paintCellLayout(ctx, layout, extent, 'fill')
+  for (const layout of blankLayouts()) paintCellLayout(ctx, layout, extent, 'fill', shaper)
   for (const row of paintRows) {
     // A malformed row may name many source rows. Partition once so occupancy
     // construction never rescans the container for each source row.
@@ -930,7 +945,7 @@ export function renderSheet(
       const cfCell = cf && cf.layoutCell(ctx, sheet, styledCell, x, y, w, hh, measured, overflow, barScale)
       if (cfCell) barHosts.set(cell.row * MAX_COLS + cell.col, cfCell.host)
       const layout = cfCell ? cfCell.layout : layoutCellBody(ctx, sheet, styledCell, x, y, w, hh, measured, overflow)
-      paintCellLayout(ctx, layout, extent, 'fill')
+      paintCellLayout(ctx, layout, extent, 'fill', shaper)
       laidOut.push(layout)
     }
   }
@@ -955,7 +970,7 @@ export function renderSheet(
     }
   }
   for (const layout of laidOut) {
-    const border = paintCellLayout(ctx, layout, extent, 'content')
+    const border = paintCellLayout(ctx, layout, extent, 'content', shaper)
     if (border) paintBorders.push(border)
   }
 
@@ -1000,7 +1015,7 @@ export function renderSheet(
   if (region) paintCoveredLines(ctx, region.covered)
   // Explicit formatting wins over both gridlines and neighboring cell fills.
   for (const paint of paintBorders) paint()
-  for (const layout of blankLayouts()) paintCellLayout(ctx, layout, extent, 'content')?.()
+  for (const layout of blankLayouts()) paintCellLayout(ctx, layout, extent, 'content', shaper)?.()
   // Page mode and export draw the pivot buttons Excel prints (§7.10).
   if (sheet.pivotRegions?.length || sheet.pivotTables?.length) paintPivotButtonsIn(ctx, sheet, cellBox, grid, 'print')
   paintSheetDrawings(sheet, sheet.drawings ?? [], ctx, prepared)
@@ -1241,20 +1256,29 @@ export function mergeEdges(sheet: XlsxSheet, m: GridMetrics, colX: number[] = pr
 }
 
 /** @internal Shared with the interactive viewport painter (xlsx/view/renderViewport). */
-export type MeasureCached = (font: string, text: string) => number
-/** @internal */
-export function textMeasurer(ctx: CanvasRenderingContext2D): MeasureCached {
+export interface MeasureCached {
+  (font: string, text: string): number
+  /** The shaper this measures with where it can; `layoutCellBody` lays the cell's text out with it too. */
+  shaper?: TextShaper
+}
+/** @internal With `shaper`, text it can set is measured by it and the rest by the canvas, as each is then drawn. */
+export function textMeasurer(ctx: CanvasRenderingContext2D, shaper?: TextShaper): MeasureCached {
   const measureCache = new Map<string, number>()
-  return (font: string, text: string): number => {
+  const measured: MeasureCached = (font: string, text: string): number => {
     const key = `${font}\n${text}`
     let w = measureCache.get(key)
     if (w === undefined) {
-      ctx.font = font
-      w = ctx.measureText(text).width
+      w = shapedCellText(shaper, font, text)?.width
+      if (w === undefined) {
+        ctx.font = font
+        w = ctx.measureText(text).width
+      }
       measureCache.set(key, w)
     }
     return w
   }
+  if (shaper) measured.shaper = shaper
+  return measured
 }
 
 /** Merge lookups without expanding every covered cell (a giant merge used to
@@ -1328,7 +1352,10 @@ export function layoutCellBody(
   // the fallback stack). An available authored face (Courier New, Arial…) is measured
   // in itself, so a value it cannot fit shows '#' even where Calibri would fit it.
   let lenient: boolean | undefined
-  const excelFits = (text: string): boolean => (lenient ??= isCalibriFace(cell.style?.fontName) || !cellFaceAvailable(ctx, cell.style?.fontName))
+  // A face the shaper has is the cell's own too, whatever the canvas has: the text is measured and drawn in it.
+  const shaper = measured.shaper
+  const ownFace = (): boolean => cellFaceAvailable(ctx, cell.style?.fontName) || !!shaper?.covers({ fontFamily: cell.style!.fontName!, bold: !!cell.style!.bold, italic: !!cell.style!.italic })
+  const excelFits = (text: string): boolean => (lenient ??= isCalibriFace(cell.style?.fontName) || !ownFace())
     && (calibriWidth(text, fontSize, cell.style?.bold) ?? Infinity) <= inner + EXCEL_FIT_TOLERANCE_PX
   // Shrink-to-fit keeps full General precision and scales the font instead.
   const fitsGeneral = !rotated && !shrinkable ? (text: string) => measured(font, text) <= inner : undefined
@@ -1369,7 +1396,7 @@ export function layoutCellBody(
     if (explicit) {
       ctx.fillStyle = color
       ctx.font = font
-      out.text = { ...layoutCellText(ctx, text, style, typeof cell.value === 'number', x, y, w, hh, color, isCenter, overflow, indentPx), font }
+      out.text = { ...layoutCellText(ctx, text, style, typeof cell.value === 'number', x, y, w, hh, color, isCenter, overflow, indentPx, shaper), font }
     } else {
       // Preserve accepted ordinary default horizontal layout exactly.
       ctx.font = font
@@ -1451,7 +1478,9 @@ function numericOverflowText(cell: XlsxCell, text: string, font: string, w: numb
 
 /** Replay one cell layout at its own coordinates; returns the deferred border. */
 /** @internal */
-export function paintCellLayout(ctx: CanvasRenderingContext2D, layout: CellBodyLayout, extent: { width: number; height: number }, phase: 'all' | 'fill' | 'content' = 'all'): (() => void) | undefined {
+export function paintCellLayout(ctx: CanvasRenderingContext2D, layout: CellBodyLayout, extent: { width: number; height: number }, phase: 'all' | 'fill' | 'content' = 'all',
+  /** The shaper the layout was measured with (`MeasureCached.shaper`): its text is drawn by it too. */
+  shaper?: TextShaper): (() => void) | undefined {
   const { x, y, w, h: hh } = layout
   if (layout.fill && phase !== 'content') {
     ctx.fillStyle = layout.fill
@@ -1468,7 +1497,14 @@ export function paintCellLayout(ctx: CanvasRenderingContext2D, layout: CellBodyL
       ctx.fillStyle = text.color
       ctx.font = text.font
       decorated?.('text')
-      if (text.kind === 'layout') paintCellText(ctx, text)
+      // Plain text: the shaper draws what it measured (and tells a recording context, which hears only fillText).
+      const fillPlain = (value: string, tx: number, ty: number, width: number) => {
+        const shaped = shapedCellText(shaper, text.font, value)
+        if (!shaped) { ctx.fillText(value, tx, ty); return }
+        shaper!.paint(ctx, shaped, tx, ty)
+        ;(ctx as TextRecordingContext)[RECORD_TEXT]?.(value, tx, ty, width)
+      }
+      if (text.kind === 'layout') paintCellText(ctx, text, shaper)
       else if (text.clipX) {
         // Horizontal clip only: plain text keeps its unclipped vertical extent.
         ctx.save()
@@ -1476,12 +1512,12 @@ export function paintCellLayout(ctx: CanvasRenderingContext2D, layout: CellBodyL
         ctx.rect(text.clipX.x0, y - hh * 8, text.clipX.x1 - text.clipX.x0, hh * 17)
         ctx.clip()
         ctx.textBaseline = 'alphabetic'
-        ctx.fillText(text.text, text.tx, text.ty)
+        fillPlain(text.text, text.tx, text.ty, text.width)
         decorated?.('line')
         if (text.decoration) paintDecoration(ctx, text.decoration, text.tx, text.ty, text.width, x, w)
         ctx.restore()
       } else {
-        ctx.textBaseline = 'alphabetic'; ctx.fillText(text.text, text.tx, text.ty)
+        ctx.textBaseline = 'alphabetic'; fillPlain(text.text, text.tx, text.ty, text.width)
         decorated?.('line')
         if (text.decoration) paintDecoration(ctx, text.decoration, text.tx, text.ty, text.width, x, w)
       }
