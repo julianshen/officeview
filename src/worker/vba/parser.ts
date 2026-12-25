@@ -3,7 +3,7 @@ import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif empty end exit explicit false for function goto if is let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end exit explicit false for function goto if is let loop next not on option optional paramarray private public select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -113,6 +113,7 @@ export class Parser {
       const t = this.t, type = s.type[t], w = this.word()
       if (w === '(') {
         const target = expecting ? 0 : values[--size]
+        if (target && s.tag[target] === Tag.Name && s.flags[target]) s.fail('Unsupported', 'grouped call target', t)
         if (target && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'indirect call', t)
         operator(t, 0, target)
         expecting = true
@@ -326,6 +327,7 @@ export class Parser {
     } else {
       if (['on', 'goto', 'set', 'static', 'with', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
+      if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)
       if (!call && this.eat('=')) {
         if (s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'assignment target', t)
@@ -335,7 +337,9 @@ export class Parser {
           s.fail('Unsupported', 'statement', t)
         // Without Call, the parentheses in `Helper (x)` group the argument.
         if (!call && s.tag[target] === Tag.Call) {
-          for (let a = s.b[target]; a; a = s.next[a]) if (s.tag[a] === Tag.Name) s.flags[a] = 1
+          const arg = s.b[target]
+          if (s.next[arg]) s.fail('Syntax', 'argument list without Call', t)
+          if (s.tag[arg] === Tag.Name) s.flags[arg] = 1
         }
         this.statement(Tag.Invoke, t, target)
       }

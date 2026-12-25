@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D3 acceptance workbooks. Expected values were written from the
+// D1–D4 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -274,6 +274,50 @@ const feeSupplied: Workflow = {
 }
 const optionalFeeInput = (qty: number, pct: number): Cells => ({ A2: qty, B2: pct, C2: -1, D2: -99, E2: 5 })
 
+const payment: Workflow = {
+  workflow: 'B6', entry: 'Allocate', target: { button: 'Allocate payment' }, formulas: { E2: 'C2+D2' },
+  source: lines(
+    'Sub Allocate()',
+    'Dim balance As Currency',
+    'Dim paid As Currency',
+    'balance = CCur(Cells(2,1).Value)',
+    'Call ApplyCap(balance, paid, CCur(Cells(2,2).Value))',
+    'Cells(2,3).Value = balance',
+    'Cells(2,4).Value = paid',
+    'End Sub',
+    'Private Sub ApplyCap(ByRef due As Currency, applied As Currency, ByVal cap As Currency)',
+    'If due < cap Then',
+    'applied = due',
+    'Else',
+    'applied = cap',
+    'End If',
+    'due = due - applied',
+    'End Sub',
+  ),
+}
+const paymentInput = (amount: number, cap: number): Cells => ({ A2: amount, B2: cap, C2: -1, D2: -1, E2: -99, F2: 7 })
+
+const settlement: Workflow = {
+  workflow: 'F6', entry: 'Settlement', target: { cell: 'B2' }, formulas: { B2: 'Settlement(A2)', C2: 'B2*2' },
+  source: lines(
+    'Function Settlement(ByVal gross As Currency) As Currency',
+    'Dim fee As Currency',
+    'Dim ok As Boolean',
+    'ok = Compute(gross, fee)',
+    'If ok Then',
+    'Settlement = gross - fee',
+    'Else',
+    'Settlement = gross',
+    'End If',
+    'End Function',
+    'Private Function Compute(ByVal n As Currency, ByRef cost As Currency) As Boolean',
+    'cost = Round(n * 0.025@, 2)',
+    'Compute = n > 0@',
+    'End Function',
+  ),
+}
+const settlementInput = (amount: number): Cells => ({ A2: amount, B2: -1, C2: -99, D2: 3 })
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -330,6 +374,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(feeSupplied, 'fifteen', optionalFeeInput(4, 15), { C2: 2.3 }),
   define(feeSupplied, 'zero', optionalFeeInput(12, 0), { C2: 4.8 }),
   define(feeSupplied, 'negative', optionalFeeInput(12, -25), { C2: 3.6 }),
+
+  define(payment, 'partial', paymentInput(120.25, 35.15), { C2: 85.1, D2: 35.15 }),
+  define(payment, 'full', paymentInput(120, 120), { C2: 0, D2: 120 }),
+  define(payment, 'unused', paymentInput(19.95, 30), { C2: 0, D2: 19.95 }),
+  define(payment, 'zero', paymentInput(7.125, 0), { C2: 7.125, D2: 0 }),
+
+  define(settlement, 'ordinary', settlementInput(99.99), { B2: 97.49 }),
+  define(settlement, 'tie-even', settlementInput(5), { B2: 4.88 }),
+  define(settlement, 'tie-odd', settlementInput(15), { B2: 14.62 }),
+  define(settlement, 'refund', settlementInput(-30), { B2: -30 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
