@@ -70,11 +70,20 @@ export const menuItemTouchCls = `${menuItemBase} ov:min-h-11`
 const popoverSurface = 'ov:rounded-panel ov:border ov:border-border ov:shadow-popover ov:bg-surface ov:text-text'
 
 /**
+ * An inspector: a floating 344 px card for a contextual tool (Find results, a column filter, the pivot field list),
+ * never wider than its viewer, with the accent rule along its top.
+ */
+export const inspectorCls = `${popoverSurface} ov:accent-rule ov:box-border ov:w-[min(344px,calc(100%-24px))] ov:px-4 ov:pb-4 ov:pt-5.25`
+
+/**
  * A scroller's bottom padding, for its sticky `dialogFooterCls` footer to bleed through: the footer reaches the
  * scroller's bottom edge, so no content shows below it. Each value equals its panel's padding utility (p-1.5, p-4).
  */
 const SHEET_FOOTER_BLEED = 'ov:[--ov-footer-bleed:6px]'
 const DIALOG_FOOTER_BLEED = 'ov:[--ov-footer-bleed:16px]'
+
+/** A popover that is an inspector (the column filter): the popover panel with the accent rule above its padding. */
+export const inspectorPanelCls = `${popoverSurface} ov:accent-rule ov:px-1.5 ov:pb-1.5 ov:pt-2.75`
 
 export const panelCls = (kind: 'popover' | 'sheet'): string => kind === 'popover'
   ? `${popoverSurface} ov:p-1.5`

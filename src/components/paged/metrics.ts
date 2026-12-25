@@ -26,5 +26,20 @@ export function isWide(containerWidth: number, coarse: boolean): boolean {
 
 export type PagedBand = keyof typeof PAGED_BAND_HEIGHT
 
+/** The spine's own column beside the pages, and the pane width from which it gets one. */
+export const SPINE_WIDTH = 220
+export const SPINE_PANE_PX = 1280
+
+/**
+ * The spine's state for a pane width (the pages container plus a docked
+ * spine). `choice` is the reader's toggle; null follows the width. Docked: its
+ * own column. Overlay: opened by hand in a pane too narrow for the column.
+ */
+export function spineState(paneWidth: number, compact: boolean, choice: boolean | null): { shown: boolean; docked: boolean } {
+  const room = !compact && paneWidth >= SPINE_PANE_PX
+  const shown = !compact && (choice ?? room)
+  return { shown, docked: shown && room }
+}
+
 /** The scroll container's padding around the page stack (PAGE_PADDING_PX). */
 export const PAGE_PADDING_PX = 16

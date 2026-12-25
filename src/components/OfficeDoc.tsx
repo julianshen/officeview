@@ -32,7 +32,7 @@ import type { PublishedTracking } from './paged/usePageTracking'
 import type { LegacyBridge, SheetBridge, SheetHost } from './controller/bridge'
 import type { RemoteBridge } from './controller/remoteBridge'
 import type { ViewerController } from './controller/types'
-import { PAGE_PADDING_PX as PAD, PAGED_BAND_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact, isWide } from './paged/metrics'
+import { PAGE_PADDING_PX as PAD, PAGED_BAND_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, SPINE_WIDTH, isCompact, isWide, spineState } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
@@ -409,6 +409,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   }, [owner])
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = useState(0)
+  // The spine: the reader's toggle (null follows the pane width), whether it holds its own column, and its slot.
+  const [spineChoice, setSpineChoice] = useState<boolean | null>(null)
+  const spineDocked = useRef(false)
+  const [spineSlot, setSpineSlot] = useState<HTMLDivElement | null>(null)
+  const [paneBox, setPaneBox] = useState({ top: 0, height: 0 })
   const [viewportHeight, setViewportHeight] = useState(0)
   const [transform, setTransform] = useState<Transform>(IDENTITY)
   // Every transform change goes through commit, so handlers firing before the
@@ -458,6 +463,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       if (!el.isConnected) return
       setContainerWidth(el.clientWidth)
       setViewportHeight(el.clientHeight)
+      setPaneBox((b) => (b.top === el.offsetTop && b.height === el.offsetHeight ? b : { top: el.offsetTop, height: el.offsetHeight }))
     }
     update()
     if (typeof ResizeObserver !== 'undefined') {
@@ -869,8 +875,12 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 
   // Unmeasured (0) counts as regular: jsdom and display:none panes have no width.
   const coarse = useCoarsePointer()
-  const compact = isCompact(containerWidth || COMPACT_PANE_PX, coarse)
-  const wide = isWide(containerWidth || COMPACT_PANE_PX, coarse)
+  // The pane is the pages container plus a docked spine: layout tiers follow the pane, so docking never changes them.
+  const paneWidth = (containerWidth || COMPACT_PANE_PX) + (spineDocked.current ? SPINE_WIDTH : 0)
+  const compact = isCompact(paneWidth, coarse)
+  const wide = isWide(paneWidth, coarse)
+  const spine = spineState(paneWidth, compact || !showToolbar, spineChoice)
+  spineDocked.current = spine.docked
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
   const trackingRef = useRef<PublishedTracking | null>(null)
@@ -902,6 +912,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     compact,
     wide,
     statusSlot,
+    spine: { slot: spineSlot, ...spine, toggle: () => setSpineChoice(!spine.shown), close: () => setSpineChoice(false) },
+    snippet: allowCopy ? (m) => indexRef.current?.pages[m.pageIndex]?.lines[m.lineIndex]?.text : undefined,
     containerRef,
     trackingRef,
     onTracking: notify,
@@ -963,6 +975,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
           padding: PAD,
           minHeight: 0,
           flex: '1 1 auto',
+          marginLeft: spine.docked ? SPINE_WIDTH : undefined,
           position: 'relative',
           boxSizing: 'border-box',
           cursor: zoomed ? 'grab' : 'auto',
@@ -996,6 +1009,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
           ))}
         </div>
       </div>
+      {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
+          slide show and hosts find it there) and makes room with a margin while the spine is docked. */}
+      {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
       {notice && <div role="alert" data-officeview-notice="">{notice}</div>}
       {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
       {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}

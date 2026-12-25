@@ -20,6 +20,9 @@ import { alertCls, iconButtonCls } from '../ui/kit'
 import { PAGED_BAND_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
+import { Spine } from './Spine'
+import { FindInspector } from './FindInspector'
+import { PAGED_TOOLBAR_HEIGHT } from './metrics'
 import { PageCharts } from './PageCharts'
 import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
 import { matchInView, useMatchReveal } from './useMatchReveal'
@@ -37,6 +40,10 @@ export interface PagedChromeProps {
   compact: boolean
   /** The pane has room for the status and zoom pills beside the dock. */
   wide?: boolean
+  /** The spine: its slot beside the pages, whether it shows (docked in its own column, or over the pages), and the reader's toggle. */
+  spine?: { slot: HTMLElement | null; shown: boolean; docked: boolean; toggle(): void; close(): void }
+  /** A match's line of text, for the Find inspector. Absent when copying is not allowed: no document text reaches the DOM. */
+  snippet?(match: SearchMatch): string | undefined
   /** OfficeDoc's reserved desk band below the scroll container. */
   statusSlot: HTMLElement | null
   containerRef: RefObject<HTMLDivElement | null>
@@ -218,11 +225,30 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         present={p.present}
         compact={p.compact}
         wide={p.wide}
+        spine={p.spine && !p.compact ? { pressed: p.spine.shown, onToggle: p.spine.toggle } : undefined}
         showSearch={!!search}
         showZoom={p.showZoom}
         focusSearchRequest={p.focusSearchRequest}
         onEscapeToDocument={() => containerRef.current?.focus()}
       />
+      {p.spine?.shown && p.spine.slot && createPortal(
+        <Spine pages={p.pages} kind={kind} current={current} onGo={go} overlay={!p.spine.docked}
+          onEscape={p.spine.docked ? undefined : () => { p.spine!.close(); containerRef.current?.closest('[data-ov-theme-root]')?.querySelector<HTMLElement>('[data-ov-control="spine"]')?.focus() }} />,
+        p.spine.slot)}
+      {search && !p.compact && search.query.trim() !== '' && (
+        <FindInspector
+          top={PAGED_TOOLBAR_HEIGHT.regular + 12}
+          kind={kind}
+          matches={search.matches}
+          active={search.active}
+          indexing={search.indexing}
+          snippet={p.snippet}
+          onPick={(i) => search.setActive(() => i)}
+          onPrev={() => search.setActive((c) => stepMatch(search.matches, c, -1))}
+          onNext={() => search.setActive((c) => stepMatch(search.matches, c, 1))}
+          onClose={() => { search.onQuery(''); search.inputRef.current?.focus() }}
+        />
+      )}
       {p.statusSlot && createPortal(<PagedStatus kind={kind} current={current} total={total} words={words} band={p.wide ? 'pill' : 'line'} />, p.statusSlot)}
     </MotionRoot>
   )

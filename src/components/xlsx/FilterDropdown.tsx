@@ -8,7 +8,7 @@ import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { DetectedRange } from '../../xlsx/view/rangeDetection'
 import { filterWithColumn, sameFilterRange, type DraftPage, type DraftQuery, type ValueDraftAction, type ValuesDraftPort } from './controlsClient'
 import { failureText, useControlLifetime, type ControlProps } from './controlUi'
-import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls } from '../ui/kit'
+import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, inspectorPanelCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls } from '../ui/kit'
 import { Icon } from '../Icon'
 import { useControlMedia } from './controlMedia'
 import { m } from 'motion/react'
@@ -131,7 +131,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
   const header = range && range.range.headerRows >= 1 ? props.headerText?.(range.range.r0, props.col) : undefined
   const replacing = Boolean(range && props.applied && !sameFilterRange(props.applied.range, range.range))
   const menu = <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label={`Filter column ${letters}`} data-officeview-ui="filter-dropdown"
-    className={panelCls(bottomSheet ? 'sheet' : 'popover')}
+    className={bottomSheet ? panelCls('sheet') : inspectorPanelCls}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') return

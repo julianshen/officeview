@@ -142,7 +142,7 @@ test.describe('desktop 1280, fine pointer', () => {
     const region = (await page.locator('[data-officeview-root]').boundingBox())!
     expect(region.y + region.height, 'the pages end where the band starts').toBeLessThanOrEqual(band.top + 0.5)
     const buttons = await iconButtons(page)
-    expect(buttons.map((b) => b.key)).toEqual(['prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-in', 'fit'])
+    expect(buttons.map((b) => b.key)).toEqual(['spine', 'prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-in', 'fit'])
     for (const b of buttons) expect([b.key, b.width, b.height]).toEqual([b.key, 32, 32])
     // One font-size class per kit output (fix round 1): icon buttons stay at the base 13 px, the small readout at 12 px.
     const fontSize = (key: string) => toolbar(page).locator(`button[data-ov-control="${key}"]`).evaluate((el) => getComputedStyle(el).fontSize)

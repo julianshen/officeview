@@ -238,7 +238,7 @@ test.describe('desktop 1280x800', () => {
       }
       // disabled controls (previous page, zoom out at 100%, match arrows, copy without a selection) are skipped
       // identity bar (Find), then the dock, then the zoom pill
-      expect(order).toEqual(['Search document', 'Next page', 'Print', 'Reset zoom', 'Zoom in', 'Fit to width', 'Document viewer'])
+      expect(order).toEqual(['Search document', 'Pages', 'Next page', 'Print', 'Reset zoom', 'Zoom in', 'Fit to width', 'Document viewer'])
     })
   }
 

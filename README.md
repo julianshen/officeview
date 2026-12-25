@@ -120,6 +120,15 @@ The chrome has three parts:
   Copy, Print and, for PowerPoint, the **Present** primary button. The band
   takes the pages' backdrop and its own height (64 px, or 76 px in a narrow
   pane), so the dock never covers a page.
+- **Spine**, the page (or slide) thumbnails on the left. From 1280 px it has
+  its own 220 px column; in a narrower pane the dock's Pages button opens it
+  over the pages (Esc closes it and returns to the button). Compact layouts
+  have none. Thumbnails are canvases painted from the document's own pages, so
+  the spine puts no document text in the DOM.
+- **Find inspector**, a 344 px card at the top right while Find holds a query:
+  the matches by page, Previous and Next. With `allowCopy={false}` a match
+  reads "Page 3, match 2" instead of its line of text. Esc clears Find and
+  returns to its field.
 - **Status pill** and **zoom pill**, at the band's left and right: the current
   page or slide and, for Word, RTF and ODT, a **word count** (body paragraphs,
   table cells, text boxes, footnotes and endnotes; not headers, footers or

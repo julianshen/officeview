@@ -10,7 +10,7 @@
  * Presentational: all document state arrives as props (see PagedChrome).
  */
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, Minus, MoveHorizontal, Plus, Presentation, Printer, Search } from 'lucide-react'
+import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, Minus, MoveHorizontal, PanelLeft, Plus, Presentation, Printer, Search } from 'lucide-react'
 import { showLoader } from '../present'
 import { Icon } from '../Icon'
 import { MoreMenu, type MoreItem } from './MoreMenu'
@@ -50,6 +50,8 @@ export interface PagedToolbarProps {
   /** Present offer (slides only): the start only — the busy state and the
    * preload hint are the toolbar's own lazy business. */
   present?: { start(from: 'beginning' | 'current', presenterView?: boolean): void }
+  /** The spine toggle (regular layouts only): pressed while the spine shows. */
+  spine?: { pressed: boolean; onToggle(): void }
   compact: boolean
   /** The pane has room for the status and zoom pills beside the dock; Present then carries its label. */
   wide?: boolean
@@ -86,7 +88,7 @@ const PRESENT_MORE = `${buttonCls('default', 'icon').replace('ov:rounded-control
 const isInput = (t: unknown): t is HTMLInputElement => (t as Element | null)?.tagName === 'INPUT'
 
 /** Where focus goes when the layout crosses the compact threshold. */
-const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 'more', more: 'fit', find: 'search', present: 'more', 'present-more': 'more' }
+const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 'more', more: 'fit', find: 'search', present: 'more', 'present-more': 'more', spine: 'more' }
 
 /** Present items for the compact More menu (the split control does not fit
  * at 375px): a start moves focus into the show, so the menu must not steal
@@ -301,6 +303,12 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
 
       {/* The command dock, over the desk band under the pages. */}
       <div data-officeview-ui="dock" data-testid="officeview-dock" className={`${DOCK} ${compact ? 'ov:left-1 ov:right-1 ov:bottom-1 ov:gap-0 ov:px-0 ov:justify-between' : `ov:left-1/2 ov:-translate-x-1/2 ${p.wide ? 'ov:bottom-2' : 'ov:bottom-1'} ov:gap-1 ov:px-2`}`}>
+        {p.spine && !compact && (
+          <>
+            <button type="button" data-ov-control="spine" aria-label={kind === 'slides' ? 'Slides' : 'Pages'} title={kind === 'slides' ? 'Slide thumbnails' : 'Page thumbnails'} aria-pressed={p.spine.pressed} onClick={p.spine.onToggle} className={btn}><Icon icon={PanelLeft} name="panel-left" /></button>
+            {divider(compact)}
+          </>
+        )}
         <div className={navGroup(compact)}>
           <button type="button" data-ov-control="prev" aria-label={`Previous ${unit}`} disabled={p.current <= 1} onClick={p.onPrev} className={btn}><Icon icon={ChevronLeft} name="chevron-left" /></button>
           <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} title={compact && p.total > 0 ? `${p.current} / ${p.total}` : undefined} className={compact ? `${POSITION.replace('ov:px-1', 'ov:px-0')} ov:min-w-0 ov:overflow-hidden ov:text-ellipsis` : POSITION}>

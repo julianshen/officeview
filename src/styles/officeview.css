@@ -287,6 +287,14 @@
   cursor: pointer;
 }
 
+/* Precision Paper: the 5 px accent rule along the top of an inspector card or a dialog. A background image, so it
+ * follows the panel's rounded corners and leaves its border and shadow alone. */
+@utility accent-rule {
+  background-image: linear-gradient(var(--ov-accent), var(--ov-accent));
+  background-size: 100% 5px;
+  background-repeat: no-repeat;
+}
+
 /* stream E: the base above sets appearance: none on selects (it restores what
  * host resets remove), which also drops the native dropdown arrow. ov:select-chevron
  * draws one from two gradients in the icon colour (pair it with ov:pr-7, as the kit selectCls does, for room
