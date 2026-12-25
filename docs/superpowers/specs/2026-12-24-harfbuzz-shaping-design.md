@@ -214,7 +214,8 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   shaper therefore gets `VIEWER_SHAPER_CACHE` (2,048 texts, 65,536 glyphs, 512 outlines a face) through the new
   `loadShaper(options, embedded, cache)` argument, and is charged once, in full, when it loads:
   `fontBytes + 2048 * 1300 + 65536 * 34 + faces * 512 * 1100` bytes (about 4.9 MB plus 0.56 MB a face plus the
-  font files), under the `canvasText` pool. The constants are measured heap deltas, recorded beside them in
+  font files), under the `canvasText` pool. The glyph bound counts each cached key's UTF-16 units as well as the
+  glyphs, so long text that no font can set (cached as a miss, with no glyphs) cannot be kept past it. The constants are measured heap deltas, recorded beside them in
   `src/xlsx/view/mainLedger.ts`. Charging the bound up front, instead of metering the cache as it fills, keeps
   the engine free of ledger callbacks and makes admission a single decision.
 - **Refusal.** If the charge does not fit what the budget has left, the lease is disposed, nothing is charged,

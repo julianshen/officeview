@@ -84,6 +84,8 @@ export const TILE_CANVAS_BYTES = 4600
  *   rounded up.
  * - glyph outlines: 732 Latin, Greek and Cyrillic outlines took 790 B each on the heap, plus their coordinates
  *   (a Float32Array outside it, about 240 B at 30 points); charged at 1,100 B.
+ * The glyph bound also counts each cached key's UTF-16 units (2 B each, well under the per-glyph charge), so text no
+ * font can set, which has no glyphs, is bounded too.
  * Each font file is also copied into the engine's memory, byte for byte, until the shaper is disposed.
  * Not charged: the engine itself (its WebAssembly module and heap), which every viewer on the page shares.
  */

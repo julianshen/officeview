@@ -148,7 +148,7 @@ interface LevelRun { start: number; end: number; level: number }
 export interface ShaperCacheLimits {
   /** Shaped texts kept. */
   entries?: number
-  /** Glyphs those texts may hold in all. */
+  /** Glyphs those texts may hold in all, plus the UTF-16 units of their cache keys (the text and its style). */
   glyphs?: number
   /** Glyph outlines kept per font. */
   outlines?: number
@@ -309,15 +309,18 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     let shaped = cache.get(key)
     if (shaped === undefined) {
       shaped = shapeEm(text, style, direction, primary)
-      cachedGlyphs += glyphsOf(shaped)
-      // Oldest out, by entries and by the glyphs they hold; a shape too large for the budget alone is not kept.
+      // An entry costs its glyphs plus the UTF-16 units of its key, which holds the text: text no font here can set
+      // has no glyphs, and would otherwise be kept at any length.
+      const cost = glyphsOf(shaped) + key.length
+      cachedGlyphs += cost
+      // Oldest out, by entries and by what they hold; an entry too large for the budget alone is not kept.
       while (cache.size && (cache.size >= maxEntries || cachedGlyphs > maxGlyphs)) {
         const oldest = cache.keys().next().value!
-        cachedGlyphs -= glyphsOf(cache.get(oldest))
+        cachedGlyphs -= glyphsOf(cache.get(oldest)) + oldest.length
         cache.delete(oldest)
       }
       if (cachedGlyphs <= maxGlyphs) cache.set(key, shaped)
-      else cachedGlyphs -= glyphsOf(shaped)
+      else cachedGlyphs -= cost
     }
     if (!shaped) return undefined
     // Spacing is added to the cached shape, as advances are scaled: the glyphs chosen do not depend on either.

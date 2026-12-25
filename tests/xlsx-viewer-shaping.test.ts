@@ -49,6 +49,19 @@ describe('interactive sheet viewer shaping', () => {
     lease.dispose()
   })
 
+  it('counts cached text the fonts cannot set against the glyph bound', async () => {
+    const lease = await loadShaper(wide, undefined, { entries: 100, glyphs: 300, outlines: 4 })
+    const style = { fontFamily: 'Wide', fontSizePt: 11, bold: false, italic: false }
+    const parts = () => (lease.shaper!.shape('a', style) as unknown as { parts: unknown }).parts
+    const first = parts()
+    expect(parts()).toBe(first)
+    // Liberation Mono has no CJK: each of these is cached as a miss, holding its text and no glyph.
+    for (const ch of ['\u4e00', '\u4e8c', '\u4e09', '\u56db']) expect(lease.shaper!.shape(ch.repeat(80), style)).toBeUndefined()
+    // Together they pass the bound, so the oldest entry went.
+    expect(parts()).not.toBe(first)
+    lease.dispose()
+  })
+
   it('charges a viewer shaper its fonts plus full caches', () => {
     expect(viewerShaperBytes(0, 0)).toBe(VIEWER_SHAPER_CACHE.entries * SHAPER_ENTRY_BYTES + VIEWER_SHAPER_CACHE.glyphs * SHAPER_GLYPH_BYTES)
     expect(viewerShaperBytes(1000, 2) - viewerShaperBytes(0, 0)).toBe(1000 + 2 * VIEWER_SHAPER_CACHE.outlines * SHAPER_OUTLINE_BYTES)
