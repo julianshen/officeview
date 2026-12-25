@@ -57,7 +57,9 @@ export function shapedChartContext(ctx: CanvasRenderingContext2D, shaper: TextSh
     // Nothing to set, or control characters a font would draw as its missing glyph.
     if (!text) return undefined
     const style = styleOf()
-    const shaped = style && shaper.shape(text.replace(/[\t\n\f\r]/g, ' '), style)
+    // The paragraph direction is the context's, as it is for `fillText`: a chart inside a right-to-left line is
+    // painted with `direction` set, and a label mixing Hebrew or Arabic with digits or Latin is ordered by it.
+    const shaped = style && shaper.shape(text.replace(/[\t\n\f\r]/g, ' '), style, ctx.direction === 'rtl' ? 'rtl' : 'ltr')
     return shaped ? { shaped, style: style! } : undefined
   }
 

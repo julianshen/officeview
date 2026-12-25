@@ -109,6 +109,30 @@ describe('shaped chart context', () => {
     expect(s.texts).toEqual(['cd'])
   })
 
+  it('orders mixed-direction text by the context\'s direction, as fillText does', async () => {
+    const { shaper } = await loadShaper({ fonts: [{ family: 'Sans', data: font('LiberationSans-Regular.ttf') }] })
+    // Latin then Hebrew: a left-to-right paragraph starts with the Latin on the left, a right-to-left one on the right.
+    const text = 'WWWWWW \u05d5\u05d5\u05d5'
+    const inkOf = (direction: CanvasDirection) => {
+      const s = surface(), view = shapedChartContext(s.ctx, shaper!, JSON.stringify)
+      view.ctx.direction = direction
+      view.ctx.textAlign = 'left'
+      view.ctx.font = `40px ${view.familyCss('Sans')}`
+      view.ctx.fillStyle = '#000'
+      view.ctx.fillText(text, 50, 130)
+      expect(s.texts).toEqual([])
+      const { width, height } = s.canvas, data = s.ctx.getImageData(0, 0, width, height).data
+      // The wide Latin letters hold far more ink than the thin Hebrew ones.
+      let left = 0, right = 0
+      const middle = 50 + view.ctx.measureText(text).width / 2
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (data[(y * width + x) * 4 + 3] > 40) { if (x < middle) left++; else right++ }
+      return { left, right }
+    }
+    const ltr = inkOf('ltr'), rtl = inkOf('rtl')
+    expect(ltr.left).toBeGreaterThan(ltr.right + 100)
+    expect(rtl.right).toBeGreaterThan(rtl.left + 100)
+  })
+
   it('tells a recording context the text it drew, with the shaper\'s width', async () => {
     const { shaper } = await loadShaper(wide)
     const spans: TextSpan[] = []
