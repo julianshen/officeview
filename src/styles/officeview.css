@@ -299,6 +299,36 @@
  * host resets remove), which also drops the native dropdown arrow. ov:select-chevron
  * draws one from two gradients in the icon colour (pair it with ov:pr-7, as the kit selectCls does, for room
  * on the right; Tailwind orders pr after px); the control stays a native <select> (keyboard, picker and ARIA unchanged). */
+/* A notice's 5 px bar down its leading edge: accent, or the error colour for an error. */
+@utility accent-bar {
+  background-image: linear-gradient(var(--ov-accent), var(--ov-accent));
+  background-size: 5px 100%;
+  background-repeat: no-repeat;
+}
+@utility error-bar {
+  background-image: linear-gradient(var(--ov-color-error), var(--ov-color-error));
+  background-size: 5px 100%;
+  background-repeat: no-repeat;
+}
+
+/* An indeterminate progress track: an accent segment scans a quiet 2 px rule. With reduced motion the segment rests
+ * at the start. */
+@utility progress-scan {
+  background-color: var(--ov-color-border);
+  background-image: linear-gradient(var(--ov-accent), var(--ov-accent));
+  background-size: 32% 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  animation: ov-progress-scan 1.4s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@keyframes ov-progress-scan {
+  0% { background-position: -48% 0; }
+  100% { background-position: 148% 0; }
+}
+
 @utility select-chevron {
   background-image: linear-gradient(45deg, transparent 50%, var(--ov-color-icon) 50%), linear-gradient(135deg, var(--ov-color-icon) 50%, transparent 50%);
   background-position: right 13px center, right 8px center;

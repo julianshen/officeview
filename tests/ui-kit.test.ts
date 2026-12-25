@@ -64,7 +64,7 @@ describe('ui kit', () => {
   it('the dialog shell: a scrim backdrop above the viewer chrome, a popover panel, a title and a sticky footer (restyle stage 3)', () => {
     const backdrop = dialogBackdropCls.split(' ')
     for (const cls of ['ov:fixed', 'ov:inset-0', 'ov:bg-scrim', 'ov:flex', 'ov:items-center', 'ov:justify-center', 'ov:z-20']) expect(backdrop).toContain(cls)
-    for (const cls of ['ov:rounded-panel', 'ov:border-border', 'ov:shadow-popover', 'ov:bg-surface', 'ov:p-4', 'ov:max-h-[85dvh]', 'ov:overflow-y-auto']) expect(dialogPanelCls.split(' ')).toContain(cls)
+    for (const cls of ['ov:rounded-panel', 'ov:border-border', 'ov:shadow-popover', 'ov:bg-surface', 'ov:accent-rule', 'ov:px-4', 'ov:max-h-[85dvh]', 'ov:overflow-y-auto']) expect(dialogPanelCls.split(' ')).toContain(cls)
     expect(dialogPanelCls).toContain('ov:w-[min(480px,calc(100vw-16px))]')
     for (const cls of ['ov:text-base', 'ov:font-semibold', 'ov:text-text']) expect(dialogTitleCls.split(' ')).toContain(cls)
     // The footer bleeds through its scroller's bottom padding (S3-R6): the sheet and dialog panels declare it.
@@ -143,7 +143,7 @@ describe('ui kit', () => {
     expect(touch).toContain('ov:min-h-11')
     expect(touch).not.toContain('ov:coarse:min-h-11')
     expect(touch).not.toContain('ov:coarse:min-w-11')
-    expect(errorAlertCls).toBe(alertCls.replace('ov:text-text', 'ov:text-error'))
+    expect(errorAlertCls).toBe(alertCls.replace('ov:text-text', 'ov:text-error').replace('ov:accent-bar', 'ov:error-bar'))
     expect(errorAlertCls.split(/\s+/)).toContain('ov:text-error')
     expect(errorAlertCls.split(/\s+/)).not.toContain('ov:text-text')
     for (const cls of [menuItemCls, menuItemTouchCls]) {

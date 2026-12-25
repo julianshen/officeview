@@ -22,7 +22,7 @@ const control = `ov:rounded-control ${disabled} ${coarseTarget} ${focusRing}`
 const buttonBase = `ov:inline-flex ov:items-center ov:justify-center ov:gap-2 ov:font-medium ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ${control}`
 
 const buttonVariants: Record<ButtonVariant, string> = {
-  default: `ov:border-0 ov:bg-accent ov:text-on-accent ov:hover:opacity-90 ov:disabled:bg-hover ov:disabled:text-muted ${pressFilled}`,
+  default: `ov:border-0 ov:bg-accent ov:text-on-accent ov:enabled:hover:bg-accent-hover ov:disabled:bg-hover ov:disabled:text-muted ${pressFilled}`,
   outline: `ov:border ov:border-border ov:bg-field ov:text-text ov:hover:bg-hover ov:shadow-rest ${pressQuiet}`,
   ghost: `ov:border-0 ov:bg-transparent ov:text-text ov:hover:bg-hover ${pressQuiet}`,
   destructive: `ov:border-0 ov:bg-destructive ov:text-on-destructive ov:hover:opacity-90 ${pressFilled}`,
@@ -99,7 +99,7 @@ export const dialogBackdropCls = 'ov:fixed ov:inset-0 ov:z-20 ov:flex ov:items-c
 export const sheetScrimCls = 'ov:fixed ov:inset-0 ov:z-3 ov:bg-scrim'
 
 /** A modal dialog's panel: the popover surface with dialog padding, scrolling within 85% of the viewport. */
-export const dialogPanelCls = `${popoverSurface} ov:p-4 ${DIALOG_FOOTER_BLEED} ov:box-border ov:w-[min(480px,calc(100vw-16px))] ov:max-h-[85dvh] ov:overflow-y-auto`
+export const dialogPanelCls = `${popoverSurface} ov:accent-rule ov:px-4 ov:pb-4 ov:pt-5.25 ${DIALOG_FOOTER_BLEED} ov:box-border ov:w-[min(480px,calc(100vw-16px))] ov:max-h-[85dvh] ov:overflow-y-auto`
 
 export const dialogTitleCls = 'ov:m-0 ov:text-base ov:font-semibold ov:text-text'
 
@@ -123,7 +123,13 @@ export const sectionLabelCls = 'ov:text-xs ov:font-medium ov:text-muted ov:px-2 
 
 export const footnoteCls = 'ov:text-sm ov:text-muted'
 
-export const alertCls = 'ov:text-sm ov:text-text ov:rounded-control ov:border ov:border-border ov:px-2 ov:py-1.5'
+export const alertCls = 'ov:text-sm ov:text-text ov:rounded-control ov:border ov:border-border ov:accent-bar ov:pl-3.25 ov:pr-2 ov:py-1.5'
 
 /** The alert in the error colour. */
-export const errorAlertCls = alertCls.replace('ov:text-text', 'ov:text-error')
+export const errorAlertCls = alertCls.replace('ov:text-text', 'ov:text-error').replace('ov:accent-bar', 'ov:error-bar')
+
+/** A toast: a short confirmation on the slate (the print notice). */
+export const toastCls = 'ov:text-sm ov:text-on-dock ov:rounded-control ov:border-0 ov:bg-dock ov:shadow-popover ov:pl-3 ov:pr-1 ov:py-1'
+
+/** An indeterminate progress track, under the text of a `role="progressbar"`. */
+export const progressTrackCls = 'ov:block ov:h-0.5 ov:mt-1.5 ov:rounded-full ov:progress-scan'

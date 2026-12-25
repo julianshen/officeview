@@ -16,7 +16,8 @@ import { MotionRoot } from '../motion/presets'
 import { warnIfStylesMissing } from '../styleWarning'
 import { X } from 'lucide-react'
 import { Icon } from '../Icon'
-import { alertCls, iconButtonCls } from '../ui/kit'
+import { toastCls } from '../ui/kit'
+import { dockButton } from '../ui/chrome'
 import { PAGED_BAND_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
@@ -172,10 +173,10 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
     <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
     <div data-ov-print-notice="" data-officeview-chrome=""
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
-      className={notice ? `${alertCls} ov:flex ov:items-center ov:gap-2 ov:bg-surface ov:shadow-popover` : undefined}>
+      className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>
       <span role="status" className="ov:min-w-0" style={{ overflowWrap: 'anywhere' }}>{notice}</span>
       {notice && <button type="button" aria-label="Dismiss print notice" onClick={() => setNotice('')}
-        className={`${iconButtonCls} ov:shrink-0`}><Icon icon={X} name="x" /></button>}
+        className={`${dockButton} ov:shrink-0`}><Icon icon={X} name="x" /></button>}
     </div>
   </>
 }

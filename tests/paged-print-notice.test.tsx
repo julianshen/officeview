@@ -25,17 +25,19 @@ describe('print notice', () => {
     expect(dismiss.textContent).toBe('')
   })
 
-  it('the shown notice is a kit alert on the surface and Dismiss is a kit icon button', async () => {
+  it('the shown notice is a kit toast on the slate and Dismiss is a dock-toned kit icon button', async () => {
     const { OfficeDoc } = await import('../src/components/OfficeDoc')
     const { printLoader } = await import('../src/components/paged/PagedChrome')
-    const { alertCls, iconButtonCls } = await import('../src/components/ui/kit')
+    const { toastCls } = await import('../src/components/ui/kit')
+    const { dockButton } = await import('../src/components/ui/chrome')
     vi.spyOn(printLoader, 'load').mockRejectedValue(new Error('network'))
     const view = render(<OfficeDoc document={docxModel(['one'])} />)
     await waitFor(() => expect(view.container.querySelector('[data-ov-print-notice]')).not.toBeNull())
     fireEvent.keyDown(view.getByRole('region'), { key: 'p', ctrlKey: true })
     const dismiss = await view.findByRole('button', { name: 'Dismiss print notice' })
     const box = view.container.querySelector('[data-ov-print-notice]') as HTMLElement
-    expect(box.className).toBe(`${alertCls} ov:flex ov:items-center ov:gap-2 ov:bg-surface ov:shadow-popover`)
-    expect(dismiss.className.split(' ')).toEqual(expect.arrayContaining(iconButtonCls.split(' ')))
+    expect(box.className).toBe(`${toastCls} ov:flex ov:items-center ov:gap-2`)
+    expect(toastCls.split(' ')).toEqual(expect.arrayContaining(['ov:bg-dock', 'ov:text-on-dock']))
+    expect(dismiss.className.split(' ')).toEqual(expect.arrayContaining(dockButton.split(' ')))
   })
 })
