@@ -86,7 +86,7 @@ describe('VBA parser', () => {
       'For x = 1 To 5\nNext y', 'Do While True\nNext', 'Exit Function', 'Exit For', 'Exit Do', 'a = f()()', 'x = ()', 'x = 2 3']) {
       expect(['Unsupported', 'Syntax']).toContain(fault(sub(body)).fault)
     }
-    expect(fault('Function F(x As Long) As Long\nEnd Function').name).toBe('MacroUnsupportedError')
+    expect(fault('Function F(x As Object) As Long\nEnd Function').name).toBe('MacroUnsupportedError')
     expect(fault('Sub X()').fault).toBe('Syntax')
     expect(fault(sub('On Error Resume Next')).name).toBe('MacroUnsupportedError')
   })

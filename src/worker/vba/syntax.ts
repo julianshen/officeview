@@ -20,6 +20,8 @@ export enum Tag {
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
   Select, Case, Test, EndSelect, Currency, Empty,
 }
+// Stored in a parameter's flags.
+export enum ParamMode { ByVal, Optional, ByRef }
 
 // A module's statements form a linked list. Control nodes point to the next
 // branch/end via jump. Expressions use a/b for children and next for arguments.
@@ -29,6 +31,8 @@ export enum Tag {
 // Test: a = literal, b = optional upper endpoint, c = optional Is operator token.
 // Local / parameter: a = name, b = scalar type. For: a = initializer assignment,
 // b = upper bound, c = optional step. Other statement fields are expression IDs.
+// Parameter: c = default literal, flags = ParamMode. Name: flags = 1 if grouped,
+// which makes an argument a value rather than a variable reference.
 export class Syntax {
 
   private used = 0

@@ -1,5 +1,5 @@
 import { lex } from './lexer'
-import { LIMIT, Syntax, Tag, Token } from './syntax'
+import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
@@ -123,6 +123,7 @@ export class Parser {
         const target = arity[top]
         if (!target) {
           if (w === ',') s.fail('Syntax', 'group', t)
+          if (s.tag[values[size - 1]] === Tag.Name) s.flags[values[size - 1]] = 1
           top--
         } else {
           if (!expecting) argument()
@@ -180,12 +181,15 @@ export class Parser {
     if (this.eat('(') && !this.eat(')')) {
       do {
         const optional = this.eat('optional')
-        if (!optional && tail && s.flags[tail]) s.fail('Syntax', 'required parameter after Optional', this.t)
-        if (!this.eat('byval')) s.fail('Unsupported', 'ByRef parameter', this.t)
+        if (!optional && tail && s.flags[tail] === ParamMode.Optional) s.fail('Syntax', 'required parameter after Optional', this.t)
+        const byVal = this.eat('byval')
+        if (!byVal && (optional || this.word() === 'paramarray')) s.fail('Unsupported', 'ByRef parameter', this.t)
+        // An omitted passing mode means ByRef.
+        if (!byVal) this.eat('byref')
         const param = this.name(), type = this.scalar()
         const id = s.node(Tag.Parameter, param, param, type)
+        s.flags[id] = optional ? ParamMode.Optional : byVal ? ParamMode.ByVal : ParamMode.ByRef
         if (optional) {
-          s.flags[id] = 1
           // Only an omitted Variant has a Missing value.
           if (this.eat('=')) s.c[id] = this.literal(false, 'Optional default')
           else if (s.word(type) !== 'variant') s.fail('Unsupported', 'typed Optional without default', type)
@@ -329,6 +333,10 @@ export class Parser {
       } else {
         if (s.tag[target] !== Tag.Call && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member)
           s.fail('Unsupported', 'statement', t)
+        // Without Call, the parentheses in `Helper (x)` group the argument.
+        if (!call && s.tag[target] === Tag.Call) {
+          for (let a = s.b[target]; a; a = s.next[a]) if (s.tag[a] === Tag.Name) s.flags[a] = 1
+        }
         this.statement(Tag.Invoke, t, target)
       }
     }
