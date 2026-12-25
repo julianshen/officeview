@@ -17,6 +17,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { fetchBytesWithRetry } from './fetch-retry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -162,11 +163,10 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-async function fetchBytes(url: string): Promise<Uint8Array> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
-  return new Uint8Array(await res.arrayBuffer())
-}
+const fetchBytes = (url: string): Promise<Uint8Array> =>
+  fetchBytesWithRetry(url, {
+    onRetry: (reason, attempt, waitMs) => console.log(`  retry ${attempt}: ${reason} for ${url}; waiting ${Math.round(waitMs / 1000)}s`),
+  })
 
 const checkOnly = process.argv.includes('--check')
 mkdirSync(CORPUS_DIR, { recursive: true })
