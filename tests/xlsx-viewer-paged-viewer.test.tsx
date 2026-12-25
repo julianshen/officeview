@@ -231,13 +231,13 @@ describe('S5.4 routing: interactiveSheets mounts the worker-backed viewer for pa
 })
 
 describe('S5.4 bounded worker reads: pending, cancellation and replacement', () => {
-  it('unknown rows paint pending (never blank) until their bounded read lands', async () => {
+  it('unknown rows paint pending (never blank) until their bounded read lands', FIRST_PAINT_TEST, async () => {
     const h = workerHarness(), f = frames()
     // Both the fallback row read and the viewport plan can populate the
     // accessible grid. Keep both pending until the loading assertion.
     h.hold(command => command.kind === 'read' || command.kind === 'viewport')
     const ui = render(<OfficeFile data={workbook()} interactiveSheets viewerWorker={() => h.port} {...internal({ onFrame: f.onFrame })} />)
-    await waitFor(() => expect(f.last()?.pendingTiles ?? 0).toBeGreaterThan(0))
+    await waitFor(() => expect(f.last()?.pendingTiles ?? 0).toBeGreaterThan(0), FIRST_PAINT_WAIT)
     expect(ui.queryByRole('gridcell', { name: /alpha/ })).toBeNull()
     expect(ui.getAllByRole('gridcell', { name: /Loading/ }).length).toBeGreaterThan(0)
     act(() => h.release())

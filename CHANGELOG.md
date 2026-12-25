@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Fixed
+
+- The page viewer now attributes a delayed navigation event to the controller while `goTo` is still waiting for that page.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added
