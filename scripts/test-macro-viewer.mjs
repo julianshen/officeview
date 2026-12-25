@@ -14,6 +14,7 @@ const [bundle] = await build({
 })
 const files = new Map(bundle.output.filter(o => o.type === 'chunk').map(o => ['/' + o.fileName, o.code]))
 const requests = []
+let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
@@ -24,6 +25,7 @@ const server = createServer((req, res) => {
     requests.push(req.method)
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Content-Security-Policy', "default-src 'none'; connect-src 'none'; script-src 'none'; worker-src 'none'")
+    if (holdPreflight && req.method === 'HEAD') return server.emit('preflight', res)
     return res.end(worker)
   }
   if (files.has(req.url)) return res.end(files.get(req.url))
@@ -86,10 +88,61 @@ try {
   await verify(7,10)
   await button('Revoke').click()
   await verify(5,10)
+  assert.deepEqual(requests, Array(4).fill(['HEAD','GET']).flat())
+  const switchTo = name => page.getByRole('combobox', { name: 'Workbook' }).selectOption({ label: name })
+  await button('Enable').click()
+  await button('Toggle notice').click()
+  await page.getByText('Experimental macros require confirmation.').waitFor()
+  assert.equal(await button('Macros').count(), 0)
+  await button('Toggle copy').click()
+  await grid.waitFor()
+  assert.equal(await button('Choose a macro').count(), 0)
+  assert.equal(await button('Review macro for Submit').count(), 0)
+  await button('Toggle copy').click()
+  await button('Toggle notice').click()
+  await button('Choose a macro').waitFor()
+  // The response is deliberately held. An aborted HEAD must close before
+  // the server replies, so a late preflight cannot launch a worker.
+  for (const action of ['Cancel', 'Revoke', 'Replace']) {
+    await button('Review macro for Submit').click()
+    holdPreflight = true
+    const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
+    await button('Run once').click()
+    const [response] = await pending
+    const closed = once(response, 'close', { signal: AbortSignal.timeout(3000) })
+    if (action === 'Replace') await switchTo('signed')
+    else await button(action).click()
+    await closed
+    holdPreflight = false
+    if (action === 'Revoke') await button('Enable').click()
+    if (action === 'Replace') await page.getByText(/Signature present, unverified/).waitFor()
+    await verify(5,10)
+    assert.equal(await button('Run once').count(), 0)
+    assert.equal(await button('Reset to saved values').count(), 0)
+  }
+  assert.deepEqual(requests.slice(8), ['HEAD','HEAD','HEAD'])
+  await button('Review macro for Submit').click()
+  await button('Run once').waitFor()
+  assert.equal(requests.length, 11)
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await verify(7,10)
+  for (const name of ['locked', 'automatic']) {
+    await switchTo(name)
+    await button('Choose a macro').waitFor()
+    await verify(5,10)
+    await button('Choose a macro').click()
+    await page.getByText(/Unavailable. Check workbook restrictions/).waitFor()
+    assert.equal(await button('Run once').count(), 0)
+    assert.equal(await menu.count(), 0)
+  }
+  await switchTo('normal')
+  await button('Choose a macro').waitFor()
+  await verify(5,10)
+  assert.deepEqual(requests.slice(8), ['HEAD','HEAD','HEAD','HEAD','GET'])
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
-  assert.deepEqual(requests, Array(4).fill(['HEAD','GET']).flat())
-  console.log('Passed default-off, button, formula, shape, manual Sub, reset, revocation and original bytes')
+  console.log('Passed button, UDF, shape, Sub, reset, preflight cancellation, source change, opt-out, copy restrictions, signed, locked, automatic and original bytes')
 } catch (error) {
   console.error((await page?.locator('body').innerText())?.slice(0, 700), requests)
   throw error

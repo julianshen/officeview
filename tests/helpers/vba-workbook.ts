@@ -8,15 +8,17 @@ const code = [
   'Sub Clear()', 'Cells(1,1).Value = 9', 'End Sub',
   'Function Tax(ByVal n As Double) As Double', 'Tax = n * 3', 'End Function',
 ].join('\r\n')
-export async function businessWorkbook() {
+export async function businessWorkbook(kind: 'normal' | 'signed' | 'locked' | 'automatic' = 'normal') {
   const bytes = await buildXlsx([{ name: 'Data', rows: [
     { r: 1, cells: [{ ref: 'A1', v: 5 }, { ref: 'B1', formula: 'Tax(A1)', v: 10 }] },
   ] }])
   const zip = await JSZip.loadAsync(bytes)
   const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-  const project = fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, code)
-  return asVariant(bytes, 'xlsm', { parts: {
+  const moduleText = kind === 'automatic' ? ['Auto_Open', 'Workbook_Open', 'Document_Open'].map(name =>
+    'Sub ' + name + '()\r\nCells(1,1).Value = 99\r\nEnd Sub').join('\r\n') : code
+  const project = fixture(kind === 'locked' ? '' : metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, moduleText)
+  return asVariant(bytes, 'xlsm', { signed: kind === 'signed', parts: {
     'xl/vbaProject.bin': project,
     'xl/worksheets/sheet1.xml': sheet.replace('<worksheet ', '<worksheet xmlns:r="' + rel + '" ')
       .replace('</worksheet>', '<drawing r:id="d"/><legacyDrawing r:id="b"/></worksheet>'),
