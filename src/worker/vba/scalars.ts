@@ -1,8 +1,16 @@
+import { checked, fromNumber, product, rounded, toNumber } from './currency'
 import { LIMIT, Syntax } from './syntax'
 
-export enum Kind { Empty, Long, Double, String, Boolean }
+// Variant is a declaration only. Missing is a private, unreadable slot
+// state, observable only through a bound IsMissing(parameter) call.
+export enum Kind { Empty, Long, Double, String, Boolean, Currency, Variant, Missing }
+export function numberKind(raw: string) {
+  return raw.includes('.') || Number(raw) > 2147483647 ? Kind.Double : Kind.Long
+}
 export function scalar(name: string) {
   switch (name) {
+    case 'variant': return Kind.Variant
+    case 'currency': return Kind.Currency
     case 'long': return Kind.Long
     case 'double': return Kind.Double
     case 'string': return Kind.String
@@ -16,6 +24,7 @@ export function scalar(name: string) {
 export class Scalars {
   readonly type: Int32Array
   readonly value: Float64Array
+  private readonly units: BigInt64Array
   private readonly pool: Uint16Array
   private used = 1
   private readonly utf8 = new TextEncoder()
@@ -23,17 +32,40 @@ export class Scalars {
     this.type = s.words(65536)
     const storage = s.words(this.type.length * 2 + 1)
     this.value = new Float64Array(s.memory, storage.byteOffset + (storage.byteOffset % 8), this.type.length)
+    this.units = new BigInt64Array(s.memory, this.value.byteOffset, this.type.length)
     const block = s.words(1024 * 1024)
     this.pool = new Uint16Array(s.memory, block.byteOffset, block.byteLength / 2)
   }
+  amount(slot: number, n: bigint, t: number) {
+    this.s.spend(t)
+    if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)
+    this.units[slot] = checked(this.s, t, n)
+    this.type[slot] = Kind.Currency
+  }
+  // Arithmetic widens Long exactly. Only assignment and CCur convert Double.
+  private money(slot: number, t: number, convert = false) {
+    this.s.spend(t)
+    if (this.type[slot] === Kind.Currency) return this.units[slot]
+    if (this.type[slot] === Kind.Long) return BigInt(this.value[slot]) * 10_000n
+    if (convert && this.type[slot] === Kind.Double) return fromNumber(this.s, t, this.value[slot])
+    return this.s.fail('Unsupported', 'Currency operand', t)
+  }
+  worksheetNumber(slot: number, t: number) {
+    if (this.type[slot] === Kind.Currency) return toNumber(this.s, t, this.money(slot, t))
+    return this.number(slot, t)
+  }
   put(slot: number, kind: Kind, value: number, t: number) {
     if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)
+    if (kind === Kind.Currency) return this.amount(slot, fromNumber(this.s, t, value), t)
     if (!Number.isFinite(value) || (kind === Kind.Long && (value | 0) !== value)) this.s.fail('Runtime', 'overflow', t)
-    this.type[slot] = kind
+    this.type[slot] = kind === Kind.Variant ? Kind.Empty : kind
     this.value[slot] = value
   }
   copy(to: number, from: number, t: number, required?: Kind) {
     const type = this.type[from]
+    if (type === Kind.Missing) this.s.fail('Unsupported', 'missing argument', t)
+    if (required === Kind.Variant) required = undefined
+    if ((required ?? type) === Kind.Currency) return this.amount(to, this.money(from, t, true), t)
     if (required !== undefined && type !== required && !(required === Kind.Double && type === Kind.Long))
       this.s.fail('Unsupported', 'implicit conversion', t)
     this.put(to, required ?? type, this.value[from], t)
@@ -65,7 +97,26 @@ export class Scalars {
   unary(slot: number, t: number) {
     const op = this.s.word(t)
     if (op === 'not') this.put(slot, Kind.Boolean, Number(!this.bool(slot, t)), t)
+    else if (this.type[slot] === Kind.Currency) this.amount(slot, op === '-' ? -this.units[slot] : this.units[slot], t)
     else this.put(slot, this.type[slot], this.number(slot, t) * (op === '-' ? -1 : 1), t)
+  }
+  compare(left: number, right: number, op: string, t: number) {
+    const comparable = (i: number) => {
+      if (this.type[left] === Kind.Currency || this.type[right] === Kind.Currency) return this.money(i, t)
+      if (this.type[i] === Kind.String && this.type[left] === this.type[right]) return this.text(i, t)
+      if (this.type[i] === Kind.Boolean && this.type[left] === this.type[right]) return -this.value[i]
+      return this.number(i, t)
+    }
+    const a = comparable(left), b = comparable(right)
+    switch (op) {
+      case '=': return a === b
+      case '<>': return a !== b
+      case '<': return a < b
+      case '>': return a > b
+      case '<=': return a <= b
+      case '>=': return a >= b
+      default: return this.s.fail('Unsupported', 'comparison', t)
+    }
   }
   binary(slot: number, t: number) {
     const op = this.s.word(t), right = slot + 1
@@ -79,15 +130,16 @@ export class Scalars {
       return this.put(slot, Kind.Boolean, Number(op === 'and' ? a && b : a || b), t)
     }
     if (['=', '<>', '<', '>', '<=', '>='].includes(op)) {
-      const comparable = (i: number) => {
-        if (this.type[i] === Kind.String && this.type[slot] === this.type[right]) return this.text(i, t)
-        if (this.type[i] === Kind.Boolean && this.type[slot] === this.type[right]) return -this.value[i]
-        return this.number(i, t)
+      return this.put(slot, Kind.Boolean, Number(this.compare(slot, right, op, t)), t)
+    }
+    if (this.type[slot] === Kind.Currency || this.type[right] === Kind.Currency) {
+      const a = this.money(slot, t), b = this.money(right, t)
+      switch (op) {
+        case '+': return this.amount(slot, a + b, t)
+        case '-': return this.amount(slot, a - b, t)
+        case '*': return this.amount(slot, product(this.s, t, a, b), t)
+        default: return this.s.fail('Unsupported', 'Currency operator', t)
       }
-      const a = comparable(slot), b = comparable(right)
-      const ok = op === '=' ? a === b : op === '<>' ? a !== b : op === '<' ? a < b :
-        op === '>' ? a > b : op === '<=' ? a <= b : a >= b
-      return this.put(slot, Kind.Boolean, Number(ok), t)
     }
     const a = this.number(slot, t), b = this.number(right, t)
     const kind = op === '/' || this.type[slot] === Kind.Double || this.type[right] === Kind.Double ? Kind.Double : Kind.Long
@@ -108,7 +160,20 @@ export class Scalars {
       return n
     }
     switch (name) {
-      case 'abs': return this.put(slot, this.type[slot], Math.abs(this.number(slot, t)), t)
+      case 'isempty': return this.put(slot, Kind.Boolean, Number(this.type[slot] === Kind.Empty), t)
+      case 'ccur': return this.amount(slot, this.money(slot, t, true), t)
+      case 'round': {
+        if (this.type[slot] !== Kind.Currency || (count === 2 && this.type[slot + 1] !== Kind.Long))
+          this.s.fail('Unsupported', 'Round arguments', t)
+        const places = count === 2 ? this.value[slot + 1] : 0
+        return this.amount(slot, rounded(this.s, t, this.units[slot], places), t)
+      }
+      case 'abs':
+        if (this.type[slot] === Kind.Currency) {
+          const n = this.units[slot]
+          return this.amount(slot, n < 0n ? -n : n, t)
+        }
+        return this.put(slot, this.type[slot], Math.abs(this.number(slot, t)), t)
       case 'int': return this.put(slot, this.type[slot], Math.floor(this.number(slot, t)), t)
       case 'fix': return this.put(slot, this.type[slot], Math.trunc(this.number(slot, t)), t)
       case 'len': return this.put(slot, Kind.Long, this.text(slot, t).length, t)

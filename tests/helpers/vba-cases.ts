@@ -1,0 +1,502 @@
+import JSZip from 'jszip'
+import { asVariant } from '../../src/testdata/macro-fixtures'
+import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
+import { fixture, metadata } from './vba-fixture'
+
+// D1–D5 acceptance workbooks. Expected values were written from the
+// plan and the VBA language rules before any implementation ran. Correct an
+// expectation only with evidence about VBA, never to agree with the worker.
+
+export type CellValue = string | number | boolean
+export type Cells = Readonly<Record<string, CellValue>>
+export interface VbaCase {
+  /** Unique, e.g. `B1-code-a`. */
+  id: string
+  /** Inputs of one workflow count once for coverage. */
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7'
+  /** The procedure to select in module `Book`. */
+  entry: string
+  /** Sub: the button's accessible label. Function: the cell to select. */
+  target: { button: string } | { cell: string }
+  source: string
+  /** Every populated cell of sheet `Data`. A formula cell holds its saved value. */
+  input: Cells
+  formulas: Readonly<Record<string, string>>
+  /** Only the cells that the confirmed action changes. */
+  changes: Cells
+  /** Every populated cell afterwards, untouched controls included. */
+  expected: Cells
+}
+
+/** Conditions shared by every case. Numbers compare exactly. */
+export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', dateSystem: '1900', tolerance: 0 })
+
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source'> & { formulas?: VbaCase['formulas'] }
+const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
+function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
+  return Object.freeze({
+    ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
+    input: Object.freeze(input), changes: Object.freeze(changes), expected: Object.freeze({ ...input, ...changes }),
+  })
+}
+
+const shipping: Workflow = {
+  workflow: 'B1', entry: 'ShipOrder', target: { button: 'Ship order' },
+  source: lines(
+    'Sub ShipOrder()',
+    'Dim code As String',
+    'code = Range("A2").Value',
+    'Select Case code',
+    'Case "A", "B"',
+    'Range("B2").Value = "Ground"',
+    'Case Else',
+    'Range("B2").Value = "Review"',
+    'End Select',
+    'End Sub',
+  ),
+}
+const order = (code: string): Cells => ({ A1: 'Product', B1: 'Shipping', C1: 'Quantity', A2: code, B2: 'Pending', C2: 12 })
+
+// The overlap makes order observable: 100 is in the range and equals the later
+// literal. The helper counts how often the selector is evaluated.
+const reconciliation: Workflow = {
+  workflow: 'B2', entry: 'Reconcile', target: { button: 'Reconcile' },
+  source: lines(
+    'Sub Reconcile()',
+    'Select Case Amount()',
+    'Case 90 To 110',
+    'Range("B2").Value = "Range"',
+    'Case 100',
+    'Range("B2").Value = "Exact"',
+    'Case Is > 110',
+    'Range("B2").Value = "Over"',
+    'Case Else',
+    'Range("B2").Value = "Under"',
+    'End Select',
+    'End Sub',
+    'Function Amount() As Double',
+    'Range("C2").Value = Range("C2").Value + 1',
+    'Amount = Range("A2").Value',
+    'End Function',
+  ),
+}
+const ledger = (amount: number): Cells => ({ A1: 'Amount', B1: 'Result', C1: 'Reads', D1: 'Batch', A2: amount, B2: 'Open', C2: 4, D2: 71 })
+
+// Column C is written after the inner End Select, inside the outer selection.
+// E2 is the loop counter after the loop: the row of an early exit, else 7.
+const batch: Workflow = {
+  workflow: 'B3', entry: 'Pack', target: { button: 'Pack batch' },
+  source: lines(
+    'Sub Pack()',
+    'Dim i As Long',
+    'Dim n As Long',
+    'Dim s As String',
+    'For i = 2 To 6',
+    'Select Case i',
+    'Case 2 To 6',
+    's = Cells(i, 1).Value',
+    'Select Case s',
+    'Case "ship"',
+    'n = n + 1',
+    'Cells(i, 2).Value = "Done"',
+    'Case "stop"',
+    'Exit For',
+    'End Select',
+    'Cells(i, 3).Value = i',
+    'End Select',
+    'Next i',
+    'Range("D2").Value = n',
+    'Range("E2").Value = i',
+    'End Sub',
+  ),
+}
+const queue = (...actions: [string, string, string, string, string]): Cells => ({
+  A1: 'Action', B1: 'State', C1: 'Row', D1: 'Packed', E1: 'Last',
+  ...Object.fromEntries(actions.flatMap((action, i) => [['A' + (i + 2), action], ['B' + (i + 2), 'Open'], ['C' + (i + 2), 0]])),
+  D2: 99, E2: 99,
+})
+
+// Saved values are deliberately wrong, so an unchanged cell cannot pass as a
+// calculated one. C2 depends on the result and must keep its stale value.
+const discount: Workflow = {
+  workflow: 'F1', entry: 'TierDiscount', target: { cell: 'B2' }, formulas: { B2: 'TierDiscount(A2)', C2: 'A2*B2' },
+  source: lines(
+    'Function TierDiscount(ByVal qty As Double) As Double',
+    'Select Case qty',
+    'Case Is < 10',
+    'TierDiscount = 0',
+    'Case 10 To 19',
+    'TierDiscount = 0.05',
+    'Case Else',
+    'TierDiscount = 0.1',
+    'End Select',
+    'End Function',
+  ),
+}
+const quantity = (qty: number): Cells => ({ A1: 'Quantity', B1: 'Discount', C1: 'Rebate', A2: qty, B2: -1, C2: -50 })
+
+const classifier: Workflow = {
+  workflow: 'F2', entry: 'RiskBand', target: { cell: 'B2' }, formulas: { B2: 'RiskBand(A2)', C2: 'LEN(B2)' },
+  source: lines(
+    'Function RiskBand(ByVal score As Double) As String',
+    'RiskBand = "Unrated"',
+    'Select Case score',
+    'Case 1, 2, 3',
+    'RiskBand = "Low"',
+    'Case 4 To 6',
+    'RiskBand = "Medium"',
+    'End Select',
+    'End Function',
+  ),
+}
+const score = (value: number): Cells => ({ A1: 'Score', B1: 'Band', C1: 'Total', A2: value, B2: 'Stale', C2: 99 })
+
+// The left operand `ok` must survive a helper with its own selection. The text
+// "True" is both an input and a result, and neither may become a Boolean.
+const approval: Workflow = {
+  workflow: 'F3', entry: 'Approval', target: { cell: 'C2' }, formulas: { C2: 'Approval(A2,B2)' },
+  source: lines(
+    'Function Approval(ByVal ok As Boolean, ByVal code As String) As String',
+    'Select Case ok = Known(code)',
+    'Case False',
+    'Approval = "Mismatch"',
+    'Case True',
+    'If Known(code) Then',
+    'Approval = "True"',
+    'Else',
+    'Approval = "False"',
+    'End If',
+    'End Select',
+    'End Function',
+    'Function Known(ByVal code As String) As Boolean',
+    'Select Case code',
+    'Case "True"',
+    'Known = True',
+    'End Select',
+    'End Function',
+  ),
+}
+const request = (ok: boolean, code: string): Cells => ({ A1: 'Approved', B1: 'Code', C1: 'Status', D1: 'Batch', A2: ok, B2: code, C2: 'Stale', D2: true })
+
+const invoice: Workflow = {
+  workflow: 'B4', entry: 'InvoiceTax', target: { button: 'Invoice tax' },
+  source: lines(
+    'Sub InvoiceTax()',
+    'Dim price As Currency',
+    'Dim qty As Currency',
+    'Dim net As Currency',
+    'Dim rate As Currency',
+    'Dim tax As Currency',
+    'Dim total As Currency',
+    'price = CCur(Range("A2").Value)',
+    'qty = CCur(Range("B2").Value)',
+    'net = price * qty',
+    'If net >= 1000@ Then',
+    'rate = 0.1@',
+    'Else',
+    'rate = 0.07@',
+    'End If',
+    'tax = Round(net * rate, 2)',
+    'total = net + tax + 15',
+    'Range("C2").Value = tax',
+    'Range("D2").Value = total',
+    'Range("E2").Value = total - 50@',
+    'End Sub',
+  ),
+}
+const invoiceInput = (price: number, qty: number): Cells => ({ A2: price, B2: qty, C2: -1, D2: -1, E2: -1, F2: 7 })
+
+const fee: Workflow = {
+  workflow: 'F4', entry: 'InvoiceFee', target: { cell: 'B2' }, formulas: { B2: 'InvoiceFee(A2)', C2: 'A2+B2' },
+  source: lines(
+    'Function InvoiceFee(ByVal qty As Double) As Currency',
+    'Dim units As Currency',
+    'Dim fee As Currency',
+    'units = CCur(qty)',
+    'fee = Round(units * 0.125@, 2)',
+    'If Abs(units) >= 10@ Then',
+    'fee = fee - 1',
+    'End If',
+    'InvoiceFee = fee',
+    'End Function',
+  ),
+}
+const feeInput = (qty: number): Cells => ({ A2: qty, B2: -1, C2: -99, D2: 5 })
+
+const quote: Workflow = {
+  workflow: 'B5', entry: 'Quote', target: { button: 'Quote' }, formulas: { E2: 'A2*2' },
+  source: lines(
+    'Sub Quote()',
+    'Dim a As Currency',
+    'a = CCur(Range("A2").Value)',
+    'Range("B2").Value = Total(a)',
+    'Range("C2").Value = Total(a, 0.2@)',
+    'Range("D2").Value = Total(a, 0.2@, 3)',
+    'End Sub',
+    'Private Function Total(ByVal a As Currency, Optional ByVal r As Variant, Optional ByVal n As Long = 2, Optional ByVal k As Variant = -2) As Currency',
+    'Dim d As Currency',
+    'If IsMissing(r) Then',
+    'd = 0.1@',
+    'Else',
+    'd = CCur(r)',
+    'End If',
+    'Total = (a - a * d) * n + CCur(k)',
+    'End Function',
+  ),
+}
+const quoteInput = (amount: number): Cells => ({ A2: amount, B2: -1, C2: -1, D2: -1, E2: -99, F2: 7 })
+
+const feeSource = lines(
+  'Function Fee(ByVal qty As Double, Optional ByVal pct As Variant) As Variant',
+  'Dim rate As Variant',
+  'Dim net As Currency',
+  'rate = Band(qty)',
+  'If IsEmpty(rate) Then',
+  'rate = 0.5@',
+  'End If',
+  'If IsMissing(pct) Then',
+  'pct = 10',
+  'End If',
+  'net = Round(CCur(qty) * CCur(rate), 2)',
+  'Fee = net + Round(net * CCur(pct) * 0.01@, 2)',
+  'End Function',
+  'Private Function Band(ByVal q As Double) As Variant',
+  'If q >= 10 Then',
+  'Band = 0.4@',
+  'End If',
+  'End Function',
+)
+const feeOmitted: Workflow = {
+  workflow: 'F5', entry: 'Fee', target: { cell: 'C2' }, formulas: { C2: 'Fee(A2)', D2: 'C2*2' }, source: feeSource,
+}
+const feeSupplied: Workflow = {
+  workflow: 'F5', entry: 'Fee', target: { cell: 'C2' }, formulas: { C2: 'Fee(A2,B2)', D2: 'C2*2' }, source: feeSource,
+}
+const optionalFeeInput = (qty: number, pct: number): Cells => ({ A2: qty, B2: pct, C2: -1, D2: -99, E2: 5 })
+
+const payment: Workflow = {
+  workflow: 'B6', entry: 'Allocate', target: { button: 'Allocate payment' }, formulas: { E2: 'C2+D2' },
+  source: lines(
+    'Sub Allocate()',
+    'Dim balance As Currency',
+    'Dim paid As Currency',
+    'balance = CCur(Cells(2,1).Value)',
+    'Call ApplyCap(balance, paid, CCur(Cells(2,2).Value))',
+    'Cells(2,3).Value = balance',
+    'Cells(2,4).Value = paid',
+    'End Sub',
+    'Private Sub ApplyCap(ByRef due As Currency, applied As Currency, ByVal cap As Currency)',
+    'If due < cap Then',
+    'applied = due',
+    'Else',
+    'applied = cap',
+    'End If',
+    'due = due - applied',
+    'End Sub',
+  ),
+}
+const paymentInput = (amount: number, cap: number): Cells => ({ A2: amount, B2: cap, C2: -1, D2: -1, E2: -99, F2: 7 })
+
+const settlement: Workflow = {
+  workflow: 'F6', entry: 'Settlement', target: { cell: 'B2' }, formulas: { B2: 'Settlement(A2)', C2: 'B2*2' },
+  source: lines(
+    'Function Settlement(ByVal gross As Currency) As Currency',
+    'Dim fee As Currency',
+    'Dim ok As Boolean',
+    'ok = Compute(gross, fee)',
+    'If ok Then',
+    'Settlement = gross - fee',
+    'Else',
+    'Settlement = gross',
+    'End If',
+    'End Function',
+    'Private Function Compute(ByVal n As Currency, ByRef cost As Currency) As Boolean',
+    'cost = Round(n * 0.025@, 2)',
+    'Compute = n > 0@',
+    'End Function',
+  ),
+}
+const settlementInput = (amount: number): Cells => ({ A2: amount, B2: -1, C2: -99, D2: 3 })
+
+// Load the whole batch before computing net receipts so overlapping array
+// slots would corrupt an earlier row. D2 keeps its saved total.
+const receipts: Workflow = {
+  workflow: 'B7', entry: 'NetReceipts', target: { button: 'Net receipts' }, formulas: { D2: 'C2+C3+C4' },
+  source: lines(
+    'Sub NetReceipts()',
+    'Dim cash(-1 To 1, 1 To 2) As Currency',
+    'Dim i As Long',
+    'Dim j As Long',
+    'For i = LBound(cash) To UBound(cash)',
+    'For j = LBound(cash, 2) To UBound(cash, 2)',
+    'cash(i, j) = CCur(Cells(i + 3, j).Value)',
+    'Next j',
+    'Next i',
+    'For i = LBound(cash, 1) To UBound(cash, 1)',
+    'Cells(i + 3, 3).Value = cash(i, 1) - cash(i, 2)',
+    'Next i',
+    'End Sub',
+  ),
+}
+const receiptsInput = (sales: [number, number, number], refunds: [number, number, number]): Cells => ({
+  A1: 'Sales', B1: 'Refunds', C1: 'Net', D1: 'Total', E1: 'Batch',
+  A2: sales[0], B2: refunds[0], C2: -1, D2: -99, E2: 7,
+  A3: sales[1], B3: refunds[1], C3: -1,
+  A4: sales[2], B4: refunds[2], C4: -1,
+})
+
+// The highest qualifying tier sets the price for every unit in the order.
+const tierPrice: Workflow = {
+  workflow: 'F7', entry: 'VolumePrice', target: { cell: 'B2' }, formulas: { B2: 'VolumePrice(A2)', C2: 'B2+5' },
+  source: lines(
+    'Function VolumePrice(ByVal qty As Long) As Currency',
+    'Dim minimum(1 To 3) As Long',
+    'Dim unitPrice(1 To 3) As Currency',
+    'Dim i As Long',
+    'minimum(1) = 1',
+    'minimum(2) = 10',
+    'minimum(3) = 50',
+    'unitPrice(1) = 2.5@',
+    'unitPrice(2) = 2.3@',
+    'unitPrice(3) = 2.1@',
+    'For i = LBound(minimum) To UBound(minimum)',
+    'If qty >= minimum(i) Then',
+    'VolumePrice = qty * unitPrice(i)',
+    'End If',
+    'Next i',
+    'End Function',
+  ),
+}
+const tierInput = (qty: number): Cells => ({
+  A1: 'Units', B1: 'Subtotal', C1: 'With shipping', A2: qty, B2: -1, C2: -99,
+})
+
+export const VBA_CASES: readonly VbaCase[] = Object.freeze([
+  define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
+  define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
+  define(shipping, 'unknown', order('Z'), { B2: 'Review' }),
+  // Module default is Option Compare Binary.
+  define(shipping, 'lowercase', order('a'), { B2: 'Review' }),
+
+  define(reconciliation, 'overlap', ledger(100), { B2: 'Range', C2: 5 }),
+  define(reconciliation, 'over', ledger(125), { B2: 'Over', C2: 5 }),
+  define(reconciliation, 'fallback', ledger(40), { B2: 'Under', C2: 5 }),
+
+  define(batch, 'loop-exit', queue('ship', 'hold', 'ship', 'stop', 'ship'),
+    { B2: 'Done', C2: 2, C3: 3, B4: 'Done', C4: 4, D2: 2, E2: 5 }),
+  define(batch, 'complete', queue('ship', 'hold', 'ship', 'hold', 'ship'),
+    { B2: 'Done', C2: 2, C3: 3, B4: 'Done', C4: 4, C5: 5, B6: 'Done', C6: 6, D2: 3, E2: 7 }),
+
+  define(discount, '9', quantity(9), { B2: 0 }),
+  define(discount, '10', quantity(10), { B2: 0.05 }),
+  define(discount, '19', quantity(19), { B2: 0.05 }),
+  define(discount, '20', quantity(20), { B2: 0.1 }),
+
+  define(classifier, 'no-match', score(7), { B2: 'Unrated' }),
+  define(classifier, 'list', score(2), { B2: 'Low' }),
+
+  define(approval, 'both-true', request(true, 'True'), { C2: 'True' }),
+  define(approval, 'both-false', request(false, 'Other'), { C2: 'False' }),
+  define(approval, 'mismatch', request(false, 'True'), { C2: 'Mismatch' }),
+
+  define(invoice, 'bulk-tie-down', invoiceInput(200.01, 5), { C2: 100, D2: 1115.05, E2: 1065.05 }),
+  define(invoice, 'bulk-tie-up', invoiceInput(200.03, 5), { C2: 100.02, D2: 1115.17, E2: 1065.17 }),
+  define(invoice, 'threshold', invoiceInput(200, 5), { C2: 100, D2: 1115, E2: 1065 }),
+  define(invoice, 'small-tie-even', invoiceInput(175.1, 5), { C2: 61.28, D2: 951.78, E2: 901.78 }),
+  define(invoice, 'small-tie-odd', invoiceInput(166.5, 5), { C2: 58.28, D2: 905.78, E2: 855.78 }),
+  define(invoice, 'credit-tie-even', invoiceInput(-175.1, 5), { C2: -61.28, D2: -921.78, E2: -971.78 }),
+  define(invoice, 'credit-tie-odd', invoiceInput(-166.5, 5), { C2: -58.28, D2: -875.78, E2: -925.78 }),
+
+  define(fee, 'tie-even-down', feeInput(1), { B2: 0.12 }),
+  define(fee, 'tie-even-up', feeInput(3), { B2: 0.38 }),
+  define(fee, 'tie-six', feeInput(5), { B2: 0.62 }),
+  define(fee, 'tie-eight', feeInput(7), { B2: 0.88 }),
+  define(fee, 'bulk', feeInput(10), { B2: 0.25 }),
+  define(fee, 'credit-tie', feeInput(-3), { B2: -0.38 }),
+  define(fee, 'credit-bulk', feeInput(-11), { B2: -2.38 }),
+
+  define(quote, 'plain', quoteInput(50), { B2: 88, C2: 78, D2: 118 }),
+  define(quote, 'fraction', quoteInput(19.95), { B2: 33.91, C2: 29.92, D2: 45.88 }),
+  define(quote, 'credit', quoteInput(-19.95), { B2: -37.91, C2: -33.92, D2: -49.88 }),
+  define(quote, 'tiny', quoteInput(0.05), { B2: -1.91, C2: -1.92, D2: -1.88 }),
+
+  define(feeOmitted, 'tie-down', optionalFeeInput(2.5, 15), { C2: 1.37 }),
+  define(feeOmitted, 'bulk', optionalFeeInput(12, 15), { C2: 5.28 }),
+  define(feeOmitted, 'credit-tie', optionalFeeInput(-2.5, 15), { C2: -1.37 }),
+
+  define(feeSupplied, 'fifteen', optionalFeeInput(4, 15), { C2: 2.3 }),
+  define(feeSupplied, 'zero', optionalFeeInput(12, 0), { C2: 4.8 }),
+  define(feeSupplied, 'negative', optionalFeeInput(12, -25), { C2: 3.6 }),
+
+  define(payment, 'partial', paymentInput(120.25, 35.15), { C2: 85.1, D2: 35.15 }),
+  define(payment, 'full', paymentInput(120, 120), { C2: 0, D2: 120 }),
+  define(payment, 'unused', paymentInput(19.95, 30), { C2: 0, D2: 19.95 }),
+  define(payment, 'zero', paymentInput(7.125, 0), { C2: 7.125, D2: 0 }),
+
+  define(settlement, 'ordinary', settlementInput(99.99), { B2: 97.49 }),
+  define(settlement, 'tie-even', settlementInput(5), { B2: 4.88 }),
+  define(settlement, 'tie-odd', settlementInput(15), { B2: 14.62 }),
+  define(settlement, 'refund', settlementInput(-30), { B2: -30 }),
+
+  define(receipts, 'ordinary', receiptsInput([125, 80, 49], [5, 12, 3]), { C2: 120, C3: 68, C4: 46 }),
+  define(receipts, 'cents', receiptsInput([19.95, 8.04, 3.5], [0.05, 1.99, 0.75]), { C2: 19.9, C3: 6.05, C4: 2.75 }),
+  define(receipts, 'refunds', receiptsInput([0, 10, 4], [7, 12.5, 4.25]), { C2: -7, C3: -2.5, C4: -0.25 }),
+  define(receipts, 'offset', receiptsInput([15, 0, 20], [15, 20, 0]), { C2: 0, C3: -20, C4: 20 }),
+
+  define(tierPrice, 'zero', tierInput(0), { B2: 0 }),
+  define(tierPrice, '9', tierInput(9), { B2: 22.5 }),
+  define(tierPrice, '10', tierInput(10), { B2: 23 }),
+  define(tierPrice, '49', tierInput(49), { B2: 112.7 }),
+  define(tierPrice, '50', tierInput(50), { B2: 105 }),
+])
+
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+// JSZip stores the UTC fields, so the bytes do not depend on the time zone.
+const ZIP_DATE = new Date(Date.UTC(2026, 0, 1))
+
+function rowsOf(item: VbaCase, strings: string[]) {
+  const rows = new Map<number, XlsxCellSpec[]>()
+  for (const ref of Object.keys(item.input).sort()) {
+    const value = item.input[ref], r = Number(ref.slice(1)), formula = item.formulas[ref]
+    const cell: XlsxCellSpec = { ref, ...(formula === undefined ? {} : { formula }) }
+    if (typeof value === 'number') cell.v = value
+    else if (typeof value === 'boolean') Object.assign(cell, { t: 'b', v: Number(value) })
+    else if (formula !== undefined) Object.assign(cell, { t: 'str', v: value })
+    else {
+      if (!strings.includes(value)) strings.push(value)
+      Object.assign(cell, { t: 's', v: strings.indexOf(value) })
+    }
+    rows.set(r, [...rows.get(r) ?? [], cell])
+  }
+  return [...rows].sort(([a], [b]) => a - b).map(([r, cells]) => ({ r, cells }))
+}
+
+/** The case as an XLSM. The same case always gives the same bytes. */
+export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
+  const strings: string[] = []
+  const rows = rowsOf(item, strings)
+  const base = await buildXlsx([{ name: CASE_CONTEXT.sheet, rows }], strings)
+  const parts: Record<string, string | Uint8Array> = {
+    'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, item.source),
+  }
+  if ('button' in item.target) {
+    const path = 'xl/worksheets/sheet1.xml'
+    const sheet = await (await JSZip.loadAsync(base)).file(path)!.async('string')
+    parts[path] = sheet.replace('<worksheet ', `<worksheet xmlns:r="${REL}" `)
+      .replace('</worksheet>', '<legacyDrawing r:id="b"/></worksheet>')
+    parts['xl/worksheets/_rels/sheet1.xml.rels'] = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      `<Relationship Id="b" Type="${REL}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/></Relationships>`
+    parts['xl/drawings/vmlDrawing1.vml'] = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">' +
+      `<v:shape id="${item.target.button}" style="position:absolute;margin-left:20pt;margin-top:120pt;width:90pt;height:24pt">` +
+      `<x:ClientData ObjectType="Button"><x:FmlaMacro>[0]!${item.entry}</x:FmlaMacro></x:ClientData></v:shape></xml>`
+  }
+  const source = await JSZip.loadAsync(await asVariant(base, 'xlsm', {
+    parts, contentTypes: '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>',
+  }))
+  const zip = new JSZip()
+  for (const path of Object.keys(source.files).sort()) {
+    if (!source.files[path].dir) zip.file(path, await source.files[path].async('uint8array'), { date: ZIP_DATE, createFolders: false })
+  }
+  // Stored, not deflated: the bytes do not depend on the compressor's version.
+  return zip.generateAsync({ type: 'uint8array', compression: 'STORE', platform: 'DOS' })
+}

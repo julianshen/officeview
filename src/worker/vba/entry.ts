@@ -1,5 +1,6 @@
 // Dedicated module worker only. Nothing is exported to the viewer bundle.
 import { Syntax, MacroError, LIMIT } from './syntax'
+import { Excel } from './excel'
 import { Parser } from './parser'
 import { Program } from './program'
 import { interpret } from './machine'
@@ -46,10 +47,8 @@ function execute(memory: ArrayBuffer) {
   const parser = new Parser(s)
   for (let i = 0; i < count; i++) parser.module(input.data(LIMIT.source))
   const values = new Scalars(s)
-  const program = new Program(s, kind === 1)
-  const entry = program.bind(index, name)
   const argc = input.uint()
-  if (argc !== program.params[entry]) s.fail('Unsupported', 'argument count')
+  if (argc > 64) s.fail('Unsupported', 'argument count')
   for (let a = 0; a < argc; a++) {
     const value = input.value()
     if (typeof value === 'string') values.string(a, value, 0)
@@ -57,26 +56,34 @@ function execute(memory: ArrayBuffer) {
     else if (typeof value === 'number') values.put(a, (value | 0) === value ? Kind.Long : Kind.Double, value, 0)
     else s.fail('Unsupported', 'empty argument')
   }
+  const excel = kind === 0 ? new Excel(s, values, input) : undefined
   input.done()
+  const program = new Program(s, kind === 1, excel)
+  const entry = program.bind(index, name)
+  if (argc < program.required[entry] || argc > program.params[entry]) s.fail('Unsupported', 'argument count')
   output.write(0)
   let messages = 0
-  interpret(program, values, entry, {
+  interpret(program, values, entry, argc, {
     message(text, t) {
       if (++messages > 8 || text.length > 1024 || new TextEncoder().encode(text).length > 1024) s.fail('Limit', 'messages', t)
       output.write(1)
       output.string(text, 1024)
     },
-    member() { s.fail('Unsupported', 'member') },
-    assign() { s.fail('Unsupported', 'write') },
+    member(id, op, slot) { excel!.member(id, op, slot) },
+    assign(target, source, t) { excel!.assign(target, source, t) },
   })
   output.write(0)
-  const result = values.value[0]
   switch (values.type[0]) {
-    case Kind.Empty: output.scalar(null); break
-    case Kind.Boolean: output.scalar(!!result); break
+    case Kind.Empty:
+      if (kind === 1) s.fail('Unsupported', 'empty function result', s.token[entry])
+      output.scalar(null)
+      break
+    case Kind.Boolean: output.scalar(!!values.value[0]); break
     case Kind.String: output.scalar(values.text(0, 0)); break
-    default: output.scalar(result)
+    default: output.scalar(values.worksheetNumber(0, 0))
   }
+  if (excel) excel.publish(output)
+  else output.write(0)
   output.finish()
 }
 

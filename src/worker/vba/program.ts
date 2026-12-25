@@ -1,43 +1,63 @@
-import { LIMIT, Syntax, Tag } from './syntax'
-import { scalar } from './scalars'
+import { currencyLiteral, fromNumber } from './currency'
+import { LIMIT, ParamMode, Syntax, Tag } from './syntax'
+import { Kind, numberKind, scalar } from './scalars'
 
 export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
-const builtins = new Map([['abs', 1], ['int', 1], ['fix', 1], ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1]])
+export enum ArrayOp { Read, Write, Lower, Upper }
+const builtins = new Map([
+  ['lbound', 1], ['ubound', 1],
+  ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['round', 1], ['int', 1], ['fix', 1],
+  ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
+])
 export interface Adapter {
+  // A declared identifier must never silently acquire a host capability.
+  reserves(name: string): boolean
   // Return a positive closed operation ID and append only the arguments.
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void): number
 }
 
-// Validate all procedures before dispatch, including dead branches. Every
+// Validate reachable procedures before dispatch, including dead branches. Every
 // executable expression has a postorder list, so nested calls resume without
 // recursion. No bytecode or JS is generated from source.
 export class Program {
   readonly locals: Int32Array
   readonly count: Int32Array
   readonly slot: Int32Array
+  // For array operations, point to the declaration. Its count is the
+  // checked element count and its slot holds the frame-local base address.
+  readonly array: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
   readonly begin: Int32Array
   readonly after: Int32Array
   readonly params: Int32Array
+  readonly required: Int32Array
   private readonly declarations: Int32Array
   private readonly todo: Int32Array
   private readonly args: Int32Array
+  private readonly reachable: Int32Array
+  private readonly queue: Int32Array
+  private end = 0
   private proc = 0
   private variables = 0
+  private elements = 0
   private last = 0
   constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
     const table = () => s.words(LIMIT.nodes + 1)
+    this.reachable = table()
+    this.queue = table()
     this.locals = table()
     this.count = table()
     this.slot = table()
+    this.array = table()
     this.callee = table()
     this.member = table()
     this.begin = table()
     this.after = table()
     this.params = table()
+    this.required = table()
     this.declarations = s.words(LOCALS)
     this.todo = s.words(STACK)
     this.args = s.words(64)
@@ -54,37 +74,121 @@ export class Program {
     const name = this.s.word(t)
     for (let i = 1; i <= this.variables; i++) {
       this.s.spend(t)
-      if (this.s.word(this.declarations[i]) === name) return i
+      if (this.s.word(this.s.a[this.declarations[i]]) === name) return i
     }
     return 0
   }
+  private reserved(name: string) {
+    return builtins.has(name) || name === 'msgbox' || this.adapter?.reserves(name)
+  }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
-    if (this.local(t) || builtins.has(s.word(t)) || s.word(t) === 'msgbox' || (id !== this.proc && this.resolve(t)))
+    if (s.tag[id] === Tag.Local && s.c[id]) {
+      let size = 1
+      for (let d = s.c[id]; d; d = s.next[d]) {
+        s.spend(s.token[d])
+        const extent = s.b[d] - s.a[d] + 1
+        if (extent < 1 || extent > 4096 || size * extent > 4096 - this.elements)
+          s.fail('Limit', 'array elements', s.token[d])
+        size *= extent
+      }
+      this.elements += size
+      this.count[id] = size
+      this.array[id] = id
+    }
+    if (this.local(t) || this.reserved(s.word(t)) || (id !== this.proc && this.resolve(t)))
       s.fail('Unsupported', 'ambiguous declaration', t)
     if (++this.variables >= LOCALS) s.fail('Limit', 'locals', t)
-    this.declarations[this.variables] = t
+    this.declarations[this.variables] = id
     this.slot[id] = this.variables
     this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
+    if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
+  }
+  // The positive magnitude of the smallest Long is a Double in isolation.
+  // Recognize it in signed defaults and array subscripts.
+  minimumLong(root: number) {
+    const s = this.s
+    return s.tag[root] === Tag.Unary && s.word(s.token[root]) === '-' &&
+      s.tag[s.a[root]] === Tag.Number && /^0*2147483648$/.test(s.raw(s.token[s.a[root]]))
+  }
+  // The parser limits defaults to scalar literals with an optional sign.
+  // Validate even when an explicit argument overrides the default.
+  private checkDefault(param: number) {
+    const s = this.s, root = s.c[param], id = s.tag[root] === Tag.Unary ? s.a[root] : root
+    const t = s.token[id], tag = s.tag[id], type = this.locals[param]
+    const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
+      tag === Tag.Text ? Kind.String : Kind.Boolean
+    s.spend(t)
+    if (type === Kind.Long && this.minimumLong(root)) return
+    if (kind === Kind.Currency) currencyLiteral(s, t)
+    if (tag === Tag.Number) {
+      const n = Number(s.raw(t))
+      if (n > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', t)
+      if (type === Kind.Currency) fromNumber(s, t, s.word(s.token[root]) === '-' ? -n : n)
+    }
+    if (type !== Kind.Variant && type !== kind && !(type === Kind.Double && kind === Kind.Long) &&
+        !(type === Kind.Currency && (kind === Kind.Long || kind === Kind.Double)))
+      s.fail('Unsupported', 'Optional default type', t)
+  }
+  // Validate actuals while the caller's declarations are in scope. The
+  // callee might not have been bound yet, so read its declared type directly.
+  // Only ByVal expressions belong on the value stack. Keep the full argument
+  // list linked in the AST so enter() can resolve the original variable slots.
+  private bindArguments(proc: number, count: number) {
+    const s = this.s
+    let param = s.b[proc], values = 0
+    for (let i = 0; i < count; i++, param = s.next[param]) {
+      if (s.flags[param] !== ParamMode.ByRef) {
+        this.args[values++] = this.args[i]
+        continue
+      }
+      const arg = this.args[i], t = s.token[arg]
+      s.spend(t)
+      const local = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(t) : 0
+      const decl = this.declarations[local]
+      if (!local || this.array[decl] || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
+        s.fail('Unsupported', 'ByRef argument', t)
+      if (this.locals[decl] !== scalar(s.word(s.b[param]))) s.fail('Unsupported', 'ByRef type', t)
+      this.slot[arg] = local
+    }
+    return values
+  }
+  private enqueue(p: number) {
+    if (this.reachable[p]) return
+    this.reachable[p] = 1
+    this.queue[this.end++] = p
   }
   bind(module: number, name: string) {
     const s = this.s
     let entry = 0
     for (let p = s.first; p; p = s.next[s.jump[p]]) {
       const t = s.a[p]
-      if (this.resolve(t) !== p || builtins.has(s.word(t)) || s.word(t) === 'msgbox')
+      if (this.resolve(t) !== p || this.reserved(s.word(t)))
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
-      for (let a = s.b[p]; a; a = s.next[a]) this.params[p]++
+      for (let a = s.b[p]; a; a = s.next[a]) {
+        s.spend(s.token[a])
+        if (p === entry && s.flags[a] === ParamMode.ByRef) s.fail('Unsupported', 'ByRef entry', s.token[a])
+        if (s.flags[a] !== ParamMode.Optional) this.required[p]++
+        this.params[p]++
+      }
       if (this.params[p] > this.args.length) s.fail('Limit', 'parameters', t)
     }
     if (!entry || !!s.c[entry] !== this.pure || (!this.pure && this.params[entry]))
       s.fail('Unsupported', 'entry point')
-    for (let p = s.first; p; p = s.next[s.jump[p]]) {
+    // Unrelated button procedures may use the workbook even when the
+    // selected function is pure. Validate every branch of every callee.
+    this.enqueue(entry)
+    for (let cursor = 0; cursor < this.end; cursor++) {
+      const p = this.queue[cursor]
       this.proc = p
       this.variables = 0
+      this.elements = 0
       if (s.c[p]) this.declare(p)
-      for (let a = s.b[p]; a; a = s.next[a]) this.declare(a)
+      for (let a = s.b[p]; a; a = s.next[a]) {
+        this.declare(a)
+        if (s.c[a]) this.checkDefault(a)
+      }
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) {
         s.spend(s.token[i])
         if (s.tag[i] === Tag.Local) this.declare(i)
@@ -93,23 +197,55 @@ export class Program {
     }
     return entry
   }
+  private caseLiteral(start: number, test: number, id: number) {
+    const s = this.s, literal = s.tag[id] === Tag.Unary ? s.a[id] : id
+    const tag = s.tag[literal], t = s.token[literal]
+    // Intersect permitted selector kinds across *all* clauses. A Long
+    // matches both Currency and Double, which cannot match each other.
+    const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
+      tag === Tag.Text ? Kind.String : Kind.Boolean
+    let permitted = 1 << kind
+    if (kind === Kind.Long) permitted |= (1 << Kind.Currency) | (1 << Kind.Double)
+    if (kind === Kind.Currency || kind === Kind.Double) permitted |= 1 << Kind.Long
+    if (s.flags[start]) permitted &= s.flags[start]
+    if (!permitted) s.fail('Unsupported', 'mixed Case literals', t)
+    s.flags[start] = permitted
+    if (tag === Tag.Number && Number(s.raw(t)) > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', t)
+    this.expression(test, id)
+  }
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
     if (tag === Tag.Assign) {
       const lhs = s.a[i]
+      // A function on the right may update an index through ByRef. Finish
+      // computing the value before resolving the indexed destination.
+      this.expression(i, s.b[i])
       if (s.tag[lhs] === Tag.Name) {
         this.slot[i] = this.local(s.token[lhs])
-        if (!this.slot[i]) s.fail('Unsupported', 'assignment', t)
-      } else this.expression(i, lhs, true)
-      this.expression(i, s.b[i])
+        if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'assignment', t)
+        this.locals[i] = this.locals[this.declarations[this.slot[i]]]
+      } else {
+        this.expression(i, lhs, true)
+        if (this.array[lhs]) this.locals[i] = this.locals[this.array[lhs]]
+      }
     } else if (tag === Tag.For) {
       const init = s.a[i]
       this.slot[i] = this.local(s.token[s.a[init]])
-      if (!this.slot[i]) s.fail('Unsupported', 'counter', t)
+      if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'counter', t)
+      if (this.locals[this.declarations[this.slot[i]]] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
       this.expression(i, s.b[init])
       this.expression(i, s.b[i])
       if (s.c[i]) this.expression(i, s.c[i])
+    } else if (tag === Tag.Select) {
+      this.expression(i, s.a[i])
+    } else if (tag === Tag.Case) {
+      for (let test = s.a[i]; test; test = s.next[test]) {
+        s.spend(s.token[test])
+        this.last = 0
+        this.caseLiteral(s.b[i], test, s.a[test])
+        if (s.b[test]) this.caseLiteral(s.b[i], test, s.b[test])
+      }
     } else if (tag === Tag.If || tag === Tag.ElseIf || tag === Tag.While || tag === Tag.Invoke) {
       this.expression(i, s.a[i])
     }
@@ -128,6 +264,7 @@ export class Program {
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
+      if (tag === Tag.Currency) currencyLiteral(s, t)
       let count = 0
       const argument = (a: number) => {
         if (count >= args.length) s.fail('Limit', 'arguments', t)
@@ -140,19 +277,50 @@ export class Program {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name
-        const local = tag === Tag.Name && this.local(t)
+        const local = simple && (tag === Tag.Name || this.elements) ? this.local(nt) : 0
+        const array = local && this.array[this.declarations[local]]
         const proc = simple && this.resolve(nt)
-        if (local && !invoke) this.slot[id] = local
+        const store = write && id === root
+        if (store && tag === Tag.Call && !array) s.fail('Unsupported', 'indexed assignment', nt)
+        if (array) {
+          if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
+          for (let a = s.b[id]; a; a = s.next[a]) argument(a)
+          if (count !== (s.next[s.c[array]] ? 2 : 1)) s.fail('Unsupported', 'array rank', nt)
+          this.array[id] = array
+          s.flags[id] = store ? ArrayOp.Write : ArrayOp.Read
+        } else if (local && tag === Tag.Name && !invoke) this.slot[id] = local
         else if (proc || (simple && (builtins.has(name) || name === 'msgbox'))) {
           if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
           if (proc) {
             if (s.flags[proc] && s.mod[s.a[proc]] !== s.mod[nt]) s.fail('Unsupported', 'private procedure', nt)
-            if (count !== this.params[proc] || invoke === !!s.c[proc] || (this.pure && !s.c[proc]))
+            if (count < this.required[proc] || count > this.params[proc] || invoke === !!s.c[proc] || (this.pure && !s.c[proc]))
               s.fail('Unsupported', 'call signature', nt)
+            count = this.bindArguments(proc, count)
+            this.enqueue(proc)
             this.callee[id] = proc
+          } else if (name === 'lbound' || name === 'ubound') {
+            const arg = s.b[id]
+            const slot = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(s.token[arg]) : 0
+            const decl = slot && this.array[this.declarations[slot]]
+            if (invoke || !decl || count > 2) s.fail('Unsupported', 'array bound', nt)
+            this.array[id] = decl
+            s.flags[id] = name === 'lbound' ? ArrayOp.Lower : ArrayOp.Upper
+            // The first argument names storage. Only evaluate the dimension.
+            count--
+            if (count) args[0] = args[1]
+          } else if (name === 'ismissing') {
+            // Inspect the argument slot directly. Never load or pass a Missing value.
+            const arg = s.b[id]
+            const direct = count === 1 && s.tag[arg] === Tag.Name && s.token[arg] === t + 1
+            const slot = direct ? this.local(s.token[arg]) : 0
+            const param = this.declarations[slot]
+            if (invoke || !slot || s.tag[param] !== Tag.Parameter || s.flags[param] !== ParamMode.Optional || this.locals[param] !== Kind.Variant)
+              s.fail('Unsupported', 'IsMissing parameter', nt)
+            s.flags[id] = slot
+            count = 0
           } else if (name === 'msgbox') {
             if (!invoke || this.pure || s.c[this.proc] || count !== 1) s.fail('Forbidden', 'MsgBox context', nt)
-          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3)))
+          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3) && !(name === 'round' && count === 2)))
             s.fail('Unsupported', 'built-in signature', nt)
         } else {
           if (!this.adapter || this.pure) s.fail('Unsupported', 'unbound member', nt)

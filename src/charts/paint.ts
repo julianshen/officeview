@@ -1,4 +1,6 @@
 import { barGeometry } from './barGeometry'
+import { attachedShaper } from '../core/shaping/attach'
+import { shapedChartContext } from './shapedText'
 import { applyFillStyle, type ChartFillStyle } from './fills'
 import { MARKER_AUTO_CYCLE, paintMarker } from './markers'
 import { applyLineStyle, lineHasColor, type ChartLineStyle } from './style'
@@ -751,7 +753,17 @@ function paintFunnelChart(ctx: CanvasRenderingContext2D, model: DrawModel, layou
 }
 
 /** Paint a chart into a w×h box at the origin of `ctx` (worksheet CSS px). */
+/**
+ * Paints a chart. When the document's shaper travels with `familyCss` (`withAttachedShaper`), the chart's text is
+ * measured and drawn by it wherever it has the font (shapedText.ts).
+ */
 export function paintXlsxChart(source: ChartModel, ctx: CanvasRenderingContext2D, w: number, h: number, familyCss: FamilyCss = JSON.stringify, chartContext?: ChartDocumentContext): void {
+  const shaper = attachedShaper(familyCss)
+  if (!shaper) { paintChart(source, ctx, w, h, familyCss, chartContext, ''); return }
+  const shaped = shapedChartContext(ctx, shaper, familyCss)
+  paintChart(source, shaped.ctx, w, h, shaped.familyCss, chartContext, shaped.layoutKey)
+}
+function paintChart(source: ChartModel, ctx: CanvasRenderingContext2D, w: number, h: number, familyCss: FamilyCss, chartContext: ChartDocumentContext | undefined, measuredBy: string): void {
   if (source.unsupported || !source.groups.length) { paintChartPlaceholder(source, ctx, w, h, familyCss); return }
   // A resident model works in the workspace it is charged to (its document's sublimit, under its profile); the
   // receiving context is for ownerless (transferred) models, never a second budget beside the owner's.
@@ -770,7 +782,7 @@ export function paintXlsxChart(source: ChartModel, ctx: CanvasRenderingContext2D
       lineHeight: () => source.fontSizePt * 96 / 72,
       // The em ascent where the canvas reports it (fontBoundingBoxAscent; node-canvas emHeightAscent).
       ascent: css => { const previous = ctx.font; try { ctx.font = css; const m = ctx.measureText('') as TextMetrics & { emHeightAscent?: number }; const a = m.fontBoundingBoxAscent ?? m.emHeightAscent; return Number.isFinite(a) && a! > 0 ? a! : Number.NaN } finally { ctx.font = previous } },
-    }, context, familyCss(source.fontFamily), familyCss)
+    }, context, familyCss(source.fontFamily), familyCss, measuredBy)
     releaseLayout = holdChartLayout(layout)
     const paintBytes = paintWorkspaceBytes(source, layout.view)
     if (!reserveChartLayoutWorkspace(workspace, paintBytes, admission.tag)) throw new ChartRefusal()

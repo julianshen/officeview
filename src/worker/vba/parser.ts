@@ -1,9 +1,9 @@
 import { lex } from './lexer'
-import { LIMIT, Syntax, Tag, Token } from './syntax'
+import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
-const scalar = new Set(['long', 'double', 'string', 'boolean'])
+const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif end exit explicit false for function goto if let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if is let loop next not on option optional paramarray private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -113,6 +113,7 @@ export class Parser {
       const t = this.t, type = s.type[t], w = this.word()
       if (w === '(') {
         const target = expecting ? 0 : values[--size]
+        if (target && s.tag[target] === Tag.Name && s.flags[target]) s.fail('Unsupported', 'grouped call target', t)
         if (target && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'indirect call', t)
         operator(t, 0, target)
         expecting = true
@@ -123,6 +124,7 @@ export class Parser {
         const target = arity[top]
         if (!target) {
           if (w === ',') s.fail('Syntax', 'group', t)
+          if (s.tag[values[size - 1]] === Tag.Name) s.flags[values[size - 1]] = 1
           top--
         } else {
           if (!expecting) argument()
@@ -139,7 +141,9 @@ export class Parser {
           operator(t, w === 'not' ? 3 : 8, 1)
         } else {
           if (type === Token.Text) push(s.node(Tag.Text, t), 1)
+          else if (type === Token.Currency) push(s.node(Tag.Currency, t), 1)
           else if (type === Token.Number) push(s.node(Tag.Number, t), 1)
+          else if (w === 'empty') push(s.node(Tag.Empty, t), 1)
           else if (w === 'true' || w === 'false') push(s.node(Tag.Boolean, t), 1)
           else { push(s.node(Tag.Name, this.name()), 1); expecting = false; continue }
           expecting = false
@@ -177,9 +181,22 @@ export class Parser {
     let head = 0, tail = 0
     if (this.eat('(') && !this.eat(')')) {
       do {
-        if (!this.eat('byval')) s.fail('Unsupported', 'ByRef parameter', this.t)
+        const optional = this.eat('optional')
+        if (!optional && tail && s.flags[tail] === ParamMode.Optional) s.fail('Syntax', 'required parameter after Optional', this.t)
+        const byVal = this.eat('byval')
+        if (!byVal && (optional || this.word() === 'paramarray')) s.fail('Unsupported', 'ByRef parameter', this.t)
+        // An omitted passing mode means ByRef.
+        if (!byVal) this.eat('byref')
         const param = this.name()
-        const id = s.node(Tag.Parameter, param, param, this.scalar())
+        if (this.word() === '(') s.fail('Unsupported', 'array parameter', this.t)
+        const type = this.scalar()
+        const id = s.node(Tag.Parameter, param, param, type)
+        s.flags[id] = optional ? ParamMode.Optional : byVal ? ParamMode.ByVal : ParamMode.ByRef
+        if (optional) {
+          // Only an omitted Variant has a Missing value.
+          if (this.eat('=')) s.c[id] = this.literal(false, 'Optional default')
+          else if (s.word(type) !== 'variant') s.fail('Unsupported', 'typed Optional without default', type)
+        }
         if (tail) s.next[tail] = id
         else head = id
         tail = id
@@ -190,12 +207,102 @@ export class Parser {
     s.flags[this.proc] = Number(hidden)
   }
 
+  private literal(numeric: boolean, context = 'Case literal') {
+    const t = this.t, s = this.s
+    const signed = this.eat('-') || this.eat('+')
+    const token = this.t
+    if (s.type[token] === Token.Number || s.type[token] === Token.Currency) {
+      this.t++
+      const id = s.node(s.type[token] === Token.Currency ? Tag.Currency : Tag.Number, token)
+      return signed ? s.node(Tag.Unary, t, id) : id
+    }
+    if (signed || numeric) s.fail('Syntax', 'numeric ' + context, token)
+    if (s.type[t] === Token.Text) return s.node(Tag.Text, this.t++)
+    if (this.eat('true') || this.eat('false')) return s.node(Tag.Boolean, t)
+    return s.fail(s.type[t] === Token.Word ? 'Unsupported' : 'Syntax', context, t)
+  }
+
+  // Bounds are values, not nodes. Zero is a valid bound and never means absent.
+  private bound() {
+    const s = this.s, t = this.t
+    const negative = this.eat('-')
+    if (!negative) this.eat('+')
+    const token = this.t, raw = s.raw(token)
+    if (s.type[token] === Token.Word || s.type[token] === Token.Currency || s.type[token] === Token.Text)
+      s.fail('Unsupported', 'array bound', token)
+    if (s.type[token] !== Token.Number) s.fail('Syntax', 'array bound', token)
+    const value = negative ? -Number(raw) : Number(raw)
+    if (raw.includes('.') || value < -2147483648 || value > 2147483647) s.fail('Unsupported', 'array bound', t)
+    this.t++
+    return value
+  }
+
+  private dimensions() {
+    const s = this.s
+    if (!this.eat('(')) return 0
+    if (this.word() === ')') s.fail('Unsupported', 'dynamic array', this.t)
+    let head = 0
+    do {
+      const t = this.t, lower = this.bound()
+      // An omitted lower bound depends on Option Base.
+      if (this.word() === ',' || this.word() === ')') s.fail('Unsupported', 'array lower bound', t)
+      this.need('to')
+      const upper = this.bound()
+      if (lower > upper) s.fail('Syntax', 'reversed array bounds', t)
+      if (head && s.next[head]) s.fail('Unsupported', 'array dimensions', t)
+      const id = s.node(Tag.Dimension, t, lower, upper)
+      if (head) s.next[head] = id
+      else head = id
+    } while (this.eat(','))
+    this.need(')')
+    return head
+  }
+
+  private clause(current: number, t: number) {
+    const s = this.s
+    const first = s.tag[current] === Tag.Select
+    if (!first && (s.tag[current] !== Tag.Case || !s.a[current])) s.fail('Syntax', 'misplaced Case', t)
+    const start = first ? current : s.b[current]
+    let head = 0, tail = 0
+    if (this.eat('else')) {
+      if (first) s.fail('Syntax', 'missing ordinary Case', t)
+    } else do {
+      const test = this.t
+      let op = 0
+      if (this.eat('is')) {
+        if (precedence(this.word()) !== 4) s.fail('Syntax', 'Case comparison', this.t)
+        op = this.t++
+      }
+      const low = this.literal(!!op)
+      let high = 0
+      if (!op && this.eat('to')) {
+        if (s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Currency && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
+        high = this.literal(true)
+      }
+      const id = s.node(Tag.Test, test, low, high, op)
+      if (tail) s.next[tail] = id
+      else head = id
+      tail = id
+    } while (this.eat(','))
+    const id = this.statement(Tag.Case, t, head, start)
+    if (!first) s.jump[current] = id
+    this.block[this.level] = id
+  }
+
   private line() {
     const t = this.t, s = this.s
     const current = this.block[this.level]
-    if (this.eat('dim')) {
-      const id = this.name()
-      this.statement(Tag.Local, t, id, this.scalar())
+    if (s.tag[current] === Tag.Select && this.word() !== 'case') s.fail('Syntax', 'missing Case', t)
+    if (this.eat('select')) {
+      this.need('case')
+      const id = this.statement(Tag.Select, t, this.expression())
+      this.push(id)
+      s.depth[id] = this.level
+    } else if (this.eat('case')) {
+      this.clause(current, t)
+    } else if (this.eat('dim')) {
+      const id = this.name(), dimensions = this.dimensions()
+      this.statement(Tag.Local, t, id, this.scalar(), dimensions)
     } else if (this.eat('if')) {
       this.push(this.statement(Tag.If, t, this.expression()))
       this.need('then')
@@ -226,10 +333,25 @@ export class Parser {
         s.fail('Syntax', 'Next variable', t)
       s.jump[start] = this.statement(counted ? Tag.Next : Tag.Loop, t, start)
     } else if (this.eat('exit')) {
-      this.need(s.c[this.proc] ? 'function' : 'sub')
-      this.statement(Tag.Exit, t, this.proc)
+      if (this.word() === 'for' || this.word() === 'do') {
+        const target = this.eat('for') ? Tag.For : Tag.While
+        if (target === Tag.While) this.need('do')
+        let level = this.level, unwind = 0
+        while (level && s.tag[this.block[level]] !== target) {
+          if (s.tag[this.block[level]] === Tag.For) unwind++
+          level--
+        }
+        if (!level) s.fail('Syntax', 'unmatched loop exit', t)
+        this.statement(Tag.Exit, t, this.block[level], unwind + Number(target === Tag.For))
+      } else {
+        this.need(s.c[this.proc] ? 'function' : 'sub')
+        this.statement(Tag.Exit, t, this.proc)
+      }
     } else if (this.eat('end')) {
-      if (this.eat('if')) {
+      if (this.eat('select')) {
+        const last = this.pop(Tag.Case, t)
+        s.jump[s.b[last]] = s.jump[last] = this.statement(Tag.EndSelect, t)
+      } else if (this.eat('if')) {
         const prev = this.pop(Tag.If, t)
         s.jump[prev] = this.statement(Tag.EndIf, t)
       } else {
@@ -241,15 +363,25 @@ export class Parser {
     } else if (this.eat('msgbox')) {
       this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
     } else {
-      if (['on', 'goto', 'select', 'set', 'static', 'with', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      if (['on', 'goto', 'set', 'static', 'with', 'let', 'redim', 'erase'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
+      if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)
       if (!call && this.eat('=')) {
-        if (s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'assignment target', t)
+        // An indexed target needs a bare name and at least one subscript. The
+        // binder decides whether that name is an array.
+        const indexed = s.tag[target] === Tag.Call && s.tag[s.a[target]] === Tag.Name && s.b[target]
+        if (s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member && !indexed) s.fail('Unsupported', 'assignment target', t)
         this.statement(Tag.Assign, t, target, this.expression())
       } else {
         if (s.tag[target] !== Tag.Call && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member)
           s.fail('Unsupported', 'statement', t)
+        // Without Call, the parentheses in `Helper (x)` group the argument.
+        if (!call && s.tag[target] === Tag.Call) {
+          const arg = s.b[target]
+          if (s.next[arg]) s.fail('Syntax', 'argument list without Call', t)
+          if (s.tag[arg] === Tag.Name) s.flags[arg] = 1
+        }
         this.statement(Tag.Invoke, t, target)
       }
     }

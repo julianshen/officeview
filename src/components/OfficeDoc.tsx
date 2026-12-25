@@ -110,7 +110,7 @@ export interface OfficeDocProps {
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
    * document (default off). Covers Word documents, PowerPoint slides, shape text and Excel cells, on sheet pages
-   * and in the interactive sheet viewer; charts and streamed sheets are not shaped. Text is then measured and drawn the same in every browser,
+   * and in the interactive sheet viewer, and chart text; streamed documents and the slideshow player are not shaped. Text is then measured and drawn the same in every browser,
    * with Word's own kerning and ligature settings, whether or not the font is installed. The shaper (about 450 KB of
    * WebAssembly) loads with the first document that uses it. Keep the object's identity stable (`useMemo`): a new
    * object lays the document out again.
@@ -134,9 +134,10 @@ export interface OfficeDocProps {
    * review; its behaviour may change between minor versions.
    */
   interactiveSheets?: boolean
+  /** Experimental host opt-in for confirmed, sandboxed Excel runs. Off by default. */
+  allowMacroExecution?: boolean
   /**
-   * Show "This file contains macros. They are not run." for a file that carries macros (default true). The macros are
-   * never run either way; `document.macros` lists them.
+   * Show the ordinary macro notice and source panel (default true). Opt-in execution warnings stay visible. `document.macros` lists them.
    */
   macroNotice?: boolean
   /**
@@ -1053,7 +1054,7 @@ function MacroPanel({ read, copy }: { read: ProjectReader; copy: boolean }) {
 }
 
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
-  const { interactiveSheets = false, document: source, macroNotice = true, ...rest } = props
+  const { interactiveSheets = false, document: source, macroNotice = true, allowMacroExecution = false, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
   const document = source as LocalDocSource
   // A worker-backed (paged) shell document carries its source (S5.4) and has no
@@ -1080,7 +1081,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
       <>
         {panel}
         <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
-          <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+          <InteractiveSheetDoc doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
         </Suspense>
       </>
     )

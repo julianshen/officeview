@@ -1643,7 +1643,8 @@ export function paintSheetDrawings(sheet: XlsxSheet, drawings: readonly XlsxDraw
       }
       paintDrawingContent(node.content, context, w, h, {
         assets: prepared,
-        fontFamilyCss: family => JSON.stringify(prepared?.resolveFont?.(family) ?? family),
+        // The sheet's shaper rides on its resolver; the CSS wrapper built here carries it on to the chart painter.
+        fontFamilyCss: withAttachedShaper((family: string) => JSON.stringify(prepared?.resolveFont?.(family) ?? family), attachedShaper(prepared?.resolveFont)),
         paintDiagramText(shape, c, width, height) { if (shape.textBody) paintTextBody(shape.textBody, c, 0, 0, width, height, prepared?.resolveFont ?? (f => f), sheet.drawingTheme) },
         paintTextbox(content, c, width, height) { paintTextBody({ paragraphs: content.paragraphs, anchor: 't', wrap: true, insetLeftEmu: content.insets.left, insetTopEmu: content.insets.top, insetRightEmu: content.insets.right, insetBottomEmu: content.insets.bottom }, c, 0, 0, width, height, prepared?.resolveFont ?? (f => f), sheet.drawingTheme) },
       })

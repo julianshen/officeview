@@ -1,3 +1,4 @@
+import { attachedShaper, withAttachedShaper } from '../core/shaping/attach'
 import { paintDrawingContent } from '../drawing/content-paint'
 import type { ContentPaintAssets } from '../drawing/content'
 import type { FontResolver } from '../core/fonts/register'
@@ -69,7 +70,7 @@ export function renderSlide(
       paintContent(shape, context, w, h) {
         if (shape.content) paintDrawingContent(shape.content, context, w, h, {
           assets: contentAssets,
-          fontFamilyCss: family => JSON.stringify(resolveFont(family)),
+          fontFamilyCss: withAttachedShaper((family: string) => JSON.stringify(resolveFont(family)), attachedShaper(resolveFont)),
           paintDiagramText(node, c, width, height) { if (node.textBody) paintTextBody(node.textBody, c, 0, 0, width, height, resolveFont, slide.theme) },
           paintTextbox(drawing, c, width, height) {
             paintTextBody({ paragraphs: drawing.paragraphs, anchor: drawing.anchor ?? 't', wrap: drawing.wrap ?? true, powerPoint: true,

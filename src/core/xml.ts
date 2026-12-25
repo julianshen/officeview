@@ -117,6 +117,11 @@ class NodeSlot<T> {
   set(node: XmlNode, value: T): void { Object.defineProperty(node, this.key, { value, writable: true, configurable: true, enumerable: false }) }
 }
 
+/** The document element before normalization strips its name and namespace declarations. */
+interface RootEvidence { name: string; uri?: string; collision: boolean }
+const documentElement = new NodeSlot<RootEvidence>('documentElement')
+export function xmlRoot(node: XmlNode): Readonly<RootEvidence> | undefined { return documentElement.get(node) }
+
 /** Document-order children per node, populated only by parseXmlOrdered. */
 const orderMap = new NodeSlot<Array<[string, XmlNode]>>('order')
 /** In-scope namespace bindings, kept out of the normalized/serialized node. */
@@ -183,11 +188,23 @@ function stripPrefix(k: string): string {
   return k.includes(':') ? k.slice(k.indexOf(':') + 1) : k
 }
 
+// Ordered readers normally strip prefixes. Keep collision evidence so callers
+// requiring an unqualified attribute can reject ambiguous names in either order.
+const qualifiedKeys = new WeakMap<XmlAttrs, Set<string>>()
+export function hasQualifiedAttribute(node: XmlNode, key: string): boolean {
+  return qualifiedKeys.get(attrs(node))?.has(key) ?? false
+}
+
 function collectOrderedAttrs(out: Record<string, string>, v: unknown): void {
   if (!v || typeof v !== 'object') return
   for (const [ak, av] of Object.entries(v as Record<string, unknown>)) {
     const stripped = stripPrefix(ak)
     if (stripped === 'xmlns' || ak.startsWith('xmlns')) continue
+    if (ak !== stripped) {
+      let keys = qualifiedKeys.get(out)
+      if (!keys) qualifiedKeys.set(out, keys = new Set())
+      keys.add(stripped)
+    }
     out[stripped] = String(av as XmlValue)
   }
 }
@@ -288,8 +305,8 @@ export function orderedChildren(node: XmlNode | undefined): Array<[string, XmlNo
  *  - strip namespace prefixes from element names ("w:p" -> "p")
  */
 type NamespaceTracking = false | 'root' | 'subtree' | 'choices'
-function normalize(node: unknown, inherited: ReadonlyMap<string, string> = new Map(), elementName?: string, namespaceAware: NamespaceTracking = false): XmlNode | XmlNode[] | XmlValue | undefined {
-  if (Array.isArray(node)) return node.map(value => normalize(value, inherited, elementName, namespaceAware)) as XmlNode[]
+function normalize(node: unknown, inherited: ReadonlyMap<string, string>, elementName: string, namespaceAware: NamespaceTracking, root: RootEvidence): XmlNode | XmlNode[] | XmlValue | undefined {
+  if (Array.isArray(node)) return node.map(value => normalize(value, inherited, elementName, namespaceAware, root)) as XmlNode[]
   if (node === null || node === undefined) return undefined
   if (typeof node !== 'object') return node as XmlValue
   const src = node as Record<string, unknown>
@@ -303,6 +320,7 @@ function normalize(node: unknown, inherited: ReadonlyMap<string, string> = new M
       for (const [ak, av] of Object.entries(v as Record<string, unknown>)) {
         const stripped = ak.includes(':') ? ak.slice(ak.indexOf(':') + 1) : ak
         if (stripped === 'xmlns' || ak.startsWith('xmlns')) continue
+        if (Object.prototype.hasOwnProperty.call(attrs, stripped)) root.collision = true
         attrs[stripped] = String(av as XmlValue)
       }
       continue
@@ -317,7 +335,7 @@ function normalize(node: unknown, inherited: ReadonlyMap<string, string> = new M
     // sparkline/slicer extLst (existing) and conditionalFormatting, whose
     // x14:id extension children pair base data bars by URI, not prefix.
     const childAware: NamespaceTracking = namespaceAware === 'subtree' || namespaceAware === 'choices' ? namespaceAware : namespaceAware === 'root' && (nk === 'extLst' || nk === 'conditionalFormatting') ? 'subtree' : false
-    const child = normalize(v, local, k, childAware)
+    const child = normalize(v, local, k, childAware, root)
     const colon = k.indexOf(':')
     const childNs = local.get(colon >= 0 ? k.slice(0, colon) : '')
     if (childNamespaces) {
@@ -331,14 +349,15 @@ function normalize(node: unknown, inherited: ReadonlyMap<string, string> = new M
     }
     // Same-raw-name repetitions already arrive as a parser array; collisions
     // from different prefixes retain the historical last-wins behavior.
+    if (Object.prototype.hasOwnProperty.call(out, nk)) root.collision = true
     out[nk] = child
   }
   out[ATTRS] = attrs
   if (namespaceAware) {
-    if (namespaceAware !== 'choices' || elementName?.slice(elementName.lastIndexOf(':') + 1) === 'Choice') namespaceMap.set(out as XmlNode, local)
+    if (namespaceAware !== 'choices' || elementName.slice(elementName.lastIndexOf(':') + 1) === 'Choice') namespaceMap.set(out as XmlNode, local)
     if (namespaceAware !== 'choices') {
-      const colon = elementName?.indexOf(':') ?? -1
-      elementNamespaceMap.set(out as XmlNode, local.get(colon >= 0 ? elementName!.slice(0, colon) : ''))
+      const colon = elementName.indexOf(':')
+      elementNamespaceMap.set(out as XmlNode, local.get(colon >= 0 ? elementName.slice(0, colon) : ''))
     }
   }
   if (childNamespaces) {
@@ -416,8 +435,15 @@ function normalizeParsed(parsed: Record<string, unknown>, hints: XmlTrackingHint
   // trailing whitespace — neither is the root element.
   const rootKey = Object.keys(parsed).find((k) => k !== '?xml' && k !== '#text')
   if (rootKey === undefined) return undefined
-  const normalized = normalize(parsed[rootKey], new Map(), rootKey, namespaceTrackingFor(rootKey, hints))
+  const colon = rootKey.indexOf(':')
+  const prefix = colon < 0 ? '' : rootKey.slice(0, colon)
+  const raw = parsed[rootKey] as Record<string, unknown>
+  const declarations = raw?.['@attrs'] as Record<string, string> | undefined
+  const uri = declarations?.[prefix ? 'xmlns:' + prefix : 'xmlns']
+  const root = { name: rootKey.slice(colon + 1), uri, collision: false }
+  const normalized = normalize(raw, new Map(), rootKey, namespaceTrackingFor(rootKey, hints), root)
   if (normalized === undefined || Array.isArray(normalized) || typeof normalized !== 'object') return undefined
+  documentElement.set(normalized as XmlNode, root)
   return normalized as XmlNode
 }
 
