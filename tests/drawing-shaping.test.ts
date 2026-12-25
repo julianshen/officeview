@@ -195,12 +195,18 @@ describe('drawing text shaped with HarfBuzz', () => {
     expect(shaped).toEqual([])
   })
 
-  it("keeps a Word run's own kerning in a text box", async () => {
-    const inkWidth = async (rPr: string) => {
+  it("keeps a Word run's own settings in a text box, under the document's OpenType setting", async () => {
+    const inkWidth = async (rPr: string, text = 'AVATAR', openType?: '0') => {
       const zip = await JSZip.loadAsync(await buildDocx([{ runs: [{ text: 'replace' }] }]))
       const path = 'word/document.xml'
-      const box = `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2743200" cy="914400"/><wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>${rPr}<w:sz w:val="48"/></w:rPr><w:t>AVATAR</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+      const box = `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2743200" cy="914400"/><wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>${rPr}<w:sz w:val="48"/></w:rPr><w:t>${text}</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
       zip.file(path, (await zip.file(path)!.async('string')).replace(/<w:p>[\s\S]*?<\/w:p>/, box))
+      if (openType) {
+        const rels = 'word/_rels/document.xml.rels', W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        const existing = await zip.file(rels)?.async('string') ?? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+        zip.file(rels, existing.replace('</Relationships>', '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'))
+        zip.file('word/settings.xml', `<w:settings ${W}><w:compat><w:compatSetting w:name="enableOpenTypeFeatures" w:uri="http://schemas.microsoft.com/office/word" w:val="${openType}"/></w:compat></w:settings>`)
+      }
       const pages = await getPaintables(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), { registerFont: async () => {}, shaping: carlito })
       try {
         const { ctx, texts, ink } = canvas(pages[0].spec.widthPx, pages[0].spec.heightPx)
@@ -216,6 +222,12 @@ describe('drawing text shaped with HarfBuzz', () => {
     }
     const unkerned = await inkWidth(''), kerned = await inkWidth('<w:kern w:val="2"/>')
     expect(kerned).toBeLessThan(unkerned - 2)
+    // Ligatures the run asks for are set, unless the document turns OpenType features off; kerning predates them.
+    const ligatures = '<w14:ligatures xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:val="standard"/>'
+    const plainWidth = await inkWidth('', 'office affix'), joined = await inkWidth(ligatures, 'office affix'), turnedOff = await inkWidth(ligatures, 'office affix', '0')
+    expect(joined).not.toBe(plainWidth)
+    expect(turnedOff).toBe(plainWidth)
+    expect(await inkWidth('<w:kern w:val="2"/>', 'AVATAR', '0')).toBe(kerned)
   })
 
   it('shapes a shape on a sheet, and leaves the cells to the canvas', async () => {

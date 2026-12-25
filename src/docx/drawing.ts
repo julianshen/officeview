@@ -198,7 +198,7 @@ function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: C
             color: run.color ? textColor(run.color) : undefined, bold: run.bold, italic: run.italic,
             noFill: run.noFill, textFill: run.textFill, textOutline: run.textOutline, textShadow: run.textShadow,
             // The run's own kerning, ligature and number settings, as body text has them: read by the shaper only.
-            shapingFeatures: runFeatures(run, run.fontSizePt ?? drawing.fontSizePt) })
+            shapingFeatures: runFeatures(run, run.fontSizePt ?? drawing.fontSizePt, assets?.openTypeFeatures !== false) })
           own.push(run); sourceOffset += text.length
         }
       }

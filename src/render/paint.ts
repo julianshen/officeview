@@ -497,6 +497,7 @@ export function getPaintables(
                 ...(charts ? { chartContext: charts.context } : {}),
                 ...(options?.fallbackFonts ? { fallbackFonts: options.fallbackFonts } : {}),
                 resolveFont: drawingResolve,
+                ...(doc.openTypeFeatures === false ? { openTypeFeatures: false as const } : {}),
               },
             })
           },
