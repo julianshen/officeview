@@ -21,7 +21,7 @@ export default function FilePicker() {
       onDrop={onDrop}
     >
       <div style={{ padding: 12, borderBottom: '1px solid #e1dfdd' }}>
-        <input type="file" accept=".docx,.xlsx,.pptx,.odt,.rtf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <input type="file" accept=".docx,.docm,.dotx,.dotm,.xlsx,.xlsm,.xltx,.xltm,.pptx,.pptm,.potx,.potm,.ppsx,.ppsm,.odt,.rtf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </div>
       {file ? (
         <OfficeFile data={file} />

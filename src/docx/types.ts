@@ -2,6 +2,7 @@
  * DOCX document model — a flattened, renderer-friendly view of the OOXML
  * document part. Layout (line breaking, page flow) operates on this.
  */
+import type { MacroInfo } from '../core/macros'
 import type { DrawingContent, DrawingContentShape } from '../drawing/content'
 import type { ParsedDrawingTextBody } from '../drawing/text-parse'
 import type { ImageSelection, SvgCandidate, SvgVerdict } from '../core/svg'
@@ -235,6 +236,8 @@ export interface DocxDocument {
   styleDefaults: Map<string, { fontFamily?: string; fontSizePt?: number }>
   embeddedFonts?: EmbeddedFontFace[]
   fontDiagnostics?: FontDiagnostic[]
+  /** The macros the file carries (a VBA project, Excel 4.0 macro sheets) and what refers to them. Absent when it carries none. They are never run. */
+  macros?: MacroInfo[]
   /** Parsed footnotes from word/footnotes.xml */
   footnotes?: DocxNote[]
   /** Parsed endnotes from word/endnotes.xml */

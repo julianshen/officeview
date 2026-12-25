@@ -1,6 +1,7 @@
 /**
  * Parse DOCX parts (document.xml, styles.xml) into the DocxDocument model.
  */
+import { detectMacros } from '../core/macros'
 import type { OfficePackage } from '../core/zip'
 import type { ChartDocumentContext } from '../charts/context'
 import { loadDocxEmbeddedFonts } from '../core/fonts/docx'
@@ -1698,7 +1699,9 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
   // Visible note markers number sequentially by body reference order (see
   // relabelNoteMarkers): w:id only links a reference to its note.
   relabelNoteMarkers(sections, footnotes, endnotes)
+  const macros = await detectMacros(pkg, 'docx')
   return {
+    ...(macros ? { macros } : {}),
     drawingCoverage: uniqueCoverage,
     sections,
     defaultFontFamily,

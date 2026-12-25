@@ -1,6 +1,6 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
 export interface Node { name:string; attrs:Record<string,string>; children:Node[]; text?:string }
-export interface PolicyDiagnostic {code:'hidden-stripped'|'hidden-unrecognised';part:string;element:string;attr?:string;value?:string}
+export interface PolicyDiagnostic {code:'hidden-stripped'|'hidden-unrecognised'|'macros-stripped';part:string;element:string;attr?:string;value?:string}
 /** `changed`: the parts an edit effectively changed (B3). Only these are serialized; every other
  * part ships its original bytes. `projectPackage` always supplies it; it is optional only so a
  * hand-built Context (a projector unit test) need not. Edit Nodes only through the helpers below. */

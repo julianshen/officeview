@@ -1,3 +1,4 @@
+import { detectMacros } from '../core/macros'
 import type { XlsxChartModel } from '../xlsx/chartModel'
 import { attemptedMalformedRelationshipIssue, chartCard, isExhausted, markExhausted, malformedRelationshipAttempt, prepareCompatibleDrawingContent, prepareDrawingContent, reserveDrawingContent, type DrawingContent } from '../drawing/content'
 import { drawingPartContext, dropDrawingPartReads, partRelationshipNodes, reserveDrawingNode, shadowParse, DRAWING_GROUP_DEPTH, contentDiagnostic, type ContentDiagnostic } from '../drawing/parts'
@@ -1064,5 +1065,7 @@ export async function parsePptx(pkg: OfficePackage, options: ParsePptxOptions = 
   handles.set(doc, { pkg, slideParts })
   pkg.dropCache()
   dropDrawingPartReads(pkg)
+  const macros = await detectMacros(pkg, 'pptx')
+  if (macros) doc.macros = macros
   return doc
 }

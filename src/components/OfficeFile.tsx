@@ -10,6 +10,7 @@ import type { ByteSource, HttpSource, Progress, ProtectionListener, ProtectionPo
 import { mergeWatermark, type WatermarkOptions } from '../core/watermark'
 import type { PackageErrorCode } from '../core/package-error'
 import { documentNotices, loadOfficeSource, type AnyDoc } from './loadOfficeSource'
+import type { MacroInfo } from '../core/macros'
 import { ImportRefusal, type RefusalReason } from '../xlsx/storage/importSession'
 import { pagedWorkbookOf } from './pagedDocument'
 import { isStreamSource, type StreamSource } from '../stream/source'
@@ -212,6 +213,8 @@ export interface OfficeFileProps extends Omit<OfficeDocProps, 'document'>, Strea
    * large document gets its own worker, terminated when the document closes.
    */
   viewerWorker?: () => ViewerWorkerPort
+  /** Called once a file that carries macros is ready, with what it carries (`document.macros`). Not called for a file without macros. */
+  onMacros?: (macros: readonly MacroInfo[]) => void
 }
 
 export const OfficeFile = forwardRef(function OfficeFile({
@@ -226,6 +229,8 @@ export const OfficeFile = forwardRef(function OfficeFile({
   streamFonts,
   onStreamNotice,
   streamSheets,
+  macroNotice = true,
+  onMacros,
   ...rest
 }: OfficeFileProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const [progress, setProgress] = useState<Progress | undefined>(undefined)
@@ -266,6 +271,14 @@ export const OfficeFile = forwardRef(function OfficeFile({
     ...(onStreamNotice ? { onStreamNotice } : {}),
     ...(streamSheets ? { streamSheets } : {}),
   })
+  // The macro report belongs to the document it was read from: one call per ready document that carries macros.
+  const macrosCallback = useRef(onMacros)
+  macrosCallback.current = onMacros
+  const readyDocument = state.status === 'ready' ? state.document : undefined
+  useEffect(() => {
+    const macros = readyDocument && 'macros' in readyDocument ? readyDocument.macros : undefined
+    if (macros?.length) macrosCallback.current?.(macros)
+  }, [readyDocument])
   useEffect(() => { Promise.resolve(data).then((s) => { if (!isStreamSource(s)) name(s, null, true) }, () => {}) }, [data])
   const serverPolicy = headerPolicy && headerPolicy.source === data ? headerPolicy.policy : undefined
   const effectiveAllowCopy = allowCopy && (serverPolicy?.allowCopy ?? true)
@@ -315,13 +328,15 @@ export const OfficeFile = forwardRef(function OfficeFile({
       allowPrint={effectiveAllowPrint}
       {...(effectiveWatermark ? { watermark: effectiveWatermark } : {})}
       {...rest}
+      macroNotice={macroNotice}
       {...(title ? { title } : {})}
     />
   )
-  if (!state.notices || ((rest.interactiveSheets || pagedWorkbookOf(state.document)) && 'sheets' in state.document)) return doc
+  const notices = state.notices
+  if (!notices?.length || ((rest.interactiveSheets || pagedWorkbookOf(state.document)) && 'sheets' in state.document)) return doc
   return (
     <>
-      <div role="status" data-officeview-notice="">{state.notices.join(' · ')}</div>
+      <div role="status" data-officeview-notice="">{notices.join(' · ')}</div>
       {doc}
     </>
   )

@@ -198,6 +198,7 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
   // parse.ts reads xl/sharedStrings.xml by name, not through the relationship.
   const sstPath = inventory.find('xl/sharedStrings.xml') ? 'xl/sharedStrings.xml' : undefined
   const sheets: PagedSheet[] = []
+  const macroSheetParts = new Set<string>()
   const workbookRoot = parseXml(workbookText)
   const calcPrNode = getChildren(workbookRoot, 'calcPr')[0]
   const calcPr = calcPrNode ? attrs(calcPrNode) : {}
@@ -213,6 +214,7 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
     const relType = relTypes.get(relId) ?? ''
     const kind = relType.endsWith('/worksheet') ? 'worksheet' : relType !== '' ? 'other' : 'worksheet'
     const partPath = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\.\//, '')}`
+    if (/\/xl(?:Intl)?Macrosheet$/.test(relType)) macroSheetParts.add(partPath)
     sheets.push({ sheetId, name, workbookIndex, partPath, kind, state: 'pending', importedThroughRow: -1, metadata: newSheetMetadata(), tables: [], arrayCells: [], drawingAnchors: { records: [], unresolved: 0 }, mergeRects: [], invalidMerges: 0 })
     workbookIndex++
   }
@@ -406,8 +408,11 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
     const pageRows = options.pageRows ?? 65_536
     for (const sheet of sheets) {
       throwIfAborted(signal)
-      const entry = inventory.find(sheet.partPath)
+      // An Excel 4.0 macro sheet is never read as a worksheet (parse.ts): the tab stays, empty.
+      const macroSheet = macroSheetParts.has(sheet.partPath)
+      const entry = macroSheet ? undefined : inventory.find(sheet.partPath)
       sheet.state = 'loading'
+      if (macroSheet) workbook.diagnostics.push({ code: 'macro-sheet', message: 'Excel 4.0 macro sheet: its contents are not shown and its macros are never run', partId: sheet.partPath })
       if (!entry) {
         // parse.ts: an unreadable part is an empty sheet, but a worksheet's table inventory is unknown.
         if (sheet.kind === 'worksheet') sheet.tables = undefined

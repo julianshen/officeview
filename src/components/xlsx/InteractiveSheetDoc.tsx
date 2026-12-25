@@ -1,3 +1,4 @@
+import { MACRO_NOTICE } from '../../core/macros'
 import { collectCfCoverage } from './cfCoverage'
 import { useCanvasColors } from '../canvasColors'
 /**
@@ -197,6 +198,8 @@ export interface SheetFrameStats {
 }
 export interface InteractiveSheetDocProps {
   doc: XlsxDocument
+  /** Show the macro line for a workbook that carries macros (default true). */
+  macroNotice?: boolean
   /** @internal Authoritative source port; the viewer owns its release. */
   source?: WorkbookSource
   background?: string
@@ -232,7 +235,7 @@ export interface InteractiveSheetDocProps {
    * a refused stream copy (S3 item 10's strings, which need the manifest's copy caps); `a11y` is the manifest's
    * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). `copyAllowed` reads the stream's copy
    * permission from its manifest at call time, for the viewer controller (a resume may change it before a re-render). */
-  remoteChrome?: { textUnavailable: string; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
+  remoteChrome?: { textUnavailable: string; /** The session says the upload carries macros: the macro line is shown. */ macros?: boolean; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
   /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
@@ -2868,7 +2871,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const timer = setInterval(() => { if (!refresh()) clearInterval(timer) }, 100)
     return () => clearInterval(timer)
   }, [source, live])
-  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.message), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => d.message), ...(valueNotice ? [valueNotice] : [])])]
+  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.message), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => d.message), ...(valueNotice ? [valueNotice] : []), ...(props.macroNotice !== false && doc.macros?.length ? [MACRO_NOTICE] : [])])]
   // A worker-backed sheet is complete only once its import finished (LIFE-03).
   const loadState = shared?.loadState(activeSheetId)
   // Retained font diagnostics (§9.1): bounded and deduplicated by family.
@@ -3519,6 +3522,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const streamNotices: string[] = stream ? [
     props.remoteChrome && (!streamText || !allowCopy || streamA11yMode === 'off') ? props.remoteChrome.textUnavailable : '',
     streamText && activeSheetId && streamText.wireLayout(activeSheetId).authorHidden ? STREAM_AUTHOR_HIDDEN : '',
+    props.remoteChrome?.macros ? MACRO_NOTICE : '',
   ].filter(Boolean) : []
 
   const onSheetChange = (sheetId: string) => {
