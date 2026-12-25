@@ -1,7 +1,7 @@
 import { lex } from './lexer'
 import { LIMIT, Syntax, Tag, Token } from './syntax'
 
-const scalar = new Set(['long', 'double', 'string', 'boolean'])
+const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
 const reserved = new Set(('as byref byval call case const dim do each else elseif end exit explicit false for function goto if is let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
@@ -139,6 +139,7 @@ export class Parser {
           operator(t, w === 'not' ? 3 : 8, 1)
         } else {
           if (type === Token.Text) push(s.node(Tag.Text, t), 1)
+          else if (type === Token.Currency) push(s.node(Tag.Currency, t), 1)
           else if (type === Token.Number) push(s.node(Tag.Number, t), 1)
           else if (w === 'true' || w === 'false') push(s.node(Tag.Boolean, t), 1)
           else { push(s.node(Tag.Name, this.name()), 1); expecting = false; continue }
@@ -194,9 +195,9 @@ export class Parser {
     const t = this.t, s = this.s
     const signed = this.eat('-') || this.eat('+')
     const token = this.t
-    if (s.type[token] === Token.Number) {
+    if (s.type[token] === Token.Number || s.type[token] === Token.Currency) {
       this.t++
-      const id = s.node(Tag.Number, token)
+      const id = s.node(s.type[token] === Token.Currency ? Tag.Currency : Tag.Number, token)
       return signed ? s.node(Tag.Unary, t, id) : id
     }
     if (signed || numeric) s.fail('Syntax', 'numeric Case literal', token)
@@ -223,7 +224,7 @@ export class Parser {
       const low = this.literal(!!op)
       let high = 0
       if (!op && this.eat('to')) {
-        if (s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
+        if (s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Currency && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
         high = this.literal(true)
       }
       const id = s.node(Tag.Test, test, low, high, op)

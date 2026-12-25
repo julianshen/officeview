@@ -76,6 +76,7 @@ export class Program {
     this.declarations[this.variables] = t
     this.slot[id] = this.variables
     this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
+    if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
   }
   private enqueue(p: number) {
     if (this.reachable[p]) return
@@ -166,6 +167,7 @@ export class Program {
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
+      if (tag === Tag.Currency) s.fail('Unsupported', 'Currency literal', t)
       let count = 0
       const argument = (a: number) => {
         if (count >= args.length) s.fail('Limit', 'arguments', t)

@@ -157,6 +157,9 @@ try {
   }
   await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
   await caseChecks(check, sub)
+  // The grammar alone grants no runtime support.
+  await check(sub('Dim amount As Currency\namount = 1'), 'MacroUnsupportedError (scalar type')
+  await check(sub('Cells(1,1).Value = 2.50@'), 'MacroUnsupportedError (Currency literal')
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
