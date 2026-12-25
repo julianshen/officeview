@@ -9,8 +9,8 @@
  */
 
 import type { HighlightRect } from './overlay'
-import type { IndexLine, TextIndex, TextIndexPage, TextPlacement } from './search'
-import { pointInTextClip, projectTextPoint, rectsForRange, visibleTextPolygon } from './search'
+import type { IndexLine, TextIndex, TextIndexPage, TextPlacement, TextSpan } from './search'
+import { pointInTextClip, projectTextPoint, rectsForRange, spanOffsetAt, visibleTextPolygon } from './search'
 import { snapGrapheme, type LogicalTextSource } from './text-recording'
 
 export type { HighlightRect }
@@ -79,6 +79,17 @@ function lineAtY(page: TextIndexPage, y: number, x: number): { line: IndexLine; 
   return { line: nearest, lineIndex: best }
 }
 
+/**
+ * The offset in a span's text at `along`, a page distance from the span's left end. The span's own unit edges place
+ * it when the painter recorded them; otherwise it is in proportion to the width, read from the right for a
+ * right-to-left line.
+ */
+function offsetInSpan(span: TextSpan, along: number, rightToLeft: boolean): number {
+  const p = span.placement
+  if (p?.edges && span.width > 0) return spanOffsetAt(p, span.text.length, along / span.width * p.width)
+  return spanOffsetAt({ width: span.width }, span.text.length, along, rightToLeft)
+}
+
 /** Character offset within a line for an x coordinate. */
 function charAtX(line: IndexLine, x: number): number {
   const drawn = line.spans.filter(span => span.text.length > 0)
@@ -94,9 +105,8 @@ function charAtX(line: IndexLine, x: number): number {
     const spanRight = span.x + span.width
     if (x < span.x) return spanStart
     if (x <= spanRight) {
-      const ratio = span.width > 0 ? (x - span.x) / span.width : 0
       // snap to the nearer edge, like every text editor
-      const raw = spanStart + Math.round(ratio * span.text.length)
+      const raw = spanStart + offsetInSpan(span, x - span.x, false)
       return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
     }
     lastEnd = spanEnd
@@ -116,8 +126,7 @@ function charAtXRightToLeft(line: IndexLine, x: number): number {
     const spanRight = span.x + span.width
     if (x > spanRight) return spanStart
     if (x >= span.x) {
-      const ratio = span.width > 0 ? (spanRight - x) / span.width : 0
-      const raw = spanStart + Math.round(ratio * span.text.length)
+      const raw = spanStart + offsetInSpan(span, x - span.x, true)
       return snapGrapheme(line.text, Math.min(spanEnd, Math.max(spanStart, raw)))
     }
     lastEnd = spanEnd
@@ -273,8 +282,7 @@ function transformedHit(page: TextIndexPage, pageIndex: number, x: number, y: nu
       const closest = projectTextPoint(m, clampedX, clampedY)
       const dist = inside ? 0 : Math.hypot(closest.x - x, closest.y - y)
       if (!Number.isFinite(dist) || dist >= distance) continue
-      const ratio = p.width > 0 ? (clampedX - p.x) / p.width : 0
-      best = { pageIndex, lineIndex, charIndex: snapGrapheme(line.text, spanStart + Math.round(ratio * span.text.length)) }
+      best = { pageIndex, lineIndex, charIndex: snapGrapheme(line.text, spanStart + spanOffsetAt(p, span.text.length, clampedX - p.x)) }
       distance = dist
     }
   }

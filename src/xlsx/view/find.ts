@@ -39,6 +39,7 @@
  * the resident worker. Materialize hit geometry only for the focused hit.
  */
 import type { XlsxCell } from '../types'
+import { spanRangeStretches } from '../../core/text-recording'
 import type {
   AuthoritativeCell, CacheIdentity, Page, RowOrder, RowPermutationBand, RowVisibility, ScrollWindow, SearchHit, SearchQuery,
   SheetMetrics, SourceErrorCode, SourceStamp, SourceStore, WorkbookOwner,
@@ -689,8 +690,9 @@ export interface HitGeometry { record?: CellLayout; rects: Rect[] }
 /**
  * Lazy canonical geometry for ONE focused/visible hit: the same S5.1 layout
  * record the painter replays, plus the highlight band of [start,end). Hidden
- * hits have no geometry. Plain runs map offsets proportionally along the
- * measured run (the core/search.ts approximation); laid-out (wrapped/rotated)
+ * hits have no geometry. Plain runs map offsets by the shaper's unit edges
+ * when the host has them (`CellLayoutHost.carets`), else proportionally along
+ * the measured run (the core/search.ts approximation); laid-out (wrapped/rotated)
  * text, or a hit whose searched text differs from the record's formatted text,
  * highlights the whole text clip.
  */
@@ -724,12 +726,18 @@ export function hitGeometry(hit: FindHit, cell: XlsxCell, metrics: SheetMetrics,
     if (!(right > left)) return { record, rects: [{ x: box.x, y: box.y, width: box.width, height: box.height }] }
     return { record, rects: [{ x: left, y: box.y, width: right - left, height: box.height }] }
   }
-  const x0 = box.x + (body.tx - record.body.x), unit = body.width / body.text.length
+  const x0 = box.x + (body.tx - record.body.x)
+  // Where the shaper set the matched units when it drew the text; otherwise in proportion to the measured width.
+  const edges = host.carets?.(body.font, body.text, body.width)
   // Highlight only painted ink: intersect with the text clip. A match whose ink
   // is fully clipped is still a hit; it highlights its own cell box.
-  const left = Math.max(x0 + unit * hit.start, text.clip.x), right = Math.min(x0 + unit * hit.end, text.clip.x + text.clip.width)
-  if (!(right > left)) return { record, rects: [{ x: box.x, y: box.y, width: box.width, height: box.height }] }
-  return { record, rects: [{ x: left, y: box.y, width: right - left, height: box.height }] }
+  const rects: Array<{ x: number; y: number; width: number; height: number }> = []
+  for (const [from, to] of spanRangeStretches({ width: body.width, ...(edges ? { edges } : {}) }, body.text.length, hit.start, hit.end)) {
+    const left = Math.max(x0 + body.width * from, text.clip.x), right = Math.min(x0 + body.width * to, text.clip.x + text.clip.width)
+    if (right > left) rects.push({ x: left, y: box.y, width: right - left, height: box.height })
+  }
+  if (!rects.length) return { record, rects: [{ x: box.x, y: box.y, width: box.width, height: box.height }] }
+  return { record, rects }
 }
 
 /** Body-local horizontal extent of source offsets [start,end) over placed

@@ -11,7 +11,8 @@
 import { setWatermarkMuted } from './watermark'
 import { createLocalTextMeasurer } from './text-metrics'
 import type { HighlightRect } from './overlay'
-import { RECORD_TEXT, type LogicalTextRange, type LogicalTextSource } from './text-recording'
+import { RECORD_TEXT, spanRangeStretches, type LogicalTextRange, type LogicalTextSource } from './text-recording'
+export { spanOffsetAt, spanRangeStretches } from './text-recording'
 import { installedCanvasBackend } from './canvas-backend'
 
 export interface TextTransform {
@@ -27,6 +28,12 @@ export interface TextPlacement {
   bottom: number
   transform: TextTransform
   clip?: ReadonlyArray<{ x: number; y: number }>
+  /**
+   * Where each UTF-16 unit of the span's text stands, when the painter knew (shaped text): the leading and the
+   * trailing edge of unit `i` at `[2i]` and `[2i + 1]`, from `x`, in this placement's units. A right-to-left unit
+   * leads on its right. Absent: units are placed in proportion to `width`.
+   */
+  edges?: ArrayLike<number>
   /** Mapped curved-ink geometry (page coordinates), when the painter provided it. */
   visual?: {
     polygon: ReadonlyArray<{ x: number; y: number }>
@@ -104,7 +111,7 @@ export function createRecordingContext(
   const seenLogical = new WeakMap<LogicalTextSource, Set<string>>()
   let pendingSourceLess: { operation: 'fill' | 'stroke'; key: string } | undefined
   const capture = (text: string, x: number, y: number, maxWidth?: number, knownWidth?: number,
-    logical?: LogicalTextRange, operation?: 'fill' | 'stroke', prefixOf?: LogicalTextSource): void => {
+    logical?: LogicalTextRange, operation?: 'fill' | 'stroke', prefixOf?: LogicalTextSource, edges?: ArrayLike<number>): void => {
     const ctx = base
     const str = String(text)
     // Whitespace spans carry spaces between runs, so they remain indexable.
@@ -134,6 +141,8 @@ export function createRecordingContext(
       const placement: TextPlacement = { x: left, y: baseline, width,
         top: baseline - (measuredInk ? ink.ascent : localFontSize * .85),
         bottom: baseline + (measuredInk ? ink.descent : localFontSize * .25), transform }
+      // Edges are for the band they were measured in: a canonical band is another one.
+      if (edges && !canonical && usableEdges(edges, str.length, width)) placement.edges = edges
       if (logical?.clip) {
         const clip = logical.clip, cm = clip.transform ?? matrix
         if ([clip.x, clip.y, clip.width, clip.height, cm.a, cm.b, cm.c, cm.d, cm.e, cm.f].every(Number.isFinite) && clip.width >= 0 && clip.height >= 0)
@@ -190,7 +199,7 @@ export function createRecordingContext(
   }
   const proxy = new Proxy(base as unknown as object, {
     get(target, prop) {
-      if (prop === RECORD_TEXT) return (text: string, x: number, y: number, width: number, logical?: LogicalTextRange, prefixOf?: LogicalTextSource) => capture(text, x, y, undefined, width, logical, undefined, prefixOf)
+      if (prop === RECORD_TEXT) return (text: string, x: number, y: number, width: number, logical?: LogicalTextRange, prefixOf?: LogicalTextSource, edges?: ArrayLike<number>) => capture(text, x, y, undefined, width, logical, undefined, prefixOf, edges)
       if (prop === 'fillText') return (text: string, x: number, y: number, maxWidth?: number) => capture(text, x, y, maxWidth, undefined, undefined, 'fill')
       if (prop === 'strokeText') return (text: string, x: number, y: number, maxWidth?: number) => capture(text, x, y, maxWidth, undefined, undefined, 'stroke')
       const value = (target as Record<string | symbol, unknown>)[prop]
@@ -228,6 +237,14 @@ async function createTinyContext(): Promise<CanvasRenderingContext2D> {
 
 export function projectTextPoint(transform: TextTransform, x: number, y: number): { x: number; y: number } {
   return { x: transform.a * x + transform.c * y + transform.e, y: transform.b * x + transform.d * y + transform.f }
+}
+
+/** Edges are kept only when they place every unit inside the band they are for. */
+function usableEdges(edges: ArrayLike<number>, units: number, width: number): boolean {
+  if (edges.length !== units * 2 || !units) return false
+  const slack = Math.max(.5, width * .01)
+  for (let i = 0; i < edges.length; i++) if (!(edges[i] >= -slack && edges[i] <= width + slack)) return false
+  return true
 }
 
 /** Project all four text-band corners; rotated/sheared ranges use bounded page rectangles. */
@@ -423,10 +440,12 @@ export function rectsForRange(line: IndexLine, start: number, end: number): High
     if (to <= from) continue
     const len = span.text.length || 1
     if (p) {
-      const rect = projectedSpanRect(span, from / len, to / len)
-      if (rect.width > 0 && rect.height > 0) {
-        const clipped = clipRectToViewport(rect, p.clip)
-        if (clipped) out.push(clipped)
+      for (const [left, right] of spanRangeStretches(p, span.text.length, from, to)) {
+        const rect = projectedSpanRect(span, left, right)
+        if (rect.width > 0 && rect.height > 0) {
+          const clipped = clipRectToViewport(rect, p.clip)
+          if (clipped) out.push(clipped)
+        }
       }
     } else {
       const height = Math.max(2, line.bottom - line.top)

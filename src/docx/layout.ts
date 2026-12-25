@@ -2560,6 +2560,11 @@ export function renderPages(
   const resolveFamily = withFallbackFonts(resolveFont ? family => fontFamilyCss(resolveFont(family)) : fontFamilyCss, options?.assets?.fallbackFonts)
   const shaper = options?.shaper
   const measure = withShaper(createMeasurer(ctx, resolveFamily), shaper)
+  /** Where the shaper set each unit of a piece it drew, for a recording context; undefined when it did not draw it at this width. */
+  const caretsFor = (text: string, style: RunStyle, rtl: boolean | undefined, widthPx: number): Float32Array | undefined => {
+    const shaped = shapedFor(shaper, text, style, rtl ? 'rtl' : 'ltr')
+    return shaped && Math.abs(shaped.width - widthPx) < .5 ? shaper!.carets?.(shaped) : undefined
+  }
   /** Draws text where the layout measured it: as shaped glyphs when the shaper set it, else by the canvas. */
   const drawText = (text: string, style: RunStyle, x: number, y: number, rtl: boolean | undefined): void => {
     const shaped = shapedFor(shaper, text, style, rtl ? 'rtl' : 'ltr')
@@ -2698,7 +2703,7 @@ export function renderPages(
                 // Only the index omits it; every real canvas paints `prefix-` through fillText below.
                 const hyphen = measure('-', seg.style)
                 record(seg.text.slice(0, -1), segX, y, seg.widthPx - hyphen, seg.logical)
-              } else record(seg.text, segX, y, seg.widthPx + (seg.justifyPx ?? 0), seg.logical)
+              } else record(seg.text, segX, y, seg.widthPx + (seg.justifyPx ?? 0), seg.logical, undefined, seg.justifyPx ? undefined : caretsFor(seg.text, seg.style, line.bidi, seg.widthPx))
             } else drawText(seg.text, seg.style, segX, baseline + vertDy, line.bidi)
             if (decorated) {
               decorate?.('line')

@@ -54,8 +54,63 @@ export interface LogicalTextRange {
  * `logical` absent records source-less text, exactly as an intercepted `fillText` would but with a known width.
  * `prefixOf` names the paragraph source that source-less text introduces (a list item's marker): the index keeps it a
  * line of its own, and copy reads it just before that source's first line.
+ * `edges` places each UTF-16 unit of `text` when the painter knows (shaped text, `TextShaper.carets`): the x of its
+ * leading and of its trailing edge, from the text's left edge, in the units of `width`. Without them a unit is
+ * placed in proportion to `width`.
  */
-export type RecordText = (text: string, x: number, y: number, width: number, logical?: LogicalTextRange, prefixOf?: LogicalTextSource) => void
+export type RecordText = (text: string, x: number, y: number, width: number, logical?: LogicalTextRange, prefixOf?: LogicalTextSource, edges?: ArrayLike<number>) => void
+/** A text band's width and, when the painter knew them, the edges of each UTF-16 unit in it (`RecordText`). */
+export interface UnitEdges { width: number; edges?: ArrayLike<number> }
+
+/**
+ * The stretches of a span's band that units [from, to) of its text cover, as fractions of its width, left to right.
+ * One stretch in proportion to the width without edges; with them, the units' own extents, which are several
+ * stretches when the range crosses a change of direction.
+ */
+export function spanRangeStretches(p: UnitEdges, units: number, from: number, to: number): Array<[number, number]> {
+  const edges = p.edges
+  if (!edges || edges.length !== units * 2 || !(p.width > 0)) { const len = units || 1; return [[from / len, to / len]] }
+  const pieces: Array<[number, number]> = []
+  for (let i = Math.max(0, from); i < Math.min(units, to); i++) {
+    const a = edges[i * 2], b = edges[i * 2 + 1]
+    pieces.push([Math.min(a, b), Math.max(a, b)])
+  }
+  pieces.sort((a, b) => a[0] - b[0])
+  const out: Array<[number, number]> = []
+  for (const piece of pieces) {
+    const last = out[out.length - 1]
+    if (last && piece[0] <= last[1] + 1e-3) last[1] = Math.max(last[1], piece[1])
+    else out.push([piece[0], piece[1]])
+  }
+  return out.map(([left, right]) => [Math.max(0, left / p.width), Math.min(1, right / p.width)])
+}
+
+/**
+ * The offset in a span's text (0 to `units`) whose caret is nearest `at`, a distance from the band's left edge in
+ * the placement's units. In proportion to the width without edges; `rightToLeft` then reads the band from its right.
+ */
+export function spanOffsetAt(p: UnitEdges, units: number, at: number, rightToLeft = false): number {
+  const edges = p.edges
+  if (!edges || edges.length !== units * 2 || !units) {
+    const ratio = p.width > 0 ? (rightToLeft ? p.width - at : at) / p.width : 0
+    return Math.max(0, Math.min(units, Math.round(ratio * units)))
+  }
+  // The unit under the point, else the one nearest it.
+  let best = 0, bestGap = Infinity
+  for (let i = 0; i < units; i++) {
+    const left = Math.min(edges[i * 2], edges[i * 2 + 1]), right = Math.max(edges[i * 2], edges[i * 2 + 1])
+    const gap = at < left ? left - at : at > right ? at - right : 0
+    if (gap < bestGap) { bestGap = gap; best = i }
+    if (gap === 0 && right > left) break
+  }
+  const lead = edges[best * 2], trail = edges[best * 2 + 1]
+  if (Math.abs(at - lead) <= Math.abs(at - trail)) return best
+  // Past the unit: after every unit that shares its edges (the rest of its grapheme).
+  let end = best + 1
+  while (end < units && edges[end * 2] === lead && edges[end * 2 + 1] === trail) end++
+  return end
+}
+
 /** Optional grouping hook: a painter about to paint one paragraph (DOCX) or
  * one cell (XLSX) calls `ctx[RECORD_GROUP]?.(key)`; `key` is the same object
  * for every line/segment of that paragraph or cell within one paint and

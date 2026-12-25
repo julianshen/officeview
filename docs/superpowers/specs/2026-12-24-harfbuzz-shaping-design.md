@@ -76,7 +76,7 @@ painting continues on the canvas.
 - **Line-level bidi.** Done in stage 2, below.
 - **PowerPoint, Excel, charts, text boxes.** They still measure and draw with the canvas.
 - **Caret positions inside a shaped piece.** Search and selection place carets in proportion to the piece's
-  width, as they do for canvas text.
+  width, as they do for canvas text. (Stage 5 places them by cluster, below.)
 - **Character spacing, colour fonts, variable-font axes.** Colour glyphs fall back to the canvas.
 
 ## Later stages
@@ -85,7 +85,7 @@ painting continues on the canvas.
 3. Drawing text (done): see "Stage 3" below.
 4. Excel cells (done): the static path is "Stage 4" below, the interactive sheet viewer "Stage 4: interactive
    sheet viewer".
-5. Charts, and exact carets from cluster advances for search and selection.
+5. Charts, and exact carets from cluster advances for search and selection (carets done, below).
 
 ## Verification
 
@@ -230,12 +230,35 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   layout records as before, not the shaper.
 - **Not charged.** The HarfBuzz module and its WebAssembly heap, shared by every viewer and page on the document.
 - **Still on the canvas.** Text measured before any lease exists, and what stage 4 left: slicers and the
-  conditional-formatting icon fit estimate. A find highlight inside a plain cell is placed by an even split of the
-  cell's text width, as before; stage 5 brings exact carets.
+  conditional-formatting icon fit estimate. A find highlight inside a plain cell was placed by an even split of the
+  cell's text width; stage 5 places it by the shaper's cluster edges.
 - **Tests.** `tests/xlsx-viewer-shaping.test.ts` (bounded caches and reported font bytes, the charge, a viewport
   tile, a layout record, the shared measure context, auto-fit, the lease resolver) and
   `tests/xlsx-viewer-shaping-mounted.test.tsx` (one bounded shaper per mount, charged and released; a shaper over
   the budget is disposed and reported).
+
+## Stage 5: exact carets
+
+Search and selection used to place a caret inside a recorded piece in proportion to the piece's width. With a
+shaper they use where each cluster was set.
+
+- `TextShaper.carets(shaped)` (optional) returns two numbers for each UTF-16 unit: the x of its leading and of its
+  trailing edge, from the text's left edge. A right-to-left unit leads on its right. A cluster of several graphemes
+  (a ligature) is split evenly between them; the units of one grapheme share its edges; letter spacing after a
+  cluster belongs to it.
+- The engine does not keep cluster data in its cache. `carets` shapes the text again, from what the shaped text
+  was made of, and keeps nothing: only search indexing and a focused find hit ask, so painting pays nothing and
+  the viewer's memory accounting is unchanged.
+- `RecordText` takes the edges as a last, optional argument; the recording context keeps them on the span's
+  placement (`TextPlacement.edges`) when they cover the text and lie inside its width, and not for a canonical band.
+- `rectsForRange` highlights the stretches the range's units cover (`spanRangeStretches`): one for a run of one
+  direction, one per run when the range crosses a change of direction. Hit testing picks the unit under the point
+  and the nearer of its two edges (`spanOffsetAt`). Without edges both work in proportion, as before.
+- Recorded with edges: Word pieces (not justified or soft-hyphenated ones, whose recorded width is not the shaped
+  width), drawing text segments (not warped text), plain Excel cells on sheet pages. The interactive viewer's find
+  highlight asks its layout host (`CellLayoutHost.carets`) for a plain cell.
+- Not covered: laid-out cell text (wrapped, aligned, rotated), which is highlighted by segment as before; chart
+  text; justified Word lines.
 
 ## Search index and display
 

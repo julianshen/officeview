@@ -89,6 +89,14 @@ export interface TextShaper {
    * `mode` `'stroke'` outlined with its stroke style and line settings.
    */
   paint(ctx: CanvasRenderingContext2D, shaped: ShapedText, x: number, y: number, mode?: 'fill' | 'stroke'): void
+  /**
+   * Where each UTF-16 unit of shaped text stands: two numbers a unit, the x of its leading edge and of its trailing
+   * edge, px from the text's left edge. A left-to-right unit leads on its left, a right-to-left one on its right.
+   * Edges are those of the unit's cluster, split evenly between the graphemes of a cluster that holds several (a
+   * ligature); the units of one grapheme share its edges. Letter spacing after a cluster belongs to it. Undefined
+   * for text this shaper did not shape. Optional: without it, carets are placed in proportion to the text's width.
+   */
+  carets?(shaped: ShapedText): Float32Array | undefined
   /** The family's own line metrics; undefined when the shaper has no font for it. */
   fontBox(style: Pick<ShapeStyle, 'fontFamily' | 'bold' | 'italic' | 'fontSizePt'>): ShaperFontBox | undefined
   /** Ink extent of shaped text above and below the baseline, px. */

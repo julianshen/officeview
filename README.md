@@ -789,6 +789,8 @@ const shaping = useMemo(() => ({
   Excel: cells, shapes and text boxes on the sheet pages and print pages painted by `<OfficeFile>` and
   `getPaintables`, and in the interactive sheet viewer (`interactiveSheets`, resident and worker-backed),
   including its auto-fit and print pages; cell text is set without kerning or ligatures, as Excel sets it.
+  Find highlights, selection edges and clicks follow the shaped glyphs: each letter is placed where the
+  shaper set it, not at an even share of the text's width.
   Streamed sheets (painted by their server), the slideshow player and charts still use the browser. In shapes and slides, kerning follows the
   run's `kern` size, character spacing is added between clusters (joined scripts keep their forms), and
   outlined text is stroked along the glyph paths; WordArt that bends its text (a text warp) stays with the
