@@ -61,6 +61,9 @@ export class Excel implements Adapter {
     this.keys[id] = key
     return id
   }
+  reserves(name: string) {
+    return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells'
+  }
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void) {
     const s = this.s
     const name = (node: number) => s.word(s.token[node])

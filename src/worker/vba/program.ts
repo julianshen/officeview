@@ -6,6 +6,8 @@ export const LOCALS = 256
 export const STACK = 512
 const builtins = new Map([['abs', 1], ['int', 1], ['fix', 1], ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1]])
 export interface Adapter {
+  // A declared identifier must never silently acquire a host capability.
+  reserves(name: string): boolean
   // Return a positive closed operation ID and append only the arguments.
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void): number
 }
@@ -63,9 +65,12 @@ export class Program {
     }
     return 0
   }
+  private reserved(name: string) {
+    return builtins.has(name) || name === 'msgbox' || this.adapter?.reserves(name)
+  }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
-    if (this.local(t) || builtins.has(s.word(t)) || s.word(t) === 'msgbox' || (id !== this.proc && this.resolve(t)))
+    if (this.local(t) || this.reserved(s.word(t)) || (id !== this.proc && this.resolve(t)))
       s.fail('Unsupported', 'ambiguous declaration', t)
     if (++this.variables >= LOCALS) s.fail('Limit', 'locals', t)
     this.declarations[this.variables] = t
@@ -82,7 +87,7 @@ export class Program {
     let entry = 0
     for (let p = s.first; p; p = s.next[s.jump[p]]) {
       const t = s.a[p]
-      if (this.resolve(t) !== p || builtins.has(s.word(t)) || s.word(t) === 'msgbox')
+      if (this.resolve(t) !== p || this.reserved(s.word(t)))
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
       for (let a = s.b[p]; a; a = s.next[a]) this.params[p]++
