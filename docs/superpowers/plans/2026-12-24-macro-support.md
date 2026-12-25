@@ -1,7 +1,9 @@
 # Macro Support Plan
 
-**Status:** Stages 0, 1 and 3 are implemented with the recommended answers to the three decisions (no source viewer
-yet; server strips and says so). Stage 2 is not started. "Where the code stands" describes the code before this work.
+**Status:** Stages 0, 1 and 3 shipped. Stage 2 (execution roadmap Stage A) adds local, read-only VBA source.
+The policy is “macros never run automatically; they run only when the host opts in and the person asks, inside a sandbox.”
+Execution is unavailable pending owner approval of a separate Stage B design and subsequent Stage C implementation.
+The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**
 
@@ -13,11 +15,8 @@ yet; server strips and says so). Stage 2 is not started. "Where the code stands"
 - A large workbook opened in the paged worker does not report `macros` (its macro sheets are still left empty).
   Open follow-up.
 
-**Goal:** A macro-enabled Office file opens exactly like its macro-free sibling, the viewer says that it carries
-macros, a host can read what is there, and nothing in it ever runs.
-
-**Not a goal:** running VBA or Excel 4.0 (XLM) macros. The slideshow catalogue already lists this as
-`never:macro` (`src/slideshow/catalogue.ts:2357`), and this plan keeps it there for every format.
+**Goal:** Open macro-enabled files, report their macros and let a person inspect unlocked VBA source.
+XLM sheets remain inert. The server never runs macros or offers a source panel.
 
 ## Where the code stands
 
@@ -42,7 +41,7 @@ Read from the code; none of it is covered by a test, and no macro-enabled fixtur
 
 ## Stages
 
-Each stage ships on its own. Stages 0, 1 and 3 are the recommended scope; Stage 2 is the expensive one.
+These are the original stages. The separate execution roadmap starts with the source viewer.
 
 ### Stage 0: open them on purpose (small)
 
@@ -80,7 +79,23 @@ Each stage ships on its own. Stages 0, 1 and 3 are the recommended scope; Stage 
   callback hands `MacroInfo[]` to the host. It follows the existing theme tokens.
 - Detection reads the package directory and XML only. It never opens `vbaProject.bin`.
 
-### Stage 2: read the VBA source (large, optional)
+### Stage 2: read the VBA source (Stage A)
+
+The **Macros** button loads the reader on request. Its local reader is held outside the serializable document.
+Detached models without that handle and ambiguous multiple projects have no panel. A paged shell requires the
+worker report from #207. The reader checks the PROJECT markers for unrestricted access, no password and visibility
+before decompressing the directory or reading modules. Missing or ambiguous protection metadata withholds source.
+Procedure flags are textual hints only. No source is evaluated. The panel honours copy restrictions.
+
+Limits include 16 MiB per compound file, 4096 directory slots, one visit per sector, 256 KiB of PROJECT metadata,
+1 MiB of decompressed directory records, 8192 length-delimited records, 256 modules, 1 MiB of source per module
+and 4 MiB of source in total. Unknown encodings, malformed streams and unsupported records fail closed.
+See [MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/60fe8611-66c3-496b-b70d-a504c94c9ace),
+[MS-OVBA directory](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/3d07f2c3-dee0-4ae3-b91f-3e32b789c534),
+[compression](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/4742b896-b32b-4eb0-8372-fbf01e3c65fd)
+and [project password](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/79685426-30fe-43cd-9cbf-7f161c3de7d8).
+
+Original scope
 
 - A lazily loaded module, kept out of the main entry, parses `vbaProject.bin`: the compound file container
   (MS-CFB), then the `dir` stream and module streams with their compression and code page (MS-OVBA).
@@ -95,23 +110,18 @@ Each stage ships on its own. Stages 0, 1 and 3 are the recommended scope; Stage 
 ### Stage 3: server streaming (medium)
 
 - `admit` accepts the macro-enabled, template and show content types.
-- The projection drops `vbaProject.bin`, `vbaData.xml`, the signature part and macro sheets, and records a
-  `PolicyDiagnostic` for each. The client never receives macro bytes.
-- The stream manifest carries a `macros` flag so the remote viewer shows the same Stage 1 line.
-- With Stage 2: the source panel is off for streamed documents unless a server hook allows it.
+- The visible-only projection strips VBA, signatures, Word VBA data and XLM sheets. Full policy retains the original
+  package. Both show the notice. Neither exposes the source viewer or execution.
 
-## Decisions needed
+## Decisions
 
-1. **Is the source viewer (Stage 2) wanted?** Recommended: ship Stages 0, 1 and 3 first and treat Stage 2 as its own
-   project. Opening and labelling the files covers most of what a viewer needs; a VBA reader is a new binary format.
-2. **Projects locked for viewing.** VBA's password lock does not encrypt the source, so Stage 2 could show it.
-   Recommended: report `protected: true` and withhold the source.
-3. **Server policy.** Recommended: strip the macros and say so. The alternative is to keep refusing the upload, with a
-   clearer error code than `unsupported-format`.
+1. Show source as text for unlocked projects only.
+2. Withhold protected projects. There is no password prompt or unlocking path.
+3. Excel execution comes first, with equal priority for buttons and formula functions. Word and PowerPoint follow later.
 
-## Out of scope
+## Out of scope for Stage A
 
-- Running any macro, in any sandbox.
+- Executing, evaluating or emulating macros.
 - The binary formats (`.xlsb`, `.doc`, `.xls`, `.ppt`) and add-ins (`.xlam`, `.ppam`).
 - Drawing ActiveX controls.
 - Editing or removing macros and saving the file.

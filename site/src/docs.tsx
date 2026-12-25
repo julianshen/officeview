@@ -31,7 +31,7 @@ const VIEW_PROPS: PropRow[] = [
   ['allowPrint', 'boolean', 'true', <>{c('false')} hides the Print button and removes the viewer from the browser's print output.</>],
   ['watermark', 'WatermarkOptions', '', <>Text painted into every page. See <a href="#watermarks">Watermarks</a>.</>],
   ['fallbackFonts', 'FallbackFontsOptions', '', <>Pin explicit font fallback chains. See <a href="#fonts">Fonts</a>.</>],
-  ['shaping', 'ShapingOptions', '', <>Shape Word documents with HarfBuzz in fonts you supply. See <a href="#shaping">Text shaping</a>.</>],
+  ['shaping', 'ShapingOptions', '', <>Shape text with HarfBuzz in fonts you supply. See <a href="#shaping">Text shaping</a>.</>],
   ['officeMath', 'boolean', 'true', <>Draw equations as math. {c('false')} shows a Word equation as linear text and a PowerPoint or Excel equation as the picture Office saved. See <a href="#equations">Equations</a>.</>],
   ['interactiveSheets', 'boolean', 'false', <>Open Excel files in the interactive grid viewer (experimental). See <a href="#spreadsheets">Interactive spreadsheets</a>.</>],
   ['allowPresent', 'boolean', 'true', <>Allow presenting PowerPoint decks. {c('false')} hides Present and makes {c('present()')} reject.</>],
@@ -874,7 +874,7 @@ const createViewerWorker = () =>
       <Section id="shaping" title="Text shaping">
         <p>
           By default the browser shapes text. It always kerns and always sets standard ligatures, which Word does only
-          when the document asks, and it depends on the fonts installed. {c('shaping')} hands Word documents to HarfBuzz:
+          when the document asks, and it depends on the fonts installed. {c('shaping')} hands the text to HarfBuzz:
           text in a family you supply a font for is measured by HarfBuzz and drawn as glyph outlines, so it looks the same
           in every browser and follows Word's own kerning, ligature, number-form and stylistic-set settings.
         </p>
@@ -899,7 +899,7 @@ const createViewerWorker = () =>
         />
         <ul>
           <li>Text in a family with no font, or holding a character none of the fonts has, is drawn by the browser as before.</li>
-          <li>Word documents only for now: body text, tables, notes, headers and footers. Text boxes, PowerPoint, Excel and charts still use the browser.</li>
+          <li>Covers Word documents, PowerPoint slides, the text of shapes and Excel cells, on sheet pages and in the interactive sheet viewer (which counts the fonts against its memory budget). Charts, the slideshow player and streamed sheets still use the browser.</li>
           <li>Off by default. On, the shaper (about 260 kB gzipped) loads with the first document. Keep the options object stable with {c('useMemo')}.</li>
           <li>The published build reads HarfBuzz's WebAssembly from a {c('data:')} URL: a Content Security Policy must allow {c('data:')} in {c('connect-src')} and {c("'wasm-unsafe-eval'")} in {c('script-src')}.</li>
         </ul>

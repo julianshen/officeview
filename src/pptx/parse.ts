@@ -1,3 +1,4 @@
+import { bindProject } from '../core/vba/access'
 import { detectMacros } from '../core/macros'
 import type { XlsxChartModel } from '../xlsx/chartModel'
 import { attemptedMalformedRelationshipIssue, chartCard, isExhausted, markExhausted, malformedRelationshipAttempt, prepareCompatibleDrawingContent, prepareDrawingContent, reserveDrawingContent, type DrawingContent } from '../drawing/content'
@@ -1066,6 +1067,6 @@ export async function parsePptx(pkg: OfficePackage, options: ParsePptxOptions = 
   pkg.dropCache()
   dropDrawingPartReads(pkg)
   const macros = await detectMacros(pkg, 'pptx')
-  if (macros) doc.macros = macros
+  if (macros) { doc.macros = macros; bindProject(doc, macros, pkg) }
   return doc
 }

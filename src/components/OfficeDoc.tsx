@@ -8,6 +8,7 @@ import type { CanvasColors } from './canvasColors'
  *  - touch scrolling is native (overflow scroll), no custom gesture code needed
  */
 import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref, type RefObject } from 'react'
+import { projectReader, type ProjectReader } from '../core/vba/access'
 import { MACRO_NOTICE } from '../core/macros'
 import { getPaintables, type PageSpec, type Paintable, type PaintableArray } from '../render/paint'
 import type { WatermarkOptions } from '../core/watermark'
@@ -108,7 +109,8 @@ export interface OfficeDocProps {
   fallbackFonts?: FallbackFontsOptions
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
-   * document (default off). Word documents only for now. Text is then measured and drawn the same in every browser,
+   * document (default off). Covers Word documents, PowerPoint slides, shape text and Excel cells, on sheet pages
+   * and in the interactive sheet viewer; charts and streamed sheets are not shaped. Text is then measured and drawn the same in every browser,
    * with Word's own kerning and ligature settings, whether or not the font is installed. The shaper (about 450 KB of
    * WebAssembly) loads with the first document that uses it. Keep the object's identity stable (`useMemo`): a new
    * object lays the document out again.
@@ -1037,6 +1039,19 @@ const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
 export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
+const MacroSource = lazy(() => import('./MacroSource').catch(() => ({ default: () => <p role="status">VBA source viewer unavailable.</p> })))
+
+function MacroPanel({ read, copy }: { read: ProjectReader; copy: boolean }) {
+  // A new document never shows a previous document's source, even for one commit.
+  const [active, setActive] = useState<ProjectReader>()
+  const open = active === read
+  if (active && !open) setActive(undefined)
+  return <div>
+    <button type="button" aria-expanded={open} onClick={() => setActive(() => open ? undefined : read)}>Macros</button>
+    {open && <Suspense fallback={<p role="status">Loading VBA source viewer…</p>}><MacroSource read={read} copy={copy} /></Suspense>}
+  </div>
+}
+
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const { interactiveSheets = false, document: source, macroNotice = true, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
@@ -1058,11 +1073,16 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
     controller: () => link.c ??= (remote ? import('./controller/remote').then((m) => m.createRemoteController(link.ref, host)) : import('./controller/sheet').then((m) => m.createSheetController(link.ref as RefObject<SheetBridge | null>, host))).catch((e) => { link.c = null; throw e }),
   }), [sheet, remote, link])
   if (remote) return <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
+  const read = macroNotice && projectReader(document)
+  const panel = read && <MacroPanel read={read} copy={rest.allowCopy !== false} />
   if (sheet) {
     return (
-      <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
-        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
-      </Suspense>
+      <>
+        {panel}
+        <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
+          <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+        </Suspense>
+      </>
     )
   }
   const legacy = <LegacyOfficeDoc ref={ref} document={document} {...rest} />
@@ -1072,6 +1092,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   return (
     <>
       <div role="status" data-officeview-notice="" data-officeview-macro-notice="">{MACRO_NOTICE}</div>
+      {panel}
       {legacy}
     </>
   )
