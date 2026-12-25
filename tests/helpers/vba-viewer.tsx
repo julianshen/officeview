@@ -3,8 +3,19 @@ import { useState } from 'react'
 import { OfficeFile } from '../../src/components/OfficeFile'
 import { businessWorkbook } from './vba-workbook'
 
-const cases = ['normal', 'signed', 'locked', 'automatic'] as const
-void Promise.all(cases.map(businessWorkbook)).then(files => {
+import { buildVbaCase, VBA_CASES } from './vba-cases'
+import hashes from './vba-case-hashes.json'
+
+const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as const
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id)]
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase)]).then(async files => {
+  for (const [i, item] of VBA_CASES.entries()) {
+    const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())
+    const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+    if (hex !== hashes[item.id as keyof typeof hashes]) throw new Error('Workbook changed ' + item.id)
+  }
+  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected }) =>
+    ({ id, entry, target, input, expected })))
   const originals = files.map(bytes => bytes.slice())
   function Demo() {
     const [index, choose] = useState(0)

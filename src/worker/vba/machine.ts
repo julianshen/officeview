@@ -41,6 +41,51 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
     return s.next[start]
   }
 
+  function literal(kind: Tag, slot: number, token: number) {
+    if (kind === Tag.Number) {
+      const raw = s.raw(token), number = Number(raw)
+      if (number > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', token)
+      values.put(slot, raw.includes('.') || number > 2147483647 ? Kind.Double : Kind.Long, number, token)
+    } else if (kind === Tag.Boolean) values.put(slot, Kind.Boolean, Number(s.word(token) === 'true'), token)
+    else if (kind === Tag.Text) values.string(slot, s.raw(token).slice(1, -1).replace(/""/g, '"'), token)
+    else if (kind === Tag.Unary) values.unary(slot, token)
+    else s.fail('Unsupported', 'Case literal', token)
+  }
+
+  // Locals, For bounds, selectors and the expression stack occupy disjoint
+  // regions of a frame. Lexical slots need no pop on Exit For/Do or return.
+  function select(start: number, first: number) {
+    const t = s.token[start], selector = base + LOCALS + 2 * LIMIT.depth + s.depth[start] - 1
+    if (!s.depth[start] || selector >= first) s.fail('Limit', 'selector slots', t)
+    if (values.type[first] === Kind.Empty) s.fail('Unsupported', 'empty selector', t)
+    values.copy(selector, first, t)
+    const end = s.jump[start]
+    for (let clause = s.next[start]; clause !== end; clause = s.jump[clause]) {
+      s.spend(s.token[clause])
+      if (!s.a[clause]) return s.next[clause]
+      for (let test = s.a[clause]; test; test = s.next[test]) {
+        const token = s.token[test]
+        s.spend(token)
+        let top = first
+        // The binder links only scalar literals and their optional signs.
+        for (let id = program.begin[test]; id; id = program.after[id]) {
+          s.spend(s.token[id])
+          top -= program.count[id]
+          if (top < first || top > first + 1) s.fail('Limit', 'Case operands', token)
+          literal(s.tag[id], top++, s.token[id])
+        }
+        // Ordinary comparisons are charged as expression nodes. These
+        // implicit operators need their own charge, including both bounds.
+        s.spend(token, s.b[test] ? 2 : 1)
+        const match = s.b[test]
+          ? values.compare(selector, first, '>=', token) && values.compare(selector, first + 1, '<=', token)
+          : values.compare(selector, first, s.c[test] ? s.word(s.c[test]) : '=', token)
+        if (match) return s.next[clause]
+      }
+    }
+    return s.next[end]
+  }
+
   enter(entry, 0)
   dispatch: while (pc) {
     const t = s.token[pc], tag = s.tag[pc]
@@ -79,13 +124,8 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
       }
       if (program.member[id]) effects.member(id, program.member[id], sp)
       else if (program.slot[id]) values.copy(sp, base + program.slot[id], token)
-      else if (kind === Tag.Number) {
-        const raw = s.raw(token), number = Number(raw)
-        if (number > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', token)
-        values.put(sp, raw.includes('.') || number > 2147483647 ? Kind.Double : Kind.Long, number, token)
-      } else if (kind === Tag.Boolean) values.put(sp, Kind.Boolean, Number(s.word(token) === 'true'), token)
-      else if (kind === Tag.Text) values.string(sp, s.raw(token).slice(1, -1).replace(/""/g, '"'), token)
-      else if (kind === Tag.Unary) values.unary(sp, token)
+      else if (kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
+        literal(kind, sp, token)
       else if (kind === Tag.Binary) values.binary(sp, token)
       else {
         const name = s.token[s.a[id]]
@@ -97,6 +137,14 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
     let next = s.next[pc]
     const slot = base + program.slot[pc]
     switch (tag) {
+      case Tag.Select:
+        next = select(pc, first)
+        break
+      case Tag.Case:
+        // Fall-through from a matched body skips every remaining clause.
+        next = s.next[s.jump[s.b[pc]]]
+        break
+      case Tag.EndSelect: break
       case Tag.Assign:
         if (program.slot[pc]) values.copy(slot, first, t, values.type[slot])
         else effects.assign(first, first + 1, t)

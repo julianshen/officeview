@@ -67,6 +67,23 @@ export class Scalars {
     if (op === 'not') this.put(slot, Kind.Boolean, Number(!this.bool(slot, t)), t)
     else this.put(slot, this.type[slot], this.number(slot, t) * (op === '-' ? -1 : 1), t)
   }
+  compare(left: number, right: number, op: string, t: number) {
+    const comparable = (i: number) => {
+      if (this.type[i] === Kind.String && this.type[left] === this.type[right]) return this.text(i, t)
+      if (this.type[i] === Kind.Boolean && this.type[left] === this.type[right]) return -this.value[i]
+      return this.number(i, t)
+    }
+    const a = comparable(left), b = comparable(right)
+    switch (op) {
+      case '=': return a === b
+      case '<>': return a !== b
+      case '<': return a < b
+      case '>': return a > b
+      case '<=': return a <= b
+      case '>=': return a >= b
+      default: return this.s.fail('Unsupported', 'comparison', t)
+    }
+  }
   binary(slot: number, t: number) {
     const op = this.s.word(t), right = slot + 1
     if (op === '&') {
@@ -79,15 +96,7 @@ export class Scalars {
       return this.put(slot, Kind.Boolean, Number(op === 'and' ? a && b : a || b), t)
     }
     if (['=', '<>', '<', '>', '<=', '>='].includes(op)) {
-      const comparable = (i: number) => {
-        if (this.type[i] === Kind.String && this.type[slot] === this.type[right]) return this.text(i, t)
-        if (this.type[i] === Kind.Boolean && this.type[slot] === this.type[right]) return -this.value[i]
-        return this.number(i, t)
-      }
-      const a = comparable(slot), b = comparable(right)
-      const ok = op === '=' ? a === b : op === '<>' ? a !== b : op === '<' ? a < b :
-        op === '>' ? a > b : op === '<=' ? a <= b : a >= b
-      return this.put(slot, Kind.Boolean, Number(ok), t)
+      return this.put(slot, Kind.Boolean, Number(this.compare(slot, right, op, t)), t)
     }
     const a = this.number(slot, t), b = this.number(right, t)
     const kind = op === '/' || this.type[slot] === Kind.Double || this.type[right] === Kind.Double ? Kind.Double : Kind.Long
