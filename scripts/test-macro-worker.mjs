@@ -125,6 +125,11 @@ try {
   await check(sub('Range("A1:A1001").ClearContents'), 'MacroLimitError')
   await check(sub('Range("[Other]Sheet!B1").Value = 1'), 'MacroUnsupportedError')
   await check('Function Main() As Double\nMain = Range("A1").Value\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  for (const result of ['True','False']) {
+    const source = sub('If False Then\nMsgBox "first"\nElseIf CheckIt() And True Then\nMsgBox "match"\nElse\nMsgBox "fallback"\nEnd If') +
+      '\nPrivate Function CheckIt() As Boolean\nCheckIt = ' + result + '\nEnd Function'
+    await check(source, { messages: [result === 'True' ? 'match' : 'fallback'], value: null })
+  }
   assert.deepEqual(unexpected, [])
   console.log(tests, 'isolated worker checks passed')
 } finally {

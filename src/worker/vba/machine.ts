@@ -45,7 +45,9 @@ export function interpret(program: Program, values: Scalars, entry: number, effe
   dispatch: while (pc) {
     const t = s.token[pc], tag = s.tag[pc]
     s.spend(t)
-    if ((tag === Tag.ElseIf || tag === Tag.Else) && !branch) {
+    // A resumed ElseIf is already evaluating its condition. The callee has
+    // consumed the branch flag, but the caller still owns the saved stack.
+    if ((tag === Tag.ElseIf || tag === Tag.Else) && !branch && !savedSp[frame]) {
       do { s.spend(t); pc = s.jump[pc] } while (s.tag[pc] !== Tag.EndIf)
       pc = s.next[pc]
       continue
