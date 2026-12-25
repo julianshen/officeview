@@ -790,7 +790,7 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('text with reveal answers text-unavailable when copying is turned off while the view moves', async () => {
+  test('text with reveal answers text-unavailable when copying is turned off while the view moves', FIRST_PAINT_TEST, async () => {
     const doc = docxModel(['x'])
     const ui = await mount({ document: doc })
     // The host turns copying off as the view starts to move.
@@ -799,7 +799,12 @@ describe('legacy controller', () => {
       configurable: true,
       value: (o: ScrollToOptions) => { ui.rerender(<OfficeDoc ref={ui.ref} document={doc} allowCopy={false} />); if (scrollTo) scrollTo(o); else ui.region.scrollTop = o.top ?? 0 },
     })
-    expect(await ui.c.text({ page: 2 }, { reveal: true })).toMatchObject({ error: 'text-unavailable' })
+    await withTrackingFrames(ui, async () => {
+      const reveal = ui.c.text({ page: 2 }, { reveal: true })
+      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+      expect(await reveal).toMatchObject({ error: 'text-unavailable' })
+      expect(ui.c.where().page).toBe(2)
+    })
     ui.unmount()
   })
 
@@ -986,7 +991,7 @@ describe('legacy controller on a spreadsheet', () => {
     ui.unmount()
   })
 
-  test('cells with reveal answers text-unavailable when copying is turned off while the view moves', async () => {
+  test('cells with reveal answers text-unavailable when copying is turned off while the view moves', FIRST_PAINT_TEST, async () => {
     h.pages = SHEET_PAGES
     const book = await sheetsBook()
     const ui = await mount({ document: book })
@@ -995,7 +1000,12 @@ describe('legacy controller on a spreadsheet', () => {
       configurable: true,
       value: (o: ScrollToOptions) => { ui.rerender(<OfficeDoc ref={ui.ref} document={book} allowCopy={false} />); if (scrollTo) scrollTo(o); else ui.region.scrollTop = o.top ?? 0 },
     })
-    expect(await ui.c.cells('Notes', 'A1', { reveal: true })).toMatchObject({ error: 'text-unavailable' })
+    await withTrackingFrames(ui, async () => {
+      const reveal = ui.c.cells('Notes', 'A1', { reveal: true })
+      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
+      expect(await reveal).toMatchObject({ error: 'text-unavailable' })
+      expect(ui.c.where().page).toBe(1)
+    })
     ui.unmount()
   })
 
