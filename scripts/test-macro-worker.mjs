@@ -1,3 +1,4 @@
+import { arrayChecks } from './vba-array-checks.mjs'
 import { byrefChecks } from './vba-byref-checks.mjs'
 import { variantChecks } from './vba-variant-checks.mjs'
 import { currencyChecks } from './vba-currency-checks.mjs'
@@ -92,6 +93,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await arrayChecks(check, sub)
   const good = sub('MsgBox "ok"')
   await check(good, 'MacroConsentError', { enabled: false })
   await check(good, 'MacroConsentError', { synthetic: true })
@@ -170,7 +172,7 @@ try {
   await currencyChecks(check, sub)
   await variantChecks(check, sub)
   await byrefChecks(check, sub)
-  await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), 'MacroUnsupportedError')
+  await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), { messages: [], value: null })
   await check(sub('Abs(1) = 2'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.

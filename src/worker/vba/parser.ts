@@ -3,7 +3,7 @@ import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif empty end exit explicit false for function goto if is let loop next not on option optional paramarray private public select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if is let loop next not on option optional paramarray private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -187,7 +187,9 @@ export class Parser {
         if (!byVal && (optional || this.word() === 'paramarray')) s.fail('Unsupported', 'ByRef parameter', this.t)
         // An omitted passing mode means ByRef.
         if (!byVal) this.eat('byref')
-        const param = this.name(), type = this.scalar()
+        const param = this.name()
+        if (this.word() === '(') s.fail('Unsupported', 'array parameter', this.t)
+        const type = this.scalar()
         const id = s.node(Tag.Parameter, param, param, type)
         s.flags[id] = optional ? ParamMode.Optional : byVal ? ParamMode.ByVal : ParamMode.ByRef
         if (optional) {

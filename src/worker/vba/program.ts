@@ -5,7 +5,9 @@ import { Kind, numberKind, scalar } from './scalars'
 export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
+export enum ArrayOp { Read, Write, Lower, Upper }
 const builtins = new Map([
+  ['lbound', 1], ['ubound', 1],
   ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
 ])
@@ -23,6 +25,9 @@ export class Program {
   readonly locals: Int32Array
   readonly count: Int32Array
   readonly slot: Int32Array
+  // For array operations, point to the declaration. Its count is the
+  // checked element count and its slot holds the frame-local base address.
+  readonly array: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
   readonly begin: Int32Array
@@ -37,6 +42,7 @@ export class Program {
   private end = 0
   private proc = 0
   private variables = 0
+  private elements = 0
   private last = 0
   constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
     const table = () => s.words(LIMIT.nodes + 1)
@@ -45,6 +51,7 @@ export class Program {
     this.locals = table()
     this.count = table()
     this.slot = table()
+    this.array = table()
     this.callee = table()
     this.member = table()
     this.begin = table()
@@ -76,7 +83,19 @@ export class Program {
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
-    if (s.tag[id] === Tag.Local && s.c[id]) s.fail('Unsupported', 'array local', t)
+    if (s.tag[id] === Tag.Local && s.c[id]) {
+      let size = 1
+      for (let d = s.c[id]; d; d = s.next[d]) {
+        s.spend(s.token[d])
+        const extent = s.b[d] - s.a[d] + 1
+        if (extent < 1 || extent > 4096 || size * extent > 4096 - this.elements)
+          s.fail('Limit', 'array elements', s.token[d])
+        size *= extent
+      }
+      this.elements += size
+      this.count[id] = size
+      this.array[id] = id
+    }
     if (this.local(t) || this.reserved(s.word(t)) || (id !== this.proc && this.resolve(t)))
       s.fail('Unsupported', 'ambiguous declaration', t)
     if (++this.variables >= LOCALS) s.fail('Limit', 'locals', t)
@@ -86,7 +105,7 @@ export class Program {
     if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
   }
   // The positive magnitude of the smallest Long is a Double in isolation.
-  // Recognize the signed default before applying the usual widening rules.
+  // Recognize it in signed defaults and array subscripts.
   minimumLong(root: number) {
     const s = this.s
     return s.tag[root] === Tag.Unary && s.word(s.token[root]) === '-' &&
@@ -127,7 +146,7 @@ export class Program {
       s.spend(t)
       const local = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(t) : 0
       const decl = this.declarations[local]
-      if (!local || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
+      if (!local || this.array[decl] || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
         s.fail('Unsupported', 'ByRef argument', t)
       if (this.locals[decl] !== scalar(s.word(s.b[param]))) s.fail('Unsupported', 'ByRef type', t)
       this.slot[arg] = local
@@ -164,6 +183,7 @@ export class Program {
       const p = this.queue[cursor]
       this.proc = p
       this.variables = 0
+      this.elements = 0
       if (s.c[p]) this.declare(p)
       for (let a = s.b[p]; a; a = s.next[a]) {
         this.declare(a)
@@ -198,17 +218,21 @@ export class Program {
     this.last = 0
     if (tag === Tag.Assign) {
       const lhs = s.a[i]
-      if (s.tag[lhs] === Tag.Call) s.fail('Unsupported', 'indexed assignment', t)
+      // A function on the right may update an index through ByRef. Finish
+      // computing the value before resolving the indexed destination.
+      this.expression(i, s.b[i])
       if (s.tag[lhs] === Tag.Name) {
         this.slot[i] = this.local(s.token[lhs])
-        if (!this.slot[i]) s.fail('Unsupported', 'assignment', t)
+        if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'assignment', t)
         this.locals[i] = this.locals[this.declarations[this.slot[i]]]
-      } else this.expression(i, lhs, true)
-      this.expression(i, s.b[i])
+      } else {
+        this.expression(i, lhs, true)
+        if (this.array[lhs]) this.locals[i] = this.locals[this.array[lhs]]
+      }
     } else if (tag === Tag.For) {
       const init = s.a[i]
       this.slot[i] = this.local(s.token[s.a[init]])
-      if (!this.slot[i]) s.fail('Unsupported', 'counter', t)
+      if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'counter', t)
       if (this.locals[this.declarations[this.slot[i]]] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
       this.expression(i, s.b[init])
       this.expression(i, s.b[i])
@@ -253,9 +277,18 @@ export class Program {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name
-        const local = tag === Tag.Name && this.local(t)
+        const local = simple && (tag === Tag.Name || this.elements) ? this.local(nt) : 0
+        const array = local && this.array[this.declarations[local]]
         const proc = simple && this.resolve(nt)
-        if (local && !invoke) this.slot[id] = local
+        const store = write && id === root
+        if (store && tag === Tag.Call && !array) s.fail('Unsupported', 'indexed assignment', nt)
+        if (array) {
+          if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
+          for (let a = s.b[id]; a; a = s.next[a]) argument(a)
+          if (count !== (s.next[s.c[array]] ? 2 : 1)) s.fail('Unsupported', 'array rank', nt)
+          this.array[id] = array
+          s.flags[id] = store ? ArrayOp.Write : ArrayOp.Read
+        } else if (local && tag === Tag.Name && !invoke) this.slot[id] = local
         else if (proc || (simple && (builtins.has(name) || name === 'msgbox'))) {
           if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
           if (proc) {
@@ -265,6 +298,16 @@ export class Program {
             count = this.bindArguments(proc, count)
             this.enqueue(proc)
             this.callee[id] = proc
+          } else if (name === 'lbound' || name === 'ubound') {
+            const arg = s.b[id]
+            const slot = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(s.token[arg]) : 0
+            const decl = slot && this.array[this.declarations[slot]]
+            if (invoke || !decl || count > 2) s.fail('Unsupported', 'array bound', nt)
+            this.array[id] = decl
+            s.flags[id] = name === 'lbound' ? ArrayOp.Lower : ArrayOp.Upper
+            // The first argument names storage. Only evaluate the dimension.
+            count--
+            if (count) args[0] = args[1]
           } else if (name === 'ismissing') {
             // Inspect the argument slot directly. Never load or pass a Missing value.
             const arg = s.b[id]
