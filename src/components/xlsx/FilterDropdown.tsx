@@ -8,7 +8,7 @@ import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { DetectedRange } from '../../xlsx/view/rangeDetection'
 import { filterWithColumn, sameFilterRange, type DraftPage, type DraftQuery, type ValueDraftAction, type ValuesDraftPort } from './controlsClient'
 import { failureText, useControlLifetime, type ControlProps } from './controlUi'
-import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls } from '../ui/kit'
+import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, progressTrackCls, inspectorPanelCls, menuItemCls, panelCls, sectionLabelCls, selectCls, separatorCls, sheetScrimCls } from '../ui/kit'
 import { Icon } from '../Icon'
 import { useControlMedia } from './controlMedia'
 import { m } from 'motion/react'
@@ -131,7 +131,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
   const header = range && range.range.headerRows >= 1 ? props.headerText?.(range.range.r0, props.col) : undefined
   const replacing = Boolean(range && props.applied && !sameFilterRange(props.applied.range, range.range))
   const menu = <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label={`Filter column ${letters}`} data-officeview-ui="filter-dropdown"
-    className={panelCls(bottomSheet ? 'sheet' : 'popover')}
+    className={bottomSheet ? panelCls('sheet') : inspectorPanelCls}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') return
@@ -199,7 +199,7 @@ export function FilterDropdown(props: FilterDropdownProps): ReactElement | null 
       {inspection && <pre className="ov:m-0 ov:px-2 ov:text-sm ov:whitespace-pre-wrap ov:break-all">{inspection}</pre>}
       {validation && <p role="alert" className={`${alertCls} ov:m-0`}>{validation}</p>}{error && <p role="alert" className={`${alertCls} ov:m-0`}>{error}</p>}
       <div className="ov:flex ov:items-center ov:gap-2 ov:min-h-(--ov-control-height) ov:coarse:min-h-11">
-        {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}</div>}
+        {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}<span aria-hidden="true" className={progressTrackCls} /></div>}
         {!busy && (!page?.complete || error) && <button type="button" className={buttonCls('outline', 'sm')} onClick={initialize}>Retry values</button>}
       </div>
       {/* OK/Cancel stay in view at the bottom of the scrolling popup. */}

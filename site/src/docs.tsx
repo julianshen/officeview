@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Code } from './code'
 import { DocShell, H3, Note, Props, Section, Table, c, type DocNav, type PropRow } from './doc-kit'
 import { REPO, href, mount } from './layout'
-import { COLOR_TOKENS, THEME_DEFAULTS, type ColorToken } from '../../src/styles/tokens'
+import { ACCENTS, ACCENT_KEYS, COLOR_TOKENS, THEME_DEFAULTS, type ColorToken } from '../../src/styles/tokens'
 
 const NAV: DocNav = [
   ['Getting started', [['introduction', 'Introduction'], ['installation', 'Installation'], ['getting-started', 'Quick start'], ['sizing', 'Sizing the viewer'], ['formats', 'Supported formats']]],
@@ -19,8 +19,11 @@ const NAV: DocNav = [
 
 const VIEW_PROPS: PropRow[] = [
   ['theme', "'light' | 'dark' | 'system'", "'system'", <>Colour theme of the viewer chrome. {c("'system'")} follows {c('prefers-color-scheme')}. The document itself is never themed. See <a href="#theming">Theming</a>.</>],
-  ['title', 'string', '', <>File name shown in the toolbar. {c('<OfficeFile>')} derives one from a {c('File')}, the URL or {c('Content-Disposition')}.</>],
-  ['showToolbar', 'boolean', 'true', 'Show the toolbar and status line of the page viewer (Word, PowerPoint, RTF, ODT and page-mode Excel).'],
+  ['accent', "'red' | 'blue' | 'silver' | 'forest' | 'amber' | 'violet' | 'teal' | 'custom'", "'red'", <>Accent colour set for primary actions, selection, Find and focus rings. See <a href="#theming">Theming</a>.</>],
+  ['customAccent', 'string', '', <>The accent for {c('accent="custom"')}, as {c('#RRGGBB')}. Its hover, signal and pale tiers are derived.</>],
+  ['showAppearance', 'boolean', 'true', <>The identity bar's Appearance button: the reader picks a mode and an accent, kept in {c('localStorage')} ({c('officeview:appearance')}). A part set with {c('theme')} or {c('accent')} is fixed and not offered.</>],
+  ['title', 'string', '', <>File name shown in the identity bar, with its extension as a tag. {c('<OfficeFile>')} derives one from a {c('File')}, the URL or {c('Content-Disposition')}.</>],
+  ['showToolbar', 'boolean', 'true', 'Show the page viewer\'s chrome (Word, PowerPoint, RTF, ODT and page-mode Excel): the identity bar above the pages and the dock band below them. On the spreadsheet viewer it hides the identity bar.'],
   ['showZoomControls', 'boolean', 'true', 'Show the zoom controls.'],
   ['showSearch', 'boolean', 'true', <>Show Find. {c('Ctrl/⌘+F')} opens it while the viewer has focus.</>],
   ['pageGapPx', 'number', '', 'Gap between pages, in CSS pixels.'],
@@ -46,7 +49,7 @@ const VIEW_PROPS: PropRow[] = [
 /** What each colour token is used for. The light and dark values come from the library's own defaults. */
 const TOKEN_USE: Record<ColorToken, string> = {
   'surface': 'Menus, dialogs, popovers, the phone sheets',
-  'chrome': 'Toolbar and status line',
+  'chrome': 'Identity bar, sheet toolbar and status line',
   'field': 'Text inputs and selects',
   'border': 'Panel, toolbar, divider and outline-button borders',
   'input': 'Borders of text inputs and selects',
@@ -65,6 +68,9 @@ const TOKEN_USE: Record<ColorToken, string> = {
   'on-destructive': 'Text on destructive',
   'scrim': 'Backdrop behind dialogs and phone sheets',
   'error': 'Error text',
+  'dock': 'The command dock under the pages',
+  'on-dock': 'Text, icons and the focus ring on the dock',
+  'dock-hover': 'Hovered and pressed dock controls',
   'backdrop': 'Area around the pages or sheet',
   'selection': 'Cell selection border (on paper)',
   'selection-fill': 'Cell selection fill (on paper)',
@@ -179,7 +185,7 @@ const PENCIL_TOKENS: ReactNode[][] = [
   [c('--ov-assistant-ink'), c('#45392e'), 'The outlines and the face, drawn on the barrel.'],
   [c('--ov-assistant-glove'), c('#ffffff'), "The hands, the eye glints and the unsure bubble's fill."],
   [c('--ov-assistant-limb'), <>{c('#45392e')} light, {c('#e4e4e7')} dark</>, "The arms, drawn on the host's surface."],
-  [c('--ov-assistant-accent'), <>{c('--ov-color-accent')}, else {c('#0f6cbd')}</>, 'The rays, strokes, dots, star and bubble outline.'],
+  [c('--ov-assistant-accent'), <>{c('--ov-color-ring')} (the viewer's accent; its lighter signal tier in dark), else {c('#d75353')}</>, 'The rays, strokes, dots, star and bubble outline.'],
   [<>{c('--ov-assistant-tip')}, {c('-wood')}, {c('-eraser')}, {c('-metal')}</>, <>{c('#39332e')}, {c('#e8a95e')}, {c('#e88991')}, {c('#b9c0c5')}</>, 'The graphite, the wood, the eraser and the ferrule.'],
 ]
 
@@ -526,11 +532,29 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
           {c('!important')}:
         </p>
         <Code lang="css">{`.brand [data-ov-theme-root] {
-  --ov-color-accent: #c50f1f;
+  --ov-color-border: #c8c6c4;
 }
 .brand [data-ov-theme-root][data-ov-theme="dark"] {
-  --ov-color-accent: #ff99a4;
+  --ov-color-border: #484644;
 }`}</Code>
+        <p>
+          One accent colours primary actions, selected states, selection and Find on the page, and focus rings. Seven are
+          built in ({c('accent')}, default {c("'red'")}); {c('accent="custom"')} takes any {c('#RRGGBB')} as{' '}
+          {c('customAccent')}. The accent is four custom properties, and the accent tokens below read them, so a host can
+          also brand the viewer by overriding only these:
+        </p>
+        <Table
+          head={['accent', 'Name', '--ov-accent', '--ov-accent-hover', '--ov-accent-signal', '--ov-accent-pale']}
+          rows={ACCENT_KEYS.map((key) => [
+            c(key), ACCENTS[key].name,
+            <Swatch value={ACCENTS[key].accent} />, <Swatch value={ACCENTS[key].hover} />, <Swatch value={ACCENTS[key].signal} />, <Swatch value={ACCENTS[key].pale} />,
+          ])}
+        />
+        <p>
+          {c('hover')} is the pressed and hover shade, {c('signal')} the lighter tier used for rings on the dark desk, and{' '}
+          {c('pale')} the selected wash in light. A custom accent derives them: hover 12% darker, signal 22% lighter, pale
+          90% white. The token table shows the default accent.
+        </p>
         <Table
           head={['Token', 'Light', 'Dark', 'Used for']}
           rows={COLOR_TOKENS.map((name) => [
@@ -541,27 +565,27 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
           ])}
         />
         <p>
-          The focus ring has its own token, {c('--ov-color-ring')}: setting {c('--ov-color-accent')} re-brands primary
-          buttons and active states but not the ring. The tokens marked “on paper” are drawn on the document's white paper
-          in both themes, so keep their strokes at 3:1 or more against white. Slicer and timeline controls also sit on the
+          Setting {c('--ov-color-accent')} alone re-brands primary buttons and pressed states only; the ring, selection
+          and Find have their own tokens, and all of them follow {c('--ov-accent')}. The tokens marked “on paper” are drawn
+          on the document's white paper in both themes, so keep their strokes at 3:1 or more against white. Slicer and timeline controls also sit on the
           paper and set their own ring colour.
         </p>
         <p>The rest of the look, the same in both themes unless noted:</p>
         <Table
           head={['Token', 'Default', 'Used for']}
           rows={[
-            [c('--ov-control-height'), c('30px'), 'Height of buttons, fields and menu rows, and the side of icon buttons'],
+            [c('--ov-control-height'), c('32px'), 'Height of buttons, fields and menu rows, and the side of icon buttons'],
             [c('--ov-menu-list-height'), c('240px'), 'Height of the filter menu’s scrolling value list'],
-            [c('--ov-font-family'), c('system-ui, -apple-system, "Segoe UI", sans-serif'), 'Chrome font'],
+            [c('--ov-font-family'), c('Roboto, "Noto Sans TC", system-ui, sans-serif'), 'Chrome font. No web font is loaded: provide the faces or system-ui applies'],
             [c('--ov-text-base'), c('13px'), 'Chrome base text size'],
             [c('--ov-text-sm'), c('12px'), 'Small text'],
             [c('--ov-text-xs'), c('11px'), 'Extra-small text'],
             [c('--ov-font-weight-medium'), c('500'), 'Medium weight'],
             [c('--ov-font-weight-semibold'), c('600'), 'Semibold weight'],
-            [c('--ov-radius-control'), c('6px'), 'Buttons and fields'],
-            [c('--ov-radius-panel'), c('10px'), 'Menus, dialogs and panels'],
+            [c('--ov-radius-control'), c('5px'), 'Buttons and fields'],
+            [c('--ov-radius-panel'), c('8px'), 'Menus, dialogs and panels'],
             [c('--ov-radius-item'), c('4px'), 'Menu rows'],
-            [c('--ov-radius-sheet'), c('12px'), 'Top corners of the phone bottom sheet'],
+            [c('--ov-radius-sheet'), c('8px'), 'Top corners of the phone bottom sheet'],
           ]}
         />
         <p>

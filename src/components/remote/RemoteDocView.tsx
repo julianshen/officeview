@@ -21,7 +21,7 @@ import type { RemoteBridge, RemoteShow } from '../controller/remoteBridge'
 import type { SheetBridge } from '../controller/sheetBridge'
 import { presentRemote } from '../../stream/remote/present-start'
 import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type SlideShowDiagnostic, type SlideShowMotion } from '../present'
-import { themeRootProps, type ThemeMode } from '../theme'
+import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
 import { Icon } from '../Icon'
 import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
@@ -34,6 +34,8 @@ export interface RemoteDocViewProps {
   /** Show the macro line when the session says the upload carries macros (default true). */
   macroNotice?: boolean
   theme?: ThemeMode
+  accent?: Accent
+  customAccent?: string
   className?: string
   style?: CSSProperties
   background?: string
@@ -97,10 +99,11 @@ export default function RemoteDocView(props: RemoteDocViewProps): ReactElement {
 }
 
 function RemoteUnitsView({
-  document: doc, theme, className, style, background, pageGapPx = 16, allowPrint = true, title,
+  document: doc, theme: hostTheme, accent: hostAccent, customAccent: hostCustomAccent, className, style, background, pageGapPx = 16, allowPrint = true, title,
   allowPresent = true, presentShortcuts = true, slideShowMotion = 'auto', onSlideShowStart, onSlideShowEnd, onSlideShowSlideChange, onSlideShowDiagnostic,
   presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
 }: RemoteDocViewProps): ReactElement {
+  const { theme, accent, customAccent } = useAppearance(hostTheme, hostAccent, hostCustomAccent)
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -199,7 +202,7 @@ function RemoteUnitsView({
     // print guard (officeview.css) matches as
     // [data-ov-theme-root][data-ov-instance][data-ov-print="false"]. Printing
     // is server-drawn print rasters only (RemotePrint.tsx).
-    <div ref={root} {...themeRootProps(theme, instance)} data-ov-print="false" className={className} style={style}
+    <div ref={root} {...themeRootProps(theme, instance, accent)} data-ov-print="false" className={className} style={{ ...accentVars(accent, customAccent), ...style }}
       onKeyDown={(e) => {
         // F5, Shift+F5 from the current slide, Alt+F5 Presenter View (as the local viewer);
         // Ctrl/Cmd+F5 stays the browser's hard reload.

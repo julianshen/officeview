@@ -181,7 +181,8 @@ describe('strokes drawn on the surface', () => {
     expect(ruleBody(ASSISTANT_CSS, '.ov-assistant .ov-pencil .rays,')).toContain('stroke: var(--accent)')
     const fallback = hexIn(declared('.ov-assistant .ov-pencil {', '--accent'))
     for (const theme of ['light', 'dark'] as const) {
-      const { surface, accent } = THEME_DEFAULTS[theme]
+      // The marks are strokes on the surface, so they take the ring colour: the accent in light, its signal tier in dark.
+      const { surface, ring: accent } = THEME_DEFAULTS[theme]
       expect(ratio(accent, surface), `${theme}: viewer accent on surface`).toBeGreaterThanOrEqual(3)
       expect(ratio(fallback, surface), `${theme}: fallback accent on surface`).toBeGreaterThanOrEqual(3)
     }

@@ -31,6 +31,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
+import { ExtensionTag, IDENTITY_BAR, Mark, ViewOnly } from '../ui/chrome'
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuSeparator } from '../ui/menu'
 import type { XlsxCell, XlsxCellStyle, XlsxDocument, XlsxDrawing, XlsxSheet } from '../../xlsx/types'
 import { markPagedDependentsStale, recomputeDependents, restoreDependentFormulaValues, savedDependentCells, type SavedDependentCells } from '../../xlsx/formula/workbook'
@@ -112,7 +113,9 @@ import { createStreamTileSource, type StreamTileSource } from './streamTiles'
 import type { TilePalette } from '../../stream/sheet-wire'
 import { SearchBar, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
-import { themeRootProps, type ThemeMode } from '../theme'
+import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
+import { AppearanceMenu } from '../ui/appearance'
+import { useTooltips } from '../ui/tooltip'
 import { warnIfStylesMissing } from '../styleWarning'
 import { sheetSourceOf, type ViewerSheetSource } from './viewerSource'
 import { streamSheetGeometry } from '../../xlsx/view/streamGeometry'
@@ -204,7 +207,6 @@ export interface InteractiveSheetDocProps {
   /** Show the macro line for a workbook that carries macros (default true). */
   macroNotice?: boolean
   allowMacroExecution?: boolean
-  title?: string
   /** Internal, source coordinates only. */
   macroLayer?: import('./MacroSheet').MacroLayer
   macroCursor?: (sheet: number, row?: number, col?: number) => void
@@ -213,6 +215,10 @@ export interface InteractiveSheetDocProps {
   background?: string
   className?: string
   style?: CSSProperties
+  /** The file name shown in the identity bar. */
+  title?: string
+  /** False hides the identity bar (default true). */
+  showToolbar?: boolean
   showZoomControls?: boolean
   showSearch?: boolean
   allowCopy?: boolean
@@ -229,6 +235,10 @@ export interface InteractiveSheetDocProps {
   officeMath?: boolean
   pageGapPx?: number
   theme?: ThemeMode
+  accent?: Accent
+  customAccent?: string
+  /** The identity bar's Appearance button (default true); a part set with `theme` or `accent` is fixed and not offered. */
+  showAppearance?: boolean
   /** @internal Committed sort/filter views per sheet id (S9.1 seam). */
   views?: Readonly<Record<string, SheetViewInput>>
   /** @internal Instrumentation for tests and the browser harness. */
@@ -521,6 +531,8 @@ function tilePaletteFor(mode: ThemeMode | undefined): TilePalette {
 let copySerial = 0
 
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigation?: MacroNavigation }): ReactElement {
+  // The host's props where given, else the reader's stored choice.
+  const look = useAppearance(props.theme, props.accent, props.customAccent)
   const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
@@ -1754,7 +1766,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
 
   const baseRef = useRef<HTMLCanvasElement | null>(null)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
-  const palette = useCanvasColors(wrapperRef, props.theme ?? 'system')
+  const palette = useCanvasColors(wrapperRef, look.theme)
+  useTooltips(wrapperRef)
   const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const device = { width: Math.ceil(viewport.width * dpr), height: Math.ceil(viewport.height * dpr) }
@@ -1774,7 +1787,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   // Stage 4a (S4 §6.5): the active stream sheet's tile source, created lazily like the renderer (an unmount, or
   // StrictMode's dev re-mount, disposes it and the next frame starts a fresh one). Arrivals coalesce into one repaint.
   // Local mode reads no media query and keeps a constant here (it is in the base effect's dependencies).
-  const tilePalette: TilePalette = stream ? tilePaletteFor(props.theme) : 'light'
+  const tilePalette: TilePalette = stream ? tilePaletteFor(look.theme) : 'light'
   const tilePaletteRef = useRef(tilePalette)
   tilePaletteRef.current = tilePalette
   const [streamTick, setStreamTick] = useState(0)
@@ -3918,7 +3931,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     // The outer wrapper is the host's flex item: it fills a sized flex-column host;
     // an unsized host gets the default 400px pane. Chrome motion only (spec §6.4).
     <MotionRoot>
-    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(props.theme, instance)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(look.theme, instance, look.accent)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', ...accentVars(look.accent, look.customAccent) }}>
       <div
         ref={rootRef}
         className={props.className}
@@ -3938,6 +3951,17 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         <div data-officeview-sheet-screen="" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
         {/* One row whenever it fits: the name box and Find shrink to their floors first, then the row wraps (a phone's
             44 px targets, or a narrow pane with a search status, cannot fit one row), never overflowing sideways. */}
+        {props.showToolbar !== false && (
+          <div data-officeview-ui="identity-bar" data-officeview-chrome="" className={`${IDENTITY_BAR} ov:gap-3 ov:px-4 ov:h-14 ov:coarse:h-12 ov:coarse:px-3`}>
+            <Mark />
+            {props.title && <span data-testid="officeview-title" title={props.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium">{props.title}</span>}
+            <ExtensionTag name={props.title} kind="sheet" />
+            {/* In a narrow pane the chip gives its room to the title and the Appearance button. */}
+            {!(pane.width > 0 && pane.width < 360) && <ViewOnly />}
+            <span className="ov:flex-1" />
+            {props.showAppearance !== false && <AppearanceMenu look={look} />}
+          </div>
+        )}
         <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-1 ov:px-2 ov:py-1 ov:min-w-0 ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14">
         <SheetNavigator documentId={docId} activeSheetId={activeSheetId} activeCell={activeCellA1} space={addressSpace} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
         {!dockZoom && <div role="separator" aria-orientation="vertical" className="ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border" />}

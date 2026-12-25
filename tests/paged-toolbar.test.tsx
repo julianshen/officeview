@@ -145,7 +145,7 @@ describe('paged toolbar and status line', () => {
   })
 
   it('placeholders reserve regular and compact heights before the chunk resolves', async () => {
-    for (const c of [{ width: 1000, coarse: false, top: '40px' }, { width: 1000, coarse: true, top: '48px' }, { width: 375, coarse: false, top: '48px' }]) {
+    for (const c of [{ width: 1000, coarse: false, top: '56px', band: '64px' }, { width: 1000, coarse: true, top: '48px', band: '76px' }, { width: 700, coarse: false, top: '56px', band: '76px' }, { width: 375, coarse: false, top: '48px', band: '76px' }]) {
       let release!: () => void
       h.open = false
     h.gate = new Promise<void>((r) => { release = r }).then(() => { h.open = true })
@@ -156,12 +156,15 @@ describe('paged toolbar and status line', () => {
       const top = ui.container.querySelector('[data-testid="officeview-toolbar-placeholder"]') as HTMLElement
       const bottom = ui.container.querySelector('[data-testid="officeview-status-slot"]') as HTMLElement
       expect(top.style.height, JSON.stringify(c)).toBe(c.top)
-      expect(bottom.style.height).toBe('24px')
+      expect(bottom.style.height, JSON.stringify(c)).toBe(c.band)
       expect(ui.queryByRole('toolbar')).toBeNull()
       release()
       const bar = await toolbar(ui)
       expect(bar.style.height).toBe(c.top)
-      expect(status(ui.container)!.style.height).toBe('24px')
+      // the status lives inside the band and never resizes it
+      expect(bottom.contains(status(ui.container))).toBe(true)
+      expect(bottom.style.height).toBe(c.band)
+      expect(status(ui.container)!.dataset.band).toBe(c.band === '64px' ? 'pill' : 'line')
       expect(ui.container.querySelector('[data-testid="officeview-toolbar-placeholder"]')).toBeNull()
       ui.unmount()
       pointer.restore()
@@ -172,7 +175,10 @@ describe('paged toolbar and status line', () => {
     size.width = 375
     const ui = await mount({ title: 'Report.docx' })
     const bar = await toolbar(ui)
-    expect(within(bar).queryByText('Report.docx')).toBeNull()
+    // the identity bar keeps the name and its extension tag; the View only chip gives way
+    expect(within(bar).getByText('Report.docx')).toBeTruthy()
+    expect(within(bar).getByTestId('officeview-extension').textContent).toBe('.docx')
+    expect(within(bar).queryByTestId('officeview-view-only')).toBeNull()
     expect(within(bar).queryByRole('searchbox')).toBeNull()
     const find = within(bar).getByLabelText('Find')
     expect(find.getAttribute('aria-expanded')).toBe('false')
@@ -187,17 +193,29 @@ describe('paged toolbar and status line', () => {
     fireEvent.click(find)
     const input = await within(bar).findByRole('searchbox')
     expect(document.activeElement).toBe(input)
+    // the open Find takes the identity row; the dock keeps its navigation
+    expect(within(bar).queryByText('Report.docx')).toBeNull()
+    expect(within(bar).getByLabelText('Next page')).toBeTruthy()
   })
 
-  it('regular toolbar: every button but Copy and Reset zoom is a kit ghost icon button (ov:size-(--ov-control-height)); no ov:h-7, ov:font-[600] or ov:outline-offset-1 anywhere in the bar', async () => {
+  it('regular chrome: dock and zoom-pill buttons are kit ghost icon buttons (ov:size-(--ov-control-height)), the dock ones re-toned for the slate; no ov:h-7, ov:font-[600] or ov:outline-offset-1 anywhere in the bar', async () => {
     const ui = await mount({ title: 'Report.docx' })
     const bar = await toolbar(ui)
     const controls = [...bar.querySelectorAll<HTMLElement>('button[data-ov-control]')]
-    expect(controls.map((b) => b.dataset.ovControl)).toEqual(['prev', 'next', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit', 'copy', 'print'])
+    expect(controls.map((b) => b.dataset.ovControl)).toEqual(['appearance', 'spine', 'prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit'])
+    const dock = within(bar).getByTestId('officeview-dock'), pill = within(bar).getByTestId('officeview-zoom-controls')
+    expect(controls.filter((c) => dock.contains(c)).map((b) => b.dataset.ovControl)).toEqual(['spine', 'prev', 'next', 'copy', 'print'])
+    expect(controls.filter((c) => pill.contains(c)).map((b) => b.dataset.ovControl)).toEqual(['zoom-out', 'zoom-reset', 'zoom-in', 'fit'])
     for (const b of controls.filter((c) => c.dataset.ovControl !== 'copy' && c.dataset.ovControl !== 'zoom-reset')) {
       const cls = b.className.split(' ')
-      for (const token of ['ov:size-(--ov-control-height)', 'ov:p-0', 'ov:border-0', 'ov:bg-transparent', 'ov:text-icon', 'ov:enabled:hover:bg-hover', 'ov:disabled:text-muted', 'ov:shrink-0']) expect(cls, `${b.dataset.ovControl} ${token}`).toContain(token)
+      const tone = dock.contains(b)
+        ? ['ov:text-on-dock', 'ov:enabled:hover:bg-dock-hover', 'ov:disabled:text-on-dock', 'ov:focus-visible:outline-on-dock']
+        : ['ov:text-icon', 'ov:enabled:hover:bg-hover', 'ov:disabled:text-muted', 'ov:focus-visible:outline-ring']
+      for (const token of ['ov:size-(--ov-control-height)', 'ov:p-0', 'ov:border-0', 'ov:bg-transparent', 'ov:shrink-0', ...tone]) expect(cls, `${b.dataset.ovControl} ${token}`).toContain(token)
+      // one colour per state: a dock control never keeps the chrome's tones
+      if (dock.contains(b)) for (const token of ['ov:text-icon', 'ov:enabled:hover:bg-hover', 'ov:disabled:text-muted', 'ov:focus-visible:outline-ring']) expect(cls, `${b.dataset.ovControl} ${token}`).not.toContain(token)
     }
+    expect(dock.className.split(' ')).toEqual(expect.arrayContaining(['ov:absolute', 'ov:bg-dock', 'ov:text-on-dock', 'ov:rounded-panel', 'ov:h-12']))
     // the inline Find bar's buttons too
     for (const b of within(bar).getAllByRole('button').filter((c) => !['copy', 'zoom-reset'].includes(c.dataset.ovControl ?? ''))) expect(b.className.split(' '), b.getAttribute('aria-label') ?? '').toContain('ov:size-(--ov-control-height)')
     const reset = within(bar).getByLabelText('Reset zoom')
@@ -207,14 +225,27 @@ describe('paged toolbar and status line', () => {
       for (const bad of ['ov:h-7', 'ov:font-[600]', 'ov:outline-offset-1', 'ov:focus-visible:outline-offset-1']) expect(cls, bad).not.toContain(bad)
     }
     expect(within(bar).getByText('Report.docx').className.split(' ')).toContain('ov:font-medium')
-    expect(bar.className.split(' ')).toEqual(expect.arrayContaining(['ov:gap-1', 'ov:px-2', 'ov:py-0']))
+    expect(bar.className.split(' ')).toEqual(expect.arrayContaining(['ov:gap-3', 'ov:px-4', 'ov:py-0', 'ov:bg-chrome', 'ov:border-b']))
+    expect(within(bar).getByTestId('officeview-extension').textContent).toBe('.docx')
+    expect(within(bar).getByTestId('officeview-view-only').textContent).toBe('View only')
+    expect(bar.querySelector('svg[data-officeview-ui="mark"]')!.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('the extension tag is the file name\'s own extension, or the document kind without one; never an app name', async () => {
+    const { extensionOf } = await import('../src/components/ui/chrome')
+    expect(extensionOf('Q3 report.DOCX')).toBe('.docx')
+    expect(extensionOf('archive.tar.gz')).toBe('.gz')
+    expect(extensionOf('README')).toBeNull()
+    expect(extensionOf(undefined)).toBeNull()
+    const ui = await mount()
+    expect(within(await toolbar(ui)).getByTestId('officeview-extension').textContent).toBe('DOC')
   })
 
   it('Copy grows to show Copied: it has ov:min-w-(--ov-control-height) and no ov:size-(--ov-control-height)', async () => {
     const ui = await mount()
     const copy = within(await toolbar(ui)).getByLabelText('Copy selection')
     const cls = copy.className.split(' ')
-    expect(cls).toEqual(expect.arrayContaining(['ov:h-(--ov-control-height)', 'ov:min-w-(--ov-control-height)', 'ov:px-1.5', 'ov:py-0', 'ov:data-[state=copied]:text-text']))
+    expect(cls).toEqual(expect.arrayContaining(['ov:h-(--ov-control-height)', 'ov:min-w-(--ov-control-height)', 'ov:px-1.5', 'ov:py-0', 'ov:text-on-dock']))
     expect(cls).not.toContain('ov:size-(--ov-control-height)')
     expect(cls).not.toContain('ov:p-0')
     expect(cls).not.toContain('ov:data-[state=copied]:text-accent')
@@ -233,7 +264,7 @@ describe('paged toolbar and status line', () => {
     size.width = 375
     const ui = await mount()
     const bar = await toolbar(ui)
-    expect(bar.className.split(' ')).toEqual(expect.arrayContaining(['ov:gap-0', 'ov:px-1', 'ov:py-0']))
+    expect(within(bar).getByTestId('officeview-dock').className.split(' ')).toEqual(expect.arrayContaining(['ov:gap-0', 'ov:px-0', 'ov:left-1', 'ov:right-1']))
     for (const b of within(bar).getAllByRole('button')) {
       const cls = b.className.split(' ')
       expect(cls, b.getAttribute('aria-label') ?? '').toEqual(expect.arrayContaining(['ov:min-h-11', 'ov:min-w-11']))
@@ -244,12 +275,17 @@ describe('paged toolbar and status line', () => {
     expect(reset).not.toContain('ov:px-2')
   })
 
-  it('the status line is muted 12 px on the chrome background', async () => {
+  it('the status is a muted 12 px pill on the surface when the band has room, and one line above the dock when it has not', async () => {
     const ui = await mount()
     await toolbar(ui)
+    const pill = status(ui.container)!
+    expect(pill.dataset.band).toBe('pill')
+    expect(pill.className.split(' ')).toEqual(expect.arrayContaining(['ov:text-sm', 'ov:text-muted', 'ov:bg-surface', 'ov:border', 'ov:rounded-control', 'ov:h-10', 'ov:absolute', 'ov:left-3']))
+    await resize(700)
     const line = status(ui.container)!
-    expect(line.className.split(' ')).toEqual(expect.arrayContaining(['ov:text-sm', 'ov:text-muted', 'ov:bg-chrome', 'ov:border-t']))
-    expect(line.style.height).toBe('24px')
+    expect(line.dataset.band).toBe('line')
+    expect(line.className.split(' ')).toEqual(expect.arrayContaining(['ov:text-sm', 'ov:text-muted', 'ov:justify-center', 'ov:h-6']))
+    expect(line.className.split(' ')).not.toContain('ov:bg-surface')
   })
 
   it('More menu: opens focused on first item, arrows/Home/End move, Escape and outside click close and return focus', async () => {

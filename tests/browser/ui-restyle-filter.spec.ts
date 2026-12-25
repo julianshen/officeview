@@ -1,7 +1,7 @@
 /**
  * Viewer restyle, stage 1 (Task 4): the filter menu on the compact kit, measured
  * with the real stylesheet in light and dark (`theme` prop).
- *  - desktop (fine pointer, 1280 x 800): OK is 30 px high with a 6 px radius,
+ *  - desktop (fine pointer, 1280 x 800): OK is 32 px high with a 5 px radius,
  *    the menu panel has a 10 px radius, OK is filled with the neutral accent,
  *    and the search field's border is the 3:1 input colour;
  *  - phone (touch, 390 x 844): every button and checkbox target is 44 x 44 or
@@ -28,9 +28,9 @@ const FIXTURE = xlsxBytes({
   ].join(''),
 })
 
-const OK_BG: Record<Theme, string> = { light: 'rgb(24, 24, 27)', dark: 'rgb(250, 250, 250)' }
-/** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
-const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
+const OK_BG: Record<Theme, string> = { light: 'rgb(179, 42, 42)', dark: 'rgb(179, 42, 42)' }
+/** --ov-color-input: 3.03:1 on white (light), 3.46:1 on the dark field #1c2127. */
+const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(148, 148, 148)', dark: 'rgb(107, 118, 128)' }
 const TARGET = 44
 
 async function open(page: Page, theme: Theme): Promise<void> {
@@ -60,14 +60,14 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
   test.describe('desktop, fine pointer', () => {
     test.use({ viewport: { width: 1280, height: 800 } })
 
-    test(`OK is 30 px with a 6 px radius, the panel has a 10 px radius, OK uses the neutral accent (${theme})`, async ({ page }) => {
+    test(`OK is 32 px with a 5 px radius, the panel has an 8 px radius, OK uses the accent (${theme})`, async ({ page }) => {
       await open(page, theme)
       expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches), 'fine pointer').toBe(true)
       const { menu, ok } = await openFilter(page, 'A')
       const box = (await ok.boundingBox())!
-      expect(Math.abs(box.height - 30), `OK height ${box.height}`).toBeLessThanOrEqual(1)
-      expect(await style(ok, 'border-radius')).toBe('6px')
-      expect(await style(menu, 'border-radius')).toBe('10px')
+      expect(Math.abs(box.height - 32), `OK height ${box.height}`).toBeLessThanOrEqual(1)
+      expect(await style(ok, 'border-radius')).toBe('5px')
+      expect(await style(menu, 'border-radius')).toBe('8px')
       await expect.poll(() => style(ok, 'background-color')).toBe(OK_BG[theme])
     })
 
@@ -178,8 +178,9 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       }
     })
 
-    // Restyle stage 5 (S5-R2, S5-P2): the sheet sits over a scrim; a tap on it over the toolbar's More sheet actions
-    // button cancels the sheet as Cancel does, the button does not activate, and focus returns to the invoker.
+    // Restyle stage 5 (S5-R2, S5-P2): the sheet sits over a scrim; a tap on it over a control above the sheet cancels
+    // the sheet as Cancel does, the control does not activate, and focus returns to the invoker. The control is the
+    // identity bar's Appearance button: the 85dvh sheet, at rest, reaches the toolbar's second row at this size.
     test(`a tap on the scrim above the sheet cancels it; the control beneath does not activate (${theme})`, async ({ page }) => {
       await open(page, theme)
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
@@ -198,14 +199,15 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       expect([cover.x, cover.y, cover.width, cover.height]).toEqual([0, 0, 390, 844])
       // The 44 px OK and Cancel pins stay.
       for (const button of [ok, cancel]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(TARGET - 0.5)
-      const more = page.getByRole('button', { name: 'More sheet actions' })
-      const target = (await more.boundingBox())!, sheetTop = (await menu.boundingBox())!.y
-      expect(target.y + target.height, 'More sheet actions is above the sheet').toBeLessThan(sheetTop)
+      const more = page.getByRole('button', { name: 'Appearance' })
+      const target = (await more.boundingBox())!
+      // against the sheet at rest (its slide-in may still be running): 85dvh from the bottom
+      expect(target.y + target.height, 'Appearance is above the sheet').toBeLessThan(844 * 0.15)
       await page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2)
       await expect(menu).toHaveCount(0)
       await expect(backdrop).toHaveCount(0)
       expect(await more.getAttribute('aria-expanded')).not.toBe('true')
-      await expect(page.locator('[role=menu]'), 'the More sheet actions menu is not open').toHaveCount(0)
+      await expect(page.getByRole('dialog', { name: 'Appearance' }), 'the Appearance popover is not open').toHaveCount(0)
       // At 390 px column B's filter button sits in the header's disclosure panel, which closes as the filter opens, so
       // focus returns to the column's disclosure button, the stable control the user started from; Cancel agrees.
       const disclosure = page.getByRole('button', { name: 'Actions for column B', exact: true })

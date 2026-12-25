@@ -191,18 +191,23 @@ describe('touch targets (spec §513, AC-A11Y-02)', () => {
 
 describe('floating zoom controls on the kit (restyle stage 5)', () => {
   const SURFACE = ['ov:bg-surface', 'ov:border', 'ov:border-border', 'ov:rounded-control', 'ov:shadow-popover']
-  it('the zoom buttons are kit icon buttons on the surface, 36 px square; the readout is a small 36 x 28 px kit button with tabular digits', () => {
+  it('the zoom pill is one surface holding kit ghost controls: 36 px square buttons around a 44 x 36 px readout with tabular digits', () => {
     const ui = render(<ZoomControls zoom={1.25} onIn={() => {}} onOut={() => {}} onReset={() => {}} atFit={false} />)
-    const kitIcon = iconButtonCls.split(' ').filter(c => !['ov:border-0', 'ov:bg-transparent', 'ov:size-(--ov-control-height)'].includes(c))
+    const pill = ui.getByRole('group', { name: 'Zoom' })
+    for (const c of [...SURFACE, 'ov:flex', 'ov:items-center', 'ov:absolute']) expect([...pill.classList], c).toContain(c)
+    // out, readout, in: the same order as the paged zoom pill
+    expect([...pill.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))).toEqual(['Zoom out', 'Reset zoom', 'Zoom in'])
+    const kitIcon = iconButtonCls.split(' ').filter(c => c !== 'ov:size-(--ov-control-height)')
     for (const name of ['Zoom in', 'Zoom out']) {
       const classes = [...ui.getByRole('button', { name }).classList]
-      for (const c of [...kitIcon, ...SURFACE, 'ov:w-9', 'ov:h-9']) expect(classes, `${name} ${c}`).toContain(c)
-      for (const c of ['ov:border-0', 'ov:bg-transparent', 'ov:size-(--ov-control-height)']) expect(classes, `${name} ${c}`).not.toContain(c)
+      for (const c of [...kitIcon, 'ov:w-9', 'ov:h-9']) expect(classes, `${name} ${c}`).toContain(c)
+      // the pill is the surface: a control inside it draws none of its own
+      for (const c of ['ov:size-(--ov-control-height)', 'ov:bg-surface', 'ov:shadow-popover']) expect(classes, `${name} ${c}`).not.toContain(c)
     }
     const reset = ui.getByRole('button', { name: 'Reset zoom' })
-    const replaced = ['ov:border-0', 'ov:bg-transparent', 'ov:h-(--ov-control-height)', 'ov:px-2']
+    const replaced = ['ov:h-(--ov-control-height)', 'ov:px-2']
     const kitReadout = buttonCls('ghost', 'sm').split(' ').filter(c => !replaced.includes(c))
-    for (const c of [...kitReadout, ...SURFACE, 'ov:tabular-nums', 'ov:w-9', 'ov:h-7', 'ov:px-0']) expect([...reset.classList], c).toContain(c)
+    for (const c of [...kitReadout, 'ov:tabular-nums', 'ov:w-11', 'ov:h-9', 'ov:px-0']) expect([...reset.classList], c).toContain(c)
     for (const c of replaced) expect([...reset.classList], c).not.toContain(c)
     expect(reset.textContent).toBe('125%')
   })
@@ -228,7 +233,7 @@ const TOOLBAR: PagedToolbarProps = {
 }
 
 describe('control utility rule (spec §6.8)', () => {
-  const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|inherit)$/
+  const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|on-dock|inherit)$/
   const BACKGROUND = /^ov:bg-/
   const PADDING = /^ov:p[xytrbl]?-/
   const BORDER = /^ov:border(-0)?$/

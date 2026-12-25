@@ -39,7 +39,7 @@ const PENCIL_CSS = `
   --eraser: var(--ov-assistant-eraser, #e88991);
   --metal: var(--ov-assistant-metal, #b9c0c5);
   --glove: var(--ov-assistant-glove, #ffffff);
-  --accent: var(--ov-assistant-accent, var(--ov-color-accent, #0f6cbd));
+  --accent: var(--ov-assistant-accent, var(--ov-color-ring, #d75353));
   --halo: var(--ov-color-surface, #ffffff);
   display: block;
   overflow: visible;
@@ -135,7 +135,7 @@ export const ASSISTANT_CSS = `
 .ov-assistant.ov-assistant-root {
   font-family: var(--ov-font-family, system-ui, -apple-system, "Segoe UI", sans-serif);
   font-size: var(--ov-text-base, 13px);
-  color: var(--ov-color-text, #09090b);
+  color: var(--ov-color-text, #333333);
   line-height: 1.45;
 }
 .ov-assistant.ov-assistant-root,
@@ -172,7 +172,7 @@ export const ASSISTANT_CSS = `
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: 50%;
   background: var(--ov-color-surface, #ffffff);
   box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
@@ -180,7 +180,7 @@ export const ASSISTANT_CSS = `
   pointer-events: auto;
 }
 .ov-assistant .ov-assistant-launcher:hover {
-  background: var(--ov-color-hover, #f4f4f5);
+  background: var(--ov-color-hover, #ececec);
 }
 .ov-assistant .ov-assistant-popover {
   position: absolute;
@@ -189,7 +189,7 @@ export const ASSISTANT_CSS = `
   width: min(360px, calc(100% - 32px));
   height: min(520px, 70%);
   pointer-events: auto;
-  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: var(--ov-radius-panel, 10px);
   background: var(--ov-color-surface, #ffffff);
   box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
@@ -203,7 +203,7 @@ export const ASSISTANT_CSS = `
   background: var(--ov-color-surface, #ffffff);
 }
 .ov-assistant.ov-assistant-docked .ov-assistant-panel {
-  border-left: 1px solid var(--ov-color-border, #e4e4e7);
+  border-left: 1px solid var(--ov-color-border, #d9d9d9);
 }
 .ov-assistant .ov-assistant-header {
   display: flex;
@@ -211,8 +211,8 @@ export const ASSISTANT_CSS = `
   gap: 8px;
   min-height: 40px;
   padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid var(--ov-color-border, #e4e4e7);
-  background: var(--ov-color-chrome, #fafafa);
+  border-bottom: 1px solid var(--ov-color-border, #d9d9d9);
+  background: var(--ov-color-chrome, #ffffff);
 }
 .ov-assistant .ov-assistant-title {
   flex: 1;
@@ -234,8 +234,8 @@ export const ASSISTANT_CSS = `
   max-width: 85%;
   padding: 6px 10px;
   border-radius: var(--ov-radius-panel, 10px);
-  background: var(--ov-color-accent, #18181b);
-  color: var(--ov-color-on-accent, #fafafa);
+  background: var(--ov-color-accent, #b32a2a);
+  color: var(--ov-color-on-accent, #ffffff);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -256,7 +256,7 @@ export const ASSISTANT_CSS = `
   gap: 6px;
   margin: 0;
   font-size: var(--ov-text-sm, 12px);
-  color: var(--ov-color-muted, #6b6b74);
+  color: var(--ov-color-muted, #666666);
   overflow-wrap: anywhere;
 }
 .ov-assistant .ov-assistant-glyph {
@@ -265,20 +265,20 @@ export const ASSISTANT_CSS = `
   text-align: center;
 }
 .ov-assistant .ov-assistant-step[data-outcome=error] .ov-assistant-glyph {
-  color: var(--ov-color-error, #dc2626);
+  color: var(--ov-color-error, #8f1f1f);
 }
 .ov-assistant .ov-assistant-divider {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: var(--ov-text-xs, 11px);
-  color: var(--ov-color-muted, #6b6b74);
+  color: var(--ov-color-muted, #666666);
 }
 .ov-assistant .ov-assistant-divider::before,
 .ov-assistant .ov-assistant-divider::after {
   content: "";
   flex: 1;
-  border-top: 1px solid var(--ov-color-border, #e4e4e7);
+  border-top: 1px solid var(--ov-color-border, #d9d9d9);
 }
 .ov-assistant .ov-assistant-prompt {
   display: flex;
@@ -286,7 +286,7 @@ export const ASSISTANT_CSS = `
   align-items: center;
   gap: 8px;
   padding: 8px;
-  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: var(--ov-radius-control, 6px);
 }
 .ov-assistant .ov-assistant-prompt-text {
@@ -298,7 +298,7 @@ export const ASSISTANT_CSS = `
   align-items: flex-end;
   gap: 8px;
   padding: 8px;
-  border-top: 1px solid var(--ov-color-border, #e4e4e7);
+  border-top: 1px solid var(--ov-color-border, #d9d9d9);
 }
 .ov-assistant .ov-assistant-input {
   flex: 1;
@@ -306,14 +306,14 @@ export const ASSISTANT_CSS = `
   max-height: 120px;
   padding: 6px 8px;
   resize: none;
-  border: 1px solid var(--ov-color-input, #8b8b93);
+  border: 1px solid var(--ov-color-input, #949494);
   border-radius: var(--ov-radius-control, 6px);
   background: var(--ov-color-field, #ffffff);
-  color: var(--ov-color-text, #09090b);
+  color: var(--ov-color-text, #333333);
   cursor: text;
 }
 .ov-assistant .ov-assistant-input::placeholder {
-  color: var(--ov-color-muted, #6b6b74);
+  color: var(--ov-color-muted, #666666);
 }
 .ov-assistant .ov-assistant-button {
   display: inline-flex;
@@ -321,21 +321,21 @@ export const ASSISTANT_CSS = `
   justify-content: center;
   height: var(--ov-control-height, 30px);
   padding: 0 12px;
-  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: var(--ov-radius-control, 6px);
   background: var(--ov-color-field, #ffffff);
-  color: var(--ov-color-text, #09090b);
+  color: var(--ov-color-text, #333333);
   font-weight: var(--ov-font-weight-medium, 500);
   white-space: nowrap;
   cursor: pointer;
 }
 .ov-assistant .ov-assistant-button:hover {
-  background: var(--ov-color-hover, #f4f4f5);
+  background: var(--ov-color-hover, #ececec);
 }
 .ov-assistant .ov-assistant-button[data-variant=primary] {
   border-color: transparent;
-  background: var(--ov-color-accent, #18181b);
-  color: var(--ov-color-on-accent, #fafafa);
+  background: var(--ov-color-accent, #b32a2a);
+  color: var(--ov-color-on-accent, #ffffff);
 }
 .ov-assistant .ov-assistant-button[data-variant=primary]:hover {
   opacity: .9;
@@ -346,12 +346,12 @@ export const ASSISTANT_CSS = `
   padding: 0 8px;
 }
 .ov-assistant .ov-assistant-button[data-variant=ghost]:hover {
-  background: var(--ov-color-hover, #f4f4f5);
+  background: var(--ov-color-hover, #ececec);
 }
 .ov-assistant .ov-assistant-launcher:focus-visible,
 .ov-assistant .ov-assistant-button:focus-visible,
 .ov-assistant .ov-assistant-input:focus-visible {
-  outline: 2px solid var(--ov-color-ring, #71717a);
+  outline: 2px solid var(--ov-color-ring, #b32a2a);
   outline-offset: 2px;
 }
 .ov-assistant .ov-assistant-pencil {
@@ -373,7 +373,7 @@ export const ASSISTANT_CSS = `
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: 50%;
   background: var(--ov-color-surface, #ffffff);
   box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));
@@ -381,7 +381,7 @@ export const ASSISTANT_CSS = `
   pointer-events: auto;
 }
 .ov-assistant .ov-assistant-inshow-pencil:focus-visible {
-  outline: 2px solid var(--ov-color-ring, #71717a);
+  outline: 2px solid var(--ov-color-ring, #b32a2a);
   outline-offset: 2px;
 }
 .ov-assistant .ov-assistant-callout {
@@ -395,7 +395,7 @@ export const ASSISTANT_CSS = `
   gap: 8px;
   padding: 6px 8px 8px 12px;
   pointer-events: auto;
-  border: 1px solid var(--ov-color-border, #e4e4e7);
+  border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: var(--ov-radius-panel, 10px);
   background: var(--ov-color-surface, #ffffff);
   box-shadow: var(--ov-shadow-popover, 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06));

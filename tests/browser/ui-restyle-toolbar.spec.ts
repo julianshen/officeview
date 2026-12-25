@@ -27,7 +27,7 @@ test.describe('one-row toolbar, desktop', () => {
       const tops = [...el.children].filter(c => c.getBoundingClientRect().width > 0).map(c => { const b = c.getBoundingClientRect(); return b.top + b.height / 2 })
       return { control, height: box.height, centres: tops, scroll: el.scrollWidth - el.clientWidth }
     })
-    expect(facts.control).toBe(30)
+    expect(facts.control).toBe(32)
     expect(Math.abs(facts.height - (facts.control + 12))).toBeLessThanOrEqual(1)
     // One row: every child is centred on the same line.
     for (const c of facts.centres) expect(Math.abs(c - facts.centres[0])).toBeLessThanOrEqual(1)
@@ -148,7 +148,7 @@ test.describe('one-row toolbar, dark', () => {
   test('the name box border is the 3:1 input colour', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await openViewer(page, 'f2-1k.xlsx')
-    expect(await nameBox(page).evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgb(113, 113, 122)')
+    expect(await nameBox(page).evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgb(107, 118, 128)')
   })
 })
 
@@ -227,7 +227,7 @@ test.describe('over the paper, dark', () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await openViewer(page, 'f2-1k.xlsx')
     // A dark-only fact first: the header strip is the dark header token, so the checks below run in the dark theme.
-    expect(await page.locator('[data-officeview-ui=grid-headers]').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(24, 24, 27)')
+    expect(await page.locator('[data-officeview-ui=grid-headers]').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(34, 40, 47)')
     const edge = (await page.locator('[data-resize-column="1"]').first().boundingBox())!
     await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
     await page.mouse.down()
@@ -239,12 +239,13 @@ test.describe('over the paper, dark', () => {
       return { guide: getComputedStyle(el).backgroundColor, label: label.backgroundColor, text: label.color, radius: label.borderRadius, font: label.fontFamily, accent: getComputedStyle(el).getPropertyValue('--ov-color-accent').trim() }
     })
     await page.mouse.up()
-    expect(facts.accent, 'dark chrome accent (why the guide must not use it)').toBe('#fafafa')
-    expect(facts.guide).toBe('rgb(16, 124, 65)')
-    expect(facts.label).toBe('rgb(16, 124, 65)')
+    // The guide is drawn over white paper, so it takes the selection token: the accent tier in dark too, not the signal tier.
+    expect(facts.accent).toBe('#b32a2a')
+    expect(facts.guide).toBe('rgb(179, 42, 42)')
+    expect(facts.label).toBe('rgb(179, 42, 42)')
     expect(facts.text).toBe('rgb(255, 255, 255)')
     expect(facts.radius).toBe('4px')
-    expect(facts.font).toMatch(/^system-ui/)
+    expect(facts.font).toMatch(/^Roboto, "Noto Sans TC", system-ui/)
     const stale = await page.locator('[data-officeview-ui=grid-headers]').evaluate(el => {
       const probe = el.ownerDocument.createElement('span')
       probe.style.background = 'var(--ov-color-find-active)'
@@ -253,7 +254,7 @@ test.describe('over the paper, dark', () => {
       probe.remove()
       return colour
     })
-    expect(stale).toBe('rgb(202, 80, 16)')
+    expect(stale).toBe('rgb(179, 42, 42)')
   })
 })
 
@@ -264,19 +265,19 @@ test.describe('header actions and sort dialog', () => {
     await openViewer(page, 'f2-1k.xlsx')
     const cycle = page.getByRole('button', { name: 'Cycle sort column A' })
     await page.locator('[role=columnheader][aria-label^="Column A"]').first().hover()
-    expect(await page.getByRole('button', { name: 'Cycle sort column B' }).evaluate(el => getComputedStyle(el).color)).toBe('rgb(63, 63, 70)')
+    expect(await page.getByRole('button', { name: 'Cycle sort column B' }).evaluate(el => getComputedStyle(el).color)).toBe('rgb(74, 85, 96)')
     // QUIET still fades by opacity (the kit's colour transition must not replace it).
     expect(await page.getByRole('button', { name: 'Cycle sort column B' }).evaluate(el => getComputedStyle(el).transitionProperty)).toBe('opacity')
     await cycle.click()
     await expect(cycle).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 })
     // The kit's 150 ms colour transition runs from the idle icon colour to the text colour.
-    await expect.poll(() => cycle.evaluate(el => getComputedStyle(el).color)).toBe('rgb(9, 9, 11)')
+    await expect.poll(() => cycle.evaluate(el => getComputedStyle(el).color)).toBe('rgb(51, 51, 51)')
     const applied = await cycle.evaluate(el => {
       const dot = el.querySelector('[data-applied-mark]')!, d = dot.getBoundingClientRect(), b = el.getBoundingClientRect(), icon = el.querySelector('svg')!.getBoundingClientRect()
       return { color: getComputedStyle(el).color, dot: getComputedStyle(dot).backgroundColor, w: d.width, h: d.height, below: d.top - icon.bottom, centre: d.left + d.width / 2 - (icon.left + icon.width / 2), inside: d.bottom <= b.bottom }
     })
-    expect(applied.color).toBe('rgb(9, 9, 11)')
-    expect(applied.dot).toBe('rgb(24, 24, 27)')
+    expect(applied.color).toBe('rgb(51, 51, 51)')
+    expect(applied.dot).toBe('rgb(179, 42, 42)')
     expect([applied.w, applied.h]).toEqual([2, 2])
     expect(applied.below).toBeGreaterThanOrEqual(0)
     expect(applied.below).toBeLessThanOrEqual(4)

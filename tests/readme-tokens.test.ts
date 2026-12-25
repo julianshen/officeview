@@ -51,15 +51,15 @@ describe('README theming documentation', () => {
 
   it('README documents the scrim and error tokens (restyle stage 3)', () => {
     const rows = tokenRows(themingSection())
-    expect(rows).toContainEqual({ name: 'scrim', light: 'rgba(9,9,11,.4)', dark: 'rgba(0,0,0,.6)' })
-    expect(rows).toContainEqual({ name: 'error', light: '#dc2626', dark: '#f87171' })
+    expect(rows).toContainEqual({ name: 'scrim', light: 'rgba(51,51,51,.4)', dark: 'rgba(0,0,0,.6)' })
+    expect(rows).toContainEqual({ name: 'error', light: '#8f1f1f', dark: '#e57373' })
   })
 
   it('README names the density, type, radius and weight tokens with their defaults, and keeps the coarse 44 px floor fixed (restyle Task 5)', () => {
     const section = themingSection()
     for (const [token, value] of [
-      ['--ov-control-height', '30px'], ['--ov-radius-item', '4px'], ['--ov-radius-sheet', '12px'],
-      ['--ov-font-family', 'system-ui, -apple-system, "Segoe UI", sans-serif'],
+      ['--ov-control-height', '32px'], ['--ov-radius-item', '4px'], ['--ov-radius-sheet', '8px'],
+      ['--ov-font-family', 'Roboto, "Noto Sans TC", system-ui, sans-serif'],
       ['--ov-text-xs', '11px'], ['--ov-text-sm', '12px'], ['--ov-text-base', '13px'],
       ['--ov-font-weight-medium', '500'], ['--ov-font-weight-semibold', '600'], ['--ov-menu-list-height', '240px'],
     ]) expect(section, token).toContain(`\`${token}\` (\`${value}\`)`)

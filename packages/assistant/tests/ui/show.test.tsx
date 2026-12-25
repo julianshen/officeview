@@ -1228,7 +1228,7 @@ describe('in-show stylesheet', () => {
   it('the in-show pencil sits on a disc in the theme surface colour with a border token, with the focus ring on the disc', () => {
     const disc = rule('.ov-assistant .ov-assistant-inshow-pencil')
     expect(disc).toMatch(/background: var\(--ov-color-surface, #ffffff\)/)
-    expect(disc).toMatch(/border: 1px solid var\(--ov-color-border, #e4e4e7\)/)
+    expect(disc).toMatch(/border: 1px solid var\(--ov-color-border, #d9d9d9\)/)
     expect(disc).toMatch(/border-radius: 50%/)
     expect(disc).toMatch(/width: 64px/)
     expect(disc).toMatch(/height: 64px/)

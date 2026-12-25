@@ -1,20 +1,26 @@
 /**
- * The Word/PowerPoint top toolbar (spec §2 item 8, §6.5): file name, page
- * navigation, zoom out / readout / zoom in / fit-to-width, Find, copy and
- * print. Compact (coarse pointer or a narrow pane): 44px targets, no file
- * name, Find collapsed to an icon button, and Fit/Copy/Print in a More menu.
+ * The Word/PowerPoint chrome (Precision Paper §3): one `role="toolbar"` drawn
+ * in three places. The element itself is the identity bar at the top: the
+ * mark, the file name, its extension tag, the View only chip and Find. Its
+ * two out-of-flow children sit over the desk band under the pages: the
+ * command dock (page navigation, copy, print, Present) in the middle and the
+ * zoom pill on the right. Compact (coarse pointer or a narrow pane): 44px
+ * targets, zoom inside the dock, Find collapsed to an icon button that opens
+ * the field in the identity bar, and Fit/Copy/Print in a More menu.
  * Presentational: all document state arrives as props (see PagedChrome).
  */
-import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, Minus, MoveHorizontal, Plus, Presentation, Printer, Search } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, Minus, MoveHorizontal, PanelLeft, Plus, Presentation, Printer, Search } from 'lucide-react'
 import { showLoader } from '../present'
 import { Icon } from '../Icon'
 import { MoreMenu, type MoreItem } from './MoreMenu'
 import { Menu, MenuItem } from '../ui/menu'
-import { buttonCls, iconButtonCls } from '../ui/kit'
+import { buttonCls, focusRing, iconButtonCls } from '../ui/kit'
 import { m } from 'motion/react'
 import { Presence, Tick, tick, useMotionProps } from '../motion/presets'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
+import { AppearanceMenu } from '../ui/appearance'
+import { DOCK, DOCK_DIVIDER, dockButton, dockReadout, ExtensionTag, IDENTITY_BAR, Mark, PILL, ViewOnly } from '../ui/chrome'
 import type { PagedKind } from './PagedStatus'
 
 export interface PagedToolbarProps {
@@ -29,6 +35,9 @@ export interface PagedToolbarProps {
   zoom: number
   onZoomIn(): void
   onZoomOut(): void
+  /** The zoom slider (a roomy pane only): zoom to a factor of the natural size, up to `maxZoom`. */
+  onZoomTo?(zoom: number): void
+  maxZoom?: number
   /** The readout button resets the zoom (aria-label "Reset zoom"). */
   onResetZoom(): void
   onFit(): void
@@ -45,7 +54,13 @@ export interface PagedToolbarProps {
   /** Present offer (slides only): the start only — the busy state and the
    * preload hint are the toolbar's own lazy business. */
   present?: { start(from: 'beginning' | 'current', presenterView?: boolean): void }
+  /** The viewer's appearance: shows the Appearance button unless the host fixed both parts. */
+  look?: import('../theme').Appearance
+  /** The spine toggle (regular layouts only): pressed while the spine shows. */
+  spine?: { pressed: boolean; onToggle(): void }
   compact: boolean
+  /** The pane has room for the status and zoom pills beside the dock; Present then carries its label. */
+  wide?: boolean
   showSearch: boolean
   showZoom: boolean
   /** A non-zero value not seen before expands Find and focuses its input. */
@@ -55,27 +70,49 @@ export interface PagedToolbarProps {
 
 const BLOCKED = 'Copy blocked — press ⌘C'
 const COPY_STATE = { idle: 'idle', done: 'copied', failed: 'blocked' } as const
-/** Kit ghost icon buttons. Regular: 30px in a 40px bar (44px on a coarse pointer); compact: 44px on any pointer. */
-const button = (compact: boolean) => `${iconButtonCls}${compact ? ' ov:min-h-11 ov:min-w-11' : ''} ov:shrink-0 ov:aria-pressed:bg-hover ov:aria-pressed:text-text`
+/** Dock controls. Regular: a control-height square in the 48px dock; compact: 44px on any pointer. */
+const button = (compact: boolean) => `${dockButton}${compact ? ' ov:min-h-11 ov:min-w-11' : ''} ov:shrink-0`
+/** The zoom pill's controls (regular only): kit ghost icon buttons on the pill's surface. */
+const PILL_BUTTON = `${iconButtonCls} ov:shrink-0 ov:aria-pressed:bg-hover ov:aria-pressed:text-text`
 const READOUT = 'ov:shrink-0 ov:min-w-11 ov:tabular-nums'
-/** The zoom readout: a small ghost button; compact keeps px-1 so it is no wider at 375px. */
+/** The zoom readout: a small ghost button; compact (in the dock) keeps px-1 so it is no wider at 375px. */
 const readout = (compact: boolean) => compact
-  ? `${buttonCls('ghost', 'sm').replace('ov:px-2', 'ov:px-1')} ${READOUT} ov:min-h-11`
+  ? `${dockReadout.replace('ov:px-2', 'ov:px-1')} ${READOUT} ov:min-h-11`
   : `${buttonCls('ghost', 'sm')} ${READOUT}`
 /** Copy grows to show "Copied", so it has a minimum width, not a fixed size. */
-const copyButton = (btn: string) => `${btn.replace('ov:size-(--ov-control-height) ov:p-0', 'ov:h-(--ov-control-height) ov:min-w-(--ov-control-height) ov:px-1.5 ov:py-0')} ov:data-[state=copied]:text-text`
+const copyButton = (btn: string) => btn.replace('ov:size-(--ov-control-height) ov:p-0', 'ov:h-(--ov-control-height) ov:min-w-(--ov-control-height) ov:px-1.5 ov:py-0')
 /** Compact drops the in-group gaps, and only the position text may shrink: at 375px seven 44px targets leave it about 59px, and a 4-digit count needs more. */
 const navGroup = (compact: boolean) => compact ? 'ov:flex ov:items-center ov:gap-0 ov:min-w-0 ov:shrink' : 'ov:flex ov:items-center ov:gap-0.5 ov:shrink-0'
-const POSITION = 'ov:px-1 ov:text-sm ov:text-text ov:tabular-nums ov:whitespace-nowrap'
-const DIVIDER = 'ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border'
+const POSITION = 'ov:px-1 ov:text-sm ov:text-on-dock ov:tabular-nums ov:whitespace-nowrap'
 /** Compact drops the group dividers: 44px targets need the width at 375px. */
-const divider = (compact: boolean) => (compact ? null : <span className={DIVIDER} aria-hidden="true" />)
+const divider = (compact: boolean) => (compact ? null : <span className={DOCK_DIVIDER} aria-hidden="true" />)
+/** Present, the one primary: the accent, split into the start and its options. */
+const PRESENT_MAIN = `${buttonCls('default', 'sm').replace('ov:rounded-control', 'ov:rounded-l-control')} ov:shrink-0 ov:min-w-(--ov-control-height)`
+const PRESENT_MORE = `${buttonCls('default', 'icon').replace('ov:rounded-control', 'ov:rounded-r-control').replace('ov:size-(--ov-control-height)', 'ov:h-(--ov-control-height) ov:w-6')} ov:shrink-0 ov:border-l ov:border-on-accent/30`
 
 /** Realm-safe: `instanceof HTMLInputElement` is false for an input in a popup or iframe. */
 const isInput = (t: unknown): t is HTMLInputElement => (t as Element | null)?.tagName === 'INPUT'
 
 /** Where focus goes when the layout crosses the compact threshold. */
-const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 'more', more: 'fit', find: 'search', present: 'more', 'present-more': 'more' }
+/**
+ * The zoom slider (Precision Paper §5 `ov-slider`): the viewer's own range, 100% to its maximum, in 10% steps, with a
+ * tick at each 100%. It sets the same zoom the buttons step through; arrow keys step it as on any native range.
+ * `appearance: auto` brings back the native track and ticks, which the theme root's reset removes.
+ */
+function ZoomSlider({ zoom, max, onZoomTo }: { zoom: number; max: number; onZoomTo(zoom: number): void }): ReactElement {
+  const id = useId()
+  const percent = Math.round(zoom * 100)
+  return (
+    <>
+      <input type="range" data-ov-control="zoom-slider" aria-label="Zoom" min={100} max={max * 100} step={10} value={Math.min(max * 100, Math.max(100, percent))} aria-valuetext={`${percent}%`} list={id}
+        onChange={(e) => onZoomTo(Number(e.target.value) / 100)}
+        className={`ov:w-28 ov:h-(--ov-control-height) ov:my-0 ov:mx-1 ov:p-0 ov:border-0 ov:bg-transparent ov:appearance-auto ov:text-ring ov:accent-ring ov:cursor-pointer ov:shrink-0 ov:rounded-item ${focusRing}`} />
+      <datalist id={id}>{Array.from({ length: Math.floor(max) }, (_, i) => <option key={i} value={(i + 1) * 100} />)}</datalist>
+    </>
+  )
+}
+
+const COUNTERPART: Record<string, string> = { fit: 'more', copy: 'more', print: 'more', more: 'fit', find: 'search', present: 'more', 'present-more': 'more', spine: 'more' }
 
 /** Present items for the compact More menu (the split control does not fit
  * at 375px): a start moves focus into the show, so the menu must not steal
@@ -91,7 +128,7 @@ const presentationItems = (present: NonNullable<PagedToolbarProps['present']>): 
  * Presenter View (from the beginning, as Alt+F5) with
  * the More-menu keyboard contract: opens on the first item, Arrow/Home/End
  * move, Escape and Tab and outside clicks close it and return focus. */
-function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; buttonClass: string }): ReactElement {
+function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; label: boolean }): ReactElement {
   const [busy, setBusy] = useState(false)
 
   // Preload hint (spec §4.1, §5.3): one fetch per control; the catch keeps an
@@ -131,15 +168,17 @@ function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; bu
         onPointerEnter={preload}
         onFocus={preload}
         onClick={() => start('current')}
-        className={p.buttonClass}
+        className={PRESENT_MAIN}
       >
         {busy
           ? <Icon icon={Loader2} name="loader" className="ov:motion-safe:animate-spin" />
           : <Icon icon={Presentation} name="presentation" />}
+        {p.label && <span aria-hidden="true">Present</span>}
       </button>
       <Menu
         label="Present options"
-        align="start"
+        align="end"
+        prefer="above"
         touch={false}
         refocusOnOutside
         trigger={(t) => (
@@ -152,7 +191,7 @@ function PresentMenu(p: { present: NonNullable<PagedToolbarProps['present']>; bu
             onPointerEnter={preload}
             onFocus={preload}
             onClick={(e) => { preload(e); t.onClick() }}
-            className={p.buttonClass}
+            className={PRESENT_MORE}
           >
             <Icon icon={ChevronDown} name="chevron-down" />
           </button>
@@ -251,6 +290,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
     ...(p.onPrint ? [{ key: 'print', label: 'Print', icon: <Icon icon={Printer} name="printer" />, onSelect: p.onPrint }] : []),
   ]
 
+  const searching = compact && findOpen
   return (
     <div
       ref={root}
@@ -258,6 +298,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       aria-label="Document toolbar"
       data-testid="officeview-toolbar"
       data-officeview-chrome=""
+      data-officeview-ui="identity-bar"
       data-compact={compact ? '' : undefined}
       onFocus={onFocus}
       onBlur={onBlur}
@@ -270,14 +311,30 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
         if (input) { input.focus(); (input as HTMLInputElement).select() }
       }}
       style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'] }}
-      className={`ov:flex ov:items-center ov:shrink-0 ov:min-w-0 ${compact ? 'ov:gap-0 ov:px-1 ov:py-0' : 'ov:gap-1 ov:px-2 ov:py-0'} ov:bg-chrome ov:text-text ov:border-b ov:border-border ov:text-base`}
+      className={`${IDENTITY_BAR} ${compact ? 'ov:gap-2 ov:px-3' : 'ov:gap-3 ov:px-4'}`}
     >
-      {!compact && p.title && (
-        <span data-testid="officeview-title" title={p.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium ov:px-1">{p.title}</span>
+      {/* Identity: the mark, the file name and what kind of file it is. A compact Find takes the row. */}
+      {!searching && (
+        <>
+          <Mark />
+          {p.title && <span data-testid="officeview-title" title={p.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium">{p.title}</span>}
+          <ExtensionTag name={p.title} kind={kind} />
+          {!compact && <ViewOnly />}
+        </>
       )}
-      {present && !compact && <PresentMenu present={present} buttonClass={btn} />}
-      <span className="ov:flex-1" />
-      {!(compact && findOpen) && (
+      {!searching && <span className="ov:flex-1" />}
+      {findOpen && <div className={searching ? 'ov:flex ov:min-w-0 ov:grow' : 'ov:flex ov:min-w-0 ov:shrink'} onKeyDown={onFindKeyDown}>{p.search}</div>}
+      {!searching && p.look && <AppearanceMenu look={p.look} touch={compact} />}
+
+      {/* The command dock, over the desk band under the pages. */}
+      {/* Below the wide breakpoint a centred dock would run under the zoom pill (a deck's dock is the widest), so it sits at the left. */}
+      <div data-officeview-ui="dock" data-testid="officeview-dock" className={`${DOCK} ${compact ? 'ov:left-1 ov:right-1 ov:bottom-1 ov:gap-0 ov:px-0 ov:justify-between' : `${!p.wide && p.showZoom ? 'ov:left-3' : 'ov:left-1/2 ov:-translate-x-1/2'} ${p.wide ? 'ov:bottom-2' : 'ov:bottom-1'} ov:gap-1 ov:px-2`}`}>
+        {p.spine && !compact && (
+          <>
+            <button type="button" data-ov-control="spine" aria-label={kind === 'slides' ? 'Slides' : 'Pages'} title={kind === 'slides' ? 'Slide thumbnails' : 'Page thumbnails'} aria-pressed={p.spine.pressed} onClick={p.spine.onToggle} className={btn}><Icon icon={PanelLeft} name="panel-left" /></button>
+            {divider(compact)}
+          </>
+        )}
         <div className={navGroup(compact)}>
           <button type="button" data-ov-control="prev" aria-label={`Previous ${unit}`} disabled={p.current <= 1} onClick={p.onPrev} className={btn}><Icon icon={ChevronLeft} name="chevron-left" /></button>
           <span data-testid="officeview-page-position" aria-label={p.total > 0 ? `${kind === 'slides' ? 'Slide' : 'Page'} ${p.current} of ${p.total}` : 'Loading pages'} title={compact && p.total > 0 ? `${p.current} / ${p.total}` : undefined} className={compact ? `${POSITION.replace('ov:px-1', 'ov:px-0')} ov:min-w-0 ov:overflow-hidden ov:text-ellipsis` : POSITION}>
@@ -286,52 +343,59 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
           </span>
           <button type="button" data-ov-control="next" aria-label={`Next ${unit}`} disabled={p.current >= p.total} onClick={p.onNext} className={btn}><Icon icon={ChevronRight} name="chevron-right" /></button>
         </div>
-      )}
-      {p.showZoom && !(compact && findOpen) && (
-        <>
-          {divider(compact)}
-          <div data-testid="officeview-zoom-controls" className={`ov:flex ov:items-center ${compact ? 'ov:gap-0' : 'ov:gap-0.5'} ov:shrink-0`}>
+        {p.showZoom && compact && (
+          <div data-testid="officeview-zoom-controls" className="ov:flex ov:items-center ov:gap-0 ov:shrink-0">
             <button type="button" data-ov-control="zoom-out" aria-label="Zoom out" disabled={p.zoom <= 1} onClick={p.onZoomOut} className={btn}><Icon icon={Minus} name="minus" /></button>
-            <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(compact)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
+            <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(true)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
             <button type="button" data-ov-control="zoom-in" aria-label="Zoom in" onClick={p.onZoomIn} className={btn}><Icon icon={Plus} name="plus" /></button>
-            {!compact && <button type="button" data-ov-control="fit" aria-label="Fit to width" aria-pressed={p.fitActive} onClick={p.onFit} className={btn}>{fitIcon}</button>}
           </div>
-        </>
-      )}
-      {p.showSearch && (
-        <>
-          {divider(compact)}
-          {compact && (
-            <button type="button" data-ov-control="find" aria-label="Find" aria-expanded={expanded} onClick={() => { const open = !expanded; setExpanded(open); pendingFocus.current = open ? 'search' : null }} className={btn}>
-              <Icon icon={Search} name="search" />
-            </button>
-          )}
-          {findOpen && <div className="ov:flex ov:min-w-0 ov:shrink" onKeyDown={onFindKeyDown}>{p.search}</div>}
-        </>
-      )}
-      {compact ? (
-        more.length > 0 && <MoreMenu items={more} buttonClass={btn} />
-      ) : (p.onCopy || p.onPrint) && (
-        <>
-          {divider(compact)}
-          {p.onCopy && (
-            <button
-              type="button"
-              data-ov-control="copy"
-              data-testid="officeview-copy-selection"
-              data-state={COPY_STATE[p.copyState]}
-              aria-label={p.copyState === 'failed' ? BLOCKED : 'Copy selection'}
-              title={p.copyState === 'failed' ? BLOCKED : 'Copy selection'}
-              disabled={!p.copyEnabled}
-              onClick={p.onCopy}
-              className={copyButton(btn)}
-            >
-              {copyIcon}
-              <Presence>{p.copyState === 'done' && <m.span key="copied" {...copied} className="ov:text-sm ov:text-text">Copied</m.span>}</Presence>
-            </button>
-          )}
-          {p.onPrint && <button type="button" data-ov-control="print" aria-label="Print" onClick={p.onPrint} className={btn}><Icon icon={Printer} name="printer" /></button>}
-        </>
+        )}
+        {p.showSearch && compact && (
+          <button type="button" data-ov-control="find" aria-label="Find" aria-expanded={expanded} onClick={() => { const open = !expanded; setExpanded(open); pendingFocus.current = open ? 'search' : null }} className={btn}>
+            <Icon icon={Search} name="search" />
+          </button>
+        )}
+        {compact ? (
+          more.length > 0 && <MoreMenu items={more} buttonClass={btn} />
+        ) : (
+          <>
+            {(p.onCopy || p.onPrint) && divider(compact)}
+            {p.onCopy && (
+              <button
+                type="button"
+                data-ov-control="copy"
+                data-testid="officeview-copy-selection"
+                data-state={COPY_STATE[p.copyState]}
+                aria-label={p.copyState === 'failed' ? BLOCKED : 'Copy selection'}
+                title={p.copyState === 'failed' ? BLOCKED : 'Copy selection'}
+                disabled={!p.copyEnabled}
+                onClick={p.onCopy}
+                className={copyButton(btn)}
+              >
+                {copyIcon}
+                <Presence>{p.copyState === 'done' && <m.span key="copied" {...copied} className="ov:text-sm ov:text-on-dock">Copied</m.span>}</Presence>
+              </button>
+            )}
+            {p.onPrint && <button type="button" data-ov-control="print" aria-label="Print" title="Print" onClick={p.onPrint} className={btn}><Icon icon={Printer} name="printer" /></button>}
+            {present && (
+              <>
+                {divider(compact)}
+                <PresentMenu present={present} label={!!p.wide} />
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* The zoom pill, at the right of the desk band (compact: zoom is in the dock). */}
+      {p.showZoom && !compact && (
+        <div data-testid="officeview-zoom-controls" data-officeview-ui="zoom-pill" className={`${PILL} ov:absolute ov:right-3 ov:bottom-3 ov:z-5 ov:gap-0.5 ov:px-1`}>
+          <button type="button" data-ov-control="zoom-out" aria-label="Zoom out" disabled={p.zoom <= 1} onClick={p.onZoomOut} className={PILL_BUTTON}><Icon icon={Minus} name="minus" /></button>
+          {p.onZoomTo && <ZoomSlider zoom={p.zoom} max={p.maxZoom ?? 4} onZoomTo={p.onZoomTo} />}
+          <button type="button" data-ov-control="zoom-reset" aria-label="Reset zoom" onClick={p.onResetZoom} className={readout(false)}><Tick k={Math.round(p.zoom * 100)}>{Math.round(p.zoom * 100)}%</Tick></button>
+          <button type="button" data-ov-control="zoom-in" aria-label="Zoom in" onClick={p.onZoomIn} className={PILL_BUTTON}><Icon icon={Plus} name="plus" /></button>
+          <button type="button" data-ov-control="fit" aria-label="Fit to width" title="Fit to width" aria-pressed={p.fitActive} onClick={p.onFit} className={PILL_BUTTON}>{fitIcon}</button>
+        </div>
       )}
       {/* Polite live region: the copy outcome is announced. */}
       <span data-testid="officeview-copy-status" role="status" aria-live="polite" className="ov:sr-only">

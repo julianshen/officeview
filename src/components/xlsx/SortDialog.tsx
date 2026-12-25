@@ -8,7 +8,7 @@ import { dialog, useMotionProps } from '../motion/presets'
 import { failureText, useControlLifetime, type ControlProps } from './controlUi'
 import { ChevronDown, ChevronUp, Plus, X } from 'lucide-react'
 import { Icon } from '../Icon'
-import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, panelCls, sectionLabelCls, selectCls } from '../ui/kit'
+import { alertCls, buttonCls, checkboxCls, footnoteCls, inputCls, inspectorPanelCls, progressTrackCls, sectionLabelCls, selectCls } from '../ui/kit'
 import { checkLabelCls } from './ConditionEditor'
 export interface SortDialogProps extends ControlProps { applied: SortSpec | null; col?: number }
 interface Level { id: number; column: string; order: 'asc' | 'desc' }
@@ -71,7 +71,7 @@ export function SortDialog(props: SortDialogProps): ReactElement | null {
   }
   if (props.open === false) return null
   return <m.div {...motion} role={props.embedded ? undefined : 'dialog'} aria-label="Sort worksheet" aria-modal={props.embedded ? undefined : true} data-officeview-ui="sort-dialog"
-    className={panelCls('popover')}
+    className={inspectorPanelCls}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { life.cancel(); return }
@@ -105,7 +105,7 @@ export function SortDialog(props: SortDialogProps): ReactElement | null {
       {range && <><label className={checkLabelCls}><input type="checkbox" className={checkboxCls} aria-label="Range has a header row" checked={range.range.headerRows === 1} disabled={busy || range.source.kind === 'table'} onChange={event => resolve(event.target.checked ? 1 : 0)} />Range has a header row</label>
         {range.source.kind === 'table' && <p className={`${footnoteCls} ov:m-0 ov:px-2`}>Table metadata protects {range.range.headerRows} header row(s) and {range.range.totalsRows} totals row(s).</p>}</>}
       {validation && <p role="alert" className={`${alertCls} ov:m-0`}>{validation}</p>}{error && <p role="alert" className={`${alertCls} ov:m-0`}>{error}</p>}
-      {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}</div>}
+      {busy && <div role="progressbar" aria-label={progress} className={`${footnoteCls} ov:px-2`}>{progress}<span aria-hidden="true" className={progressTrackCls} /></div>}
       {!busy && !range && <div><button type="button" className={buttonCls('outline', 'sm')} onClick={() => resolve()}>Retry range</button></div>}
       {/* OK/Cancel stay in view at the bottom of the scrolling dialog. */}
       <div className="ov:flex ov:justify-end ov:gap-2 ov:border-t ov:border-border ov:bg-surface" style={{ position: 'sticky', bottom: 'calc(-12px - var(--officeview-safe-bottom))', margin: '0 -12px calc(-12px - var(--officeview-safe-bottom))', padding: '8px 12px calc(12px + var(--officeview-safe-bottom))' }}>

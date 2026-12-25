@@ -190,7 +190,8 @@ describe('paged Present button', () => {
     const items = [...menu.querySelectorAll<HTMLElement>('[role=menuitem]')]
     expect(items).toHaveLength(3)
     for (const item of items) {
-      expect(item.className).toBe(menuItemCls)
+      // a menu row is the kit row at 48 px (Precision Paper `ov-menu`)
+      expect(item.className).toBe(menuItemCls.replace('ov:h-(--ov-control-height)', 'ov:h-12'))
       expect(item.querySelector('svg[data-icon="presentation"]')?.getAttribute('width')).toBe('14')
     }
   })

@@ -19,6 +19,9 @@
  *   toolbar=0     showToolbar={false} at first; window.__viewerE2E.setToolbar(on)
  *                 toggles it at run time (paged toolbar CLS checks)
  *   theme=light|dark  the viewer theme (default system)
+ *   accent=<key>  the accent (default red); customAccent=<#RRGGBB> with accent=custom.
+ *                 window.__viewerE2E.setAppearance({ theme, accent, customAccent })
+ *                 changes them at run time (no remount)
  *   background=<css colour>  the background prop (default: the backdrop token)
  *   paged=1       with worker=1: debug-only admission override (forcePaged.ts).
  *                 The page loads through loadOfficeSource with the object cell
@@ -37,6 +40,7 @@ import { useEffect, useMemo, useState, type JSX } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OfficeFile, type ViewerWorkerPort } from '../components/OfficeFile'
 import { OfficeDoc } from '../components/OfficeDoc'
+import type { Accent } from '../components/theme'
 import '../styles/officeview.css'
 import { loadOfficeSource, type AnyDoc } from '../components/loadOfficeSource'
 import { openPagedWorkbook } from '../components/xlsx/pagedWorkbook'
@@ -52,6 +56,7 @@ import '../core/zip'
 import '../components/xlsx/pagedWorkbook'
 import '../components/xlsx/InteractiveSheetDoc'
 
+interface Appearance { theme?: 'light' | 'dark' | 'system'; accent?: Accent; customAccent?: string }
 interface CommandRecord { kind: string; op?: string; at: number }
 export interface ViewerE2E {
   loaded: boolean
@@ -70,6 +75,8 @@ export interface ViewerE2E {
   clipboard: string[]
   /** Paged documents: show or hide the toolbar and status line. */
   setToolbar(on: boolean): void
+  /** Change the theme and accent props in place. */
+  setAppearance(next: Appearance): void
   counts(): Record<string, number>
   reset(): void
 }
@@ -96,6 +103,7 @@ const state: ViewerE2E = {
   mainLedger: null,
   clipboard: [],
   setToolbar() {},
+  setAppearance() {},
   counts() {
     const out: Record<string, number> = {}
     for (const command of state.commands) {
@@ -179,6 +187,12 @@ function E2EPage(): JSX.Element {
   const [toolbar, setToolbar] = useState(params.get('toolbar') !== '0')
   state.setToolbar = setToolbar
   const theme = params.get('theme')
+  const [appearance, setAppearance] = useState<Appearance>(() => ({
+    ...(theme === 'light' || theme === 'dark' ? { theme } : {}),
+    ...(params.get('accent') ? { accent: params.get('accent') as Accent } : {}),
+    ...(params.get('customAccent') ? { customAccent: params.get('customAccent')! } : {}),
+  }))
+  state.setAppearance = setAppearance
   if (worker && params.get('paged') === '1') return <ForcedPagedDoc blob={blob} internal={internal} />
   return (
     <OfficeFile
@@ -186,7 +200,7 @@ function E2EPage(): JSX.Element {
       interactiveSheets
       showSearch
       showToolbar={toolbar}
-      {...(theme === 'light' || theme === 'dark' ? { theme } : {})}
+      {...appearance}
       {...(params.get('background') ? { background: params.get('background')! } : {})}
       allowCopy={params.get('copy') !== '0'}
       {...(factory ? { viewerWorker: factory } : {})}

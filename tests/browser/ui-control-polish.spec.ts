@@ -70,9 +70,9 @@ test.describe('sheet control polish (browser)', () => {
     const search = page.getByRole('textbox', { name: 'Search all values' })
     await search.focus()
     await expect.poll(() => css(search, 'outline-style')).toBe('solid')
-    // Focus outlines use the ring token (dark #a1a1aa), not the accent.
+    // Focus outlines use the ring token: the accent's signal tier in dark (#d75353).
     const ring = await token(page, '--ov-color-ring')
-    expect(ring).toBe('rgb(161, 161, 170)')
+    expect(ring).toBe('rgb(215, 83, 83)')
     expect(await css(search, 'outline-color')).toBe(ring)
   })
 })
@@ -143,12 +143,12 @@ test.describe('inset focus rings (browser)', () => {
     expect(ring.top).toBeGreaterThanOrEqual(cell.top - 0.5)
     expect(ring.right).toBeLessThanOrEqual(cell.right + 0.5)
     expect(ring.bottom).toBeLessThanOrEqual(cell.bottom + 0.5)
-    expect(await token(page, '--ov-color-ring')).toBe('rgb(113, 113, 122)')
-    await expect(more).toHaveCSS('outline-color', 'rgb(113, 113, 122)')
+    expect(await token(page, '--ov-color-ring')).toBe('rgb(179, 42, 42)')
+    await expect(more).toHaveCSS('outline-color', 'rgb(179, 42, 42)')
     await page.locator('[data-ov-theme-root]').first().evaluate((root) => root.setAttribute('data-ov-theme', 'dark'))
     await expect(more).toBeFocused()
-    expect(await token(page, '--ov-color-ring')).toBe('rgb(161, 161, 170)')
-    await expect(more).toHaveCSS('outline-color', 'rgb(161, 161, 170)')
+    expect(await token(page, '--ov-color-ring')).toBe('rgb(215, 83, 83)')
+    await expect(more).toHaveCSS('outline-color', 'rgb(215, 83, 83)')
     await page.screenshot({ path: test.info().outputPath('header-more-ring.png'), clip: { x: cell.left - 20, y: cell.top - 10, width: cell.width + 40, height: cell.height + 20 } })
   })
 
@@ -162,7 +162,7 @@ test.describe('inset focus rings (browser)', () => {
     await expect(grid).toBeFocused()
     expect(await grid.evaluate((el) => el.matches(':focus-visible'))).toBe(true)
     const ring = await token(page, '--ov-color-ring')
-    expect(ring).toBe('rgb(113, 113, 122)')
+    expect(ring).toBe('rgb(179, 42, 42)')
     const box = (await grid.boundingBox())!
     const png = await page.screenshot({ path: test.info().outputPath('grid-ring.png') })
     const points = [

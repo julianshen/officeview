@@ -123,7 +123,10 @@ for (const vp of [{ label: 'desktop 1280x800', viewport: { width: 1280, height: 
           }).observe({ type: 'layout-shift', buffered: true })
         } catch { /* no Layout Instability API (WebKit) */ }
       })
-      const expected = vp.touch || vp.viewport.width < 600 ? 48 : 40
+      const compactPane = vp.touch || vp.viewport.width < 600
+      const expected = compactPane ? 48 : 56
+      // the desk band under the pages: 64 px with room for the pills, 76 px with the status as a line
+      const band = !vp.touch && vp.viewport.width >= 820 ? 64 : 76
       const geometry = () => page.evaluate(() => {
         const box = (sel: string) => { const el = document.querySelector(sel) as HTMLElement | null; return el ? el.getBoundingClientRect().toJSON() as Rect : null }
         return { placeholder: box('[data-testid=officeview-toolbar-placeholder]'), bar: box('[data-testid=officeview-toolbar]'), slot: box('[data-testid=officeview-status-slot]'), status: box('[data-testid=officeview-status]'), container: box('[data-officeview-root]')! }
@@ -136,7 +139,7 @@ for (const vp of [{ label: 'desktop 1280x800', viewport: { width: 1280, height: 
       if (vp.touch && !(await coarse(page))) test.skip(true, 'this engine does not emulate a coarse pointer')
       const before = await geometry()
       expect(before.placeholder?.height).toBe(expected)
-      expect(before.slot?.height).toBe(24)
+      expect(before.slot?.height).toBe(band)
       expect(before.bar).toBeNull()
       await page.waitForTimeout(1000)
       const t0 = await now()
@@ -145,7 +148,10 @@ for (const vp of [{ label: 'desktop 1280x800', viewport: { width: 1280, height: 
       await frames(page)
       const after = await geometry()
       expect(after.bar?.height).toBe(expected)
-      expect(after.status?.height).toBe(24)
+      expect(after.slot?.height).toBe(band)
+      // the status sits inside the band
+      expect(after.status!.top).toBeGreaterThanOrEqual(after.slot!.top - 0.5)
+      expect(after.status!.bottom).toBeLessThanOrEqual(after.slot!.bottom + 0.5)
       expect(after.placeholder).toBeNull()
       for (const k of ['top', 'height', 'left', 'width'] as const) expect(after.container[k], `container ${k}`).toBeCloseTo(before.container[k], 1)
       if (browserName === 'chromium') expect(await cls(t0), 'CLS when the chunk landed').toBeLessThanOrEqual(0.001)
@@ -158,7 +164,7 @@ for (const vp of [{ label: 'desktop 1280x800', viewport: { width: 1280, height: 
       await frames(page)
       const held = await geometry()
       expect(held.placeholder?.height).toBe(expected)
-      expect(held.slot?.height).toBe(24)
+      expect(held.slot?.height).toBe(band)
       await page.waitForTimeout(1000)
       const t1 = await now()
       toggled.release()
@@ -220,7 +226,9 @@ test.describe('desktop 1280x800', () => {
           const bar = document.querySelector('[data-testid=officeview-toolbar]')!
           const inBar = bar.contains(el)
           const cs = getComputedStyle(el)
-          return { label: el.getAttribute('aria-label') ?? el.tagName, inBar, outlineStyle: cs.outlineStyle, outlineWidth: parseFloat(cs.outlineWidth), outlineColor: cs.outlineColor, background: getComputedStyle(bar).backgroundColor }
+          // the ring is read against what it is drawn on: the dock, the zoom pill, or the identity bar itself
+          const ground = el.closest('[data-officeview-ui=dock], [data-officeview-ui=zoom-pill]') ?? bar
+          return { label: el.getAttribute('aria-label') ?? el.tagName, inBar, outlineStyle: cs.outlineStyle, outlineWidth: parseFloat(cs.outlineWidth), outlineColor: cs.outlineColor, background: getComputedStyle(ground).backgroundColor }
         })
         if (!info.inBar) { order.push(info.label); if (order.length > 1) break; continue }
         order.push(info.label)
@@ -229,7 +237,8 @@ test.describe('desktop 1280x800', () => {
         expect(contrast(info.outlineColor, info.background), `${theme} ${info.label} ring contrast`).toBeGreaterThanOrEqual(3)
       }
       // disabled controls (previous page, zoom out at 100%, match arrows, copy without a selection) are skipped
-      expect(order).toEqual(['Next page', 'Reset zoom', 'Zoom in', 'Fit to width', 'Search document', 'Print', 'Document viewer'])
+      // identity bar (Find), then the dock, then the zoom pill
+      expect(order).toEqual(['Search document', 'Appearance', 'Pages', 'Next page', 'Print', 'Zoom', 'Reset zoom', 'Zoom in', 'Fit to width', 'Document viewer'])
     })
   }
 
@@ -432,10 +441,10 @@ test.describe('backdrop token', () => {
   test('the paged backdrop follows the theme and host token overrides; an explicit background prop wins; pages stay white', async ({ page }) => {
     const colours = () => region(page).evaluate((el) => ({ backdrop: getComputedStyle(el).backgroundColor, page: getComputedStyle(el.querySelector('canvas')!).backgroundColor }))
     await open(page, 'Report.docx', { query: { theme: 'light' } })
-    expect(await colours()).toEqual({ backdrop: 'rgb(244, 244, 245)', page: 'rgb(255, 255, 255)' })
+    expect(await colours()).toEqual({ backdrop: 'rgb(242, 242, 242)', page: 'rgb(255, 255, 255)' })
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await open(page, 'Report.docx', { query: { theme: 'dark' } })
-    expect(await colours()).toEqual({ backdrop: 'rgb(9, 9, 11)', page: 'rgb(255, 255, 255)' })
+    expect(await colours()).toEqual({ backdrop: 'rgb(43, 51, 59)', page: 'rgb(255, 255, 255)' })
     await page.addStyleTag({ content: '[data-ov-theme-root] { --ov-color-backdrop: #123456 }' })
     expect(await colours()).toEqual({ backdrop: 'rgb(18, 52, 86)', page: 'rgb(255, 255, 255)' })
     await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -647,7 +656,7 @@ test('Present from a menu item hands focus to the show and Esc exits (browser)',
 
 test('dark: paged page pixels are white and the backdrop is dark', async ({page}) => {
   await open(page,'Report.docx',{query:{theme:'dark'}})
-  await expect(region(page)).toHaveCSS('background-color','rgb(9, 9, 11)')
+  await expect(region(page)).toHaveCSS('background-color','rgb(43, 51, 59)')
   const shot=await region(page).locator('canvas').first().screenshot()
   const corner=await page.evaluate(async png=>{
     const img=new Image(), loaded=new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error('PNG load'))})

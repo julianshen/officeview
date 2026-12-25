@@ -23,6 +23,9 @@
   --color-hover: var(--ov-color-hover);
   --color-accent: var(--ov-color-accent);
   --color-on-accent: var(--ov-color-on-accent);
+  --color-accent-hover: var(--ov-accent-hover);
+  --color-accent-signal: var(--ov-accent-signal);
+  --color-accent-pale: var(--ov-color-header-active);
   --color-header: var(--ov-color-header);
   --color-header-text: var(--ov-color-header-text);
   --color-header-active: var(--ov-color-header-active);
@@ -41,6 +44,9 @@
   --color-on-destructive: var(--ov-color-on-destructive);
   --color-scrim: var(--ov-color-scrim);
   --color-error: var(--ov-color-error);
+  --color-dock: var(--ov-color-dock);
+  --color-on-dock: var(--ov-color-on-dock);
+  --color-dock-hover: var(--ov-color-dock-hover);
   --radius-control: var(--ov-radius-control);
   --radius-panel: var(--ov-radius-panel);
   --radius-item: var(--ov-radius-item);
@@ -56,129 +62,194 @@
   --ease-out: cubic-bezier(.16,1,.3,1);
 }
 
-/* Tokens. :where() keeps them at zero specificity, so any host rule that
- * targets [data-ov-theme-root] re-brands the viewer. */
+/* Tokens (Precision Paper). :where() keeps them at zero specificity, so any
+ * host rule that targets [data-ov-theme-root] re-brands the viewer.
+ *
+ * Accent contract: the four --ov-accent* properties are the source; the accent
+ * colour tokens below read them. data-ov-accent picks a built-in set (red is
+ * the default and needs no block), and a host or accent="custom" overrides the
+ * four properties directly. Paper is white in both themes, so the colours
+ * drawn on it (selection, find, text selection) use the accent tier in dark
+ * too; only chrome on the dark desk (ring, pressed header) uses the signal
+ * tier. */
 :where([data-ov-theme-root]) {
   --ov-sentinel: 1;
   /* Native parts (scrollbars, select popups, checkboxes, the search clear
    * button) follow the theme; it inherits, scoped to the viewer. */
   color-scheme: light;
+  --ov-accent: #b32a2a;
+  --ov-accent-hover: #8f1f1f;
+  --ov-accent-signal: #d75353;
+  --ov-accent-pale: #f7e6e6;
   --ov-color-surface: #ffffff;
-  --ov-color-chrome: #fafafa;
+  --ov-color-chrome: #ffffff;
   --ov-color-field: #ffffff;
-  --ov-color-border: #e4e4e7;
-  --ov-color-input: #8b8b93;
-  --ov-color-text: #09090b;
-  --ov-color-muted: #6b6b74;
-  --ov-color-icon: #3f3f46;
-  --ov-color-hover: #f4f4f5;
-  --ov-color-accent: #18181b;
-  --ov-color-on-accent: #fafafa;
-  --ov-color-header: #fafafa;
-  --ov-color-header-text: #3f3f46;
-  --ov-color-header-active: #e4e4e7;
-  --ov-color-gridline: #e4e4e7;
-  --ov-color-backdrop: #f4f4f5;
-  --ov-color-selection: #107c41;
-  --ov-color-selection-fill: rgba(16,124,65,.12);
-  --ov-color-find: rgba(255,214,0,.45);
-  --ov-color-find-active: #ca5010;
-  --ov-color-text-selection: rgba(64,128,255,.35);
+  --ov-color-border: #d9d9d9;
+  --ov-color-input: #949494;
+  --ov-color-text: #333333;
+  --ov-color-muted: #666666;
+  --ov-color-icon: #4a5560;
+  --ov-color-hover: #ececec;
+  --ov-color-accent: var(--ov-accent);
+  --ov-color-on-accent: #ffffff;
+  --ov-color-header: #f2f2f2;
+  --ov-color-header-text: #4a5560;
+  --ov-color-header-active: var(--ov-accent-pale);
+  --ov-color-gridline: #d9d9d9;
+  --ov-color-backdrop: #f2f2f2;
+  --ov-color-selection: var(--ov-accent);
+  --ov-color-selection-fill: color-mix(in srgb, var(--ov-accent) 12%, transparent);
+  --ov-color-find: color-mix(in srgb, var(--ov-accent) 14%, transparent);
+  --ov-color-find-active: var(--ov-accent);
+  --ov-color-text-selection: color-mix(in srgb, var(--ov-accent) 28%, transparent);
   --ov-color-pending: #eceff3;
   --ov-color-pending-text: #605e5c;
   --ov-color-freeze: #5f6368;
-  --ov-color-ring: #71717a;
-  --ov-color-destructive: #dc2626;
+  --ov-color-ring: var(--ov-accent);
+  --ov-color-destructive: #8f1f1f;
   --ov-color-on-destructive: #ffffff;
-  --ov-color-scrim: rgba(9,9,11,.4);
-  --ov-color-error: #dc2626;
-  --ov-radius-control: 6px;
-  --ov-radius-panel: 10px;
+  --ov-color-scrim: rgba(51,51,51,.4);
+  --ov-color-error: #8f1f1f;
+  /* The command dock: a slate slab over the desk, the same in both themes. */
+  --ov-color-dock: #3c4854;
+  --ov-color-on-dock: #ffffff;
+  --ov-color-dock-hover: #4a5764;
+  --ov-radius-control: 5px;
+  --ov-radius-panel: 8px;
   --ov-radius-item: 4px;
-  --ov-radius-sheet: 12px;
+  --ov-radius-sheet: 8px;
   /* Density and type. They do not vary with the theme, so only this block sets
-   * them. The coarse-pointer 44 px target floor is not a token (README). */
-  --ov-control-height: 30px;
+   * them. The coarse-pointer 44 px target floor is not a token (README). The
+   * font stack names Roboto and Noto Sans TC but loads neither: a host that
+   * wants them provides the faces, otherwise system-ui applies. */
+  --ov-control-height: 32px;
   --ov-menu-list-height: 240px;
-  --ov-font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ov-font-family: Roboto, "Noto Sans TC", system-ui, sans-serif;
+  --ov-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --ov-text-xs: 11px;
   --ov-text-sm: 12px;
   --ov-text-base: 13px;
   --ov-font-weight-medium: 500;
   --ov-font-weight-semibold: 600;
   --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.05);
-  --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06);
+  --ov-shadow-popover: 0 18px 40px -12px rgba(0,0,0,.22);
+}
+
+/* Built-in accents. They come before the dark blocks, which then keep the
+ * last word on the desk colours Wafer Silver tunes for light. */
+:where([data-ov-theme-root][data-ov-accent=blue]) {
+  --ov-accent: #0b5fa5;
+  --ov-accent-hover: #084a82;
+  --ov-accent-signal: #2e86c8;
+  --ov-accent-pale: #e3eef7;
+}
+
+:where([data-ov-theme-root][data-ov-accent=silver]) {
+  --ov-accent: #4a545e;
+  --ov-accent-hover: #333b43;
+  --ov-accent-signal: #9aa6b0;
+  --ov-accent-pale: #e8ebed;
+  --ov-color-backdrop: #eceef0;
+  --ov-color-text: #2e343a;
+}
+
+:where([data-ov-theme-root][data-ov-accent=forest]) {
+  --ov-accent: #1f6b4a;
+  --ov-accent-hover: #175238;
+  --ov-accent-signal: #3e9b6e;
+  --ov-accent-pale: #e2f0e8;
+}
+
+:where([data-ov-theme-root][data-ov-accent=amber]) {
+  --ov-accent: #a85b12;
+  --ov-accent-hover: #86480e;
+  --ov-accent-signal: #d98e3b;
+  --ov-accent-pale: #f7ebdd;
+}
+
+:where([data-ov-theme-root][data-ov-accent=violet]) {
+  --ov-accent: #5b4cad;
+  --ov-accent-hover: #483b8a;
+  --ov-accent-signal: #8577d6;
+  --ov-accent-pale: #e9e6f7;
+}
+
+:where([data-ov-theme-root][data-ov-accent=teal]) {
+  --ov-accent: #0e6e7e;
+  --ov-accent-hover: #0a5663;
+  --ov-accent-signal: #2e9db0;
+  --ov-accent-pale: #e0f0f3;
+}
+
+/* accent="custom": the root carries --ov-accent inline (or a host sets it) and
+ * the other tiers derive from it: hover 12% darker, signal 22% lighter, pale
+ * 90% white. */
+:where([data-ov-theme-root][data-ov-accent=custom]) {
+  --ov-accent-hover: color-mix(in srgb, var(--ov-accent) 88%, #000000);
+  --ov-accent-signal: color-mix(in srgb, var(--ov-accent) 78%, #ffffff);
+  --ov-accent-pale: color-mix(in srgb, var(--ov-accent) 10%, #ffffff);
 }
 
 :where([data-ov-theme-root][data-ov-theme=dark]) {
   color-scheme: dark;
-  --ov-color-surface: #18181b;
-  --ov-color-chrome: #09090b;
-  --ov-color-field: #09090b;
-  --ov-color-border: #27272a;
-  --ov-color-input: #71717a;
-  --ov-color-text: #fafafa;
-  --ov-color-muted: #a1a1aa;
-  --ov-color-icon: #d4d4d8;
-  --ov-color-hover: #27272a;
-  --ov-color-accent: #fafafa;
-  --ov-color-on-accent: #18181b;
-  --ov-color-header: #18181b;
-  --ov-color-header-text: #d4d4d8;
-  --ov-color-header-active: #3f3f46;
-  --ov-color-gridline: #27272a;
-  --ov-color-backdrop: #09090b;
-  --ov-color-selection: #107c41;
-  --ov-color-selection-fill: rgba(16,124,65,.12);
-  --ov-color-find: rgba(255,214,0,.45);
-  --ov-color-find-active: #ca5010;
-  --ov-color-text-selection: rgba(64,128,255,.35);
+  --ov-color-surface: #22282f;
+  --ov-color-chrome: #22282f;
+  --ov-color-field: #1c2127;
+  --ov-color-border: #39434e;
+  --ov-color-input: #6b7680;
+  --ov-color-text: #f2f2f2;
+  --ov-color-muted: #b9c0c8;
+  --ov-color-icon: #d7dde3;
+  --ov-color-hover: #39434e;
+  --ov-color-header: #22282f;
+  --ov-color-header-text: #d7dde3;
+  --ov-color-header-active: color-mix(in srgb, var(--ov-accent-signal) 18%, #2b333b);
+  --ov-color-gridline: #39434e;
+  --ov-color-backdrop: #2b333b;
   --ov-color-pending: #e1dfdd;
-  --ov-color-pending-text: #605e5c;
-  --ov-color-freeze: #5f6368;
-  --ov-color-ring: #a1a1aa;
-  --ov-color-destructive: #dc2626;
-  --ov-color-on-destructive: #ffffff;
+  --ov-color-ring: var(--ov-accent-signal);
+  --ov-color-destructive: #e57373;
+  --ov-color-on-destructive: #1c2127;
   --ov-color-scrim: rgba(0,0,0,.6);
-  --ov-color-error: #f87171;
+  --ov-color-error: #e57373;
+  --ov-color-dock: #3c4854;
+  --ov-color-on-dock: #ffffff;
+  --ov-color-dock-hover: #4a5764;
   --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
-  --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
+  --ov-shadow-popover: 0 18px 40px -12px rgba(0,0,0,.55);
 }
 
 @media (prefers-color-scheme: dark) {
   :where([data-ov-theme-root][data-ov-theme=system]) {
     color-scheme: dark;
-    --ov-color-surface: #18181b;
-    --ov-color-chrome: #09090b;
-    --ov-color-field: #09090b;
-    --ov-color-border: #27272a;
-    --ov-color-input: #71717a;
-    --ov-color-text: #fafafa;
-    --ov-color-muted: #a1a1aa;
-    --ov-color-icon: #d4d4d8;
-    --ov-color-hover: #27272a;
-    --ov-color-accent: #fafafa;
-    --ov-color-on-accent: #18181b;
-    --ov-color-header: #18181b;
-    --ov-color-header-text: #d4d4d8;
-    --ov-color-header-active: #3f3f46;
-    --ov-color-gridline: #27272a;
-    --ov-color-backdrop: #09090b;
-    --ov-color-selection: #107c41;
-    --ov-color-selection-fill: rgba(16,124,65,.12);
-    --ov-color-find: rgba(255,214,0,.45);
-    --ov-color-find-active: #ca5010;
-    --ov-color-text-selection: rgba(64,128,255,.35);
+    --ov-color-surface: #22282f;
+    --ov-color-chrome: #22282f;
+    --ov-color-field: #1c2127;
+    --ov-color-border: #39434e;
+    --ov-color-input: #6b7680;
+    --ov-color-text: #f2f2f2;
+    --ov-color-muted: #b9c0c8;
+    --ov-color-icon: #d7dde3;
+    --ov-color-hover: #39434e;
+    --ov-color-header: #22282f;
+    --ov-color-header-text: #d7dde3;
+    --ov-color-header-active: color-mix(in srgb, var(--ov-accent-signal) 18%, #2b333b);
+    --ov-color-gridline: #39434e;
+    --ov-color-backdrop: #2b333b;
     --ov-color-pending: #e1dfdd;
-    --ov-color-pending-text: #605e5c;
-    --ov-color-freeze: #5f6368;
-    --ov-color-ring: #a1a1aa;
-    --ov-color-destructive: #dc2626;
-    --ov-color-on-destructive: #ffffff;
+    --ov-color-ring: var(--ov-accent-signal);
+    --ov-color-destructive: #e57373;
+    --ov-color-on-destructive: #1c2127;
     --ov-color-scrim: rgba(0,0,0,.6);
-    --ov-color-error: #f87171;
+    --ov-color-error: #e57373;
+    --ov-color-dock: #3c4854;
+    --ov-color-on-dock: #ffffff;
+    --ov-color-dock-hover: #4a5764;
+  --ov-color-dock: #3c4854;
+  --ov-color-on-dock: #ffffff;
+  --ov-color-dock-hover: #4a5764;
     --ov-shadow-rest: 0 1px 2px rgba(0,0,0,.4);
-    --ov-shadow-popover: 0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4);
+    --ov-shadow-popover: 0 18px 40px -12px rgba(0,0,0,.55);
   }
 }
 
@@ -216,10 +287,48 @@
   cursor: pointer;
 }
 
+/* Precision Paper: the 5 px accent rule along the top of an inspector card or a dialog. A background image, so it
+ * follows the panel's rounded corners and leaves its border and shadow alone. */
+@utility accent-rule {
+  background-image: linear-gradient(var(--ov-accent), var(--ov-accent));
+  background-size: 100% 5px;
+  background-repeat: no-repeat;
+}
+
 /* stream E: the base above sets appearance: none on selects (it restores what
  * host resets remove), which also drops the native dropdown arrow. ov:select-chevron
  * draws one from two gradients in the icon colour (pair it with ov:pr-7, as the kit selectCls does, for room
  * on the right; Tailwind orders pr after px); the control stays a native <select> (keyboard, picker and ARIA unchanged). */
+/* A notice's 5 px bar down its leading edge: accent, or the error colour for an error. */
+@utility accent-bar {
+  background-image: linear-gradient(var(--ov-accent), var(--ov-accent));
+  background-size: 5px 100%;
+  background-repeat: no-repeat;
+}
+@utility error-bar {
+  background-image: linear-gradient(var(--ov-color-error), var(--ov-color-error));
+  background-size: 5px 100%;
+  background-repeat: no-repeat;
+}
+
+/* An indeterminate progress track: an accent segment scans a quiet 2 px rule. With reduced motion the segment rests
+ * at the start. */
+@utility progress-scan {
+  background-color: var(--ov-color-border);
+  background-image: linear-gradient(var(--ov-accent), var(--ov-accent));
+  background-size: 32% 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  animation: ov-progress-scan 1.4s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@keyframes ov-progress-scan {
+  0% { background-position: -48% 0; }
+  100% { background-position: 148% 0; }
+}
+
 @utility select-chevron {
   background-image: linear-gradient(45deg, transparent 50%, var(--ov-color-icon) 50%), linear-gradient(135deg, var(--ov-color-icon) 50%, transparent 50%);
   background-position: right 13px center, right 8px center;

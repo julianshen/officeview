@@ -11,6 +11,10 @@ import { Check } from 'lucide-react'
 import { Icon } from '../Icon'
 import { menuItemCls, menuItemTouchCls, panelCls, sectionLabelCls, separatorCls } from './kit'
 
+/** Precision Paper `ov-menu`: 320 to 380 px wide (never wider than the viewport) with 48 px rows; touch rows keep their 44 px floor. */
+const MENU_WIDTH = 'ov:min-w-[min(320px,calc(100vw-16px))] ov:max-w-[min(380px,calc(100vw-16px))]'
+const MENU_ROW = menuItemCls.replace('ov:h-(--ov-control-height)', 'ov:h-12')
+
 const ITEMS = '[role^=menuitem]:not(:disabled)'
 
 export interface RovingOptions {
@@ -63,6 +67,8 @@ export interface MenuProps {
   trigger: (props: MenuTriggerProps) => ReactElement
   children: ReactNode
   align?: 'start' | 'end'
+  /** The side tried first (default below). `above` is for a trigger at the bottom of its viewer, such as the dock. */
+  prefer?: 'below' | 'above'
   /** An outside pointerdown also returns focus to the trigger (default false: Stage 2 behaviour). */
   refocusOnOutside?: boolean
   /** Rows are 44 px on any pointer (menuItemTouchCls), for menus opened from the compact toolbar (default false). */
@@ -74,10 +80,12 @@ const VIEWPORT_MARGIN = 8
 
 interface Placement { shift: number; above: boolean; maxHeight?: number }
 const HOME: Placement = { shift: 0, above: false }
+const HOME_ABOVE: Placement = { shift: 0, above: true }
 
-export function Menu({ label, trigger, children, align = 'end', refocusOnOutside = false, touch = false }: MenuProps): ReactElement {
+export function Menu({ label, trigger, children, align = 'end', prefer = 'below', refocusOnOutside = false, touch = false }: MenuProps): ReactElement {
   const [open, setOpen] = useState(false)
-  const [placement, setPlacement] = useState<Placement>(HOME)
+  const home = prefer === 'above' ? HOME_ABOVE : HOME
+  const [placement, setPlacement] = useState<Placement>(home)
   const button = useRef<HTMLButtonElement | null>(null), panel = useRef<HTMLDivElement | null>(null)
   const id = useId()
   const roving = useRovingFocus(panel, { selector: ITEMS, orientation: 'vertical', loop: true })
@@ -91,16 +99,16 @@ export function Menu({ label, trigger, children, align = 'end', refocusOnOutside
   // and bound its height to the room on the chosen side so a long menu scrolls instead of running off screen.
   useLayoutEffect(() => {
     const el = panel.current
-    if (!open || !el) { setPlacement(HOME); return }
+    if (!open || !el) { setPlacement(home); return }
     const view = el.ownerDocument.defaultView
     if (!view) return
     const box = el.getBoundingClientRect(), anchor = button.current?.getBoundingClientRect()
     const shift = box.right > view.innerWidth ? view.innerWidth - box.right : box.left < 0 ? -box.left : 0
     const below = anchor ? view.innerHeight - anchor.bottom : view.innerHeight - box.top, over = anchor ? anchor.top : 0
-    const above = box.height > below && over > below
+    const above = prefer === 'above' ? !(box.height > over && below > over) : box.height > below && over > below
     const room = (above ? over : below) - VIEWPORT_MARGIN
     setPlacement({ shift, above, maxHeight: box.height > room ? Math.max(0, room) : undefined })
-  }, [open])
+  }, [open, prefer, home])
 
   useEffect(() => {
     if (!open) return
@@ -148,7 +156,7 @@ export function Menu({ label, trigger, children, align = 'end', refocusOnOutside
               transform: placement.shift ? `translateX(${placement.shift}px)` : undefined,
               maxHeight: placement.maxHeight, overflowY: placement.maxHeight === undefined ? undefined : 'auto',
             }}
-            className={`${panelCls('popover')} ov:absolute ${side} ${vertical} ov:z-10 ov:min-w-44`}
+            className={`${panelCls('popover')} ov:absolute ${side} ${vertical} ov:z-10 ${MENU_WIDTH}`}
           >
             {children}
           </div>
@@ -191,7 +199,7 @@ function Item({ role, checked, disabled, focusableWhenDisabled, icon, descriptio
       // Enter and Space activate here, not through the browser's click, so the Space keyup cannot activate twice.
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate() } }}
       onKeyUp={e => { if (e.key === ' ') e.preventDefault() }}
-      className={touch ? menuItemTouchCls : menuItemCls}
+      className={touch ? menuItemTouchCls : MENU_ROW}
     >
       {role === 'menuitemradio' ? <span className="ov:inline-flex ov:size-4 ov:shrink-0">{checked && <Icon icon={Check} name="check" />}</span> : icon && <span className="ov:inline-flex ov:shrink-0" aria-hidden="true">{icon}</span>}
       <span id={labelId} className="ov:grow">{children}</span>

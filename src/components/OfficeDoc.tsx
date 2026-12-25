@@ -33,12 +33,12 @@ import type { PublishedTracking } from './paged/usePageTracking'
 import type { LegacyBridge, SheetBridge, SheetHost } from './controller/bridge'
 import type { RemoteBridge } from './controller/remoteBridge'
 import type { ViewerController } from './controller/types'
-import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
+import { PAGE_PADDING_PX as PAD, PAGED_BAND_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, SPINE_PANE_PX, SPINE_WIDTH, isCompact, isWide, spineState } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
 import { pagedWorkbookOf } from './pagedDocument'
-import { themeRootProps, type ThemeMode } from './theme'
+import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from './theme'
 import { defaultPlatform, SlideShowError, startPresent, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type ReexportableSource, type SlideShowDiagnostic, type RunningShow, type SlideShowMotion } from './present'
 import {
   distance,
@@ -157,6 +157,21 @@ export interface OfficeDocProps {
    * --ov-* tokens from any rule that targets [data-ov-theme-root].
    */
   theme?: ThemeMode
+  /**
+   * Accent colour set (default 'red'): one of the seven built-in keys, or
+   * 'custom' with `customAccent`. Set on the theme root as data-ov-accent; it
+   * colours primary actions, selection, find and focus rings in both themes.
+   */
+  accent?: Accent
+  /** The accent for `accent="custom"`, as #RRGGBB. Hover, signal and pale tiers derive from it. */
+  customAccent?: string
+  /**
+   * The identity bar's Appearance button (default true): the reader picks a
+   * mode and an accent, kept in localStorage (`officeview:appearance`). A part
+   * set with `theme` or `accent` is fixed and not offered; with both set, or
+   * with false here, there is no button.
+   */
+  showAppearance?: boolean
   /** Show the Word/PowerPoint toolbar and status line (default true). */
   showToolbar?: boolean
   /** File name shown in the toolbar; <OfficeFile> derives one when unset. */
@@ -320,7 +335,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   fallbackFonts,
   shaping,
   officeMath = true,
-  theme,
+  theme: hostTheme,
+  accent: hostAccent,
+  customAccent: hostCustomAccent,
+  showAppearance = true,
   showToolbar = true,
   title,
   allowPresent = true,
@@ -334,6 +352,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   __presentSource,
 }: OfficeDocProps & { document: LocalDocSource }, ref: Ref<OfficeViewerHandle>): ReactElement {
   const instance = useId()
+  // The host's props where given, else the reader's stored choice.
+  const look = useAppearance(hostTheme, hostAccent, hostCustomAccent)
+  const { theme, accent, customAccent } = look
   // The slideshow host (spec 4.1): always mounted, empty and hidden, so full
   // screen can be requested on it synchronously inside the gesture. A start
   // belongs to the document epoch: unmount, a new document or allowPresent
@@ -410,6 +431,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   }, [owner])
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = useState(0)
+  // The spine: the reader's toggle (null follows the pane width), whether it holds its own column, and its slot.
+  const [spineChoice, setSpineChoice] = useState<boolean | null>(null)
+  const spineDocked = useRef(false)
+  const [spineSlot, setSpineSlot] = useState<HTMLDivElement | null>(null)
+  const [paneBox, setPaneBox] = useState({ top: 0, height: 0 })
   const [viewportHeight, setViewportHeight] = useState(0)
   const [transform, setTransform] = useState<Transform>(IDENTITY)
   // Every transform change goes through commit, so handlers firing before the
@@ -459,6 +485,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       if (!el.isConnected) return
       setContainerWidth(el.clientWidth)
       setViewportHeight(el.clientHeight)
+      setPaneBox((b) => (b.top === el.offsetTop && b.height === el.offsetHeight ? b : { top: el.offsetTop, height: el.offsetHeight }))
     }
     update()
     if (typeof ResizeObserver !== 'undefined') {
@@ -877,7 +904,13 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   }
 
   // Unmeasured (0) counts as regular: jsdom and display:none panes have no width.
-  const compact = isCompact(containerWidth || COMPACT_PANE_PX, useCoarsePointer())
+  const coarse = useCoarsePointer()
+  // The pane is the pages container plus a docked spine: layout tiers follow the pane, so docking never changes them.
+  const paneWidth = (containerWidth || COMPACT_PANE_PX) + (spineDocked.current ? SPINE_WIDTH : 0)
+  const compact = isCompact(paneWidth, coarse)
+  const wide = isWide(paneWidth, coarse)
+  const spine = spineState(paneWidth, compact || !showToolbar, spineChoice)
+  spineDocked.current = spine.docked
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
   const trackingRef = useRef<PublishedTracking | null>(null)
@@ -907,7 +940,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     officeMath,
     title,
     compact,
+    wide,
     statusSlot,
+    look: showAppearance ? look : undefined,
+    spine: { slot: spineSlot, ...spine, toggle: () => setSpineChoice(!spine.shown), close: () => setSpineChoice(false) },
+    snippet: allowCopy ? (m) => indexRef.current?.pages[m.pageIndex]?.lines[m.lineIndex]?.text : undefined,
     containerRef,
     trackingRef,
     onTracking: notify,
@@ -916,6 +953,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setTransform: commit,
     zoom: fitMode ? fitWidth / naturalWidth : transform.zoom,
     onZoom: zoomBy,
+    onZoomTo: (zoom: number) => zoomAround(center(), () => zoom),
+    maxZoom: MAX_ZOOM,
+    roomy: paneWidth >= SPINE_PANE_PX && !compact,
     onReset: reset,
     fitActive: fitMode,
     onFit: toggleFit,
@@ -937,7 +977,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // wins); zoomed, we own the pan and the container never scrolls; with copy
   // off there is no DOM text, so the browser's selection gesture is blocked.
   return (
-    <div ref={wrapperRef} {...themeRootProps(theme, instance)} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
+    <div ref={wrapperRef} {...themeRootProps(theme, instance, accent)} style={accentVars(accent, customAccent)} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
       data-ov-print={allowPrint} onKeyDown={onKeyDown}>
       {/* The lazy chrome also owns printing with showToolbar=false (if its
           chunk fails, pages render without chrome, Find or print). Fixed
@@ -969,6 +1009,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
           padding: PAD,
           minHeight: 0,
           flex: '1 1 auto',
+          marginLeft: spine.docked ? SPINE_WIDTH : undefined,
           position: 'relative',
           boxSizing: 'border-box',
           cursor: zoomed ? 'grab' : 'auto',
@@ -1002,8 +1043,12 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
           ))}
         </div>
       </div>
-      {notice && <div role="alert" data-officeview-notice="">{notice}</div>}
-      {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className={SLOT} style={{ height: PAGED_STATUS_HEIGHT }} />}
+      {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
+          slide show and hosts find it there) and makes room with a margin while the spine is docked. */}
+      {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
+      {notice && <div role="alert" data-officeview-notice="" className="ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5">{notice}</div>}
+      {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
+      {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />
     </div>
   )
@@ -1013,11 +1058,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 // once and degrades inside the viewer rather than unmounting the host.
 const warnChunk = (e: unknown) => console.warn('[officeview] chunk not loaded', e)
 /** The sheet viewer's loading or failure status, inside its own theme root. */
-const SheetStatus = (p: { theme?: ThemeMode; text: string }) => <div {...themeRootProps(p.theme, useId())}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div>
+const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string; text: string }) => { const l = useAppearance(p.theme, p.accent, p.customAccent); return <div {...themeRootProps(l.theme, useId(), l.accent)} style={accentVars(l.accent, l.customAccent)}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div> }
 // Loaded only when a host opts in for a spreadsheet (or a worker-backed shell
 // needs it); the legacy path never pulls it. On failure: a visible status, never
 // the legacy renderer (a worker-backed shell has no resident rows).
-const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode }) => <SheetStatus theme={p.theme} text="Spreadsheet viewer could not load. Reload to retry." /> as never })))
+const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string }) => <SheetStatus theme={p.theme} accent={p.accent} customAccent={p.customAccent} text="Spreadsheet viewer could not load. Reload to retry." /> as never })))
 
 // The toolbar, status line, page tracking and word count (spec §6.10). Key
 // handlers and zoom state stay here, eager.
@@ -1080,7 +1125,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
     return (
       <>
         {panel}
-        <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
+        <Suspense fallback={<SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} text="Loading spreadsheet viewer…" />}>
           <InteractiveSheetDoc doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
         </Suspense>
       </>

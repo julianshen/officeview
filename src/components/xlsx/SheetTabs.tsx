@@ -22,7 +22,8 @@ const TABS = '[role=tab]'
 const REVEAL_MARGIN = 16
 
 const tabBase = `ov:inline-flex ov:shrink-0 ov:items-center ov:max-w-[200px] ov:h-(--ov-control-height) ov:px-3 ov:py-0 ov:border ov:rounded-control ov:text-sm ov:whitespace-nowrap ov:cursor-pointer ov:transition-colors ov:duration-150 ov:ease-out ov:motion-reduce:transition-none ov:disabled:opacity-50 ov:disabled:cursor-default ov:coarse:min-h-11 ov:coarse:min-w-11 ${focusRing}`
-const tabActive = `${tabBase} ov:border-border ov:bg-surface ov:text-text ov:shadow-rest ov:font-medium`
+/** The active sheet: an ink card (the text colour as its fill, the surface as its text), the same in both themes. */
+const tabActive = `${tabBase} ov:border-text ov:bg-text ov:text-surface ov:shadow-rest ov:font-medium`
 const tabIdle = `${tabBase} ov:border-transparent ov:bg-transparent ov:text-muted ov:font-[400] ov:enabled:hover:bg-hover ov:enabled:hover:text-text`
 
 export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: SheetTabsProps): ReactElement {

@@ -5,7 +5,7 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * below the pages), page tracking, the word count and the Find bar. Zoom
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { Paintable } from '../../render/paint'
 import { stepMatch, type SearchMatch } from '../../core/search'
@@ -16,10 +16,15 @@ import { MotionRoot } from '../motion/presets'
 import { warnIfStylesMissing } from '../styleWarning'
 import { X } from 'lucide-react'
 import { Icon } from '../Icon'
-import { alertCls, iconButtonCls } from '../ui/kit'
-import { PAGED_STATUS_HEIGHT } from './metrics'
+import { toastCls } from '../ui/kit'
+import { dockButton } from '../ui/chrome'
+import { PAGED_BAND_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
+import { useTooltips } from '../ui/tooltip'
+import { Spine } from './Spine'
+import { FindInspector } from './FindInspector'
+import { PAGED_TOOLBAR_HEIGHT } from './metrics'
 import { PageCharts } from './PageCharts'
 import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
 import { matchInView, useMatchReveal } from './useMatchReveal'
@@ -35,7 +40,15 @@ export interface PagedChromeProps {
   officeMath?: boolean
   title?: string
   compact: boolean
-  /** OfficeDoc's reserved status-line slot below the scroll container. */
+  /** The pane has room for the status and zoom pills beside the dock. */
+  wide?: boolean
+  /** The viewer's appearance, for the identity bar's Appearance button; absent when the host hides it. */
+  look?: import('../theme').Appearance
+  /** The spine: its slot beside the pages, whether it shows (docked in its own column, or over the pages), and the reader's toggle. */
+  spine?: { slot: HTMLElement | null; shown: boolean; docked: boolean; toggle(): void; close(): void }
+  /** A match's line of text, for the Find inspector. Absent when copying is not allowed: no document text reaches the DOM. */
+  snippet?(match: SearchMatch): string | undefined
+  /** OfficeDoc's reserved desk band below the scroll container. */
   statusSlot: HTMLElement | null
   containerRef: RefObject<HTMLDivElement | null>
   layout: PagedLayout
@@ -52,6 +65,11 @@ export interface PagedChromeProps {
   /** The zoom shown in the readout (z0 while fit mode is on). */
   zoom: number
   onZoom(direction: 1 | -1): void
+  /** Zoom to a factor of the natural size, for the zoom slider; with `maxZoom`, its upper end. */
+  onZoomTo?(zoom: number): void
+  maxZoom?: number
+  /** The pane has room for the zoom slider beside the dock (the spine's threshold). */
+  roomy?: boolean
   onReset(): void
   fitActive: boolean
   onFit(): void
@@ -89,10 +107,13 @@ export function kindOf(doc: OfficeDocSource): PagedKind {
 // remount or re-enabled search never replays an old Cmd/Ctrl-F.
 const honoured = new WeakMap<object, number>()
 
+const NO_MATCHES: readonly SearchMatch[] = []
+
 export default function PagedChrome(p: PagedChromeProps): ReactElement {
   const { containerRef, search } = p
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.
+  useTooltips(containerRef)
   const tracking = usePageTracking(containerRef, p.layout, p.transform, p.setTransform)
   useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest)
   const { trackingRef } = p
@@ -162,11 +183,11 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
     {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} />}
     <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
     <div data-ov-print-notice="" data-officeview-chrome=""
-      style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_STATUS_HEIGHT : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
-      className={notice ? `${alertCls} ov:flex ov:items-center ov:gap-2 ov:bg-surface ov:shadow-popover` : undefined}>
+      style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
+      className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>
       <span role="status" className="ov:min-w-0" style={{ overflowWrap: 'anywhere' }}>{notice}</span>
       {notice && <button type="button" aria-label="Dismiss print notice" onClick={() => setNotice('')}
-        className={`${iconButtonCls} ov:shrink-0`}><Icon icon={X} name="x" /></button>}
+        className={`${dockButton} ov:shrink-0`}><Icon icon={X} name="x" /></button>}
     </div>
   </>
 }
@@ -175,6 +196,9 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
 // toolbar unmounts this subtree and runs its cleanup. Page tracking and match
 // reveal stay in PagedChrome, which the visible viewer mounts either way.
 function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void }): ReactElement {
+  // The Find inspector lists matches a render behind: bringing the active match into view never waits on the list.
+  const listed = useDeferredValue(p.search?.matches ?? NO_MATCHES)
+  const listedActive = useDeferredValue(p.search?.active ?? -1)
   const { containerRef, layout, search, tracking, beginPrint } = p
   const words = useWordCount(p.document, p.officeMath)
   const kind = kindOf(p.document)
@@ -194,6 +218,8 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         zoom={p.zoom}
         onZoomIn={() => p.onZoom(1)}
         onZoomOut={() => p.onZoom(-1)}
+        onZoomTo={p.roomy ? p.onZoomTo : undefined}
+        maxZoom={p.maxZoom}
         onResetZoom={p.onReset}
         onFit={p.onFit}
         fitActive={p.fitActive}
@@ -215,12 +241,33 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         {...(p.allowPrint ? { onPrint: beginPrint } : {})}
         present={p.present}
         compact={p.compact}
+        wide={p.wide}
+        look={p.look}
+        spine={p.spine && !p.compact ? { pressed: p.spine.shown, onToggle: p.spine.toggle } : undefined}
         showSearch={!!search}
         showZoom={p.showZoom}
         focusSearchRequest={p.focusSearchRequest}
         onEscapeToDocument={() => containerRef.current?.focus()}
       />
-      {p.statusSlot && createPortal(<PagedStatus kind={kind} current={current} total={total} words={words} />, p.statusSlot)}
+      {p.spine?.shown && p.spine.slot && createPortal(
+        <Spine pages={p.pages} kind={kind} current={current} onGo={go} overlay={!p.spine.docked}
+          onEscape={p.spine.docked ? undefined : () => { p.spine!.close(); containerRef.current?.closest('[data-ov-theme-root]')?.querySelector<HTMLElement>('[data-ov-control="spine"]')?.focus() }} />,
+        p.spine.slot)}
+      {search && !p.compact && search.query.trim() !== '' && (
+        <FindInspector
+          top={PAGED_TOOLBAR_HEIGHT.regular + 12}
+          kind={kind}
+          matches={listed}
+          active={listedActive}
+          indexing={search.indexing}
+          snippet={p.snippet}
+          onPick={(i) => search.setActive(() => i)}
+          onPrev={() => search.setActive((c) => stepMatch(search.matches, c, -1))}
+          onNext={() => search.setActive((c) => stepMatch(search.matches, c, 1))}
+          onClose={() => { search.onQuery(''); search.inputRef.current?.focus() }}
+        />
+      )}
+      {p.statusSlot && createPortal(<PagedStatus kind={kind} current={current} total={total} words={words} band={p.wide ? 'pill' : 'line'} />, p.statusSlot)}
     </MotionRoot>
   )
 }

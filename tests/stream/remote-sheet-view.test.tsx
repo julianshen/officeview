@@ -112,6 +112,23 @@ describe('RemoteSheetView (tiles mode)', { timeout: 30_000 }, () => {
     expect(doc.copy).not.toHaveBeenCalled()
   })
 
+  it('the identity bar follows the host: title shows in it, showAppearance={false} drops its button, showToolbar={false} drops the bar', async () => {
+    const titled = view(fakeDoc().doc, { title: 'Report.xlsx' })
+    await grid(titled)
+    const bar = titled.container.querySelector('[data-officeview-ui="identity-bar"]') as HTMLElement
+    expect(bar.querySelector('[data-testid="officeview-title"]')?.textContent).toBe('Report.xlsx')
+    expect(bar.querySelector('[data-ov-control="appearance"]')).not.toBeNull()
+    cleanup()
+    const plain = view(fakeDoc().doc, { title: 'Report.xlsx', showAppearance: false })
+    await grid(plain)
+    expect(plain.container.querySelector('[data-officeview-ui="identity-bar"]')).not.toBeNull()
+    expect(plain.container.querySelector('[data-ov-control="appearance"]')).toBeNull()
+    cleanup()
+    const bare = view(fakeDoc().doc, { title: 'Report.xlsx', showToolbar: false })
+    await grid(bare)
+    expect(bare.container.querySelector('[data-officeview-ui="identity-bar"]')).toBeNull()
+  })
+
   it('a remote sheet renders its status in the slot under the tabs', async () => {
     const { doc } = fakeDoc()
     const v = view(doc)

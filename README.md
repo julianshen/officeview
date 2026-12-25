@@ -88,8 +88,8 @@ const doc = parseRtf(rtfBytes)
 <OfficeDoc
   document={doc}
   theme="dark"              // 'light' | 'dark' | 'system' (default: follow the OS)
-  title="Q3 report.docx"    // file name in the toolbar (OfficeFile derives one)
-  showToolbar={false}       // hide the Word/PowerPoint toolbar and status line
+  title="Q3 report.docx"    // file name in the identity bar (OfficeFile derives one)
+  showToolbar={false}       // hide the identity bar and the dock band
   showZoomControls={false}  // hide the zoom controls
   showSearch={false}        // hide Find (Cmd/Ctrl+F opens it otherwise)
   pageGapPx={16}
@@ -99,22 +99,53 @@ const doc = parseRtf(rtfBytes)
 
 - `theme` sets the colour theme; see [Theming](#theming). `<OfficeFile>` passes
   it, `showToolbar` and `title` through.
-- `title` overrides the file name shown in the toolbar. Without it,
+- `title` overrides the file name shown in the identity bar. Without it,
   `<OfficeFile>` uses the `File` name, the last URL path segment or a
-  `Content-Disposition` filename when one is available; with no name the slot
-  is hidden.
-- `showToolbar` (default `true`) controls the slim top toolbar and bottom status
-  line of the page viewer (Word, PowerPoint, RTF, ODT and static XLSX). Hosts
-  with their own UI can turn both off.
+  `Content-Disposition` filename when one is available; with no name only the
+  mark and a kind tag show.
+- `showToolbar` (default `true`) controls the page viewer's chrome (Word,
+  PowerPoint, RTF, ODT and static XLSX): the identity bar above the pages and
+  the desk band below them. Hosts with their own UI can turn both off. On the
+  spreadsheet viewer it hides the identity bar only.
 
-The page viewer's toolbar holds the file name, page navigation (previous/next
-with "3 / 12", "Slide 3 / 12" for PowerPoint), zoom out / zoom % / zoom in, a
-**fit-to-width** button, Find, Copy and Print. The status line below the pages
-shows the current page or slide and, for Word, RTF and ODT, a **word count**
-(body paragraphs, table cells, text boxes, footnotes and endnotes; not headers,
-footers or comments). On touch devices and narrow panes the toolbar keeps 44px
-targets: Find collapses to a button and Fit, Copy and Print move into a "More"
-menu.
+The chrome has three parts:
+
+- **Identity bar** (56 px, 48 px compact), above the pages: the officeview
+  mark, the file name, an **extension tag** (`.docx`, `.xlsx`, `.pptx`…, taken
+  from the file name; a name without one shows the document kind), a **View
+  only** chip, and Find. The extension tag is the only format identity: there
+  are no per-application colours or letter tiles.
+- **Command dock**, a slate slab over the desk band under the pages: page
+  navigation (previous/next with "3 / 12", "Slide 3 / 12" for PowerPoint),
+  Copy, Print and, for PowerPoint, the **Present** primary button. The band
+  takes the pages' backdrop and its own height (64 px, or 76 px in a narrow
+  pane), so the dock never covers a page.
+- **Spine**, the page (or slide) thumbnails on the left. From 1280 px it has
+  its own 220 px column; in a narrower pane the dock's Pages button opens it
+  over the pages (Esc closes it and returns to the button). Compact layouts
+  have none. Thumbnails are canvases painted from the document's own pages, so
+  the spine puts no document text in the DOM.
+- **Find inspector**, a 344 px card at the top right while Find holds a query:
+  the matches by page, Previous and Next. With `allowCopy={false}` a match
+  reads "Page 3, match 2" instead of its line of text. Esc clears Find and
+  returns to its field.
+- **Status pill** and **zoom pill**, at the band's left and right: the current
+  page or slide and, for Word, RTF and ODT, a **word count** (body paragraphs,
+  table cells, text boxes, footnotes and endnotes; not headers, footers or
+  comments); zoom out / zoom % / zoom in and a **fit-to-width** button, and
+  from a 1280 px pane a **zoom slider** over the same range. Below 820 px the
+  status becomes one line above the dock.
+- **Tooltips**: a control's `title` shows as an ink card on hover or keyboard
+  focus, with its keyboard shortcut on a second line. The card is decoration;
+  the control's accessible name does not change, and touch shows none.
+
+On touch devices and panes narrower than 600 px the dock spans the width with
+44px targets: zoom moves into the dock, Find collapses to a button that opens
+the field in the identity bar, and Fit, Copy and Print move into a "More" menu.
+
+The spreadsheet viewer has the same identity bar above its own toolbar (the
+name box, Copy selection, Print, Find and More), a zoom pill at the grid's
+corner, the worksheet tabs and its status line.
 
 **Give the viewer a constrained height.** Page tracking (the "3 / 12" readout)
 and Previous/Next scroll the viewer's own container, never the host page. In a
@@ -151,11 +182,11 @@ rule that targets the theme root wins without `!important`:
 
 ```css
 .brand [data-ov-theme-root] {
-  --ov-color-accent: #c50f1f;
+  --ov-color-border: #c8c6c4;
 }
 /* Dark-only overrides */
 .brand [data-ov-theme-root][data-ov-theme=dark] {
-  --ov-color-accent: #ff99a4;
+  --ov-color-border: #484644;
 }
 ```
 
@@ -174,61 +205,111 @@ presenter window, so a rule there reaches it too. Constructed sheets in
 `document.adoptedStyleSheets` are not copied: put the rule in a linked or
 `<style>` sheet if the presenter window must see it.
 
-Colour tokens (`--ov-color-<name>`):
+**Accent.** The chrome uses one accent colour for primary actions, selected
+states, selection and Find on the page, and focus rings. Seven are built in;
+the `accent` prop picks one (default `red`) and sets `data-ov-accent` on the
+theme root:
+
+```tsx
+<OfficeFile data={fileBytes} accent="teal" />
+<OfficeFile data={fileBytes} accent="custom" customAccent="#7A3E9D" />
+```
+
+| `accent` | Name | `--ov-accent` | `--ov-accent-hover` | `--ov-accent-signal` | `--ov-accent-pale` |
+|---|---|---|---|---|---|
+| `red` | Precision Red | `#b32a2a` | `#8f1f1f` | `#d75353` | `#f7e6e6` |
+| `blue` | Precision Blue | `#0b5fa5` | `#084a82` | `#2e86c8` | `#e3eef7` |
+| `silver` | Wafer Silver | `#4a545e` | `#333b43` | `#9aa6b0` | `#e8ebed` |
+| `forest` | Forest Jade | `#1f6b4a` | `#175238` | `#3e9b6e` | `#e2f0e8` |
+| `amber` | Copper Amber | `#a85b12` | `#86480e` | `#d98e3b` | `#f7ebdd` |
+| `violet` | Iris Violet | `#5b4cad` | `#483b8a` | `#8577d6` | `#e9e6f7` |
+| `teal` | Circuit Teal | `#0e6e7e` | `#0a5663` | `#2e9db0` | `#e0f0f3` |
+
+The four `--ov-accent*` properties are the source: `accent` is the base tier,
+`hover` its pressed and hover shade, `signal` the lighter tier used for rings
+on the dark desk, and `pale` the selected wash in light. The accent colour
+tokens in the table below read them, so a host can brand the viewer by
+overriding the four properties and nothing else. `accent="custom"` sets
+`--ov-accent` to `customAccent` (`#RRGGBB`) and derives the others: hover 12%
+darker, signal 22% lighter, pale 90% white. Wafer Silver also sets a cooler
+light desk (`--ov-color-backdrop: #eceef0`, `--ov-color-text: #2e343a`).
+Changing the accent or the theme never reloads the document or moves the
+layout, and never changes the page's own pixels.
+
+**Contrast guard.** A custom accent is darkened until white text on it reaches
+4.5:1, and its signal tier is lightened until it reaches 3:1 on the dark desk.
+`guardAccent('#RRGGBB')` returns what will be applied.
+
+**Appearance button.** The identity bar's palette button lets the reader pick
+the mode (Light, Dark, System) and the accent (the seven, or Custom with a
+colour field, which says when the guard darkened it). The choice is kept in
+`localStorage` under `officeview:appearance` and every viewer on the page
+follows it. A host prop always wins: with `theme` set the mode is fixed and
+not offered, with `accent` set the accent is; with both set, or with
+`showAppearance={false}`, there is no button. Neither prop set, the viewer
+shows the stored choice, else `system` and `red`.
+
+Colour tokens (`--ov-color-<name>`), shown for the default accent:
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
-| `--ov-color-surface` | `#ffffff` | `#18181b` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
-| `--ov-color-chrome` | `#fafafa` | `#09090b` | Toolbar and status line background. |
-| `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs and selects. |
-| `--ov-color-border` | `#e4e4e7` | `#27272a` | Panel, toolbar, divider and outline-button borders (decorative). |
-| `--ov-color-input` | `#8b8b93` | `#71717a` | Borders of text inputs and selects (3:1). |
-| `--ov-color-text` | `#09090b` | `#fafafa` | Primary chrome text. |
-| `--ov-color-muted` | `#6b6b74` | `#a1a1aa` | Secondary text (status line, hints). |
-| `--ov-color-icon` | `#3f3f46` | `#d4d4d8` | Toolbar and header icons. |
-| `--ov-color-hover` | `#f4f4f5` | `#27272a` | Hover and pressed background. |
-| `--ov-color-accent` | `#18181b` | `#fafafa` | Active and selected controls, primary buttons. |
-| `--ov-color-on-accent` | `#fafafa` | `#18181b` | Text and icons on `accent`. |
-| `--ov-color-header` | `#fafafa` | `#18181b` | Spreadsheet row/column header background. |
-| `--ov-color-header-text` | `#3f3f46` | `#d4d4d8` | Spreadsheet header labels. |
-| `--ov-color-header-active` | `#e4e4e7` | `#3f3f46` | No longer read by the viewer (kept for compatibility). |
-| `--ov-color-gridline` | `#e4e4e7` | `#27272a` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
-| `--ov-color-ring` | `#71717a` | `#a1a1aa` | Keyboard focus outline. |
-| `--ov-color-destructive` | `#dc2626` | `#dc2626` | Destructive buttons. |
-| `--ov-color-on-destructive` | `#ffffff` | `#ffffff` | Text on `destructive` (4.83:1). |
-| `--ov-color-scrim` | `rgba(9,9,11,.4)` | `rgba(0,0,0,.6)` | Modal dialogs, the mobile field list, and the phone pivot-menu and filter sheets. |
-| `--ov-color-error` | `#dc2626` | `#f87171` | Error text (4.83:1 on white, 6.4:1 on the dark surface). |
-| `--ov-color-backdrop` | `#f4f4f5` | `#09090b` | Area around the pages or sheet. The `background` prop overrides it. |
-| `--ov-color-selection` | `#107c41` | `#107c41` | Cell selection border (drawn on paper). |
-| `--ov-color-selection-fill` | `rgba(16,124,65,.12)` | `rgba(16,124,65,.12)` | Cell selection fill (on paper). |
-| `--ov-color-find` | `rgba(255,214,0,.45)` | `rgba(255,214,0,.45)` | Find match highlight (on paper). |
-| `--ov-color-find-active` | `#ca5010` | `#ca5010` | Active Find match outline (on paper). |
-| `--ov-color-text-selection` | `rgba(64,128,255,.35)` | `rgba(64,128,255,.35)` | Page viewer text selection (on paper). |
+| `--ov-color-surface` | `#ffffff` | `#22282f` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
+| `--ov-color-chrome` | `#ffffff` | `#22282f` | Identity bar, sheet toolbar and status line background. |
+| `--ov-color-field` | `#ffffff` | `#1c2127` | Text inputs and selects. |
+| `--ov-color-border` | `#d9d9d9` | `#39434e` | Panel, toolbar, divider and outline-button borders (decorative). |
+| `--ov-color-input` | `#949494` | `#6b7680` | Borders of text inputs and selects (3:1). |
+| `--ov-color-text` | `#333333` | `#f2f2f2` | Primary chrome text. |
+| `--ov-color-muted` | `#666666` | `#b9c0c8` | Secondary text (status line, hints). |
+| `--ov-color-icon` | `#4a5560` | `#d7dde3` | Toolbar and header icons. |
+| `--ov-color-hover` | `#ececec` | `#39434e` | Hover and pressed background. |
+| `--ov-color-accent` | `#b32a2a` | `#b32a2a` | Primary buttons, pressed toggles and checked controls. Follows `--ov-accent`. |
+| `--ov-color-on-accent` | `#ffffff` | `#ffffff` | Text and icons on `accent` (4.5:1 or more for every built-in accent). |
+| `--ov-color-header` | `#f2f2f2` | `#22282f` | Spreadsheet row/column header background. |
+| `--ov-color-header-text` | `#4a5560` | `#d7dde3` | Spreadsheet header labels. |
+| `--ov-color-header-active` | `#f7e6e6` | `#4a393f` | Selected chrome wash: `--ov-accent-pale` in light, an 18% signal tint of the desk in dark. |
+| `--ov-color-gridline` | `#d9d9d9` | `#39434e` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
+| `--ov-color-ring` | `#b32a2a` | `#d75353` | Keyboard focus outline, active tab rule and native check marks: `--ov-accent` in light, `--ov-accent-signal` in dark. |
+| `--ov-color-destructive` | `#8f1f1f` | `#e57373` | Destructive buttons. Darker than the red accent so the two do not read alike. |
+| `--ov-color-on-destructive` | `#ffffff` | `#1c2127` | Text on `destructive`. |
+| `--ov-color-scrim` | `rgba(51,51,51,.4)` | `rgba(0,0,0,.6)` | Modal dialogs, the mobile field list, and the phone pivot-menu and filter sheets. |
+| `--ov-color-error` | `#8f1f1f` | `#e57373` | Error text. |
+| `--ov-color-dock` | `#3c4854` | `#3c4854` | The command dock under the pages: a slate slab, the same in both themes. |
+| `--ov-color-on-dock` | `#ffffff` | `#ffffff` | Text, icons and the focus ring on the dock (9.3:1). |
+| `--ov-color-dock-hover` | `#4a5764` | `#4a5764` | Hovered and pressed dock controls, and the dock's dividers. |
+| `--ov-color-backdrop` | `#f2f2f2` | `#2b333b` | Area around the pages or sheet. The `background` prop overrides it. |
+| `--ov-color-selection` | `#b32a2a` | `#b32a2a` | Cell selection border (drawn on paper). Follows `--ov-accent`. |
+| `--ov-color-selection-fill` | `rgba(179,42,42,.12)` | `rgba(179,42,42,.12)` | Cell selection fill (on paper): the accent at 12%. |
+| `--ov-color-find` | `rgba(179,42,42,.14)` | `rgba(179,42,42,.14)` | Find match highlight (on paper): the accent at 14%. Drawn over the text, so it must stay translucent. |
+| `--ov-color-find-active` | `#b32a2a` | `#b32a2a` | Active Find match outline (on paper). Follows `--ov-accent`. |
+| `--ov-color-text-selection` | `rgba(179,42,42,.28)` | `rgba(179,42,42,.28)` | Page viewer text selection (on paper): the accent at 28%. |
 | `--ov-color-pending` | `#eceff3` | `#e1dfdd` | Tile "Loading…" placeholder. |
 | `--ov-color-pending-text` | `#605e5c` | `#605e5c` | Placeholder text, on `pending`. |
 | `--ov-color-freeze` | `#5f6368` | `#5f6368` | Frozen-pane divider (on paper). |
 
-The last eight are drawn on the document's white paper in both themes, so their
-dark defaults are chosen to read on `#ffffff`. If you override them, keep
+The last eight are drawn on the document's white paper in both themes, so the
+accent ones keep the base accent tier in dark instead of the lighter signal
+tier. If you override them, keep
 strokes at 3:1 or more against white.
 
 Slicer and timeline controls set their own `--ov-color-ring` inline, so a host's ring override does not reach them.
 
-Radii and shadows: `--ov-radius-control` (`6px`), `--ov-radius-panel` (`10px`),
-`--ov-radius-item` (`4px`) for menu rows, `--ov-radius-sheet` (`12px`) for the
+Radii and shadows: `--ov-radius-control` (`5px`), `--ov-radius-panel` (`8px`),
+`--ov-radius-item` (`4px`) for menu rows, `--ov-radius-sheet` (`8px`) for the
 top corners of the phone bottom sheet,
 `--ov-shadow-rest` (`0 1px 2px rgba(0,0,0,.05)`, dark alpha `.4`) and
-`--ov-shadow-popover` (`0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)`, dark alphas `.6` and `.4`).
+`--ov-shadow-popover` (`0 18px 40px -12px rgba(0,0,0,.22)`, dark alpha `.55`).
 
-Density and type, the same in both themes: `--ov-control-height` (`30px`)
+Density and type, the same in both themes: `--ov-control-height` (`32px`)
 is the height of buttons, fields and menu rows and the side of icon buttons;
-`--ov-font-family` (`system-ui, -apple-system, "Segoe UI", sans-serif`) and
+`--ov-font-family` (`Roboto, "Noto Sans TC", system-ui, sans-serif`) and
 `--ov-text-base` (`13px`) set the chrome's base font; `--ov-text-xs` (`11px`),
 `--ov-text-sm` (`12px`), `--ov-font-weight-medium` (`500`) and
 `--ov-font-weight-semibold` (`600`). `--ov-menu-list-height` (`240px`) is the
 height of the filter menu's scrolling value list. The 44px minimum touch target on coarse
 pointers is an accessibility floor and is not themeable: a smaller
 `--ov-control-height` never shrinks a touch target below it.
+The library loads no web font: provide Roboto and Noto Sans TC on the page
+if you want them, otherwise `system-ui` applies.
 
 In both themes the defaults meet WCAG contrast for text 4.5:1, and for
 form-field borders and the focus ring 3:1; panel borders and dividers are
@@ -246,7 +327,7 @@ because it reads the custom properties through CSS. Canvas overlays (cell
 selection, Find highlights, text selection, the freeze divider and tile
 placeholders) read the tokens in script. They re-read them on mount, when the
 `theme` prop changes, when the system colour scheme changes, and when the theme
-root's `style`, `class` or `data-ov-theme` attribute changes; themed tiles are
+root's `style`, `class`, `data-ov-theme` or `data-ov-accent` attribute changes; themed tiles are
 then repainted, never served stale from a cache. A change made only through an
 ancestor stylesheet (for example toggling a class on `<body>` that a rule
 `.brand [data-ov-theme-root]` keys on) is not observed: overlays pick it up at

@@ -35,6 +35,23 @@ export interface PresenterWindow {
 
 export const PRESENTER_STYLES_BLOCKED = 'presenter-styles-blocked'
 
+/**
+ * The presenter window takes the viewer's appearance: its theme and accent
+ * attributes, and a custom accent's inline properties. (The Presenter View
+ * inside is always dark, with the accent's signal tier for rings.)
+ */
+export function adoptAppearance(root: HTMLElement, viewer: HTMLElement | null | undefined): void {
+  if (!viewer) return
+  for (const name of ['data-ov-theme', 'data-ov-accent']) {
+    const value = viewer.getAttribute(name)
+    if (value) root.setAttribute(name, value)
+  }
+  for (const name of ['--ov-accent', '--ov-accent-signal']) {
+    const value = viewer.style.getPropertyValue(name)
+    if (value) root.style.setProperty(name, value)
+  }
+}
+
 export function adoptPresenterWindow(popup: Window, opener: Window, sink: DiagnosticSink): PresenterWindow {
   const doc = popup.document
   const listeners = new AbortController()

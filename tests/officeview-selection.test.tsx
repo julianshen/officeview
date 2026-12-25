@@ -118,9 +118,9 @@ describe('<OfficeDoc> text selection', () => {
     await waitFor(() => {
       const after = ctx.getImageData(0, 0, canvas.width, canvas.height).data
       let blue = 0
-      // selection wash is rgba(64,128,255,0.35) over white -> ~(188,207,255)
+      // selection wash is rgba(179,42,42,.28) over white -> ~(234,195,195)
       for (let i = 0; i < after.length; i += 4) {
-        if (after[i] > 175 && after[i] < 205 && after[i + 1] > 195 && after[i + 1] < 225 && after[i + 2] > 240) blue++
+        if (after[i] > 225 && after[i] < 242 && after[i + 1] > 185 && after[i + 1] < 205 && after[i + 2] > 185 && after[i + 2] < 205) blue++
       }
       expect(blue).toBeGreaterThan(10)
     })
