@@ -41,7 +41,11 @@ async function mount() {
   const zip = await JSZip.loadAsync(await businessWorkbook())
   zip.file('xl/drawings/drawing1.xml', drawings)
   const doc = await parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
-  const ui = render(<InteractiveSheetDoc doc={doc} allowMacroExecution />)
+  // The first asset publication changes fontGen and remounts ResizeHandles.
+  // A drag started on the provisional grid is cancelled by that remount.
+  let fontGen = 0
+  const ui = render(<InteractiveSheetDoc doc={doc} allowMacroExecution onFrame={frame => { fontGen = frame.identity.fontGen }} />)
+  await waitFor(() => expect(fontGen).toBeGreaterThan(0), FIRST_PAINT_WAIT)
   await waitFor(() => expect(targets(ui)).toEqual(authored), FIRST_PAINT_WAIT)
   return ui
 }
@@ -65,6 +69,7 @@ it('moves and stretches hit targets with a dragged column, and restores them on 
   const handle = ui.container.querySelector<HTMLElement>('[data-resize-column="0"]')!
   fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100, clientY: 10 })
   fireEvent.pointerMove(window, { pointerId: 1, clientX: 140, clientY: 10 })
+  expect(ui.container.querySelector('[data-officeview-ui="resize-guide"]')?.textContent).toBe('Width: 104 px')
   fireEvent.pointerUp(window, { pointerId: 1, clientX: 140, clientY: 10 })
   await waitFor(() => expect(columnA(ui)).toBe(104))
   await waitFor(() => expect(targets(ui)).toEqual({
