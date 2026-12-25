@@ -1269,7 +1269,12 @@ export function paintTextBody(body: PptxTextBody, ctx: CanvasRenderingContext2D,
               run: segment.runIndex, graphemeBoundaries: segment.graphemeBoundaries,
               ...(visual ? { visual } : {}),
               ...(line.logicalLineIndex === undefined ? {} : { line: line.logicalLineIndex, flow: 'vertical' as const }) }
-            if (record) { record(segment.text, sx, sy, segment.width, logical); continue }
+            if (record) {
+              // Search and selection place carets where the shaper set each cluster (warped text is the canvas's).
+              const set = visual ? undefined : shapedDrawingText(shaper, segment.text, segment.style)
+              record(segment.text, sx, sy, segment.width, logical, undefined, set && Math.abs(set.width - segment.width) < .5 ? shaper!.carets?.(set) : undefined)
+              continue
+            }
             if (skipInk.has(si)) continue
             const group = groupStart.get(si)
             if (group) {

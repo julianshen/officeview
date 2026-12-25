@@ -54,6 +54,9 @@ export interface CellLayoutHost {
    * (fed to layoutBody so a cache miss formats once). `release` returns the
    * formatting reservation once the layout is built. */
   paintedText?(cell: XlsxCell, width: number, admission: LayoutAdmission): { units: number; text?: string; allocation?: FormatAllocation; release(): void }
+  /** Where a shaper set each UTF-16 unit of plain text it drew at `width` (`TextShaper.carets`); undefined when the
+   * canvas drew it, and a find highlight is then placed in proportion to the width. */
+  carets?(font: string, text: string, width: number): ArrayLike<number> | undefined
 }
 
 export interface FillRecord { color: string | null }

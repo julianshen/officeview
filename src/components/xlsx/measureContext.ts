@@ -155,6 +155,10 @@ export class SharedMeasureContext {
       layoutBody: (cell, width, height, overflow, preformatted, allocation) => this.inner(sheet).layoutBody(cell, width, height, overflow, preformatted, allocation),
       canReuseOverflow: (body, overflow) => pure.canReuseOverflow!(body, overflow),
       paintedText: (cell, width, admission) => pure.paintedText!(cell, width, admission),
+      // The current shaper's, as layoutBody's is: a find highlight is placed by what set the text. Carets come
+      // from the shaper alone, so this never asks for the contexts: a find over cached layouts after a trim must
+      // not admit a new pair (or be refused one) for an optional refinement.
+      carets: (font, text, width) => this.shaper ? createCellLayoutHost(undefined as unknown as CanvasRenderingContext2D, sheet, this.shaper).carets?.(font, text, width) : undefined,
     }
   }
 }

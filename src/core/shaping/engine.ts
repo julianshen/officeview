@@ -52,7 +52,13 @@ interface UsedFace { loaded: LoadedFace; slant: boolean; embolden: boolean }
 interface Part { used: UsedFace; ids: number[]; xs: number[]; ys: number[]; gaps: number[] }
 
 /** Shaped text in em units; `width` (px) is filled in per size by the public wrapper. */
-interface Shaped extends ShapedText { parts: Part[]; em: number; sizePx: number; spaced: number; trackPx: number }
+interface Shaped extends ShapedText { parts: Part[]; em: number; sizePx: number; spaced: number; trackPx: number; source?: ShapeSource }
+
+/** What a shape was made from: enough to shape it again for its cluster edges, which the cache does not keep. */
+interface ShapeSource { text: string; style: ShapeStyle; direction: ShapeDirection | Uint8Array; primary: UsedFace }
+/** Numbers a cluster in a `clusters` list: first unit, end unit, then the pen (em) and spaced-cluster count at its
+ * left and at its right, then 1 when it reads right to left. */
+const CLUSTER_FIELDS = 7
 
 const variantOf = (bold: boolean | undefined, italic: boolean | undefined): Variant => bold ? italic ? 'boldItalic' : 'bold' : italic ? 'italic' : 'regular'
 const familyKey = (family: string): string => family.trim().replace(/^["']|["']$/g, '').toLocaleLowerCase('en-US')
@@ -237,11 +243,12 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     return parsed
   }
   const cache = new Map<string, Shaped | null>()
+  let disposed = false
   let cachedGlyphs = 0
   const glyphsOf = (shaped: Shaped | null | undefined): number => shaped ? shaped.parts.reduce((sum, part) => sum + part.ids.length, 0) : 0
 
   /** Shape in em units. Null when some character has no font here or a glyph is a colour glyph. */
-  const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection | Uint8Array, primary: UsedFace): Shaped | null => {
+  const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection | Uint8Array, primary: UsedFace, clusters?: number[]): Shaped | null => {
     const fallbacks = (options.fallback ?? []).map(name => faceFor(name, style.bold, style.italic)).filter((face): face is UsedFace => !!face)
     // 1. Direction: runs of one embedding level.
     // Levels the caller resolved over the whole paragraph are taken as they are: the text is a piece of it.
@@ -282,8 +289,21 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
       const glyphs = buffer.getGlyphInfosAndPositions()
       const part: Part = { used: item.used, ids: [], xs: [], ys: [], gaps: [] }
       let cluster = -1, clusterAdvance = 0
+      // A cluster ends where the next one of its run starts, in text order.
+      // Looked up per cluster, so built once: a long cell has tens of thousands of clusters.
+      let ends: Map<number, number> | undefined
+      if (clusters) {
+        const starts = [...new Set(glyphs.map(glyph => glyph.cluster))].sort((a, b) => a - b)
+        ends = new Map(starts.map((start, k) => [start, starts[k + 1] ?? item.end]))
+      }
+      let open = -1
+      const close = (): void => { if (clusters && open >= 0) { clusters[open + 4] = pen; clusters[open + 5] = spaced + (clusterAdvance > 0 ? 1 : 0) } }
       for (const glyph of glyphs) {
-        if (glyph.cluster !== cluster) { if (clusterAdvance > 0) spaced++; cluster = glyph.cluster; clusterAdvance = 0 }
+        if (glyph.cluster !== cluster) {
+          close()
+          if (clusterAdvance > 0) spaced++; cluster = glyph.cluster; clusterAdvance = 0
+          if (clusters) { open = clusters.length; clusters.push(cluster, ends!.get(cluster) ?? item.end, pen, spaced, pen, spaced, item.level & 1) }
+        }
         clusterAdvance += glyph.xAdvance ?? 0
         if (loaded.svg) return null
         if (loaded.colour && (loaded.face.glyphHasColorPaint(glyph.codepoint) || loaded.face.getGlyphColorLayers(glyph.codepoint).length || loaded.font.getGlyphColorPng(glyph.codepoint))) return null
@@ -293,6 +313,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
         part.gaps.push(spaced)
         pen += (glyph.xAdvance ?? 0) / loaded.upem
       }
+      close()
       if (clusterAdvance > 0) spaced++
       parts.push(part)
     }
@@ -327,7 +348,26 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     if (!shaped) return undefined
     // Spacing is added to the cached shape, as advances are scaled: the glyphs chosen do not depend on either.
     const sizePx = style.fontSizePt * PX_PER_PT, trackPx = (style.letterSpacingPt ?? 0) * PX_PER_PT
-    return { parts: shaped.parts, em: shaped.em, spaced: shaped.spaced, sizePx, trackPx, width: Math.max(0, shaped.em * sizePx + shaped.spaced * trackPx) } as Shaped
+    return { parts: shaped.parts, em: shaped.em, spaced: shaped.spaced, sizePx, trackPx, width: Math.max(0, shaped.em * sizePx + shaped.spaced * trackPx), source: { text, style, direction, primary } } as Shaped
+  }
+
+  /** Cluster edges are wanted by search and selection only: the text is shaped again for them, and nothing is kept. */
+  const carets = (shaped: ShapedText): Float32Array | undefined => {
+    const { source, sizePx, trackPx } = shaped as Shaped
+    if (!source || disposed) return undefined
+    const clusters: number[] = []
+    if (!shapeEm(source.text, source.style, source.direction, source.primary, clusters)) return undefined
+    const edges = new Float32Array(source.text.length * 2)
+    for (let c = 0; c < clusters.length; c += CLUSTER_FIELDS) {
+      const start = clusters[c], end = clusters[c + 1], rtl = clusters[c + 6] === 1
+      const left = clusters[c + 2] * sizePx + clusters[c + 3] * trackPx, right = clusters[c + 4] * sizePx + clusters[c + 5] * trackPx
+      const pieces = graphemes(source.text.slice(start, end)), share = (right - left) / (pieces.length || 1)
+      pieces.forEach((piece, k) => {
+        const lead = rtl ? right - k * share : left + k * share, trail = rtl ? lead - share : lead + share
+        for (let unit = start + piece.start; unit < start + piece.start + piece.text.length; unit++) { edges[unit * 2] = lead; edges[unit * 2 + 1] = trail }
+      })
+    }
+    return edges
   }
 
   const paint = (ctx: CanvasRenderingContext2D, text: ShapedText, x: number, y: number, mode: 'fill' | 'stroke' = 'fill'): void => {
@@ -389,8 +429,8 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
 
   const shaper: TextShaper = {
     covers: style => !!faceFor(style.fontFamily, style.bold, style.italic),
-    shape, paint, fontBox, inkBox, levels: levelsOf,
-    dispose: () => { families.clear(); used.clear(); cache.clear(); cachedGlyphs = 0; featureLists.clear() },
+    shape, paint, carets, fontBox, inkBox, levels: levelsOf,
+    dispose: () => { disposed = true; families.clear(); used.clear(); cache.clear(); cachedGlyphs = 0; featureLists.clear() },
   }
   return { shaper, diagnostics, fontBytes, faces }
 }

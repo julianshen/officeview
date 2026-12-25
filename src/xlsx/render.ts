@@ -1506,7 +1506,9 @@ export function paintCellLayout(ctx: CanvasRenderingContext2D, layout: CellBodyL
         const shaped = shapedCellText(shaper, text.font, value)
         if (!shaped) { ctx.fillText(value, tx, ty); return }
         shaper!.paint(ctx, shaped, tx, ty)
-        ;(ctx as TextRecordingContext)[RECORD_TEXT]?.(value, tx, ty, width)
+        const record = (ctx as TextRecordingContext)[RECORD_TEXT]
+        // Search and selection place carets where the shaper set each cluster.
+        record?.(value, tx, ty, width, undefined, undefined, Math.abs(shaped.width - width) < .5 ? shaper!.carets?.(shaped) : undefined)
       }
       if (text.kind === 'layout') paintCellText(ctx, text, shaper)
       else if (text.clipX) {
