@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Fixed
+
+- Applying or resetting Excel macro results keeps the last row and column in view on narrow or short screens.
+
 ### Added
 
 - **Inspect VBA source** with the local viewer’s Macros button. Protected projects are withheld.

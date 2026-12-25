@@ -390,7 +390,8 @@ const MacroSheet = lazy(() => import('./MacroSheet').catch(() => ({ default: () 
 // Keep only committed navigation, scoped to the original, opted-in workbook.
 interface MacroNavigation {
   active?: string
-  sheets: Map<string, { selection: GridSelection; zoom: number; offset: ScrollWindow['logicalOrigin'] }>
+  pane?: typeof FALLBACK_PANE
+  sheets: Map<string, { selection: GridSelection; zoom: number; gutter: number; offset: ScrollWindow['logicalOrigin'] }>
 }
 
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
@@ -1146,7 +1147,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
 
   // ---- pane size and device scale ----
   const paneRef = useRef<HTMLDivElement | null>(null)
-  const [pane, setPane] = useState(FALLBACK_PANE)
+  // Restoring a far-edge origin against a larger fallback viewport would
+  // clamp it before the first measurement. Seed both pane and row gutter
+  // from the committed view, then let normal resize handling take over.
+  const [pane, setPane] = useState(props.navigation?.pane ?? FALLBACK_PANE)
   const live = useLive()
   // A layout effect: its cleanup disconnects the observer inside the commit
   // that removes the pane, before the browser can report the removal. A report
@@ -1182,7 +1186,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const viewportHeight = Math.max(1, pane.height - headerHeight)
   const gutterOf = (sheetEntry: SheetEntry, win: ScrollWindow | undefined) => win ? rowGutterWidth(lastVisibleRowLabel(sheetEntry.metrics, win, viewportHeight)) : GRID_HEADER_SIZE
   const presented = entry ? windows.get(activeSheetId) : undefined
-  const gutter = entry ? gutterOf(entry, presented) : GRID_HEADER_SIZE
+  const gutter = entry && presented ? gutterOf(entry, presented)
+    : props.navigation?.sheets.get(activeSheetId)?.gutter ?? GRID_HEADER_SIZE
   const scrollInset = useMemo(() => showZoomControls && !touchControls ? Object.freeze({ right: 60, bottom: 136 }) : undefined, [showZoomControls, touchControls])
   const viewportOf = (g: number): ViewportSize => ({ width: Math.max(1, pane.width - g), height: viewportHeight, ...(scrollInset ? { inset: scrollInset } : {}) })
   const viewport: ViewportSize = useMemo(() => viewportOf(gutter), [pane, headerHeight, gutter, scrollInset]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1241,8 +1246,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   useLayoutEffect(() => {
     if (!props.navigation || !scroll) return
     props.navigation.active = activeSheetId
-    props.navigation.sheets.set(activeSheetId, { selection, zoom: scroll.zoom, offset: scroll.logicalOrigin })
-  }, [props.navigation, activeSheetId, selection, scroll])
+    props.navigation.pane = pane
+    props.navigation.sheets.set(activeSheetId, { selection, zoom: scroll.zoom, gutter, offset: scroll.logicalOrigin })
+  }, [props.navigation, activeSheetId, selection, scroll, pane, gutter])
   useLayoutEffect(() => {
     props.macroCursor?.(sheetIds.indexOf(activeSheetId), activeCell?.row, activeCell?.col)
   }, [props.macroCursor, sheetIds, activeSheetId, activeCell?.row, activeCell?.col])
