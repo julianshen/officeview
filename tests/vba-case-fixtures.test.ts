@@ -1,0 +1,25 @@
+import { createHash } from 'node:crypto'
+import { it, expect } from 'vitest'
+import { Parser } from '../src/worker/vba/parser'
+import { OfficePackage } from '../src/core/zip'
+import { parseXlsx } from '../src/xlsx/parse'
+import { controlsFor } from '../src/xlsx/vba/bindings'
+import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
+import { VBA_CASES, buildVbaCase } from './helpers/vba-cases'
+import hashes from './helpers/vba-case-hashes.json'
+
+it.each(VBA_CASES)('preserves the input and entry for $id', async item => {
+  const bytes = await buildVbaCase(item)
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(hashes[item.id as keyof typeof hashes])
+  const doc = await parseXlsx(await OfficePackage.load(bytes))
+  const snapshot = new WorkbookSnapshot(doc)
+  const sheet = doc.sheets[0]
+  expect(Object.fromEntries(sheet.rows.flatMap(row => row.cells.map(c => [c.ref, c.value])))).toEqual(item.input)
+  if ('button' in item.target) {
+    expect(controlsFor(sheet)).toMatchObject([{ label: item.target.button, binding: { name: item.entry.toLowerCase() } }])
+  } else {
+    const col = item.target.cell.charCodeAt(0) - 65
+    expect(snapshot.formula({ sheet: 0, row: 1, col }, new Map())?.name.toLowerCase()).toBe(item.entry.toLowerCase())
+  }
+  new Parser().module(new TextEncoder().encode(item.source))
+})

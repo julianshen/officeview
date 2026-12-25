@@ -3,7 +3,7 @@ import { LIMIT, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif end exit explicit false for function goto if let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif end exit explicit false for function goto if is let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -190,10 +190,64 @@ export class Parser {
     s.flags[this.proc] = Number(hidden)
   }
 
+  private literal(numeric: boolean) {
+    const t = this.t, s = this.s
+    const signed = this.eat('-') || this.eat('+')
+    const token = this.t
+    if (s.type[token] === Token.Number) {
+      this.t++
+      const id = s.node(Tag.Number, token)
+      return signed ? s.node(Tag.Unary, t, id) : id
+    }
+    if (signed || numeric) s.fail('Syntax', 'numeric Case literal', token)
+    if (s.type[t] === Token.Text) return s.node(Tag.Text, this.t++)
+    if (this.eat('true') || this.eat('false')) return s.node(Tag.Boolean, t)
+    return s.fail(s.type[t] === Token.Word ? 'Unsupported' : 'Syntax', 'Case literal', t)
+  }
+
+  private clause(current: number, t: number) {
+    const s = this.s
+    const first = s.tag[current] === Tag.Select
+    if (!first && (s.tag[current] !== Tag.Case || !s.a[current])) s.fail('Syntax', 'misplaced Case', t)
+    const start = first ? current : s.b[current]
+    let head = 0, tail = 0
+    if (this.eat('else')) {
+      if (first) s.fail('Syntax', 'missing ordinary Case', t)
+    } else do {
+      const test = this.t
+      let op = 0
+      if (this.eat('is')) {
+        if (precedence(this.word()) !== 4) s.fail('Syntax', 'Case comparison', this.t)
+        op = this.t++
+      }
+      const low = this.literal(!!op)
+      let high = 0
+      if (!op && this.eat('to')) {
+        if (s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
+        high = this.literal(true)
+      }
+      const id = s.node(Tag.Test, test, low, high, op)
+      if (tail) s.next[tail] = id
+      else head = id
+      tail = id
+    } while (this.eat(','))
+    const id = this.statement(Tag.Case, t, head, start)
+    if (!first) s.jump[current] = id
+    this.block[this.level] = id
+  }
+
   private line() {
     const t = this.t, s = this.s
     const current = this.block[this.level]
-    if (this.eat('dim')) {
+    if (s.tag[current] === Tag.Select && this.word() !== 'case') s.fail('Syntax', 'missing Case', t)
+    if (this.eat('select')) {
+      this.need('case')
+      const id = this.statement(Tag.Select, t, this.expression())
+      this.push(id)
+      s.depth[id] = this.level
+    } else if (this.eat('case')) {
+      this.clause(current, t)
+    } else if (this.eat('dim')) {
       const id = this.name()
       this.statement(Tag.Local, t, id, this.scalar())
     } else if (this.eat('if')) {
@@ -241,7 +295,10 @@ export class Parser {
         this.statement(Tag.Exit, t, this.proc)
       }
     } else if (this.eat('end')) {
-      if (this.eat('if')) {
+      if (this.eat('select')) {
+        const last = this.pop(Tag.Case, t)
+        s.jump[s.b[last]] = s.jump[last] = this.statement(Tag.EndSelect, t)
+      } else if (this.eat('if')) {
         const prev = this.pop(Tag.If, t)
         s.jump[prev] = this.statement(Tag.EndIf, t)
       } else {
@@ -253,7 +310,7 @@ export class Parser {
     } else if (this.eat('msgbox')) {
       this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
     } else {
-      if (['on', 'goto', 'select', 'set', 'static', 'with', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      if (['on', 'goto', 'set', 'static', 'with', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
       const target = this.expression(true)
       if (!call && this.eat('=')) {

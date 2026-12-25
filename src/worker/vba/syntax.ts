@@ -18,11 +18,15 @@ export enum Token { End, Line, Word, Number, Text, Symbol }
 export enum Tag {
   Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
+  Select, Case, Test, EndSelect,
 }
 
 // A module's statements form a linked list. Control nodes point to the next
 // branch/end via jump. Expressions use a/b for children and next for arguments.
 // Procedure: a = name, b = parameters, c = return type (0 for Sub), flags = private.
+// Select: a = selector, depth = lexical block slot, jump = EndSelect.
+// Case: a = linked tests (0 for Else), b = Select, jump = next Case or EndSelect.
+// Test: a = literal, b = optional upper endpoint, c = optional Is operator token.
 // Local / parameter: a = name, b = scalar type. For: a = initializer assignment,
 // b = upper bound, c = optional step. Other statement fields are expression IDs.
 export class Syntax {
