@@ -738,14 +738,20 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const assetKey = `${fontKey}|${officeMath ? 'math' : ''}|${shaperState?.shaper ? shaperState.serial : ''}`
   const [assets, setAssets] = useState<{ lease: SheetAssetsLease; fontGen: number; fontKey: string; shaper?: TextShaper; sheetId: string; sparklineGen: number; cfLiveKey?: string; cfViewportKey?: string; cfBoxes?: readonly LogicalCellBox[] } | null>(null)
   // Retired shapers go once the committed lease is no longer theirs, and all of them with the viewer.
+  // A print being prepared, and the print pages held after it, use the shaper they were started with.
   const leasedShaper = assets?.shaper
-  useEffect(() => {
+  const leasedShaperRef = useRef(leasedShaper)
+  leasedShaperRef.current = leasedShaper
+  const printShapers = useRef<TextShaper[]>([])
+  const sweepRetiredShapers = () => {
     retiredShapers.current = retiredShapers.current.filter(retired => {
-      if (retired.lease.shaper === leasedShaper) return true
+      if (retired.lease.shaper === leasedShaperRef.current || printShapers.current.includes(retired.lease.shaper!)) return true
       retired.release(); retired.lease.dispose()
       return false
     })
-  }, [leasedShaper, shaperState])
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(sweepRetiredShapers, [leasedShaper, shaperState])
   useEffect(() => () => { for (const retired of retiredShapers.current.splice(0)) { retired.release(); retired.lease.dispose() } }, [])
   const [residentDrawingGen, setResidentDrawingGen] = useState(0)
   const fontGenRef = useRef<{ key: string; gen: number }>({ key: assetKey, gen: 0 })
@@ -3220,12 +3226,23 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const printToken = useRef(0)
   const allowPrintRef = useRef(allowPrint)
   allowPrintRef.current = allowPrint
-  const releasePrint = () => { setPrintPages(null); setPrintReserved(0); printLease.current?.dispose(); printLease.current = null }
+  const printLeaseUnhold = useRef<(() => void) | null>(null)
+  const releasePrint = () => { setPrintPages(null); setPrintReserved(0); printLease.current?.dispose(); printLease.current = null; printLeaseUnhold.current?.(); printLeaseUnhold.current = null }
   const preparePrint = async () => {
     if (!allowPrintRef.current) return
     // Static print needs every cell on the main thread; a worker-backed workbook never has them.
     if (remote) { setAnnouncement(PAGED_PRINT_MESSAGE); return }
     const token = ++printToken.current
+    // Held until these pages are released: a shaper replaced meanwhile is not disposed under them.
+    const printShaper = activeShaper
+    if (printShaper) printShapers.current.push(printShaper)
+    let unheld = false
+    const unhold = () => {
+      if (unheld || !printShaper) return
+      unheld = true
+      printShapers.current.splice(printShapers.current.indexOf(printShaper), 1)
+      sweepRetiredShapers()
+    }
     const cfPrintOwner = doc.sheets.some(sheet => sheet.conditionalFormatting) ? JSON.stringify(ownerRef.current()) : undefined
     const loader = props.printLoader ?? preparePrintUnits
     let pages: Awaited<ReturnType<typeof loader>>
@@ -3249,14 +3266,16 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       return { ...sheet, ...(drawings !== sheet.drawings ? { drawings } : {}), ...(rows !== sheet.rows ? { rows } : {}), ...(sheet.pivotTables !== savedPivotDefs[index] ? { pivotTables: savedPivotDefs[index], pivotRegions: savedPivotRegions[index], regionStyles: undefined, regionStylesResolved: false } : {}) }
     }) } : doc
     try { pages = await loader(printed, {
-      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(activeShaper ? { shaper: activeShaper } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
+      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(printShaper ? { shaper: printShaper } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
     })     } catch (error) {
       if (token === printToken.current && allowPrintRef.current) setAnnouncement(error instanceof Error ? error.message : 'Print unavailable; try again.')
+      unhold()
       return
     }
-    if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); return }
+    if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); unhold(); return }
     if (cfPrintOwner !== undefined && cfPrintOwner !== JSON.stringify(ownerRef.current())) {
       pages.dispose()
+      unhold()
       setAnnouncement('The workbook changed while print was preparing; please print again.')
       return
     }
@@ -3278,6 +3297,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     })
     printLease.current?.dispose()
     printLease.current = pages
+    printLeaseUnhold.current?.()
+    printLeaseUnhold.current = unhold
     // Reserve before the stores exist: the pool and pane admission shrink first.
     setPrintReserved(reserved)
     setPrintPages(units)

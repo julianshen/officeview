@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
-import { prepareSheetAssets } from '../src/components/xlsx/sheetAssets'
+import { preparePrintUnits, prepareSheetAssets } from '../src/components/xlsx/sheetAssets'
 import { attachedShaper } from '../src/core/shaping/attach'
 import * as shaping from '../src/core/shaping'
 import { MainMemoryLedger, VIEWER_SHAPER_CACHE, viewerShaperBytes } from '../src/xlsx/view/mainLedger'
@@ -97,4 +97,35 @@ it('refuses fonts that cannot fit before loading them', FIRST_PAINT_TEST, async 
   const ui = render(<InteractiveSheetDoc doc={{ sheets: [sheet] }} shaping={huge} />)
   await waitFor(() => expect(ui.container.textContent).toContain('Text shaping needs more memory than this viewer has'), FIRST_PAINT_WAIT)
   expect(load).not.toHaveBeenCalled()
+})
+
+it('keeps a replaced shaper for a print that was started with it', FIRST_PAINT_TEST, async () => {
+  const seen: Array<ReturnType<typeof attachedShaper>> = []
+  const assetLoader: typeof prepareSheetAssets = async (doc, o) => {
+    const lease = await prepareSheetAssets(doc, o)
+    seen.push(attachedShaper(lease.assets.resolveFont))
+    return lease
+  }
+  let open!: () => void
+  const gate = new Promise<void>(resolve => { open = resolve })
+  let printed: unknown
+  const printLoader: typeof preparePrintUnits = async (doc, o) => { printed = o?.shaper; await gate; return preparePrintUnits(doc, o) }
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+  const doc = { sheets: [sheet] }, style = { fontFamily: 'Wide', fontSizePt: 11, bold: false, italic: false }
+  const ui = render(<InteractiveSheetDoc doc={doc} shaping={options} assetLoader={assetLoader} printLoader={printLoader} />)
+  await waitFor(() => expect(seen.some(Boolean)).toBe(true), FIRST_PAINT_WAIT)
+  const first = seen.find(Boolean)!
+  // The committed lease must carry it before print takes it.
+  await waitFor(() => { fireEvent.keyDown(ui.getByRole('region', { name: 'Spreadsheet viewer' }), { key: 'p', ctrlKey: true }); expect(printed).toBe(first) }, FIRST_PAINT_WAIT)
+  ui.rerender(<InteractiveSheetDoc doc={doc} shaping={{ ...options }} assetLoader={assetLoader} printLoader={printLoader} />)
+  await waitFor(() => expect(seen.some(shaper => shaper && shaper !== first)).toBe(true), FIRST_PAINT_WAIT)
+  // The viewport has moved on; the pending print still holds the first shaper.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  expect(first.shape('ab', style)).toBeDefined()
+  await act(async () => { open() })
+  // The pages are painted and held: they keep the shaper until they are released.
+  await waitFor(() => expect(print).toHaveBeenCalled(), FIRST_PAINT_WAIT)
+  expect(first.shape('ab', style)).toBeDefined()
+  act(() => { window.dispatchEvent(new Event('afterprint')) })
+  await waitFor(() => expect(first.shape('ab', style)).toBeUndefined(), FIRST_PAINT_WAIT)
 })

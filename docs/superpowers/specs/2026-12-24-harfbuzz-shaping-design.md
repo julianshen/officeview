@@ -208,7 +208,8 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   preparation. So a record is always painted by what measured it, and until the lease lands the viewer keeps
   drawing with the canvas.
   A shaper that is replaced (new `shaping`, new document) leaves the asset key at once but is kept, and stays
-  charged, until no committed lease carries it, so the records it measured are painted by it to the end.
+  charged, until no committed lease carries it, so the records it measured are painted by it to the end. A print
+  holds the shaper it was started with the same way, from its preparation until its pages are released.
 - **Memory.** The viewer's main-thread ledger (64 MiB desktop, 32 MiB mobile) had no line for a shaper, and the
   engine's default caches (20,000 texts, 1,000,000 glyphs, 8,192 outlines a face) could outgrow it. A viewer
   shaper therefore gets `VIEWER_SHAPER_CACHE` (2,048 texts, 65,536 glyphs, 512 outlines a face) through the new
