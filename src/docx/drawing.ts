@@ -15,6 +15,8 @@ import { DOCX_REQUIREMENTS, supportedChoiceRequirements } from '../drawing/cover
 import { paintDrawingContent } from '../drawing/content-paint'
 import type { ContentPaintAssets } from '../drawing/content'
 import { paintTextBody, createTextBodyMeasurer } from '../drawing/text-paint'
+import { attachedShaper, withAttachedShaper } from '../core/shaping/attach'
+import { runFeatures } from './shaped-measure'
 import { layoutTextBody } from '../drawing/text-layout'
 import type { PptxParagraph, PptxTextBody } from '../pptx/types'
 const num = (v: string | undefined, fallback = 0): number => v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fallback
@@ -122,7 +124,8 @@ export async function loadDrawingParts(
 }
 export function paintDrawing(drawing: DocxDrawing, ctx: CanvasRenderingContext2D, width: number, height: number, assets?: ContentPaintAssets): void {
   const baseFamilyCss = assets?.resolveFont ? (family: string) => fontFamilyCss(assets.resolveFont!(family)) : fontFamilyCss
-  const resolve = withFallbackFonts(baseFamilyCss, assets?.fallbackFonts)
+  // The document's shaper travels with its resolver (`withAttachedShaper`); the stack built from it here carries it on.
+  const resolve = withAttachedShaper(withFallbackFonts(baseFamilyCss, assets?.fallbackFonts), attachedShaper(assets?.resolveFont))
   paintDrawingContent(drawing, ctx, width, height, { fontFamilyCss: resolve, paintDiagramText: (s, c, w, h) => paintDiagramText(s, c, w, h, resolve), paintTextbox, assets })
 }
 // Cached DrawingML text can carry alpha as a CSS color; older Word text runs
@@ -162,7 +165,8 @@ function paintDiagramText(s: DocxDrawingShape, ctx: CanvasRenderingContext2D, w:
 }
 function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: CanvasRenderingContext2D, width: number, height: number, assets?: ContentPaintAssets): void {
   const baseFamilyCss = assets?.resolveFont ? (family: string) => fontFamilyCss(assets.resolveFont!(family)) : fontFamilyCss
-  const resolve = withFallbackFonts(baseFamilyCss, assets?.fallbackFonts)
+  // The document's shaper travels with its resolver (`withAttachedShaper`); the stack built from it here carries it on.
+  const resolve = withAttachedShaper(withFallbackFonts(baseFamilyCss, assets?.fallbackFonts), attachedShaper(assets?.resolveFont))
   ctx.save()
   try {
     const sources: DocxTextRun[][] = []
@@ -192,7 +196,11 @@ function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: C
           runs.push({ text, fontSizePt: run.fontSizePt ?? drawing.fontSizePt, fontFamily: family,
             fontFamilyEastAsia: family, fontFamilyComplexScript: family,
             color: run.color ? textColor(run.color) : undefined, bold: run.bold, italic: run.italic,
-            noFill: run.noFill, textFill: run.textFill, textOutline: run.textOutline, textShadow: run.textShadow })
+            noFill: run.noFill, textFill: run.textFill, textOutline: run.textOutline, textShadow: run.textShadow,
+            // The run's own ligature and number settings, as body text has them, and its kerning threshold, which
+            // the painter judges at the final size (autofit may shrink the text): read by the shaper only.
+            ...(run.kernFromPt ? { kernFromPt: run.kernFromPt } : {}),
+            shapingFeatures: runFeatures(run, run.fontSizePt ?? drawing.fontSizePt, assets?.openTypeFeatures !== false).replace(/^kern=\d,/, '') })
           own.push(run); sourceOffset += text.length
         }
       }

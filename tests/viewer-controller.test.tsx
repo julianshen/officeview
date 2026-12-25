@@ -107,12 +107,16 @@ describe('the viewer handle controller()', () => {
     utils.unmount()
   })
 
-  test('controller() on an interactive sheet resolves the sheet controller (tests/sheet-controller.test.tsx)', async () => {
+  test('controller() on an interactive sheet resolves the sheet controller (tests/sheet-controller.test.tsx)', FIRST_PAINT_TEST, async () => {
     h.pages = null
     const book = await parseXlsx(await OfficePackage.load(await buildXlsx([{ name: 'S1', rows: [{ r: 1, cells: [{ ref: 'A1', v: 'x' }] }] }])))
     const ref = createRef<OfficeViewerHandle>()
     const utils = render(<OfficeDoc ref={ref} document={book} interactiveSheets />)
     await waitFor(() => expect(ref.current).toBeTruthy())
+    // The first interactive mount of this file: a call made while the lazy viewer chunk is still loading answers
+    // not-ready after the controller's own 2 s, which a cold start can pass. Wait for the first paint, as
+    // tests/sheet-controller.test.tsx does.
+    await waitFor(() => expect(utils.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
     const controller = await ref.current!.controller()
     expect(await controller.outline()).toMatchObject({ kind: 'sheets', sheets: ['S1'] })
     utils.unmount()
@@ -141,7 +145,7 @@ describe('legacy controller subscription', () => {
     c.on((e) => events.push(e))
     let query = '', matches: never[] = [], page = 0
     const bridge = (): Bridge => ({
-      epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => page, tracking: () => true,
+      epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => page, viewPage: () => page, tracking: () => true,
       goTo: () => {}, ensureIndex: () => Promise.reject(new Error('unused')), query: () => query, caseSensitive: () => false,
       setQuery: () => {}, matches: () => matches, setActive: () => {}, matchInView: () => false, show: () => null, subscribe,
     })
@@ -168,18 +172,20 @@ async function legacyStub() {
   const viewerListeners = new Set<() => void>()
   const subscribe = (fn: () => void) => (viewerListeners.add(fn), () => { viewerListeners.delete(fn) })
   const index = indexOf()
-  const state = { query: '', matches: [] as ReturnType<typeof findMatches>, page: 0 }
+  // `view` is where the scroll position is (viewPage); `page` is what tracking has reported (current).
+  const state = { query: '', matches: [] as ReturnType<typeof findMatches>, page: 0, view: undefined as number | undefined, inView: true }
   const ref: { current: Bridge | null } = { current: null }
   const setQuery = vi.fn((q: string) => { state.query = q })
   const goTo = vi.fn()
+  const setActive = vi.fn()
   const make = (): Bridge => ({
-    epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => state.page, tracking: () => true,
+    epoch: 1, document: docxModel(['x']), copyAllowed: () => true, pageCount: () => 3, current: () => state.page, viewPage: () => state.view ?? state.page, tracking: () => true,
     goTo, ensureIndex: async () => index, query: () => state.query, caseSensitive: () => false,
-    setQuery, matches: () => state.matches, setActive: () => {}, matchInView: () => true, show: () => null, subscribe,
+    setQuery, matches: () => state.matches, setActive, matchInView: () => state.inView, show: () => null, subscribe,
   })
   ref.current = make()
   const set = (next: Partial<typeof state>) => { act(() => { Object.assign(state, next); ref.current = make(); viewerListeners.forEach((fn) => fn()) }) }
-  return { c: createLegacyController(ref, subscribe), set, setQuery, goTo, index, ref, viewerListeners }
+  return { c: createLegacyController(ref, subscribe), set, setQuery, goTo, setActive, index, ref, viewerListeners, state }
 }
 
 describe('legacy controller races (stub bridge)', () => {
@@ -197,6 +203,56 @@ describe('legacy controller races (stub bridge)', () => {
     set({ page: 1 })
     expect(await moving).toMatchObject({ page: 1 })
     expect(events.filter((e) => e.type === 'navigate')).toEqual([{ type: 'navigate', page: 1, source: 'controller' }])
+  })
+})
+
+/** Real time, past the controller's 250 ms settle wait and well inside its 2 s ready wait. */
+const SLOW_MS = 600
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+describe('legacy controller on a slow viewer (stub bridge)', () => {
+  test('goTo waits for a move the view has made and not yet reported', async () => {
+    const { c, set, state } = await legacyStub()
+    const moving = c.goTo({ page: 2 })
+    state.view = 2
+    await pause(SLOW_MS)
+    set({ page: 2 })
+    expect(await moving).toMatchObject({ page: 2 })
+  })
+
+  test('goTo on a view that did not move answers not-moved without the long wait', async () => {
+    const { c } = await legacyStub()
+    const started = Date.now()
+    expect(await c.goTo({ page: 2 })).toMatchObject({ error: 'not-moved' })
+    expect(Date.now() - started).toBeLessThan(1500)
+  })
+
+  const searched = async () => {
+    const stub = await legacyStub()
+    const searching = stub.c.search('omega')
+    await waitFor(() => expect(stub.setQuery).toHaveBeenCalledWith('omega', false))
+    stub.set({ query: 'omega', matches: findMatches(await stub.index, 'omega') })
+    expect(await searching).toMatchObject({ total: 1 })
+    stub.state.inView = false
+    return stub
+  }
+
+  test('showMatch waits for a viewer that has not committed yet', async () => {
+    const { c, set } = await searched()
+    const showing = c.showMatch(0)
+    await pause(SLOW_MS)
+    set({ inView: true })
+    expect(await showing).toEqual({ page: 2 })
+  })
+
+  test('showMatch on a viewer that committed without showing the match answers not-moved without the long wait', async () => {
+    const { c, set, setActive } = await searched()
+    const started = Date.now()
+    const showing = c.showMatch(0)
+    await waitFor(() => expect(setActive).toHaveBeenCalledWith(0))
+    set({})
+    expect(await showing).toMatchObject({ error: 'not-moved' })
+    expect(Date.now() - started).toBeLessThan(1500)
   })
 })
 
