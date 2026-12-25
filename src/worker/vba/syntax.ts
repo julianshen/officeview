@@ -26,11 +26,11 @@ export enum Tag {
 // Local / parameter: a = name, b = scalar type. For: a = initializer assignment,
 // b = upper bound, c = optional step. Other statement fields are expression IDs.
 export class Syntax {
-  readonly memory = new ArrayBuffer(LIMIT.memory)
+
   private used = 0
   words(length: number) {
     const offset = (this.used + 3) & ~3
-    if (!Number.isSafeInteger(length) || length < 0 || offset + length * 4 > this.memory.byteLength) this.fail('Limit', 'arena')
+    if (!Number.isSafeInteger(length) || length < 0 || offset + length * 4 > 12 * 1024 * 1024) this.fail('Limit', 'arena')
     this.used = offset + length * 4
     return new Int32Array(this.memory, offset, length)
   }
@@ -57,7 +57,7 @@ export class Syntax {
   last = 0
   steps: number = LIMIT.steps
   private readonly decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  constructor(private readonly deadline = Infinity) {}
+  constructor(private readonly deadline = Infinity, readonly memory = new ArrayBuffer(LIMIT.memory)) {}
 
   fail(fault: Fault, feature: string, t = this.tokens): never {
     const module = this.mod[t]
