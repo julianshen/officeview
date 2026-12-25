@@ -262,7 +262,7 @@ describe('drawing text shaped with HarfBuzz', () => {
     expect(await inkWidth('<w:kern w:val="2"/>', 'AVATAR', '0')).toBe(kerned)
   })
 
-  it('shapes a shape on a sheet, and leaves the cells to the canvas', async () => {
+  it('shapes a shape on a sheet, with its cells (stage 4)', async () => {
     const zip = await JSZip.loadAsync(await buildXlsx([{ name: 'One', rows: [{ r: 1, cells: [{ ref: 'A1', v: 'Cell', t: 'str' }] }] }]))
     const sheet = 'xl/worksheets/sheet1.xml'
     zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</worksheet>', '<drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdDrawing"/></worksheet>'))
@@ -272,6 +272,6 @@ describe('drawing text shaped with HarfBuzz', () => {
     expect(unshaped).toContain('On the sheet')
     expect(unshaped).toContain('Cell')
     expect(shaped).not.toContain('On the sheet')
-    expect(shaped).toContain('Cell')
+    expect(shaped).not.toContain('Cell')
   })
 })

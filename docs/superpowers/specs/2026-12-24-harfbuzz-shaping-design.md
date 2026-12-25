@@ -83,7 +83,8 @@ painting continues on the canvas.
 
 2. Line-level bidi for Word (done): see "Stage 2" below.
 3. Drawing text (done): see "Stage 3" below.
-4. Excel cells and the interactive sheet viewer (tile painter, auto-fit).
+4. Excel cells. The static path (sheet pages and print pages) is done: see "Stage 4" below. The interactive
+   sheet viewer (tile painter, auto-fit) is not.
 5. Charts, and exact carets from cluster advances for search and selection.
 
 ## Verification
@@ -130,7 +131,7 @@ fallback to the canvas as Word text.
   callers that lay a body out before painting it) and painted in another, and every one of them is handed the
   document's font resolver. `withAttachedShaper(resolve, shaper)` returns a resolver that carries the shaper;
   `createTextBodyMeasurer` and `paintTextBody` look it up (`attachedShaper`). So text is drawn by whatever measured
-  it without a shaper parameter on every path, and a path whose resolver carries none (Excel cells, the slideshow
+  it without a shaper parameter on every path, and a path whose resolver carries none (the slideshow
   player, the interactive sheet viewer) stays on the canvas on both sides.
 - **Where it is attached.** `getPaintables`: PowerPoint (one resolver for all slides), Excel (the sheet's drawing
   resolver; cells use their own), Word (the page assets' resolver, which `docx/drawing.ts` carries onto the stack it
@@ -164,3 +165,31 @@ fallback to the canvas as Word text.
   `fillText` for shaped text, per-piece canvas fallback, `kern`, character spacing measured and drawn, outline
   strokes, bullets, warped bodies on the canvas, and a slide, a Word text box and a sheet shape through
   `getPaintables`.
+
+## Stage 4: Excel cells (static path)
+
+Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's shaper.
+
+- **Where the shaper comes from.** `renderSheet` reads it off the sheet's drawing resolver
+  (`attachedShaper(prepared.resolveFont)`), which `getPaintables` already attaches for the sheet's shapes. So the
+  sheet pages and the print pages (`renderPrintPage` calls `renderSheet`) are shaped, and nothing else is.
+- **Plain text** (default alignment, one line) is measured through `textMeasurer(ctx, shaper)` and drawn by
+  `paintCellLayout(..., shaper)`. Both are keyed by the cell's canvas font string, so the cached layout record is
+  unchanged; `cellShapeStyle` reads the family, size and variant back out of the string `cellFontString` built.
+  The measurer carries its shaper (`MeasureCached.shaper`), which is how `layoutCellBody` and conditional
+  formatting's `layoutCell` reach it without a new parameter.
+- **Laid-out text** (wrapped, aligned, rotated, stacked) is drawing text: its measurer and painter get the cell
+  font resolver with the shaper attached, as in stage 3.
+- **Features.** Kerning, ligatures and contextual alternates are off for Latin, Greek and Cyrillic on both paths.
+  Excel does not kern cell text or set ligatures; this is assumed from its behaviour, not measured.
+- **Fit rules.** General number fitting, shrink-to-fit and the `#` fill use the same measurer, so they follow the
+  shaper's widths. Excel's own Calibri widths still decide fit for a Calibri cell and for a face nobody has; a face
+  the shaper has (`TextShaper.covers`) counts as the cell's own, as one the canvas has does.
+- **Search and selection.** A recording context hears only `fillText`, so shaped plain text reports itself through
+  `RECORD_TEXT` with its shaped width. Laid-out text records through drawing text as before.
+- **Not shaped.** The interactive sheet viewer (its layout hosts, tile painter, auto-fit and print preparation hold
+  no shaper, and its memory admission does not account for one), slicers, and the text-width estimate that decides
+  whether a conditional-formatting icon fits beside its cell's text (measured on the canvas before the page paints).
+- **Tests.** `tests/xlsx-cell-shaping.test.ts`: the font string round trip, shaper and canvas measurement side by
+  side, plain and laid-out cells drawn without `fillText`, canvas fallback, the fit rule in a face only the shaper
+  has, and a sheet page through `getPaintables` with its text still recorded.
