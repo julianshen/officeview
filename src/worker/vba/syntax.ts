@@ -1,0 +1,87 @@
+// Private to the macro worker. The source, tokens, nodes and parser stacks are
+// offsets in a single arena. Index zero means absent. Spans are module-local
+// half-open UTF-8 byte offsets, never excerpts of document text.
+export const LIMIT = {
+  memory: 16 * 1024 * 1024, source: 1024 * 1024, tokens: 50_000, nodes: 20_000,
+  depth: 64, steps: 100_000, string: 32 * 1024, modules: 256, frames: 32,
+} as const
+
+export type Fault = 'Syntax' | 'Limit' | 'Unsupported' | 'Forbidden' | 'Runtime' | 'Protection'
+export class MacroError extends Error {
+  constructor(readonly fault: Fault, readonly feature: string, readonly module: number, readonly start: number, readonly end: number) {
+    super(feature)
+    this.name = 'Macro' + fault + 'Error'
+  }
+}
+
+export enum Token { End, Line, Word, Number, Text, Symbol }
+export enum Tag {
+  Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
+  For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
+}
+
+// A module's statements form a linked list. Control nodes point to the next
+// branch/end via jump. Expressions use a/b for children and next for arguments.
+// Procedure: a = name, b = parameters, c = return type (0 for Sub), flags = private.
+// Local / parameter: a = name, b = scalar type. For: a = initializer assignment,
+// b = upper bound, c = optional step. Other statement fields are expression IDs.
+export class Syntax {
+  readonly memory = new ArrayBuffer(LIMIT.memory)
+  private used = 0
+  words(length: number) {
+    const offset = (this.used + 3) & ~3
+    if (!Number.isSafeInteger(length) || length < 0 || offset + length * 4 > this.memory.byteLength) this.fail('Limit', 'arena')
+    this.used = offset + length * 4
+    return new Int32Array(this.memory, offset, length)
+  }
+  readonly bytes = new Uint8Array(this.words(LIMIT.source / 4).buffer, 0, LIMIT.source)
+  readonly base = this.words(LIMIT.modules)
+  readonly mod = this.words(LIMIT.tokens + 2)
+  readonly start = this.words(LIMIT.tokens + 2)
+  readonly end = this.words(LIMIT.tokens + 2)
+  readonly type = this.words(LIMIT.tokens + 2)
+  readonly tag = this.words(LIMIT.nodes + 1)
+  readonly token = this.words(LIMIT.nodes + 1)
+  readonly a = this.words(LIMIT.nodes + 1)
+  readonly b = this.words(LIMIT.nodes + 1)
+  readonly c = this.words(LIMIT.nodes + 1)
+  readonly flags = this.words(LIMIT.nodes + 1)
+  readonly next = this.words(LIMIT.nodes + 1)
+  readonly jump = this.words(LIMIT.nodes + 1)
+  readonly depth = this.words(LIMIT.nodes + 1)
+  tokens = 0
+  nodes = 0
+  modules = 0
+  length = 0
+  first = 0
+  last = 0
+  steps: number = LIMIT.steps
+  private readonly decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  constructor(private readonly deadline = Infinity) {}
+
+  fail(fault: Fault, feature: string, t = this.tokens): never {
+    const module = this.mod[t]
+    throw new MacroError(fault, feature, module, this.start[t] - this.base[module], this.end[t] - this.base[module])
+  }
+  spend(t: number, units = 1) {
+    this.steps -= units
+    if (this.steps < 0 || performance.now() >= this.deadline) this.fail('Limit', 'work budget', t)
+  }
+  raw(t: number) {
+    return this.decoder.decode(this.bytes.subarray(this.start[t], this.end[t]))
+  }
+  word(t: number) {
+    return this.type[t] === Token.Word ? this.raw(t).toLowerCase() : this.type[t] === Token.Symbol ? this.raw(t) : ''
+  }
+  node(tag: Tag, t: number, a = 0, b = 0, c = 0) {
+    this.spend(t)
+    if (this.nodes >= LIMIT.nodes) this.fail('Limit', 'nodes', t)
+    const id = ++this.nodes
+    this.tag[id] = tag
+    this.token[id] = t
+    this.a[id] = a
+    this.b[id] = b
+    this.c[id] = c
+    return id
+  }
+}
