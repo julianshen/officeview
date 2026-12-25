@@ -1,12 +1,12 @@
 # VBA compatibility for document-contained business automation
 
-**Stage B · Proposed · Owner sign-off required before any interpreter code.**
+**Stage B · Approved by the owner on 2026-12-25 at revision `cccde9e318fe4ac3f435ddfde37352d052487fec`.**
 
 Policy: macros never run automatically; they run only when the host opts in and the person asks, inside a sandbox.
 
 The [macro support plan](2026-12-24-macro-support.md) covers detection, reporting, server handling and source viewing.
-This proposal grants no execution permission. Until explicit approval, all source stays inert text.
-Approval covers the limits and exclusions below. Expanding capability requires another review.
+Approval authorizes Stage C implementation within the limits and exclusions below. It does not grant consent
+to run a document, release the feature or merge a PR. Expanding capability requires another review.
 
 ## Compatibility target
 
@@ -299,5 +299,5 @@ zero unauthorized effects, complete negative-control coverage and no regressions
 These are proposed targets, not measured results. A small corpus or absent native evidence means partial validation.
 Do not extrapolate Excel results to Word or PowerPoint.
 
-**Decision requested:** approve the Stage C boundary, initial limits and release sequence, and confirm or revise
-the proposed compatibility targets. The product direction alone does not authorize interpreter work.
+**Decision:** Proceed with Stage C in the order above. Use the compatibility benchmarks as targets for
+future evaluation. The roadmap beyond Stage C remains subject to separate approval.
