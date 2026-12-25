@@ -95,7 +95,11 @@ export class WorkbookSnapshot {
       w.write(cells.size)
       for (const [id, change] of cells) {
         const source = this.cells.get(id)
-        const state = source?.valueIsError || (source?.formula !== undefined && source.value == null) ? 2 : source?.formula !== undefined ? 1 : 0
+        // A confirmed formula result supersedes a missing or erroneous cache.
+        // The cell remains read-only even though a subsequent Sub can read it.
+        const formula = source?.formula !== undefined
+        const unavailable = !overlay.has(id) && (source?.valueIsError || (formula && source.value == null))
+        const state = unavailable ? 2 : formula ? 1 : 0
         bytes += 20 + size(change.value)
         budget(++count <= 10000 && bytes <= 2097152)
         w.write(change.row + 1)

@@ -61,10 +61,54 @@ describe('local macro view transaction', () => {
     const snapshot = new WorkbookSnapshot(await load(await book(formula)))
     expect(snapshot.formula(target, new Map())).toBeUndefined()
   })
+  it.each([false, true])('keeps a confirmed UDF result readable and read-only after an absent or error cache (%s)', async error => {
+    const doc = await load(await book())
+    const original = doc.sheets[0].rows[0].cells[1]
+    Object.assign(original, { value: error ? '#VALUE!' : null, valueIsError: error, hasCachedValue: error })
+    const snapshot = new WorkbookSnapshot(doc)
+    const { overlay } = snapshot.accept(reply(42, []), new Map(), target)
+    const w = new Wire(new Uint8Array(1024))
+    snapshot.encode(w, overlay, 0)
+    w.finish()
+    const r = new Wire(w.bytes, true)
+    expect([r.uint(), r.uint(), r.text(), r.uint()]).toEqual([1, 0, 'Data', 2])
+    expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([1, 1, 0, 5])
+    expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([1, 2, 1, 42])
+    r.done()
+    expect(() => snapshot.accept(reply(null, [[0, 0, 1, 0]]), overlay)).toThrow('MacroProtectionError')
+  })
+  it('refuses a pivot relationship even if the definition is missing', async () => {
+    const zip = await JSZip.loadAsync(await book())
+    zip.file('xl/worksheets/_rels/sheet1.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rIdP" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/></Relationships>')
+    const doc = await load(await zip.generateAsync({ type: 'uint8array' }))
+    expect(doc.sheets[0].pivotTables).toBeUndefined()
+    expect(doc.sheets[0].diagnostics?.some(d => d.feature === 'pivot-location-unreadable')).toBe(true)
+    expect(() => new WorkbookSnapshot(doc)).toThrow('MacroProtectionError')
+  })
+  it('refuses a pivot relationship without an ID even when the relationship map drops it', async () => {
+    const zip = await JSZip.loadAsync(await book())
+    zip.file('xl/worksheets/_rels/sheet1.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/></Relationships>')
+    const doc = await load(await zip.generateAsync({ type: 'uint8array' }))
+    expect(() => new WorkbookSnapshot(doc)).toThrow('MacroProtectionError')
+  })
+  it.each(['<row r="9" ht="0.1"/>', '<row r="9" ht="-1"/>', '<col min="2" max="2" width="abc"/>'])('refuses invalid or invisible geometry %s', async element => {
+    const zip = await JSZip.loadAsync(await book())
+    const path = 'xl/worksheets/sheet1.xml'
+    const xml = await zip.file(path)!.async('string')
+    zip.file(path, element.startsWith('<row') ? xml.replace('</sheetData>', element + '</sheetData>') :
+      xml.replace('<sheetData>', '<cols>' + element + '</cols><sheetData>'))
+    const doc = await load(await zip.generateAsync({ type: 'uint8array' }))
+    expect(() => new WorkbookSnapshot(doc)).toThrow('MacroProtectionError')
+  })
   it('does not infer permission from a detached or protected workbook or hidden sheet', async () => {
     const doc = await load(await book())
     expect(() => new WorkbookSnapshot({ ...doc })).toThrow()
     for (const [path, from, to] of [
+      ['xl/worksheets/sheet1.xml', '<sheetData>', '<sheetFormatPr defaultColWidth="0"/><sheetData>'],
+      ['xl/worksheets/sheet1.xml', '<sheetData>', '<cols><col min="1" max="2" width="0.01"/></cols><sheetData>'],
+      ['xl/worksheets/sheet1.xml', '</worksheet>', '<pivotTableParts count="1"><pivotTablePart id="p"/></pivotTableParts></worksheet>'],
       ['xl/worksheets/sheet1.xml', '</worksheet>', '<sheetProtection sheet="1"/></worksheet>'],
       ['xl/workbook.xml', '<sheet ', '<sheet state="hidden" '],
       ['xl/workbook.xml', '</workbook>', '<workbookProtection lockStructure="1"/></workbook>'],

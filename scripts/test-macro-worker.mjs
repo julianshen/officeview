@@ -129,6 +129,11 @@ try {
   await check(sub('Range("A1:A1001").ClearContents'), 'MacroLimitError')
   await check(sub('Range("[Other]Sheet!B1").Value = 1'), 'MacroUnsupportedError')
   await check('Function Main() As Double\nMain = Range("A1").Value\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  for (const result of ['True','False']) {
+    const source = sub('If False Then\nMsgBox "first"\nElseIf CheckIt() And True Then\nMsgBox "match"\nElse\nMsgBox "fallback"\nEnd If') +
+      '\nPrivate Function CheckIt() As Boolean\nCheckIt = ' + result + '\nEnd Function'
+    await check(source, { messages: [result === 'True' ? 'match' : 'fallback'], value: null })
+  }
   await check('Function Main() As Double\nMain = Hidden()\nEnd Function\nPrivate Function Hidden() As Double\nIf False Then\nHidden = Range("A1").Value\nEnd If\nEnd Function', 'MacroUnsupportedError', {pure: true})
   await check(sub('Call Other()') + '\nPrivate Sub Other()\nCall Main()\nEnd Sub', 'MacroLimitError')
   await check(sub('If False Then\nCall Other()\nEnd If') + '\nPrivate Sub Other()\nsHeLl "inert"\nEnd Sub', 'MacroForbiddenError')
