@@ -178,8 +178,9 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       }
     })
 
-    // Restyle stage 5 (S5-R2, S5-P2): the sheet sits over a scrim; a tap on it over the toolbar's More sheet actions
-    // button cancels the sheet as Cancel does, the button does not activate, and focus returns to the invoker.
+    // Restyle stage 5 (S5-R2, S5-P2): the sheet sits over a scrim; a tap on it over a control above the sheet cancels
+    // the sheet as Cancel does, the control does not activate, and focus returns to the invoker. The control is the
+    // identity bar's Appearance button: the 85dvh sheet, at rest, reaches the toolbar's second row at this size.
     test(`a tap on the scrim above the sheet cancels it; the control beneath does not activate (${theme})`, async ({ page }) => {
       await open(page, theme)
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
@@ -198,14 +199,15 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
       expect([cover.x, cover.y, cover.width, cover.height]).toEqual([0, 0, 390, 844])
       // The 44 px OK and Cancel pins stay.
       for (const button of [ok, cancel]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(TARGET - 0.5)
-      const more = page.getByRole('button', { name: 'More sheet actions' })
-      const target = (await more.boundingBox())!, sheetTop = (await menu.boundingBox())!.y
-      expect(target.y + target.height, 'More sheet actions is above the sheet').toBeLessThan(sheetTop)
+      const more = page.getByRole('button', { name: 'Appearance' })
+      const target = (await more.boundingBox())!
+      // against the sheet at rest (its slide-in may still be running): 85dvh from the bottom
+      expect(target.y + target.height, 'Appearance is above the sheet').toBeLessThan(844 * 0.15)
       await page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2)
       await expect(menu).toHaveCount(0)
       await expect(backdrop).toHaveCount(0)
       expect(await more.getAttribute('aria-expanded')).not.toBe('true')
-      await expect(page.locator('[role=menu]'), 'the More sheet actions menu is not open').toHaveCount(0)
+      await expect(page.getByRole('dialog', { name: 'Appearance' }), 'the Appearance popover is not open').toHaveCount(0)
       // At 390 px column B's filter button sits in the header's disclosure panel, which closes as the filter opens, so
       // focus returns to the column's disclosure button, the stable control the user started from; Cancel agrees.
       const disclosure = page.getByRole('button', { name: 'Actions for column B', exact: true })

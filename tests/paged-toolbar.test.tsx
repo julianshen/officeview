@@ -202,7 +202,7 @@ describe('paged toolbar and status line', () => {
     const ui = await mount({ title: 'Report.docx' })
     const bar = await toolbar(ui)
     const controls = [...bar.querySelectorAll<HTMLElement>('button[data-ov-control]')]
-    expect(controls.map((b) => b.dataset.ovControl)).toEqual(['spine', 'prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit'])
+    expect(controls.map((b) => b.dataset.ovControl)).toEqual(['appearance', 'spine', 'prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit'])
     const dock = within(bar).getByTestId('officeview-dock'), pill = within(bar).getByTestId('officeview-zoom-controls')
     expect(controls.filter((c) => dock.contains(c)).map((b) => b.dataset.ovControl)).toEqual(['spine', 'prev', 'next', 'copy', 'print'])
     expect(controls.filter((c) => pill.contains(c)).map((b) => b.dataset.ovControl)).toEqual(['zoom-out', 'zoom-reset', 'zoom-in', 'fit'])

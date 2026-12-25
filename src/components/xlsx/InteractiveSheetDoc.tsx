@@ -110,7 +110,8 @@ import { createStreamTileSource, type StreamTileSource } from './streamTiles'
 import type { TilePalette } from '../../stream/sheet-wire'
 import { SearchBar, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
-import { accentVars, themeRootProps, type Accent, type ThemeMode } from '../theme'
+import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
+import { AppearanceMenu } from '../ui/appearance'
 import { warnIfStylesMissing } from '../styleWarning'
 import { sheetSourceOf, type ViewerSheetSource } from './viewerSource'
 import { streamSheetGeometry } from '../../xlsx/view/streamGeometry'
@@ -222,6 +223,8 @@ export interface InteractiveSheetDocProps {
   theme?: ThemeMode
   accent?: Accent
   customAccent?: string
+  /** The identity bar's Appearance button (default true); a part set with `theme` or `accent` is fixed and not offered. */
+  showAppearance?: boolean
   /** @internal Committed sort/filter views per sheet id (S9.1 seam). */
   views?: Readonly<Record<string, SheetViewInput>>
   /** @internal Instrumentation for tests and the browser harness. */
@@ -480,6 +483,8 @@ function tilePaletteFor(mode: ThemeMode | undefined): TilePalette {
 let copySerial = 0
 
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): ReactElement {
+  // The host's props where given, else the reader's stored choice.
+  const look = useAppearance(props.theme, props.accent, props.customAccent)
   const { doc, docId, views, watermark, fallbackFonts, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
@@ -1638,7 +1643,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
 
   const baseRef = useRef<HTMLCanvasElement | null>(null)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
-  const palette = useCanvasColors(wrapperRef, props.theme ?? 'system')
+  const palette = useCanvasColors(wrapperRef, look.theme)
   const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const device = { width: Math.ceil(viewport.width * dpr), height: Math.ceil(viewport.height * dpr) }
@@ -1658,7 +1663,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // Stage 4a (S4 §6.5): the active stream sheet's tile source, created lazily like the renderer (an unmount, or
   // StrictMode's dev re-mount, disposes it and the next frame starts a fresh one). Arrivals coalesce into one repaint.
   // Local mode reads no media query and keeps a constant here (it is in the base effect's dependencies).
-  const tilePalette: TilePalette = stream ? tilePaletteFor(props.theme) : 'light'
+  const tilePalette: TilePalette = stream ? tilePaletteFor(look.theme) : 'light'
   const tilePaletteRef = useRef(tilePalette)
   tilePaletteRef.current = tilePalette
   const [streamTick, setStreamTick] = useState(0)
@@ -3786,7 +3791,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // The outer wrapper is the host's flex item: it fills a sized flex-column host;
     // an unsized host gets the default 400px pane. Chrome motion only (spec §6.4).
     <MotionRoot>
-    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(props.theme, instance, props.accent)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', ...accentVars(props.accent, props.customAccent) }}>
+    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(look.theme, instance, look.accent)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', ...accentVars(look.accent, look.customAccent) }}>
       <div
         ref={rootRef}
         className={props.className}
@@ -3811,7 +3816,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
             <Mark />
             {props.title && <span data-testid="officeview-title" title={props.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium">{props.title}</span>}
             <ExtensionTag name={props.title} kind="sheet" />
-            <ViewOnly />
+            {/* In a narrow pane the chip gives its room to the title and the Appearance button. */}
+            {!(pane.width > 0 && pane.width < 360) && <ViewOnly />}
+            <span className="ov:flex-1" />
+            {props.showAppearance !== false && <AppearanceMenu look={look} />}
           </div>
         )}
         <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-1 ov:px-2 ov:py-1 ov:min-w-0 ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14">

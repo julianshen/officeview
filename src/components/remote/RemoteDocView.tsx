@@ -21,7 +21,7 @@ import type { RemoteBridge, RemoteShow } from '../controller/remoteBridge'
 import type { SheetBridge } from '../controller/sheetBridge'
 import { presentRemote } from '../../stream/remote/present-start'
 import { defaultPlatform, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type SlideShowDiagnostic, type SlideShowMotion } from '../present'
-import { accentVars, themeRootProps, type Accent, type ThemeMode } from '../theme'
+import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
 import { Icon } from '../Icon'
 import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
@@ -99,10 +99,11 @@ export default function RemoteDocView(props: RemoteDocViewProps): ReactElement {
 }
 
 function RemoteUnitsView({
-  document: doc, theme, accent, customAccent, className, style, background, pageGapPx = 16, allowPrint = true, title,
+  document: doc, theme: hostTheme, accent: hostAccent, customAccent: hostCustomAccent, className, style, background, pageGapPx = 16, allowPrint = true, title,
   allowPresent = true, presentShortcuts = true, slideShowMotion = 'auto', onSlideShowStart, onSlideShowEnd, onSlideShowSlideChange, onSlideShowDiagnostic,
   presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
 }: RemoteDocViewProps): ReactElement {
+  const { theme, accent, customAccent } = useAppearance(hostTheme, hostAccent, hostCustomAccent)
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
   const scroller = useRef<HTMLDivElement | null>(null)

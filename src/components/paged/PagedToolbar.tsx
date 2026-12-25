@@ -19,6 +19,7 @@ import { buttonCls, iconButtonCls } from '../ui/kit'
 import { m } from 'motion/react'
 import { Presence, Tick, tick, useMotionProps } from '../motion/presets'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
+import { AppearanceMenu } from '../ui/appearance'
 import { DOCK, DOCK_DIVIDER, dockButton, dockReadout, ExtensionTag, IDENTITY_BAR, Mark, PILL, ViewOnly } from '../ui/chrome'
 import type { PagedKind } from './PagedStatus'
 
@@ -50,6 +51,8 @@ export interface PagedToolbarProps {
   /** Present offer (slides only): the start only — the busy state and the
    * preload hint are the toolbar's own lazy business. */
   present?: { start(from: 'beginning' | 'current', presenterView?: boolean): void }
+  /** The viewer's appearance: shows the Appearance button unless the host fixed both parts. */
+  look?: import('../theme').Appearance
   /** The spine toggle (regular layouts only): pressed while the spine shows. */
   spine?: { pressed: boolean; onToggle(): void }
   compact: boolean
@@ -300,6 +303,7 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
       )}
       {!searching && <span className="ov:flex-1" />}
       {findOpen && <div className={searching ? 'ov:flex ov:min-w-0 ov:grow' : 'ov:flex ov:min-w-0 ov:shrink'} onKeyDown={onFindKeyDown}>{p.search}</div>}
+      {!searching && p.look && <AppearanceMenu look={p.look} touch={compact} />}
 
       {/* The command dock, over the desk band under the pages. */}
       <div data-officeview-ui="dock" data-testid="officeview-dock" className={`${DOCK} ${compact ? 'ov:left-1 ov:right-1 ov:bottom-1 ov:gap-0 ov:px-0 ov:justify-between' : `ov:left-1/2 ov:-translate-x-1/2 ${p.wide ? 'ov:bottom-2' : 'ov:bottom-1'} ov:gap-1 ov:px-2`}`}>

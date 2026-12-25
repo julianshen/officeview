@@ -232,6 +232,19 @@ light desk (`--ov-color-backdrop: #eceef0`, `--ov-color-text: #2e343a`).
 Changing the accent or the theme never reloads the document or moves the
 layout, and never changes the page's own pixels.
 
+**Contrast guard.** A custom accent is darkened until white text on it reaches
+4.5:1, and its signal tier is lightened until it reaches 3:1 on the dark desk.
+`guardAccent('#RRGGBB')` returns what will be applied.
+
+**Appearance button.** The identity bar's palette button lets the reader pick
+the mode (Light, Dark, System) and the accent (the seven, or Custom with a
+colour field, which says when the guard darkened it). The choice is kept in
+`localStorage` under `officeview:appearance` and every viewer on the page
+follows it. A host prop always wins: with `theme` set the mode is fixed and
+not offered, with `accent` set the accent is; with both set, or with
+`showAppearance={false}`, there is no button. Neither prop set, the viewer
+shows the stored choice, else `system` and `red`.
+
 Colour tokens (`--ov-color-<name>`), shown for the default accent:
 
 | Token | Light | Dark | Used for |

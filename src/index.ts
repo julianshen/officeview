@@ -11,6 +11,7 @@ export { OfficeFile, useOfficeFile, loadOfficeFile } from './components/OfficeFi
 export type { OfficeFileProps } from './components/OfficeFile'
 export type { OfficeDocProps, OfficeDocSource } from './components/OfficeDoc'
 export type { Accent, ThemeMode } from './components/theme'
+export { guardAccent } from './components/theme'
 export { SlideShowError } from './components/present'
 export type { OfficeViewerHandle, SlideShowSession, SlideShowErrorCode, SlideShowDiagnostic } from './components/present'
 export type { ViewerCells, ViewerController, ViewerEvent, ViewerError, ViewerKind, ViewerMatch, ViewerOutline, ViewerPosition, ViewerSearchResult, ViewerShow, ViewerTarget } from './components/controller/types'

@@ -142,7 +142,7 @@ test.describe('desktop 1280, fine pointer', () => {
     const region = (await page.locator('[data-officeview-root]').boundingBox())!
     expect(region.y + region.height, 'the pages end where the band starts').toBeLessThanOrEqual(band.top + 0.5)
     const buttons = await iconButtons(page)
-    expect(buttons.map((b) => b.key)).toEqual(['spine', 'prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-in', 'fit'])
+    expect(buttons.map((b) => b.key)).toEqual(['appearance', 'spine', 'prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-in', 'fit'])
     for (const b of buttons) expect([b.key, b.width, b.height]).toEqual([b.key, 32, 32])
     // One font-size class per kit output (fix round 1): icon buttons stay at the base 13 px, the small readout at 12 px.
     const fontSize = (key: string) => toolbar(page).locator(`button[data-ov-control="${key}"]`).evaluate((el) => getComputedStyle(el).fontSize)
@@ -184,7 +184,7 @@ test.describe('phone 390, touch', () => {
     await open(page, 'Report.docx')
     expect(await coarse(page)).toBe(true)
     const controls = await toolbar(page).evaluate((bar) => [...bar.querySelectorAll('button, input')].map((el) => ({ name: el.getAttribute('aria-label'), ...el.getBoundingClientRect().toJSON() as DOMRect })))
-    expect(controls.map((c) => c.name)).toEqual(['Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
+    expect(controls.map((c) => c.name)).toEqual(['Appearance', 'Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
     for (const c of controls) {
       expect(c.width, c.name!).toBeGreaterThanOrEqual(44)
       expect(c.height, c.name!).toBeGreaterThanOrEqual(44)

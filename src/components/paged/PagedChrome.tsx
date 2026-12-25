@@ -41,6 +41,8 @@ export interface PagedChromeProps {
   compact: boolean
   /** The pane has room for the status and zoom pills beside the dock. */
   wide?: boolean
+  /** The viewer's appearance, for the identity bar's Appearance button; absent when the host hides it. */
+  look?: import('../theme').Appearance
   /** The spine: its slot beside the pages, whether it shows (docked in its own column, or over the pages), and the reader's toggle. */
   spine?: { slot: HTMLElement | null; shown: boolean; docked: boolean; toggle(): void; close(): void }
   /** A match's line of text, for the Find inspector. Absent when copying is not allowed: no document text reaches the DOM. */
@@ -226,6 +228,7 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         present={p.present}
         compact={p.compact}
         wide={p.wide}
+        look={p.look}
         spine={p.spine && !p.compact ? { pressed: p.spine.shown, onToggle: p.spine.toggle } : undefined}
         showSearch={!!search}
         showZoom={p.showZoom}

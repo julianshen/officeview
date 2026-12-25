@@ -19,7 +19,7 @@ import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
 import { parseXlsx } from '../src/xlsx/parse'
 import { buildDocx, buildXlsx } from '../src/testdata/ooxml-builders'
-import { FIRST_PAINT_TEST } from './helpers/viewer-timing'
+import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 import { STYLE_ELEMENT_ID } from './setup/styles'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); resetStyleWarningForTests() })
@@ -56,7 +56,7 @@ describe('theme root (spec §6.8)', () => {
     // Interactive sheet viewer: its outer wrapper.
     const book = await xlsx()
     const sheet = render(<OfficeDoc document={book} interactiveSheets />)
-    await waitFor(() => expect(sheet.container.querySelector('[data-officeview-sheet-instance]')).toBeTruthy())
+    await waitFor(() => expect(sheet.container.querySelector('[data-officeview-sheet-instance]')).toBeTruthy(), FIRST_PAINT_WAIT)
     const sheetRoot = sheet.container.querySelector('[data-officeview-sheet-instance]') as HTMLElement
     expect(sheetRoot.hasAttribute('data-ov-theme-root')).toBe(true)
     expect(sheetRoot.getAttribute('data-ov-theme')).toBe('system')
@@ -85,7 +85,7 @@ describe('theme root (spec §6.8)', () => {
     expect(root.getAttribute('data-ov-instance')).toBeTruthy()
     expect(root.contains(status)).toBe(true)
     expect(root.querySelector('[data-officeview-root]')).toBe(status)
-    await waitFor(() => expect(ui.container.querySelector('[data-officeview-sheet-instance]')).toBeTruthy())
+    await waitFor(() => expect(ui.container.querySelector('[data-officeview-sheet-instance]')).toBeTruthy(), FIRST_PAINT_WAIT)
   })
 
   it('data-officeview-root keeps host className/style and carries no ov: classes', FIRST_PAINT_TEST, async () => {

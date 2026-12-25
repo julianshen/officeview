@@ -21,6 +21,7 @@ const VIEW_PROPS: PropRow[] = [
   ['theme', "'light' | 'dark' | 'system'", "'system'", <>Colour theme of the viewer chrome. {c("'system'")} follows {c('prefers-color-scheme')}. The document itself is never themed. See <a href="#theming">Theming</a>.</>],
   ['accent', "'red' | 'blue' | 'silver' | 'forest' | 'amber' | 'violet' | 'teal' | 'custom'", "'red'", <>Accent colour set for primary actions, selection, Find and focus rings. See <a href="#theming">Theming</a>.</>],
   ['customAccent', 'string', '', <>The accent for {c('accent="custom"')}, as {c('#RRGGBB')}. Its hover, signal and pale tiers are derived.</>],
+  ['showAppearance', 'boolean', 'true', <>The identity bar's Appearance button: the reader picks a mode and an accent, kept in {c('localStorage')} ({c('officeview:appearance')}). A part set with {c('theme')} or {c('accent')} is fixed and not offered.</>],
   ['title', 'string', '', <>File name shown in the identity bar, with its extension as a tag. {c('<OfficeFile>')} derives one from a {c('File')}, the URL or {c('Content-Disposition')}.</>],
   ['showToolbar', 'boolean', 'true', 'Show the page viewer\'s chrome (Word, PowerPoint, RTF, ODT and page-mode Excel): the identity bar above the pages and the dock band below them. On the spreadsheet viewer it hides the identity bar.'],
   ['showZoomControls', 'boolean', 'true', 'Show the zoom controls.'],

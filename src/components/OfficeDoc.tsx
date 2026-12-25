@@ -37,7 +37,7 @@ import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
 import { pagedWorkbookOf } from './pagedDocument'
-import { accentVars, themeRootProps, type Accent, type ThemeMode } from './theme'
+import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from './theme'
 import { defaultPlatform, SlideShowError, startPresent, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type ReexportableSource, type SlideShowDiagnostic, type RunningShow, type SlideShowMotion } from './present'
 import {
   distance,
@@ -162,6 +162,13 @@ export interface OfficeDocProps {
   accent?: Accent
   /** The accent for `accent="custom"`, as #RRGGBB. Hover, signal and pale tiers derive from it. */
   customAccent?: string
+  /**
+   * The identity bar's Appearance button (default true): the reader picks a
+   * mode and an accent, kept in localStorage (`officeview:appearance`). A part
+   * set with `theme` or `accent` is fixed and not offered; with both set, or
+   * with false here, there is no button.
+   */
+  showAppearance?: boolean
   /** Show the Word/PowerPoint toolbar and status line (default true). */
   showToolbar?: boolean
   /** File name shown in the toolbar; <OfficeFile> derives one when unset. */
@@ -322,9 +329,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   fallbackFonts,
   shaping,
   officeMath = true,
-  theme,
-  accent,
-  customAccent,
+  theme: hostTheme,
+  accent: hostAccent,
+  customAccent: hostCustomAccent,
+  showAppearance = true,
   showToolbar = true,
   title,
   allowPresent = true,
@@ -338,6 +346,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   __presentSource,
 }: OfficeDocProps & { document: LocalDocSource }, ref: Ref<OfficeViewerHandle>): ReactElement {
   const instance = useId()
+  // The host's props where given, else the reader's stored choice.
+  const look = useAppearance(hostTheme, hostAccent, hostCustomAccent)
+  const { theme, accent, customAccent } = look
   // The slideshow host (spec 4.1): always mounted, empty and hidden, so full
   // screen can be requested on it synchronously inside the gesture. A start
   // belongs to the document epoch: unmount, a new document or allowPresent
@@ -912,6 +923,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     compact,
     wide,
     statusSlot,
+    look: showAppearance ? look : undefined,
     spine: { slot: spineSlot, ...spine, toggle: () => setSpineChoice(!spine.shown), close: () => setSpineChoice(false) },
     snippet: allowCopy ? (m) => indexRef.current?.pages[m.pageIndex]?.lines[m.lineIndex]?.text : undefined,
     containerRef,
@@ -1024,7 +1036,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 // once and degrades inside the viewer rather than unmounting the host.
 const warnChunk = (e: unknown) => console.warn('[officeview] chunk not loaded', e)
 /** The sheet viewer's loading or failure status, inside its own theme root. */
-const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string; text: string }) => <div {...themeRootProps(p.theme, useId(), p.accent)} style={accentVars(p.accent, p.customAccent)}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div>
+const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string; text: string }) => { const l = useAppearance(p.theme, p.accent, p.customAccent); return <div {...themeRootProps(l.theme, useId(), l.accent)} style={accentVars(l.accent, l.customAccent)}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div> }
 // Loaded only when a host opts in for a spreadsheet (or a worker-backed shell
 // needs it); the legacy path never pulls it. On failure: a visible status, never
 // the legacy renderer (a worker-backed shell has no resident rows).
