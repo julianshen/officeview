@@ -16,7 +16,13 @@ import { mostVisiblePage } from './pageTracking'
 
 export interface PagedLayout { specs: readonly PageSpec[]; displayWidth: number; gap: number }
 
-export interface PageTracking { current: number; goTo(index: number): void; reveal(contentY: number, contentX?: number): void }
+export interface PageTracking {
+  current: number
+  goTo(index: number): void
+  reveal(contentY: number, contentX?: number): void
+  /** The page the view shows most of at this instant, from the scroll position itself: ahead of `current`, which follows a frame and a render later. */
+  pageNow(): number
+}
 
 /** What the chrome publishes to its viewer: tracking, plus whether a match is in view now. */
 export interface PublishedTracking extends PageTracking { inView(match: SearchMatch): boolean }
@@ -42,10 +48,14 @@ export function usePageTracking(
     frame.current = 0
     const el = container.current
     if (!el) return
+    setCurrent(pageAt(el))
+  }
+  const pageAt = (el: HTMLElement) => {
     const s = state(el)
     const top = contentYAt(0, s)
-    setCurrent(mostVisiblePage(offsets.current, top, contentYAt(el.clientHeight, s) - top))
+    return mostVisiblePage(offsets.current, top, contentYAt(el.clientHeight, s) - top)
   }
+  const pageNow = () => { const el = container.current; return el ? pageAt(el) : current }
   const schedule = () => { if (!frame.current) frame.current = requestAnimationFrame(compute) }
 
   useEffect(() => {
@@ -77,7 +87,10 @@ export function usePageTracking(
       const n = o.top.length
       const contentHeight = n > 0 ? o.top[n - 1] + o.height[n - 1] : 0
       const panX = x === undefined ? t.panX : panYForContentTop(x, { scrollTop: el.scrollLeft, panY: t.panX, zoom: t.zoom, padding: PAGE_PADDING_PX }) + el.clientWidth / 2
-      set(clampPan({ ...t, panX, panY: panYForContentTop(y, state(el)) }, { width: el.clientWidth, height: el.clientHeight, contentWidth: latest.current.displayWidth, contentHeight }))
+      const next = clampPan({ ...t, panX, panY: panYForContentTop(y, state(el)) }, { width: el.clientWidth, height: el.clientHeight, contentWidth: latest.current.displayWidth, contentHeight })
+      // Known here before the render that applies it, so pageNow answers for the pan just asked for.
+      latest.current = { ...latest.current, transform: next }
+      set(next)
     } else if (typeof el.scrollTo === 'function') el.scrollTo({ top: PAGE_PADDING_PX + y })
     else el.scrollTop = PAGE_PADDING_PX + y
     // Recompute even if no scroll event follows (nothing moved, or the host fires none).
@@ -87,5 +100,5 @@ export function usePageTracking(
     const top = offsets.current.top[index]
     if (top !== undefined) reveal(top)
   }
-  return { current, goTo, reveal }
+  return { current, goTo, reveal, pageNow }
 }

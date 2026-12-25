@@ -887,7 +887,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     if (e.owner !== owner) { e.owner = owner; e.n++ }
     bridgeRef.current = {
       epoch: e.n, document, copyAllowed: () => copyAllowed.current, pageCount: () => pages.length,
-      current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
+      current: () => trackingRef.current?.current ?? 0, viewPage: () => trackingRef.current?.pageNow() ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
       show: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),

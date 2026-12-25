@@ -28,6 +28,7 @@ in git history.
 
 ### Fixed
 
+- **Viewer controller on a busy device**: on the page views, `goTo`, `showMatch` and reads with `reveal` no longer answer `not-moved` when the view has made the move and is only slow to report it. They wait for it (up to 2 s); a view that truly cannot move still answers `not-moved` after 250 ms.
 - **The slideshow's corner menu no longer lets keys through while its list is open.** Arrow keys, Page Up/Down and a clicker's keys pressed with the "Assistant" item focused used to move the show; now every key in the open menu is the menu's (Up, Down, Home and End move among its items, Esc closes it). The closed button still keeps only Enter and Space, so a clicker drives the show.
 - **The corner menu hides on touch screens.** A touch browser keeps `:hover` on the last tapped element, so after a tap the menu stayed on screen for the rest of the show. Hover keeps it up only on devices that hover.
 - **The corner menu leaves no `tabindex` behind.** When the "Assistant" item handed focus back to a show host without a `tabindex`, it added `tabindex="-1"` and never removed it; now it removes it when focus moves on or the show ends.
