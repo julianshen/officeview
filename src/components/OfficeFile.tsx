@@ -328,6 +328,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
       allowPrint={effectiveAllowPrint}
       {...(effectiveWatermark ? { watermark: effectiveWatermark } : {})}
       {...rest}
+      allowMacroExecution={rest.allowMacroExecution === true && wait.current.data === data}
       macroNotice={macroNotice}
       {...(title ? { title } : {})}
     />

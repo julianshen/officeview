@@ -1,0 +1,209 @@
+import { LIMIT, Syntax, Tag } from './syntax'
+import { scalar } from './scalars'
+
+export const STRIDE = 1024
+export const LOCALS = 256
+export const STACK = 512
+const builtins = new Map([['abs', 1], ['int', 1], ['fix', 1], ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1]])
+export interface Adapter {
+  // A declared identifier must never silently acquire a host capability.
+  reserves(name: string): boolean
+  // Return a positive closed operation ID and append only the arguments.
+  bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void): number
+}
+
+// Validate reachable procedures before dispatch, including dead branches. Every
+// executable expression has a postorder list, so nested calls resume without
+// recursion. No bytecode or JS is generated from source.
+export class Program {
+  readonly locals: Int32Array
+  readonly count: Int32Array
+  readonly slot: Int32Array
+  readonly callee: Int32Array
+  readonly member: Int32Array
+  readonly begin: Int32Array
+  readonly after: Int32Array
+  readonly params: Int32Array
+  private readonly declarations: Int32Array
+  private readonly todo: Int32Array
+  private readonly args: Int32Array
+  private readonly reachable: Int32Array
+  private readonly queue: Int32Array
+  private end = 0
+  private proc = 0
+  private variables = 0
+  private last = 0
+  constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
+    const table = () => s.words(LIMIT.nodes + 1)
+    this.reachable = table()
+    this.queue = table()
+    this.locals = table()
+    this.count = table()
+    this.slot = table()
+    this.callee = table()
+    this.member = table()
+    this.begin = table()
+    this.after = table()
+    this.params = table()
+    this.declarations = s.words(LOCALS)
+    this.todo = s.words(STACK)
+    this.args = s.words(64)
+  }
+  private resolve(t: number) {
+    const s = this.s, name = s.word(t)
+    for (let id = s.first; id; id = s.next[s.jump[id]]) {
+      s.spend(t)
+      if (name === s.word(s.a[id])) return id
+    }
+    return 0
+  }
+  private local(t: number) {
+    const name = this.s.word(t)
+    for (let i = 1; i <= this.variables; i++) {
+      this.s.spend(t)
+      if (this.s.word(this.declarations[i]) === name) return i
+    }
+    return 0
+  }
+  private reserved(name: string) {
+    return builtins.has(name) || name === 'msgbox' || this.adapter?.reserves(name)
+  }
+  private declare(id: number) {
+    const s = this.s, t = s.a[id]
+    if (this.local(t) || this.reserved(s.word(t)) || (id !== this.proc && this.resolve(t)))
+      s.fail('Unsupported', 'ambiguous declaration', t)
+    if (++this.variables >= LOCALS) s.fail('Limit', 'locals', t)
+    this.declarations[this.variables] = t
+    this.slot[id] = this.variables
+    this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
+  }
+  private enqueue(p: number) {
+    if (this.reachable[p]) return
+    this.reachable[p] = 1
+    this.queue[this.end++] = p
+  }
+  bind(module: number, name: string) {
+    const s = this.s
+    let entry = 0
+    for (let p = s.first; p; p = s.next[s.jump[p]]) {
+      const t = s.a[p]
+      if (this.resolve(t) !== p || this.reserved(s.word(t)))
+        s.fail('Unsupported', 'ambiguous procedure', t)
+      if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
+      for (let a = s.b[p]; a; a = s.next[a]) this.params[p]++
+      if (this.params[p] > this.args.length) s.fail('Limit', 'parameters', t)
+    }
+    if (!entry || !!s.c[entry] !== this.pure || (!this.pure && this.params[entry]))
+      s.fail('Unsupported', 'entry point')
+    // Unrelated button procedures may use the workbook even when the
+    // selected function is pure. Validate every branch of every callee.
+    this.enqueue(entry)
+    for (let cursor = 0; cursor < this.end; cursor++) {
+      const p = this.queue[cursor]
+      this.proc = p
+      this.variables = 0
+      if (s.c[p]) this.declare(p)
+      for (let a = s.b[p]; a; a = s.next[a]) this.declare(a)
+      for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) {
+        s.spend(s.token[i])
+        if (s.tag[i] === Tag.Local) this.declare(i)
+      }
+      for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) this.statement(i)
+    }
+    return entry
+  }
+  private caseLiteral(start: number, test: number, id: number) {
+    const s = this.s, literal = s.tag[id] === Tag.Unary ? s.a[id] : id
+    const tag = s.tag[literal], t = s.token[literal]
+    // Validate even a later clause that would never be visited. Numbers
+    // share a comparison domain, with exact Long to Double widening.
+    if (s.flags[start] && s.flags[start] !== tag) s.fail('Unsupported', 'mixed Case literals', t)
+    s.flags[start] = tag
+    if (tag === Tag.Number && Number(s.raw(t)) > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', t)
+    this.expression(test, id)
+  }
+  private statement(i: number) {
+    const s = this.s, tag = s.tag[i], t = s.token[i]
+    this.last = 0
+    if (tag === Tag.Assign) {
+      const lhs = s.a[i]
+      if (s.tag[lhs] === Tag.Name) {
+        this.slot[i] = this.local(s.token[lhs])
+        if (!this.slot[i]) s.fail('Unsupported', 'assignment', t)
+      } else this.expression(i, lhs, true)
+      this.expression(i, s.b[i])
+    } else if (tag === Tag.For) {
+      const init = s.a[i]
+      this.slot[i] = this.local(s.token[s.a[init]])
+      if (!this.slot[i]) s.fail('Unsupported', 'counter', t)
+      this.expression(i, s.b[init])
+      this.expression(i, s.b[i])
+      if (s.c[i]) this.expression(i, s.c[i])
+    } else if (tag === Tag.Select) {
+      this.expression(i, s.a[i])
+    } else if (tag === Tag.Case) {
+      for (let test = s.a[i]; test; test = s.next[test]) {
+        s.spend(s.token[test])
+        this.last = 0
+        this.caseLiteral(s.b[i], test, s.a[test])
+        if (s.b[test]) this.caseLiteral(s.b[i], test, s.b[test])
+      }
+    } else if (tag === Tag.If || tag === Tag.ElseIf || tag === Tag.While || tag === Tag.Invoke) {
+      this.expression(i, s.a[i])
+    }
+  }
+  private expression(stmt: number, root: number, write = false) {
+    const { s, todo, args } = this
+    let pending = 1
+    todo[0] = root
+    while (pending) {
+      const id = todo[--pending]
+      s.spend(s.token[Math.abs(id)])
+      if (id < 0) {
+        if (this.last) this.after[this.last] = -id
+        else this.begin[stmt] = -id
+        this.last = -id
+        continue
+      }
+      const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
+      let count = 0
+      const argument = (a: number) => {
+        if (count >= args.length) s.fail('Limit', 'arguments', t)
+        args[count++] = a
+      }
+      if (tag === Tag.Binary || tag === Tag.Unary) {
+        argument(s.a[id])
+        if (tag === Tag.Binary) argument(s.b[id])
+      } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name) {
+        const target = tag === Tag.Call ? s.a[id] : id
+        const nt = s.token[target], name = s.word(nt)
+        const simple = s.tag[target] === Tag.Name
+        const local = tag === Tag.Name && this.local(t)
+        const proc = simple && this.resolve(nt)
+        if (local && !invoke) this.slot[id] = local
+        else if (proc || (simple && (builtins.has(name) || name === 'msgbox'))) {
+          if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
+          if (proc) {
+            if (s.flags[proc] && s.mod[s.a[proc]] !== s.mod[nt]) s.fail('Unsupported', 'private procedure', nt)
+            if (count !== this.params[proc] || invoke === !!s.c[proc] || (this.pure && !s.c[proc]))
+              s.fail('Unsupported', 'call signature', nt)
+            this.enqueue(proc)
+            this.callee[id] = proc
+          } else if (name === 'msgbox') {
+            if (!invoke || this.pure || s.c[this.proc] || count !== 1) s.fail('Forbidden', 'MsgBox context', nt)
+          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3)))
+            s.fail('Unsupported', 'built-in signature', nt)
+        } else {
+          if (!this.adapter || this.pure) s.fail('Unsupported', 'unbound member', nt)
+          const op = this.adapter!.bind(id, write && id === root, invoke, argument)
+          if (op <= 0) s.fail('Unsupported', 'member', nt)
+          this.member[id] = op
+        }
+      }
+      this.count[id] = count
+      if (pending + count + 1 > todo.length) s.fail('Limit', 'expression stack', t)
+      todo[pending++] = -id
+      for (let j = count - 1; j >= 0; j--) todo[pending++] = args[j]
+    }
+  }
+}

@@ -1,0 +1,354 @@
+import { lex } from './lexer'
+import { LIMIT, Syntax, Tag, Token } from './syntax'
+
+const scalar = new Set(['long', 'double', 'string', 'boolean'])
+const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
+const reserved = new Set(('as byref byval call case const dim do each else elseif end exit explicit false for function goto if is let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
+function precedence(op: string) {
+  switch (op) {
+    case 'or': return 1
+    case 'and': return 2
+    case 'not': return 3
+    case '=': case '<>': case '<': case '<=': case '>': case '>=': return 4
+    case '&': return 5
+    case '+': case '-': return 6
+    case '*': case '/': return 7
+    default: return 0
+  }
+}
+
+// One parser per run. The expression stack is a shunting yard with explicit
+// group and argument markers. No source-controlled recursion or JS arrays.
+export class Parser {
+  private t = 0
+  private proc = 0
+  private level = 0
+  private readonly block: Int32Array
+  private readonly ops: Int32Array
+  private readonly values: Int32Array
+  private readonly arity: Int32Array
+  private readonly priority: Int32Array
+  private readonly heads: Int32Array
+  private readonly tails: Int32Array
+  constructor(readonly s = new Syntax()) {
+    this.block = s.words(LIMIT.depth + 1)
+    this.ops = s.words(LIMIT.depth + 1)
+    this.values = s.words(LIMIT.depth + 2)
+    this.arity = s.words(LIMIT.depth + 1)
+    this.priority = s.words(LIMIT.depth + 1)
+    this.heads = s.words(LIMIT.depth + 1)
+    this.tails = s.words(LIMIT.depth + 1)
+  }
+
+  private word() { return this.s.word(this.t) }
+  private eat(w: string) {
+    if (this.word() !== w) return false
+    this.t++
+    return true
+  }
+  private need(w: string) {
+    if (!this.eat(w)) this.s.fail('Syntax', w, this.t)
+  }
+  private name() {
+    const w = this.word()
+    if (this.s.type[this.t] !== Token.Word || reserved.has(w)) this.s.fail('Syntax', 'identifier', this.t)
+    if (events.test(w)) this.s.fail('Forbidden', 'event procedure', this.t)
+    return this.t++
+  }
+  private scalar() {
+    this.need('as')
+    if (!scalar.has(this.word())) this.s.fail('Unsupported', 'scalar type', this.t)
+    return this.t++
+  }
+  private statement(tag: Tag, t: number, a = 0, b = 0, c = 0) {
+    const s = this.s
+    const id = s.node(tag, t, a, b, c)
+    if (s.last) s.next[s.last] = id
+    else s.first = id
+    s.last = id
+    return id
+  }
+  private push(id: number) {
+    if (++this.level > LIMIT.depth) this.s.fail('Limit', 'block depth', this.t)
+    this.block[this.level] = id
+  }
+  private pop(expected: Tag, t: number) {
+    const id = this.block[this.level], tag = this.s.tag[id]
+    if (!this.level || (tag !== expected && !(expected === Tag.If && (tag === Tag.ElseIf || tag === Tag.Else))))
+      this.s.fail('Syntax', 'mismatched block', t)
+    this.level--
+    return id
+  }
+
+  private expression(stopAtAssignment = false) {
+    const { s, ops, values, priority, arity, heads, tails } = this
+    let top = 0, size = 0, expecting = true
+    const push = (id: number, depth: number) => {
+      if (depth > LIMIT.depth || size >= values.length) s.fail('Limit', 'expression depth', this.t)
+      s.depth[id] = depth
+      values[size++] = id
+    }
+    const operator = (t: number, rank: number, args: number) => {
+      if (++top > LIMIT.depth) s.fail('Limit', 'operator depth', t)
+      ops[top] = t
+      priority[top] = rank
+      arity[top] = args
+      heads[top] = tails[top] = 0
+    }
+    const reduce = () => {
+      const t = ops[top], unary = arity[top--] === 1
+      if (size < (unary ? 1 : 2)) s.fail('Syntax', 'operand', t)
+      const right = values[--size]
+      const left = unary ? 0 : values[--size]
+      push(s.node(unary ? Tag.Unary : Tag.Binary, t, unary ? right : left, unary ? 0 : right),
+        1 + Math.max(s.depth[left], s.depth[right]))
+    }
+    const argument = () => {
+      const arg = values[--size]
+      if (tails[top]) s.next[tails[top]] = arg
+      else heads[top] = arg
+      tails[top] = arg
+    }
+    while (true) {
+      const t = this.t, type = s.type[t], w = this.word()
+      if (w === '(') {
+        const target = expecting ? 0 : values[--size]
+        if (target && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'indirect call', t)
+        operator(t, 0, target)
+        expecting = true
+      } else if (w === ')' || w === ',') {
+        if (expecting && !(w === ')' && top && !priority[top] && arity[top] && !heads[top])) s.fail('Syntax', 'argument', t)
+        while (top && priority[top]) reduce()
+        if (!top) s.fail('Syntax', 'parenthesis', t)
+        const target = arity[top]
+        if (!target) {
+          if (w === ',') s.fail('Syntax', 'group', t)
+          top--
+        } else {
+          if (!expecting) argument()
+          if (w === ')') {
+            let depth = s.depth[target]
+            for (let a = heads[top]; a; a = s.next[a]) depth = Math.max(depth, s.depth[a])
+            push(s.node(Tag.Call, ops[top], target, heads[top]), depth + 1)
+            top--
+          }
+        }
+        expecting = w === ','
+      } else if (expecting) {
+        if (w === '-' || w === '+' || w === 'not') {
+          operator(t, w === 'not' ? 3 : 8, 1)
+        } else {
+          if (type === Token.Text) push(s.node(Tag.Text, t), 1)
+          else if (type === Token.Number) push(s.node(Tag.Number, t), 1)
+          else if (w === 'true' || w === 'false') push(s.node(Tag.Boolean, t), 1)
+          else { push(s.node(Tag.Name, this.name()), 1); expecting = false; continue }
+          expecting = false
+        }
+      } else if (w === '.') {
+        this.t++
+        const base = values[--size]
+        push(s.node(Tag.Member, this.name(), base), s.depth[base] + 1)
+        continue
+      } else {
+        const rank = precedence(w)
+        if (!rank || w === 'not' || (stopAtAssignment && w === '=' && !top)) break
+        while (top && priority[top] >= rank) reduce()
+        operator(t, rank, 2)
+        expecting = true
+      }
+      this.t++
+    }
+    if (expecting) s.fail('Syntax', 'operand', this.t)
+    while (top) {
+      if (!priority[top]) s.fail('Syntax', 'unclosed parenthesis', ops[top])
+      reduce()
+    }
+    if (size !== 1) s.fail('Syntax', 'expression', this.t)
+    return values[0]
+  }
+
+  private declaration() {
+    const t = this.t, s = this.s
+    const hidden = this.eat('private')
+    if (!hidden) this.eat('public')
+    const fn = this.eat('function')
+    if (!fn && !this.eat('sub')) s.fail('Unsupported', 'module declaration', t)
+    const name = this.name()
+    let head = 0, tail = 0
+    if (this.eat('(') && !this.eat(')')) {
+      do {
+        if (!this.eat('byval')) s.fail('Unsupported', 'ByRef parameter', this.t)
+        const param = this.name()
+        const id = s.node(Tag.Parameter, param, param, this.scalar())
+        if (tail) s.next[tail] = id
+        else head = id
+        tail = id
+      } while (this.eat(','))
+      this.need(')')
+    }
+    this.proc = this.statement(Tag.Procedure, t, name, head, fn ? this.scalar() : 0)
+    s.flags[this.proc] = Number(hidden)
+  }
+
+  private literal(numeric: boolean) {
+    const t = this.t, s = this.s
+    const signed = this.eat('-') || this.eat('+')
+    const token = this.t
+    if (s.type[token] === Token.Number) {
+      this.t++
+      const id = s.node(Tag.Number, token)
+      return signed ? s.node(Tag.Unary, t, id) : id
+    }
+    if (signed || numeric) s.fail('Syntax', 'numeric Case literal', token)
+    if (s.type[t] === Token.Text) return s.node(Tag.Text, this.t++)
+    if (this.eat('true') || this.eat('false')) return s.node(Tag.Boolean, t)
+    return s.fail(s.type[t] === Token.Word ? 'Unsupported' : 'Syntax', 'Case literal', t)
+  }
+
+  private clause(current: number, t: number) {
+    const s = this.s
+    const first = s.tag[current] === Tag.Select
+    if (!first && (s.tag[current] !== Tag.Case || !s.a[current])) s.fail('Syntax', 'misplaced Case', t)
+    const start = first ? current : s.b[current]
+    let head = 0, tail = 0
+    if (this.eat('else')) {
+      if (first) s.fail('Syntax', 'missing ordinary Case', t)
+    } else do {
+      const test = this.t
+      let op = 0
+      if (this.eat('is')) {
+        if (precedence(this.word()) !== 4) s.fail('Syntax', 'Case comparison', this.t)
+        op = this.t++
+      }
+      const low = this.literal(!!op)
+      let high = 0
+      if (!op && this.eat('to')) {
+        if (s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
+        high = this.literal(true)
+      }
+      const id = s.node(Tag.Test, test, low, high, op)
+      if (tail) s.next[tail] = id
+      else head = id
+      tail = id
+    } while (this.eat(','))
+    const id = this.statement(Tag.Case, t, head, start)
+    if (!first) s.jump[current] = id
+    this.block[this.level] = id
+  }
+
+  private line() {
+    const t = this.t, s = this.s
+    const current = this.block[this.level]
+    if (s.tag[current] === Tag.Select && this.word() !== 'case') s.fail('Syntax', 'missing Case', t)
+    if (this.eat('select')) {
+      this.need('case')
+      const id = this.statement(Tag.Select, t, this.expression())
+      this.push(id)
+      s.depth[id] = this.level
+    } else if (this.eat('case')) {
+      this.clause(current, t)
+    } else if (this.eat('dim')) {
+      const id = this.name()
+      this.statement(Tag.Local, t, id, this.scalar())
+    } else if (this.eat('if')) {
+      this.push(this.statement(Tag.If, t, this.expression()))
+      this.need('then')
+    } else if (this.word() === 'else' || this.word() === 'elseif') {
+      const conditional = this.eat('elseif')
+      if (!conditional) this.need('else')
+      if (s.tag[current] === Tag.Else) s.fail('Syntax', 'duplicate Else', t)
+      const prev = this.pop(Tag.If, t)
+      const id = this.statement(conditional ? Tag.ElseIf : Tag.Else, t, conditional ? this.expression() : 0)
+      if (conditional) this.need('then')
+      s.jump[prev] = id
+      this.push(id)
+    } else if (this.eat('for')) {
+      const name = this.name()
+      this.need('=')
+      const init = s.node(Tag.Assign, t, s.node(Tag.Name, name), this.expression())
+      this.need('to')
+      const bound = this.expression()
+      this.push(this.statement(Tag.For, t, init, bound, this.eat('step') ? this.expression() : 0))
+    } else if (this.eat('do')) {
+      this.need('while')
+      this.push(this.statement(Tag.While, t, this.expression()))
+    } else if (this.word() === 'next' || this.word() === 'loop') {
+      const counted = this.eat('next')
+      if (!counted) this.need('loop')
+      const start = this.pop(counted ? Tag.For : Tag.While, t)
+      if (counted && s.type[this.t] !== Token.Line && s.word(this.name()) !== s.word(s.token[s.a[s.a[start]]]))
+        s.fail('Syntax', 'Next variable', t)
+      s.jump[start] = this.statement(counted ? Tag.Next : Tag.Loop, t, start)
+    } else if (this.eat('exit')) {
+      if (this.word() === 'for' || this.word() === 'do') {
+        const target = this.eat('for') ? Tag.For : Tag.While
+        if (target === Tag.While) this.need('do')
+        let level = this.level, unwind = 0
+        while (level && s.tag[this.block[level]] !== target) {
+          if (s.tag[this.block[level]] === Tag.For) unwind++
+          level--
+        }
+        if (!level) s.fail('Syntax', 'unmatched loop exit', t)
+        this.statement(Tag.Exit, t, this.block[level], unwind + Number(target === Tag.For))
+      } else {
+        this.need(s.c[this.proc] ? 'function' : 'sub')
+        this.statement(Tag.Exit, t, this.proc)
+      }
+    } else if (this.eat('end')) {
+      if (this.eat('select')) {
+        const last = this.pop(Tag.Case, t)
+        s.jump[s.b[last]] = s.jump[last] = this.statement(Tag.EndSelect, t)
+      } else if (this.eat('if')) {
+        const prev = this.pop(Tag.If, t)
+        s.jump[prev] = this.statement(Tag.EndIf, t)
+      } else {
+        if (this.level) s.fail('Syntax', 'unclosed block', t)
+        this.need(s.c[this.proc] ? 'function' : 'sub')
+        s.jump[this.proc] = this.statement(Tag.End, t, this.proc)
+        this.proc = 0
+      }
+    } else if (this.eat('msgbox')) {
+      this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
+    } else {
+      if (['on', 'goto', 'set', 'static', 'with', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      const call = this.eat('call')
+      const target = this.expression(true)
+      if (!call && this.eat('=')) {
+        if (s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'assignment target', t)
+        this.statement(Tag.Assign, t, target, this.expression())
+      } else {
+        if (s.tag[target] !== Tag.Call && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member)
+          s.fail('Unsupported', 'statement', t)
+        this.statement(Tag.Invoke, t, target)
+      }
+    }
+  }
+
+  // Discard the entire parser on any error. Binding and interpretation are
+  // separate phases. A syntactically valid call does not imply permission.
+  module(source: Uint8Array) {
+    const s = this.s
+    this.t = lex(s, source)
+    let declarations = false, explicit = false, attribute = false
+    while (s.type[this.t] !== Token.End) {
+      if (this.proc) this.line()
+      else if (!declarations && !attribute && !explicit && this.eat('attribute')) {
+        this.need('vb_name')
+        this.need('=')
+        if (s.type[this.t] !== Token.Text) s.fail('Syntax', 'module name', this.t)
+        attribute = true
+        this.t++
+      } else if (!declarations && !explicit && this.eat('option')) {
+        this.need('explicit')
+        explicit = true
+      } else {
+        declarations = true
+        this.declaration()
+      }
+      if (s.type[this.t] !== Token.Line) s.fail('Unsupported', 'trailing syntax', this.t)
+      this.t++
+    }
+    if (this.proc) s.fail('Syntax', 'unterminated procedure', this.t)
+    return s
+  }
+}

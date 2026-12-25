@@ -2354,7 +2354,7 @@ export const CATALOGUE: readonly CatalogueRow[] = Object.freeze([
   row({ id: 'build:smartart', kind: 'behaviour', uiName: 'SmartArt build (fallback drawing)', implementation: 'transform', status: 'approximate', stage: 1 }),
   row({ id: 'build:fallback', kind: 'behaviour', uiName: 'Fallback picture / card animation', implementation: 'transform', status: 'approximate', stage: 1 }),
   row({ id: 'media:codec', kind: 'behaviour', uiName: 'Unavailable media codec (poster / silent no-op)', implementation: 'stand-in', status: 'approximate', stage: 2, lookalike: 'poster picture, or silence' }),
-  row({ id: 'never:macro', kind: 'behaviour', uiName: 'VBA / program execution', implementation: 'stand-in', status: 'never', stage: 1 }),
+  row({ id: 'never:automatic-macro', kind: 'behaviour', uiName: 'Automatic macro or external program execution', implementation: 'stand-in', status: 'never', stage: 1 }),
   row({ id: 'never:ole', kind: 'behaviour', uiName: 'OLE activation', implementation: 'stand-in', status: 'never', stage: 1 }),
   row({ id: 'never:recorded', kind: 'behaviour', uiName: 'Recorded ink / narration beyond stored timing', implementation: 'stand-in', status: 'never', stage: 1 }),
 ])
