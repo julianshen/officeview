@@ -5,9 +5,9 @@
  * its ink adds the font's MathLeading above and nothing below. Each case is a reference line, the equation's line and
  * a reference line; the numbers are Word's baseline distances in pt.
  *
- * The bare fraction and the integral with limits were captured again on 2026-12-25, at 10, 12, 24 and 48 pt (Word for
+ * The fractions and the integral with limits were captured again on 2026-12-25, at 10, 12, 24 and 48 pt (Word for
  * Mac's PDF, positions read from the file, which rounds them to 0.24 pt, so a distance can be 0.24 pt off either way).
- * Their first 12 pt numbers (15.25 above the fraction, 15.5 below the integral) were up to 0.6 pt off (issue 163).
+ * Two of their first 12 pt numbers (15.25 above the bare fraction, 15.5 below the integral) were up to 0.6 pt off (issue 163).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -50,7 +50,8 @@ async function pitches(equation: string, sizePt = 12): Promise<[number, number]>
 const near = (ours: number, word: number, tolerance = 0.35) => expect(Math.abs(ours - word), `ours ${ours.toFixed(2)} pt, Word ${word} pt`).toBeLessThan(tolerance)
 
 describe('a line holding an inline equation, as Word sets it', () => {
-  const fraction = frac(mr('a'), mr('b')), integral = nary('∫', mr('0'), mr('1'), mr('x'))
+  const fraction = frac(mr('a'), mr('b')), inParens = `<m:d><m:e>${fraction}</m:e></m:d>`
+  const integral = nary('∫', mr('0'), mr('1'), mr('x'))
   const cases: Array<[string, string, number, number]> = [
     ['a plain letter', mr('x'), 14.75, 14.0],
     ['a subscript', sub(mr('x'), mr('i')), 14.75, 14.0],
@@ -58,7 +59,7 @@ describe('a line holding an inline equation, as Word sets it', () => {
     ['a superscript on a capital', sup(mr('H'), mr('2')), 15.0, 14.0],
     ['an integral with limits', integral, 15.84, 15.84],
     ['a fraction', fraction, 15.84, 18.24],
-    ['a fraction in parentheses', `<m:d><m:e>${fraction}</m:e></m:d>`, 16.0, 18.25],
+    ['a fraction in parentheses', inParens, 16.0, 18.25],
     ['a capital under a bar', `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${mr('H')}</m:e></m:bar>`, 16.0, 14.25],
     ['a limit', `<m:limLow><m:e>${mr('lim')}</m:e><m:lim>${mr('x→0')}</m:lim></m:limLow>`, 14.75, 19.25],
   ]
@@ -74,6 +75,9 @@ describe('a line holding an inline equation, as Word sets it', () => {
     ['a fraction', fraction, 10, 12.96, 15.36],
     ['a fraction', fraction, 24, 31.44, 36.48],
     ['a fraction', fraction, 48, 62.88, 73.44],
+    ['a fraction in parentheses', inParens, 10, 13.2, 15.36],
+    ['a fraction in parentheses', inParens, 24, 32.16, 36.72],
+    ['a fraction in parentheses', inParens, 48, 64.08, 73.44],
     ['an integral with limits', integral, 10, 13.44, 13.2],
     ['an integral with limits', integral, 24, 31.92, 31.68],
     ['an integral with limits', integral, 48, 63.84, 63.6],

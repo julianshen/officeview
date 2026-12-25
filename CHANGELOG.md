@@ -44,6 +44,7 @@ in git history.
 ### Fixed
 
 - The page viewer now attributes a delayed navigation event to the controller while `goTo` is still waiting for that page.
+- **Brackets in equations no longer grow too tall in large text.** The amount a growing bracket may fall short of its content was a fixed 5 pt, right only near 12 pt. It now scales with the text, as Word's does: the line above an inline (a/b) was 2.8 pt too tall at 24 pt and 5.9 pt at 48 pt.
 
 ## [0.14.0] - 2026-12-25
 
