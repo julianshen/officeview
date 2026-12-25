@@ -16,10 +16,13 @@ external automation, file changes or server execution. This step changes no host
   to the nearest ten-thousandth, with even ties. Locale-dependent conversion from strings is excluded.
 - Allow unary signs, Abs, addition, subtraction, multiplication and comparisons of Currency with Currency
   or Long. Allow matching numeric Case literals. Scale the full product once, with even ties at four places.
+  Before testing the first clause, require every literal (including both range endpoints) to be
+  comparable with the selector. A Long selector may use both Currency and Double literals.
   A Long widens exactly. Reject mixed Double arithmetic, division, implicit conversion from Currency to other
   declared types, and non-numeric operands. Use an explicit `CCur` on a worksheet input before arithmetic.
 - [VBA Round](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/round-function)
-  takes Currency and optionally a Long from zero through four. The default is zero. The result stays Currency.
+  takes Currency and optionally a Long from zero through four. Negative places produce a runtime
+  error. More than four places are unsupported. The default is zero. The result stays Currency.
   Use [round to even](https://learn.microsoft.com/en-us/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/98152b5a-4d86-4acb-b875-66cb1f49433e)
   for both signs. Worksheet ROUND and generalized floating-point rounding are outside this step.
 - Return only numeric worksheet values. Before publishing any write or UDF result, convert it back to

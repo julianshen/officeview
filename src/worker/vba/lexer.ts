@@ -76,8 +76,8 @@ export function lex(s: Syntax, source: Uint8Array) {
       const currency = i < end && data[i] === 64 // numeric @ suffix
       if (currency) i++
       const t = emit(currency ? Token.Currency : Token.Number, from)
-      if (currency && i - wholeEnd > 6) s.fail('Unsupported', 'Currency scale', t)
       if (i - from > 64) s.fail('Limit', 'numeric literal', t)
+      if (currency && i - wholeEnd > 6) s.fail('Unsupported', 'Currency scale', t)
       continue
     }
     if (ch === 34) {

@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1 acceptance workbooks (Select Case). Expected values were written from the
+// D1 and D2 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'F1' | 'F2' | 'F3'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'F1' | 'F2' | 'F3' | 'F4'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -178,6 +178,51 @@ const approval: Workflow = {
 }
 const request = (ok: boolean, code: string): Cells => ({ A1: 'Approved', B1: 'Code', C1: 'Status', D1: 'Batch', A2: ok, B2: code, C2: 'Stale', D2: true })
 
+const invoice: Workflow = {
+  workflow: 'B4', entry: 'InvoiceTax', target: { button: 'Invoice tax' },
+  source: lines(
+    'Sub InvoiceTax()',
+    'Dim price As Currency',
+    'Dim qty As Currency',
+    'Dim net As Currency',
+    'Dim rate As Currency',
+    'Dim tax As Currency',
+    'Dim total As Currency',
+    'price = CCur(Range("A2").Value)',
+    'qty = CCur(Range("B2").Value)',
+    'net = price * qty',
+    'If net >= 1000@ Then',
+    'rate = 0.1@',
+    'Else',
+    'rate = 0.07@',
+    'End If',
+    'tax = Round(net * rate, 2)',
+    'total = net + tax + 15',
+    'Range("C2").Value = tax',
+    'Range("D2").Value = total',
+    'Range("E2").Value = total - 50@',
+    'End Sub',
+  ),
+}
+const invoiceInput = (price: number, qty: number): Cells => ({ A2: price, B2: qty, C2: -1, D2: -1, E2: -1, F2: 7 })
+
+const fee: Workflow = {
+  workflow: 'F4', entry: 'InvoiceFee', target: { cell: 'B2' }, formulas: { B2: 'InvoiceFee(A2)', C2: 'A2+B2' },
+  source: lines(
+    'Function InvoiceFee(ByVal qty As Double) As Currency',
+    'Dim units As Currency',
+    'Dim fee As Currency',
+    'units = CCur(qty)',
+    'fee = Round(units * 0.125@, 2)',
+    'If Abs(units) >= 10@ Then',
+    'fee = fee - 1',
+    'End If',
+    'InvoiceFee = fee',
+    'End Function',
+  ),
+}
+const feeInput = (qty: number): Cells => ({ A2: qty, B2: -1, C2: -99, D2: 5 })
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -205,6 +250,22 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(approval, 'both-true', request(true, 'True'), { C2: 'True' }),
   define(approval, 'both-false', request(false, 'Other'), { C2: 'False' }),
   define(approval, 'mismatch', request(false, 'True'), { C2: 'Mismatch' }),
+
+  define(invoice, 'bulk-tie-down', invoiceInput(200.01, 5), { C2: 100, D2: 1115.05, E2: 1065.05 }),
+  define(invoice, 'bulk-tie-up', invoiceInput(200.03, 5), { C2: 100.02, D2: 1115.17, E2: 1065.17 }),
+  define(invoice, 'threshold', invoiceInput(200, 5), { C2: 100, D2: 1115, E2: 1065 }),
+  define(invoice, 'small-tie-even', invoiceInput(175.1, 5), { C2: 61.28, D2: 951.78, E2: 901.78 }),
+  define(invoice, 'small-tie-odd', invoiceInput(166.5, 5), { C2: 58.28, D2: 905.78, E2: 855.78 }),
+  define(invoice, 'credit-tie-even', invoiceInput(-175.1, 5), { C2: -61.28, D2: -921.78, E2: -971.78 }),
+  define(invoice, 'credit-tie-odd', invoiceInput(-166.5, 5), { C2: -58.28, D2: -875.78, E2: -925.78 }),
+
+  define(fee, 'tie-even-down', feeInput(1), { B2: 0.12 }),
+  define(fee, 'tie-even-up', feeInput(3), { B2: 0.38 }),
+  define(fee, 'tie-six', feeInput(5), { B2: 0.62 }),
+  define(fee, 'tie-eight', feeInput(7), { B2: 0.88 }),
+  define(fee, 'bulk', feeInput(10), { B2: 0.25 }),
+  define(fee, 'credit-tie', feeInput(-3), { B2: -0.38 }),
+  define(fee, 'credit-bulk', feeInput(-11), { B2: -2.38 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

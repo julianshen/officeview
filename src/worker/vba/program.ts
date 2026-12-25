@@ -1,10 +1,11 @@
+import { currencyLiteral } from './currency'
 import { LIMIT, Syntax, Tag } from './syntax'
-import { scalar } from './scalars'
+import { Kind, numberKind, scalar } from './scalars'
 
 export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
-const builtins = new Map([['abs', 1], ['int', 1], ['fix', 1], ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1]])
+const builtins = new Map([['abs', 1], ['ccur', 1], ['round', 1], ['int', 1], ['fix', 1], ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1]])
 export interface Adapter {
   // A declared identifier must never silently acquire a host capability.
   reserves(name: string): boolean
@@ -116,10 +117,16 @@ export class Program {
   private caseLiteral(start: number, test: number, id: number) {
     const s = this.s, literal = s.tag[id] === Tag.Unary ? s.a[id] : id
     const tag = s.tag[literal], t = s.token[literal]
-    // Validate even a later clause that would never be visited. Numbers
-    // share a comparison domain, with exact Long to Double widening.
-    if (s.flags[start] && s.flags[start] !== tag) s.fail('Unsupported', 'mixed Case literals', t)
-    s.flags[start] = tag
+    // Intersect permitted selector kinds across *all* clauses. A Long
+    // matches both Currency and Double, which cannot match each other.
+    const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
+      tag === Tag.Text ? Kind.String : Kind.Boolean
+    let permitted = 1 << kind
+    if (kind === Kind.Long) permitted |= (1 << Kind.Currency) | (1 << Kind.Double)
+    if (kind === Kind.Currency || kind === Kind.Double) permitted |= 1 << Kind.Long
+    if (s.flags[start]) permitted &= s.flags[start]
+    if (!permitted) s.fail('Unsupported', 'mixed Case literals', t)
+    s.flags[start] = permitted
     if (tag === Tag.Number && Number(s.raw(t)) > Number.MAX_SAFE_INTEGER) s.fail('Unsupported', 'numeric precision', t)
     this.expression(test, id)
   }
@@ -167,7 +174,7 @@ export class Program {
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
-      if (tag === Tag.Currency) s.fail('Unsupported', 'Currency literal', t)
+      if (tag === Tag.Currency) currencyLiteral(s, t)
       let count = 0
       const argument = (a: number) => {
         if (count >= args.length) s.fail('Limit', 'arguments', t)
@@ -193,7 +200,7 @@ export class Program {
             this.callee[id] = proc
           } else if (name === 'msgbox') {
             if (!invoke || this.pure || s.c[this.proc] || count !== 1) s.fail('Forbidden', 'MsgBox context', nt)
-          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3)))
+          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3) && !(name === 'round' && count === 2)))
             s.fail('Unsupported', 'built-in signature', nt)
         } else {
           if (!this.adapter || this.pure) s.fail('Unsupported', 'unbound member', nt)

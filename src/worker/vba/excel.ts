@@ -141,6 +141,9 @@ export class Excel implements Adapter {
     for (let row = r; row <= lastRow; row++) for (let col = c; col <= lastCol; col++) {
       const id = this.locate(cellKey(sheet, row, col), t)
       if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
+      // Worksheet cells expose numbers on readback, never raw Currency slots.
+      if (slot >= 0 && this.v.type[slot] === Kind.Currency)
+        this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
       if (this.flags[id] !== 4) {
         if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
         this.dirty[this.changes++] = id

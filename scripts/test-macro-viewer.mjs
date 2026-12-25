@@ -181,8 +181,21 @@ try {
   await verify(7,10)
   await button('Reset to saved values').click()
   await verify(5,10)
+  await switchTo('normal')
+  await button('Review macro for Submit').click()
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  for (const [name, error] of [['TooLarge', /MacroRuntimeError .*overflow/], ['Lossy', /MacroUnsupportedError .*numeric precision/]]) {
+    await menu.selectOption({ label: 'Book.' + name })
+    await button('Run once').click()
+    await page.getByText(error).waitFor()
+    assert.equal(await page.getByText(/Macro message: discard/).count(), 0)
+    await verify(7,10)
+  }
+  await button('Reset to saved values').click()
+  await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 18)
+  assert.equal(workflows.length, 32)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -210,7 +223,7 @@ try {
     await confirm.waitFor()
     assert.ok((await page.getByLabel('Manual Excel macros').innerText()).includes('Book.' + entry))
     assert.equal(requests.length, count)
-    if (id === 'B1-code-a' || id === 'F1-9') {
+    if (id === 'B1-code-a' || id === 'F1-9' || id === 'B4-bulk-tie-down' || id === 'F4-tie-even-down') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()
