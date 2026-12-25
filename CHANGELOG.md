@@ -42,6 +42,14 @@ in git history.
 
 ### Fixed
 
+- **Precision Paper chrome: seven fixes (#238).**
+  - The spine's thumbnails follow the document: switching to another document, or re-making the pages (a watermark), repaints them. They were kept from the first document.
+  - The docked spine's room is the viewer wrapper's left padding, not a margin on the pages container, so a host `style` with `width: '100%'` no longer pushes the pages off the right edge and a host `margin` no longer puts the spine over them.
+  - A match under the Find card is scrolled to below it, and counts as out of view until it is. Escape or the card's close button now closes the card only: Find keeps its query and matches, and the card comes back with a new query or Ctrl/Cmd+F.
+  - A primary button's hover follows the accent it has: 20% darker than `--ov-color-accent`, or the new `--ov-color-accent-hover`. A host that set only `--ov-color-accent` got the default accent's dark red.
+  - Presenter View takes the viewer's accent: its own theme root reset it to the default.
+  - `<OfficeAssistant>` beside a viewer (not inside it) follows that viewer's theme and accent, the reader's Appearance choice included, and has `accent` and `customAccent` props.
+  - A long unbroken title wraps inside its tooltip.
 - The page viewer now attributes a delayed navigation event to the controller while `goTo` is still waiting for that page.
 
 ## [0.14.0] - 2026-12-25

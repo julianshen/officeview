@@ -91,7 +91,7 @@ afterEach(() => {
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)) }
 
-interface ShowOpts { watermark?: WatermarkOptions; protect?: { copy?: boolean; print?: boolean }; retry?: (o?: PresentFullscreenOptions) => Promise<'entered' | 'refused'>; fullscreen?: 'entered' | 'refused' }
+interface ShowOpts { accent?: { key: string; custom?: string }; watermark?: WatermarkOptions; protect?: { copy?: boolean; print?: boolean }; retry?: (o?: PresentFullscreenOptions) => Promise<'entered' | 'refused'>; fullscreen?: 'entered' | 'refused' }
 async function show(doc: PptxDocument, popup: Window | null | undefined, o: ShowOpts = {}) {
   // The viewer's theme root carries the protection policy (spec 6.3), the host sits beside the page region.
   const themeRoot = document.createElement('div')
@@ -100,6 +100,7 @@ async function show(doc: PptxDocument, popup: Window | null | undefined, o: Show
   region.setAttribute('data-officeview-root', '')
   if (o.protect?.copy === false) region.style.userSelect = 'none'
   if (o.protect?.print === false) themeRoot.setAttribute('data-ov-print', 'false')
+  if (o.accent) { themeRoot.setAttribute('data-ov-accent', o.accent.key); if (o.accent.custom) themeRoot.style.setProperty('--ov-accent', o.accent.custom) }
   const host = document.createElement('div')
   host.tabIndex = -1
   themeRoot.append(region, host)
@@ -186,6 +187,23 @@ describe('Presenter View (S2-5)', () => {
     await step(r.s)
     expect(q(pdoc, '[data-officeview-presenter-next]').getAttribute('aria-label')).toBe('Next: end of slide show')
     r.s.exit()
+  })
+
+  it('the Presenter View section, a theme root of its own, carries the viewer\'s accent (issue #238)', async () => {
+    const named = fakePopup()
+    await show(await deck(), named, { accent: { key: 'blue' } })
+    const view = q(named.document, '[data-officeview-presenter-view]')
+    // its own root, always dark: without the attribute it would reset the accent to the default
+    expect([view.hasAttribute('data-ov-theme-root'), view.getAttribute('data-ov-theme'), view.getAttribute('data-ov-accent')]).toEqual([true, 'dark', 'blue'])
+    expect(view.style.getPropertyValue('--ov-accent')).toBe('')
+    const custom = fakePopup()
+    await show(await deck(), custom, { accent: { key: 'custom', custom: '#336699' } })
+    const own = q(custom.document, '[data-officeview-presenter-view]')
+    expect([own.getAttribute('data-ov-theme'), own.getAttribute('data-ov-accent'), own.style.getPropertyValue('--ov-accent')]).toEqual(['dark', 'custom', '#336699'])
+    // no accent on the viewer: the window's own default
+    const plain = fakePopup()
+    await show(await deck(), plain)
+    expect(q(plain.document, '[data-officeview-presenter-view]').getAttribute('data-ov-accent')).toBe('red')
   })
 
   it('A+ and A- change the notes size; notes keep bullets and paragraph breaks', async () => {

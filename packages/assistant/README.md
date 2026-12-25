@@ -322,7 +322,9 @@ the show then covers the assistant until it ends.
 | `viewer` | `{ current: OfficeViewerHandle \| null }` | required | The viewer's ref. A different ref object starts a new conversation. |
 | `agent` | `Agent` | required | Your model call (see below). |
 | `placement` | `'floating' \| 'docked'` | `'floating'` | A pencil button and popover, or a docked panel. |
-| `theme` | `'light' \| 'dark' \| 'system'` | the nearest `data-ov-theme`, else `'system'` | The assistant's theme. |
+| `theme` | `'light' \| 'dark' \| 'system'` | the nearest ancestor's `data-ov-theme`, else the theme of the viewer beside it, else `'system'` | The assistant's theme. |
+| `accent` | `string` | the nearest ancestor's `data-ov-accent`, else the accent of the viewer beside it | The assistant's accent: one of the viewer's accent names, or `'custom'` with `customAccent`. |
+| `customAccent` | `string` | – | The colour for `accent="custom"`, as `#RRGGBB`. |
 | `title` | `string` | `'Assistant'` | The popover's or panel's heading; the input is labelled "Message to {title}". |
 | `placeholder` | `string` | `'Ask about this document'` | The input's placeholder. |
 | `limits` | `Partial<DocumentToolsLimits>` | | Passed to the tools (see Caps). Compared by value. |
@@ -472,7 +474,7 @@ Re-brand `--ov-assistant-body`, `--ov-assistant-ink` and `--ov-assistant-glove` 
 and the glove carries the ink on the bubble, so changing one alone can drop the contrast (the defaults are at least 6:1).
 `--ov-assistant-limb` and the accent sit on the host's surface and should keep 3:1 against it.
 
-Mounted inside a viewer, the assistant takes that viewer's accent (`data-ov-accent`, and a custom accent's colours) the way it takes its theme, so the cue marks, the send button and the focus rings match the viewer without any token being set.
+Without `theme` or `accent` props the assistant follows a viewer: the one it is mounted in, else the one beside it (the nearest viewer under any of its ancestors, which is the documented layout). It takes that viewer's theme and accent, a custom accent's colours included, and follows what the reader picks in the viewer's Appearance popover, so the cue marks, the send button and the focus rings match without any token being set.
 
 ### Accessibility
 

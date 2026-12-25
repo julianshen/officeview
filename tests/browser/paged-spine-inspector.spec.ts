@@ -83,7 +83,7 @@ test('375 px: the compact dock has no spine toggle', async ({ page }) => {
 })
 
 for (const width of [1400, 900]) {
-  test(`${width} px: the Find inspector is a 344 px card at the top right, clear of the paper's centre, and Escape clears Find and returns to its field`, async ({ page }) => {
+  test(`${width} px: the Find inspector is a 344 px card at the top right, clear of the paper's centre, and Escape closes it, keeps Find and returns to its field`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
     await open(page)
     const pageBefore = await box(page, `${REGION} canvas`)
@@ -111,10 +111,20 @@ for (const width of [1400, 900]) {
     await expect(rows.nth(2).getByRole('button')).toHaveAttribute('aria-current', 'true')
     await card.getByRole('button', { name: 'Next' }).click()
     await expect(rows.nth(3).getByRole('button')).toHaveAttribute('aria-current', 'true')
+    // Escape closes the card only: Find keeps its query, its matches and its place (issue #238)
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
     await expect(field).toBeFocused()
-    await expect(field).toHaveValue('')
+    await expect(field).toHaveValue('revenue')
+    // Ctrl/Cmd+F brings the card back for the same query, and so does a new query after the close button
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(card).toBeVisible()
+    await card.getByRole('button', { name: 'Close Find results' }).click()
+    await expect(card).toHaveCount(0)
+    await expect(field).toHaveValue('revenue')
+    await field.fill('support')
+    await expect(card).toBeVisible()
+    await expect(card.getByTestId('officeview-find-count')).toHaveText('150 matches')
   })
 }
 
@@ -192,4 +202,58 @@ test('a deck between 600 and 820 px: the dock and the zoom pill never overlap, a
     // nothing covers the dock's last control
     await page.locator('[data-testid="officeview-dock"] button').last().click({ trial: true, timeout: 5_000 })
   }
+})
+
+test('issue #238: a host width of 100% or a margin on the viewer keeps the pages beside the docked spine and inside the pane', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 })
+  await open(page, { width: '100%' })
+  await expect(page.getByRole('navigation', { name: 'Pages' })).toBeVisible()
+  let [s, r, bar, band] = [await box(page, SPINE), await box(page, REGION), await box(page, '[data-testid="officeview-toolbar"]'), await box(page, '[data-testid="officeview-status-slot"]')]
+  expect([s.x, s.width]).toEqual([0, 220])
+  expect([r.x, r.x + r.width]).toEqual([220, 1400])
+  // the chrome's own rows still span the pane
+  expect([bar.x, bar.width, band.x, band.width]).toEqual([0, 1400, 0, 1400])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1400)
+  await open(page, { margin: '0 24px' })
+  ;[s, r] = [await box(page, SPINE), await box(page, REGION)]
+  expect([s.x, s.width]).toEqual([0, 220])
+  expect([r.x, r.x + r.width]).toEqual([220 + 24, 1400 - 24])
+})
+
+test('issue #238: a host that sets only --ov-color-accent gets a primary hover in its own colour', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 })
+  await open(page)
+  await page.addStyleTag({ content: '[data-ov-theme-root]{--ov-color-accent:#0b5fa5}' })
+  await page.getByRole('searchbox', { name: 'Search document' }).fill('revenue')
+  const next = page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: 'Next' })
+  const channels = () => next.evaluate((el) => {
+    const c = document.createElement('canvas').getContext('2d')!
+    c.fillStyle = getComputedStyle(el).backgroundColor
+    c.fillRect(0, 0, 1, 1)
+    return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+  })
+  // polled: the button's colour is a 150 ms transition
+  await expect.poll(channels).toEqual([0x0b, 0x5f, 0xa5])
+  await next.hover()
+  // 20% darker than the host's blue, not the default accent's dark red
+  await expect.poll(channels).toEqual([9, 76, 132])
+  // a host's own hover token wins
+  await page.addStyleTag({ content: '[data-ov-theme-root]{--ov-color-accent-hover:#123456}' })
+  await expect.poll(channels).toEqual([0x12, 0x34, 0x56])
+})
+
+test('issue #238: a long unbroken file name wraps inside its tooltip', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 })
+  await page.route((url) => url.pathname.startsWith('/__fixtures/'), async (route) => route.fulfill({ body: Buffer.from(await doc), contentType: 'application/octet-stream' }))
+  const name = 'Quarterly_Financial_Report_2026_consolidated_final_v2_signed.docx'
+  await page.goto(`/src/debug/viewer-e2e.html?${new URLSearchParams({ src: `/__fixtures/${name}`, name: '1', theme: 'light' })}`)
+  await page.locator('[data-officeview-root] canvas').first().waitFor({ timeout: 60_000 })
+  await page.getByTestId('officeview-title').hover()
+  const tip = page.locator('[data-officeview-ui=tooltip]')
+  await expect(tip).toHaveText(name)
+  const m = await tip.evaluate((el) => ({ width: el.getBoundingClientRect().width, scroll: el.scrollWidth, client: el.clientWidth, height: el.getBoundingClientRect().height, fontSize: parseFloat(getComputedStyle(el).fontSize) }))
+  expect(m.width).toBeLessThanOrEqual(240)
+  expect(m.scroll).toBeLessThanOrEqual(m.client)
+  // more than one line of text
+  expect(m.height).toBeGreaterThan(m.fontSize * 2.4)
 })

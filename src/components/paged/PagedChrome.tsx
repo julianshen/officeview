@@ -27,7 +27,7 @@ import { FindInspector } from './FindInspector'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
 import { PageCharts } from './PageCharts'
 import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
-import { matchInView, useMatchReveal } from './useMatchReveal'
+import { matchInView, useMatchReveal, type Cover } from './useMatchReveal'
 import { useWordCount } from './useWordCount'
 
 export { PagedToolbar } from './PagedToolbar'
@@ -115,12 +115,21 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
   // VisibleChrome unmounts with showToolbar={false}.
   useTooltips(containerRef)
   const tracking = usePageTracking(containerRef, p.layout, p.transform, p.setTransform)
-  useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest)
+  // The Find card lies over the pages' top right corner: a match under it is not in view.
+  const [coverRev, setCoverRev] = useState(0)
+  const cover = (): Cover | null => {
+    const el = containerRef.current
+    const card = el?.closest('[data-ov-theme-root]')?.querySelector('[data-officeview-ui="find-inspector"]')
+    if (!el || !card) return null
+    const c = card.getBoundingClientRect(), r = el.getBoundingClientRect()
+    return c.bottom > r.top && c.left < r.right ? { left: c.left - r.left, bottom: c.bottom - r.top } : null
+  }
+  useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest, cover, coverRev)
   const { trackingRef } = p
   // Published in an effect, never during render, so a StrictMode remount restores it.
   useEffect(() => {
     if (!trackingRef) return
-    trackingRef.current = { ...tracking, inView: (m) => !!containerRef.current && matchInView(containerRef.current, p.layout, p.transform, m) }
+    trackingRef.current = { ...tracking, inView: (m) => !!containerRef.current && matchInView(containerRef.current, p.layout, p.transform, m, cover()) }
     return () => { trackingRef.current = null }
   })
   useEffect(() => { p.onTracking?.() }, [tracking.current])
@@ -180,7 +189,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
 
   const kind = kindOf(p.document)
   return <>
-    {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} />}
+    {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
     <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
     <div data-ov-print-notice="" data-officeview-chrome=""
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
@@ -195,7 +204,11 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
 // The headless print/guard service never mounts the word counter. Hiding the
 // toolbar unmounts this subtree and runs its cleanup. Page tracking and match
 // reveal stay in PagedChrome, which the visible viewer mounts either way.
-function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void }): ReactElement {
+function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void; onCoverChange(): void }): ReactElement {
+  // The Find card can be closed without ending Find: it stays away for that query, and comes back with a new
+  // query or with Ctrl/Cmd+F.
+  const [closedFor, setClosedFor] = useState<string | null>(null)
+  useEffect(() => { if (p.focusSearchRequest) setClosedFor(null) }, [p.focusSearchRequest])
   // The Find inspector lists matches a render behind: bringing the active match into view never waits on the list.
   const listed = useDeferredValue(p.search?.matches ?? NO_MATCHES)
   const listedActive = useDeferredValue(p.search?.active ?? -1)
@@ -248,12 +261,14 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         showZoom={p.showZoom}
         focusSearchRequest={p.focusSearchRequest}
         onEscapeToDocument={() => containerRef.current?.focus()}
+        onFindShortcut={() => setClosedFor(null)}
+        overSpine={p.spine?.docked}
       />
       {p.spine?.shown && p.spine.slot && createPortal(
         <Spine pages={p.pages} kind={kind} current={current} onGo={go} overlay={!p.spine.docked}
           onEscape={p.spine.docked ? undefined : () => { p.spine!.close(); containerRef.current?.closest('[data-ov-theme-root]')?.querySelector<HTMLElement>('[data-ov-control="spine"]')?.focus() }} />,
         p.spine.slot)}
-      {search && !p.compact && search.query.trim() !== '' && (
+      {search && !p.compact && search.query.trim() !== '' && closedFor !== search.query && (
         <FindInspector
           top={PAGED_TOOLBAR_HEIGHT.regular + 12}
           kind={kind}
@@ -264,7 +279,8 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
           onPick={(i) => search.setActive(() => i)}
           onPrev={() => search.setActive((c) => stepMatch(search.matches, c, -1))}
           onNext={() => search.setActive((c) => stepMatch(search.matches, c, 1))}
-          onClose={() => { search.onQuery(''); search.inputRef.current?.focus() }}
+          onClose={() => { setClosedFor(search.query); search.inputRef.current?.focus() }}
+          onResize={p.onCoverChange}
         />
       )}
       {p.statusSlot && createPortal(<PagedStatus kind={kind} current={current} total={total} words={words} band={p.wide ? 'pill' : 'line'} />, p.statusSlot)}

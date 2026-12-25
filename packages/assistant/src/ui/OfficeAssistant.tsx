@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import type { OfficeViewerHandle } from 'officeview'
 import type { DocumentToolsLimits } from '../types'
@@ -19,8 +19,15 @@ export interface OfficeAssistantProps {
   agent: Agent
   /** `floating` (default): a pencil button in the bottom-right of the nearest positioned ancestor, opening a popover. `docked`: a column that fills its container's height. */
   placement?: AssistantPlacement
-  /** The assistant's own theme. Without it, the nearest ancestor's `data-ov-theme`, else `system`. */
+  /** The assistant's own theme. Without it, the nearest ancestor's `data-ov-theme`, else the theme of the viewer beside it, else `system`. */
   theme?: AssistantTheme
+  /**
+   * The assistant's own accent: one of the viewer's accent names, or `custom` with `customAccent`. Without it, the
+   * accent of the nearest ancestor that has one, else of the viewer beside it (the reader's own choice included).
+   */
+  accent?: string
+  /** The colour for `accent="custom"`, as `#RRGGBB`. */
+  customAccent?: string
   title?: string
   placeholder?: string
   /** Passed to the tools; compared by value. */
@@ -65,52 +72,79 @@ function noSubscription(): () => void {
   return () => undefined
 }
 
-/** Follows the nearest themed ancestor of `node` while `own` is unset. */
+/**
+ * The element whose `attr` the assistant follows: the nearest ancestor that carries it (an assistant mounted inside a
+ * viewer or a themed container), else the viewer beside it, which is the nearest viewer root under any ancestor.
+ * A viewer's wrapper carries `data-ov-instance`; the assistant's own theme roots do not.
+ */
+function followed(node: Element, attr: string): HTMLElement | null {
+  const above = node.parentElement?.closest<HTMLElement>(`[${attr}]`)
+  if (above) return above
+  for (let p = node.parentElement; p; p = p.parentElement) {
+    const beside = p.querySelector<HTMLElement>(`[data-ov-theme-root][data-ov-instance][${attr}]`)
+    if (beside) return beside
+  }
+  return null
+}
+
+/**
+ * Runs `read` with the element `followed` finds now, and again whenever that element's `attrs` change or the page's
+ * tree changes which element it is (a viewer that mounts later, or is replaced).
+ */
+function follow(node: Element, attr: string, attrs: string[], read: (host: HTMLElement | null) => void): () => void {
+  let host: HTMLElement | null = null
+  const watch = typeof MutationObserver === 'function' ? new MutationObserver(() => read(host)) : null
+  const find = () => {
+    // A followed element that is still in the page stays the one: the search runs only while there is none.
+    if (host?.isConnected) return
+    host = followed(node, attr)
+    watch?.disconnect()
+    if (host) watch?.observe(host, { attributes: true, attributeFilter: attrs })
+    read(host)
+  }
+  find()
+  const tree = typeof MutationObserver === 'function' ? new MutationObserver(find) : null
+  tree?.observe(node.ownerDocument.body, { childList: true, subtree: true })
+  return () => { watch?.disconnect(); tree?.disconnect() }
+}
+
+/** Follows the theme of the nearest themed ancestor, else of the viewer beside the assistant, while `own` is unset. */
 function useInheritedTheme(node: { readonly current: Element | null }, own: AssistantTheme | undefined): AssistantTheme | undefined {
   const [inherited, setInherited] = useState<AssistantTheme | undefined>(undefined)
   useClientLayoutEffect(() => {
-    if (own !== undefined) return undefined
-    const host = node.current?.parentElement?.closest('[data-ov-theme]') ?? null
-    const read = () => {
+    const el = node.current
+    if (own !== undefined || !el) return undefined
+    return follow(el, 'data-ov-theme', ['data-ov-theme'], (host) => {
       const value = host?.getAttribute('data-ov-theme') ?? undefined
       setInherited(value !== undefined && THEMES.includes(value) ? (value as AssistantTheme) : undefined)
-    }
-    read()
-    if (!host || typeof MutationObserver !== 'function') return undefined
-    const observer = new MutationObserver(read)
-    observer.observe(host, { attributes: true, attributeFilter: ['data-ov-theme'] })
-    return () => observer.disconnect()
+    })
   }, [node, own])
   return own ?? inherited
 }
 
-/** The accent an assistant takes from the nearest ancestor that has one: its key and, for a custom accent, its inline tiers. */
+/** The accent an assistant shows: its key and, for a custom accent, its inline tiers. */
 export interface InheritedAccent { readonly key?: string; readonly style?: Record<string, string> }
 const ACCENT_VARS = ['--ov-accent', '--ov-accent-signal'] as const
 const NO_ACCENT: InheritedAccent = {}
 
 /**
- * Follows the accent of the nearest ancestor with `data-ov-accent` (a viewer the assistant is mounted in). The
- * assistant is its own theme root, so without this it would always draw the default accent.
+ * The assistant's accent: its own `accent` prop, else the accent of the nearest ancestor that has one, else that of
+ * the viewer beside it (what the reader picked in its Appearance popover included). The assistant is its own theme
+ * root, so without this it would always draw the default accent.
  */
-function useInheritedAccent(node: { readonly current: Element | null }): InheritedAccent {
+function useInheritedAccent(node: { readonly current: Element | null }, own: string | undefined, ownCustom: string | undefined): InheritedAccent {
   const [accent, setAccent] = useState<InheritedAccent>(NO_ACCENT)
   useClientLayoutEffect(() => {
-    const host = node.current?.parentElement?.closest<HTMLElement>('[data-ov-accent]') ?? null
-    if (!host) return undefined
-    const read = () => {
-      const key = host.getAttribute('data-ov-accent') ?? undefined
+    const el = node.current
+    if (own !== undefined || !el) return undefined
+    return follow(el, 'data-ov-accent', ['data-ov-accent', 'style'], (host) => {
+      const key = host?.getAttribute('data-ov-accent') ?? undefined
       const style: Record<string, string> = {}
-      for (const name of ACCENT_VARS) { const value = host.style.getPropertyValue(name); if (value) style[name] = value }
+      if (host) for (const name of ACCENT_VARS) { const value = host.style.getPropertyValue(name); if (value) style[name] = value }
       setAccent((was) => (was.key === key && JSON.stringify(was.style ?? {}) === JSON.stringify(style) ? was : { ...(key ? { key } : {}), ...(Object.keys(style).length ? { style } : {}) }))
-    }
-    read()
-    if (typeof MutationObserver !== 'function') return undefined
-    const observer = new MutationObserver(read)
-    observer.observe(host, { attributes: true, attributeFilter: ['data-ov-accent', 'style'] })
-    return () => observer.disconnect()
-  }, [node])
-  return accent
+    })
+  }, [node, own])
+  return useMemo(() => (own === undefined ? accent : { key: own, ...(own === 'custom' && ownCustom ? { style: { '--ov-accent': ownCustom } } : {}) }), [own, ownCustom, accent])
 }
 
 function Message({ message }: { message: SessionMessage }) {
@@ -211,7 +245,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const logRef = useRef<HTMLDivElement>(null)
   useAssistantStyles(rootRef)
   const themeValue = useInheritedTheme(rootRef, theme) ?? 'system'
-  const accent = useInheritedAccent(rootRef)
+  const accent = useInheritedAccent(rootRef, props.accent, props.customAccent)
 
   const floating = placement === 'floating'
   const [ownOpen, setOwnOpen] = useState(false)

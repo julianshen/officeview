@@ -976,13 +976,16 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // The pages container's style: a themed backdrop (a host background prop
   // wins); zoomed, we own the pan and the container never scrolls; with copy
   // off there is no DOM text, so the browser's selection gesture is blocked.
+  // A docked spine's room is the wrapper's left padding (the host's `style` lands on the pages container and cannot
+  // undo it); the chrome's own full-width rows reach back over it.
+  const room = spine.docked ? SPINE_WIDTH : undefined, over = room && -room
   return (
-    <div ref={wrapperRef} {...themeRootProps(theme, instance, accent)} style={accentVars(accent, customAccent)} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
+    <div ref={wrapperRef} {...themeRootProps(theme, instance, accent)} style={{ ...accentVars(accent, customAccent), paddingLeft: room }} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
       data-ov-print={allowPrint} onKeyDown={onKeyDown}>
       {/* The lazy chrome also owns printing with showToolbar=false (if its
           chunk fails, pages render without chrome, Find or print). Fixed
           placeholders reserve visible chrome without shifting pages (§6.10). */}
-      <Suspense fallback={showToolbar && <div data-testid="officeview-toolbar-placeholder" className={SLOT} style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'] }} />}>
+      <Suspense fallback={showToolbar && <div data-testid="officeview-toolbar-placeholder" className={SLOT} style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'], marginLeft: over }} />}>
         <PagedChrome {...chrome} />
       </Suspense>
       <div
@@ -1009,7 +1012,6 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
           padding: PAD,
           minHeight: 0,
           flex: '1 1 auto',
-          marginLeft: spine.docked ? SPINE_WIDTH : undefined,
           position: 'relative',
           boxSizing: 'border-box',
           cursor: zoomed ? 'grab' : 'auto',
@@ -1044,11 +1046,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
         </div>
       </div>
       {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
-          slide show and hosts find it there) and makes room with a margin while the spine is docked. */}
+          slide show and hosts find it there); the wrapper's left padding is the docked spine's room. */}
       {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
-      {notice && <div role="alert" data-officeview-notice="" className="ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5">{notice}</div>}
+      {notice && <div role="alert" data-officeview-notice="" style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{notice}</div>}
       {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
-      {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
+      {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ marginLeft: over, height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />
     </div>
   )

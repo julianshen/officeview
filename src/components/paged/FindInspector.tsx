@@ -2,7 +2,7 @@
  * The Find inspector (Precision Paper §3, §6.1): a floating card at the top
  * right of the pages, shown while the identity bar's Find holds a query. It
  * lists the matches by page and steps through them. Escape or its close
- * button clears the query and returns focus to the Find field.
+ * button closes the card (Find keeps its query) and returns focus to the Find field.
  *
  * A match's line of text is shown only when the caller provides `snippet`
  * (copy allowed): with copy off no document text reaches the DOM, and a match
@@ -31,7 +31,10 @@ export interface FindInspectorProps {
   onPick(index: number): void
   onPrev(): void
   onNext(): void
+  /** Closes the card; Find keeps its query and its matches. */
   onClose(): void
+  /** The card's box changed, or the card went away. */
+  onResize?(): void
 }
 
 /** The line's text around the match, trimmed to a readable length. */
@@ -41,8 +44,18 @@ function excerpt(text: string, start: number): string {
   return `${from > 0 ? '…' : ''}${cut}${from + 72 < text.length ? '…' : ''}`
 }
 
-export function FindInspector({ top, kind, matches, active, indexing, snippet, onPick, onPrev, onNext, onClose }: FindInspectorProps): ReactElement {
+export function FindInspector({ top, kind, matches, active, indexing, snippet, onPick, onPrev, onNext, onClose, onResize }: FindInspectorProps): ReactElement {
   const list = useRef<HTMLDivElement | null>(null)
+  const card = useRef<HTMLElement | null>(null)
+  const resized = useRef(onResize)
+  resized.current = onResize
+  useLayoutEffect(() => {
+    const el = card.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => resized.current?.())
+    ro.observe(el)
+    return () => { ro.disconnect(); resized.current?.() }
+  }, [])
   const unit = kind === 'slides' ? 'Slide' : 'Page'
   const count = matches.length
   const first = Math.max(0, Math.min(active - Math.floor(WINDOW / 2), count - WINDOW))
@@ -62,6 +75,7 @@ export function FindInspector({ top, kind, matches, active, indexing, snippet, o
 
   return (
     <section
+      ref={card}
       role="region"
       aria-label="Find results"
       data-officeview-ui="find-inspector"

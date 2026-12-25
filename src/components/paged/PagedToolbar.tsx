@@ -18,7 +18,7 @@ import { Menu, MenuItem } from '../ui/menu'
 import { buttonCls, focusRing, iconButtonCls } from '../ui/kit'
 import { m } from 'motion/react'
 import { Presence, Tick, tick, useMotionProps } from '../motion/presets'
-import { PAGED_TOOLBAR_HEIGHT } from './metrics'
+import { PAGED_TOOLBAR_HEIGHT, SPINE_WIDTH } from './metrics'
 import { AppearanceMenu } from '../ui/appearance'
 import { DOCK, DOCK_DIVIDER, dockButton, dockReadout, ExtensionTag, IDENTITY_BAR, Mark, PILL, ViewOnly } from '../ui/chrome'
 import type { PagedKind } from './PagedStatus'
@@ -35,6 +35,10 @@ export interface PagedToolbarProps {
   zoom: number
   onZoomIn(): void
   onZoomOut(): void
+  /** The spine is docked: the wrapper is padded for it, and the bar reaches back over that room. */
+  overSpine?: boolean
+  /** Ctrl/Cmd+F was pressed inside the chrome (the toolbar focuses the Find field itself). */
+  onFindShortcut?(): void
   /** The zoom slider (a roomy pane only): zoom to a factor of the natural size, up to `maxZoom`. */
   onZoomTo?(zoom: number): void
   maxZoom?: number
@@ -306,11 +310,12 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
         if (!p.showSearch || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f') return
         e.preventDefault()
         setExpanded(true)
+        p.onFindShortcut?.()
         pendingFocus.current = 'search'
         const input = control('search')
         if (input) { input.focus(); (input as HTMLInputElement).select() }
       }}
-      style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'] }}
+      style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'], marginLeft: p.overSpine ? -SPINE_WIDTH : undefined }}
       className={`${IDENTITY_BAR} ${compact ? 'ov:gap-2 ov:px-3' : 'ov:gap-3 ov:px-4'}`}
     >
       {/* Identity: the mark, the file name and what kind of file it is. A compact Find takes the row. */}

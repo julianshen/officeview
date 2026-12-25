@@ -11,7 +11,7 @@
 import { useEffect, type RefObject } from 'react'
 
 const HOVER_DELAY_MS = 400
-const CARD = 'ov:fixed ov:z-30 ov:pointer-events-none ov:flex ov:flex-col ov:gap-0.5 ov:max-w-60 ov:rounded-item ov:bg-text ov:text-surface ov:text-xs ov:px-2 ov:py-1 ov:shadow-popover'
+const CARD = 'ov:fixed ov:z-30 ov:pointer-events-none ov:flex ov:flex-col ov:gap-0.5 ov:max-w-60 ov:wrap-anywhere ov:rounded-item ov:bg-text ov:text-surface ov:text-xs ov:px-2 ov:py-1 ov:shadow-popover'
 const KEYS = 'ov:font-(family-name:--ov-font-mono) ov:opacity-80'
 const STASH = 'data-ov-title'
 

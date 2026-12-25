@@ -127,8 +127,10 @@ The chrome has three parts:
   the spine puts no document text in the DOM.
 - **Find inspector**, a 344 px card at the top right while Find holds a query:
   the matches by page, Previous and Next. With `allowCopy={false}` a match
-  reads "Page 3, match 2" instead of its line of text. Esc clears Find and
-  returns to its field.
+  reads "Page 3, match 2" instead of its line of text. Esc or its close button
+  closes the card and returns to the Find field; Find keeps its query, and the
+  card comes back with a new query or Ctrl/Cmd+F. A match under the card is
+  scrolled to below it.
 - **Status pill** and **zoom pill**, at the band's left and right: the current
   page or slide and, for Word, RTF and ODT, a **word count** (body paragraphs,
   table cells, text boxes, footnotes and endnotes; not headers, footers or
@@ -263,6 +265,7 @@ Colour tokens (`--ov-color-<name>`), shown for the default accent:
 | `--ov-color-icon` | `#4a5560` | `#d7dde3` | Toolbar and header icons. |
 | `--ov-color-hover` | `#ececec` | `#39434e` | Hover and pressed background. |
 | `--ov-color-accent` | `#b32a2a` | `#b32a2a` | Primary buttons, pressed toggles and checked controls. Follows `--ov-accent`. |
+| `--ov-color-accent-hover` | 20% darker than `accent` | 20% darker than `accent` | A primary button under the pointer. Unset by default, so it follows a host's own `--ov-color-accent`; set it to choose the hover colour. |
 | `--ov-color-on-accent` | `#ffffff` | `#ffffff` | Text and icons on `accent` (4.5:1 or more for every built-in accent). |
 | `--ov-color-header` | `#f2f2f2` | `#22282f` | Spreadsheet row/column header background. |
 | `--ov-color-header-text` | `#4a5560` | `#d7dde3` | Spreadsheet header labels. |
