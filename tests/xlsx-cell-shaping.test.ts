@@ -66,6 +66,16 @@ describe('cell text shaping', () => {
     expect(counts.fill).toBeGreaterThan(0)
   })
 
+  it('measures a plain cell by the font it was given, not the canvas\'s normalised reading of it', async () => {
+    const { shaper } = await loadShaper(carlito)
+    const { ctx } = canvas()
+    // A browser reads `ctx.font` back in px with bare family names.
+    const proto = Object.getPrototypeOf(ctx) as object, own = Object.getOwnPropertyDescriptor(proto, 'font')!
+    Object.defineProperty(ctx, 'font', { configurable: true, set(value: string) { own.set!.call(ctx, value) }, get: () => '14.6667px Calibri, Carlito, Arial, sans-serif' })
+    const body = layoutCellBody(ctx, sheet, cell('AVATAR'), 0, 0, 300, 20, textMeasurer(ctx, shaper))
+    expect((body.text as { width: number }).width).toBeCloseTo(AVATAR_EM * 11 * PX, 6)
+  })
+
   it('keeps the canvas for a cell without a shaper, and for text the shaper cannot set', async () => {
     const { shaper } = await loadShaper(carlito)
     const without = canvas()

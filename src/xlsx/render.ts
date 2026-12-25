@@ -1400,7 +1400,9 @@ export function layoutCellBody(
     } else {
       // Preserve accepted ordinary default horizontal layout exactly.
       ctx.font = font
-      const textW = measured(ctx.font, text)
+      // The authored string, not `ctx.font` read back: a browser normalises that (px units, bare family names),
+      // and the shaper, which draws from the authored string, would not know it.
+      const textW = measured(font, text)
       const tx = typeof cell.value === 'number'
         ? x + w - PADDING_R - textW
         : isCenter
