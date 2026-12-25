@@ -15,7 +15,8 @@ export interface Adapter {
   // A declared identifier must never silently acquire a host capability.
   reserves(name: string): boolean
   // Return a positive closed operation ID and append only the arguments.
-  bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void): number
+  bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void,
+    capture: number, reference: (node: number) => number): number
 }
 
 // Validate reachable procedures before dispatch, including dead branches. Every
@@ -35,6 +36,10 @@ export class Program {
   readonly params: Int32Array
   readonly required: Int32Array
   private readonly declarations: Int32Array
+  // Lexical scope while binding one procedure. Each Next closes its
+  // iterator even when the loop body contains a conditional exit.
+  private readonly iterators: Int32Array
+  private readonly traversals: Int32Array
   private readonly todo: Int32Array
   private readonly args: Int32Array
   private readonly reachable: Int32Array
@@ -59,6 +64,8 @@ export class Program {
     this.params = table()
     this.required = table()
     this.declarations = s.words(LOCALS)
+    this.iterators = s.words(LOCALS)
+    this.traversals = s.words(LOCALS)
     this.todo = s.words(STACK)
     this.args = s.words(64)
   }
@@ -102,7 +109,11 @@ export class Program {
     this.declarations[this.variables] = id
     this.slot[id] = this.variables
     this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
-    if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
+    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
+      // Range locals have no scalar representation. Only a bound Each
+      // provides coordinates, and only inside its lexical body.
+      if (!this.adapter || this.pure) s.fail('Unsupported', 'range variable', t)
+    } else if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
   }
   // The positive magnitude of the smallest Long is a Double in isolation.
   // Recognize it in signed defaults and array subscripts.
@@ -216,10 +227,28 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
-    // Grammar lands before dispatch. An unhandled opener must never let
-    // its body fall through, including in a reachable but unchosen branch.
-    if (tag === Tag.Each || tag === Tag.With) s.fail('Unsupported', tag === Tag.Each ? 'For Each' : 'With', t)
-    if (tag === Tag.Assign) {
+    if (tag === Tag.Each) {
+      const variable = this.local(s.token[s.a[i]]), decl = this.declarations[variable]
+      if (s.tag[decl] !== Tag.Local || this.array[decl] || this.iterators[variable])
+        s.fail('Unsupported', 'For Each variable', t)
+      this.slot[i] = variable
+      const source = s.b[i]
+      if (this.locals[decl] === Kind.Variant) {
+        const slot = s.tag[source] === Tag.Name && !s.flags[source] ? this.local(s.token[source]) : 0
+        const array = this.array[this.declarations[slot]]
+        if (!array) s.fail('Unsupported', 'For Each source', t)
+        this.array[i] = array
+        this.traversals[slot]++
+      } else if (!this.locals[decl]) this.expression(i, source)
+      else s.fail('Unsupported', 'For Each variable', t)
+      this.iterators[variable] = i
+    } else if (tag === Tag.Next) {
+      const start = s.a[i], array = this.array[start]
+      this.iterators[this.slot[start]] = 0
+      if (array) this.traversals[this.slot[array]]--
+    } else if (tag === Tag.With) {
+      this.expression(i, s.a[i])
+    } else if (tag === Tag.Assign) {
       const lhs = s.a[i]
       // A function on the right may update an index through ByRef. Finish
       // computing the value before resolving the indexed destination.
@@ -228,6 +257,7 @@ export class Program {
         this.slot[i] = this.local(s.token[lhs])
         if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'assignment', t)
         this.locals[i] = this.locals[this.declarations[this.slot[i]]]
+        if (!this.locals[i]) s.fail('Unsupported', 'range value', t)
       } else {
         this.expression(i, lhs, true)
         if (this.array[lhs]) this.locals[i] = this.locals[this.array[lhs]]
@@ -235,7 +265,9 @@ export class Program {
     } else if (tag === Tag.For) {
       const init = s.a[i]
       this.slot[i] = this.local(s.token[s.a[init]])
-      if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'counter', t)
+      if (!this.slot[i] || this.array[this.declarations[this.slot[i]]] || this.iterators[this.slot[i]])
+        s.fail('Unsupported', 'counter', t)
+      this.iterators[this.slot[i]] = i
       if (this.locals[this.declarations[this.slot[i]]] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
       this.expression(i, s.b[init])
       this.expression(i, s.b[i])
@@ -252,6 +284,13 @@ export class Program {
     } else if (tag === Tag.If || tag === Tag.ElseIf || tag === Tag.While || tag === Tag.Invoke) {
       this.expression(i, s.a[i])
     }
+  }
+  private reference(node: number) {
+    const s = this.s
+    if (s.tag[node] === Tag.WithRef) return s.a[node]
+    if (s.tag[node] !== Tag.Name || s.flags[node]) return 0
+    const slot = this.local(s.token[node])
+    return slot && !this.locals[this.declarations[slot]] ? this.iterators[slot] : 0
   }
   private expression(stmt: number, root: number, write = false) {
     const { s, todo, args } = this
@@ -273,7 +312,14 @@ export class Program {
         if (count >= args.length) s.fail('Limit', 'arguments', t)
         args[count++] = a
       }
-      if (tag === Tag.Binary || tag === Tag.Unary) {
+      const capture = id === root && (s.tag[stmt] === Tag.With || s.tag[stmt] === Tag.Each)
+      if (capture) {
+        // Only the adapter can bind a receiver. Its scalar arguments
+        // still go through ordinary validation, including helper calls.
+        const op = this.pure ? 0 : this.adapter?.bind(id, false, false, argument, stmt, node => this.reference(node)) ?? 0
+        if (op <= 0) s.fail('Unsupported', s.tag[stmt] === Tag.With ? 'With receiver' : 'For Each source', t)
+        this.member[id] = op
+      } else if (tag === Tag.Binary || tag === Tag.Unary) {
         argument(s.a[id])
         if (tag === Tag.Binary) argument(s.b[id])
       } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name) {
@@ -286,13 +332,16 @@ export class Program {
         const store = write && id === root
         if (store && tag === Tag.Call && !array) s.fail('Unsupported', 'indexed assignment', nt)
         if (array) {
+          if (store && this.traversals[local]) s.fail('Unsupported', 'array in use', nt)
           if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
           for (let a = s.b[id]; a; a = s.next[a]) argument(a)
           if (count !== (s.next[s.c[array]] ? 2 : 1)) s.fail('Unsupported', 'array rank', nt)
           this.array[id] = array
           s.flags[id] = store ? ArrayOp.Write : ArrayOp.Read
-        } else if (local && tag === Tag.Name && !invoke) this.slot[id] = local
-        else if (proc || (simple && (builtins.has(name) || name === 'msgbox'))) {
+        } else if (local && tag === Tag.Name && !invoke) {
+          if (!this.locals[this.declarations[local]]) s.fail('Unsupported', 'range value', nt)
+          this.slot[id] = local
+        } else if (proc || (simple && (builtins.has(name) || name === 'msgbox'))) {
           if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
           if (proc) {
             if (s.flags[proc] && s.mod[s.a[proc]] !== s.mod[nt]) s.fail('Unsupported', 'private procedure', nt)
@@ -327,7 +376,7 @@ export class Program {
             s.fail('Unsupported', 'built-in signature', nt)
         } else {
           if (!this.adapter || this.pure) s.fail('Unsupported', 'unbound member', nt)
-          const op = this.adapter!.bind(id, write && id === root, invoke, argument)
+          const op = this.adapter!.bind(id, store, invoke, argument, 0, node => this.reference(node))
           if (op <= 0) s.fail('Unsupported', 'member', nt)
           this.member[id] = op
         }

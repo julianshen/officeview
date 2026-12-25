@@ -11,7 +11,9 @@ format, confirmation, server stripping and ban on automatic execution stay uncha
   over a fixed local array copies elements into a declared local Variant.
   Iterate one or two dimensions, first subscript varying fastest. Bounds may
   be negative. Reject writes to the array during traversal. The control
-  variable holds a value, never an alias into the array.
+  variable holds a value, never an alias into the array. Normal completion restores
+  the last element, even after assignment in the body. Exit For preserves
+  the current value.
 - In a confirmed button procedure or its helpers, a local declared As Range
   can iterate a single, rectangular range in row order, columns first within
   each row. Capture the source once. Each cell refers to the live staged
