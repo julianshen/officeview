@@ -11,6 +11,8 @@ const code = [
 export async function businessWorkbook(kind: 'normal' | 'signed' | 'locked' | 'automatic' = 'normal') {
   const bytes = await buildXlsx([{ name: 'Data', rows: [
     { r: 1, cells: [{ ref: 'A1', v: 5 }, { ref: 'B1', formula: 'Tax(A1)', v: 10 }] },
+  ] }, { name: 'Orders', rows: [
+    { r: 1, cells: [{ ref: 'A1', v: 6 }, { ref: 'B1', formula: 'Tax(A1)', v: 11 }] },
   ] }])
   const zip = await JSZip.loadAsync(bytes)
   const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
