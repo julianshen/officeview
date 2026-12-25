@@ -104,6 +104,11 @@ try {
     await check(sub('If False Then\n' + operation + ' "inert"\nEnd If'), 'MacroForbiddenError')
   }
   await check(good, { messages: ['ok'], value: null })
+  for (const result of ['True','False']) {
+    const source = sub('If False Then\nMsgBox "first"\nElseIf CheckIt() And True Then\nMsgBox "match"\nElse\nMsgBox "fallback"\nEnd If') +
+      '\nPrivate Function CheckIt() As Boolean\nCheckIt = ' + result + '\nEnd Function'
+    await check(source, { messages: [result === 'True' ? 'match' : 'fallback'], value: null })
+  }
   assert.deepEqual(unexpected, [])
   console.log(tests, 'isolated worker checks passed')
 } finally {
