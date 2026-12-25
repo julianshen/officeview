@@ -14,11 +14,11 @@ export class MacroError extends Error {
   }
 }
 
-export enum Token { End, Line, Word, Number, Text, Symbol }
+export enum Token { End, Line, Word, Number, Text, Symbol, Currency }
 export enum Tag {
   Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
-  Select, Case, Test, EndSelect,
+  Select, Case, Test, EndSelect, Currency,
 }
 
 // A module's statements form a linked list. Control nodes point to the next

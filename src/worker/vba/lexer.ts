@@ -68,11 +68,15 @@ export function lex(s: Syntax, source: Uint8Array) {
     }
     if (digit(ch)) {
       while (i < end && digit(data[i])) i++
-      if (data[i] === 46 && digit(data[i + 1])) {
+      const wholeEnd = i
+      if (i + 1 < end && data[i] === 46 && digit(data[i + 1])) {
         i++
         while (i < end && digit(data[i])) i++
       }
-      const t = emit(Token.Number, from)
+      const currency = i < end && data[i] === 64 // numeric @ suffix
+      if (currency) i++
+      const t = emit(currency ? Token.Currency : Token.Number, from)
+      if (currency && i - wholeEnd > 6) s.fail('Unsupported', 'Currency scale', t)
       if (i - from > 64) s.fail('Limit', 'numeric literal', t)
       continue
     }
