@@ -1,6 +1,6 @@
 # Excel VBA compatibility after Stage C
 
-**D1 implementation scope.** The owner directed work to continue with the next step. This document changes no runtime behavior.
+**D1 implementation scope.** This document changes no runtime behavior.
 The [approved Stage B design](https://github.com/julianshen/officeview/pull/210)
 defines the policy, execution limits and evidence required for a compatibility claim.
 The first complete Excel implementation is under review in [#216](https://github.com/julianshen/officeview/pull/216).
@@ -22,7 +22,8 @@ If a representative corpus shows a more frequent blocker, present those counts b
   Accept a matching scalar literal, a comma-separated list of literals, inclusive numeric `low To high`
   and numeric `Is` comparisons using the existing comparison operators. Permit signed numeric literals.
 - Visit clauses in source order. The first match executes one body, then transfers to the statement after
-  `End Select`. A final, optional `Case Else` handles no match. Without it a miss has no effects.
+  `End Select`. A final, optional `Case Else` handles no match. If nothing matches and there is no fallback,
+  no clause body runs. Changes made while evaluating the selector commit only if the entire run succeeds.
 - Require the existing scalar comparison rules, including exact Long widening. No implicit conversion
   between strings, Booleans and numbers. Reject unsupported comparison modes, dates, Empty, Null,
   object or array selectors and nonliteral tests. No default member dispatch or locale-dependent matching.
