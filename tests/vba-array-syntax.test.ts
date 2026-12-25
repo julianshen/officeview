@@ -69,6 +69,8 @@ it.each([
   ['Dim a(1 To 2) As Long, b As Long', 'MacroUnsupportedError trailing syntax'],
   ['ReDim a(1 To 2)', 'MacroUnsupportedError statement'],
   ['ReDim Preserve a(1 To 2)', 'MacroUnsupportedError statement'],
+  ['Dim Erase As Long', 'MacroSyntaxError identifier'],
+  ['Dim ReDim(1 To 3) As Long', 'MacroSyntaxError identifier'],
   ['Erase a', 'MacroUnsupportedError statement'],
 ])('refuses %s', (body, expected) => {
   expect(failure(body)).toBe(expected)
@@ -105,6 +107,6 @@ it.each([
   expect(failure(body)).toBe(expected)
 })
 
-it.each(['ByVal a() As Long', 'ByRef a() As Long', 'ByRef a(1 To 2) As Long'])('refuses array parameter %s', parameter => {
-  expect(() => new Parser().module(new TextEncoder().encode(`Sub Main(${parameter})\nEnd Sub`))).toThrow(MacroError)
+it.each(['a() As Long', 'ByVal a() As Long', 'ByRef a() As Long', 'ByRef a(1 To 2) As Long'])('refuses array parameter %s', parameter => {
+  expect(() => new Parser().module(new TextEncoder().encode(`Sub Main(${parameter})\nEnd Sub`))).toThrow('array parameter')
 })

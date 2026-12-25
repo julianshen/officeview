@@ -41,7 +41,7 @@ it.each([
   ['x', 'MacroSyntaxError as'],
   ['ByRef x', 'MacroSyntaxError as'],
   ['ByRef x As Object', 'MacroUnsupportedError scalar type'],
-  ['ByRef x() As Long', 'MacroSyntaxError as'],
+  ['ByRef x() As Long', 'MacroUnsupportedError array parameter'],
   ['ByRef ByVal x As Long', 'MacroSyntaxError identifier'],
   ['ByVal ByRef x As Long', 'MacroSyntaxError identifier'],
   ['ByRef Optional x As Variant', 'MacroSyntaxError identifier'],
