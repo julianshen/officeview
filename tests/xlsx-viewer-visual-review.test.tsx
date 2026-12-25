@@ -284,7 +284,7 @@ describe('#19 chrome font', () => {
 })
 
 describe('control utility rule for sheet chrome (spec §6.8)', () => {
-  const COLOUR = /^ov:text-(text|muted|icon|accent|ring|on-accent|header-text|inherit)$/
+  const COLOUR = /^ov:text-(text|muted|icon|accent|ring|on-accent|header-text|surface|inherit)$/
   const BACKGROUND = /^ov:bg-/
   const PADDING = /^ov:p[xytrbl]?-/
   const BORDER = /^ov:border(-0)?$/

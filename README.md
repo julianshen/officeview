@@ -88,8 +88,8 @@ const doc = parseRtf(rtfBytes)
 <OfficeDoc
   document={doc}
   theme="dark"              // 'light' | 'dark' | 'system' (default: follow the OS)
-  title="Q3 report.docx"    // file name in the toolbar (OfficeFile derives one)
-  showToolbar={false}       // hide the Word/PowerPoint toolbar and status line
+  title="Q3 report.docx"    // file name in the identity bar (OfficeFile derives one)
+  showToolbar={false}       // hide the identity bar and the dock band
   showZoomControls={false}  // hide the zoom controls
   showSearch={false}        // hide Find (Cmd/Ctrl+F opens it otherwise)
   pageGapPx={16}
@@ -99,22 +99,40 @@ const doc = parseRtf(rtfBytes)
 
 - `theme` sets the colour theme; see [Theming](#theming). `<OfficeFile>` passes
   it, `showToolbar` and `title` through.
-- `title` overrides the file name shown in the toolbar. Without it,
+- `title` overrides the file name shown in the identity bar. Without it,
   `<OfficeFile>` uses the `File` name, the last URL path segment or a
-  `Content-Disposition` filename when one is available; with no name the slot
-  is hidden.
-- `showToolbar` (default `true`) controls the slim top toolbar and bottom status
-  line of the page viewer (Word, PowerPoint, RTF, ODT and static XLSX). Hosts
-  with their own UI can turn both off.
+  `Content-Disposition` filename when one is available; with no name only the
+  mark and a kind tag show.
+- `showToolbar` (default `true`) controls the page viewer's chrome (Word,
+  PowerPoint, RTF, ODT and static XLSX): the identity bar above the pages and
+  the desk band below them. Hosts with their own UI can turn both off. On the
+  spreadsheet viewer it hides the identity bar only.
 
-The page viewer's toolbar holds the file name, page navigation (previous/next
-with "3 / 12", "Slide 3 / 12" for PowerPoint), zoom out / zoom % / zoom in, a
-**fit-to-width** button, Find, Copy and Print. The status line below the pages
-shows the current page or slide and, for Word, RTF and ODT, a **word count**
-(body paragraphs, table cells, text boxes, footnotes and endnotes; not headers,
-footers or comments). On touch devices and narrow panes the toolbar keeps 44px
-targets: Find collapses to a button and Fit, Copy and Print move into a "More"
-menu.
+The chrome has three parts:
+
+- **Identity bar** (56 px, 48 px compact), above the pages: the officeview
+  mark, the file name, an **extension tag** (`.docx`, `.xlsx`, `.pptx`…, taken
+  from the file name; a name without one shows the document kind), a **View
+  only** chip, and Find. The extension tag is the only format identity: there
+  are no per-application colours or letter tiles.
+- **Command dock**, a slate slab over the desk band under the pages: page
+  navigation (previous/next with "3 / 12", "Slide 3 / 12" for PowerPoint),
+  Copy, Print and, for PowerPoint, the **Present** primary button. The band
+  takes the pages' backdrop and its own height (64 px, or 76 px in a narrow
+  pane), so the dock never covers a page.
+- **Status pill** and **zoom pill**, at the band's left and right: the current
+  page or slide and, for Word, RTF and ODT, a **word count** (body paragraphs,
+  table cells, text boxes, footnotes and endnotes; not headers, footers or
+  comments); zoom out / zoom % / zoom in and a **fit-to-width** button. Below
+  820 px the status becomes one line above the dock.
+
+On touch devices and panes narrower than 600 px the dock spans the width with
+44px targets: zoom moves into the dock, Find collapses to a button that opens
+the field in the identity bar, and Fit, Copy and Print move into a "More" menu.
+
+The spreadsheet viewer has the same identity bar above its own toolbar (the
+name box, Copy selection, Print, Find and More), a zoom pill at the grid's
+corner, the worksheet tabs and its status line.
 
 **Give the viewer a constrained height.** Page tracking (the "3 / 12" readout)
 and Previous/Next scroll the viewer's own container, never the host page. In a
@@ -210,7 +228,7 @@ Colour tokens (`--ov-color-<name>`), shown for the default accent:
 | Token | Light | Dark | Used for |
 |---|---|---|---|
 | `--ov-color-surface` | `#ffffff` | `#22282f` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
-| `--ov-color-chrome` | `#ffffff` | `#22282f` | Toolbar and status line background. |
+| `--ov-color-chrome` | `#ffffff` | `#22282f` | Identity bar, sheet toolbar and status line background. |
 | `--ov-color-field` | `#ffffff` | `#1c2127` | Text inputs and selects. |
 | `--ov-color-border` | `#d9d9d9` | `#39434e` | Panel, toolbar, divider and outline-button borders (decorative). |
 | `--ov-color-input` | `#949494` | `#6b7680` | Borders of text inputs and selects (3:1). |
@@ -229,6 +247,9 @@ Colour tokens (`--ov-color-<name>`), shown for the default accent:
 | `--ov-color-on-destructive` | `#ffffff` | `#1c2127` | Text on `destructive`. |
 | `--ov-color-scrim` | `rgba(51,51,51,.4)` | `rgba(0,0,0,.6)` | Modal dialogs, the mobile field list, and the phone pivot-menu and filter sheets. |
 | `--ov-color-error` | `#8f1f1f` | `#e57373` | Error text. |
+| `--ov-color-dock` | `#3c4854` | `#3c4854` | The command dock under the pages: a slate slab, the same in both themes. |
+| `--ov-color-on-dock` | `#ffffff` | `#ffffff` | Text, icons and the focus ring on the dock (9.3:1). |
+| `--ov-color-dock-hover` | `#4a5764` | `#4a5764` | Hovered and pressed dock controls, and the dock's dividers. |
 | `--ov-color-backdrop` | `#f2f2f2` | `#2b333b` | Area around the pages or sheet. The `background` prop overrides it. |
 | `--ov-color-selection` | `#b32a2a` | `#b32a2a` | Cell selection border (drawn on paper). Follows `--ov-accent`. |
 | `--ov-color-selection-fill` | `rgba(179,42,42,.12)` | `rgba(179,42,42,.12)` | Cell selection fill (on paper): the accent at 12%. |

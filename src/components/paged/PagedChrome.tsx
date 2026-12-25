@@ -17,7 +17,7 @@ import { warnIfStylesMissing } from '../styleWarning'
 import { X } from 'lucide-react'
 import { Icon } from '../Icon'
 import { alertCls, iconButtonCls } from '../ui/kit'
-import { PAGED_STATUS_HEIGHT } from './metrics'
+import { PAGED_BAND_HEIGHT } from './metrics'
 import { PagedStatus, type PagedKind } from './PagedStatus'
 import { PagedToolbar } from './PagedToolbar'
 import { PageCharts } from './PageCharts'
@@ -35,7 +35,9 @@ export interface PagedChromeProps {
   officeMath?: boolean
   title?: string
   compact: boolean
-  /** OfficeDoc's reserved status-line slot below the scroll container. */
+  /** The pane has room for the status and zoom pills beside the dock. */
+  wide?: boolean
+  /** OfficeDoc's reserved desk band below the scroll container. */
   statusSlot: HTMLElement | null
   containerRef: RefObject<HTMLDivElement | null>
   layout: PagedLayout
@@ -162,7 +164,7 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
     {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} />}
     <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
     <div data-ov-print-notice="" data-officeview-chrome=""
-      style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_STATUS_HEIGHT : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
+      style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
       className={notice ? `${alertCls} ov:flex ov:items-center ov:gap-2 ov:bg-surface ov:shadow-popover` : undefined}>
       <span role="status" className="ov:min-w-0" style={{ overflowWrap: 'anywhere' }}>{notice}</span>
       {notice && <button type="button" aria-label="Dismiss print notice" onClick={() => setNotice('')}
@@ -215,12 +217,13 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         {...(p.allowPrint ? { onPrint: beginPrint } : {})}
         present={p.present}
         compact={p.compact}
+        wide={p.wide}
         showSearch={!!search}
         showZoom={p.showZoom}
         focusSearchRequest={p.focusSearchRequest}
         onEscapeToDocument={() => containerRef.current?.focus()}
       />
-      {p.statusSlot && createPortal(<PagedStatus kind={kind} current={current} total={total} words={words} />, p.statusSlot)}
+      {p.statusSlot && createPortal(<PagedStatus kind={kind} current={current} total={total} words={words} band={p.wide ? 'pill' : 'line'} />, p.statusSlot)}
     </MotionRoot>
   )
 }

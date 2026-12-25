@@ -29,6 +29,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
+import { ExtensionTag, IDENTITY_BAR, Mark, ViewOnly } from '../ui/chrome'
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuSeparator } from '../ui/menu'
 import type { XlsxCell, XlsxCellStyle, XlsxDocument, XlsxDrawing, XlsxSheet } from '../../xlsx/types'
 import { markPagedDependentsStale, recomputeDependents, restoreDependentFormulaValues, savedDependentCells, type SavedDependentCells } from '../../xlsx/formula/workbook'
@@ -205,6 +206,10 @@ export interface InteractiveSheetDocProps {
   background?: string
   className?: string
   style?: CSSProperties
+  /** The file name shown in the identity bar. */
+  title?: string
+  /** False hides the identity bar (default true). */
+  showToolbar?: boolean
   showZoomControls?: boolean
   showSearch?: boolean
   allowCopy?: boolean
@@ -3801,6 +3806,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div data-officeview-sheet-screen="" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
         {/* One row whenever it fits: the name box and Find shrink to their floors first, then the row wraps (a phone's
             44 px targets, or a narrow pane with a search status, cannot fit one row), never overflowing sideways. */}
+        {props.showToolbar !== false && (
+          <div data-officeview-ui="identity-bar" data-officeview-chrome="" className={`${IDENTITY_BAR} ov:gap-3 ov:px-4 ov:h-14 ov:coarse:h-12 ov:coarse:px-3`}>
+            <Mark />
+            {props.title && <span data-testid="officeview-title" title={props.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium">{props.title}</span>}
+            <ExtensionTag name={props.title} kind="sheet" />
+            <ViewOnly />
+          </div>
+        )}
         <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-1 ov:px-2 ov:py-1 ov:min-w-0 ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14">
         <SheetNavigator documentId={docId} activeSheetId={activeSheetId} activeCell={activeCellA1} space={addressSpace} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
         {!dockZoom && <div role="separator" aria-orientation="vertical" className="ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border" />}

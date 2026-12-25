@@ -32,7 +32,7 @@ import type { PublishedTracking } from './paged/usePageTracking'
 import type { LegacyBridge, SheetBridge, SheetHost } from './controller/bridge'
 import type { RemoteBridge } from './controller/remoteBridge'
 import type { ViewerController } from './controller/types'
-import { PAGE_PADDING_PX as PAD, PAGED_STATUS_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact } from './paged/metrics'
+import { PAGE_PADDING_PX as PAD, PAGED_BAND_HEIGHT, PAGED_TOOLBAR_HEIGHT, COMPACT_PANE_PX, isCompact, isWide } from './paged/metrics'
 import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
@@ -868,7 +868,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   }
 
   // Unmeasured (0) counts as regular: jsdom and display:none panes have no width.
-  const compact = isCompact(containerWidth || COMPACT_PANE_PX, useCoarsePointer())
+  const coarse = useCoarsePointer()
+  const compact = isCompact(containerWidth || COMPACT_PANE_PX, coarse)
+  const wide = isWide(containerWidth || COMPACT_PANE_PX, coarse)
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   // The lazy chrome publishes page tracking here, so it outlives the toolbar.
   const trackingRef = useRef<PublishedTracking | null>(null)
@@ -898,6 +900,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     officeMath,
     title,
     compact,
+    wide,
     statusSlot,
     containerRef,
     trackingRef,
@@ -994,7 +997,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
         </div>
       </div>
       {notice && <div role="alert" data-officeview-notice="">{notice}</div>}
-      {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className={SLOT} style={{ height: PAGED_STATUS_HEIGHT }} />}
+      {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
+      {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />
     </div>
   )

@@ -27,6 +27,7 @@ export function MoreMenu({ items, buttonClass }: { items: readonly MoreItem[]; b
     <Menu
       label="More options"
       align="end"
+      prefer="above"
       touch
       refocusOnOutside
       trigger={(t) => (

@@ -14,6 +14,7 @@
 const CHROME_TOKENS = [
   'surface', 'chrome', 'field', 'border', 'input', 'text', 'muted', 'icon', 'hover',
   'accent', 'on-accent', 'header', 'header-text', 'header-active', 'gridline', 'ring', 'destructive', 'on-destructive', 'scrim', 'error', 'backdrop',
+  'dock', 'on-dock', 'dock-hover',
 ] as const
 
 /** Overlay colours drawn on paper (white in both themes, decision B). */
@@ -85,6 +86,9 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'on-destructive': '#ffffff',
     'scrim': 'rgba(51,51,51,.4)',
     'error': '#8f1f1f',
+    'dock': '#3c4854',
+    'on-dock': '#ffffff',
+    'dock-hover': '#4a5764',
     ...CANVAS_LIGHT,
   },
   dark: {
@@ -109,6 +113,9 @@ export const THEME_DEFAULTS: { light: Record<ColorToken, string>; dark: Record<C
     'on-destructive': '#1c2127',
     'scrim': 'rgba(0,0,0,.6)',
     'error': '#e57373',
+    'dock': '#3c4854',
+    'on-dock': '#ffffff',
+    'dock-hover': '#4a5764',
     ...CANVAS_LIGHT,
     'pending': '#e1dfdd',
   },

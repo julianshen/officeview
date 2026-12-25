@@ -52,7 +52,7 @@ export function SheetNavigator({ documentId, activeSheetId, activeCell, space, o
       {/* 96 px, shrinking to 72 px in a narrow toolbar; 72 px on a phone, where its 44 px row is shared with the actions. */}
       <div className="ov:w-24 ov:min-w-18 ov:shrink ov:coarse:w-18">
         <input aria-label="Go To cell" value={draft ?? activeCell} maxLength={16} placeholder="A1" disabled={disabled}
-          className={`${inputCls} ov:tabular-nums`} aria-invalid={error === INVALID} aria-describedby={error ? errorId : undefined}
+          className={`${inputCls} ov:tabular-nums ov:font-(family-name:--ov-font-mono)`} aria-invalid={error === INVALID} aria-describedby={error ? errorId : undefined}
           onChange={event => { setDraft(event.target.value); setError('') }}
           onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); revert() } }} />
       </div>

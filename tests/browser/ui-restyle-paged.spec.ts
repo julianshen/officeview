@@ -111,27 +111,48 @@ test('the console allowances match only their own error: another failed load or 
 test.describe('desktop 1280, fine pointer', () => {
   test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false })
 
-  test('the toolbar is one 40 px row of 32 px kit icon buttons; the status line is muted 12 px on chrome', async ({ page }) => {
+  test('a 56 px identity bar, a 48 px dock of 32 px kit icon buttons over the 64 px band, and muted 12 px status and zoom pills beside it', async ({ page }) => {
     const seen = watchConsole(page)
     await open(page, 'Report.docx')
     expect(await coarse(page)).toBe(false)
-    const row = await toolbar(page).evaluate((bar) => {
+    const row = (selector: string) => page.locator(selector).evaluate((bar) => {
       const box = bar.getBoundingClientRect()
-      const visible = [...bar.children, ...bar.querySelectorAll('button, input')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' })
-      return { height: box.height, centre: box.top + box.height / 2, centres: visible.map((el) => { const r = el.getBoundingClientRect(); return { name: el.getAttribute('aria-label') ?? el.tagName, centre: r.top + r.height / 2 } }) }
+      // in-flow children only: the dock and the zoom pill are the identity bar's out-of-flow children
+      const visible = [...bar.children].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).position !== 'absolute' && getComputedStyle(el).visibility !== 'hidden' })
+      return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height, centre: box.top + box.height / 2, centres: visible.map((el) => { const r = el.getBoundingClientRect(); return { name: el.getAttribute('aria-label') ?? el.getAttribute('data-testid') ?? el.tagName, centre: r.top + r.height / 2 } }) }
     })
-    expect(row.height).toBe(40)
-    expect(row.centres.length).toBeGreaterThan(8)
-    for (const c of row.centres) expect(Math.abs(c.centre - row.centre), c.name).toBeLessThanOrEqual(1)
+    const bar = await row('[data-testid=officeview-toolbar]')
+    expect(bar.height).toBe(56)
+    expect(bar.centres.map((c) => c.name)).toEqual(expect.arrayContaining(['officeview-title', 'officeview-extension', 'officeview-view-only']))
+    for (const c of bar.centres) expect(Math.abs(c.centre - bar.centre), c.name).toBeLessThanOrEqual(1)
+    const dock = await row('[data-testid=officeview-dock]')
+    expect(dock.height).toBe(48)
+    expect(dock.centres.length).toBeGreaterThanOrEqual(3)
+    for (const c of dock.centres) expect(Math.abs(c.centre - dock.centre), c.name).toBeLessThanOrEqual(1)
+    // The dock, the status pill and the zoom pill all sit inside the band under the pages, apart from each other.
+    const band = await row('[data-testid=officeview-status-slot]'), status = await row('[data-testid=officeview-status]'), zoom = await row('[data-testid=officeview-zoom-controls]')
+    expect(band.height).toBe(64)
+    for (const [name, box] of [['dock', dock], ['status', status], ['zoom', zoom]] as const) {
+      expect(box.top, name).toBeGreaterThanOrEqual(band.top)
+      expect(box.bottom, name).toBeLessThanOrEqual(band.bottom)
+    }
+    expect(status.right).toBeLessThan(dock.left)
+    expect(dock.right).toBeLessThan(zoom.left)
+    expect(Math.abs((dock.left + dock.right) / 2 - (band.left + band.right) / 2)).toBeLessThanOrEqual(1)
+    const region = (await page.locator('[data-officeview-root]').boundingBox())!
+    expect(region.y + region.height, 'the pages end where the band starts').toBeLessThanOrEqual(band.top + 0.5)
     const buttons = await iconButtons(page)
-    expect(buttons.map((b) => b.key)).toEqual(['prev', 'next', 'zoom-out', 'zoom-in', 'fit', 'copy', 'print'])
+    expect(buttons.map((b) => b.key)).toEqual(['prev', 'next', 'copy', 'print', 'zoom-out', 'zoom-in', 'fit'])
     for (const b of buttons) expect([b.key, b.width, b.height]).toEqual([b.key, 32, 32])
     // One font-size class per kit output (fix round 1): icon buttons stay at the base 13 px, the small readout at 12 px.
     const fontSize = (key: string) => toolbar(page).locator(`button[data-ov-control="${key}"]`).evaluate((el) => getComputedStyle(el).fontSize)
     expect([await fontSize('zoom-in'), await fontSize('zoom-reset')]).toEqual(['13px', '12px'])
 
-    const status = await statusLine(page).evaluate((el) => { const s = getComputedStyle(el); return { fontSize: s.fontSize, color: s.color, background: s.backgroundColor } })
-    expect(status).toEqual({ fontSize: '12px', color: await tokenColour(page, '--ov-color-muted'), background: await tokenColour(page, '--ov-color-chrome') })
+    const pill = await statusLine(page).evaluate((el) => { const s = getComputedStyle(el); return { fontSize: s.fontSize, color: s.color, background: s.backgroundColor, height: el.getBoundingClientRect().height } })
+    expect(pill).toEqual({ fontSize: '12px', color: await tokenColour(page, '--ov-color-muted'), background: await tokenColour(page, '--ov-color-surface'), height: 40 })
+    // The dock is the slate, its glyphs white, in both themes.
+    const slate = await page.locator('[data-testid=officeview-dock]').evaluate((el) => ({ background: getComputedStyle(el).backgroundColor, glyph: getComputedStyle(el.querySelector('button[data-ov-control=next]')!).color }))
+    expect(slate).toEqual({ background: 'rgb(60, 72, 84)', glyph: 'rgb(255, 255, 255)' })
     reportConsole(seen)
   })
 
