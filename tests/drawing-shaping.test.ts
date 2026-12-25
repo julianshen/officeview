@@ -195,6 +195,29 @@ describe('drawing text shaped with HarfBuzz', () => {
     expect(shaped).toEqual([])
   })
 
+  it("keeps a Word run's own kerning in a text box", async () => {
+    const inkWidth = async (rPr: string) => {
+      const zip = await JSZip.loadAsync(await buildDocx([{ runs: [{ text: 'replace' }] }]))
+      const path = 'word/document.xml'
+      const box = `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2743200" cy="914400"/><wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>${rPr}<w:sz w:val="48"/></w:rPr><w:t>AVATAR</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+      zip.file(path, (await zip.file(path)!.async('string')).replace(/<w:p>[\s\S]*?<\/w:p>/, box))
+      const pages = await getPaintables(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), { registerFont: async () => {}, shaping: carlito })
+      try {
+        const { ctx, texts, ink } = canvas(pages[0].spec.widthPx, pages[0].spec.heightPx)
+        // The page's white ground is not ink: paint the text on a clear canvas.
+        const fillRect = ctx.fillRect.bind(ctx)
+        ctx.fillRect = () => {}
+        pages[0].paint(ctx)
+        ctx.fillRect = fillRect
+        expect(texts).toEqual([])
+        const { left, right } = ink()
+        return right - left
+      } finally { pages.dispose() }
+    }
+    const unkerned = await inkWidth(''), kerned = await inkWidth('<w:kern w:val="2"/>')
+    expect(kerned).toBeLessThan(unkerned - 2)
+  })
+
   it('shapes a shape on a sheet, and leaves the cells to the canvas', async () => {
     const zip = await JSZip.loadAsync(await buildXlsx([{ name: 'One', rows: [{ r: 1, cells: [{ ref: 'A1', v: 'Cell', t: 'str' }] }] }]))
     const sheet = 'xl/worksheets/sheet1.xml'

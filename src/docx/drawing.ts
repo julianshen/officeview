@@ -16,6 +16,7 @@ import { paintDrawingContent } from '../drawing/content-paint'
 import type { ContentPaintAssets } from '../drawing/content'
 import { paintTextBody, createTextBodyMeasurer } from '../drawing/text-paint'
 import { attachedShaper, withAttachedShaper } from '../core/shaping/attach'
+import { runFeatures } from './shaped-measure'
 import { layoutTextBody } from '../drawing/text-layout'
 import type { PptxParagraph, PptxTextBody } from '../pptx/types'
 const num = (v: string | undefined, fallback = 0): number => v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fallback
@@ -195,7 +196,9 @@ function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: C
           runs.push({ text, fontSizePt: run.fontSizePt ?? drawing.fontSizePt, fontFamily: family,
             fontFamilyEastAsia: family, fontFamilyComplexScript: family,
             color: run.color ? textColor(run.color) : undefined, bold: run.bold, italic: run.italic,
-            noFill: run.noFill, textFill: run.textFill, textOutline: run.textOutline, textShadow: run.textShadow })
+            noFill: run.noFill, textFill: run.textFill, textOutline: run.textOutline, textShadow: run.textShadow,
+            // The run's own kerning, ligature and number settings, as body text has them: read by the shaper only.
+            shapingFeatures: runFeatures(run, run.fontSizePt ?? drawing.fontSizePt) })
           own.push(run); sourceOffset += text.length
         }
       }

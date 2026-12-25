@@ -127,7 +127,7 @@ function shapedDrawingText(shaper: TextShaper | undefined, text: string, style: 
   const fontSizePt = style.fontSizePt ?? 12
   return shaper.shape(canvasText(text), {
     fontFamily: style.fontFamily ?? 'Calibri', fontSizePt, bold: !!style.bold, italic: !!style.italic,
-    simpleFeatures: `kern=${style.kernFromPt && fontSizePt >= style.kernFromPt ? 1 : 0},liga=0,clig=0,hlig=0,dlig=0,calt=0`,
+    simpleFeatures: style.shapingFeatures ?? `kern=${style.kernFromPt && fontSizePt >= style.kernFromPt ? 1 : 0},liga=0,clig=0,hlig=0,dlig=0,calt=0`,
     ...(style.language ? { lang: style.language } : {}),
     ...(style.characterSpacingPt ? { letterSpacingPt: style.characterSpacingPt } : {}),
   })
