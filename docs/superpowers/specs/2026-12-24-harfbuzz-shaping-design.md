@@ -193,3 +193,16 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
 - **Tests.** `tests/xlsx-cell-shaping.test.ts`: the font string round trip, shaper and canvas measurement side by
   side, plain and laid-out cells drawn without `fillText`, canvas fallback, the fit rule in a face only the shaper
   has, and a sheet page through `getPaintables` with its text still recorded.
+
+## Search index and display
+
+`<OfficeDoc>` loads the document twice: once for the pages it shows, once for the search index, which owns its own
+paintables. Each load brings up its own shaper, and a failed engine load is not remembered, so the two could end
+differently. The index now follows the display:
+
+- the displayed pages report `shaping-unavailable`: the index is built without `shaping`;
+- the displayed pages have a shaper and the index's load reports `shaping-unavailable`: the index loads once more;
+  if that fails too, it is built unshaped and positions in shaped text are approximate;
+- the displayed pages did not load at all: the index asks for `shaping` as before.
+
+A font the shaper refuses is deterministic for a document and options, so both loads refuse the same ones.
