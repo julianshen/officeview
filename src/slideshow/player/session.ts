@@ -49,7 +49,7 @@ import { runLink } from './links'
 import { visibleOrder } from './order'
 import { createStage, type Stage, type StageDeps } from './stage'
 import { createAudienceSurface, END_OF_SHOW, type AudienceSurface } from './surface'
-import { adoptPresenterWindow, type PresenterWindow } from '../presenter/window'
+import { adoptAppearance, adoptPresenterWindow, type PresenterWindow } from '../presenter/window'
 import { mountPresenterView, type PresenterSource } from '../presenter/PresenterView'
 import { createPresenterPlacement, type PresenterPlacement } from '../presenter/placement'
 import { createElapsedTimer, type ElapsedTimer } from '../presenter/timer'
@@ -845,8 +845,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       try {
         const opener = win ?? popup.opener
         const pw = presenterWindow = adoptPresenterWindow(popup, opener, sink)
-        const theme = host.parentElement?.getAttribute('data-ov-theme')
-        if (theme) pw.root.setAttribute('data-ov-theme', theme)
+        adoptAppearance(pw.root, host.parentElement)
         // allowPrint=false keeps the presenter window out of print too (spec 6.3).
         if (!policy.print) pw.root.setAttribute('data-ov-print', 'false')
         placement = createPresenterPlacement({

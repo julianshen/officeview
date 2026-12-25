@@ -110,7 +110,7 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
           else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); invoke(item.id, event) }
         }}
         style={{ ...buttonStyle, left: target.x, top: target.y, width: target.width, height: target.height, border: `1px solid ${paint?.border ?? '#8a8886'}`, borderRadius: 3,
-          background: paint?.fill ?? (item.selected ? '#d6e8f5' : '#f3f2f1'), color: paint?.text ?? '#242424', fontWeight: paint?.bold ? 700 : 400, pointerEvents: 'auto' }} />
+          background: paint?.fill ?? (item.selected ? 'var(--ov-accent)' : '#f3f2f1'), color: paint?.text ?? (item.selected ? '#ffffff' : '#242424'), fontWeight: paint?.bold ? 700 : 400, pointerEvents: 'auto' }} />
     })}
     {visible.map(({ item: placed }) => {
       const item = model.items[placed.index]!

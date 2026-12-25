@@ -1024,7 +1024,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
           slide show and hosts find it there) and makes room with a margin while the spine is docked. */}
       {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
-      {notice && <div role="alert" data-officeview-notice="">{notice}</div>}
+      {notice && <div role="alert" data-officeview-notice="" className="ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5">{notice}</div>}
       {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
       {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />

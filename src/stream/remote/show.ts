@@ -52,7 +52,7 @@ import type { ImageNotes } from '../../slideshow/presenter/notes'
 import { mountPresenterView, type PresenterSource } from '../../slideshow/presenter/PresenterView'
 import { createPresenterPlacement, type PresenterPlacement } from '../../slideshow/presenter/placement'
 import { createElapsedTimer, type ElapsedTimer } from '../../slideshow/presenter/timer'
-import { adoptPresenterWindow, type PresenterWindow } from '../../slideshow/presenter/window'
+import { adoptAppearance, adoptPresenterWindow, type PresenterWindow } from '../../slideshow/presenter/window'
 import type { DiagnosticSink, Lease, ShowSlide, SlideShowWorkspace, TerminalReserve } from '../../slideshow/types'
 import { admitShow, backingFor, createSlideShowWorkspace, surfaceBytes, type Backing, type SlideShowProfile } from '../../slideshow/workspace'
 import { localTransition, SHOW_PLAN_LIMITS, type ShowPlanRecord } from '../show-plan'
@@ -1542,8 +1542,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       try {
         const opener = win ?? popup.opener
         const pw = presenterWindow = adoptPresenterWindow(popup, opener, sink)
-        const theme = host.parentElement?.getAttribute('data-ov-theme')
-        if (theme) pw.root.setAttribute('data-ov-theme', theme)
+        adoptAppearance(pw.root, host.parentElement)
         if (!policy.print) pw.root.setAttribute('data-ov-print', 'false')
         placement = createPresenterPlacement({
           popup, opener, host, retryFullscreen, fullscreen: start.fullscreen,
