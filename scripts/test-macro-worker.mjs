@@ -125,6 +125,12 @@ try {
   await check(sub('Range("A1:A1001").ClearContents'), 'MacroLimitError')
   await check(sub('Range("[Other]Sheet!B1").Value = 1'), 'MacroUnsupportedError')
   await check('Function Main() As Double\nMain = Range("A1").Value\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  for (const [root, ref] of [['ActiveSheet', 'ActiveSheet.Range("A1")'], ['rAnGe', 'Range("A1")'],
+    ['Cells', 'Cells(1, 1)'], ['Worksheets', 'Worksheets("Data").Range("A1")']]) {
+    await check(sub('Dim ' + root + ' As Long\n' + ref + '.Value = 7'), 'MacroUnsupportedError', { workbook })
+  }
+  await check(sub('Call SetCell(1)') + '\nPrivate Sub SetCell(ByVal Cells As Long)\nCells(1, 1).Value = 7\nEnd Sub', 'MacroUnsupportedError')
+  await check(sub('ActiveSheet.Range("A1").Value = 7') + '\nPrivate Sub ActiveSheet()\nEnd Sub', 'MacroUnsupportedError')
   for (const result of ['True','False']) {
     const source = sub('If False Then\nMsgBox "first"\nElseIf CheckIt() And True Then\nMsgBox "match"\nElse\nMsgBox "fallback"\nEnd If') +
       '\nPrivate Function CheckIt() As Boolean\nCheckIt = ' + result + '\nEnd Function'
