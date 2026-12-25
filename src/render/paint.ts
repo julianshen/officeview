@@ -4,6 +4,7 @@ import { acquireFonts, type RegisterFont } from '../core/fonts/register'
 import { withFallbackFonts, type FallbackFontsOptions } from '../core/fonts/fallback'
 import type { FontDiagnostic } from '../core/fonts/types'
 import { loadShaper, type ShaperLease, type ShapingDiagnostic, type ShapingOptions } from '../core/shaping'
+import { withAttachedShaper } from '../core/shaping/attach'
 import { withShaper } from '../docx/shaped-measure'
 /**
  * Shared "document → canvas paintables" extraction. Single source of truth
@@ -251,8 +252,9 @@ export interface PaintOptions {
   fallbackFonts?: FallbackFontsOptions
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
-   * document. Absent by default: text is measured and drawn by the canvas and nothing loads. Word documents only for
-   * now (body text, tables, notes, headers and footers); text in a family with no font here stays with the canvas.
+   * document. Absent by default: text is measured and drawn by the canvas and nothing loads. Covers Word
+   * documents, PowerPoint slides and the text of shapes (Excel cells and charts are not shaped); text in a family
+   * with no font here stays with the canvas.
    * Pass the same object every call: the fonts are read once per document.
    */
   shaping?: ShapingOptions
@@ -471,6 +473,8 @@ export function getPaintables(
         // Each page paints on its own canvas, so PAGE/NUMPAGES fields must be
         // resolved against the whole document, not the single-page array.
         const total = pages.length
+        // Text boxes and shapes are drawn by the drawing text painter, which finds the shaper on this resolver.
+        const drawingResolve = withAttachedShaper(lease.resolve, shaper)
         metadata = await chartMetadata(charts, {
           pages: pages.length,
           bound: index => pageChartBound(pages[index]),
@@ -492,7 +496,8 @@ export function getPaintables(
                 imageFor: (image) => decodedByObject.get(image),
                 ...(charts ? { chartContext: charts.context } : {}),
                 ...(options?.fallbackFonts ? { fallbackFonts: options.fallbackFonts } : {}),
-                resolveFont: lease.resolve,
+                resolveFont: drawingResolve,
+                ...(doc.openTypeFeatures === false ? { openTypeFeatures: false as const } : {}),
               },
             })
           },
@@ -506,7 +511,11 @@ export function getPaintables(
       let charts: ChartReceiverLease | undefined
       let metadata: ChartPaintables | undefined
       const cfBatches: Array<CfPaintBatch | undefined> = []
+      let shaping: ShaperLease | undefined
       try {
+        // Shapes and text boxes on a sheet are set by the shaper; cells are not (they measure through their own path).
+        shaping = options?.shaping ? await loadShaper(options.shaping, doc.embeddedFonts) : undefined
+        const resolveFont = withAttachedShaper(withFallbackFonts(lease.resolve, options?.fallbackFonts), shaping?.shaper)
         const cached = collectCachedPictures(doc.sheets.flatMap(sheet => sheet.drawings ?? []))
         const drawings = doc.sheets.flatMap(sheet => sheet.drawings ?? [])
         charts = await ensureChartPainter(drawings, chartReceiver(doc, options))
@@ -527,9 +536,9 @@ export function getPaintables(
         metadata = await chartMetadata(charts, sceneSource(doc.sheets.map(sheet => sheet.drawings ?? []), () => 1 / 9525), options, false)
         metadata?.release()
         return withLease(doc.sheets.map((sheet, index): Paintable =>
-          sheetPaintable(sheet, { conditionalFormatting: cfBatches[index], images: decoded, imageFor: image => decodedByObject.get(image), resolveFont: withFallbackFonts(lease.resolve, options?.fallbackFonts), ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }, watermark),
-        ), () => { for (const b of cfBatches) b?.dispose(); if (cf) for (const sheet of doc.sheets) cf.disposeSheetCfStatistics(sheet); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, charts || !hasXlsxCharts(drawings) ? metadata : { diagnostics: [CHART_ENGINE_UNAVAILABLE] }, mathPictures.list)
-      } catch (error) { for (const cf of cfBatches) cf?.dispose(); releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
+          sheetPaintable(sheet, { conditionalFormatting: cfBatches[index], images: decoded, imageFor: image => decodedByObject.get(image), resolveFont, ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }, watermark),
+        ), () => { for (const b of cfBatches) b?.dispose(); if (cf) for (const sheet of doc.sheets) cf.disposeSheetCfStatistics(sheet); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, charts || !hasXlsxCharts(drawings) ? metadata : { diagnostics: [CHART_ENGINE_UNAVAILABLE] }, mathPictures.list, shaping?.diagnostics)
+      } catch (error) { for (const cf of cfBatches) cf?.dispose(); releaseDecoded(decoded); metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose(); throw error }
     })
   }
   // A failed appearance chunk leaves the pre-Stage-0 appearance, diagnosed, never a failed paint.
@@ -540,7 +549,11 @@ export function getPaintables(
     let decoded: Array<CanvasImageSource | undefined> = []
     let charts: ChartReceiverLease | undefined
     let metadata: ChartPaintables | undefined
+    let shaping: ShaperLease | undefined
     try {
+      shaping = options?.shaping ? await loadShaper(options.shaping, doc.embeddedFonts) : undefined
+      // One resolver for every slide: the drawing text painter finds the shaper on it.
+      const resolveFont = withAttachedShaper(withFallbackFonts(lease.resolve, options?.fallbackFonts), shaping?.shaper)
       const sm = slideMetrics(doc)
       const scenes = doc.slides.flatMap(slide => [...(slide.underlay ?? []), ...slide.shapes])
       const cached = collectCachedPictures(scenes)
@@ -557,8 +570,8 @@ export function getPaintables(
       return withLease(doc.slides.map((slide, index) => ({
         spec: { widthPx: sm.widthPx, heightPx: sm.heightPx },
         ...chartFields(metadata, index),
-        paint: ctx => renderSlide(slide, ctx, sm, decoded, watermark, withFallbackFonts(lease.resolve, options?.fallbackFonts), { imageFor: image => decodedByObject.get(image), ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }),
-      })), () => { metadata?.release(); charts?.release(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathPictures.list)
-    } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); lease.dispose(); throw error }
+        paint: ctx => renderSlide(slide, ctx, sm, decoded, watermark, resolveFont, { imageFor: image => decodedByObject.get(image), ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }),
+      })), () => { metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathPictures.list, shaping?.diagnostics)
+    } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose(); throw error }
   })
 }

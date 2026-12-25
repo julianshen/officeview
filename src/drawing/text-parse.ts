@@ -42,6 +42,7 @@ function style(node: XmlNode | undefined, theme?: ThemeContext, issues: TextAppe
   if (a.i !== undefined) out.italic = a.i === '1' || a.i === 'true'
   if (a.sz !== undefined) out.fontSizePt = number(a.sz) / 100
   if (a.spc !== undefined) out.characterSpacingPt = number(a.spc) / 100
+  if (a.kern !== undefined) out.kernFromPt = number(a.kern) / 100
   if (a.lang !== undefined) out.language = a.lang
   for (const [tag, field] of [['latin', 'fontFamily'], ['ea', 'fontFamilyEastAsia'], ['cs', 'fontFamilyComplexScript']] as const) {
     const face = attrs(getChildren(node, tag)[0]).typeface
