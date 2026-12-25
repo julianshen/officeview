@@ -74,10 +74,10 @@ export class WorkbookSnapshot {
     return { name: match[1], args, cell }
   }
 
-  encode(w: Wire, overlay: Overlay, active: number) {
-    requireValid(this.doc.sheets[active])
+  // The workbook with the overlay applied, one map per sheet. Accepting and
+  // encoding share these limits so an accepted overlay can always be sent.
+  private combine(overlay: Overlay) {
     const sheets = this.doc.sheets.map(() => new Map<string, Change>())
-    let bytes = 8, count = 0
     for (const [sheet, ws] of this.doc.sheets.entries()) {
       for (const row of ws.rows) for (const { row: r, col, value } of row.cells) {
         const change = { sheet, row: r, col, value }
@@ -85,12 +85,23 @@ export class WorkbookSnapshot {
       }
     }
     for (const [id, change] of overlay) sheets[change.sheet].set(id, change)
+    let bytes = 8, count = 0
+    for (const [index, cells] of sheets.entries()) {
+      bytes += 8 + size(this.doc.sheets[index].name)
+      count += cells.size
+      for (const { value } of cells.values()) bytes += 20 + size(value)
+    }
+    budget(count <= 10000 && bytes <= 2097152)
+    return sheets
+  }
+
+  encode(w: Wire, overlay: Overlay, active: number) {
+    requireValid(this.doc.sheets[active])
+    const sheets = this.combine(overlay)
     w.write(sheets.length)
     w.write(active)
     for (const [index, cells] of sheets.entries()) {
-      const name = this.doc.sheets[index].name
-      bytes += 8 + size(name)
-      w.string(name, 128)
+      w.string(this.doc.sheets[index].name, 128)
       w.write(cells.size)
       for (const [id, change] of cells) {
         const source = this.cells.get(id)
@@ -99,15 +110,12 @@ export class WorkbookSnapshot {
         const formula = source?.formula !== undefined
         const unavailable = !overlay.has(id) && (source?.valueIsError || (formula && source.value == null))
         const state = unavailable ? 2 : formula ? 1 : 0
-        bytes += 20 + size(change.value)
-        budget(++count <= 10000 && bytes <= 2097152)
         w.write(change.row + 1)
         w.write(change.col + 1)
         w.write(state)
         w.scalar(state === 2 ? null : change.value)
       }
     }
-    budget(bytes <= 2097152)
   }
 
   // Stage everything privately until every record, including the last byte,
@@ -136,9 +144,7 @@ export class WorkbookSnapshot {
     w.done()
     const next = new Map(overlay)
     for (const [id, change] of staged) next.set(id, change)
-    let bytes = 0
-    for (const change of next.values()) bytes += 20 + size(change.value)
-    budget(next.size <= 10000 && bytes <= 2097152)
+    this.combine(next)
     return { overlay: next, messages }
   }
 
@@ -155,7 +161,7 @@ export class WorkbookSnapshot {
         sheets[sheet].rows.push(dest)
       }
       const index = dest.cells.findIndex(c => c.col === col)
-      const old = dest.cells[index] ?? { row, col, ref: columnToLetters(col) + String(row + 1), styleIndex: 0 }
+      const old = dest.cells[index] ?? { row, col, ref: columnToLetters(col) + String(row + 1), styleIndex: 0, style: this.doc.cellStyles?.[0] }
       const cell = { ...old, value, hasCachedValue: true, valueIsError: false }
       if (index < 0) dest.cells.push(cell)
       else dest.cells[index] = cell

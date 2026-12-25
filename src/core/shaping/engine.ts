@@ -115,7 +115,7 @@ function covers(loaded: LoadedFace, cluster: string): boolean {
   return true
 }
 
-function outlineOf(loaded: LoadedFace, glyph: number): Outline {
+function outlineOf(loaded: LoadedFace, glyph: number, limit = OUTLINE_CACHE): Outline {
   const known = loaded.outlines.get(glyph)
   if (known) return known
   const commands = loaded.font.glyphToJson(glyph)
@@ -126,7 +126,7 @@ function outlineOf(loaded: LoadedFace, glyph: number): Outline {
     for (const value of command.values) at.push(value / loaded.upem)
   }
   const outline = { ops, at: Float32Array.from(at) }
-  if (loaded.outlines.size >= OUTLINE_CACHE) loaded.outlines.delete(loaded.outlines.keys().next().value!)
+  if (loaded.outlines.size >= limit) loaded.outlines.delete(loaded.outlines.keys().next().value!)
   loaded.outlines.set(glyph, outline)
   return outline
 }
@@ -144,19 +144,40 @@ function parseFeatures(list: string | undefined): hb.Feature[] {
 /** A run of one bidi level in logical order, as [start, end) UTF-16 offsets. */
 interface LevelRun { start: number; end: number; level: number }
 
+/** Bounds on what one shaper keeps. A viewer that accounts for its memory gives its own, smaller than the defaults. */
+export interface ShaperCacheLimits {
+  /** Shaped texts kept. */
+  entries?: number
+  /** Glyphs those texts may hold in all, plus the UTF-16 units of their cache keys (the text and its style). */
+  glyphs?: number
+  /** Glyph outlines kept per font. */
+  outlines?: number
+}
+
 export interface ShaperInit {
   options?: ShapingOptions
+  /** Cache bounds; the defaults suit a paged document, which is painted once and released. */
+  cache?: ShaperCacheLimits
   /** The document's embedded fonts (already permission-checked SFNT), offered after the host's own. */
   embedded?: Array<{ family: string; variant: 'regular' | 'bold' | 'italic' | 'boldItalic'; bytes: Uint8Array }>
 }
 
-export interface CreatedShaper { shaper: TextShaper; diagnostics: ShapingDiagnostic[] }
+export interface CreatedShaper {
+  shaper: TextShaper
+  diagnostics: ShapingDiagnostic[]
+  /** Bytes of the font files the shaper took: each is copied into the engine's memory until `dispose`. */
+  fontBytes: number
+  /** Font files taken (a family's regular, bold, italic and bold italic count one each). */
+  faces: number
+}
 
 export function createShaper(init: ShaperInit = {}): CreatedShaper {
   const options = init.options ?? {}
   const diagnostics: ShapingDiagnostic[] = []
   const families = new Map<string, Family>()
-  let faces = 0
+  let faces = 0, fontBytes = 0
+  const maxEntries = Math.max(1, init.cache?.entries ?? SHAPE_CACHE), maxGlyphs = Math.max(1, init.cache?.glyphs ?? SHAPE_CACHE_GLYPHS)
+  const maxOutlines = Math.max(1, init.cache?.outlines ?? OUTLINE_CACHE)
   const add = (family: string, variant: Variant, data: ArrayBuffer | Uint8Array) => {
     const key = familyKey(family)
     const entry = families.get(key) ?? {}
@@ -167,6 +188,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
       entry[variant] = loadFace(data)
       families.set(key, entry)
       faces++
+      fontBytes += data.byteLength
     } catch (error) {
       diagnostics.push({ kind: 'shaping-font-refused', family, message: error instanceof Error ? error.message : String(error) })
     }
@@ -197,10 +219,12 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     const any = family.regular ?? family.bold ?? family.italic ?? family.boldItalic
     return any ? { loaded: any, slant: italic && any !== family.italic && any !== family.boldItalic, embolden: bold && any !== family.bold && any !== family.boldItalic } : undefined
   }
+  const FACE_MEMO = 1024
   const used = new Map<string, UsedFace | undefined>()
   const faceFor = (name: string, bold: boolean, italic: boolean): UsedFace | undefined => {
     const key = `${familyKey(name)}|${bold ? 1 : 0}${italic ? 1 : 0}`
-    if (!used.has(key)) used.set(key, useFace(name, bold, italic))
+    // Names come from the document: the memo is bounded, and a dropped answer is found again.
+    if (!used.has(key)) { if (used.size >= FACE_MEMO) used.clear(); used.set(key, useFace(name, bold, italic)) }
     return used.get(key)
   }
 
@@ -287,15 +311,18 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     let shaped = cache.get(key)
     if (shaped === undefined) {
       shaped = shapeEm(text, style, direction, primary)
-      cachedGlyphs += glyphsOf(shaped)
-      // Oldest out, by entries and by the glyphs they hold; a shape too large for the budget alone is not kept.
-      while (cache.size && (cache.size >= SHAPE_CACHE || cachedGlyphs > SHAPE_CACHE_GLYPHS)) {
+      // An entry costs its glyphs plus the UTF-16 units of its key, which holds the text: text no font here can set
+      // has no glyphs, and would otherwise be kept at any length.
+      const cost = glyphsOf(shaped) + key.length
+      cachedGlyphs += cost
+      // Oldest out, by entries and by what they hold; an entry too large for the budget alone is not kept.
+      while (cache.size && (cache.size >= maxEntries || cachedGlyphs > maxGlyphs)) {
         const oldest = cache.keys().next().value!
-        cachedGlyphs -= glyphsOf(cache.get(oldest))
+        cachedGlyphs -= glyphsOf(cache.get(oldest)) + oldest.length
         cache.delete(oldest)
       }
-      if (cachedGlyphs <= SHAPE_CACHE_GLYPHS) cache.set(key, shaped)
-      else cachedGlyphs -= glyphsOf(shaped)
+      if (cachedGlyphs <= maxGlyphs) cache.set(key, shaped)
+      else cachedGlyphs -= cost
     }
     if (!shaped) return undefined
     // Spacing is added to the cached shape, as advances are scaled: the glyphs chosen do not depend on either.
@@ -309,7 +336,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
       const { loaded, slant, embolden } = part.used
       ctx.beginPath()
       for (let i = 0; i < part.ids.length; i++) {
-        const outline = outlineOf(loaded, part.ids[i])
+        const outline = outlineOf(loaded, part.ids[i], maxOutlines)
         const ox = x + part.xs[i] * sizePx + part.gaps[i] * trackPx, oy = y - part.ys[i] * sizePx
         const at = outline.at
         // Font units are y up; an italic made from an upright font leans each point by its height.
@@ -365,5 +392,5 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     shape, paint, fontBox, inkBox, levels: levelsOf,
     dispose: () => { families.clear(); used.clear(); cache.clear(); cachedGlyphs = 0; featureLists.clear() },
   }
-  return { shaper, diagnostics }
+  return { shaper, diagnostics, fontBytes, faces }
 }
