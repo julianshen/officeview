@@ -1,9 +1,9 @@
 import { lex } from './lexer'
 import { LIMIT, Syntax, Tag, Token } from './syntax'
 
-const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency'])
+const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif end exit explicit false for function goto if is let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end exit explicit false for function goto if is let loop next not on option optional private public select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -141,6 +141,7 @@ export class Parser {
           if (type === Token.Text) push(s.node(Tag.Text, t), 1)
           else if (type === Token.Currency) push(s.node(Tag.Currency, t), 1)
           else if (type === Token.Number) push(s.node(Tag.Number, t), 1)
+          else if (w === 'empty') push(s.node(Tag.Empty, t), 1)
           else if (w === 'true' || w === 'false') push(s.node(Tag.Boolean, t), 1)
           else { push(s.node(Tag.Name, this.name()), 1); expecting = false; continue }
           expecting = false
@@ -178,9 +179,17 @@ export class Parser {
     let head = 0, tail = 0
     if (this.eat('(') && !this.eat(')')) {
       do {
+        const optional = this.eat('optional')
+        if (!optional && tail && s.flags[tail]) s.fail('Syntax', 'required parameter after Optional', this.t)
         if (!this.eat('byval')) s.fail('Unsupported', 'ByRef parameter', this.t)
-        const param = this.name()
-        const id = s.node(Tag.Parameter, param, param, this.scalar())
+        const param = this.name(), type = this.scalar()
+        const id = s.node(Tag.Parameter, param, param, type)
+        if (optional) {
+          s.flags[id] = 1
+          // Only an omitted Variant has a Missing value.
+          if (this.eat('=')) s.c[id] = this.literal(false, 'Optional default')
+          else if (s.word(type) !== 'variant') s.fail('Unsupported', 'typed Optional without default', type)
+        }
         if (tail) s.next[tail] = id
         else head = id
         tail = id
@@ -191,7 +200,7 @@ export class Parser {
     s.flags[this.proc] = Number(hidden)
   }
 
-  private literal(numeric: boolean) {
+  private literal(numeric: boolean, context = 'Case literal') {
     const t = this.t, s = this.s
     const signed = this.eat('-') || this.eat('+')
     const token = this.t
@@ -200,10 +209,10 @@ export class Parser {
       const id = s.node(s.type[token] === Token.Currency ? Tag.Currency : Tag.Number, token)
       return signed ? s.node(Tag.Unary, t, id) : id
     }
-    if (signed || numeric) s.fail('Syntax', 'numeric Case literal', token)
+    if (signed || numeric) s.fail('Syntax', 'numeric ' + context, token)
     if (s.type[t] === Token.Text) return s.node(Tag.Text, this.t++)
     if (this.eat('true') || this.eat('false')) return s.node(Tag.Boolean, t)
-    return s.fail(s.type[t] === Token.Word ? 'Unsupported' : 'Syntax', 'Case literal', t)
+    return s.fail(s.type[t] === Token.Word ? 'Unsupported' : 'Syntax', context, t)
   }
 
   private clause(current: number, t: number) {

@@ -166,6 +166,11 @@ try {
   await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
   await caseChecks(check, sub)
   await currencyChecks(check, sub)
+  // D3 syntax alone does not enable new execution paths.
+  await check(sub('Cells(1,1).Value = Empty'), 'MacroUnsupportedError (Empty literal')
+  await check(sub('Dim x As Variant'), 'MacroUnsupportedError (scalar type')
+  await check('Function Main(Optional ByVal x As Long = 2) As Long\nMain = x\nEnd Function',
+    'MacroUnsupportedError (Optional parameter', { pure: true, args: [1] })
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'

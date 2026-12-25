@@ -92,7 +92,10 @@ export class Program {
       if (this.resolve(t) !== p || this.reserved(s.word(t)))
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
-      for (let a = s.b[p]; a; a = s.next[a]) this.params[p]++
+      for (let a = s.b[p]; a; a = s.next[a]) {
+        if (s.flags[a]) s.fail('Unsupported', 'Optional parameter', s.token[a])
+        this.params[p]++
+      }
       if (this.params[p] > this.args.length) s.fail('Limit', 'parameters', t)
     }
     if (!entry || !!s.c[entry] !== this.pure || (!this.pure && this.params[entry]))
@@ -174,6 +177,7 @@ export class Program {
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
+      if (tag === Tag.Empty) s.fail('Unsupported', 'Empty literal', t)
       if (tag === Tag.Currency) currencyLiteral(s, t)
       let count = 0
       const argument = (a: number) => {
