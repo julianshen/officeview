@@ -67,3 +67,10 @@ it.each([
 ])('marks grouped names in %s', (statement, expected) => {
   expect(passed(statement)).toEqual(expected)
 })
+
+it.each([
+  'Call (Helper)(x)', 'Call (Helper(x))', '(x) = 1', 'x = (Helper)(v)',
+  'Helper(x, y)', 'Dim ParamArray As Long',
+])('rejects ambiguous targets or invalid declarations in %s', statement => {
+  expect(() => parse(`Sub Main()\n${statement}\nEnd Sub`)).toThrow(MacroError)
+})

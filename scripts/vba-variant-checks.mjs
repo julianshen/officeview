@@ -219,7 +219,7 @@ export async function variantChecks(check, sub) {
   for (const [source, reason] of [
     [sub('Call Helper()') + '\nPrivate Sub Helper(Optional ByVal x As Long)\nEnd Sub', 'typed Optional without default'],
     [sub('Call Helper(1)') + '\nPrivate Sub Helper(Optional ByRef x As Variant)\nEnd Sub', 'ByRef parameter'],
-    [sub('Call Helper(1)') + '\nPrivate Sub Helper(ByRef x As Variant)\nEnd Sub', 'ByRef parameter'],
+    [sub('Call Helper(1)') + '\nPrivate Sub Helper(ByRef x As Variant)\nEnd Sub', 'ByRef argument'],
     [sub('Call Helper(1)') + '\nPrivate Sub Helper(ParamArray items() As Variant)\nEnd Sub', 'ByRef parameter'],
     [sub('Call Helper(x:=1)') + '\nPrivate Sub Helper(Optional ByVal x As Long = 0)\nEnd Sub', 'character'],
     [sub('Call Helper()') + '\nPrivate Sub Helper(Optional ByVal x As Long = "bad")\nEnd Sub', 'Optional default type'],

@@ -1,3 +1,4 @@
+import { byrefChecks } from './vba-byref-checks.mjs'
 import { variantChecks } from './vba-variant-checks.mjs'
 import { currencyChecks } from './vba-currency-checks.mjs'
 import { caseChecks } from './vba-case-checks.mjs'
@@ -168,11 +169,7 @@ try {
   await caseChecks(check, sub)
   await currencyChecks(check, sub)
   await variantChecks(check, sub)
-  // Both spellings parse before D4 runtime support is enabled.
-  for (const mode of ['ByRef ', '']) {
-    await check(sub('Dim v As Long\nCall Increase(v)') + '\nPrivate Sub Increase(' + mode + 'x As Long)\nx = x + 1\nEnd Sub',
-      'MacroUnsupportedError (ByRef parameter')
-  }
+  await byrefChecks(check, sub)
   // Transport-only fixtures have empty input and contain no interpreter.
   // Both a truncated reply and a valid-size previous run must be rejected.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'

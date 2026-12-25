@@ -1,5 +1,5 @@
 import { currencyLiteral } from './currency'
-import { LIMIT, Tag } from './syntax'
+import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LOCALS, Program, STACK, STRIDE } from './program'
 
@@ -18,20 +18,43 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
   const destinations = s.words(LIMIT.frames), loops = s.words(LIMIT.frames)
   const procedures = s.words(LIMIT.frames), returnPc = s.words(LIMIT.frames)
   let frame = -1, base = 0, pc = 0, expr = 0, sp = 0, branch = false
-  function enter(proc: number, args: number, supplied: number) {
+  // Map each bound local to its storage slot. A forwarded reference points
+  // straight to its owner, never to another mapping or to an expression slot.
+  const locations = s.words(LIMIT.frames * LOCALS)
+  function local(offset: number, owner = frame) {
+    return locations[owner * LOCALS + offset]
+  }
+  function initialize(id: number) {
+    const offset = program.slot[id], slot = base + offset
+    locations[frame * LOCALS + offset] = slot
+    values.put(slot, program.locals[id], 0, s.token[id])
+  }
+  function enter(proc: number, args: number, valueCount: number, actual: number) {
     const t = s.token[proc]
     if (++frame >= LIMIT.frames) s.fail('Limit', 'call frames', t)
     procedures[frame] = proc
     destinations[frame] = args
     loops[frame] = 0
     base = (frame + 1) * STRIDE
-    if (s.c[proc]) values.put(base + 1, program.locals[proc], 0, t)
-    for (let a = s.b[proc]; a; a = s.next[a]) {
-      const slot = base + program.slot[a], type = program.locals[a], root = s.c[a]
+    if (s.c[proc]) initialize(proc)
+    for (let a = s.b[proc]; a; a = s.next[a], actual = s.next[actual]) {
+      const offset = program.slot[a], type = program.locals[a], root = s.c[a]
+      const index = frame * LOCALS + offset, slot = base + offset
       s.spend(s.token[a])
-      if (supplied > 0) {
+      if (s.flags[a] === ParamMode.ByRef) {
+        const source = program.slot[actual]
+        if (!frame || !actual || !source) s.fail('Unsupported', 'ByRef argument', t)
+        const target = local(source, frame - 1)
+        if (target < STRIDE || target >= base || !(target % STRIDE) || target % STRIDE >= LOCALS)
+          s.fail('Unsupported', 'ByRef target', t)
+        if (values.type[target] === Kind.Missing) s.fail('Unsupported', 'missing argument', s.token[actual])
+        locations[index] = target
+        continue
+      }
+      locations[index] = slot
+      if (valueCount > 0) {
         values.copy(slot, args++, t, type)
-        supplied--
+        valueCount--
       } else if (type === Kind.Long && program.minimumLong(root)) {
         values.put(slot, Kind.Long, -2147483648, t)
       } else if (root) {
@@ -43,7 +66,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     }
     for (let i = s.next[proc]; i !== s.jump[proc]; i = s.next[i]) {
       s.spend(t)
-      if (s.tag[i] === Tag.Local) values.put(base + program.slot[i], program.locals[i], 0, t)
+      if (s.tag[i] === Tag.Local) initialize(i)
     }
     pc = s.next[proc]
   }
@@ -106,7 +129,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     return s.next[end]
   }
 
-  enter(entry, 0, argc)
+  enter(entry, 0, argc, 0)
   dispatch: while (pc) {
     const t = s.token[pc], tag = s.tag[pc]
     s.spend(t)
@@ -137,15 +160,15 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         resumes[frame] = expr
         savedSp[frame] = sp + 1
         const parent = pc
-        enter(program.callee[id], sp, n)
+        enter(program.callee[id], sp, n, s.b[id])
         // Statement to resume is recorded separately from the stack pointer.
         returnPc[frame] = parent
         continue dispatch
       }
       if (program.member[id]) effects.member(id, program.member[id], sp)
-      else if (program.slot[id]) values.copy(sp, base + program.slot[id], token)
+      else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
       else if (kind === Tag.Call && s.flags[id])
-        values.put(sp, Kind.Boolean, Number(values.type[base + s.flags[id]] === Kind.Missing), token)
+        values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
       else if (kind === Tag.Empty || kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
         literal(kind, sp, token)
       else if (kind === Tag.Binary) values.binary(sp, token)
@@ -157,7 +180,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       sp++
     }
     let next = s.next[pc]
-    const slot = base + program.slot[pc]
+    const slot = local(program.slot[pc])
     switch (tag) {
       case Tag.Select:
         next = select(pc, first)
@@ -191,7 +214,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         break
       }
       case Tag.Next: {
-        const start = s.a[pc], counter = base + program.slot[start]
+        const start = s.a[pc], counter = local(program.slot[start])
         const loop = base + LOCALS + 2 * (loops[frame] - 1)
         values.put(counter, Kind.Long, values.number(counter, t) + values.number(loop + 1, t), t)
         next = testFor(start, counter, loop, t)

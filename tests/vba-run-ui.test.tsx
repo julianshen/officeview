@@ -57,3 +57,15 @@ it('discovers Variant functions with quoted parentheses but excludes parameteriz
   expect(ui.queryByText('Book.Bad')).toBeNull()
   expect(ui.queryByText('Calculate this cell once')).toBeNull()
 })
+
+it.each(['ByRef n As Double', 'n As Double', 'ByVal n As Double, ByRef output As Double'])(
+  'does not offer a reference parameter to a worksheet formula (%s)', async params => {
+    const ui = await mount(false, [
+      'Sub Safe()', 'End Sub',
+      'Function Tax(' + params + ') As Double', 'Tax = n', 'End Function',
+    ].join('\r\n'))
+    await ui.findByRole('combobox')
+    fireEvent.click(ui.getByText('B1 10'))
+    expect(ui.getByText('Book.Safe')).toBeTruthy()
+    expect(ui.queryByText('Book.Tax')).toBeNull()
+  })

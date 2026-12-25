@@ -110,6 +110,29 @@ export class Program {
         !(type === Kind.Currency && (kind === Kind.Long || kind === Kind.Double)))
       s.fail('Unsupported', 'Optional default type', t)
   }
+  // Validate actuals while the caller's declarations are in scope. The
+  // callee might not have been bound yet, so read its declared type directly.
+  // Only ByVal expressions belong on the value stack. Keep the full argument
+  // list linked in the AST so enter() can resolve the original variable slots.
+  private bindArguments(proc: number, count: number) {
+    const s = this.s
+    let param = s.b[proc], values = 0
+    for (let i = 0; i < count; i++, param = s.next[param]) {
+      if (s.flags[param] !== ParamMode.ByRef) {
+        this.args[values++] = this.args[i]
+        continue
+      }
+      const arg = this.args[i], t = s.token[arg]
+      s.spend(t)
+      const local = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(t) : 0
+      const decl = this.declarations[local]
+      if (!local || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
+        s.fail('Unsupported', 'ByRef argument', t)
+      if (this.locals[decl] !== scalar(s.word(s.b[param]))) s.fail('Unsupported', 'ByRef type', t)
+      this.slot[arg] = local
+    }
+    return values
+  }
   private enqueue(p: number) {
     if (this.reachable[p]) return
     this.reachable[p] = 1
@@ -124,7 +147,8 @@ export class Program {
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
       for (let a = s.b[p]; a; a = s.next[a]) {
-        if (s.flags[a] === ParamMode.ByRef) s.fail('Unsupported', 'ByRef parameter', s.token[a])
+        s.spend(s.token[a])
+        if (p === entry && s.flags[a] === ParamMode.ByRef) s.fail('Unsupported', 'ByRef entry', s.token[a])
         if (s.flags[a] !== ParamMode.Optional) this.required[p]++
         this.params[p]++
       }
@@ -236,6 +260,7 @@ export class Program {
             if (s.flags[proc] && s.mod[s.a[proc]] !== s.mod[nt]) s.fail('Unsupported', 'private procedure', nt)
             if (count < this.required[proc] || count > this.params[proc] || invoke === !!s.c[proc] || (this.pure && !s.c[proc]))
               s.fail('Unsupported', 'call signature', nt)
+            count = this.bindArguments(proc, count)
             this.enqueue(proc)
             this.callee[id] = proc
           } else if (name === 'ismissing') {

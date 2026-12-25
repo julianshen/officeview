@@ -43,7 +43,10 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
     const headers = module.text.replace(/"[^"\r\n]*"/g, '""')
     for (const m of headers.matchAll(declarations)) {
       const fn = m[1].toLowerCase() === 'function'
-      if ((!fn && m[3]?.trim()) || /^(auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/i.test(m[2])) continue
+      // Formula arguments cross the worker boundary as values. Only a
+      // local helper can receive a reference, including VBA's default mode.
+      if (m[3]?.trim() && (!fn || m[3].split(',').some(arg => !/^[ \t]*(?:optional[ \t]+)?byval[ \t]+/i.test(arg)))) continue
+      if (/^(auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/i.test(m[2])) continue
       if (choices.length >= 256) throw new Error('Too many procedures.')
       choices.push({ index, name: m[2], fn })
     }
