@@ -253,7 +253,7 @@ export interface PaintOptions {
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
    * document. Absent by default: text is measured and drawn by the canvas and nothing loads. Covers Word
-   * documents, PowerPoint slides, the text of shapes and Excel cells, on sheet pages and in the interactive viewer (charts are not shaped);
+   * documents, PowerPoint slides, the text of shapes and Excel cells, on sheet pages and in the interactive viewer, and chart text;
    * text in a family with no font here stays with the canvas.
    * Pass the same object every call: the fonts are read once per document.
    */
