@@ -490,10 +490,10 @@ export async function arrayChecks(check, sub) {
     ['Dim x As Long\nx = LBound(x)', 'array bound'],
     ['Dim a(1 To 2) As Long\nDim x As Long\nx = UBound(a(1))', 'array bound'],
     ['Dim a(1 To 2) As Long\nDim x As Long\nx = LBound(a, 1, 2)', 'array bound'],
-    ['Dim a() As Long', 'dynamic array'],
+    ['Dim a() As Long\nMsgBox a', 'array value'],
     ['ReDim a(1 To 3) As Long', 'ReDim type'],
-    ['If False Then\nErase a\nEnd If', 'statement'],
-    ['Dim a(1 To 2) As Long\nReDim Preserve a(1 To 4)', 'statement'],
+    ['If False Then\nErase a\nEnd If', 'Erase target'],
+    ['Dim a(1 To 2) As Long\nReDim Preserve a(1 To 4)', 'ReDim target'],
     ['Dim Range(1 To 2) As Long\nRange("A1").Value = 1', 'ambiguous declaration'],
   ]) {
     await check(sub(body) + refHelpers + valHelper, 'MacroUnsupportedError (' + reason)

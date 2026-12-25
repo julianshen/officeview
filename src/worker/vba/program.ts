@@ -26,8 +26,7 @@ export class Program {
   readonly locals: Int32Array
   readonly count: Int32Array
   readonly slot: Int32Array
-  // For array operations, point to the declaration. Its count is the
-  // checked element count and its slot holds the frame-local base address.
+  // Array operations name a declaration. Its slot selects frame-local storage.
   readonly array: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
@@ -48,6 +47,7 @@ export class Program {
   private proc = 0
   private variables = 0
   private elements = 0
+  private hasArrays = false
   private last = 0
   constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
     const table = () => s.words(LIMIT.nodes + 1)
@@ -91,18 +91,19 @@ export class Program {
   private declare(id: number) {
     const s = this.s, t = s.a[id]
     if (s.tag[id] === Tag.Local && s.c[id]) {
-      if (s.tag[s.c[id]] === Tag.Dynamic) s.fail('Unsupported', 'dynamic array', t)
+      this.hasArrays = true
+      this.array[id] = id
+    }
+    if (this.array[id] && s.tag[s.c[id]] === Tag.Dimension) {
       let size = 1
       for (let d = s.c[id]; d; d = s.next[d]) {
         s.spend(s.token[d])
         const extent = s.b[d] - s.a[d] + 1
-        if (extent < 1 || extent > 4096 || size * extent > 4096 - this.elements)
+        if (extent < 1 || extent > LIMIT.arrayElements || size * extent > LIMIT.arrayElements - this.elements)
           s.fail('Limit', 'array elements', s.token[d])
         size *= extent
       }
       this.elements += size
-      this.count[id] = size
-      this.array[id] = id
     }
     if (this.local(t) || this.reserved(s.word(t)) || (id !== this.proc && this.resolve(t)))
       s.fail('Unsupported', 'ambiguous declaration', t)
@@ -196,6 +197,7 @@ export class Program {
       this.proc = p
       this.variables = 0
       this.elements = 0
+      this.hasArrays = false
       if (s.c[p]) this.declare(p)
       for (let a = s.b[p]; a; a = s.next[a]) {
         this.declare(a)
@@ -228,10 +230,19 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
-    // Until the storage implementation lands, never fall through a
-    // resize or erase, even in an unchosen branch of a reachable procedure.
-    if (tag === Tag.ReDim || tag === Tag.Erase) s.fail('Unsupported', 'statement', t)
-    if (tag === Tag.Each) {
+    if (tag === Tag.ReDim || tag === Tag.Erase) {
+      const slot = this.local(s.a[i]), decl = this.array[this.declarations[slot]]
+      if (!decl || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
+        s.fail('Unsupported', tag === Tag.ReDim ? 'ReDim target' : 'Erase target', s.a[i])
+      if (this.traversals[slot]) s.fail('Unsupported', 'array in use', s.a[i])
+      this.array[i] = decl
+      // The statement runs only after all bounds have evaluated, so a
+      // bound can read the old allocation or suspend for a helper call.
+      for (let d = s.b[i]; d; d = s.next[d]) {
+        this.expression(i, s.a[d])
+        this.expression(i, s.b[d])
+      }
+    } else if (tag === Tag.Each) {
       const variable = this.local(s.token[s.a[i]]), decl = this.declarations[variable]
       if (s.tag[decl] !== Tag.Local || this.array[decl] || this.iterators[variable])
         s.fail('Unsupported', 'For Each variable', t)
@@ -330,7 +341,7 @@ export class Program {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name
-        const local = simple && (tag === Tag.Name || this.elements) ? this.local(nt) : 0
+        const local = simple && (tag === Tag.Name || this.hasArrays) ? this.local(nt) : 0
         const array = local && this.array[this.declarations[local]]
         const proc = simple && this.resolve(nt)
         const store = write && id === root
@@ -339,7 +350,9 @@ export class Program {
           if (store && this.traversals[local]) s.fail('Unsupported', 'array in use', nt)
           if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
           for (let a = s.b[id]; a; a = s.next[a]) argument(a)
-          if (count !== (s.next[s.c[array]] ? 2 : 1)) s.fail('Unsupported', 'array rank', nt)
+          const dynamic = s.tag[s.c[array]] === Tag.Dynamic
+          if (dynamic ? count < 1 || count > 2 : count !== (s.next[s.c[array]] ? 2 : 1))
+            s.fail('Unsupported', 'array rank', nt)
           this.array[id] = array
           s.flags[id] = store ? ArrayOp.Write : ArrayOp.Read
         } else if (local && tag === Tag.Name && !invoke) {

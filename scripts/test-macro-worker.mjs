@@ -1,3 +1,4 @@
+import { redimChecks } from './vba-redim-checks.mjs'
 import { eachChecks } from './vba-each-checks.mjs'
 import { arrayChecks } from './vba-array-checks.mjs'
 import { byrefChecks } from './vba-byref-checks.mjs'
@@ -94,6 +95,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await redimChecks(check, sub)
   await eachChecks(check, sub)
   await arrayChecks(check, sub)
   const good = sub('MsgBox "ok"')

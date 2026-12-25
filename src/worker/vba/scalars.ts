@@ -61,6 +61,15 @@ export class Scalars {
     this.type[slot] = kind === Kind.Variant ? Kind.Empty : kind
     this.value[slot] = value
   }
+  // Relocate initialized array slots, including overlapping ranges. Move
+  // raw bits so Currency values never round-trip through a JS number.
+  move(to: number, from: number, end: number, t: number) {
+    if (from < 0 || end < from || end > this.type.length || to < 0 || to + end - from > this.type.length)
+      this.s.fail('Limit', 'value slots', t)
+    this.s.spend(t, end - from)
+    this.type.copyWithin(to, from, end)
+    this.units.copyWithin(to, from, end)
+  }
   copy(to: number, from: number, t: number, required?: Kind) {
     const type = this.type[from]
     if (type === Kind.Missing) this.s.fail('Unsupported', 'missing argument', t)

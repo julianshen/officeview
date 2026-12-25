@@ -1214,9 +1214,32 @@ Use a bare local or parameter of the exact declared type for each reference. Use
 
 Use fixed local arrays for batch calculations and pricing tables. For example, `Dim cash(-1 To 1, 1 To 2) As Currency` holds three rows and two columns. Loop from `LBound(cash)` to `UBound(cash)` for rows and from `LBound(cash, 2)` to `UBound(cash, 2)` for columns. Read or write one element with `cash(i, j)`. Each procedure call starts with fresh elements. For array and cell assignments, the worker computes the value before it evaluates the destination indices. Use separate statements if a helper also changes an index.
 
-Specify both bounds as signed Long literals for each of one or two dimensions. Indices and dimension numbers must be Long values. Arrays support the same six scalar types as local variables. The limits are 4,096 elements per procedure and 8,192 across active calls. A bad subscript cancels the whole action. You can pass an element by value. Whole-array operations, references to elements, dynamic arrays and `ReDim` are unsupported.
+For a fixed array, specify both bounds as signed Long literals for each dimension. For a variable batch size, declare a dynamic array with empty parentheses. Supply explicit lower and upper Long expressions when allocating it. For example, this function adds a handling fee to a batch.
 
-Use `For Each` with a local `Variant` to visit a fixed array in a confirmed procedure or formula function. For two dimensions the first index advances fastest. The loop copies each element. You can change the copy, but writes to the array during traversal are unsupported.
+```vb
+Function BatchTotal(ByVal count As Long) As Currency
+    Dim costs() As Currency
+    Dim i As Long
+    If count > 0 Then
+        ReDim costs(1 To count)
+        For i = 1 To count
+            costs(i) = 2.50@
+        Next i
+    End If
+    ReDim Preserve costs(1 To count + 1)
+    costs(count + 1) = 10@
+    For i = 1 To UBound(costs)
+        BatchTotal = BatchTotal + costs(i)
+    Next i
+    Erase costs
+End Function
+```
+
+Plain `ReDim` resets the elements and can change between one and two dimensions. `ReDim Preserve` can allocate the array initially. After that, it can change only the final upper bound. Growing adds default values. Shrinking discards the removed elements. `Erase` releases a dynamic array or restores a fixed array’s default values without changing its bounds.
+
+Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. The six scalar types are supported. Use Long indices and dimension numbers. A reversed bound, bad subscript or access before allocation cancels the action. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
+
+Use `For Each` with a local `Variant` to visit an allocated array in a confirmed procedure or formula function. For two dimensions the first index advances fastest. The loop copies each element. You can change the copy. Writing, resizing or erasing the array during traversal is unsupported.
 
 In a confirmed procedure, `With` evaluates its worksheet or range once. A leading dot refers to the innermost `With`. Declare a local `Range` to visit up to 4,096 cells in a rectangle, left to right and then down. Use the iterator only inside the loop. For example, this button procedure totals three numeric deposits and changes C2 in the current view.
 
