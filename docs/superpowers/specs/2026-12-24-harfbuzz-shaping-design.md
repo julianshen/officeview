@@ -85,7 +85,7 @@ painting continues on the canvas.
 3. Drawing text (done): see "Stage 3" below.
 4. Excel cells (done): the static path is "Stage 4" below, the interactive sheet viewer "Stage 4: interactive
    sheet viewer".
-5. Charts, and exact carets from cluster advances for search and selection.
+5. Charts (done, below), and exact carets from cluster advances for search and selection.
 
 ## Verification
 
@@ -236,6 +236,25 @@ Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's s
   tile, a layout record, the shared measure context, auto-fit, the lease resolver) and
   `tests/xlsx-viewer-shaping-mounted.test.tsx` (one bounded shaper per mount, charged and released; a shaper over
   the budget is disposed and reported).
+
+## Stage 5: charts
+
+A chart measures and draws text in about thirty places (titles, axes, legends, data labels, trendlines, the
+chartex kinds), each by setting `ctx.font` and calling `measureText` or `fillText`. Rather than thread a shaper to
+each, `paintXlsxChart` paints into a view of its context (`src/charts/shapedText.ts`):
+
+- The shaper reaches the chart on its font resolver (`withAttachedShaper`), as it reaches drawing text. The three
+  callers that wrap the resolver into a CSS family function (sheet, slide, Word drawing) carry it on.
+- The view remembers the font string the chart assigned and the family each CSS family list was built for.
+  `measureText` returns the shaper's width; `fillText` draws the shaped glyphs at the context's `textAlign` and
+  `textBaseline` (em-square baselines, as the canvas places them), squeezes to `maxWidth` as the canvas does, and
+  tells a recording context what it drew. Text the shaper cannot set goes to the canvas in both calls, so a piece
+  is always drawn by what measured it.
+- Features are those of cells and of drawing runs with no `kern`: no pair kerning, no ligatures.
+- A chart layout is cached per model; the key now names the shaper that measured it, so a layout measured by the
+  canvas is not reused for a shaped paint, or the reverse.
+- Not covered: the placeholder card of a chart that could not be drawn, and chart metrics other than width (the
+  em ascent the layout asks for is still the canvas's).
 
 ## Search index and display
 

@@ -80,7 +80,8 @@ export class Excel implements Adapter {
     if (s.tag[target] === Tag.Member) {
       const parent = s.a[target]
       if (s.tag[parent] === Tag.Call && s.tag[s.a[parent]] === Tag.Name && name(s.a[parent]) === 'worksheets') {
-        if (!s.b[parent] || s.next[s.b[parent]]) return 0
+        const sheet = s.b[parent]
+        if (!sheet || s.next[sheet] || (s.tag[sheet] !== Tag.Number && s.tag[sheet] !== Tag.Text)) return 0
         argument(s.b[parent])
         mode |= QUALIFIED
       } else if (s.tag[parent] !== Tag.Name || name(parent) !== 'activesheet') return 0
@@ -90,7 +91,7 @@ export class Excel implements Adapter {
       if (!s.next[args] || s.next[s.next[args]]) return 0
       argument(s.next[args])
       mode |= CELLS
-    } else if (s.next[args]) return 0
+    } else if (s.next[args] || s.tag[args] !== Tag.Text) return 0
     return mode
   }
 
@@ -145,6 +146,9 @@ export class Excel implements Adapter {
     for (let row = r; row <= lastRow; row++) for (let col = c; col <= lastCol; col++) {
       const id = this.locate(cellKey(sheet, row, col), t)
       if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
+      // Worksheet cells expose numbers on readback, never raw Currency slots.
+      if (slot >= 0 && this.v.type[slot] === Kind.Currency)
+        this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
       if (this.flags[id] !== 4) {
         if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
         this.dirty[this.changes++] = id

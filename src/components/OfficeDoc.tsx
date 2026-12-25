@@ -110,7 +110,7 @@ export interface OfficeDocProps {
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
    * document (default off). Covers Word documents, PowerPoint slides, shape text and Excel cells, on sheet pages
-   * and in the interactive sheet viewer; charts and streamed sheets are not shaped. Text is then measured and drawn the same in every browser,
+   * and in the interactive sheet viewer, and chart text; streamed documents and the slideshow player are not shaped. Text is then measured and drawn the same in every browser,
    * with Word's own kerning and ligature settings, whether or not the font is installed. The shaper (about 450 KB of
    * WebAssembly) loads with the first document that uses it. Keep the object's identity stable (`useMemo`): a new
    * object lays the document out again.
@@ -137,8 +137,7 @@ export interface OfficeDocProps {
   /** Experimental host opt-in for confirmed, sandboxed Excel runs. Off by default. */
   allowMacroExecution?: boolean
   /**
-   * Show "This file contains macros. They are not run." for a file that carries macros (default true). The macros are
-   * never run either way; `document.macros` lists them.
+   * Show the ordinary macro notice and source panel (default true). Opt-in execution warnings stay visible. `document.macros` lists them.
    */
   macroNotice?: boolean
   /**

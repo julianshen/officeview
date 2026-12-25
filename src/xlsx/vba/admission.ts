@@ -25,6 +25,14 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       getChildren(workbook, 'sheets').length !== 1) return
     const xml = await pkg.boundedText('[Content_Types].xml', 1024 * 1024)
     if (!xml) return
+    // Detection also reports orphan parts for inspection. Execution requires
+    // one explicit, internal relationship to that exact project.
+    const relations = await pkg.xml('xl/_rels/workbook.xml.rels')
+    const projects = getChildren(relations, 'Relationship').map(attrs).filter(a => a.Type?.endsWith('/vbaProject'))
+    const project = projects[0]
+    if (projects.length !== 1 || project.Type !== 'http://schemas.microsoft.com/office/2006/relationships/vbaProject' ||
+      (project.TargetMode && project.TargetMode !== 'Internal') || doc.macros[0].part !== 'xl/vbaProject.bin' ||
+      (project.Target !== 'vbaProject.bin' && project.Target !== '/xl/vbaProject.bin')) return
     const types = parseXml(xml)
     const main = getChildren(types, 'Override').filter(n => attrs(n).PartName === '/xl/workbook.xml')
     if (xmlRoot(types)?.collision || main.length !== 1 || !/^application\/vnd\.ms-excel\.(sheet|template)\.macroEnabled\.main\+xml$/.test(String(attrs(main[0]).ContentType))) return
