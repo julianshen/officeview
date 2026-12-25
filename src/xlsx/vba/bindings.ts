@@ -1,4 +1,4 @@
-import { attrs, getChildren, type XmlNode } from '../../core/xml'
+import { attrs, getChildren, hasQualifiedAttribute, orderedElementNamespaceUri as namespace, type XmlNode } from '../../core/xml'
 import type { XlsxDrawing, XlsxSheet } from '../types'
 
 export interface Binding { module?: string; name: string }
@@ -24,6 +24,16 @@ export function localBinding(raw?: string): Binding | undefined {
 const shapes = new WeakMap<XlsxDrawing, Binding>()
 const buttons = new WeakMap<XlsxSheet, Control[]>()
 export function bindShape(drawing: XlsxDrawing, node: XmlNode) {
+  const ns = namespace(node)
+  if ((ns !== 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing' &&
+    ns !== 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing') || hasQualifiedAttribute(node, 'macro')) return
+  const nv = getChildren(node, drawing.source.element === 'pic' ? 'nvPicPr' : 'nvSpPr')
+  if (nv.length !== 1 || namespace(nv[0]) !== ns) return
+  const props = getChildren(nv[0], 'cNvPr')
+  if (props.length !== 1 || namespace(props[0]) !== ns ||
+    ['hidden', 'name', 'id'].some(k => hasQualifiedAttribute(props[0], k))) return
+  const hidden = attrs(props[0]).hidden
+  if (hidden !== undefined && hidden !== '0' && hidden !== 'false') return
   const binding = localBinding(attrs(node).macro)
   if (binding && drawing.source.id) shapes.set(drawing, binding)
 }
@@ -32,16 +42,20 @@ export function bindButtons(sheet: XlsxSheet, root: XmlNode) {
   const controls = buttons.get(sheet) ?? []
   for (const shape of getChildren(root, 'shape')) {
     if (controls.length >= 256) break
+    if (namespace(shape) !== 'urn:schemas-microsoft-com:vml' ||
+      hasQualifiedAttribute(shape, 'style') || hasQualifiedAttribute(shape, 'id')) continue
     const client = getChildren(shape, 'ClientData')
-    if (client.length !== 1 || attrs(client[0]).ObjectType !== 'Button') continue
+    if (client.length !== 1 || namespace(client[0]) !== 'urn:schemas-microsoft-com:office:excel' ||
+      hasQualifiedAttribute(client[0], 'ObjectType') || attrs(client[0]).ObjectType !== 'Button') continue
     const formula = getChildren(client[0], 'FmlaMacro')
-    if (formula.length !== 1 || Object.keys(formula[0]).some(key => key !== '#text' && key !== '@attrs')) continue
+    if (formula.length !== 1 || namespace(formula[0]) !== namespace(client[0]) ||
+      Object.keys(formula[0]).some(key => key !== '#text' && key !== '@attrs')) continue
     const binding = localBinding(formula[0]['#text'])
     const { style, id } = attrs(shape)
     if (!binding || !id || id.length > 128 || !style || style.length > 1024) continue
     const fields = new Map(style.split(';').map(pair => {
       const [k, v] = pair.split(':')
-      return [k.trim(), v?.trim()]
+      return [k.trim().toLowerCase(), v?.trim()]
     }))
     if (fields.get('position') !== 'absolute' || fields.has('visibility') || fields.has('display') || fields.has('rotation')) continue
     const point = (key: string) => {

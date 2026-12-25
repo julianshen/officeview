@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { parseXml } from '../src/core/xml'
+import { parseXmlOrdered } from '../src/core/xml'
 import { OfficePackage } from '../src/core/zip'
 import { readProject } from '../src/core/vba/source'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -16,7 +16,7 @@ it('uses the exact local drawing and button independently of the detection repor
   ])
   expect(controlsFor(JSON.parse(JSON.stringify(sheet)))).toEqual([])
   for (const formula of ['<FmlaMacro>A</FmlaMacro><FmlaMacro>B</FmlaMacro>', '<FmlaMacro>A<child/></FmlaMacro>']) {
-    bindButtons(sheet, parseXml('<xml><shape id="Bad" style="position:absolute;margin-left:3pt;margin-top:1pt;width:2pt;height:3pt"><ClientData ObjectType="Button">' + formula + '</ClientData></shape></xml>'))
+    bindButtons(sheet, parseXmlOrdered('<xml xmlns="urn:schemas-microsoft-com:vml"><shape id="Bad" style="position:absolute;margin-left:3pt;margin-top:1pt;width:2pt;height:3pt"><ClientData xmlns="urn:schemas-microsoft-com:office:excel" ObjectType="Button">' + formula + '</ClientData></shape></xml>'))
     expect(controlsFor(sheet)).toHaveLength(2)
   }
 })

@@ -183,11 +183,23 @@ function stripPrefix(k: string): string {
   return k.includes(':') ? k.slice(k.indexOf(':') + 1) : k
 }
 
+// Ordered readers normally strip prefixes. Keep collision evidence so callers
+// requiring an unqualified attribute can reject ambiguous names in either order.
+const qualifiedKeys = new WeakMap<XmlAttrs, Set<string>>()
+export function hasQualifiedAttribute(node: XmlNode, key: string): boolean {
+  return qualifiedKeys.get(attrs(node))?.has(key) ?? false
+}
+
 function collectOrderedAttrs(out: Record<string, string>, v: unknown): void {
   if (!v || typeof v !== 'object') return
   for (const [ak, av] of Object.entries(v as Record<string, unknown>)) {
     const stripped = stripPrefix(ak)
     if (stripped === 'xmlns' || ak.startsWith('xmlns')) continue
+    if (ak !== stripped) {
+      let keys = qualifiedKeys.get(out)
+      if (!keys) qualifiedKeys.set(out, keys = new Set())
+      keys.add(stripped)
+    }
     out[stripped] = String(av as XmlValue)
   }
 }
