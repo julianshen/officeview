@@ -9,7 +9,14 @@ import type { DrawingInlineSlot, DrawingTextParagraph as PptxParagraph, DrawingT
 import { clusterOrientation } from './vertical-orientation'
 
 export interface TextMeasure { width: number; ascent?: number; descent?: number; normalHeight?: number }
-export type MeasureText = (text: string, style: PptxTextStyle) => TextMeasure
+export interface MeasureText {
+  (text: string, style: PptxTextStyle): TextMeasure
+  /**
+   * Present on a measurer that sets text with a shaper: the canvas measurer under it. Warped text is drawn from a
+   * canvas raster, so its body is measured with this one.
+   */
+  canvas?: MeasureText
+}
 export interface PlacedTextSegment {
   text: string; x: number; width: number; style: PptxTextStyle; sourceStart: number; sourceEnd: number
   runIndex: number
@@ -763,6 +770,8 @@ function graphemeAlignedParagraph(paragraph: PptxParagraph): PptxParagraph {
 /** Local direction placement. The reviewed horizontal engine remains the one
  * tokenization, wrapping and style path for every direction. */
 export function layoutTextBody(body: PptxTextBody, width: number, height: number, measure: MeasureText, theme?: ThemeContext, options?: TextLayoutOptions): TextLayout {
+  // Warped text is drawn by the canvas (see `MeasureText.canvas`), so it is measured by it too.
+  if (measure.canvas && effectiveTextWarp(body)) measure = measure.canvas
   if (!body.direction || body.direction === 'horz') return layoutHorizontalTextBody(body, width, height, measure, theme, undefined, textBodyMath(body, options?.math))
   // Vertical text never hosts equations (mathRefusal): its math runs are their linear text.
   const direction = body.direction

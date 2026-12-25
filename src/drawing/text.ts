@@ -28,6 +28,8 @@ export interface DrawingTextStyle {
   fontFamilyEastAsia?: string
   fontFamilyComplexScript?: string
   characterSpacingPt?: number
+  /** `kern`: pairs are kerned from this size up, pt. Absent or 0: never (DrawingML's default). Used by the shaper only. */
+  kernFromPt?: number
   language?: string
   /** a:highlight: CSS colour painted behind the run's line band. */
   highlight?: string

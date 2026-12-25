@@ -1,6 +1,6 @@
 # HarfBuzz text shaping
 
-Status: stage 1 implemented (Word documents). Stages 2 to 5 are planned below.
+Status: stages 1 to 3 implemented (Word documents, line-level bidi, drawing text). Stages 4 and 5 are planned below.
 
 ## Problem
 
@@ -82,8 +82,7 @@ painting continues on the canvas.
 ## Later stages
 
 2. Line-level bidi for Word (done): see "Stage 2" below.
-3. Drawing text (`src/drawing/text-layout.ts`): PowerPoint slides, and shapes and text boxes in Word and Excel.
-   Replaces `needsContextualShaping` tracking workaround with real per-cluster tracking.
+3. Drawing text (done): see "Stage 3" below.
 4. Excel cells and the interactive sheet viewer (tile painter, auto-fit).
 5. Charts, and exact carets from cluster advances for search and selection.
 
@@ -120,3 +119,40 @@ the pieces inside each word are ordered; a right-to-left one is packed from its 
 full. Not ordered, and unchanged from stage 1: a display equation's
 line, and text in a table cell with a non-default text direction. Without `shaping` nothing changes: a
 right-to-left paragraph's pieces are reversed and a mixed one reports `bidi-mixed-run-order`.
+
+## Stage 3: drawing text
+
+Drawing text (`src/drawing/text-layout.ts`, `text-paint.ts`) sets PowerPoint slides and the shapes and text boxes of
+Word and Excel. With `shaping` it is measured and drawn by the shaper, piece by piece, with the same per-piece
+fallback to the canvas as Word text.
+
+- **The shaper travels with the font resolver.** Drawing text is measured in several places (layout, autofit, the
+  callers that lay a body out before painting it) and painted in another, and every one of them is handed the
+  document's font resolver. `withAttachedShaper(resolve, shaper)` returns a resolver that carries the shaper;
+  `createTextBodyMeasurer` and `paintTextBody` look it up (`attachedShaper`). So text is drawn by whatever measured
+  it without a shaper parameter on every path, and a path whose resolver carries none (Excel cells, the slideshow
+  player, the interactive sheet viewer) stays on the canvas on both sides.
+- **Where it is attached.** `getPaintables`: PowerPoint (one resolver for all slides), Excel (the sheet's drawing
+  resolver; cells use their own), Word (the page assets' resolver, which `docx/drawing.ts` carries onto the stack it
+  builds for text boxes and shapes).
+- **Features.** DrawingML's `kern` attribute is read as `kernFromPt`: pairs are kerned from that size up, and not
+  at all when it is absent or 0. Ligatures and contextual alternates are off for Latin, Greek and Cyrillic, as in
+  Word. This is assumed from Word's behaviour and the shared text stack; it has not been measured against
+  PowerPoint.
+- **Character spacing.** `ShapeStyle.letterSpacingPt` adds space after every cluster that advances. The glyphs are
+  those of the unspaced shape, so Arabic and Indic text keeps its joined forms and only moves apart. This replaces
+  the canvas workaround (`needsContextualShaping`), which drops the spacing for such text where the canvas has no
+  native letter spacing; the workaround remains for text the canvas draws.
+- **Outline and fills.** `TextShaper.paint(..., 'stroke')` strokes the glyph paths for `textOutline`. Gradient and
+  pattern fills, shadows and highlights are canvas state and apply to the filled paths as they did to `fillText`.
+- **Bullets** are shaped when the bullet's run style has a font.
+- **Warped text is not shaped.** A text warp is drawn from a canvas raster of the run. A body with an effective
+  warp is measured by the canvas measurer (`MeasureText.canvas`) and painted by the canvas, both keyed on
+  `effectiveTextWarp(body)`.
+- **Direction.** Each segment is shaped on its own with a left-to-right base, which orders mixed-direction text
+  inside the segment as the canvas did. Drawing text has no paragraph-level right-to-left model yet (`a:pPr rtl`
+  is not read), so line-level ordering as in stage 2 is not done here.
+- **Tests.** `tests/drawing-shaping.test.ts`: the resolver carrier, advances against Carlito's tables, no
+  `fillText` for shaped text, per-piece canvas fallback, `kern`, character spacing measured and drawn, outline
+  strokes, bullets, warped bodies on the canvas, and a slide, a Word text box and a sheet shape through
+  `getPaintables`.
