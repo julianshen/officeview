@@ -20,6 +20,7 @@ export enum Tag {
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
   Select, Case, Test, EndSelect, Currency, Empty, Dimension,
   Each, With, EndWith, WithRef,
+  Dynamic, ReDim, Bounds, Erase,
 }
 // Stored in a parameter's flags.
 export enum ParamMode { ByVal, Optional, ByRef }
@@ -37,8 +38,10 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // Test: a = literal, b = optional upper endpoint, c = optional Is operator token.
 // Local / parameter: a = name, b = scalar type (or Range for a scalar Local). For: a = initializer assignment,
 // b = upper bound, c = optional step. Other statement fields are expression IDs.
-// Local: c = first Dimension (0 for a scalar). Dimension: a, b = inclusive lower
+// Local: c = first Dimension, or Dynamic for `a()` (0 for a scalar). Dimension: a, b = inclusive lower
 // and upper bounds as signed values, next = second Dimension.
+// ReDim: a = name, b = first Bounds, flags = 1 for Preserve. Erase: a = name.
+// Bounds: a, b = lower and upper expressions, next = second Bounds.
 // Parameter: c = default literal, flags = ParamMode. Name: flags = 1 if grouped,
 // which makes an argument a value rather than a variable reference.
 export class Syntax {

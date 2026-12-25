@@ -43,7 +43,6 @@ it.each(['Long', 'Double', 'Currency', 'String', 'Boolean', 'Variant'])('allows 
 })
 
 it.each([
-  ['Dim a() As Long', 'MacroUnsupportedError dynamic array'],
   ['Dim a(5) As Long', 'MacroUnsupportedError array lower bound'],
   ['Dim a(1 To 2, 5) As Long', 'MacroUnsupportedError array lower bound'],
   ['Dim a(1 To 2, 1 To 2, 1 To 2) As Long', 'MacroUnsupportedError array dimensions'],
@@ -67,11 +66,8 @@ it.each([
   ['Dim a(1 To 2)', 'MacroSyntaxError as'],
   ['Dim a(1 To 2) As Object', 'MacroUnsupportedError scalar type'],
   ['Dim a(1 To 2) As Long, b As Long', 'MacroUnsupportedError trailing syntax'],
-  ['ReDim a(1 To 2)', 'MacroUnsupportedError statement'],
-  ['ReDim Preserve a(1 To 2)', 'MacroUnsupportedError statement'],
   ['Dim Erase As Long', 'MacroSyntaxError identifier'],
   ['Dim ReDim(1 To 3) As Long', 'MacroSyntaxError identifier'],
-  ['Erase a', 'MacroUnsupportedError statement'],
 ])('refuses %s', (body, expected) => {
   expect(failure(body)).toBe(expected)
 })

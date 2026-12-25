@@ -91,6 +91,7 @@ export class Program {
   private declare(id: number) {
     const s = this.s, t = s.a[id]
     if (s.tag[id] === Tag.Local && s.c[id]) {
+      if (s.tag[s.c[id]] === Tag.Dynamic) s.fail('Unsupported', 'dynamic array', t)
       let size = 1
       for (let d = s.c[id]; d; d = s.next[d]) {
         s.spend(s.token[d])
@@ -227,6 +228,9 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
+    // Until the storage implementation lands, never fall through a
+    // resize or erase, even in an unchosen branch of a reachable procedure.
+    if (tag === Tag.ReDim || tag === Tag.Erase) s.fail('Unsupported', 'statement', t)
     if (tag === Tag.Each) {
       const variable = this.local(s.token[s.a[i]]), decl = this.declarations[variable]
       if (s.tag[decl] !== Tag.Local || this.array[decl] || this.iterators[variable])

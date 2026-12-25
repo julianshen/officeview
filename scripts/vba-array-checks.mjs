@@ -491,7 +491,8 @@ export async function arrayChecks(check, sub) {
     ['Dim a(1 To 2) As Long\nDim x As Long\nx = UBound(a(1))', 'array bound'],
     ['Dim a(1 To 2) As Long\nDim x As Long\nx = LBound(a, 1, 2)', 'array bound'],
     ['Dim a() As Long', 'dynamic array'],
-    ['ReDim a(1 To 3) As Long', 'statement'],
+    ['ReDim a(1 To 3) As Long', 'ReDim type'],
+    ['If False Then\nErase a\nEnd If', 'statement'],
     ['Dim a(1 To 2) As Long\nReDim Preserve a(1 To 4)', 'statement'],
     ['Dim Range(1 To 2) As Long\nRange("A1").Value = 1', 'ambiguous declaration'],
   ]) {
