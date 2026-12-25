@@ -8,6 +8,7 @@ import type { CanvasColors } from './canvasColors'
  *  - touch scrolling is native (overflow scroll), no custom gesture code needed
  */
 import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref, type RefObject } from 'react'
+import { projectReader, type ProjectReader } from '../core/vba/access'
 import { MACRO_NOTICE } from '../core/macros'
 import { getPaintables, type PageSpec, type Paintable, type PaintableArray } from '../render/paint'
 import type { WatermarkOptions } from '../core/watermark'
@@ -108,7 +109,8 @@ export interface OfficeDocProps {
   fallbackFonts?: FallbackFontsOptions
   /**
    * Shape text with HarfBuzz and draw it as glyph outlines, in the fonts given here and those embedded in the
-   * document (default off). Word documents only for now. Text is then measured and drawn the same in every browser,
+   * document (default off). Covers Word documents, PowerPoint slides, shape text and Excel cells, on sheet pages
+   * and in the interactive sheet viewer; charts and streamed sheets are not shaped. Text is then measured and drawn the same in every browser,
    * with Word's own kerning and ligature settings, whether or not the font is installed. The shaper (about 450 KB of
    * WebAssembly) loads with the first document that uses it. Keep the object's identity stable (`useMemo`): a new
    * object lays the document out again.
@@ -209,6 +211,9 @@ interface SearchOverlay extends PageOverlay {
  * while the ctx still carries the page transform, so rectangles are in page
  * coordinates.
  */
+/** With `shaping`: the pages were set without a shaper, because the engine did not load. */
+const shapingUnavailable = (p: PaintableArray): boolean => !!p.shapingDiagnostics?.some(d => d.kind === 'shaping-unavailable')
+
 function paintHighlights(ctx: CanvasRenderingContext2D, overlay: SearchOverlay, colors: Pick<CanvasColors, 'find' | 'find-active' | 'text-selection'> = {}): void {
   ctx.save()
   ctx.fillStyle = colors.find ?? 'rgba(255,214,0,.45)'
@@ -398,6 +403,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   ownerRef.current = owner
   const copyAllowed = useRef(allowCopy)
   copyAllowed.current = allowCopy
+  /** Whether the displayed pages got a shaper; undefined when they did not load at all. */
+  const displayShaped = useRef<{ owner: typeof owner; shaped: Promise<boolean | undefined> } | null>(null)
   useEffect(() => {
     let cancelled = false
     let lease: PaintableArray | undefined
@@ -406,7 +413,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setPages([])
     commit(IDENTITY)
     pending.current = 0
-    getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) }).then(p => {
+    const loading = getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+    // The search index sets its text the way these pages did: with the shaper, or without it when it did not load.
+    displayShaped.current = { owner, shaped: shaping ? loading.then(p => !shapingUnavailable(p), () => undefined) : Promise.resolve(false) }
+    loading.then(p => {
       if (cancelled) { p.dispose(); return }
       lease = p
       setPages(p)
@@ -744,7 +754,15 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       try {
         // Own a consumer even when pages already exist: recording awaits its
         // canvas and may outlive the viewer that owns those page closures.
-        const paintables = fallback = await getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+        // Text the index measures one way and the page draws another puts highlights and clicks off the glyphs,
+        // so the index follows what the display got: no shaper there, none here; a shaper there, one more try here.
+        const shaped = shaping ? (displayShaped.current?.owner === owner ? await displayShaped.current.shaped : undefined) : false
+        const load = () => getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping && shaped !== false ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+        let paintables = fallback = await load()
+        if (shaped && shapingUnavailable(paintables)) {
+          paintables.dispose()
+          paintables = fallback = await load()
+        }
         const built = await buildTextIndex(paintables)
         if (ownerRef.current === owner) { indexRef.current = built; indexOwnerRef.current = owner }
         return built
@@ -904,7 +922,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     if (e.owner !== owner) { e.owner = owner; e.n++ }
     bridgeRef.current = {
       epoch: e.n, document, copyAllowed: () => copyAllowed.current, pageCount: () => pages.length,
-      current: () => trackingRef.current?.current ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
+      current: () => trackingRef.current?.current ?? 0, viewPage: () => trackingRef.current?.pageNow() ?? 0, tracking: () => !!trackingRef.current, goTo: (i) => trackingRef.current?.goTo(i),
       ensureIndex, query: () => query, caseSensitive: () => caseSensitive, setQuery: (q, cs = false) => { setCaseSensitive(cs); setQuery(q) },
       matches: () => matches, setActive: (i) => { setActive(i); setRevealRequest((n) => n + 1) },
       show: () => showing.current, matchInView: (m) => !!trackingRef.current?.inView(m),
@@ -1066,6 +1084,19 @@ const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
 export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
+const MacroSource = lazy(() => import('./MacroSource').catch(() => ({ default: () => <p role="status">VBA source viewer unavailable.</p> })))
+
+function MacroPanel({ read, copy }: { read: ProjectReader; copy: boolean }) {
+  // A new document never shows a previous document's source, even for one commit.
+  const [active, setActive] = useState<ProjectReader>()
+  const open = active === read
+  if (active && !open) setActive(undefined)
+  return <div>
+    <button type="button" aria-expanded={open} onClick={() => setActive(() => open ? undefined : read)}>Macros</button>
+    {open && <Suspense fallback={<p role="status">Loading VBA source viewer…</p>}><MacroSource read={read} copy={copy} /></Suspense>}
+  </div>
+}
+
 export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const { interactiveSheets = false, document: source, macroNotice = true, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
@@ -1087,11 +1118,16 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
     controller: () => link.c ??= (remote ? import('./controller/remote').then((m) => m.createRemoteController(link.ref, host)) : import('./controller/sheet').then((m) => m.createSheetController(link.ref as RefObject<SheetBridge | null>, host))).catch((e) => { link.c = null; throw e }),
   }), [sheet, remote, link])
   if (remote) return <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
+  const read = macroNotice && projectReader(document)
+  const panel = read && <MacroPanel read={read} copy={rest.allowCopy !== false} />
   if (sheet) {
     return (
-      <Suspense fallback={<SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} text="Loading spreadsheet viewer…" />}>
-        <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
-      </Suspense>
+      <>
+        {panel}
+        <Suspense fallback={<SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} text="Loading spreadsheet viewer…" />}>
+          <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+        </Suspense>
+      </>
     )
   }
   const legacy = <LegacyOfficeDoc ref={ref} document={document} {...rest} />
@@ -1101,6 +1137,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   return (
     <>
       <div role="status" data-officeview-notice="" data-officeview-macro-notice="">{MACRO_NOTICE}</div>
+      {panel}
       {legacy}
     </>
   )

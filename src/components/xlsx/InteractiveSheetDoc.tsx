@@ -44,7 +44,8 @@ import { columnToLetters, formatA1, MAX_COLS, parseA1Range, validateCoordinate, 
 import { createDocumentOverflowCache } from '../../xlsx/view/documentOverflow'
 import { withUnavailableFormulas } from '../../xlsx/view/unavailableFormulas'
 import { bindOverflowCache, OverflowResourceError, type OverflowCache } from '../../xlsx/view/overflowCache'
-import { MainMemoryLedger, axisBytes, estimatePayloadBytes, projectionBytes, type MainPool } from '../../xlsx/view/mainLedger'
+import { MainMemoryLedger, VIEWER_SHAPER_CACHE, axisBytes, estimatePayloadBytes, projectionBytes, viewerShaperBytes, type MainPool } from '../../xlsx/view/mainLedger'
+import { loadShaper, type ShaperLease, type ShapingOptions, type TextShaper } from '../../core/shaping'
 import { buildSheetGeometry, cellTextOverflow, MergeQueryCache, sheetBaseHidden, type SheetGeometry } from '../../xlsx/view/viewport'
 import type { ProjectedSheetMetrics } from '../../xlsx/view/projection'
 import { createIdentityOrder } from '../../xlsx/view/order'
@@ -218,6 +219,12 @@ export interface InteractiveSheetDocProps {
   allowPrint?: boolean
   watermark?: WatermarkOptions
   fallbackFonts?: FallbackFontsOptions
+  /**
+   * Shape cell and drawing text with HarfBuzz in the fonts given (see OfficeDoc's `shaping`). One shaper serves the
+   * whole workbook; its fonts and caches are charged to the viewer's main-thread memory budget, and a shaper that does
+   * not fit is not used (a notice says so). Streamed workbooks are painted by their server and ignore it. Keep the object's identity stable: a new one loads a new shaper.
+   */
+  shaping?: ShapingOptions
   /** Draw equations in drawings as math (default true); false keeps Office's saved picture. See OfficeDoc's `officeMath`. */
   officeMath?: boolean
   pageGapPx?: number
@@ -388,6 +395,21 @@ function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
   return [`Font${families.length === 1 ? '' : 's'} not available, shown with a fallback: ${named}${more}`]
 }
 
+/** Ledger owners of viewer shapers, counted across every viewer on the page. */
+let shaperOwners = 0
+const SHAPER_OWNER = 'shaper-'
+/**
+ * The font bytes a shaper for `shaping` would copy, known before anything is loaded: the files it names, and the
+ * workbook's embedded fonts unless they are turned off or their family is taken by a named font or an alias.
+ */
+export function shaperFontBytes(shaping: ShapingOptions, embedded: readonly { family: string; bytes: { byteLength: number } }[] = []): number {
+  const key = (family: string) => family.trim().toLocaleLowerCase('en-US')
+  const taken = new Set([...(shaping.fonts ?? []).map(font => key(font.family)), ...Object.keys(shaping.aliases ?? {}).map(key)])
+  const given = (shaping.fonts ?? []).reduce((sum, font) => sum + (font.data?.byteLength ?? 0), 0)
+  if (shaping.embedded === false) return given
+  return embedded.reduce((sum, font) => taken.has(key(font.family)) ? sum : sum + font.bytes.byteLength, given)
+}
+
 export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
   // Stage 4a (S4 §6.11, R6): a stream has no cell data, so no copy and no find; its screen never prints (print is
@@ -486,7 +508,7 @@ let copySerial = 0
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): ReactElement {
   // The host's props where given, else the reader's stored choice.
   const look = useAppearance(props.theme, props.accent, props.customAccent)
-  const { doc, docId, views, watermark, fallbackFonts, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
+  const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
   const [activeSheetId, setActiveSheetId] = useState(sheetIds[0] ?? '')
@@ -648,7 +670,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // views, replies, the resident document) end when nothing reaches them.
   // Submitted clipboard jobs retain their own charge until they settle.
   useEffect(() => () => {
-    for (const pool of ['dom', 'canvasText', 'layout'] as const) mainLedger.releaseAll(pool)
+    // A shaper's charge ends with its shaper: viewers of one worker-backed workbook share this ledger, and a
+    // sibling's shaper outlives this viewer.
+    for (const pool of ['dom', 'canvasText', 'layout'] as const) mainLedger.releaseAll(pool, owner => owner.startsWith(SHAPER_OWNER))
     // Adopted merge pages may still have callers after unmount. Only the
     // legacy aggregate ends here; each adopted page ends with its aliases.
     mainLedger.release('merges', 'caches')
@@ -693,8 +717,64 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // admitted replacement has committed; only then is it disposed (§10.1).
   const fontKey = fallbackFonts ? JSON.stringify(fallbackFonts) : ''
   // What the leased assets were prepared with: tiles painted under another key are stale.
-  const assetKey = `${fontKey}|${officeMath ? 'math' : ''}`
-  const [assets, setAssets] = useState<{ lease: SheetAssetsLease; fontGen: number; fontKey: string; sheetId: string; sparklineGen: number; cfLiveKey?: string; cfViewportKey?: string; cfBoxes?: readonly LogicalCellBox[] } | null>(null)
+  // ---- shaping: one shaper per (document, options), charged in full while it is held ----
+  // The shaper is published with a serial; the asset key carries it, so the lease that lands next was prepared with
+  // this shaper and bumps fontGen. Records, tiles and fits switch to it with that lease, never before: text is always
+  // painted by what measured it. A shaper over the budget is released at once and reported. A shaper that is replaced
+  // (new options, new document) is withdrawn from the asset key at once but kept, still charged, until no committed
+  // lease uses it: records it measured are painted by it to the end.
+  const shaperSerial = useRef(0)
+  const [shaperState, setShaperState] = useState<{ serial: number; shaper?: TextShaper; notice?: string } | null>(null)
+  const retiredShapers = useRef<Array<{ lease: ShaperLease; release: () => void }>>([])
+  useEffect(() => {
+    // A streamed workbook's tiles are painted by its server: nothing here would use a shaper.
+    if (!shaping || stream) { setShaperState(null); return }
+    let cancelled = false, held: ShaperLease | undefined
+    const refused = 'Text shaping needs more memory than this viewer has; text is drawn by the browser.'
+    // Unique on the page: viewers of one worker-backed workbook share a ledger, and a charge replaces its owner's.
+    const owner = `${SHAPER_OWNER}${++shaperOwners}`
+    shaperSerial.current++
+    // Fonts that cannot fit are refused before the engine copies them.
+    if (mainLedger.bytes + viewerShaperBytes(shaperFontBytes(shaping, doc.embeddedFonts), 0) > MAIN_THREAD_BUDGETS[budgetProfile]) { setShaperState({ serial: shaperSerial.current, notice: refused }); return }
+    void loadShaper(shaping, doc.embeddedFonts, VIEWER_SHAPER_CACHE).then(lease => {
+      if (cancelled) { lease.dispose(); return }
+      const serial = shaperSerial.current
+      if (!lease.shaper) { setShaperState({ serial, notice: 'Text shaping could not load; text is drawn by the browser.' }); return }
+      const bytes = viewerShaperBytes(lease.fontBytes, lease.faces)
+      if (mainLedger.bytes + bytes > MAIN_THREAD_BUDGETS[budgetProfile]) {
+        lease.dispose()
+        setShaperState({ serial, notice: refused })
+        return
+      }
+      mainLedger.set('canvasText', owner, bytes)
+      held = lease
+      setShaperState({ serial, shaper: lease.shaper })
+    })
+    return () => {
+      cancelled = true
+      if (!held) return
+      retiredShapers.current.push({ lease: held, release: () => mainLedger.release('canvasText', owner) })
+      setShaperState(null)
+    }
+  }, [doc, shaping, stream, mainLedger, budgetProfile])
+  const assetKey = `${fontKey}|${officeMath ? 'math' : ''}|${shaperState?.shaper ? shaperState.serial : ''}`
+  const [assets, setAssets] = useState<{ lease: SheetAssetsLease; fontGen: number; fontKey: string; shaper?: TextShaper; sheetId: string; sparklineGen: number; cfLiveKey?: string; cfViewportKey?: string; cfBoxes?: readonly LogicalCellBox[] } | null>(null)
+  // Retired shapers go once the committed lease is no longer theirs, and all of them with the viewer.
+  // A print being prepared, and the print pages held after it, use the shaper they were started with.
+  const leasedShaper = assets?.shaper
+  const leasedShaperRef = useRef(leasedShaper)
+  leasedShaperRef.current = leasedShaper
+  const printShapers = useRef<TextShaper[]>([])
+  const sweepRetiredShapers = () => {
+    retiredShapers.current = retiredShapers.current.filter(retired => {
+      if (retired.lease.shaper === leasedShaperRef.current || printShapers.current.includes(retired.lease.shaper!)) return true
+      retired.release(); retired.lease.dispose()
+      return false
+    })
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(sweepRetiredShapers, [leasedShaper, shaperState])
+  useEffect(() => () => { for (const retired of retiredShapers.current.splice(0)) { retired.release(); retired.lease.dispose() } }, [])
   const [residentDrawingGen, setResidentDrawingGen] = useState(0)
   const fontGenRef = useRef<{ key: string; gen: number }>({ key: assetKey, gen: 0 })
   // Ruling M2: Advance clockGen and invalidate cfLiveKey across local midnight
@@ -733,6 +813,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   useEffect(() => () => { committedLease.current?.dispose(); committedLease.current = null }, [])
   // The published font generation; a sheet switch (lease pending) never resets it.
   const fontGen = fontGenRef.current.gen
+  // The shaper the committed lease was prepared with: what records are laid out, painted and fitted with.
+  const activeShaper = assets?.shaper
 
   // ---- pivots (Task 28): committed overlays per resident sheet; the saved definitions the host's document gets back ----
   const pivotOverlays = useRef(new Map<string, ValueOverlay>()).current
@@ -792,7 +874,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // The measurement, as a fit gesture's (codex review T29-4): a per-fit context whose texts and shaping are admitted
     // to the main ledger as they grow, released when the fit ends; the context goes with it.
     let heldHeap = 0, heldNative = 0
-    const fit = createFitMeasure({ sheet, admit: ({ heap, native }) => {
+    const fit = createFitMeasure({ sheet, ...(activeShaper ? { shaper: activeShaper } : {}), admit: ({ heap, native }) => {
       if (mainLedger.bytes - heldHeap - heldNative + heap + native > MAIN_THREAD_BUDGETS[budgetProfile]) return false
       mainLedger.set('layout', 'pivot-autofit-measure', heldHeap = heap)
       mainLedger.set('canvasText', 'pivot-autofit-measure', heldNative = native)
@@ -1424,10 +1506,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     const sheetIndex = sheetIds.indexOf(activeSheetId)
     let assetDoc = activeDrawings ? documentWithDrawings(doc, sheetIndex, activeDrawings) : doc
     if (activeSparklines) assetDoc = documentWithSparklines(assetDoc, sheetIndex, activeSparklines)
-    void loadAssets(assetDoc, { ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}), sheetIndex, profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, ...(cfRules ? {cfStore:source.store(activeSheetId),cfWorkbook:source} : {}), ...(cfViewport ? { cfViewport } : {}) }).then(next => {
+    const leaseShaper = shaperState?.shaper
+    void loadAssets(assetDoc, { ...(fontKey ? { fallbackFonts } : {}), ...(leaseShaper ? { shaper: leaseShaper } : {}), ...(officeMath ? { officeMath } : {}), sheetIndex, profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, ...(cfRules ? {cfStore:source.store(activeSheetId),cfWorkbook:source} : {}), ...(cfViewport ? { cfViewport } : {}) }).then(next => {
       if (cancelled) { next.dispose(); return }
       if (fontGenRef.current.key !== assetKey || fontGenRef.current.gen === 0) fontGenRef.current = { key: assetKey, gen: fontGenRef.current.gen + 1 }
-      setAssets({ lease: next, fontGen: fontGenRef.current.gen, fontKey, sheetId: activeSheetId, sparklineGen: activeSparklines?.gen ?? 0, cfLiveKey, cfViewportKey, cfBoxes:cfViewport?.boxes })
+      setAssets({ lease: next, fontGen: fontGenRef.current.gen, fontKey, ...(leaseShaper ? { shaper: leaseShaper } : {}), sheetId: activeSheetId, sparklineGen: activeSparklines?.gen ?? 0, cfLiveKey, cfViewportKey, cfBoxes:cfViewport?.boxes })
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1709,6 +1792,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   // One shared, admitted measurement context for every record layout (§12.4).
   const measure = useMemo(() => new SharedMeasureContext(() => layoutAdmission), [layoutAdmission])
   measure.setFontGen(fontGen)
+  measure.setShaper(activeShaper)
   const layoutHostFor = useMemo(() => new WeakMap<XlsxSheet, CellLayoutHost>(), [measure])
   const presentCell = useSemanticPresentations(entry?.sheet, identity.valueGen, semanticFormatBudget, liveCfScope)
   const layoutHost = (sheet: XlsxSheet): CellLayoutHost => {
@@ -1766,7 +1850,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     return {
       sheet: entry.sheet, geometry: entry.geometry, ...(sparklineViews ? { sparklineViews } : {}), identity, colors: palette.colors, paletteKey: palette.key, origin: scroll.logicalOrigin, viewport, zoom: scroll.zoom, dpr,
       extent: { width: entry.metrics.cols.totalCss(), height: entry.metrics.rows.totalCss() },
-      assets: frameAssets, ...((cfRules && !residentBatch) || (hasRemoteCf && !currentRemotePaint?.scope && !currentRemotePaint?.empty) ? {cfPending:true} : {}), ...(hasRemoteCf ? {cfCoverage:currentRemotePaint?.coverage?.contains ?? (()=>false)} : scopedCf ? {cfCoverage:(box:LogicalCellBox)=>(residentCoverage??[]).some(b=>box.x>=b.x-1e-7&&box.y>=b.y-1e-7&&box.x+box.width<=b.x+b.width+1e-7&&box.y+box.height<=b.y+b.height+1e-7)} : {}), layoutCache: entry.layoutCache, layoutAdmission, layoutHost: layoutHost(entry.sheet), merges: entry.merges, ...(mark ? { watermark: mark } : {}),
+      assets: frameAssets, ...(activeShaper ? { shaper: activeShaper } : {}), ...((cfRules && !residentBatch) || (hasRemoteCf && !currentRemotePaint?.scope && !currentRemotePaint?.empty) ? {cfPending:true} : {}), ...(hasRemoteCf ? {cfCoverage:currentRemotePaint?.coverage?.contains ?? (()=>false)} : scopedCf ? {cfCoverage:(box:LogicalCellBox)=>(residentCoverage??[]).some(b=>box.x>=b.x-1e-7&&box.y>=b.y-1e-7&&box.x+box.width<=b.x+b.width+1e-7&&box.y+box.height<=b.y+b.height+1e-7)} : {}), layoutCache: entry.layoutCache, layoutAdmission, layoutHost: layoutHost(entry.sheet), merges: entry.merges, ...(mark ? { watermark: mark } : {}),
       structureGen: entry.structureGen,
       ...(scroll.frozen ? { frozen: scroll.frozen } : {}),
       // Row-cache proof gates worker requests: tiles the cache already proves
@@ -3165,12 +3249,23 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
   const printToken = useRef(0)
   const allowPrintRef = useRef(allowPrint)
   allowPrintRef.current = allowPrint
-  const releasePrint = () => { setPrintPages(null); setPrintReserved(0); printLease.current?.dispose(); printLease.current = null }
+  const printLeaseUnhold = useRef<(() => void) | null>(null)
+  const releasePrint = () => { setPrintPages(null); setPrintReserved(0); printLease.current?.dispose(); printLease.current = null; printLeaseUnhold.current?.(); printLeaseUnhold.current = null }
   const preparePrint = async () => {
     if (!allowPrintRef.current) return
     // Static print needs every cell on the main thread; a worker-backed workbook never has them.
     if (remote) { setAnnouncement(PAGED_PRINT_MESSAGE); return }
     const token = ++printToken.current
+    // Held until these pages are released: a shaper replaced meanwhile is not disposed under them.
+    const printShaper = activeShaper
+    if (printShaper) printShapers.current.push(printShaper)
+    let unheld = false
+    const unhold = () => {
+      if (unheld || !printShaper) return
+      unheld = true
+      printShapers.current.splice(printShapers.current.indexOf(printShaper), 1)
+      sweepRetiredShapers()
+    }
     const cfPrintOwner = doc.sheets.some(sheet => sheet.conditionalFormatting) ? JSON.stringify(ownerRef.current()) : undefined
     const loader = props.printLoader ?? preparePrintUnits
     let pages: Awaited<ReturnType<typeof loader>>
@@ -3194,14 +3289,16 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
       return { ...sheet, ...(drawings !== sheet.drawings ? { drawings } : {}), ...(rows !== sheet.rows ? { rows } : {}), ...(sheet.pivotTables !== savedPivotDefs[index] ? { pivotTables: savedPivotDefs[index], pivotRegions: savedPivotRegions[index], regionStyles: undefined, regionStylesResolved: false } : {}) }
     }) } : doc
     try { pages = await loader(printed, {
-      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
+      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(printShaper ? { shaper: printShaper } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
     })     } catch (error) {
       if (token === printToken.current && allowPrintRef.current) setAnnouncement(error instanceof Error ? error.message : 'Print unavailable; try again.')
+      unhold()
       return
     }
-    if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); return }
+    if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); unhold(); return }
     if (cfPrintOwner !== undefined && cfPrintOwner !== JSON.stringify(ownerRef.current())) {
       pages.dispose()
+      unhold()
       setAnnouncement('The workbook changed while print was preparing; please print again.')
       return
     }
@@ -3223,6 +3320,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     })
     printLease.current?.dispose()
     printLease.current = pages
+    printLeaseUnhold.current?.()
+    printLeaseUnhold.current = unhold
     // Reserve before the stores exist: the pool and pane admission shrink first.
     setPrintReserved(reserved)
     setPrintPages(units)
@@ -3396,7 +3495,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     if (request.fit) {
       // A per-fit measurement owner, charged while it runs and dropped after (§12.4).
       let heldHeap = 0, heldNative = 0
-      const fit = createFitMeasure({ sheet: entry.sheet, admit: ({ heap, native }) => {
+      const fit = createFitMeasure({ sheet: entry.sheet, ...(activeShaper ? { shaper: activeShaper } : {}), admit: ({ heap, native }) => {
         if (mainLedger.bytes - heldHeap - heldNative + heap + native > MAIN_THREAD_BUDGETS[budgetProfile]) return false
         mainLedger.set('layout', 'resize-measure', heldHeap = heap)
         mainLedger.set('canvasText', 'resize-measure', heldNative = native)
@@ -3900,7 +3999,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
         <div ref={paneRef} data-testid="officeview-sheet-pane" style={{ position: 'relative', flex: `1 1 ${FALLBACK_PANE.height}px`, minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
           {entry && scroll && (
             <GridSemantics fill statusSlot={statusSlot} gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
-              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(activeCharts)], ...(loadState?.failure ? { errors: [loadFailureNotice(loadState.failure, loadState.code)] } : {}) } }}
+              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...(shaperState?.notice ? [shaperState.notice] : []), ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(activeCharts)], ...(loadState?.failure ? { errors: [loadFailureNotice(loadState.failure, loadState.code)] } : {}) } }}
               {...(stream ? streamText ? { positionsOnly: !streamCells, onResize: resizeLine, ...(stream.sortOps ? sortFilterMenus : {}) } : { positionsOnly: true, selectable: false } : {
                 onResize: resizeLine, ...sortFilterMenus,
               })} pendingSortColumn={sortPending?.col ?? null} onNotice={setAnnouncement}

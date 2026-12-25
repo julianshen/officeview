@@ -11,6 +11,9 @@ import { resolve } from 'node:path'
 import JSZip from 'jszip'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
+import { MACRO_NOTICE } from '../src/core/macros'
+import { asVariant } from '../src/testdata/macro-fixtures'
+import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { OfficeFile } from '../src/components/OfficeFile'
 import { ViewerKernel } from '../src/worker/viewerKernel'
 import { openImportSession } from '../src/xlsx/storage/pagedImport'
@@ -81,6 +84,35 @@ function workerHarness(env?: ConstructorParameters<typeof ViewerKernel>[0]) {
     release() { hold = null; for (const deliver of held.splice(0)) deliver() },
   }
 }
+it('reports macros once when a paged worker falls back to object parsing', FIRST_PAINT_TEST, async () => {
+  // Rows without numbers force the compatibility path before the first page.
+  const bytes = await asVariant(xlsxBytes({ sheetData: '<row><c r="A1"><v>1</v></c></row><row><c r="A2"><v>2</v></c></row>' }), 'xlsm')
+  const h = workerHarness()
+  const onMacros = vi.fn()
+  const ui = render(<OfficeFile data={new Blob([bytes as BlobPart])} interactiveSheets viewerWorker={() => h.port} onMacros={onMacros} />)
+  await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+  expect(h.parse).toHaveBeenCalledOnce()
+  expect(ui.container.textContent?.split(MACRO_NOTICE)).toHaveLength(2)
+  expect(onMacros).toHaveBeenCalledExactlyOnceWith((await parseXlsx(await OfficePackage.load(bytes))).macros)
+})
+
+it('reports paged macros once through the worker and interactive viewer', FIRST_PAINT_TEST, async () => {
+  const bytes = await asVariant(await buildXlsx([{ name: 'Data', rows: [1, 2].map(r => ({ r, cells: [{ ref: `A${r}`, v: r }] })) }]), 'xlsm', { signed: true })
+  const expected = (await parseXlsx(await OfficePackage.load(bytes))).macros
+  const data = new Blob([bytes as BlobPart])
+  const h = workerHarness()
+  const onMacros = vi.fn()
+  const props = { data, interactiveSheets: true, viewerWorker: () => h.port, onMacros }
+  const ui = render(<OfficeFile {...props} />)
+  await waitFor(() => expect(ui.getAllByRole('gridcell').length).toBeGreaterThan(0), FIRST_PAINT_WAIT)
+  expect(h.posted.some(c => c.kind === 'open')).toBe(true)
+  expect(h.parse).not.toHaveBeenCalled()
+  expect(ui.container.textContent?.split(MACRO_NOTICE)).toHaveLength(2)
+  ui.rerender(<OfficeFile {...props} macroNotice={false} />)
+  expect(ui.container.textContent).not.toContain(MACRO_NOTICE)
+  expect(onMacros).toHaveBeenCalledExactlyOnceWith(expected)
+})
+
 function frames() {
   const all: SheetFrameStats[] = []
   return { all, onFrame: (stats: SheetFrameStats) => { all.push(stats) }, last: () => all[all.length - 1] }
@@ -231,11 +263,13 @@ describe('S5.4 routing: interactiveSheets mounts the worker-backed viewer for pa
 })
 
 describe('S5.4 bounded worker reads: pending, cancellation and replacement', () => {
-  it('unknown rows paint pending (never blank) until their bounded read lands', async () => {
+  it('unknown rows paint pending (never blank) until their bounded read lands', FIRST_PAINT_TEST, async () => {
     const h = workerHarness(), f = frames()
-    h.hold(command => command.kind === 'read')
+    // Both the fallback row read and the viewport plan can populate the
+    // accessible grid. Keep both pending until the loading assertion.
+    h.hold(command => command.kind === 'read' || command.kind === 'viewport')
     const ui = render(<OfficeFile data={workbook()} interactiveSheets viewerWorker={() => h.port} {...internal({ onFrame: f.onFrame })} />)
-    await waitFor(() => expect(f.last()?.pendingTiles ?? 0).toBeGreaterThan(0))
+    await waitFor(() => expect(f.last()?.pendingTiles ?? 0).toBeGreaterThan(0), FIRST_PAINT_WAIT)
     expect(ui.queryByRole('gridcell', { name: /alpha/ })).toBeNull()
     expect(ui.getAllByRole('gridcell', { name: /Loading/ }).length).toBeGreaterThan(0)
     act(() => h.release())

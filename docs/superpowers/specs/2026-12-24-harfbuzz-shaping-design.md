@@ -83,7 +83,8 @@ painting continues on the canvas.
 
 2. Line-level bidi for Word (done): see "Stage 2" below.
 3. Drawing text (done): see "Stage 3" below.
-4. Excel cells and the interactive sheet viewer (tile painter, auto-fit).
+4. Excel cells (done): the static path is "Stage 4" below, the interactive sheet viewer "Stage 4: interactive
+   sheet viewer".
 5. Charts, and exact carets from cluster advances for search and selection.
 
 ## Verification
@@ -130,8 +131,8 @@ fallback to the canvas as Word text.
   callers that lay a body out before painting it) and painted in another, and every one of them is handed the
   document's font resolver. `withAttachedShaper(resolve, shaper)` returns a resolver that carries the shaper;
   `createTextBodyMeasurer` and `paintTextBody` look it up (`attachedShaper`). So text is drawn by whatever measured
-  it without a shaper parameter on every path, and a path whose resolver carries none (Excel cells, the slideshow
-  player, the interactive sheet viewer) stays on the canvas on both sides.
+  it without a shaper parameter on every path, and a path whose resolver carries none (the slideshow
+  player) stays on the canvas on both sides.
 - **Where it is attached.** `getPaintables`: PowerPoint (one resolver for all slides), Excel (the sheet's drawing
   resolver; cells use their own), Word (the page assets' resolver, which `docx/drawing.ts` carries onto the stack it
   builds for text boxes and shapes).
@@ -164,3 +165,87 @@ fallback to the canvas as Word text.
   `fillText` for shaped text, per-piece canvas fallback, `kern`, character spacing measured and drawn, outline
   strokes, bullets, warped bodies on the canvas, and a slide, a Word text box and a sheet shape through
   `getPaintables`.
+
+## Stage 4: Excel cells (static path)
+
+Cell text has two paths in `src/xlsx/render.ts`, and both now take the sheet's shaper.
+
+- **Where the shaper comes from.** `renderSheet` reads it off the sheet's drawing resolver
+  (`attachedShaper(prepared.resolveFont)`), which `getPaintables` already attaches for the sheet's shapes. So the
+  sheet pages and the print pages (`renderPrintPage` calls `renderSheet`) are shaped, and nothing else is.
+- **Plain text** (default alignment, one line) is measured through `textMeasurer(ctx, shaper)` and drawn by
+  `paintCellLayout(..., shaper)`. Both are keyed by the cell's canvas font string, so the cached layout record is
+  unchanged; `cellShapeStyle` reads the family, size and variant back out of the string `cellFontString` built.
+  The measurer carries its shaper (`MeasureCached.shaper`), which is how `layoutCellBody` and conditional
+  formatting's `layoutCell` reach it without a new parameter.
+- **Laid-out text** (wrapped, aligned, rotated, stacked) is drawing text: its measurer and painter get the cell
+  font resolver with the shaper attached, as in stage 3.
+- **Features.** Kerning, ligatures and contextual alternates are off for Latin, Greek and Cyrillic on both paths.
+  Excel does not kern cell text or set ligatures; this is assumed from its behaviour, not measured.
+- **Fit rules.** General number fitting, shrink-to-fit and the `#` fill use the same measurer, so they follow the
+  shaper's widths. Excel's own Calibri widths still decide fit for a Calibri cell and for a face nobody has; a face
+  the shaper has (`TextShaper.covers`) counts as the cell's own, as one the canvas has does.
+- **Search and selection.** A recording context hears only `fillText`, so shaped plain text reports itself through
+  `RECORD_TEXT` with its shaped width. Laid-out text records through drawing text as before.
+- **Not shaped.** Slicers, and the text-width estimate that decides
+  whether a conditional-formatting icon fits beside its cell's text (measured on the canvas before the page paints).
+- **Tests.** `tests/xlsx-cell-shaping.test.ts`: the font string round trip, shaper and canvas measurement side by
+  side, plain and laid-out cells drawn without `fillText`, canvas fallback, the fit rule in a face only the shaper
+  has, and a sheet page through `getPaintables` with its text still recorded.
+
+## Stage 4: interactive sheet viewer
+
+`InteractiveSheetDoc` lays out and paints cell text on the main thread for resident and worker-backed sheets alike
+(the worker plans tiles and counts bytes; it measures no text), so one main-thread shaper serves both.
+
+- **One shaper per workbook.** The component loads a `ShaperLease` for (document, `shaping`) and disposes it when
+  either changes or the viewer unmounts. A streamed workbook loads none: its tiles are painted by its server.
+- **Switching over.** The shaper is published with a serial that is part of the asset key. The sheet lease
+  prepared next carries the shaper (`prepareSheetAssets({ shaper })` attaches it to the lease's font resolver) and
+  bumps `fontGen`, which already re-keys layout records and tiles. Everything reads the shaper off the committed
+  lease, never off the load: the shared measure context (`SharedMeasureContext.setShaper`, which rebuilds its
+  hosts), tile frames (`ViewportPaintOptions.shaper`), auto-fit (`createFitMeasure({ shaper })`) and print
+  preparation. So a record is always painted by what measured it, and until the lease lands the viewer keeps
+  drawing with the canvas.
+  A shaper that is replaced (new `shaping`, new document) leaves the asset key at once but is kept, and stays
+  charged, until no committed lease carries it, so the records it measured are painted by it to the end. A print
+  holds the shaper it was started with the same way, from its preparation until its pages are released.
+- **Memory.** The viewer's main-thread ledger (64 MiB desktop, 32 MiB mobile) had no line for a shaper, and the
+  engine's default caches (20,000 texts, 1,000,000 glyphs, 8,192 outlines a face) could outgrow it. A viewer
+  shaper therefore gets `VIEWER_SHAPER_CACHE` (2,048 texts, 65,536 glyphs, 512 outlines a face) through the new
+  `loadShaper(options, embedded, cache)` argument, and is charged once, in full, when it loads:
+  `fontBytes + 2048 * 1300 + 65536 * 34 + faces * 512 * 1100` bytes (about 4.9 MB plus 0.56 MB a face plus the
+  font files), under the `canvasText` pool. The glyph bound counts each cached key's UTF-16 units as well as the
+  glyphs, so long text that no font can set (cached as a miss, with no glyphs) cannot be kept past it. The constants are measured heap deltas, recorded beside them in
+  `src/xlsx/view/mainLedger.ts`. Charging the bound up front, instead of metering the cache as it fills, keeps
+  the engine free of ledger callbacks and makes admission a single decision.
+- **Before loading.** The bytes of the fonts `shaping` names and of the workbook's embedded fonts (unless turned
+  off, or their family is taken by a named font or an alias) are known up front: if they and the caches cannot
+  fit, nothing is loaded. The check after the load uses what the shaper actually took.
+- **Shared ledgers.** Viewers of one worker-backed workbook share a ledger. Each shaper is charged under a
+  page-unique owner, and a viewer's unmount sweep of its pools leaves shaper owners to their own cleanup.
+- **Refusal.** If the charge does not fit what the budget has left, the lease is disposed, nothing is charged,
+  the canvas draws as without `shaping`, and the load notices say "Text shaping needs more memory than this viewer
+  has". There is no partial mode. The check runs once, when the shaper loads; later pressure evicts tiles and
+  layout records as before, not the shaper.
+- **Not charged.** The HarfBuzz module and its WebAssembly heap, shared by every viewer and page on the document.
+- **Still on the canvas.** Text measured before any lease exists, and what stage 4 left: slicers and the
+  conditional-formatting icon fit estimate. A find highlight inside a plain cell is placed by an even split of the
+  cell's text width, as before; stage 5 brings exact carets.
+- **Tests.** `tests/xlsx-viewer-shaping.test.ts` (bounded caches and reported font bytes, the charge, a viewport
+  tile, a layout record, the shared measure context, auto-fit, the lease resolver) and
+  `tests/xlsx-viewer-shaping-mounted.test.tsx` (one bounded shaper per mount, charged and released; a shaper over
+  the budget is disposed and reported).
+
+## Search index and display
+
+`<OfficeDoc>` loads the document twice: once for the pages it shows, once for the search index, which owns its own
+paintables. Each load brings up its own shaper, and a failed engine load is not remembered, so the two could end
+differently. The index now follows the display:
+
+- the displayed pages report `shaping-unavailable`: the index is built without `shaping`;
+- the displayed pages have a shaper and the index's load reports `shaping-unavailable`: the index loads once more;
+  if that fails too, it is built unshaped and positions in shaped text are approximate;
+- the displayed pages did not load at all: the index asks for `shaping` as before.
+
+A font the shaper refuses is deterministic for a document and options, so both loads refuse the same ones.

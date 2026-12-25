@@ -1008,6 +1008,7 @@ export function createObjectWorkbookSource(doc: XlsxDocument, docId: string, opt
   }
   const status = valueStatus(policy, countLoadEvaluatedFormulas(doc))
   return {
+    macros: doc.macros,
     valuePolicy: policy,
     valueStatus: () => status,
     ...(status.message === undefined ? {} : { openDiagnostics: Object.freeze([{ code: SAVED_VALUES_DIAGNOSTIC, message: status.message }]) }),

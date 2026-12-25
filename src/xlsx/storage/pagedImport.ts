@@ -8,6 +8,7 @@ import { cfKeyFontStyle } from '../rowFont'
 import type { WorkbookFormatting } from '../view/contracts'
 import { DEFAULT_FORMATTING, pagedCfStyles, pagedCfStylesBytes, workbookFormattingWithColorContext } from './pagedFormatting'
 import type { Completeness, ProfileId, SourceFailure, SourceHandle, SourceStamp, WorkerDiagnostic } from '../view/contracts'
+import { detectMacros, type MacroInfo } from '../../core/macros'
 import { PackageError, isPackageError, throwIfAborted } from '../../core/package-error'
 import { blobRangeSource, openPart, readPartBytes, readPartPrefixBytes, readZipInventory, type RangeSource, type ZipInventory } from '../../core/zip-stream'
 import { tokenizeBytes } from '../../core/xml-stream'
@@ -69,6 +70,7 @@ export interface PagedSheet {
   failure?: SourceFailure
 }
 export interface PagedWorkbook {
+  readonly macros?: MacroInfo[]
   readonly docId: string
   readonly store: SourcePageStore
   readonly sheets: readonly PagedSheet[]
@@ -184,6 +186,32 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
   const workbookText = await smallPart('xl/workbook.xml')
   if (workbookText === undefined) throw new PackageError('parse-error', 'xl/workbook.xml missing — not a valid xlsx?')
   const relsText = await smallPart('xl/_rels/workbook.xml.rels')
+  // Reuse the two already bounded 4 MiB reads. Only additional binding and
+  // signature relationship parts need a prefix read on the import ledger.
+  const beforeScan = ledger.snapshot().totalExpanded
+  const macros = await detectMacros({
+    has: path => !!inventory.find(path),
+    paths: () => inventory.entries.map(entry => entry.name),
+    declaredSize: path => inventory.find(path)?.uncompressedSize,
+    async prefixText(path, cap) {
+      throwIfAborted(signal)
+      const entry = inventory.find(path)
+      if (!entry) return undefined
+      if (entry.uncompressedSize <= cap) {
+        if (path === 'xl/workbook.xml') return workbookText
+        if (path === 'xl/_rels/workbook.xml.rels') return relsText
+      }
+      try {
+        return utf8.decode(await readPartPrefixBytes(src, entry, cap, partOpts(path, cap)))
+      } finally {
+        ledger.drainQueue()
+      }
+    },
+  }, 'xlsx')
+  throwIfAborted(signal)
+  // Prefix reads are additional work even if a drawing is later opened
+  // for its anchors. Count only what actually expanded during detection.
+  const scanBytes = ledger.snapshot().totalExpanded - beforeScan
   const relMap = new Map<string, string>(), relTypes = new Map<string, string>()
   let metadataPath: string | undefined, themePath: string | undefined
   if (relsText !== undefined) {
@@ -261,14 +289,14 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
   let changedPromise = new Promise<void>((resolve) => { notify = resolve })
   const pulse = () => { const fire = notify; changedPromise = new Promise<void>((resolve) => { notify = resolve }); fire() }
   const workbook: PagedWorkbook = {
-    docId: options.docId, store, sheets, diagnostics: [], completeness: 'loading', loadEvaluatedFormulas: 0, clockFormulas: 0, calcMode,
+    docId: options.docId, store, sheets, macros, diagnostics: [], completeness: 'loading', loadEvaluatedFormulas: 0, clockFormulas: 0, calcMode,
     changed: () => changedPromise, formatting: DEFAULT_FORMATTING,
     parts: { src, inventory, signal }, pivotPartBytes: limits.paged.pivotPartBytes,
   }
   const stamp: SourceStamp = { docId: options.docId, sheetId: sheets[0]?.sheetId ?? '', valueGen: 0 }
   const plannedParts = ['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', sstPath, metadataPath, ...sheets.map((s) => s.partPath)]
     .filter((p): p is string => p !== undefined && inventory.find(p) !== undefined)
-  let expandedTotal = plannedParts.reduce((sum, p) => sum + inventory.find(p)!.uncompressedSize, 0)
+  let expandedTotal = plannedParts.reduce((sum, p) => sum + inventory.find(p)!.uncompressedSize, scanBytes)
   // Parts discovered later (worksheet rels, tables, drawings) join the total
   // before they are read, so expandedBytes never exceeds the reported total.
   const planned = new Set(plannedParts)
