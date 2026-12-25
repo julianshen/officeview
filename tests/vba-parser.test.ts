@@ -1,5 +1,5 @@
 // Syntax fixtures only. This suite has no interpreter, viewer or execution hooks.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Parser } from '../src/worker/vba/parser'
 import { LIMIT, MacroError, Syntax, Tag, Token } from '../src/worker/vba/syntax'
 
@@ -102,6 +102,15 @@ describe('VBA parser', () => {
     expect(fault(sub('x = 1\n'.repeat(7000))).feature).toBe('nodes')
     expect(fault(sub('x = 1\n'.repeat(13000))).feature).toBe('tokens')
     expect(() => new Parser(new Syntax(0)).module(bytes(sub('')))).toThrow(MacroError)
+  })
+
+  it('checks the deadline while building the tree after lexing completes', () => {
+    const s = new Syntax(10)
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => s.nodes >= 2 ? 11 : 1)
+    try {
+      expect(() => new Parser(s).module(bytes(sub('x = 1 + 2')))).toThrow('work budget')
+      expect(s.nodes).toBe(2)
+    } finally { clock.mockRestore() }
   })
 
   it('bounds mutations and never exposes a native exception', () => {
