@@ -11,6 +11,7 @@ import * as hb from 'harfbuzzjs'
 import bidiFactory from 'bidi-js'
 import { graphemes } from '../text-recording'
 import { isIgnorable, isSimpleScript, needsBidi, scriptOf } from './script'
+import { visualOrder } from './bidi-order'
 import type { ShapeDirection, ShapedText, ShapeStyle, ShaperFontBox, ShapingDiagnostic, ShapingFontSource, ShapingOptions, TextShaper } from './types'
 
 const PX_PER_PT = 96 / 72
@@ -140,26 +141,6 @@ function parseFeatures(list: string | undefined): hb.Feature[] {
 /** A run of one bidi level in logical order, as [start, end) UTF-16 offsets. */
 interface LevelRun { start: number; end: number; level: number }
 
-/** Runs in visual order (UAX #9 rule L2): from the highest level down, each stretch at or above it is reversed. */
-function visualOrder(runs: LevelRun[]): LevelRun[] {
-  const order = runs.slice()
-  let highest = 0, lowestOdd = Infinity
-  for (const run of order) {
-    highest = Math.max(highest, run.level)
-    if (run.level & 1) lowestOdd = Math.min(lowestOdd, run.level)
-  }
-  for (let level = highest; level >= lowestOdd; level--) {
-    for (let i = 0; i < order.length; i++) {
-      if (order[i].level < level) continue
-      let end = i
-      while (end + 1 < order.length && order[end + 1].level >= level) end++
-      for (let a = i, b = end; a < b; a++, b--) { const swap = order[a]; order[a] = order[b]; order[b] = swap }
-      i = end
-    }
-  }
-  return order
-}
-
 export interface ShaperInit {
   options?: ShapingOptions
   /** The document's embedded fonts (already permission-checked SFNT), offered after the host's own. */
@@ -231,12 +212,13 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
   const cache = new Map<string, Shaped | null>()
 
   /** Shape in em units. Null when some character has no font here or a glyph is a colour glyph. */
-  const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection, primary: UsedFace): Shaped | null => {
+  const shapeEm = (text: string, style: ShapeStyle, direction: ShapeDirection | Uint8Array, primary: UsedFace): Shaped | null => {
     const fallbacks = (options.fallback ?? []).map(name => faceFor(name, style.bold, style.italic)).filter((face): face is UsedFace => !!face)
     // 1. Direction: runs of one embedding level.
-    const base = direction === 'rtl' ? 1 : 0
+    // Levels the caller resolved over the whole paragraph are taken as they are: the text is a piece of it.
     let levels: Uint8Array | undefined
-    if (base || needsBidi(text)) levels = bidi.getEmbeddingLevels(text, direction).levels
+    if (typeof direction !== 'string') levels = direction
+    else if (direction === 'rtl' || needsBidi(text)) levels = bidi.getEmbeddingLevels(text, direction).levels
     // 2. Script and font: each grapheme cluster takes the first font that has all of it.
     interface Item extends LevelRun { used: UsedFace; script: string }
     const items: Item[] = []
@@ -258,7 +240,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     // 3. Shape each run with the whole text as context, placed left to right in visual order.
     const parts: Part[] = []
     let pen = 0
-    for (const item of visualOrder(items) as Item[]) {
+    for (const item of visualOrder(items)) {
       const { loaded } = item.used
       buffer.reset()
       buffer.addText(text, item.start, item.end - item.start)
@@ -282,10 +264,15 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
     return { parts, em: pen, width: 0, sizePx: 0 }
   }
 
-  const shape = (text: string, style: ShapeStyle, direction: ShapeDirection = 'ltr'): ShapedText | undefined => {
+  const levelsOf = (text: string, direction: ShapeDirection): Uint8Array | undefined =>
+    direction === 'rtl' || needsBidi(text) ? bidi.getEmbeddingLevels(text, direction).levels : undefined
+
+  const shape = (text: string, style: ShapeStyle, direction: ShapeDirection | Uint8Array = 'ltr'): ShapedText | undefined => {
+    // Levels that do not cover the text are not for it.
+    if (typeof direction !== 'string' && direction.length !== text.length) direction = 'ltr'
     const primary = faceFor(style.fontFamily, style.bold, style.italic)
     if (!primary) return undefined
-    const key = `${familyKey(style.fontFamily)}|${style.bold ? 1 : 0}${style.italic ? 1 : 0}|${direction}|${style.features ?? ''}|${style.simpleFeatures ?? ''}|${style.lang ?? ''}|${text}`
+    const key = `${familyKey(style.fontFamily)}|${style.bold ? 1 : 0}${style.italic ? 1 : 0}|${typeof direction === 'string' ? direction : `L${direction.join('')}`}|${style.features ?? ''}|${style.simpleFeatures ?? ''}|${style.lang ?? ''}|${text}`
     let shaped = cache.get(key)
     if (shaped === undefined) {
       shaped = shapeEm(text, style, direction, primary)
@@ -355,7 +342,7 @@ export function createShaper(init: ShaperInit = {}): CreatedShaper {
 
   const shaper: TextShaper = {
     covers: style => !!faceFor(style.fontFamily, style.bold, style.italic),
-    shape, paint, fontBox, inkBox,
+    shape, paint, fontBox, inkBox, levels: levelsOf,
     dispose: () => { families.clear(); used.clear(); cache.clear(); featureLists.clear() },
   }
   return { shaper, diagnostics }

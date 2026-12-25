@@ -24,6 +24,7 @@ import { clusterOrientation } from '../drawing/vertical-orientation'
 import { graphemes, PAINT_DECORATION, PAINT_MATH, RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type TextRecordingContext } from '../core/text-recording'
 import type { DrawingTextParagraph, LocalAffine, TextDirection } from '../drawing/text'
 import type { TextShaper } from '../core/shaping/types'
+import { visualOrder } from '../core/shaping/bidi-order'
 import { runFeatures, shapedFor, withShaper } from './shaped-measure'
 
 export interface RunStyle {
@@ -33,12 +34,23 @@ export interface RunStyle {
   italic: boolean
   /** Word's OpenType settings for the run (`runFeatures`); read only when text is shaped. */
   features?: string
+  /**
+   * The embedding level of each UTF-16 unit of the text this style is measured and drawn with, when its paragraph
+   * holds right-to-left text and a shaper resolved it (`MeasureFn.levels`). Absent for text that is all left to right.
+   */
+  levels?: Uint8Array
 }
 
 export type MeasureFn = ((text: string, style: RunStyle) => number) & {
   metrics?: (style: RunStyle, text?: string) => { ascent: number; descent: number; normalHeight?: number }
   /** The font's own ascent and descent (canvas `fontBoundingBox`), px; undefined where the canvas has none. A shaped font also gives its line gap. */
   fontBox?: (style: RunStyle) => { ascent: number; descent: number; gap?: number } | undefined
+  /**
+   * A shaper's bidi levels for a paragraph's text, one per UTF-16 unit; undefined when it is left to right throughout.
+   * With it, lines are ordered by the Unicode bidirectional algorithm; without it, a right-to-left paragraph's pieces
+   * are only reversed.
+   */
+  levels?: (text: string, rtl: boolean) => Uint8Array | undefined
 }
 
 export interface Segment {
@@ -68,6 +80,15 @@ export interface Segment {
   softHyphen?: true
   /** The width a justified line adds after this gap (px); it widens the gap's recorded band, never its paint. */
   justifyPx?: number
+}
+
+/** White space as UAX #9 rule L1 means it (Bidi_Class WS): a no-break space is not, though `trim` removes it. */
+const BIDI_SPACES = /^[ \u1680\u2000-\u200a\u2028\u205f\u3000]*$/
+/** How many `BIDI_SPACES` characters end `text`; scanned from the end, so a long run inside the text costs nothing. */
+function trailingBidiSpaces(text: string): number {
+  let at = text.length
+  while (at > 0 && BIDI_SPACES.test(text[at - 1])) at--
+  return text.length - at
 }
 
 function shiftedImageClip(clip: ImageBox['clip'], x: number, y: number): ImageBox['clip'] {
@@ -526,7 +547,10 @@ function layoutParagraph(
   // Nothing is laid out, but the paragraph's text still takes its place in a shared source.
   if (fullUsable <= 0) return { lines, endY: startY, sourceEnd: (opts.source?.start ?? 0) + paragraphSourceText(tokenize(para, defaults, opts.math, fullUsable)).length }
 
-  if (para.bidi && !para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) {
+  // A right-to-left paragraph placed by reversing its pieces says so when it mixes directions. With a shaper its lines
+  // are ordered by the bidi algorithm instead, so a report left by an earlier layout without one is withdrawn.
+  const reportReversal = (): void => {
+    if (!para.bidi || para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) return
     const hasRtl = para.runs.some(r => /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff]/.test(r.text))
     const hasLtr = para.runs.some(r => /[A-Za-z]/.test(r.text))
     if (hasRtl && hasLtr) {
@@ -538,6 +562,8 @@ function layoutParagraph(
       })
     }
   }
+  if (!measure.levels) reportReversal()
+  else if (para.diagnostics?.some(d => d.feature === 'bidi-mixed-run-order')) para.diagnostics = para.diagnostics.filter(d => d.feature !== 'bidi-mixed-run-order')
 
   // Per-line band: a floating image narrows the column on the lines it spans.
   // Recomputed at each line start (Word snaps wrapping to line granularity).
@@ -790,13 +816,16 @@ function layoutParagraph(
     // the ordered line box unchanged. Gating on alignment would silently
     // render explicit-left RTL paragraphs in LTR order.
     const isBidiRtl = !!para.bidi
-    if (isBidiRtl && !displayPlaced) {
+    // A right-to-left line is packed from its text's widths alone, with or without a picture, so it is ordered either
+    // way; a left-to-right line holding a picture keeps its pens, and only its words are ordered (`orderWords`).
+    if (paraLevels && !displayPlaced && (isBidiRtl || !inlineImages.length) && orderLine()) { /* placed in visual order */ }
+    else if (isBidiRtl && !displayPlaced) {
       let rightOffset = width
       for (const seg of segs) {
         rightOffset -= seg.widthPx
         seg.penOffset = rightOffset
       }
-    }
+    } else if (paraLevels) orderWords()
     lines.push({
       yPx: y,
       xPx: lineX + lineIndent,
@@ -847,12 +876,129 @@ function layoutParagraph(
     width += w
   }
 
+  /**
+   * `style` for the `length` source characters at token offset `at`, carrying their embedding levels when any is not
+   * zero; `hyphen` adds the level of the last one for a painted soft hyphen.
+   */
+  const leveled = (style: RunStyle, at: number, length: number, hyphen = false): RunStyle => {
+    if (!paraLevels) return style
+    const slice = paraLevels.subarray(at, at + length)
+    if (slice.length !== length || !slice.some(level => level !== 0)) return style.levels ? { ...style, levels: undefined } : style
+    if (!hyphen) return { ...style, levels: slice }
+    const levels = new Uint8Array(length + 1)
+    levels.set(slice)
+    levels[length] = slice[length - 1]
+    return { ...style, levels }
+  }
+
+  /**
+   * Places the line's pieces in visual order (UAX #9 rules L1 and L2) from the levels resolved for the paragraph.
+   * False when every piece is left to right, so the line is already in order.
+   */
+  const orderLine = (): boolean => {
+    if (!paraLevels || !segs.length) return false
+    const base = para.bidi ? 1 : 0
+    // Rule L1 holds inside a piece too: a word ending the line with a space the tokenizer does not break at (an en
+    // space) gives that space up as a piece of its own at the paragraph's level, so it is placed at the line's end.
+    let last = segs.length - 1
+    while (last >= 0 && !segs[last].math && BIDI_SPACES.test(segs[last].text)) last--
+    const ending = last >= 0 && !segs[last].math ? segs[last] : undefined, own = ending?.style.levels
+    const trailing = ending && own?.length === ending.text.length ? trailingBidiSpaces(ending.text) : 0
+    if (ending && own && trailing && own.subarray(own.length - trailing).some(level => level !== base)) {
+      const cut = ending.text.length - trailing, text = ending.text.slice(0, cut)
+      const textStyle: RunStyle = { ...ending.style, levels: own.subarray(0, cut) }
+      const spaceStyle: RunStyle = { ...ending.style, levels: base ? new Uint8Array(trailing).fill(base) : undefined }
+      const pen = ending.penOffset ?? 0, textWidth = Math.min(ending.widthPx, measure(text, textStyle))
+      const range = ending.logical
+      segs.splice(last, 1,
+        { ...ending, text, style: textStyle, widthPx: textWidth, ...(range ? { logical: { ...range, end: range.end - trailing } } : {}) },
+        // The space takes what is left of the measured width, so the line's width and the pens after it stand.
+        { ...ending, text: ending.text.slice(cut), style: spaceStyle, widthPx: ending.widthPx - textWidth, penOffset: pen + textWidth, ...(range ? { logical: { ...range, start: range.end - trailing } } : {}) })
+    }
+    const items = segs.map((seg, i) => {
+      const from = (seg.logical?.start ?? sourceBase) - sourceBase, to = (seg.logical?.end ?? sourceBase) - sourceBase
+      let level = Infinity
+      for (let k = Math.max(0, from); k < to && k < paraLevels!.length; k++) level = Math.min(level, paraLevels![k])
+      const pen = seg.penOffset ?? 0
+      return {
+        seg, level: level === Infinity ? base : level,
+        // A right-to-left line is packed without the justified stretch, as it is without a shaper.
+        advance: para.bidi ? seg.widthPx : (segs[i + 1]?.penOffset ?? pen + seg.widthPx) - pen,
+        blank: !seg.math && BIDI_SPACES.test(seg.text), tab: ownText[from] === '\t',
+      }
+    })
+    // L1: white space at the end of the line, and a tab with the white space before it, take the paragraph's level.
+    for (let i = items.length - 1; i >= 0 && items[i].blank; i--) items[i].level = base
+    items.forEach((item, i) => {
+      if (!item.tab) return
+      item.level = base
+      for (let k = i - 1; k >= 0 && items[k].blank && !items[k].tab; k--) items[k].level = base
+    })
+    if (items.every(item => item.level === 0)) return false
+    let pen = para.bidi ? width - items.reduce((sum, item) => sum + item.advance, 0) : segs[0].penOffset ?? 0
+    for (const item of visualOrder(items)) {
+      item.seg.penOffset = pen
+      pen += item.advance
+    }
+    return true
+  }
+
+  /**
+   * Where the line is not ordered as a whole (it holds an inline picture, whose place is kept), the pieces of each
+   * word are still put in visual order inside the word's own span, as the shaper ordered the unsplit word.
+   */
+  const orderWords = (): void => {
+    for (let i = 0; i < segs.length;) {
+      let end = i
+      while (end + 1 < segs.length && !segs[end].math && !segs[end + 1].math && segs[end].run === segs[end + 1].run && segs[end].style.levels !== segs[end + 1].style.levels
+        && (segs[end].style.levels || segs[end + 1].style.levels) && segs[end].logical?.end === segs[end + 1].logical?.start && !BIDI_SPACES.test(segs[end].text) && !BIDI_SPACES.test(segs[end + 1].text)) end++
+      if (end > i) {
+        let pen = segs[i].penOffset ?? 0
+        for (const item of visualOrder(segs.slice(i, end + 1).map(seg => ({ seg, level: seg.style.levels?.[0] ?? 0 })))) {
+          item.seg.penOffset = pen
+          pen += item.seg.widthPx
+        }
+      }
+      i = end + 1
+    }
+  }
+
+  /** `text` as one measured piece per stretch of one embedding level of `style.levels` (one piece when it has none). */
+  const piecesOf = (text: string, style: RunStyle): { text: string; style: RunStyle; w: number; from: number }[] => {
+    const levels = style.levels
+    if (!levels || levels.every(level => level === levels[0])) return [{ text, style, w: measure(text, style), from: 0 }]
+    const pieces: { text: string; style: RunStyle; w: number; from: number }[] = []
+    for (let from = 0; from < text.length;) {
+      let to = from + 1
+      while (to < text.length && levels[to] === levels[from]) to++
+      const piece = text.slice(from, to), pieceStyle: RunStyle = { ...style, levels: levels[from] ? levels.subarray(from, to) : undefined }
+      pieces.push({ text: piece, style: pieceStyle, w: measure(piece, pieceStyle), from })
+      from = to
+    }
+    return pieces
+  }
+  /** The width `text` takes on the line: the sum of the pieces it is placed as, so wrapping and placement agree. */
+  const widthOf = (text: string, style: RunStyle): number => piecesOf(text, style).reduce((sum, piece) => sum + piece.w, 0)
+
+  /**
+   * Places `text` (source characters from token offset `at`; a painted soft hyphen is its last character) as one piece
+   * per stretch of one embedding level, so the line can be ordered across word boundaries (rule L2): a word such as
+   * Hebrew letters followed by Latin ones is two pieces, and its brackets and commas go where their level puts them.
+   */
+  const pushLeveled = (text: string, run: DocxTextRun, style: RunStyle, at: number, softHyphen: boolean) => {
+    const sourceLength = text.length - (softHyphen ? 1 : 0)
+    const pieces = piecesOf(text, style)
+    pieces.forEach((piece, i) => pushSeg(piece.text, run, piece.style, piece.w, rangeOf(at + piece.from, Math.min(piece.from + piece.text.length, sourceLength) - piece.from),
+      softHyphen && i === pieces.length - 1 ? { softHyphen: true } : undefined))
+  }
+
   /** Places `word`, whose first source character is at token offset `at`. */
-  const pushWord = (word: string, run: DocxTextRun, style: RunStyle, at: number): boolean => {
+  const pushWord = (word: string, run: DocxTextRun, base: RunStyle, at: number): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
-    const w = measure(cleanWord, style)
+    const style = leveled(base, at, cleanWord.length)
+    const w = widthOf(cleanWord, style)
     // a word with soft hyphens can start a line where its first part and a hyphen fit
-    refreshBand(word.includes('\u00AD') ? measure(`${word.split('\u00AD')[0]}-`, style) : w)
+    refreshBand(word.includes('\u00AD') ? widthOf(`${word.split('\u00AD')[0]}-`, leveled(base, at, word.split('\u00AD')[0].length, true)) : w)
     // An oversized word on an empty line still attempts a soft-hyphen break;
     // words with no usable break fall through to whole-word overflow so the
     // retry in the caller always makes progress (no empty-line retry loop).
@@ -863,7 +1009,7 @@ function layoutParagraph(
         let consumed = 0
         for (let pIdx = 0; pIdx < parts.length - 1; pIdx++) {
           const candidate = (prefix ? prefix + parts[pIdx] : parts[pIdx]) + '-'
-          const candidateW = measure(candidate, style)
+          const candidateW = widthOf(candidate, leveled(base, at, candidate.length - 1, true))
           if (width + candidateW <= lineUsable) {
             prefix = prefix ? prefix + parts[pIdx] : parts[pIdx]
             consumed = pIdx + 1
@@ -876,21 +1022,25 @@ function layoutParagraph(
           // miscount once several parts (and their separators) are consumed.
           // The painted hyphen is not in the source: the range covers the prefix alone.
           const hyphenated = prefix + '-'
-          pushSeg(hyphenated, run, style, measure(hyphenated, style), rangeOf(at, prefix.length), { softHyphen: true })
+          const hyphenStyle = leveled(base, at, prefix.length, true)
+          pushLeveled(hyphenated, run, hyphenStyle, at, true)
           flush(false)
           firstLine = false
           const remainder = parts.slice(consumed).join('\u00AD')
-          return pushWord(remainder, run, style, at + prefix.length)
+          return pushWord(remainder, run, base, at + prefix.length)
         }
       }
       if (width > 0) return false // needs new line
     }
-    pushSeg(cleanWord, run, style, w, rangeOf(at, cleanWord.length))
+    pushLeveled(cleanWord, run, style, at, false)
     return true
   }
 
   const tokens = tokenize(para, defaults, opts.math, fullUsable)
   const ownText = paragraphSourceText(tokens)
+  // Resolved once for the paragraph, before its lines are broken (UAX #9): each word is then measured and drawn with
+  // its own levels, and each line ordered from them.
+  const paraLevels = measure.levels?.(ownText, !!para.bidi)
   const source: LogicalTextSource = opts.source?.source ?? { text: ownText }
   const sourceBase = opts.source?.start ?? 0
   const resume = opts.resume
@@ -2413,8 +2563,15 @@ export function renderPages(
   /** Draws text where the layout measured it: as shaped glyphs when the shaper set it, else by the canvas. */
   const drawText = (text: string, style: RunStyle, x: number, y: number, rtl: boolean | undefined): void => {
     const shaped = shapedFor(shaper, text, style, rtl ? 'rtl' : 'ltr')
-    if (shaped) shaper!.paint(ctx, shaped, x, y)
-    else ctx.fillText(text, x, y)
+    if (shaped) { shaper!.paint(ctx, shaped, x, y); return }
+    // A piece the shaper cannot set still has the direction the paragraph's levels gave it: the canvas, seeing the
+    // piece alone, would resolve an unpaired bracket or a number by the line's direction instead.
+    const level = style.levels?.[0]
+    if (level === undefined) { ctx.fillText(text, x, y); return }
+    const direction = ctx.direction
+    ctx.direction = level & 1 ? 'rtl' : 'ltr'
+    ctx.fillText(text, x, y)
+    ctx.direction = direction
   }
   const firstNumber = options?.pageNumberStart ?? 1
   const totalPages = options?.totalPages ?? pages.length

@@ -73,8 +73,7 @@ painting continues on the canvas.
 
 ## What stage 1 does not do
 
-- **Line-level bidi.** A right-to-left line's pieces are still placed in logical order from the left, as before
-  this change. Each piece is correct inside itself.
+- **Line-level bidi.** Done in stage 2, below.
 - **PowerPoint, Excel, charts, text boxes.** They still measure and draw with the canvas.
 - **Caret positions inside a shaped piece.** Search and selection place carets in proportion to the piece's
   width, as they do for canvas text.
@@ -82,7 +81,7 @@ painting continues on the canvas.
 
 ## Later stages
 
-2. Line-level bidi for Word: reorder a line's pieces by embedding level, with paragraph direction.
+2. Line-level bidi for Word (done): see "Stage 2" below.
 3. Drawing text (`src/drawing/text-layout.ts`): PowerPoint slides, and shapes and text boxes in Word and Excel.
    Replaces `needsContextualShaping` tracking workaround with real per-cluster tracking.
 4. Excel cells and the interactive sheet viewer (tile painter, auto-fit).
@@ -95,3 +94,29 @@ painting continues on the canvas.
 - `tests/docx-shaping.test.ts`: run properties, Word's kerning rule changing a laid-out width, canvas fallback,
   no `fillText` when every piece is shaped, embedded fonts through `getPaintables`, diagnostics.
 - Default path: full suite unchanged without `shaping`.
+
+## Stage 2: line-level bidi for Word
+
+UAX #9 resolves levels over a paragraph, breaks lines, then orders each line. The layout follows that order:
+
+1. **Paragraph levels.** `layoutParagraph` asks `measure.levels(text, rtl)` (added by `withShaper`, so present
+   only when shaping is on) for the levels of the paragraph's source text. It is undefined when the paragraph is
+   left to right and holds no right-to-left character, and then nothing below runs.
+2. **Words carry their levels.** A word whose levels are not all zero is measured with
+   `RunStyle.levels` (a view into the paragraph's levels), and the engine takes them in place of running the
+   bidi algorithm on the word alone. The segment keeps that style, so drawing shapes the word exactly as it
+   was measured. This closes the measure/draw difference left open in stage 1.
+3. **One level per piece.** Wrapping is still by word, but a word whose characters have more than one level is
+   placed as one piece per level stretch (Hebrew letters then Latin ones are two pieces; a bracket at the
+   paragraph's level is its own), so ordering works across word boundaries.
+4. **Line order.** When a line is finished, each piece takes the level of its source characters; trailing
+   white space, and a tab with the white space before it, take the paragraph's level (rule L1); the pieces are
+   placed in visual order (rule L2, `visualOrder` in `src/core/shaping/bidi-order.ts`, shared with the engine).
+   A left-to-right paragraph keeps each piece's advance, so tabs and justification survive; a right-to-left
+   paragraph is packed against its right edge without the justified stretch, as it is without a shaper.
+
+A left-to-right line that holds an inline picture keeps its pens (the picture's place is among them), so only
+the pieces inside each word are ordered; a right-to-left one is packed from its text alone and is ordered in
+full. Not ordered, and unchanged from stage 1: a display equation's
+line, and text in a table cell with a non-default text direction. Without `shaping` nothing changes: a
+right-to-left paragraph's pieces are reversed and a mixed one reports `bidi-mixed-run-order`.
