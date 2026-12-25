@@ -7,6 +7,7 @@ import type { CanvasColors } from '../../components/canvasColors'
  * viewport (lazy chunk) and tests import it.
  */
 import type { XlsxCell, XlsxSheet } from '../types'
+import type { TextShaper } from '../../core/shaping/types'
 import type { CacheIdentity, LogicalViewport, WorkerDiagnostic } from './contracts'
 import type { SourceCell } from './coordinates'
 import { COARSE_NOTICE, admitRegionSurfaces, emptyWork, planViewport, type CoarseGroup, type FrameBudget, type MergeQueryCache, type SheetGeometry, type SheetGeometryResult, type ViewportPlan, type ViewportProfile, type ViewportWork } from './viewport'
@@ -26,8 +27,9 @@ import { regionStylesFor } from '../tableStyleLoader'
 /** The host side of canonical records (spec §11.2): the same formatting and text
  * layout the static renderer uses, laid out in a box at the origin. Measurement
  * is cached per host by face and text. */
-export function createCellLayoutHost(ctx: CanvasRenderingContext2D, sheet: Partial<XlsxSheet> = {}): CellLayoutHost {
-  const measured = textMeasurer(ctx)
+export function createCellLayoutHost(ctx: CanvasRenderingContext2D, sheet: Partial<XlsxSheet> = {}, shaper?: TextShaper): CellLayoutHost {
+  // With a shaper, text in its fonts is measured by it; `paintCellLayout` must then be given the same shaper.
+  const measured = textMeasurer(ctx, shaper)
   // Format diagnostics land on the caller's sheet when one is given.
   const target = sheet as XlsxSheet
   return {
@@ -79,6 +81,8 @@ export interface ViewportPaintResult {
   work: ViewportWork
 }
 export interface ViewportPaintOptions {
+  /** The shaper the records were laid out with (`createCellLayoutHost`'s third argument): shaped cell text is painted by it. */
+  shaper?: TextShaper
   colors?: Pick<CanvasColors, 'pending' | 'pending-text'>
   /** Worker-planned records; canonical layout and paint remain on this host. */
   preparedPlan?: ViewportPlan
@@ -216,7 +220,7 @@ export function renderSheetViewport(
       return { kind: planned.kind, diagnostics: planned.diagnostics, records: [], coarse: [], work: emptyWork() }
     }
     // The host lays a cell out in a box at the origin: records are box-relative.
-    const host = options.layoutHost ?? createCellLayoutHost(ctx, sheet)
+    const host = options.layoutHost ?? createCellLayoutHost(ctx, sheet, options.shaper)
     const regionStyles = prepared?.conditionalFormatting?.layer ?? regionStylesFor(sheet)
     // Styled empty cells are records too: admitted against the planner's caps,
     // degrading the frame to its coarse summary when they do not fit.
@@ -294,7 +298,7 @@ export function renderSheetViewport(
       // Ruling S3-O: a painted showValue="0" bar hides only the drawn text; the record keeps it (find, copy, a11y).
       const cfHost = cfHosts.get(record.source.row * 16384 + record.source.col)
       const body = phase === 'content' && cf && cfHost && cf.hidesTextAt(record.source.row, record.source.col, cfHost, barScale) ? { ...record.body, text: undefined } : record.body
-      const border = paintCellLayout(ctx, body, localExtent, phase)
+      const border = paintCellLayout(ctx, body, localExtent, phase, options.shaper)
       ctx.restore()
       if (border) paintBorders.push(() => { ctx.save(); ctx.translate(lx, ly); border(); ctx.restore() })
     }

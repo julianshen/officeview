@@ -129,7 +129,12 @@ export class Excel implements Adapter {
       if (lastRow !== r || lastCol !== c) s.fail('Unsupported', 'array read', t)
       const hit = this.locate(cellKey(sheet, r, c), t)
       if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
-      return v.copy(slot, FIRST + hit, t)
+      // Match numeric entry arguments. Classify on read so saved cells and
+      // values written earlier in this run have identical worksheet semantics.
+      const source = FIRST + hit
+      if (v.type[source] === Kind.Double && (v.value[source] | 0) === v.value[source])
+        return v.put(slot, Kind.Long, v.value[source], t)
+      return v.copy(slot, source, t)
     }
     this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
     if (op & CLEAR) this.assign(slot, -1, t)

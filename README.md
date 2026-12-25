@@ -787,9 +787,9 @@ const shaping = useMemo(() => ({
 - **Scope.** Word documents: body text, tables, footnotes and endnotes, headers and footers, text boxes and
   shapes. PowerPoint: slide text, tables and diagrams as painted by `<OfficeFile>` and `getPaintables`.
   Excel: cells, shapes and text boxes on the sheet pages and print pages painted by `<OfficeFile>` and
-  `getPaintables`; cell text is set without kerning or ligatures, as Excel sets it. The interactive sheet
-  viewer (`interactiveSheets`, worker-backed and streamed sheets), the slideshow player and charts still use
-  the browser. In shapes and slides, kerning follows the
+  `getPaintables`, and in the interactive sheet viewer (`interactiveSheets`, resident and worker-backed),
+  including its auto-fit and print pages; cell text is set without kerning or ligatures, as Excel sets it.
+  Streamed sheets (painted by their server), the slideshow player and charts still use the browser. In shapes and slides, kerning follows the
   run's `kern` size, character spacing is added between clusters (joined scripts keep their forms), and
   outlined text is stroked along the glyph paths; WordArt that bends its text (a text warp) stays with the
   browser. A left-to-right Word line holding an inline picture orders each word but not the line, and text
@@ -797,7 +797,10 @@ const shaping = useMemo(() => ({
   are not hinted.
 - **Cost.** Off by default, and then nothing loads and no pixel moves. On, the shaper is a separate chunk
   (about 260 kB gzipped) that loads with the first document. Keep the options object's identity stable: a
-  new object lays the document out again.
+  new object lays the document out again. The interactive sheet viewer keeps its shaper for as long as the
+  workbook is open, so it counts the font files and a bounded cache (about 5 MB plus the fonts' size) against
+  its memory budget; fonts too large for what is left are not loaded, and a notice says the browser is
+  drawing the text.
 - **Content Security Policy.** In the published build HarfBuzz's WebAssembly is read from a `data:` URL, so
   the policy must allow `data:` in `connect-src` and `'wasm-unsafe-eval'` in `script-src`. If the shaper
   cannot load, the document is drawn by the browser and `getPaintables(...).shapingDiagnostics` says why.

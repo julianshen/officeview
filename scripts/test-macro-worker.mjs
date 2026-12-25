@@ -118,6 +118,13 @@ try {
   }
   await check(good, { messages: ['ok'], value: null })
   const workbook = [['Data', [[1,1,0,11],[2,2,1,3]]], ['Totals', []]]
+  await check(sub('Dim n As Long\nn = Cells(1,1).Value\nDim i As Long\nFor i = 1 To Range("B2").Value2\nn = n + i\nNext i\nCells(1,2).Value = n'),
+    { messages: [], value: null, changes: [[0,0,1,17]] }, { workbook })
+  await check(sub('Cells(1,1).Value = 6 / 2\nDim n As Long\nn = Cells(1,1).Value\nCells(1,2).Value = n'),
+    { messages: [], value: null, changes: [[0,0,0,3],[0,0,1,3]] })
+  for (const value of [1.5, 2147483648, -2147483649]) {
+    await check(sub('Dim n As Long\nn = Cells(1,1).Value'), 'MacroUnsupportedError (implicit conversion', { workbook: [['Data', [[1,1,0,value]]]] })
+  }
   await check(sub('Worksheets("Totals").Cells(2, 1).Value2 = Range("A1").Value + 2\nRange("A1").ClearContents'),
     { messages: [], value: null, changes: [[1,1,0,13],[0,0,0,null]] }, { workbook })
   await check(sub('Range("C1:C2").Value = "yes"\nCells(2, 3).Value = "done"'),
