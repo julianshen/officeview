@@ -220,6 +220,42 @@ export class Parser {
     return s.fail(s.type[t] === Token.Word ? 'Unsupported' : 'Syntax', context, t)
   }
 
+  // Bounds are values, not nodes. Zero is a valid bound and never means absent.
+  private bound() {
+    const s = this.s, t = this.t
+    const negative = this.eat('-')
+    if (!negative) this.eat('+')
+    const token = this.t, raw = s.raw(token)
+    if (s.type[token] === Token.Word || s.type[token] === Token.Currency || s.type[token] === Token.Text)
+      s.fail('Unsupported', 'array bound', token)
+    if (s.type[token] !== Token.Number) s.fail('Syntax', 'array bound', token)
+    const value = negative ? -Number(raw) : Number(raw)
+    if (raw.includes('.') || value < -2147483648 || value > 2147483647) s.fail('Unsupported', 'array bound', t)
+    this.t++
+    return value
+  }
+
+  private dimensions() {
+    const s = this.s
+    if (!this.eat('(')) return 0
+    if (this.word() === ')') s.fail('Unsupported', 'dynamic array', this.t)
+    let head = 0
+    do {
+      const t = this.t, lower = this.bound()
+      // An omitted lower bound depends on Option Base.
+      if (this.word() === ',' || this.word() === ')') s.fail('Unsupported', 'array lower bound', t)
+      this.need('to')
+      const upper = this.bound()
+      if (lower > upper) s.fail('Syntax', 'reversed array bounds', t)
+      if (head && s.next[head]) s.fail('Unsupported', 'array dimensions', t)
+      const id = s.node(Tag.Dimension, t, lower, upper)
+      if (head) s.next[head] = id
+      else head = id
+    } while (this.eat(','))
+    this.need(')')
+    return head
+  }
+
   private clause(current: number, t: number) {
     const s = this.s
     const first = s.tag[current] === Tag.Select
@@ -263,8 +299,8 @@ export class Parser {
     } else if (this.eat('case')) {
       this.clause(current, t)
     } else if (this.eat('dim')) {
-      const id = this.name()
-      this.statement(Tag.Local, t, id, this.scalar())
+      const id = this.name(), dimensions = this.dimensions()
+      this.statement(Tag.Local, t, id, this.scalar(), dimensions)
     } else if (this.eat('if')) {
       this.push(this.statement(Tag.If, t, this.expression()))
       this.need('then')
@@ -325,12 +361,15 @@ export class Parser {
     } else if (this.eat('msgbox')) {
       this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
     } else {
-      if (['on', 'goto', 'set', 'static', 'with', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      if (['on', 'goto', 'set', 'static', 'with', 'let', 'redim', 'erase'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
       if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)
       if (!call && this.eat('=')) {
-        if (s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'assignment target', t)
+        // An indexed target needs a bare name and at least one subscript. The
+        // binder decides whether that name is an array.
+        const indexed = s.tag[target] === Tag.Call && s.tag[s.a[target]] === Tag.Name && s.b[target]
+        if (s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member && !indexed) s.fail('Unsupported', 'assignment target', t)
         this.statement(Tag.Assign, t, target, this.expression())
       } else {
         if (s.tag[target] !== Tag.Call && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member)
