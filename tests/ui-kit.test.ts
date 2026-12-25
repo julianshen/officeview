@@ -47,7 +47,7 @@ describe('ui kit', () => {
 
   it('the checkbox is a 16 px native control with the accent colour, focus ring and disabled styles, and no 30 px box', () => {
     expect(checkboxCls).toContain('ov:size-4')
-    expect(checkboxCls).toContain('ov:accent-accent')
+    expect(checkboxCls).toContain('ov:accent-ring')
     expect(checkboxCls).toContain('ov:focus-visible:outline-ring')
     expect(checkboxCls).toContain('ov:disabled:opacity-50')
     expect(checkboxCls).toContain('ov:disabled:cursor-default')
@@ -56,7 +56,7 @@ describe('ui kit', () => {
   })
 
   it('the radio is a 16 px native control like the checkbox: accent colour, focus ring, disabled styles, no 30 px box (restyle stage 3)', () => {
-    for (const cls of ['ov:size-4', 'ov:accent-accent', 'ov:focus-visible:outline-ring', 'ov:disabled:opacity-50', 'ov:disabled:cursor-default']) expect(radioCls).toContain(cls)
+    for (const cls of ['ov:size-4', 'ov:accent-ring', 'ov:focus-visible:outline-ring', 'ov:disabled:opacity-50', 'ov:disabled:cursor-default']) expect(radioCls).toContain(cls)
     expect(radioCls).not.toContain('--ov-control-height')
     expect(radioCls).not.toContain('ov:coarse:min-h-11')
   })
@@ -83,9 +83,9 @@ describe('ui kit', () => {
     for (const cls of [active, idle]) {
       for (const c of ['ov:h-(--ov-control-height)', 'ov:px-3', 'ov:text-sm', 'ov:coarse:min-h-11', 'ov:focus-visible:outline-ring', 'ov:bg-transparent']) expect(cls).toContain(c)
     }
-    expect(active).toContain('ov:border-accent')
+    expect(active).toContain('ov:border-ring')
     expect(active).toContain('ov:text-text')
-    expect(idle).not.toContain('ov:border-accent')
+    expect(idle).not.toContain('ov:border-ring')
     expect(idle).toContain('ov:text-muted')
     expect(idle).toContain('ov:hover:text-text')
   })
@@ -153,7 +153,7 @@ describe('ui kit', () => {
 
   it('every control builder declares colour, background, padding and border (spec §6.8 host isolation)', () => {
     // The same rule as tests/xlsx-viewer-visual-review.test.tsx: a host sheet (`.app button { padding: 20px }`) must not reach a kit control.
-    const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|on-destructive|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
+    const COLOUR = /^ov:text-(text|muted|icon|accent|ring|on-accent|on-destructive|header-text|inherit)$/, BACKGROUND = /^ov:bg-/, PADDING = /^ov:p[xytrbl]?-/, BORDER = /^ov:border(-0)?$/
     const controls = [
       ...(['default', 'outline', 'ghost', 'destructive'] as const).flatMap(v => (['default', 'sm', 'icon'] as const).map(size => buttonCls(v, size))),
       inputCls, selectCls, checkboxCls, menuItemCls, radioCls, tabCls(true), tabCls(false), menuItemTouchCls, inputBaseCls,

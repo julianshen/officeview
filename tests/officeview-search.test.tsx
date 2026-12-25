@@ -80,7 +80,7 @@ describe('<OfficeDoc> search', () => {
     const utils = await mount()
     fireEvent.change(input(utils.container), { target: { value: 'alpha' } })
     await waitFor(() => expect(status(utils.container).textContent).toBe('1 of 1'))
-    // the page canvas should now contain highlight-yellow pixels. The status
+    // the page canvas should now contain accent-wash pixels. The status
     // text and the highlight request land in the same React commit, but the
     // wash is painted in the post-commit paint effect, so under load the
     // canvas may not be repainted yet: poll for the pixels, re-querying the
@@ -91,8 +91,8 @@ describe('<OfficeDoc> search', () => {
       const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data
       let yellow = 0
       for (let i = 0; i < img.length; i += 4) {
-        // rgba(255,214,0,0.45) over white lands around (255, 240, 190)
-        if (img[i] > 245 && img[i + 1] > 225 && img[i + 1] < 252 && img[i + 2] < 210) yellow++
+        // the find wash, rgba(179,42,42,.14) over white, lands around (244, 225, 225)
+        if (img[i] > 236 && img[i] < 250 && img[i + 1] > 215 && img[i + 1] < 235 && img[i + 2] > 215 && img[i + 2] < 235) yellow++
       }
       return yellow
     }
@@ -139,9 +139,9 @@ describe('<OfficeDoc> search', () => {
       for (let i = 0; i < data.length; i += 4) if (hit(data[i], data[i + 1], data[i + 2])) n++
       return n
     }
-    // rgba(255,214,0,0.45) over white lands around (255, 240, 190); the active outline is orange, anti-aliased
-    const wash = (r: number, g: number, b: number) => r > 245 && g > 225 && g < 252 && b < 210
-    const outline = (r: number, g: number, b: number) => r - b > 120 && g - b > 40 && g < 170
+    // rgba(179,42,42,.14) over white lands around (244, 225, 225); the active outline is the accent (179, 42, 42), anti-aliased
+    const wash = (r: number, g: number, b: number) => r > 236 && r < 250 && g > 215 && g < 235 && b > 215 && b < 235
+    const outline = (r: number, g: number, b: number) => r > 150 && r - g > 80 && r - b > 80
     const canvases = () => Array.from(utils.container.querySelectorAll('canvas')) as HTMLCanvasElement[]
     for (const page of [0, 1]) {
       await waitFor(() => expect(count(canvases()[page], wash)).toBeGreaterThan(20), { timeout: 4000 })

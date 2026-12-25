@@ -168,7 +168,7 @@ it('paged overlay repaints when canvas colours change without remount', async ()
     const ui = render(<OfficeDoc document={docxModel(['test words'])} showSearch />)
     const input = await ui.findByRole('searchbox', {name:'Search document'})
     fireEvent.change(input, {target:{value:'test'}})
-    await waitFor(() => expect(fills.some(c=>c.includes('255'))).toBe(true))
+    await waitFor(() => expect(fills.some(c=>c.includes('179'))).toBe(true))
     const canvas = ui.container.querySelector('canvas')!
     const root = ui.container.querySelector<HTMLElement>('[data-ov-theme-root]')!
     fills.length = 0

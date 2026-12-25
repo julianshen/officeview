@@ -12,9 +12,9 @@ import postcss from 'postcss'
 import css from '../src/styles/officeview.css?inline'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficeFile } from '../src/components/OfficeFile'
-import { themeRootProps } from '../src/components/theme'
+import { accentVars, themeRootProps } from '../src/components/theme'
 import { resetStyleWarningForTests } from '../src/components/styleWarning'
-import { COLOR_TOKENS, CANVAS_TOKENS, THEME_DEFAULTS } from '../src/styles/tokens'
+import { ACCENTS, ACCENT_KEYS, COLOR_TOKENS, CANVAS_TOKENS, THEME_DEFAULTS } from '../src/styles/tokens'
 import { OfficePackage } from '../src/core/zip'
 import { parseDocx } from '../src/docx/parse'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -32,7 +32,8 @@ const themeRootOf = (c: HTMLElement) => c.querySelector('[data-ov-theme-root]') 
 
 describe('theme root (spec §6.8)', () => {
   it('themeRootProps defaults to system and carries the instance id', () => {
-    expect(themeRootProps(undefined, 'i1')).toEqual({ 'data-ov-theme-root': '', 'data-ov-theme': 'system', 'data-ov-instance': 'i1' })
+    expect(themeRootProps(undefined, 'i1')).toEqual({ 'data-ov-theme-root': '', 'data-ov-theme': 'system', 'data-ov-accent': 'red', 'data-ov-instance': 'i1' })
+    expect(themeRootProps('light', 'i3', 'teal')['data-ov-accent']).toBe('teal')
     expect(themeRootProps('dark', 'i2')['data-ov-theme']).toBe('dark')
   })
 
@@ -118,13 +119,31 @@ describe('theme tokens (spec §6.8)', () => {
     })
     return out
   }
+  const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, '0')
+  const rgbOf = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+  /** A token value with var(--ov-accent*) and color-mix() resolved, as a browser computes it. */
+  function resolve(value: string, vars: Record<string, string>): string {
+    let out = value
+    for (let i = 0; i < 4 && out.includes('var('); i++) out = out.replace(/var\((--[a-z-]+)\)/g, (_, name: string) => vars[name] ?? `var(${name})`)
+    const mix = /^color-mix\(in srgb, (#[0-9a-f]{6}) (\d+)%, (transparent|#[0-9a-f]{6})\)$/.exec(out)
+    if (!mix) return out
+    const [r, g, b] = rgbOf(mix[1]), share = Number(mix[2]) / 100
+    if (mix[3] === 'transparent') return `rgba(${r},${g},${b},${String(share).replace(/^0/, '')})`
+    const base = rgbOf(mix[3])
+    return `#${[r, g, b].map((v, i) => hex2(v * share + base[i] * (1 - share))).join('')}`
+  }
+  /** The block's tokens over the light block's, resolved: what a root matching both computes. */
+  function resolved(block: Record<string, string>): Record<string, string> {
+    const all = { ...tokenBlock(':where([data-ov-theme-root])'), ...block }
+    return Object.fromEntries(Object.entries(all).map(([name, value]) => [name, resolve(value, all)]))
+  }
 
   it('defines light tokens and the sentinel on the theme root', () => {
     const el = document.createElement('div')
     Object.entries(themeRootProps(undefined, 't')).forEach(([k, v]) => el.setAttribute(k, v))
     document.body.appendChild(el)
     const cs = getComputedStyle(el)
-    expect(cs.getPropertyValue('--ov-color-accent').trim()).toBe('#18181b')
+    expect(cs.getPropertyValue('--ov-accent').trim()).toBe('#b32a2a')
     expect(cs.getPropertyValue('--ov-sentinel').trim()).toBe('1')
     el.remove()
   })
@@ -133,14 +152,16 @@ describe('theme tokens (spec §6.8)', () => {
     const el = document.createElement('div')
     Object.entries(themeRootProps('dark', 't')).forEach(([k, v]) => el.setAttribute(k, v))
     document.body.appendChild(el)
-    expect(getComputedStyle(el).getPropertyValue('--ov-color-surface').trim()).toBe('#18181b')
+    expect(getComputedStyle(el).getPropertyValue('--ov-color-surface').trim()).toBe('#22282f')
     el.remove()
   })
 
   it('THEME_DEFAULTS mirror the stylesheet token blocks', () => {
-    const light = tokenBlock(':where([data-ov-theme-root])')
-    const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
-    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
+    const light = resolved({})
+    const dark = resolved(tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])'))
+    const system = resolved(tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)'))
+    // The dark and system-dark blocks are the same declarations.
+    expect(tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')).toEqual(tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])'))
     expect(light['--ov-sentinel']).toBe('1')
     for (const name of CANVAS_TOKENS) expect(COLOR_TOKENS).toContain(name)
     for (const name of COLOR_TOKENS) {
@@ -149,39 +170,71 @@ describe('theme tokens (spec §6.8)', () => {
       expect(system[`--ov-color-${name}`], `system ${name}`).toBe(THEME_DEFAULTS.dark[name])
     }
     // Radii and shadows (plan Global Constraints, Default values).
-    expect(light['--ov-radius-control']).toBe('6px')
-    expect(light['--ov-radius-panel']).toBe('10px')
+    expect(light['--ov-radius-control']).toBe('5px')
+    expect(light['--ov-radius-panel']).toBe('8px')
     expect(light['--ov-shadow-rest']).toBe('0 1px 2px rgba(0,0,0,.05)')
-    expect(light['--ov-shadow-popover']).toBe('0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)')
+    expect(light['--ov-shadow-popover']).toBe('0 18px 40px -12px rgba(0,0,0,.22)')
     expect(dark['--ov-shadow-rest']).toBe('0 1px 2px rgba(0,0,0,.4)')
-    expect(system['--ov-shadow-popover']).toBe('0 10px 30px -10px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.4)')
+    expect(system['--ov-shadow-popover']).toBe('0 18px 40px -12px rgba(0,0,0,.55)')
   })
 
-  it('neutral defaults: near-black accent in light, near-white in dark and system-dark, with a ring', () => {
+  it('accent contract: four --ov-accent* sources, red by default, one zero-specificity block per built-in accent', () => {
     const light = tokenBlock(':where([data-ov-theme-root])')
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
-    const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
-    expect(light['--ov-color-accent']).toBe('#18181b')
-    expect(light['--ov-color-ring']).toBe('#71717a')
-    expect(dark['--ov-color-accent']).toBe('#fafafa')
-    expect(dark['--ov-color-ring']).toBe('#a1a1aa')
-    expect(system['--ov-color-accent']).toBe('#fafafa')
-    expect(system['--ov-color-ring']).toBe('#a1a1aa')
+    expect(light['--ov-color-accent']).toBe('var(--ov-accent)')
+    expect(light['--ov-color-ring']).toBe('var(--ov-accent)')
+    expect(light['--ov-color-selection']).toBe('var(--ov-accent)')
+    // Chrome on the dark desk uses the signal tier; paper colours keep the accent tier (white paper in both themes).
+    expect(dark['--ov-color-ring']).toBe('var(--ov-accent-signal)')
+    for (const name of ['accent', 'on-accent', 'selection', 'selection-fill', 'find', 'find-active', 'text-selection']) expect(dark[`--ov-color-${name}`], name).toBeUndefined()
+    for (const key of ACCENT_KEYS) {
+      const block = key === 'red' ? light : tokenBlock(`:where([data-ov-theme-root][data-ov-accent=${key}])`)
+      expect({ accent: block['--ov-accent'], hover: block['--ov-accent-hover'], signal: block['--ov-accent-signal'], pale: block['--ov-accent-pale'] }, key)
+        .toEqual({ accent: ACCENTS[key].accent, hover: ACCENTS[key].hover, signal: ACCENTS[key].signal, pale: ACCENTS[key].pale })
+    }
+    const custom = tokenBlock(':where([data-ov-theme-root][data-ov-accent=custom])')
+    expect(custom['--ov-accent']).toBeUndefined()
+    expect(custom['--ov-accent-hover']).toBe('color-mix(in srgb, var(--ov-accent) 88%, #000000)')
+    expect(custom['--ov-accent-signal']).toBe('color-mix(in srgb, var(--ov-accent) 78%, #ffffff)')
+    expect(custom['--ov-accent-pale']).toBe('color-mix(in srgb, var(--ov-accent) 10%, #ffffff)')
+  })
+
+  it('every built-in accent carries white text at 4.5:1, and paper strokes at 3:1', () => {
+    const luminance = (hex: string) => rgbOf(hex).map(v => v / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+    const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    for (const key of ACCENT_KEYS) {
+      expect(contrast(ACCENTS[key].accent, '#ffffff'), `${key} accent`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(ACCENTS[key].hover, '#ffffff'), `${key} hover`).toBeGreaterThanOrEqual(4.5)
+      // The focus ring on the dark desk and chrome.
+      expect(contrast(ACCENTS[key].signal, '#2b333b'), `${key} signal on desk`).toBeGreaterThanOrEqual(3)
+      expect(contrast(ACCENTS[key].signal, '#22282f'), `${key} signal on chrome`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('accent attributes and the custom colour reach the theme root', () => {
+    expect(accentVars('custom', '#7A3E9D')).toEqual({ '--ov-accent': '#7A3E9D' })
+    expect(accentVars('custom', 'purple')).toBeUndefined()
+    expect(accentVars('blue', '#7A3E9D')).toBeUndefined()
+    expect(accentVars(undefined, undefined)).toBeUndefined()
   })
 
   it('density, type, radii and destructive colours are tokens with their defaults (restyle Task 5)', () => {
     const light = tokenBlock(':where([data-ov-theme-root])')
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
     const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
-    for (const block of [light, dark, system]) {
-      expect(block['--ov-color-destructive']).toBe('#dc2626')
-      expect(block['--ov-color-on-destructive']).toBe('#ffffff')
+    expect(light['--ov-color-destructive']).toBe('#8f1f1f')
+    expect(light['--ov-color-on-destructive']).toBe('#ffffff')
+    for (const block of [dark, system]) {
+      expect(block['--ov-color-destructive']).toBe('#e57373')
+      expect(block['--ov-color-on-destructive']).toBe('#1c2127')
     }
     const metrics: Record<string, string> = {
-      '--ov-control-height': '30px',
+      '--ov-control-height': '32px',
       '--ov-radius-item': '4px',
-      '--ov-radius-sheet': '12px',
-      '--ov-font-family': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      '--ov-radius-sheet': '8px',
+      '--ov-font-family': 'Roboto, "Noto Sans TC", system-ui, sans-serif',
       '--ov-text-xs': '11px',
       '--ov-text-sm': '12px',
       '--ov-text-base': '13px',
@@ -201,14 +254,14 @@ describe('theme tokens (spec §6.8)', () => {
     const light = tokenBlock(':where([data-ov-theme-root])')
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
     const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
-    expect(light['--ov-color-scrim']).toBe('rgba(9,9,11,.4)')
-    expect(light['--ov-color-error']).toBe('#dc2626')
+    expect(light['--ov-color-scrim']).toBe('rgba(51,51,51,.4)')
+    expect(light['--ov-color-error']).toBe('#8f1f1f')
     for (const block of [dark, system]) {
       expect(block['--ov-color-scrim']).toBe('rgba(0,0,0,.6)')
-      expect(block['--ov-color-error']).toBe('#f87171')
+      expect(block['--ov-color-error']).toBe('#e57373')
     }
-    expect(THEME_DEFAULTS.light.scrim).toBe('rgba(9,9,11,.4)')
-    expect(THEME_DEFAULTS.dark.error).toBe('#f87171')
+    expect(THEME_DEFAULTS.light.scrim).toBe('rgba(51,51,51,.4)')
+    expect(THEME_DEFAULTS.dark.error).toBe('#e57373')
     const source = readFileSync(join(__dirname, '..', 'src', 'styles', 'officeview.css'), 'utf8')
     const theme = /@theme inline reference \{([\s\S]*?)\n\}/.exec(source)![1]
     expect(theme).toContain('--color-scrim: var(--ov-color-scrim);')
@@ -242,9 +295,9 @@ describe('theme tokens (spec §6.8)', () => {
     const light = tokenBlock(':where([data-ov-theme-root])')
     const dark = tokenBlock(':where([data-ov-theme-root][data-ov-theme=dark])')
     const system = tokenBlock(':where([data-ov-theme-root][data-ov-theme=system])', '(prefers-color-scheme: dark)')
-    expect(light['--ov-color-input']).toBe('#8b8b93')
-    expect(dark['--ov-color-input']).toBe('#71717a')
-    expect(system['--ov-color-input']).toBe('#71717a')
+    expect(light['--ov-color-input']).toBe('#949494')
+    expect(dark['--ov-color-input']).toBe('#6b7680')
+    expect(system['--ov-color-input']).toBe('#6b7680')
     const luminance = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
       .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
       .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
@@ -271,9 +324,16 @@ describe('theme tokens (spec §6.8)', () => {
     }
   })
 
-  it('canvas tokens keep their 0.11.0 values', () => {
-    expect(THEME_DEFAULTS.light.selection).toBe('#107c41')
-    expect(THEME_DEFAULTS.light['find-active']).toBe('#ca5010')
+  it('paper colours follow the accent in both themes; the tile colours keep their 0.11.0 values', () => {
+    for (const theme of [THEME_DEFAULTS.light, THEME_DEFAULTS.dark]) {
+      expect(theme.selection).toBe(ACCENTS.red.accent)
+      expect(theme['find-active']).toBe(ACCENTS.red.accent)
+      // Find is drawn over the text, so it stays a translucent wash.
+      expect(theme.find).toBe('rgba(179,42,42,.14)')
+      expect(theme['pending-text']).toBe('#605e5c')
+      expect(theme.freeze).toBe('#5f6368')
+    }
+    expect(THEME_DEFAULTS.light.pending).toBe('#eceff3')
     expect(THEME_DEFAULTS.dark.pending).toBe('#e1dfdd')
   })
 })

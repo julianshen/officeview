@@ -53,7 +53,7 @@ export const inputCls = `${inputBaseCls} ov:w-full`
 export const selectCls = `${inputCls.replace('ov:px-2', 'ov:pl-2 ov:pr-7')} ov:select-chevron`
 
 /** A 16 px native check or radio; its 30 px (coarse 44 px) target is the wrapping row label (`menuItemCls`). */
-const nativeChoice = `ov:size-4 ov:shrink-0 ov:p-0 ov:border-0 ov:bg-transparent ov:text-accent ov:accent-accent ov:cursor-pointer ${disabled} ${focusRing}`
+const nativeChoice = `ov:size-4 ov:shrink-0 ov:p-0 ov:border-0 ov:bg-transparent ov:text-ring ov:accent-ring ov:cursor-pointer ${disabled} ${focusRing}`
 
 export const checkboxCls = nativeChoice
 
@@ -105,7 +105,7 @@ const tabBase = `ov:inline-flex ov:items-center ov:justify-center ov:h-(--ov-con
 
 /** A ghost tab; the active one is underlined in the accent colour. */
 export function tabCls(active: boolean): string {
-  return active ? `${tabBase} ov:border-accent ov:text-text` : `${tabBase} ov:border-transparent ov:text-muted ov:hover:text-text`
+  return active ? `${tabBase} ov:border-ring ov:text-text` : `${tabBase} ov:border-transparent ov:text-muted ov:hover:text-text`
 }
 
 export const separatorCls = 'ov:h-px ov:bg-border ov:my-1.5 ov:-mx-1.5'

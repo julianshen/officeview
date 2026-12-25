@@ -13,7 +13,7 @@
  *    of the docked panel and of the phone sheet, so no content shows above it, with a 1 px border line beneath it;
  *  - field menu inset: every select and text input in the field menu, the condition editors' included, shares one
  *    left and right edge, on the phone sheet and the desktop dropdown;
- *  - dark: the panel paints the surface token (#18181b) and the selects the dark input border;
+ *  - dark: the panel paints the surface token (#22282f) and the selects the dark input border;
  *  - value settings, dark (Task 3): opened from a Values chip's Actions select, the panel paints the dark surface, the
  *    active tab's underline is the accent token, ArrowRight moves to and selects the next tab, a blank Custom Name's
  *    error paints the error token, the footer meets the panel's bottom edge, and Escape returns focus to the select;
@@ -44,9 +44,9 @@ type Theme = 'light' | 'dark'
 const FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/pivot-layout-compact.xlsx', import.meta.url)))
 const TARGET = 44
 /** --ov-color-surface in dark. */
-const DARK_SURFACE = 'rgb(24, 24, 27)'
-/** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
-const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
+const DARK_SURFACE = 'rgb(34, 40, 47)'
+/** --ov-color-input: 3.03:1 on white (light), 3.46:1 on the dark field #1c2127. */
+const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(148, 148, 148)', dark: 'rgb(107, 118, 128)' }
 
 const PAGE_FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/pivot-page-field.xlsx', import.meta.url)))
 const GROUP_FIXTURE = readFileSync(fileURLToPath(new URL('../fixtures/xlsx-pivots/interaction/s4-group-date-single-months.xlsx', import.meta.url)))
@@ -262,7 +262,7 @@ test.describe('restyled PivotTable Fields list', () => {
       }
       const backdrop = page.locator('[data-officeview-ui=pivot-field-list-backdrop]')
       const scrim = await tokenColour(page, '--ov-color-scrim')
-      expect(scrim).toBe('rgba(9, 9, 11, 0.4)')
+      expect(scrim).toBe('rgba(51, 51, 51, 0.4)')
       expect(await style(backdrop, 'background-color')).toBe(scrim)
       const cover = (await backdrop.boundingBox())!
       expect([cover.x, cover.y, cover.width, cover.height]).toEqual([0, 0, 390, 844])
@@ -431,7 +431,8 @@ test.describe('restyled PivotTable Fields list', () => {
       const panel = dialog.locator('section')
       expect(await style(panel, 'background-color')).toBe(DARK_SURFACE)
       expect(await style(dialog, 'background-color')).toBe(await tokenColour(page, '--ov-color-scrim'))
-      const accent = await tokenColour(page, '--ov-color-accent')
+      // The active tab's rule is the ring token: the accent in light, its signal tier on the dark desk.
+      const accent = await tokenColour(page, '--ov-color-ring')
       const summary = dialog.getByRole('tab', { name: 'Summarize Values By' }), showAs = dialog.getByRole('tab', { name: 'Show Values As' })
       await expect.poll(() => style(summary, 'border-bottom-color')).toBe(accent)
       expect(await style(summary, 'border-bottom-width')).toBe('2px')
@@ -567,7 +568,7 @@ test.describe('slicer and timeline controls over the paper (Task 4, S3-R2)', () 
       const span = [...root.querySelectorAll<HTMLElement>('span[aria-hidden="true"]')].find(node => node.style.fontWeight === '700')!
       return getComputedStyle(span).color
     })
-    expect(caption, 'the caption is not the chrome text colour').not.toBe('rgb(250, 250, 250)')
+    expect(caption, 'the caption is not the chrome text colour').not.toBe('rgb(242, 242, 242)')
     const luminance = (rgb: string) => {
       const [r, g, b] = rgb.match(/\d+/g)!.slice(0, 3).map(Number).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) as [number, number, number]
       return 0.2126 * r + 0.7152 * g + 0.0722 * b

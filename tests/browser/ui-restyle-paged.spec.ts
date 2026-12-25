@@ -111,7 +111,7 @@ test('the console allowances match only their own error: another failed load or 
 test.describe('desktop 1280, fine pointer', () => {
   test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false })
 
-  test('the toolbar is one 40 px row of 30 px kit icon buttons; the status line is muted 12 px on chrome', async ({ page }) => {
+  test('the toolbar is one 40 px row of 32 px kit icon buttons; the status line is muted 12 px on chrome', async ({ page }) => {
     const seen = watchConsole(page)
     await open(page, 'Report.docx')
     expect(await coarse(page)).toBe(false)
@@ -125,7 +125,7 @@ test.describe('desktop 1280, fine pointer', () => {
     for (const c of row.centres) expect(Math.abs(c.centre - row.centre), c.name).toBeLessThanOrEqual(1)
     const buttons = await iconButtons(page)
     expect(buttons.map((b) => b.key)).toEqual(['prev', 'next', 'zoom-out', 'zoom-in', 'fit', 'copy', 'print'])
-    for (const b of buttons) expect([b.key, b.width, b.height]).toEqual([b.key, 30, 30])
+    for (const b of buttons) expect([b.key, b.width, b.height]).toEqual([b.key, 32, 32])
     // One font-size class per kit output (fix round 1): icon buttons stay at the base 13 px, the small readout at 12 px.
     const fontSize = (key: string) => toolbar(page).locator(`button[data-ov-control="${key}"]`).evaluate((el) => getComputedStyle(el).fontSize)
     expect([await fontSize('zoom-in'), await fontSize('zoom-reset')]).toEqual(['13px', '12px'])
@@ -135,7 +135,7 @@ test.describe('desktop 1280, fine pointer', () => {
     reportConsole(seen)
   })
 
-  for (const [theme, pressed] of [['light', 'rgb(244, 244, 245)'], ['dark', 'rgb(39, 39, 42)']] as const) {
+  for (const [theme, pressed] of [['light', 'rgb(236, 236, 236)'], ['dark', 'rgb(57, 67, 78)']] as const) {
     test(`${theme}: the pressed Fit to width shows the hover grey`, async ({ page }) => {
       const seen = watchConsole(page)
       await open(page, 'Report.docx', { theme })
@@ -268,7 +268,7 @@ test.describe('compact 375x667, fine pointer, 3-digit page count (Review Focus 2
     reportConsole(seen)
   })
 
-  for (const [theme, surface] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(24, 24, 27)']] as const) {
+  for (const [theme, surface] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(34, 40, 47)']] as const) {
     test(`${theme}: the More menu panel is the surface colour`, async ({ page }) => {
       const seen = watchConsole(page)
       await open(page, 'Report.docx', { theme })

@@ -183,8 +183,9 @@ test.describe('host isolation (spec §6.8)', () => {
     }))
     expect(resolved).toEqual([
       // The Find input is themed (Task 2): token text on the token field, no light pin.
-      { theme: 'light', rootColor: 'rgb(9, 9, 11)', accent: '#c50f1f', searchAccent: '#c50f1f', zoomSurface: '#ffffff', inputColor: 'rgb(9, 9, 11)' },
-      { theme: 'dark', rootColor: 'rgb(250, 250, 250)', accent: '#fafafa', searchAccent: '#fafafa', zoomSurface: '#18181b', inputColor: 'rgb(250, 250, 250)' },
+      { theme: 'light', rootColor: 'rgb(51, 51, 51)', accent: '#c50f1f', searchAccent: '#c50f1f', zoomSurface: '#ffffff', inputColor: 'rgb(51, 51, 51)' },
+      // The unbranded viewer keeps the default accent in dark: it carries white text in both themes.
+      { theme: 'dark', rootColor: 'rgb(242, 242, 242)', accent: '#b32a2a', searchAccent: '#b32a2a', zoomSurface: '#22282f', inputColor: 'rgb(242, 242, 242)' },
     ])
   })
 })
@@ -287,8 +288,8 @@ test.describe('dark theme legibility before the chrome migration (review R1)', (
       await open(page, `?theme=${variant}`)
       await ready(page)
       // The dark tokens really are active, so the check is meaningful.
-      const accent = await page.evaluate(() => getComputedStyle(document.querySelector('[data-viewer=sheet] [data-ov-theme-root]')!).getPropertyValue('--ov-color-accent').trim())
-      expect(accent).toBe('#fafafa')
+      const surface = await page.evaluate(() => getComputedStyle(document.querySelector('[data-viewer=sheet] [data-ov-theme-root]')!).getPropertyValue('--ov-color-surface').trim())
+      expect(surface).toBe('#22282f')
       // WCAG 1.4.3 exempts inactive controls, so disabled toolbar controls are
       // skipped (the Find arrows keep their pre-existing inline #888); the
       // action buttons are checked enabled or not.

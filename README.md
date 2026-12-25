@@ -151,11 +151,11 @@ rule that targets the theme root wins without `!important`:
 
 ```css
 .brand [data-ov-theme-root] {
-  --ov-color-accent: #c50f1f;
+  --ov-color-border: #c8c6c4;
 }
 /* Dark-only overrides */
 .brand [data-ov-theme-root][data-ov-theme=dark] {
-  --ov-color-accent: #ff99a4;
+  --ov-color-border: #484644;
 }
 ```
 
@@ -174,61 +174,95 @@ presenter window, so a rule there reaches it too. Constructed sheets in
 `document.adoptedStyleSheets` are not copied: put the rule in a linked or
 `<style>` sheet if the presenter window must see it.
 
-Colour tokens (`--ov-color-<name>`):
+**Accent.** The chrome uses one accent colour for primary actions, selected
+states, selection and Find on the page, and focus rings. Seven are built in;
+the `accent` prop picks one (default `red`) and sets `data-ov-accent` on the
+theme root:
+
+```tsx
+<OfficeFile data={fileBytes} accent="teal" />
+<OfficeFile data={fileBytes} accent="custom" customAccent="#7A3E9D" />
+```
+
+| `accent` | Name | `--ov-accent` | `--ov-accent-hover` | `--ov-accent-signal` | `--ov-accent-pale` |
+|---|---|---|---|---|---|
+| `red` | Precision Red | `#b32a2a` | `#8f1f1f` | `#d75353` | `#f7e6e6` |
+| `blue` | Precision Blue | `#0b5fa5` | `#084a82` | `#2e86c8` | `#e3eef7` |
+| `silver` | Wafer Silver | `#4a545e` | `#333b43` | `#9aa6b0` | `#e8ebed` |
+| `forest` | Forest Jade | `#1f6b4a` | `#175238` | `#3e9b6e` | `#e2f0e8` |
+| `amber` | Copper Amber | `#a85b12` | `#86480e` | `#d98e3b` | `#f7ebdd` |
+| `violet` | Iris Violet | `#5b4cad` | `#483b8a` | `#8577d6` | `#e9e6f7` |
+| `teal` | Circuit Teal | `#0e6e7e` | `#0a5663` | `#2e9db0` | `#e0f0f3` |
+
+The four `--ov-accent*` properties are the source: `accent` is the base tier,
+`hover` its pressed and hover shade, `signal` the lighter tier used for rings
+on the dark desk, and `pale` the selected wash in light. The accent colour
+tokens in the table below read them, so a host can brand the viewer by
+overriding the four properties and nothing else. `accent="custom"` sets
+`--ov-accent` to `customAccent` (`#RRGGBB`) and derives the others: hover 12%
+darker, signal 22% lighter, pale 90% white. Wafer Silver also sets a cooler
+light desk (`--ov-color-backdrop: #eceef0`, `--ov-color-text: #2e343a`).
+Changing the accent or the theme never reloads the document or moves the
+layout, and never changes the page's own pixels.
+
+Colour tokens (`--ov-color-<name>`), shown for the default accent:
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
-| `--ov-color-surface` | `#ffffff` | `#18181b` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
-| `--ov-color-chrome` | `#fafafa` | `#09090b` | Toolbar and status line background. |
-| `--ov-color-field` | `#ffffff` | `#09090b` | Text inputs and selects. |
-| `--ov-color-border` | `#e4e4e7` | `#27272a` | Panel, toolbar, divider and outline-button borders (decorative). |
-| `--ov-color-input` | `#8b8b93` | `#71717a` | Borders of text inputs and selects (3:1). |
-| `--ov-color-text` | `#09090b` | `#fafafa` | Primary chrome text. |
-| `--ov-color-muted` | `#6b6b74` | `#a1a1aa` | Secondary text (status line, hints). |
-| `--ov-color-icon` | `#3f3f46` | `#d4d4d8` | Toolbar and header icons. |
-| `--ov-color-hover` | `#f4f4f5` | `#27272a` | Hover and pressed background. |
-| `--ov-color-accent` | `#18181b` | `#fafafa` | Active and selected controls, primary buttons. |
-| `--ov-color-on-accent` | `#fafafa` | `#18181b` | Text and icons on `accent`. |
-| `--ov-color-header` | `#fafafa` | `#18181b` | Spreadsheet row/column header background. |
-| `--ov-color-header-text` | `#3f3f46` | `#d4d4d8` | Spreadsheet header labels. |
-| `--ov-color-header-active` | `#e4e4e7` | `#3f3f46` | No longer read by the viewer (kept for compatibility). |
-| `--ov-color-gridline` | `#e4e4e7` | `#27272a` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
-| `--ov-color-ring` | `#71717a` | `#a1a1aa` | Keyboard focus outline. |
-| `--ov-color-destructive` | `#dc2626` | `#dc2626` | Destructive buttons. |
-| `--ov-color-on-destructive` | `#ffffff` | `#ffffff` | Text on `destructive` (4.83:1). |
-| `--ov-color-scrim` | `rgba(9,9,11,.4)` | `rgba(0,0,0,.6)` | Modal dialogs, the mobile field list, and the phone pivot-menu and filter sheets. |
-| `--ov-color-error` | `#dc2626` | `#f87171` | Error text (4.83:1 on white, 6.4:1 on the dark surface). |
-| `--ov-color-backdrop` | `#f4f4f5` | `#09090b` | Area around the pages or sheet. The `background` prop overrides it. |
-| `--ov-color-selection` | `#107c41` | `#107c41` | Cell selection border (drawn on paper). |
-| `--ov-color-selection-fill` | `rgba(16,124,65,.12)` | `rgba(16,124,65,.12)` | Cell selection fill (on paper). |
-| `--ov-color-find` | `rgba(255,214,0,.45)` | `rgba(255,214,0,.45)` | Find match highlight (on paper). |
-| `--ov-color-find-active` | `#ca5010` | `#ca5010` | Active Find match outline (on paper). |
-| `--ov-color-text-selection` | `rgba(64,128,255,.35)` | `rgba(64,128,255,.35)` | Page viewer text selection (on paper). |
+| `--ov-color-surface` | `#ffffff` | `#22282f` | Raised panels: menus, dialogs, popovers, the filter sheet. Never paper. |
+| `--ov-color-chrome` | `#ffffff` | `#22282f` | Toolbar and status line background. |
+| `--ov-color-field` | `#ffffff` | `#1c2127` | Text inputs and selects. |
+| `--ov-color-border` | `#d9d9d9` | `#39434e` | Panel, toolbar, divider and outline-button borders (decorative). |
+| `--ov-color-input` | `#949494` | `#6b7680` | Borders of text inputs and selects (3:1). |
+| `--ov-color-text` | `#333333` | `#f2f2f2` | Primary chrome text. |
+| `--ov-color-muted` | `#666666` | `#b9c0c8` | Secondary text (status line, hints). |
+| `--ov-color-icon` | `#4a5560` | `#d7dde3` | Toolbar and header icons. |
+| `--ov-color-hover` | `#ececec` | `#39434e` | Hover and pressed background. |
+| `--ov-color-accent` | `#b32a2a` | `#b32a2a` | Primary buttons, pressed toggles and checked controls. Follows `--ov-accent`. |
+| `--ov-color-on-accent` | `#ffffff` | `#ffffff` | Text and icons on `accent` (4.5:1 or more for every built-in accent). |
+| `--ov-color-header` | `#f2f2f2` | `#22282f` | Spreadsheet row/column header background. |
+| `--ov-color-header-text` | `#4a5560` | `#d7dde3` | Spreadsheet header labels. |
+| `--ov-color-header-active` | `#f7e6e6` | `#4a393f` | Selected chrome wash: `--ov-accent-pale` in light, an 18% signal tint of the desk in dark. |
+| `--ov-color-gridline` | `#d9d9d9` | `#39434e` | Dividers between spreadsheet header cells only (canvas gridlines stay `#d0d0d0`). |
+| `--ov-color-ring` | `#b32a2a` | `#d75353` | Keyboard focus outline, active tab rule and native check marks: `--ov-accent` in light, `--ov-accent-signal` in dark. |
+| `--ov-color-destructive` | `#8f1f1f` | `#e57373` | Destructive buttons. Darker than the red accent so the two do not read alike. |
+| `--ov-color-on-destructive` | `#ffffff` | `#1c2127` | Text on `destructive`. |
+| `--ov-color-scrim` | `rgba(51,51,51,.4)` | `rgba(0,0,0,.6)` | Modal dialogs, the mobile field list, and the phone pivot-menu and filter sheets. |
+| `--ov-color-error` | `#8f1f1f` | `#e57373` | Error text. |
+| `--ov-color-backdrop` | `#f2f2f2` | `#2b333b` | Area around the pages or sheet. The `background` prop overrides it. |
+| `--ov-color-selection` | `#b32a2a` | `#b32a2a` | Cell selection border (drawn on paper). Follows `--ov-accent`. |
+| `--ov-color-selection-fill` | `rgba(179,42,42,.12)` | `rgba(179,42,42,.12)` | Cell selection fill (on paper): the accent at 12%. |
+| `--ov-color-find` | `rgba(179,42,42,.14)` | `rgba(179,42,42,.14)` | Find match highlight (on paper): the accent at 14%. Drawn over the text, so it must stay translucent. |
+| `--ov-color-find-active` | `#b32a2a` | `#b32a2a` | Active Find match outline (on paper). Follows `--ov-accent`. |
+| `--ov-color-text-selection` | `rgba(179,42,42,.28)` | `rgba(179,42,42,.28)` | Page viewer text selection (on paper): the accent at 28%. |
 | `--ov-color-pending` | `#eceff3` | `#e1dfdd` | Tile "Loading…" placeholder. |
 | `--ov-color-pending-text` | `#605e5c` | `#605e5c` | Placeholder text, on `pending`. |
 | `--ov-color-freeze` | `#5f6368` | `#5f6368` | Frozen-pane divider (on paper). |
 
-The last eight are drawn on the document's white paper in both themes, so their
-dark defaults are chosen to read on `#ffffff`. If you override them, keep
+The last eight are drawn on the document's white paper in both themes, so the
+accent ones keep the base accent tier in dark instead of the lighter signal
+tier. If you override them, keep
 strokes at 3:1 or more against white.
 
 Slicer and timeline controls set their own `--ov-color-ring` inline, so a host's ring override does not reach them.
 
-Radii and shadows: `--ov-radius-control` (`6px`), `--ov-radius-panel` (`10px`),
-`--ov-radius-item` (`4px`) for menu rows, `--ov-radius-sheet` (`12px`) for the
+Radii and shadows: `--ov-radius-control` (`5px`), `--ov-radius-panel` (`8px`),
+`--ov-radius-item` (`4px`) for menu rows, `--ov-radius-sheet` (`8px`) for the
 top corners of the phone bottom sheet,
 `--ov-shadow-rest` (`0 1px 2px rgba(0,0,0,.05)`, dark alpha `.4`) and
-`--ov-shadow-popover` (`0 10px 30px -10px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.06)`, dark alphas `.6` and `.4`).
+`--ov-shadow-popover` (`0 18px 40px -12px rgba(0,0,0,.22)`, dark alpha `.55`).
 
-Density and type, the same in both themes: `--ov-control-height` (`30px`)
+Density and type, the same in both themes: `--ov-control-height` (`32px`)
 is the height of buttons, fields and menu rows and the side of icon buttons;
-`--ov-font-family` (`system-ui, -apple-system, "Segoe UI", sans-serif`) and
+`--ov-font-family` (`Roboto, "Noto Sans TC", system-ui, sans-serif`) and
 `--ov-text-base` (`13px`) set the chrome's base font; `--ov-text-xs` (`11px`),
 `--ov-text-sm` (`12px`), `--ov-font-weight-medium` (`500`) and
 `--ov-font-weight-semibold` (`600`). `--ov-menu-list-height` (`240px`) is the
 height of the filter menu's scrolling value list. The 44px minimum touch target on coarse
 pointers is an accessibility floor and is not themeable: a smaller
 `--ov-control-height` never shrinks a touch target below it.
+The library loads no web font: provide Roboto and Noto Sans TC on the page
+if you want them, otherwise `system-ui` applies.
 
 In both themes the defaults meet WCAG contrast for text 4.5:1, and for
 form-field borders and the focus ring 3:1; panel borders and dividers are
@@ -246,7 +280,7 @@ because it reads the custom properties through CSS. Canvas overlays (cell
 selection, Find highlights, text selection, the freeze divider and tile
 placeholders) read the tokens in script. They re-read them on mount, when the
 `theme` prop changes, when the system colour scheme changes, and when the theme
-root's `style`, `class` or `data-ov-theme` attribute changes; themed tiles are
+root's `style`, `class`, `data-ov-theme` or `data-ov-accent` attribute changes; themed tiles are
 then repainted, never served stale from a cache. A change made only through an
 ancestor stylesheet (for example toggling a class on `<body>` that a rule
 `.brand [data-ov-theme-root]` keys on) is not observed: overlays pick it up at

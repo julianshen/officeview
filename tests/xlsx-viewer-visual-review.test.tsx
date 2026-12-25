@@ -276,7 +276,7 @@ describe('#19 chrome font', () => {
     // substitute var(), so the token's default is read from the theme root.
     expect(wrapper.hasAttribute('data-ov-theme-root')).toBe(true)
     expect(getComputedStyle(wrapper).fontFamily).toBe('var(--ov-font-family)')
-    expect(getComputedStyle(wrapper).getPropertyValue('--ov-font-family')).toMatch(/^system-ui/)
+    expect(getComputedStyle(wrapper).getPropertyValue('--ov-font-family')).toMatch(/^Roboto,.*system-ui/)
     expect(document.head.querySelector('style[data-officeview-sheet-font]')).toBeNull()
     const btn = ui.getByRole('button', { name: 'Copy selection' })
     expect(getComputedStyle(btn).fontFamily).toBe('var(--ov-font-family)')
@@ -284,7 +284,7 @@ describe('#19 chrome font', () => {
 })
 
 describe('control utility rule for sheet chrome (spec §6.8)', () => {
-  const COLOUR = /^ov:text-(text|muted|icon|accent|on-accent|header-text|inherit)$/
+  const COLOUR = /^ov:text-(text|muted|icon|accent|ring|on-accent|header-text|inherit)$/
   const BACKGROUND = /^ov:bg-/
   const PADDING = /^ov:p[xytrbl]?-/
   const BORDER = /^ov:border(-0)?$/

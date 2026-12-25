@@ -37,7 +37,7 @@ import { useCoarsePointer } from './pointer'
 import type { ZoomContext, ZoomOutcome } from './zoomRouting'
 import { copyText } from '../core/clipboard'
 import { pagedWorkbookOf } from './pagedDocument'
-import { themeRootProps, type ThemeMode } from './theme'
+import { accentVars, themeRootProps, type Accent, type ThemeMode } from './theme'
 import { defaultPlatform, SlideShowError, startPresent, type OfficeViewerHandle, type PresentOptions, type PresentPlatform, type ReexportableSource, type SlideShowDiagnostic, type RunningShow, type SlideShowMotion } from './present'
 import {
   distance,
@@ -154,6 +154,14 @@ export interface OfficeDocProps {
    * --ov-* tokens from any rule that targets [data-ov-theme-root].
    */
   theme?: ThemeMode
+  /**
+   * Accent colour set (default 'red'): one of the seven built-in keys, or
+   * 'custom' with `customAccent`. Set on the theme root as data-ov-accent; it
+   * colours primary actions, selection, find and focus rings in both themes.
+   */
+  accent?: Accent
+  /** The accent for `accent="custom"`, as #RRGGBB. Hover, signal and pale tiers derive from it. */
+  customAccent?: string
   /** Show the Word/PowerPoint toolbar and status line (default true). */
   showToolbar?: boolean
   /** File name shown in the toolbar; <OfficeFile> derives one when unset. */
@@ -315,6 +323,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   shaping,
   officeMath = true,
   theme,
+  accent,
+  customAccent,
   showToolbar = true,
   title,
   allowPresent = true,
@@ -918,7 +928,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // wins); zoomed, we own the pan and the container never scrolls; with copy
   // off there is no DOM text, so the browser's selection gesture is blocked.
   return (
-    <div ref={wrapperRef} {...themeRootProps(theme, instance)} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
+    <div ref={wrapperRef} {...themeRootProps(theme, instance, accent)} style={accentVars(accent, customAccent)} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
       data-ov-print={allowPrint} onKeyDown={onKeyDown}>
       {/* The lazy chrome also owns printing with showToolbar=false (if its
           chunk fails, pages render without chrome, Find or print). Fixed
@@ -994,11 +1004,11 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 // once and degrades inside the viewer rather than unmounting the host.
 const warnChunk = (e: unknown) => console.warn('[officeview] chunk not loaded', e)
 /** The sheet viewer's loading or failure status, inside its own theme root. */
-const SheetStatus = (p: { theme?: ThemeMode; text: string }) => <div {...themeRootProps(p.theme, useId())}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div>
+const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string; text: string }) => <div {...themeRootProps(p.theme, useId(), p.accent)} style={accentVars(p.accent, p.customAccent)}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div>
 // Loaded only when a host opts in for a spreadsheet (or a worker-backed shell
 // needs it); the legacy path never pulls it. On failure: a visible status, never
 // the legacy renderer (a worker-backed shell has no resident rows).
-const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode }) => <SheetStatus theme={p.theme} text="Spreadsheet viewer could not load. Reload to retry." /> as never })))
+const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string }) => <SheetStatus theme={p.theme} accent={p.accent} customAccent={p.customAccent} text="Spreadsheet viewer could not load. Reload to retry." /> as never })))
 
 // The toolbar, status line, page tracking and word count (spec §6.10). Key
 // handlers and zoom state stay here, eager.
@@ -1044,7 +1054,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
   if (remote) return <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
   if (sheet) {
     return (
-      <Suspense fallback={<SheetStatus theme={props.theme} text="Loading spreadsheet viewer…" />}>
+      <Suspense fallback={<SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} text="Loading spreadsheet viewer…" />}>
         <InteractiveSheetDoc doc={document} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
       </Suspense>
     )

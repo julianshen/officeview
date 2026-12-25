@@ -465,7 +465,7 @@ The pencil's own colours are custom properties you can set on the assistant or a
 | `--ov-assistant-ink` | `#45392e` | the outlines and the face, drawn on the barrel |
 | `--ov-assistant-glove` | `#ffffff` | the hands, the eye glints and the unsure bubble's fill |
 | `--ov-assistant-limb` | `#45392e` / `#e4e4e7` | the arms, drawn on the host's surface |
-| `--ov-assistant-accent` | `--ov-color-accent`, else `#0f6cbd` | the rays, strokes, dots, star and bubble outline |
+| `--ov-assistant-accent` | `--ov-color-ring` (the viewer's accent; its lighter signal tier in dark), else `#d75353` | the rays, strokes, dots, star and bubble outline |
 | `--ov-assistant-tip`, `-wood`, `-eraser`, `-metal` | `#39332e`, `#e8a95e`, `#e88991`, `#b9c0c5` | the graphite, the wood, the eraser and the ferrule |
 
 Re-brand `--ov-assistant-body`, `--ov-assistant-ink` and `--ov-assistant-glove` together: the ink is drawn on the barrel

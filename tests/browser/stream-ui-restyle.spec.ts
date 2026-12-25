@@ -79,7 +79,7 @@ test('a 390 px phone: kit Print and Present; the range dialog fits over the scri
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await printButton(page).click()
   await expect(d).toBeVisible()
-  expect(await style(page, '[role="dialog"][aria-label="Print pages"]', 'background-color')).toBe('rgb(24, 24, 27)')
+  expect(await style(page, '[role="dialog"][aria-label="Print pages"]', 'background-color')).toBe('rgb(34, 40, 47)')
   await page.screenshot({ path: test.info().outputPath('dialog-dark.png') })
   await page.keyboard.press('Escape')
 
@@ -122,7 +122,7 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       const unitY = (await box(unit0)).y
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(51, 51, 51)' : 'rgb(242, 242, 242)')
         await expect(printButton(page)).toBeVisible()
         await expect(presentButton(page)).toBeVisible()
         await expect(notice).toBeVisible()
@@ -404,7 +404,7 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       // The clean states first in both themes, so the dark captures carry no notice from the light pass.
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(51, 51, 51)' : 'rgb(242, 242, 242)')
         await expect(printButton(page)).toBeVisible()
         await shot('overlay-notice', theme)
         await printButton(page).click()
@@ -423,7 +423,7 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       const notice = page.locator('[data-ov-present-notice]')
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(51, 51, 51)' : 'rgb(242, 242, 242)')
         await presentButton(page).click()
         await expect(notice).toHaveText('Slideshow could not load. Reload to retry.')
         await shot('present-notice', theme)
@@ -440,7 +440,7 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       await expect(ended).toBeVisible({ timeout: 30_000 })
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(51, 51, 51)' : 'rgb(242, 242, 242)')
         await shot('session-ended', theme)
       }
       await log('S23', seen)
@@ -456,7 +456,7 @@ for (const vp of [{ width: 1280, height: 800, touch: false }, { width: 390, heig
       for (const theme of ['light', 'dark'] as const) {
         const before = (await stats())?.frames ?? 0
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(9, 9, 11)' : 'rgb(250, 250, 250)')
+        await expect(page.locator('[data-ov-theme-root]').first()).toHaveCSS('color', theme === 'light' ? 'rgb(51, 51, 51)' : 'rgb(242, 242, 242)')
         // Settled: a frame after the theme change shows server tiles and nothing is pending (stream-sheet.spec.ts's wait).
         await expect.poll(async () => { const s = await stats(); return s ? s.frames > before && s.pendingTiles === 0 && s.tileHits > 0 : false }, { timeout: 30_000 }).toBe(true)
         await page.screenshot({ path: `${S5}/s5-s24-streamed-sheet-${vp.width}-${theme}.png` })

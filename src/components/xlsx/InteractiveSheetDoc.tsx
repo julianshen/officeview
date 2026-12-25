@@ -109,7 +109,7 @@ import { createStreamTileSource, type StreamTileSource } from './streamTiles'
 import type { TilePalette } from '../../stream/sheet-wire'
 import { SearchBar, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
-import { themeRootProps, type ThemeMode } from '../theme'
+import { accentVars, themeRootProps, type Accent, type ThemeMode } from '../theme'
 import { warnIfStylesMissing } from '../styleWarning'
 import { sheetSourceOf, type ViewerSheetSource } from './viewerSource'
 import { streamSheetGeometry } from '../../xlsx/view/streamGeometry'
@@ -215,6 +215,8 @@ export interface InteractiveSheetDocProps {
   officeMath?: boolean
   pageGapPx?: number
   theme?: ThemeMode
+  accent?: Accent
+  customAccent?: string
   /** @internal Committed sort/filter views per sheet id (S9.1 seam). */
   views?: Readonly<Record<string, SheetViewInput>>
   /** @internal Instrumentation for tests and the browser harness. */
@@ -3779,7 +3781,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string }): React
     // The outer wrapper is the host's flex item: it fills a sized flex-column host;
     // an unsized host gets the default 400px pane. Chrome motion only (spec §6.4).
     <MotionRoot>
-    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(props.theme, instance)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(props.theme, instance, props.accent)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', ...accentVars(props.accent, props.customAccent) }}>
       <div
         ref={rootRef}
         className={props.className}

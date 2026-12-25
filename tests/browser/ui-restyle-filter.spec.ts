@@ -1,7 +1,7 @@
 /**
  * Viewer restyle, stage 1 (Task 4): the filter menu on the compact kit, measured
  * with the real stylesheet in light and dark (`theme` prop).
- *  - desktop (fine pointer, 1280 x 800): OK is 30 px high with a 6 px radius,
+ *  - desktop (fine pointer, 1280 x 800): OK is 32 px high with a 5 px radius,
  *    the menu panel has a 10 px radius, OK is filled with the neutral accent,
  *    and the search field's border is the 3:1 input colour;
  *  - phone (touch, 390 x 844): every button and checkbox target is 44 x 44 or
@@ -28,9 +28,9 @@ const FIXTURE = xlsxBytes({
   ].join(''),
 })
 
-const OK_BG: Record<Theme, string> = { light: 'rgb(24, 24, 27)', dark: 'rgb(250, 250, 250)' }
-/** --ov-color-input: 3.38:1 on white (light), 4.12:1 on #09090b (dark). */
-const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(139, 139, 147)', dark: 'rgb(113, 113, 122)' }
+const OK_BG: Record<Theme, string> = { light: 'rgb(179, 42, 42)', dark: 'rgb(179, 42, 42)' }
+/** --ov-color-input: 3.03:1 on white (light), 3.46:1 on the dark field #1c2127. */
+const INPUT_BORDER: Record<Theme, string> = { light: 'rgb(148, 148, 148)', dark: 'rgb(107, 118, 128)' }
 const TARGET = 44
 
 async function open(page: Page, theme: Theme): Promise<void> {
@@ -60,14 +60,14 @@ for (const theme of ['light', 'dark'] as const) test.describe(`restyled filter m
   test.describe('desktop, fine pointer', () => {
     test.use({ viewport: { width: 1280, height: 800 } })
 
-    test(`OK is 30 px with a 6 px radius, the panel has a 10 px radius, OK uses the neutral accent (${theme})`, async ({ page }) => {
+    test(`OK is 32 px with a 5 px radius, the panel has an 8 px radius, OK uses the accent (${theme})`, async ({ page }) => {
       await open(page, theme)
       expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches), 'fine pointer').toBe(true)
       const { menu, ok } = await openFilter(page, 'A')
       const box = (await ok.boundingBox())!
-      expect(Math.abs(box.height - 30), `OK height ${box.height}`).toBeLessThanOrEqual(1)
-      expect(await style(ok, 'border-radius')).toBe('6px')
-      expect(await style(menu, 'border-radius')).toBe('10px')
+      expect(Math.abs(box.height - 32), `OK height ${box.height}`).toBeLessThanOrEqual(1)
+      expect(await style(ok, 'border-radius')).toBe('5px')
+      expect(await style(menu, 'border-radius')).toBe('8px')
       await expect.poll(() => style(ok, 'background-color')).toBe(OK_BG[theme])
     })
 

@@ -210,11 +210,11 @@ describe('interactive sheet viewport (S5.2)', () => {
     expect(h.last().overlayPaints).toBeGreaterThan(overlays)
     expect(h.last().basePaints).toBe(base)
     expect(h.last().tileHits).toBeGreaterThanOrEqual(0)
-    // The selection overlay is visible: green border pixels on the overlay surface.
+    // The selection overlay is visible: accent border pixels on the overlay surface.
     const overlay = ui.getByTestId('officeview-sheet-overlay') as HTMLCanvasElement
     const data = overlay.getContext('2d')!.getImageData(0, 0, overlay.width, overlay.height).data
     let green = 0
-    for (let i = 0; i < data.length; i += 4) if (data[i + 1] > 100 && data[i] < 60 && data[i + 3] > 200) green++
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 150 && data[i + 1] < 80 && data[i + 3] > 200) green++
     expect(green).toBeGreaterThan(0)
   })
 
@@ -233,8 +233,9 @@ describe('interactive sheet viewport (S5.2)', () => {
     const [r,g,b,a] = overlay.getContext('2d')!.getImageData(20,10,1,1).data
     expect(a).toBeGreaterThan(0)
     expect(a).toBeLessThan(160)
+    // The accent wash: red well above blue, green level with it.
     expect(r).toBeGreaterThan(b + 100)
-    expect(g).toBeGreaterThan(b + 80)
+    expect(Math.abs(g - b)).toBeLessThan(40)
   })
 
   it('find navigates to an offscreen and other-sheet hit through the navigator, keeping zoom', async () => {

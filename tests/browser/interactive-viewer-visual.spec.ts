@@ -33,7 +33,7 @@ test.describe('visual review: interactive viewer layout', () => {
     await openViewer(page, 'f2-1k.xlsx')
     const fonts = await page.evaluate(() => ['[role=tab]', '[data-officeview-ui=sheet-navigator] button', '[data-officeview-ui=sheet-navigator] input', '[data-testid=officeview-search] input']
       .map(s => getComputedStyle(document.querySelector(s)!).fontFamily))
-    for (const font of fonts) expect(font).toMatch(/^system-ui/)
+    for (const font of fonts) expect(font).toMatch(/^Roboto, "Noto Sans TC", system-ui/)
   })
 
   test('#13 the filter popup opens under its column, inside the cell area, with OK and Cancel visible', async ({ page }) => {
@@ -181,7 +181,7 @@ test.describe('visual review: interactive viewer layout', () => {
       const btn = document.querySelector<HTMLElement>('[data-header-column]')
       return btn ? getComputedStyle(btn).color : null
     })
-    expect(color).toBe('rgb(63, 63, 70)')
+    expect(color).toBe('rgb(74, 85, 96)')
   })
 
   test('desktop header action icons are fully visible inside their buttons and not clipped (browser)', async ({ page }) => {
@@ -407,11 +407,11 @@ test.describe('canvas paper and palettes', () => {
     await openViewer(page,'f2-1k.xlsx'); await settle(page)
     const pixels=await page.locator(base).evaluate(c=>(c as HTMLCanvasElement).toDataURL())
     const header=page.locator('[data-officeview-ui="grid-headers"]')
-    await expect(header).toHaveCSS('background-color','rgb(250, 250, 250)')
+    await expect(header).toHaveCSS('background-color','rgb(242, 242, 242)')
     await page.emulateMedia({colorScheme:'dark'})
-    await expect(header).toHaveCSS('background-color','rgb(24, 24, 27)'); await settle(page)
+    await expect(header).toHaveCSS('background-color','rgb(34, 40, 47)'); await settle(page)
     expect(await page.locator(base).evaluate(c=>(c as HTMLCanvasElement).toDataURL())).toBe(pixels)
-    await expect(page.locator('[data-officeview-root]')).toHaveCSS('background-color','rgb(9, 9, 11)')
+    await expect(page.locator('[data-officeview-root]')).toHaveCSS('background-color','rgb(43, 51, 59)')
     const tones=await page.locator(base).evaluate(c=>{
       const canvas=c as HTMLCanvasElement,d=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data
       let white=false,grid=false
@@ -425,7 +425,7 @@ test.describe('canvas paper and palettes', () => {
     for(const colorScheme of ['light','dark'] as const) {
       await page.emulateMedia({colorScheme})
       await goTo(page,'A2')
-      await expect.poll(()=>hasPixel(page,[16,124,65])).toBe(true)
+      await expect.poll(()=>hasPixel(page,[179,42,42])).toBe(true)
       await page.getByRole('searchbox',{name:'Search document'}).fill('alpha')
       await expect.poll(()=>hasActivePixel(page)).toBe(true)
       await page.getByRole('searchbox',{name:'Search document'}).fill('')
@@ -457,7 +457,7 @@ test.describe('canvas paper and palettes', () => {
       }).observe({type:'layout-shift'})
     })
     await page.emulateMedia({colorScheme:'dark'}); await settle(page)
-    await expect(page.locator('[data-officeview-ui="grid-headers"]')).toHaveCSS('background-color','rgb(24, 24, 27)')
+    await expect(page.locator('[data-officeview-ui="grid-headers"]')).toHaveCSS('background-color','rgb(34, 40, 47)')
     expect(await page.locator('[data-officeview-sheet-instance]').boundingBox()).toEqual(before)
     if(browserName==='chromium') expect(await page.evaluate(()=>(window as unknown as {__paletteCLS:number}).__paletteCLS)).toBe(0)
   })

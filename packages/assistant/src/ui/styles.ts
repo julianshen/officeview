@@ -39,7 +39,7 @@ const PENCIL_CSS = `
   --eraser: var(--ov-assistant-eraser, #e88991);
   --metal: var(--ov-assistant-metal, #b9c0c5);
   --glove: var(--ov-assistant-glove, #ffffff);
-  --accent: var(--ov-assistant-accent, var(--ov-color-accent, #0f6cbd));
+  --accent: var(--ov-assistant-accent, var(--ov-color-ring, #d75353));
   --halo: var(--ov-color-surface, #ffffff);
   display: block;
   overflow: visible;
