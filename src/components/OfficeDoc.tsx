@@ -136,8 +136,7 @@ export interface OfficeDocProps {
   /** Experimental host opt-in for confirmed, sandboxed Excel runs. Off by default. */
   allowMacroExecution?: boolean
   /**
-   * Show "This file contains macros. They are not run." for a file that carries macros (default true). The macros are
-   * never run either way; `document.macros` lists them.
+   * Show the ordinary macro notice and source panel (default true). Opt-in execution warnings stay visible. `document.macros` lists them.
    */
   macroNotice?: boolean
   /**

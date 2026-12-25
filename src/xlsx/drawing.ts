@@ -1,4 +1,5 @@
 /** Worksheet DrawingML adapter. Placement belongs to the worksheet anchor. */
+import { bindShape, bindButtons } from './vba/bindings'
 import { DEFAULT_COLUMN_METRICS, columnWidthPx } from './columnWidth'
 import type { OfficePackage } from '../core/zip'
 import { attrs, getChildren, orderedChildren, textOf, type XmlNode } from '../core/xml'
@@ -579,6 +580,7 @@ async function parseObject(pkg: OfficePackage, owner: string, name: string, node
   const frameTransform = name === 'graphicFrame' ? child(node, 'xfrm') : undefined
   if (anchorTopLevel && name === 'graphicFrame' && !localTransform && (!frameTransform || (!child(frameTransform, 'off') && !child(frameTransform, 'ext')))) t.transformValid = true
   const result: XlsxDrawing = { ...t, source: source(owner, path, name, node, representation) }
+  if (anchorTopLevel && representation === 'native' && (name === 'sp' || name === 'pic')) bindShape(result, node)
   if (name === 'grpSp') {
     const currentGroupStyle = parseGroupShapeProperties(spPr, theme, groupStyle)
     result.drawingStyle = currentGroupStyle
@@ -772,6 +774,7 @@ async function parseSheetDrawings(pkg: OfficePackage, sheet: XlsxSheet, workshee
     try { vmlRoot = await pkg.xmlOrdered(owner) }
     catch { continue }
     if (!vmlRoot) continue
+    bindButtons(sheet, vmlRoot)
     let container
     try {
       container = parseVmlContainer(vmlRoot)

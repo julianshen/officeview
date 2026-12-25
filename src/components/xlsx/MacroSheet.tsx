@@ -1,4 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from 'react'
+import { controlsFor, type Binding } from '../../xlsx/vba/bindings'
+import { logicalToViewport, type ViewportSize } from '../../xlsx/view/scrollWindow'
+import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../xlsx/view/frozenPanes'
+import type { ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
@@ -10,18 +14,19 @@ import type { XlsxDocument } from '../../xlsx/types'
 interface Choice { index: number; name: string; fn: boolean }
 interface Source { modules: VbaModule[]; choices: Choice[]; snapshot: WorkbookSnapshot }
 interface Cursor { sheet: number; cell?: Address }
+export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize) => ReactElement | null
 interface Props {
   doc: XlsxDocument
   title?: string
   read: ProjectReader
-  children: (model: XlsxDocument, cursor: (sheet: number, row?: number, col?: number) => void) => ReactElement
+  children: (model: XlsxDocument, cursor: (sheet: number, row?: number, col?: number) => void, layer: MacroLayer) => ReactElement
 }
 
 // Textual discovery is just a menu hint. Each click starts a fresh worker
-// which must parse, bind and validate the entire submitted standard project.
+// which must parse, bind and validate the target and every reachable dependency.
 async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source> {
   const snapshot = new WorkbookSnapshot(doc)
-  const project = readProject(await read(MAX_PROJECT))
+  const project = readProject(await read(MAX_PROJECT), true)
   if (project.protected) throw new Error('Project locked or protection unknown.')
   const modules = project.modules.filter(m => m.kind === 'standard')
   const choices: Choice[] = []
@@ -57,6 +62,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const [overlay, publish] = useState(empty)
   const state = useRef({ generation: 0, run: 0, current: undefined as AbortController | undefined })
   const view = useMemo(() => source?.snapshot.view(overlay) ?? doc, [source, doc, overlay])
+  const controls = useMemo(() => doc.sheets.map(controlsFor), [doc])
   const stop = useCallback(() => {
     const live = state.current
     live.generation++
@@ -65,22 +71,57 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   }, [])
   useLayoutEffect(() => stop, [stop])
   const move = useCallback((sheet: number, row?: number, col?: number) => {
-    if (state.current.current) { stop(); setBusy(false); setStatus('Cancelled after navigation.') }
+    if (state.current.current) setStatus('Cancelled after navigation.')
+    stop()
+    setBusy(false)
     select(undefined)
     setCursor({ sheet, cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
   }, [stop])
   const formula = source && cursor.cell && source.snapshot.formula(cursor.cell, overlay)
   const chosen = selection === undefined ? undefined : source?.choices[selection]
+  const target = chosen?.fn && cursor.cell
+  const saved = target && doc.sheets[target.sheet].rows.find(r => r.index === target.row)?.cells.find(c => c.col === target.col)
   const invocation: Invocation | undefined = chosen?.fn ? formula : chosen && { name: chosen.name, args: [] }
-  async function prepare() {
+  async function prepare(binding?: Binding) {
+    if (busy || state.current.current) return
+    select(undefined)
     const generation = state.current.generation
     setBusy(true)
     try {
-      const project = await discover(doc, read)
-      if (state.current.generation === generation) { setSource(project); setStatus('') }
+      const project = source ?? await discover(doc, read)
+      if (state.current.generation !== generation) return
+      setSource(project)
+      setStatus('')
+      if (binding) {
+        const found = project.choices.filter(c => c.name.toLowerCase() === binding.name)
+        const choice = found[0]
+        if (found.length !== 1 || choice.fn || (binding.module && project.modules[choice.index].name.toLowerCase() !== binding.module)) {
+          setStatus('MacroUnsupportedError (missing or ambiguous button binding)')
+          return
+        }
+        select(project.choices.indexOf(choice))
+      }
     } catch {
       if (state.current.generation === generation) setStatus('Unavailable. Check workbook restrictions, project protection and supported procedures.')
     } finally { if (state.current.generation === generation) setBusy(false) }
+  }
+
+  const layer: MacroLayer = (sheet, scroll, viewport) => {
+    if (sheet !== cursor.sheet || !controls[sheet]?.length) return null
+    const clips = paneRegionClips(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport)
+    return <>{controls[sheet].map(({ x, y, width, height, label, binding, legacy }, index) => {
+      const pos = logicalToViewport(scroll, { x, y })
+      const rect = clipBoxToPaneRegion(clips, paneRegionKind(scroll.frozen, x, y),
+        { ...pos, width: width * scroll.zoom, height: height * scroll.zoom })
+      if (!rect) return null
+      return <button key={index} type="button" disabled={busy} aria-label={'Review macro for ' + label}
+        title={'Review macro for ' + label} onClick={() => void prepare(binding)}
+        style={{ position: 'absolute', pointerEvents: 'auto', cursor: 'pointer', left: rect.x, top: rect.y,
+          width: rect.width, height: rect.height, padding: 0, overflow: 'hidden', whiteSpace: 'nowrap',
+          background: legacy ? '#f3f4f6' : 'transparent', color: '#182434', border: '1px solid #316db0' }}>
+        {legacy ? binding.name : null}
+      </button>
+    })}</>
   }
 
   async function run(event: MouseEvent<HTMLButtonElement>) {
@@ -127,7 +168,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
 
   return <>
     <section aria-label="Manual Excel macros" style={{ padding: '6px 12px', maxHeight: '30vh', overflow: 'auto' }}>
-      <strong>Macros require confirmation.</strong> {doc.macros?.[0].signed ? 'Signature present, unverified.' : 'Unsigned.'}
+      <strong>Experimental macros require confirmation.</strong> {doc.macros?.[0].signed ? 'Signature present, unverified.' : 'Unsigned.'}
       {!source && <button type="button" disabled={busy} onClick={() => void prepare()}>Choose a macro</button>}
       {source && <>
         <label> Procedure <select disabled={busy} value={selection ?? ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
@@ -136,11 +177,12 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
             <option key={i} value={i}>{source.modules[choice.index].name}.{choice.name}</option>)}
         </select></label>
         {chosen && invocation && <div>
-          <p>{title ?? 'Current workbook'} · {doc.sheets[cursor.sheet].name} · {source.modules[chosen.index].name}.{chosen.name}</p>
+          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {source.modules[chosen.index].name}.{chosen.name}</p>
           <p>Runs source only. It may differ from compiled Office code. {invocation.cell
             ? 'Updates only ' + columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) + ' in this view.'
             : 'May change visible cell values across this workbook and display messages.'}</p>
-          {invocation.cell && <p>Current value: {String(view.sheets[cursor.sheet].rows.find(r => r.index === invocation.cell!.row)?.cells.find(c => c.col === invocation.cell!.col)?.value ?? 'Unavailable')}</p>}
+          {invocation.cell && <p>Saved value: {String(saved && saved.value != null ? saved.value : 'Unavailable')}</p>}
+          {invocation.cell && <p>Call: {invocation.name}({invocation.args.map(v => JSON.stringify(v)).join(', ')})</p>}
           <button type="button" disabled={busy} onClick={run}>{chosen.fn ? 'Calculate this cell once' : 'Run once'}</button>
         </div>}
       </>}
@@ -152,6 +194,6 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       <div role="status">{status}</div>
       {messages.map((m, i) => <p key={i}>Macro message: {m}</p>)}
     </section>
-    {children(view, move)}
+    {children(view, move, layer)}
   </>
 }

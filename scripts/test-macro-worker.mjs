@@ -125,6 +125,11 @@ try {
   await check(sub('Range("A1:A1001").ClearContents'), 'MacroLimitError')
   await check(sub('Range("[Other]Sheet!B1").Value = 1'), 'MacroUnsupportedError')
   await check('Function Main() As Double\nMain = Range("A1").Value\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  await check('Function Main() As Double\nMain = Hidden()\nEnd Function\nPrivate Function Hidden() As Double\nIf False Then\nHidden = Range("A1").Value\nEnd If\nEnd Function', 'MacroUnsupportedError', {pure: true})
+  await check(sub('Call Other()') + '\nPrivate Sub Other()\nCall Main()\nEnd Sub', 'MacroLimitError')
+  await check(sub('If False Then\nCall Other()\nEnd If') + '\nPrivate Sub Other()\nsHeLl "inert"\nEnd Sub', 'MacroForbiddenError')
+  await check(sub('Cells(1,1).Value = 1\nMsgBox "discard"\nDo While True\nLoop'), 'MacroLimitError')
+  await check(good, { messages: ['ok'], value: null })
   assert.deepEqual(unexpected, [])
   console.log(tests, 'isolated worker checks passed')
 } finally {

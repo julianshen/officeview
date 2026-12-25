@@ -1,0 +1,100 @@
+// Synthetic workbook. Only the dedicated worker receives a confirmed run.
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { chromium } from '@playwright/test'
+import { build } from 'vite'
+import './build-macro-worker.mjs'
+
+const worker = readFileSync('dist/officeview-vba.js')
+const [bundle] = await build({
+  configFile: false, publicDir: false, logLevel: 'error', define: { 'process.env.NODE_ENV': '"production"' },
+  build: { write: false, lib: { entry: 'tests/helpers/vba-viewer.tsx', formats: ['es'], fileName: () => 'app.js' } },
+})
+const files = new Map(bundle.output.filter(o => o.type === 'chunk').map(o => ['/' + o.fileName, o.code]))
+const requests = []
+const server = createServer((req, res) => {
+  if (req.url === '/') {
+    res.setHeader('Content-Type', 'text/html')
+    return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div><script type="module" src="/app.js"></script>')
+  }
+  res.setHeader('Content-Type', 'text/javascript')
+  if (req.url === '/officeview-vba.js') {
+    requests.push(req.method)
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Security-Policy', "default-src 'none'; connect-src 'none'; script-src 'none'; worker-src 'none'")
+    return res.end(worker)
+  }
+  if (files.has(req.url)) return res.end(files.get(req.url))
+  res.writeHead(404).end()
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+let browser, page
+try {
+  browser = await chromium.launch({ channel: process.env.OV_CHROME_CHANNEL || undefined })
+  page = await browser.newPage({ viewport: { width: 1240, height: 940 } })
+  page.setDefaultTimeout(6000)
+  page.on('pageerror', e => console.error(e.message))
+  const button = name => page.getByRole('button', { name, exact: true })
+  const grid = page.getByRole('grid')
+  const cell = col => page.locator('[role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="' + col + '"]')
+  const verify = async (a,b) => {
+    await cell(2).waitFor({ state: 'attached' })
+    assert.match(await cell(2).textContent(), new RegExp('\\b' + a + '\\b'))
+    assert.match(await cell(3).textContent(), new RegExp('\\b' + b + '\\b'))
+  }
+  await page.goto('http://127.0.0.1:' + server.address().port)
+  await grid.waitFor()
+  await verify(5,10)
+  assert.equal(await button('Choose a macro').count(), 0)
+  assert.equal(await button('Review macro for Submit').count(), 0)
+  await button('Enable').click()
+  await button('Choose a macro').waitFor()
+  assert.equal(await page.getByText(/They are not run/).count(), 0)
+  await button('Macros').click()
+  await page.locator('section[aria-label="VBA source"] pre').waitFor()
+  assert.match(await page.locator('pre').textContent(), /Function Tax/)
+  await button('Macros').click()
+  await button('Review macro for Submit').click()
+  await button('Run once').waitFor()
+  assert.deepEqual(requests, [])
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await verify(7,10)
+  await button('Reset to saved values').click()
+  await verify(5,10)
+  await grid.press('ArrowRight')
+  const menu = page.locator('section[aria-label="Manual Excel macros"] select')
+  await menu.selectOption({ label: 'Book.Tax' })
+  assert.deepEqual(requests, ['HEAD','GET'])
+  await button('Calculate this cell once').click()
+  await button('Reset to saved values').waitFor()
+  await verify(5,15)
+  await button('Reset to saved values').click()
+  await verify(5,10)
+  await button('Review macro for New order').click()
+  assert.deepEqual(requests, ['HEAD','GET','HEAD','GET'])
+  await button('Run once').press('Enter')
+  await button('Reset to saved values').waitFor()
+  await verify(9,10)
+  await button('Reset to saved values').click()
+  await menu.selectOption({ label: 'Book.Total' })
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await verify(7,10)
+  await button('Revoke').click()
+  await verify(5,10)
+  await button('Compare bytes').click()
+  assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
+  assert.deepEqual(requests, Array(4).fill(['HEAD','GET']).flat())
+  console.log('Passed default-off, button, formula, shape, manual Sub, reset, revocation and original bytes')
+} catch (error) {
+  console.error((await page?.locator('body').innerText())?.slice(0, 700), requests)
+  throw error
+} finally {
+  await browser?.close()
+  server.closeAllConnections()
+  server.close()
+}

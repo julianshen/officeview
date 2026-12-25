@@ -125,7 +125,7 @@ function directory(data: Uint8Array) {
   return { ansi, modules }
 }
 
-export function readProject(bytes: Uint8Array): Project {
+export function readProject(bytes: Uint8Array, requireIdentity = false): Project {
   try {
     const file = compound(bytes)
     const project = file.project()
@@ -134,11 +134,22 @@ export function readProject(bytes: Uint8Array): Project {
     const kinds = new Map<string, VbaModule['kind']>()
     for (const line of dir.ansi.decode(project).split(/\r\n?|\n/)) {
       const match = /^(Document|BaseClass|Class|Module)=([^/]+)/.exec(line)
+      if (match && requireIdentity) check(!kinds.has(match[2].toUpperCase()))
       if (match) kinds.set(match[2].toUpperCase(), match[1] === 'Document' ? 'document' : match[1] === 'BaseClass' ? 'form' : match[1] === 'Module' ? 'standard' : 'class')
     }
+    if (requireIdentity) check(kinds.size === dir.modules.length)
+    const seen = new Set<string>()
+    const titles = new Set<string>()
     const arena = new Uint8Array(4 * 1024 * 1024)
     let total = 0
     const modules = dir.modules.map(({ title, streamName, offset, standard }): VbaModule => {
+      if (requireIdentity) {
+        const kind = kinds.get(title.toUpperCase())
+        check(kind && (kind === 'standard') === standard && !seen.has(streamName.toUpperCase()))
+        seen.add(streamName.toUpperCase())
+        check(!titles.has(title.toUpperCase()))
+        titles.add(title.toUpperCase())
+      }
       const raw = file.module(streamName)
       check(offset < raw.length)
       const source = decompress(raw.subarray(offset), arena.subarray(total, total + 1024 * 1024))
