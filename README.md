@@ -1107,7 +1107,7 @@ The host is responsible for the actual GET response and the integrity of the ass
 
 Use the same props with `OfficeDoc` and a locally parsed workbook. The warning stays visible in enabled mode even with `macroNotice={false}`. Each action creates a fresh, short-lived worker. Opening a document, selecting a cell, recalculating, following a link and viewing source cannot start one.
 
-- Choose **Choose a macro** and select a public standard-module Sub without parameters, or click a supported bound shape or button. After you resize rows or columns, the clickable area follows the shape. Check the workbook, sheet and procedure, then choose **Run once**.
+- Choose **Choose a macro** and select a public standard-module Sub without parameters, or click a supported bound shape or button. You can click any visible part of a bound shape, even across frozen panes or after resizing rows and columns. Check the workbook, sheet and procedure, then choose **Run once**.
 - For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
 - Changes are private to the current view. Applying or resetting results preserves the sheet, selection, zoom and scroll position, including at the edges of a small viewer. Other formulas and charts may be stale. **Reset to saved values**, closing the view or revoking opt-in discards changes. Printing is disabled while changes are visible. The original file is unchanged.
 

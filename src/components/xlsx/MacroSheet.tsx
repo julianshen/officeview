@@ -1,7 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
 import { controlBox, controlsFor, type Binding } from '../../xlsx/vba/bindings'
-import { logicalToViewport, type ViewportSize } from '../../xlsx/view/scrollWindow'
-import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../xlsx/view/frozenPanes'
+import type { ViewportSize } from '../../xlsx/view/scrollWindow'
+import { paneRegions, type PaneRect, type PaneRegion } from '../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
@@ -47,6 +47,20 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
   }
   if (!choices.length) throw new Error('No eligible public procedures.')
   return { snapshot, choices, modules }
+}
+
+// The canvas paints a drawing once per intersected region. Use the same
+// finite clips so a scrolled control cannot cover a row or column header.
+function controlFragments(box: PaneRect, regions: PaneRegion[], zoom: number) {
+  const fragments = regions.flatMap(({ kind, origin, clip }) => {
+    const left = Math.max(clip.x, (box.x - origin.x) * zoom)
+    const top = Math.max(clip.y, (box.y - origin.y) * zoom)
+    const right = Math.min(clip.x + clip.width, (box.x + box.width - origin.x) * zoom)
+    const bottom = Math.min(clip.y + clip.height, (box.y + box.height - origin.y) * zoom)
+    return right > left && bottom > top ? [{ kind, left, top, width: right - left, height: bottom - top }] : []
+  })
+  // Keep one tab stop and one VML caption, on the largest visible piece.
+  return fragments.sort((a, b) => b.width * b.height - a.width * a.height)
 }
 
 let epoch = 0
@@ -108,23 +122,29 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
 
   const layer: MacroLayer = (sheet, scroll, viewport, sized) => {
     if (sheet !== cursor.sheet || !controls[sheet]?.length) return null
-    const clips = paneRegionClips(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport)
-    return <>{controls[sheet].map((control, index) => {
+    const regions = paneRegions(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport)
+    return <>{controls[sheet].flatMap((control, index) => {
       const box = controlBox(control, doc.sheets[sheet], sized)
       if (!box) return null
-      const { x, y, width, height } = box
       const { label, binding, legacy } = control
-      const pos = logicalToViewport(scroll, { x, y })
-      const rect = clipBoxToPaneRegion(clips, paneRegionKind(scroll.frozen, x, y),
-        { ...pos, width: width * scroll.zoom, height: height * scroll.zoom })
-      if (!rect) return null
-      return <button key={index} type="button" disabled={busy} aria-label={'Review macro for ' + label}
-        title={'Review macro for ' + label} onClick={() => void prepare(binding)}
-        style={{ position: 'absolute', pointerEvents: 'auto', cursor: 'pointer', left: rect.x, top: rect.y,
-          width: rect.width, height: rect.height, padding: 0, overflow: 'hidden', whiteSpace: 'nowrap',
-          background: legacy ? '#f3f4f6' : 'transparent', color: '#182434', border: '1px solid #316db0' }}>
-        {legacy ? binding.name : null}
-      </button>
+      const title = 'Review macro for ' + label
+      const onClick = () => void prepare(binding)
+      return controlFragments(box, regions, scroll.zoom).map(({ kind, ...rect }, part) => {
+        const style: CSSProperties = {
+          position: 'absolute', pointerEvents: 'auto', cursor: 'pointer', ...rect,
+          boxSizing: 'border-box', padding: 0, overflow: 'hidden', whiteSpace: 'nowrap',
+          background: legacy ? '#f3f4f6' : 'transparent', color: '#182434',
+          border: rect.width < 2 || rect.height < 2 ? 0 : '1px solid #316db0',
+        }
+        // Extra pieces extend the pointer area only. Keep one stable button
+        // even when a different pane becomes the largest after scrolling.
+        if (part) return <span key={index + kind} data-macro-fragment="" aria-hidden="true" title={title}
+          style={style} onClick={busy ? undefined : onClick} />
+        return <button key={index} data-macro-fragment="" type="button" disabled={busy}
+          aria-label={title} title={title} onClick={onClick} style={style}>
+          {legacy ? binding.name : null}
+        </button>
+      })
     })}</>
   }
 
