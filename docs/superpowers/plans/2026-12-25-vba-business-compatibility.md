@@ -1,18 +1,18 @@
 # Excel VBA compatibility after Stage C
 
-**Proposal for owner review.** No change to the runtime is authorized by this document.
+**D1 implementation scope.** The owner directed work to continue with the next step. This document changes no runtime behavior.
 The [approved Stage B design](https://github.com/julianshen/officeview/pull/210)
 defines the policy, execution limits and evidence required for a compatibility claim.
 The first complete Excel implementation is under review in [#216](https://github.com/julianshen/officeview/pull/216).
 
-## Decision requested
+## Current scope
 
-Approve D1 as a limited addition to the VBA language shared by Excel buttons and direct worksheet functions.
-D1 would add block `Select Case` on the existing scalar types. It would grant no new workbook access.
+D1 adds block `Select Case` on existing scalar types for Excel buttons and direct worksheet functions.
+It grants no new workbook access. The syntax and binding review is [#223](https://github.com/julianshen/officeview/pull/223).
 Later additions listed below require separate decisions.
 
 An order-entry button can use a product code to choose a shipping class. A custom formula can choose a
-discount tier by quantity. Today the parser refuses both when they use `Select Case`. The same control-flow
+discount tier by quantity. The Stage C parser refuses both when they use `Select Case`. The same control-flow
 implementation could handle both. These are candidate workflows, not measurements of native Office compatibility.
 If a representative corpus shows a more frequent blocker, present those counts before changing priorities.
 
