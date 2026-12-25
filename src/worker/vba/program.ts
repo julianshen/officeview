@@ -1,5 +1,5 @@
 import { currencyLiteral, fromNumber } from './currency'
-import { LIMIT, Syntax, Tag } from './syntax'
+import { LIMIT, ParamMode, Syntax, Tag } from './syntax'
 import { Kind, numberKind, scalar } from './scalars'
 
 export const STRIDE = 1024
@@ -124,7 +124,8 @@ export class Program {
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
       for (let a = s.b[p]; a; a = s.next[a]) {
-        if (!s.flags[a]) this.required[p]++
+        if (s.flags[a] === ParamMode.ByRef) s.fail('Unsupported', 'ByRef parameter', s.token[a])
+        if (s.flags[a] !== ParamMode.Optional) this.required[p]++
         this.params[p]++
       }
       if (this.params[p] > this.args.length) s.fail('Limit', 'parameters', t)
@@ -243,7 +244,7 @@ export class Program {
             const direct = count === 1 && s.tag[arg] === Tag.Name && s.token[arg] === t + 1
             const slot = direct ? this.local(s.token[arg]) : 0
             const param = this.declarations[slot]
-            if (invoke || !slot || s.tag[param] !== Tag.Parameter || !s.flags[param] || this.locals[param] !== Kind.Variant)
+            if (invoke || !slot || s.tag[param] !== Tag.Parameter || s.flags[param] !== ParamMode.Optional || this.locals[param] !== Kind.Variant)
               s.fail('Unsupported', 'IsMissing parameter', nt)
             s.flags[id] = slot
             count = 0
