@@ -22,7 +22,10 @@ import type { ViewerController, ViewerError, ViewerEvent, ViewerKind, ViewerMatc
 
 /** How long a call waits for the viewer to lay out pages and load its chrome. */
 const READY_MS = 2000
-/** How long goTo waits for page tracking to report the page it asked for. */
+/**
+ * How long a move waits for the viewer to show it before asking whether it can. Past this, a move that the view
+ * has made but not yet reported (a busy device) waits on, up to READY_MS; one the view cannot make is not-moved.
+ */
 const SETTLE_MS = 250
 /**
  * Within this window after a controller move, the first page change is the controller's (a revealed match can
@@ -96,13 +99,15 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
    * Resolves once `ok` holds (now or at a viewer notification), the bridge is gone, or after `ms`. It hands back no
    * bridge: the caller re-acquires the current one when it resumes.
    */
-  const until = (ok: (b: LegacyBridge) => boolean, ms: number): Promise<void> => new Promise((resolve) => {
+  const until = (ok: (b: LegacyBridge) => boolean, ms: number): Promise<{ heard: boolean }> => new Promise((resolve) => {
     const first = ref.current
-    if (!first || ok(first)) return resolve()
+    // `heard`: the viewer notified (committed) at least once during the wait.
+    let heard = false
+    if (!first || ok(first)) return resolve({ heard })
     let off = () => {}
-    const done = () => { clearTimeout(timer); off(); resolve() }
+    const done = () => { clearTimeout(timer); off(); resolve({ heard }) }
     const timer = setTimeout(done, ms)
-    off = subscribe(() => { const b = ref.current; if (!b || ok(b)) done() })
+    off = subscribe(() => { heard = true; const b = ref.current; if (!b || ok(b)) done() })
   })
 
   /** The bridge for a call that started at `epoch`, once pages are laid out (and page tracking loaded, for a move). */
@@ -141,7 +146,11 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
   const reach = async (b: LegacyBridge, page: number): Promise<LegacyBridge | ViewerError> => {
     asked = move(page)
     b.goTo(page)
-    await until((x) => x.epoch !== b.epoch || x.current() === page, SETTLE_MS)
+    const reached = (x: LegacyBridge) => x.epoch !== b.epoch || x.current() === page
+    await until(reached, SETTLE_MS)
+    // The scroll position already shows the page and tracking has not reported it yet: the viewer is busy, not stuck.
+    const late = live(b)
+    if (late && late.current() !== page && late.viewPage() === page) await until(reached, READY_MS - SETTLE_MS)
     const now = live(b)
     if (!now) return changed()
     return now.current() === page ? now : stuck(page)
@@ -367,7 +376,10 @@ export function createLegacyController(ref: RefObject<LegacyBridge | null>, subs
       const same = (x: LegacyBridge) => x.query() === query && x.caseSensitive() === caseSensitive
       // The requested match by identity, never by index: the list may be another search's by now.
       const shown = (x: LegacyBridge) => { const v = x.matches().find(at); return !!v && x.matchInView(v) }
-      await until((x) => x.epoch !== b.epoch || !same(x) || shown(x), SETTLE_MS)
+      const settled = (x: LegacyBridge) => x.epoch !== b.epoch || !same(x) || shown(x)
+      // Making a match active always commits. No commit yet means the viewer has not acted on it: busy, not stuck.
+      const { heard } = await until(settled, SETTLE_MS)
+      if (!heard) await until(settled, READY_MS - SETTLE_MS)
       const now = live(b)
       if (!now) return changed()
       if (!same(now)) return lost(now, own)
