@@ -74,6 +74,7 @@ export class Syntax {
     return this.type[t] === Token.Word ? this.raw(t).toLowerCase() : this.type[t] === Token.Symbol ? this.raw(t) : ''
   }
   node(tag: Tag, t: number, a = 0, b = 0, c = 0) {
+    this.spend(t)
     if (this.nodes >= LIMIT.nodes) this.fail('Limit', 'nodes', t)
     const id = ++this.nodes
     this.tag[id] = tag
