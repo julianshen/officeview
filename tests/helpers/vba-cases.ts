@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -26,6 +26,7 @@ export interface VbaCase {
   changes: Cells
   /** Every populated cell afterwards, untouched controls included. */
   expected: Cells
+  lines?: { name: string; input: Cells; formulas: Readonly<Record<string, string>>; expected: Cells }
   date1904?: boolean
   dateCells?: readonly string[]
   definedNames?: readonly (readonly [string, string])[]
@@ -704,6 +705,32 @@ const netDepositsInput = (amounts: [number, number, number], fee: number): Cells
   A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: fee, C2: -1, D2: -99, E2: 7,
 })
 
+const crossSheetInvoice: Workflow = {
+  workflow: 'F16', entry: 'LineTotal', target: { cell: 'D2' },
+  formulas: { C2: "LineTotal('Order Lines'!A2:A3)", D2: 'C2+B2', E2: 'D2*2' },
+  source: lines(
+    'Function LineTotal(ByVal amounts As Range) As Currency',
+    'Dim item As Range',
+    'Dim total As Currency',
+    'For Each item In amounts',
+    'total = total + CCur(item.Value2)',
+    'Next item',
+    'LineTotal = total',
+    'End Function',
+  ),
+}
+function invoiceCase(name: string, price: number, second: number, shipping: number,
+  firstLine: number, secondLine: number, subtotal: number, due: number): VbaCase {
+  const input = Object.freeze({ A2: -2, A3: -3, B2: 2, B3: 3, C2: -99 })
+  return Object.freeze({
+    ...define(crossSheetInvoice, name, { A2: price, A3: second, B2: shipping, C2: -1, D2: -1, E2: -99, F2: 7 }, { C2: subtotal, D2: due }),
+    lines: Object.freeze({
+      name: 'Order Lines', input, expected: Object.freeze({ ...input, A2: firstLine, A3: secondLine }),
+      formulas: Object.freeze({ A2: 'Data!$A$2*B2', A3: 'Data!A3*B3', C2: 'A2+A3' }),
+    }),
+  })
+}
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -862,13 +889,18 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(netDeposits, 'cents', netDepositsInput([19.95, 8.04, 3.5], 1.49), { C2: 30 }),
   define(netDeposits, 'zero', netDepositsInput([0, 0, 0], 5), { C2: -5 }),
   define(netDeposits, 'boundary', netDepositsInput([1000000, 2000000, 3000000], 0.5), { C2: 5999999.5 }),
+
+  invoiceCase('ordinary', 12, 10, 5, 24, 30, 54, 59),
+  invoiceCase('cents', 1.25, 2.5, 0.5, 2.5, 7.5, 10, 10.5),
+  invoiceCase('credit', -20, 5, 1, -40, 15, -25, -24),
+  invoiceCase('zero', 0, 0, 0, 0, 0, 0, 0),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 // JSZip stores the UTC fields, so the bytes do not depend on the time zone.
 const ZIP_DATE = new Date(Date.UTC(2026, 0, 1))
 
-function rowsOf(item: VbaCase, strings: string[]) {
+function rowsOf(item: Pick<VbaCase, 'input' | 'formulas' | 'dateCells'>, strings: string[]) {
   const rows = new Map<number, XlsxCellSpec[]>()
   for (const ref of Object.keys(item.input).sort()) {
     const value = item.input[ref], r = Number(ref.slice(1)), formula = item.formulas[ref]
@@ -889,7 +921,9 @@ function rowsOf(item: VbaCase, strings: string[]) {
 export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
   const strings: string[] = []
   const rows = rowsOf(item, strings)
-  const base = await buildXlsx([{ name: CASE_CONTEXT.sheet, rows }], strings)
+  const sheets = [{ name: CASE_CONTEXT.sheet as string, rows }]
+  if (item.lines) sheets.push({ name: item.lines.name, rows: rowsOf(item.lines, strings) })
+  const base = await buildXlsx(sheets, strings)
   const parts: Record<string, string | Uint8Array> = {
     'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, item.source),
   }

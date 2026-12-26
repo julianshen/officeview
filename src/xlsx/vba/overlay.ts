@@ -6,7 +6,7 @@ import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coo
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
 import { ChainOp, DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { admittedRanges, eligible, supportsChainPrecision } from './admission'
+import { admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
@@ -115,7 +115,11 @@ export class WorkbookSnapshot {
   // when an older run left a numeric value or the saved cache was an error.
   reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[]) {
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
-    const { cells } = planChain(target, cell => {
+    const names = admittedSheetNames(this.doc)
+    // Match ASCII case without conflating different Unicode sheet names.
+    const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
+    const sheets = new Map(names?.map((name, i) => [fold(name), i]))
+    const { cells, externalInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
@@ -127,27 +131,47 @@ export class WorkbookSnapshot {
           this.doc.definedNames?.some(n => n.name.toUpperCase() === id)) return
       const matches = choices.filter(c => c.fn && c.name.toUpperCase() === id)
       return matches.length === 1 ? matches[0].index : undefined
-    }, name => {
+    }, (name, sheet) => {
       const id = name.toUpperCase()
-      return this.ranges.find(r => r.first.sheet === target.sheet && r.name === id)
+      return this.ranges.find(r => r.first.sheet === sheet && r.name === id)
     }, (module, name, index) => {
       const id = name.toUpperCase()
       return !!choices.find(c => c.fn && c.index === module && c.name.toUpperCase() === id)?.rangeArgs?.[index]
-    })
-    const address = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
+    }, name => sheets.get(fold(name)))
+    const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
+    const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
+    const address = (cell: Address) => cross
+      ? "'" + names![cell.sheet].replace(/'/g, "''") + "'!" + local(cell)
+      : local(cell)
+    // Use the shorter exact list of horizontal or vertical spans. Never
+    // include gaps or combine references from different sheets.
+    const spans = (axis: 'row' | 'col') => {
+      const fixed = axis === 'row' ? 'col' : 'row'
+      const sorted = [...externalInputs].sort((a, b) => a.sheet - b.sheet || a[fixed] - b[fixed] || a[axis] - b[axis])
+      const result: string[] = []
+      for (let i = 0; i < sorted.length; i++) {
+        const first = sorted[i]
+        while (i + 1 < sorted.length && sorted[i + 1].sheet === first.sheet &&
+          sorted[i + 1][fixed] === first[fixed] && sorted[i + 1][axis] === sorted[i][axis] + 1) i++
+        result.push(address(first) + (first === sorted[i] ? '' : ':' + local(sorted[i])))
+      }
+      return result
+    }
+    const vertical = spans('row'), horizontal = spans('col')
+    const references = vertical.length <= horizontal.length ? vertical : horizontal
     const inputs = new Set<string>()
     const functions = new Map<string, { module: number; name: string }>()
     for (const { ops } of cells) for (const op of ops) {
       if (op.kind === 'range') {
-        const first = address(op.first), last = address(op.last)
-        inputs.add(first === last ? first : first + ':' + last)
+        const first = address(op.first)
+        inputs.add(local(op.first) === local(op.last) ? first : first + ':' + local(op.last))
       }
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
-      inputs: [...inputs],
+      inputs: [...inputs], references,
       functions: [...functions.values()],
       encode(w: Wire) {
         w.write(cells.length)

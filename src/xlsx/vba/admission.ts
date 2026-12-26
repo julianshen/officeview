@@ -96,6 +96,10 @@ function knownTableLinks(root: XmlNode, rels?: XmlNode) {
 // Only a locally parsed workbook can carry this evidence. Do not trust a
 // deserialised model or assume an omitted protection flag means permission.
 const admitted = new WeakSet<XlsxDocument>()
+// Cross-sheet consent needs actual, distinct sheet identities. Never use
+// the viewing fallback name or a second alias of an existing worksheet.
+const chainSheets = new WeakMap<XlsxDocument, readonly string[]>()
+export const admittedSheetNames = (doc: XlsxDocument) => chainSheets.get(doc)
 const ranges = new WeakMap<XlsxDocument, readonly NamedRange[]>()
 export const admittedRanges = (doc: XlsxDocument) => ranges.get(doc) ?? []
 export const eligible = (doc: XlsxDocument) => admitted.has(doc)
@@ -159,6 +163,19 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
     }
     admitted.add(doc)
     if (normalPrecision(source, workbook)) fullPrecision.add(doc)
+    if (new Set(doc.sheets.map(s => s.sourcePartPath)).size === sheets.length) {
+      const group = getChildren(parseXmlOrdered(source), 'sheets')[0]
+      const ordered = getChildren(group, 'sheet')
+      const uri = xmlRoot(workbook)?.uri
+      if (orderedElementNamespaceUri(group) === uri && ordered.length === sheets.length &&
+          doc.sheets.every(({ name }, i) => orderedElementNamespaceUri(ordered[i]) === uri &&
+            attrs(ordered[i]).name === name && attrs(sheets[i]).name === name &&
+            !hasQualifiedAttribute(ordered[i], 'name') && !hasQualifiedAttribute(ordered[i], 'state') &&
+            !/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\[\]:*?\\/]|[^\S ]/u.test(name) &&
+            !name.startsWith("'") && !name.endsWith("'"))) {
+        chainSheets.set(doc, Object.freeze(doc.sheets.map(s => s.name)))
+      }
+    }
     if (!checkNames) return
     // Inspect the cached part itself. Prefix stripping can overwrite a
     // name, and the ordinary reader prefers a nested table if present.

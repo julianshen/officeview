@@ -10,7 +10,7 @@ import hashes from './helpers/vba-case-hashes.json'
 
 it('pins every workbook once and counts workflow families separately for each track', () => {
   expect(VBA_CASES.map(item => item.id).sort()).toEqual(Object.keys(hashes).sort())
-  for (const [track, inputs, families] of [['B', 58, 15], ['F', 62, 15]] as const) {
+  for (const [track, inputs, families] of [['B', 58, 15], ['F', 66, 16]] as const) {
     const cases = VBA_CASES.filter(item => ('button' in item.target ? 'B' : 'F') === track)
     expect(cases).toHaveLength(inputs)
     expect(new Set(cases.map(item => item.workflow))).toEqual(new Set(Array.from({ length: families }, (_, i) => track + (i + 1))))
@@ -31,7 +31,13 @@ it.each(VBA_CASES)('preserves the input and entry for $id', async item => {
   } else {
     const col = item.target.cell.charCodeAt(0) - 65
     const target = { sheet: 0, row: 1, col }
-    if (item.workflow === 'F13' || item.workflow === 'F14' || item.workflow === 'F15') {
+    if (item.lines) {
+      expect(doc.sheets[1].name).toBe(item.lines.name)
+      expect(Object.fromEntries(doc.sheets[1].rows.flatMap(row => row.cells.map(c => [c.ref, c.value])))).toEqual(item.lines.input)
+      const plan = snapshot.reviewChain(target, new Map(), [{ index: 0, name: item.entry, fn: true, rangeArgs: [true] }])
+      expect(plan.addresses).toEqual(["'Order Lines'!A2", "'Order Lines'!A3", "'Data'!C2", "'Data'!D2"])
+      expect(plan.inputs).toEqual(["'Order Lines'!A2:A3"])
+    } else if (item.workflow === 'F13' || item.workflow === 'F14' || item.workflow === 'F15') {
       const rangeArgs = item.workflow === 'F15' ? [true, false] : []
       const plan = snapshot.reviewChain(target, new Map(), [{ index: 0, name: item.entry, fn: true, rangeArgs }])
       const outputs = { F13: ['C2', 'D2', 'E2'], F14: ['B2', 'C2', 'D2'], F15: ['C2'] }

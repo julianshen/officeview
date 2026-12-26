@@ -59,4 +59,5 @@ cancellation, byte-identical input and the production worker allowlist.
 Cross-review the host plan and worker independently. Native comparisons are
 still outstanding. [E3](2026-12-26-vba-named-ranges.md) covers fixed named ranges.
 [E4](2026-12-26-vba-range-arguments.md) covers numeric range arguments to
-custom functions. Cross-sheet graphs, tables and larger snapshots remain open.
+custom functions. [E6](2026-12-26-vba-cross-sheet.md) adds same-workbook
+cross-sheet graphs. Tables and larger snapshots remain open.
