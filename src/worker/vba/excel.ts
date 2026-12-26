@@ -1,10 +1,14 @@
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
+import { growRegion } from './rangeGeometry'
 import { DATE_CELL, isRangeName, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
+// One navigation step, applied to the rectangle its receiver yields. DERIVED
+// means an earlier step left that rectangle in the first argument's target.
+const OFFSET = 1 << 15, RESIZE = 1 << 16, USED = 1 << 17, REGION = 1 << 18, DERIVED = 1 << 19, COUNT = 1 << 20
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -15,7 +19,7 @@ const HASH = 16384, FIRST = TARGET_SLOTS
 const SHEETS_MAX = 256, SHEET_NAME = FIRST + HASH, RANGE_NAME = SHEET_NAME + SHEETS_MAX
 const NAMED_MAX = 256, NAMED_HASH = 512
 const ROWS_MAX = 1048576, COLS_MAX = 16384
-const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096
+const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096, REGION_MAX_CELLS = 4096
 const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX + row - 1) * COLS_MAX + col - 1)
 
 // The adapter receives only scalar cells in admitted sheets. No Office handles,
@@ -36,7 +40,12 @@ export class Excel implements Adapter {
   private readonly ranges: Int32Array
   private readonly active: number
   private readonly sheets: number
+  // First and last used cell of each sheet. A zero first row means none.
+  private readonly extents: Int32Array
+  private readonly rect: Int32Array
+  private readonly spans: Int32Array
   private changes = 0
+  private revision = 0 // cell writes so far
   constructor(private readonly s: Syntax, private readonly v: Scalars, input: Wire) {
     this.target = s.words(5 * TARGET_SLOTS)
     this.receiver = s.words(LIMIT.nodes + 1)
@@ -48,6 +57,9 @@ export class Excel implements Adapter {
     this.dateCells = s.words(HASH)
     this.flags = s.words(HASH)
     this.dirty = s.words(1000)
+    this.extents = s.words(SHEETS_MAX * 4)
+    this.rect = s.words(4)
+    this.spans = s.words(8)
     const storage = s.words(HASH * 2 + 1)
     this.keys = new Float64Array(s.memory, storage.byteOffset + storage.byteOffset % 8, HASH)
     this.sheets = input.uint()
@@ -69,6 +81,7 @@ export class Excel implements Adapter {
         this.dateCells[id] = raw & DATE_CELL
         if (raw > DATE_CELL + 2 || state > 2) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
+        this.extend(i, row, col)
         const value = input.value()
         if (this.dateCells[id] && typeof value === 'number') v.worksheetDate(value, 0)
         if (typeof value === 'string') v.string(FIRST + id, value, 0)
@@ -120,6 +133,13 @@ export class Excel implements Adapter {
     }
     this.keys[id] = key
     return id
+  }
+  private extend(sheet: number, row: number, col: number) {
+    const e = this.extents, at = sheet * 4, fresh = !e[at]
+    if (fresh || row < e[at]) e[at] = row
+    if (fresh || col < e[at + 1]) e[at + 1] = col
+    if (row > e[at + 2]) e[at + 2] = row
+    if (col > e[at + 3]) e[at + 3] = col
   }
   private slotOf(base: number, offset: number, stmt: number, t: number) {
     const depth = this.s.depth[stmt]
@@ -178,7 +198,41 @@ export class Excel implements Adapter {
       }
       return 0
     }
-    const bindRange = (owner: number, node: number) => {
+    // The Member of a navigation step, or zero.
+    const stepOf = (node: number) => {
+      if (s.tag[node] === Tag.Member) return name(node) === 'usedrange' || name(node) === 'currentregion' ? node : 0
+      if (s.tag[node] !== Tag.Call || s.tag[s.a[node]] !== Tag.Member) return 0
+      return name(s.a[node]) === 'offset' || name(s.a[node]) === 'resize' ? s.a[node] : 0
+    }
+    // Steps are separate operations. Each one finishes before the arguments
+    // of the next, which may call a helper that changes the sheet.
+    const bindStep = (owner: number, node: number): number => {
+      const step = stepOf(node), from = s.a[step]
+      if (name(step) === 'usedrange') {
+        const sheetFlags = bindSheet(owner, from)
+        return sheetFlags && (USED | (sheetFlags & ~SHEET_OP))
+      }
+      if (step === node) {
+        const flags = bindRange(owner, from)
+        return flags && (REGION | flags)
+      }
+      const first = s.b[node], second = s.next[first]
+      if (!first || !second || s.next[second]) return 0
+      const flags = bindRange(owner, from)
+      if (!flags) return 0
+      argument(first)
+      argument(second)
+      return flags | (name(step) === 'offset' ? OFFSET : RESIZE)
+    }
+    const bindRange = (owner: number, node: number): number => {
+      if (stepOf(node)) {
+        if (node === owner) return bindStep(owner, node)
+        // Admit this node as an operand of its owner. Anywhere else a bare
+        // range has no value and stays unbound.
+        this.receiver[node] = RECEIVER_RANGE
+        argument(node)
+        return DERIVED
+      }
       const ref = reference(node)
       if (ref && this.receiver[ref] === RECEIVER_RANGE) {
         this.source[owner] = ref
@@ -222,14 +276,17 @@ export class Excel implements Adapter {
       }
       return 0
     }
+    if (this.receiver[id] === RECEIVER_RANGE) return bindStep(id, id)
     // Call .ClearContents() and .ClearContents have the same receiver.
     const member = invoke && s.tag[id] === Tag.Call && !s.b[id] ? s.a[id] : id
     if (s.tag[member] !== Tag.Member) return 0
     let ref = s.a[member], mode = 0
     if (name(member) === 'count' && !write && !invoke && s.tag[ref] === Tag.Member) {
       mode = name(ref) === 'rows' ? ROWS : name(ref) === 'columns' ? COLUMNS : 0
-      ref = s.a[ref]
-    } else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
+      if (mode) ref = s.a[ref]
+    }
+    if (!mode && name(member) === 'count' && !write && !invoke) mode = COUNT
+    else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
     else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = write ? WRITE : name(member) === 'value2' ? READ | VALUE2 : READ
     if (!mode) return 0
     const rangeFlags = bindRange(id, ref)
@@ -248,7 +305,11 @@ export class Excel implements Adapter {
       return
     }
     let sheet: number, r: number, c: number, lastRow: number, lastCol: number
-    if (op & REF_RANGE) {
+    let arg = slot
+    if (op & DERIVED) {
+      [sheet, r, c, lastRow, lastCol] = this.target.subarray(arg * 5, arg * 5 + 5)
+      arg++
+    } else if (op & REF_RANGE) {
       const from = this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5
       sheet = this.target[from]
       r = this.target[from + 1]
@@ -256,7 +317,6 @@ export class Excel implements Adapter {
       lastRow = this.target[from + 3]
       lastCol = this.target[from + 4]
     } else {
-      let arg = slot
       if (op & QUALIFIED) {
         sheet = this.resolveSheet(arg, t)
         arg++
@@ -264,11 +324,18 @@ export class Excel implements Adapter {
         sheet = this.target[this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5]
       } else sheet = this.active
       if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
-      if (op & CELLS) {
+      if (op & USED) {
+        const at = sheet * 4, none = !this.extents[at]
+        r = none ? 1 : this.extents[at]
+        c = none ? 1 : this.extents[at + 1]
+        lastRow = none ? 1 : this.extents[at + 2]
+        lastCol = none ? 1 : this.extents[at + 3]
+      } else if (op & CELLS) {
         r = lastRow = v.number(arg, t)
         c = lastCol = v.number(arg + 1, t)
+        arg += 2
       } else {
-        const text = v.text(arg, t)
+        const text = v.text(arg++, t)
         const ref = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6}))?$/.exec(text)
         if (ref) {
           const column = (str: string) => {
@@ -290,8 +357,22 @@ export class Excel implements Adapter {
       }
     }
     if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
-    if (!Number.isInteger(r) || !Number.isInteger(c) || r < 1 || c < 1 || lastRow < r || lastCol < c ||
-        lastRow > ROWS_MAX || lastCol > COLS_MAX) s.fail('Protection', 'range bounds', t)
+    const check = () => {
+      if (!Number.isInteger(r) || !Number.isInteger(c) || r < 1 || c < 1 || lastRow < r || lastCol < c ||
+          lastRow > ROWS_MAX || lastCol > COLS_MAX) s.fail('Protection', 'range bounds', t)
+    }
+    check()
+    if (op & (OFFSET | RESIZE)) {
+      if (v.type[arg] !== Kind.Long || v.type[arg + 1] !== Kind.Long) s.fail('Unsupported', 'range index', t)
+      const rows = v.value[arg], cols = v.value[arg + 1]
+      lastRow = op & OFFSET ? lastRow + rows : r + rows - 1
+      lastCol = op & OFFSET ? lastCol + cols : c + cols - 1
+      if (op & OFFSET) { r += rows; c += cols }
+      check()
+    } else if (op & REGION) {
+      if (lastRow !== r || lastCol !== c) s.fail('Unsupported', 'region source', t)
+      ;[r, c, lastRow, lastCol] = this.region(sheet, r, c, t)
+    }
     if (op & CAPTURE) {
       const stmt = this.dest[id]
       if ((op & EACH) && (lastRow - r + 1) * (lastCol - c + 1) > EACH_MAX_CELLS)
@@ -300,18 +381,41 @@ export class Excel implements Adapter {
       this.target.set([sheet, r, c, lastRow, lastCol], dest * 5)
       return
     }
+    if (op & COUNT) return v.put(slot, Kind.Long, (lastRow - r + 1) * (lastCol - c + 1), t)
     if (op & (ROWS | COLUMNS)) return v.put(slot, Kind.Long, op & ROWS ? lastRow - r + 1 : lastCol - c + 1, t)
     if (op & READ) {
       const single = lastRow === r && lastCol === c
       if (op & TRANSFER) this.setTarget(slot, sheet, r, c, lastRow, lastCol, t)
       else if (!single) s.fail('Unsupported', 'array read', t)
-      // Read one cell now. A larger source has no code to run before its
-      // transfer, because only a one-cell Cells target can call a helper.
+      // Read one cell now. A larger source is read at its transfer, after
+      // the target's arguments, so record the writes its value depends on.
       if (single) this.read(sheet, r, c, op, slot, t)
+      else v.put(slot, Kind.Long, this.revision, t)
       return
     }
     this.setTarget(slot, sheet, r, c, lastRow, lastCol, t)
     if (op & CLEAR) this.assign(slot, -1, t)
+    else if (!(op & WRITE)) v.put(slot, Kind.Missing, 0, t) // a step has no scalar value
+  }
+  private region(sheet: number, row: number, col: number, t: number) {
+    const { rect } = this
+    if (!this.filled(sheet, row, col, t)) this.s.fail('Unsupported', 'region anchor', t)
+    rect.set([row, col, row, col])
+    growRegion(rect, this.spans, ROWS_MAX, COLS_MAX, (r, c) => this.filled(sheet, r, c, t), () => {
+      if ((rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1) > REGION_MAX_CELLS) this.s.fail('Limit', 'region cells', t)
+    })
+    return rect
+  }
+  // Formulas count even when their value is empty text.
+  private filled(sheet: number, row: number, col: number, t: number) {
+    this.s.spend(t)
+    const id = this.locate(cellKey(sheet, row, col), t), state = this.flags[id], slot = FIRST + id
+    if (state === 3) this.s.fail('Unsupported', 'unavailable cell', t)
+    if (state === 2) return true
+    // Excel leaves a cell blank when a macro writes empty text to it, but
+    // here that write is kept as text.
+    if (state && this.v.type[slot] === Kind.String && !this.v.text(slot, t)) this.s.fail('Unsupported', 'blank text', t)
+    return !!state && this.v.type[slot] !== Kind.Empty
   }
   private setTarget(slot: number, sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number) {
     if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
@@ -365,8 +469,12 @@ export class Excel implements Adapter {
       this.dirty[this.changes++] = id
       this.flags[id] = 4
     }
+    this.revision++
     if (slot < 0) this.v.put(FIRST + id, Kind.Empty, 0, t)
     else this.v.copy(FIRST + id, slot, t)
+    // Count every materialized cell, just as the next run does when the
+    // host encodes the combined overlay. Clearing cannot shrink this box.
+    this.extend(sheet, row, col)
   }
 
   // Array elements are contiguous with the row varying fastest.
@@ -397,6 +505,9 @@ export class Excel implements Adapter {
     const rows = lastRow - r + 1, cols = lastCol - c + 1, cells = rows * cols
     if (toLastRow - toRow + 1 !== rows || toLastCol - toCol + 1 !== cols) this.s.fail('Runtime', 'array shape', t)
     if (cells > TRANSFER_MAX_CELLS) this.s.fail('Limit', 'range elements', t)
+    // Excel reads the source before it evaluates the target. A helper in the
+    // target's arguments has since written cells, so that value is gone.
+    if (this.v.value[source] !== this.revision) this.s.fail('Unsupported', 'range source changed', t)
     // Walk away from the shift, as memmove does, so every overlapping cell
     // is read before it is overwritten. The source value slot is scratch.
     const backward = sheet === from && (toRow > r || (toRow === r && toCol > c))
