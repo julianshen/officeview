@@ -3,7 +3,7 @@ import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant', 'date'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop next not on option optional paramarray preserve private public redim select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop new next not nothing on option optional paramarray preserve private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -60,6 +60,15 @@ export class Parser {
     this.need('as')
     if (!scalar.has(this.word()) && !(range && this.word() === 'range')) this.s.fail('Unsupported', 'scalar type', this.t)
     return this.t++
+  }
+  // Collections are local and never array elements, parameters or results.
+  private local(t: number, name: number, dimensions: number) {
+    const s = this.s
+    const fresh = s.word(this.t + 1) === 'new'
+    if (!dimensions && this.word() === 'as' && s.word(this.t + 1 + Number(fresh)) === 'collection') {
+      this.t += 2 + Number(fresh)
+      s.flags[this.statement(Tag.Local, t, name, this.t - 1)] = Number(fresh)
+    } else this.statement(Tag.Local, t, name, this.scalar(!dimensions), dimensions)
   }
   private statement(tag: Tag, t: number, a = 0, b = 0, c = 0) {
     const s = this.s
@@ -337,6 +346,28 @@ export class Parser {
     this.block[this.level] = id
   }
 
+  // Only `name.Add` and `name.Remove` take arguments without Call or
+  // parentheses. The space ends the member, so `q.Add (x), k` has two arguments.
+  private change(t: number) {
+    const s = this.s, member = t + 2, args = t + 3
+    const adjacent = (id: number) => s.start[id] === s.end[id - 1]
+    const add = s.word(member) === 'add'
+    if (s.type[t] !== Token.Word || s.word(t + 1) !== '.' || (!add && s.word(member) !== 'remove') || !adjacent(t + 1) ||
+        !adjacent(member) || adjacent(args) || s.type[args] === Token.Line || s.word(args) === '=') return false
+    const target = s.node(Tag.Member, member, s.node(Tag.Name, this.name()))
+    this.t = args
+    let head = 0, tail = 0, count = 0
+    do {
+      if (++count > (add ? 2 : 1)) s.fail('Unsupported', 'Collection arguments', this.t)
+      const arg = this.expression(false, true)
+      if (tail) s.next[tail] = arg
+      else head = arg
+      tail = arg
+    } while (this.eat(','))
+    this.statement(Tag.Invoke, t, s.node(Tag.Call, member, target, head))
+    return true
+  }
+
   private line() {
     const t = this.t, s = this.s
     const current = this.block[this.level]
@@ -349,8 +380,7 @@ export class Parser {
     } else if (this.eat('case')) {
       this.clause(current, t)
     } else if (this.eat('dim')) {
-      const id = this.name(), dimensions = this.dimensions()
-      this.statement(Tag.Local, t, id, this.scalar(!dimensions), dimensions)
+      this.local(t, this.name(), this.dimensions())
     } else if (this.eat('redim')) {
       const preserve = this.eat('preserve')
       const id = this.statement(Tag.ReDim, t, this.name(), this.bounds())
@@ -443,8 +473,15 @@ export class Parser {
       }
     } else if (this.eat('msgbox')) {
       this.statement(Tag.Invoke, t, s.node(Tag.Call, t, s.node(Tag.Name, t), this.expression()))
-    } else {
-      if (['on', 'goto', 'set', 'static', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+    } else if (this.eat('set')) {
+      if (s.word(t + 2) !== '=') s.fail('Unsupported', 'statement', t)
+      const name = this.name()
+      this.need('=')
+      const fresh = this.eat('new')
+      if (!this.eat(fresh ? 'collection' : 'nothing')) s.fail('Unsupported', 'statement', t)
+      s.flags[this.statement(Tag.CollectionSet, t, name)] = Number(fresh)
+    } else if (!this.change(t)) {
+      if (['on', 'goto', 'static', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
       if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)

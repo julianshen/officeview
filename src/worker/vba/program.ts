@@ -92,6 +92,8 @@ export class Program {
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
+    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'collection')
+      s.fail('Unsupported', 'collection', t)
     if (s.tag[id] === Tag.Local && s.c[id]) {
       this.hasArrays = true
       this.array[id] = id
@@ -240,6 +242,7 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
+    if (tag === Tag.CollectionSet) s.fail('Unsupported', 'collection', t)
     if (tag === Tag.ReDim || tag === Tag.Erase) {
       const slot = this.local(s.a[i]), decl = this.array[this.declarations[slot]]
       if (!decl || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
