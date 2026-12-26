@@ -8,12 +8,11 @@ import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
 import { CHAIN, chainLimits } from '../../worker/vba/wire'
 import { dispatchOnce } from '../../worker/vba/host'
-import { WorkbookSnapshot, type Address, type Invocation, type Overlay } from '../../xlsx/vba/overlay'
+import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type ProcedureChoice } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { XlsxDocument, XlsxDrawing } from '../../xlsx/types'
 
-interface Choice { index: number; name: string; fn: boolean }
-interface Source { modules: VbaModule[]; choices: Choice[]; snapshot: WorkbookSnapshot }
+interface Source { modules: VbaModule[]; choices: ProcedureChoice[]; snapshot: WorkbookSnapshot }
 interface Cursor { sheet: number; cell?: Address }
 export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize, sized?: readonly XlsxDrawing[]) => ReactElement | null
 interface Props {
@@ -30,7 +29,7 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
   const project = readProject(await read(MAX_PROJECT), true)
   if (project.protected) throw new Error('Project locked or protection unknown.')
   const modules = project.modules.filter(m => m.kind === 'standard')
-  const choices: Choice[] = []
+  const choices: ProcedureChoice[] = []
   const names = new Set<string>()
   let bytes = 0
   for (const [index, module] of modules.entries()) {
@@ -49,7 +48,10 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
       if (m[3]?.trim() && (!fn || m[3].split(',').some(arg => !/^[ \t]*(?:optional[ \t]+)?byval[ \t]+/i.test(arg)))) continue
       if (/^(auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/i.test(m[2])) continue
       if (choices.length >= 256) throw new Error('Too many procedures.')
-      choices.push({ index, name: m[2], fn })
+      // Only the worker can validate the signature. The hint ensures even a
+      // one-cell Range argument goes through the explicit chain review.
+      const rangeArgs = m[3]?.split(',').map(arg => /\bas[ \t]+range[ \t]*$/i.test(arg))
+      choices.push({ index, name: m[2], fn, rangeArgs })
     }
   }
   if (!choices.length) throw new Error('No eligible public procedures.')
@@ -98,7 +100,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     select(undefined)
     setCursor({ sheet, cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
   }, [stop])
-  const formula = source && cursor.cell && source.snapshot.formula(cursor.cell, overlay)
+  const direct = source && cursor.cell && source.snapshot.formula(cursor.cell, overlay)
+  const formula = direct && !source?.choices.some(c =>
+    c.fn && c.name.toLowerCase() === direct.name.toLowerCase() && c.rangeArgs?.includes(true)) ? direct : undefined
   const chosen = typeof selection === 'number' ? source?.choices[selection] : undefined
   const chain = typeof selection === 'object' ? selection : undefined
   const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
@@ -232,6 +236,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         {chain && <div>
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {chain.addresses.at(-1)}</p>
           <p>Updates these formula cells together in this view: {chain.addresses.join(', ')}.</p>
+          {!!chain.inputs.length && <p>Read-only inputs: {chain.inputs.join(', ')}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>
           <p>One run, up to {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations, 100,000 steps, 16 MiB and 2 seconds.</p>

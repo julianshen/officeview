@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -663,6 +663,25 @@ const namedFeeInput = (amounts: [number, number, number], rate: number): Cells =
   A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -1, D2: -1, E2: -99, F2: 7, G2: rate,
 })
 
+const netDeposits: Workflow = {
+  workflow: 'F15', entry: 'NetDeposits', target: { cell: 'C2' },
+  formulas: { C2: 'NetDeposits(A2:A4,B2)', D2: 'C2*2' },
+  source: lines(
+    'Function NetDeposits(ByVal items As Range, ByVal fee As Currency) As Currency',
+    'Dim cell As Range',
+    'Dim total As Currency',
+    'For Each cell In items',
+    'total = total + CCur(cell.Value2)',
+    'Next cell',
+    'NetDeposits = total - fee',
+    'End Function',
+  ),
+}
+const netDepositsInput = (amounts: [number, number, number], fee: number): Cells => ({
+  A1: 'Deposit', B1: 'Fee', C1: 'Net', D1: 'Double', E1: 'Batch',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: fee, C2: -1, D2: -99, E2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -811,6 +830,11 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(namedFee, 'cents', namedFeeInput([10.25, 8.5, 3.75], 0.4), { B2: 22.5, C2: 9, D2: 31.5 }),
   define(namedFee, 'zero', namedFeeInput([0, 0, 0], 0.1), { B2: 0, C2: 0, D2: 0 }),
   define(namedFee, 'boundary', namedFeeInput([100000, 200000, 300000], 0.1), { B2: 600000, C2: 60000, D2: 660000 }),
+
+  define(netDeposits, 'ordinary', netDepositsInput([125, 80, 49], 20), { C2: 234 }),
+  define(netDeposits, 'cents', netDepositsInput([19.95, 8.04, 3.5], 1.49), { C2: 30 }),
+  define(netDeposits, 'zero', netDepositsInput([0, 0, 0], 5), { C2: -5 }),
+  define(netDeposits, 'boundary', netDepositsInput([1000000, 2000000, 3000000], 0.5), { C2: 5999999.5 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

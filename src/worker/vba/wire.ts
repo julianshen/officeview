@@ -16,8 +16,8 @@ export function isRangeName(name: string) {
 
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
-export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate }
+export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range }
 
 // Days representable on both the sheet and the Gregorian calendar.
 export function validDateSerial(serial: number, date1904: boolean): boolean {

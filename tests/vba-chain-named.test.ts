@@ -3,31 +3,7 @@ import { planChain, type CellInfo, type NamedRange } from '../src/xlsx/vba/chain
 import type { Address } from '../src/xlsx/vba/overlay'
 import { chainLimits } from '../src/worker/vba/wire'
 import { MAX_COLS, MAX_ROWS } from '../src/xlsx/view/coordinates'
-import { addr, evalOps, makeSheet, udfs } from './helpers/vba-chain'
-
-function rect(firstRef: string, lastRef: string = firstRef, sheet = 0): NamedRange {
-  return { first: addr(firstRef, sheet), last: addr(lastRef, sheet) }
-}
-
-const names = (table: Record<string, NamedRange>) => {
-  const lower = new Map(Object.entries(table).map(([k, v]) => [k.toLowerCase(), v]))
-  return (name: string) => lower.get(name.toLowerCase())
-}
-
-function expectUnsupportedNoEcho(fn: () => unknown, forbiddenToken?: string) {
-  let caught: unknown
-  try {
-    fn()
-  } catch (err) {
-    caught = err
-  }
-  expect(caught).toBeInstanceOf(Error)
-  const msg = (caught as Error).message
-  expect(msg).toMatch(/^MacroUnsupportedError \(/)
-  if (forbiddenToken) {
-    expect(msg).not.toContain(forbiddenToken)
-  }
-}
+import { addr, evalOps, expectUnsupportedNoEcho, makeSheet, names, rect, udfs } from './helpers/vba-chain'
 
 describe('planChain named references', () => {
   it('plans bare single-cell named operands in UDF calls and arithmetic', () => {
