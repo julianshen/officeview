@@ -8,11 +8,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@napi-rs/canvas": "^1.1.0",
+    "@napi-rs/canvas": "^1.2.1",
     "jszip": "3.10.2",
     "fast-xml-parser": "^5.12.1"
   },
   "devDependencies": {
-    "bun-types": "^1.3.0"
+    "bun-types": "^1.5.0"
   }
 }
