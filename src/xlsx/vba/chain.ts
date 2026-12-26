@@ -11,6 +11,7 @@ export type Op =
 
 export interface Chain {
   cells: { cell: Address; ops: Op[] }[]
+  externalInputs?: Address[]
 }
 
 export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean }
@@ -19,11 +20,21 @@ export type NamedRange = { first: Address; last: Address }
 const MAX_DEPTH = 32
 const MAX_FORMULA_CHARS = 8192
 const MAX_SCAN_CHARS = 65_536
+const MAX_SHEET_NAME_CHARS = 31
 
 const A1_RE = /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$/
 const IDENT_START_RE = /[A-Za-z_]/
 const IDENT_CONT_RE = /[A-Za-z0-9_.]/
 const NONZERO_DIGIT_RE = /[1-9]/
+const FORBIDDEN_SHEET_CHARS_RE = /[\[\]:*?\/\\]/
+const AMBIGUOUS_UNQUOTED_SHEET_RE = /^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i
+
+function isUnquotedSheetToken(token: string): boolean {
+  return token.length > 0 &&
+    IDENT_START_RE.test(token[0]!) &&
+    !token.includes('$') &&
+    !AMBIGUOUS_UNQUOTED_SHEET_RE.test(token)
+}
 
 function unsupported(reason: string): never {
   throw new Error(`MacroUnsupportedError (${reason})`)
@@ -60,16 +71,18 @@ function isSpace(ch: string): boolean {
 }
 
 /**
- * Plan a bounded, same-sheet topological DAG of numeric formula precedents
- * (including pure VBA UDF calls) for a single target output cell.
+ * Plan a bounded topological DAG of numeric formula precedents
+ * (including pure VBA UDF calls and optional same-workbook cross-sheet inputs)
+ * for a single target output cell.
  * Does not evaluate any formula or invoke any macro.
  */
 export function planChain(
   target: Address,
   read: (cell: Address) => CellInfo | undefined,
   resolve: (name: string) => number | undefined,
-  range?: (name: string) => NamedRange | undefined,
+  range?: (name: string, sheet: number) => NamedRange | undefined,
   isRange?: (module: number, name: string, index: number) => boolean,
+  resolveSheet?: (name: string) => number | undefined,
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -77,6 +90,8 @@ export function planChain(
   }
 
   const cells: { cell: Address; ops: Op[] }[] = []
+  const externalInputs: Address[] = []
+  const externalInputKeys = new Set<string>()
   const plannedIndex = new Map<string, number>()
   const visiting = new Set<string>()
   const readCache = new Map<string, CellInfo | undefined>()
@@ -98,9 +113,26 @@ export function planChain(
     ops.push(op)
   }
 
+  function resolveSheetIndex(title: string): number {
+    if (!resolveSheet) unsupported('external reference')
+    if (!title || title.length > MAX_SHEET_NAME_CHARS || FORBIDDEN_SHEET_CHARS_RE.test(title)) {
+      unsupported('external reference')
+    }
+    const resolved = resolveSheet(title)
+    if (
+      resolved === undefined ||
+      !Number.isSafeInteger(resolved) ||
+      Object.is(resolved, -0) ||
+      resolved < 0
+    ) {
+      unsupported('sheet reference')
+    }
+    return resolved
+  }
+
   function resolveNamedRange(token: string, sheet: number): NamedRange | undefined {
     if (!range || !isRangeName(token)) return undefined
-    const resolved = range(token)
+    const resolved = range(token, sheet)
     if (resolved === undefined) return undefined
     if (!resolved || typeof resolved !== 'object' || !resolved.first || !resolved.last) {
       unsupported('named range')
@@ -117,7 +149,13 @@ export function planChain(
     }
   }
 
-  function emitCellRef(cell: Address, ops: Op[], depth: number, rejectDate = false): void {
+  function emitCellRef(
+    cell: Address,
+    ops: Op[],
+    depth: number,
+    containingSheet: number,
+    rejectDate = false,
+  ): void {
     const k = cellKey(cell)
     if (visiting.has(k)) unsupported('formula cycle')
 
@@ -142,6 +180,11 @@ export function planChain(
       unsupported('non-numeric input')
     }
     pushOp(ops, { kind: 'number', value: info.value })
+    // A remote formula can also read local leaves on that remote sheet.
+    if ((cell.sheet !== containingSheet || cell.sheet !== target.sheet) && !externalInputKeys.has(k)) {
+      externalInputKeys.add(k)
+      externalInputs.push({ sheet: cell.sheet, row: cell.row, col: cell.col })
+    }
   }
 
   function planFormulaCell(cell: Address, rawFormula: string, depth: number): number {
@@ -244,9 +287,10 @@ export function planChain(
         seenDigit = true
       }
       if (!seenDigit) unsupported('numeric literal')
-      // Reject exponents (1e5), trailing dots (1.2.3), or row ranges (1:1).
+      // Reject exponents (1e5), trailing dots (1.2.3), row ranges (1:1), or numeric sheet prefixes (2026!A1).
       if (pos < len) {
         const next = src[pos]!
+        if (next === '!') unsupported('external reference')
         if (next === '.' || next === ':' || IDENT_START_RE.test(next)) {
           unsupported('numeric literal')
         }
@@ -259,8 +303,7 @@ export function planChain(
       pushOp(ops, { kind: 'number', value })
     }
 
-    function parseRefToken(): string {
-      skipSpaces()
+    function parseImmediateToken(): string {
       const start = pos
       while (pos < len) {
         const c = src[pos]!
@@ -270,16 +313,78 @@ export function planChain(
       return src.slice(start, pos)
     }
 
-    function parseRectRef(context: 'SUM' | 'range'): { r0: number; r1: number; c0: number; c1: number } {
+    function parseRefToken(): string {
+      skipSpaces()
+      return parseImmediateToken()
+    }
+
+    function parseQuotedSheetTitle(): string {
+      // Opening "'" is at src[pos].
+      pos++
+      let title = ''
+      while (pos < len) {
+        const c = src[pos]!
+        if (c === "'") {
+          if (pos + 1 < len && src[pos + 1] === "'") {
+            title += "'"
+            pos += 2
+            if (title.length > MAX_SHEET_NAME_CHARS) unsupported('external reference')
+            continue
+          }
+          pos++
+          if (!title) unsupported('external reference')
+          return title
+        }
+        title += c
+        pos++
+        if (title.length > MAX_SHEET_NAME_CHARS) unsupported('external reference')
+      }
+      unsupported('external reference')
+    }
+
+    function parseRectRef(context: 'SUM' | 'range'): {
+      targetSheet: number
+      r0: number
+      r1: number
+      c0: number
+      c1: number
+    } {
       const ch = peek()
-      if (ch === "'" || ch === '[' || ch === ']') unsupported('external reference')
+      if (ch === '[' || ch === ']') unsupported('external reference')
       if (ch === '' || ch === ',' || ch === ')') unsupported(`${context} argument`)
 
-      const firstToken = parseRefToken()
-      if (!firstToken) unsupported(`${context} argument`)
-      if (peek() === '!') unsupported('external reference')
+      let targetSheet = sheet
+      let qualified = false
+      let firstToken: string
 
-      const firstAddr = parseA1OnSheet(firstToken, sheet)
+      if (ch === "'") {
+        const title = parseQuotedSheetTitle()
+        if (pos >= len || src[pos] !== '!') unsupported('external reference')
+        pos++
+        targetSheet = resolveSheetIndex(title)
+        qualified = true
+        firstToken = parseImmediateToken()
+        if (!firstToken) unsupported('external reference')
+        if (peek() === '!') unsupported('external reference')
+      } else {
+        firstToken = parseRefToken()
+        if (!firstToken) unsupported(`${context} argument`)
+        if (pos < len && src[pos] === '!') {
+          if (!isUnquotedSheetToken(firstToken)) {
+            unsupported('external reference')
+          }
+          pos++
+          targetSheet = resolveSheetIndex(firstToken)
+          qualified = true
+          firstToken = parseImmediateToken()
+          if (!firstToken) unsupported('external reference')
+          if (peek() === '!') unsupported('external reference')
+        } else if (peek() === '!') {
+          unsupported('external reference')
+        }
+      }
+
+      const firstAddr = parseA1OnSheet(firstToken, targetSheet)
       if (firstAddr) {
         let r0 = firstAddr.row
         let r1 = firstAddr.row
@@ -293,7 +398,7 @@ export function planChain(
           const secondToken = parseRefToken()
           if (!secondToken) unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
           if (peek() === '!') unsupported('external reference')
-          const secondAddr = parseA1OnSheet(secondToken, sheet)
+          const secondAddr = parseA1OnSheet(secondToken, targetSheet)
           if (!secondAddr) unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
           r0 = Math.min(firstAddr.row, secondAddr.row)
           r1 = Math.max(firstAddr.row, secondAddr.row)
@@ -303,8 +408,10 @@ export function planChain(
 
         const sep = peek()
         if (sep !== ',' && sep !== ')') unsupported(`${context} argument`)
-        return { r0, r1, c0, c1 }
+        return { targetSheet, r0, r1, c0, c1 }
       }
+
+      if (qualified) unsupported('sheet reference')
 
       const afterFirst = peek()
       if (afterFirst === ':') unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
@@ -313,6 +420,7 @@ export function planChain(
       const named = resolveNamedRange(firstToken, sheet)
       if (!named) unsupported(`${context} reference`)
       return {
+        targetSheet: sheet,
         r0: named.first.row,
         r1: named.last.row,
         c0: named.first.col,
@@ -321,20 +429,20 @@ export function planChain(
     }
 
     function parseRangeArg(depth: number): void {
-      const { r0, r1, c0, c1 } = parseRectRef('range')
+      const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
       const area = (r1 - r0 + 1) * (c1 - c0 + 1)
       if (area > chainLimits.rangeCells) limit('range cells')
       if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
 
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
-          emitCellRef({ sheet, row: r, col: c }, ops, depth, true)
+          emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet, true)
         }
       }
       pushOp(ops, {
         kind: 'range',
-        first: { sheet, row: r0, col: c0 },
-        last: { sheet, row: r1, col: c1 },
+        first: { sheet: targetSheet, row: r0, col: c0 },
+        last: { sheet: targetSheet, row: r1, col: c1 },
       })
     }
 
@@ -346,7 +454,7 @@ export function planChain(
       let termCount = 0
       while (true) {
         if (++argCount > chainLimits.args) limit('call arguments')
-        const { r0, r1, c0, c1 } = parseRectRef('SUM')
+        const { targetSheet, r0, r1, c0, c1 } = parseRectRef('SUM')
 
         const area = (r1 - r0 + 1) * (c1 - c0 + 1)
         const neededOps = termCount === 0 ? 2 * area - 1 : 2 * area
@@ -354,7 +462,7 @@ export function planChain(
 
         for (let r = r0; r <= r1; r++) {
           for (let c = c0; c <= c1; c++) {
-            emitCellRef({ sheet, row: r, col: c }, ops, depth)
+            emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet)
             if (termCount > 0) pushOp(ops, { kind: '+' })
             termCount++
           }
@@ -411,6 +519,19 @@ export function planChain(
       pushOp(ops, { kind: 'call', name, module: mod, argc })
     }
 
+    function emitQualifiedCell(title: string, depth: number): void {
+      const targetSheet = resolveSheetIndex(title)
+      const cellToken = parseImmediateToken()
+      if (!cellToken) unsupported('external reference')
+      const after = peek()
+      if (after === '!' || after === '[' || after === ']') unsupported('external reference')
+      if (after === '(') unsupported('call syntax')
+      if (after === ':') unsupported('range outside SUM')
+      const addr = parseA1OnSheet(cellToken, targetSheet)
+      if (!addr) unsupported('sheet reference')
+      emitCellRef(addr, ops, depth, sheet)
+    }
+
     function parsePrimary(depth: number): void {
       const ch = peek()
       if (!ch) unsupported('formula syntax')
@@ -429,23 +550,32 @@ export function planChain(
         return
       }
 
-      if (ch === "'" || ch === '[' || ch === ']') {
+      if (ch === '[' || ch === ']') {
         unsupported('external reference')
       }
 
+      if (ch === "'") {
+        const title = parseQuotedSheetTitle()
+        if (pos >= len || src[pos] !== '!') unsupported('external reference')
+        pos++
+        emitQualifiedCell(title, depth)
+        return
+      }
+
       if (ch === '$' || IDENT_START_RE.test(ch)) {
-        const start = pos
-        while (pos < len) {
-          const c = src[pos]!
-          if (c === '$' || IDENT_CONT_RE.test(c)) pos++
-          else break
-        }
-        const token = src.slice(start, pos)
+        const token = parseImmediateToken()
 
         // Direct function call: no '$' in function name and '(' immediately follows.
         if (!token.includes('$') && pos < len && src[pos] === '(') {
           pos++
           parseCall(token, depth + 1)
+          return
+        }
+
+        if (pos < len && src[pos] === '!') {
+          if (!isUnquotedSheetToken(token)) unsupported('external reference')
+          pos++
+          emitQualifiedCell(token, depth)
           return
         }
 
@@ -456,13 +586,13 @@ export function planChain(
 
         if (after === ':') unsupported('range outside SUM')
         const addr = parseA1OnSheet(token, sheet)
-        if (addr) return emitCellRef(addr, ops, depth)
+        if (addr) return emitCellRef(addr, ops, depth, sheet)
         const named = resolveNamedRange(token, sheet)
         if (!named) unsupported('identifier')
         if (named.first.row !== named.last.row || named.first.col !== named.last.col) {
           unsupported('named range outside SUM')
         }
-        emitCellRef({ sheet, row: named.first.row, col: named.first.col }, ops, depth)
+        emitCellRef({ sheet, row: named.first.row, col: named.first.col }, ops, depth, sheet)
         return
       }
 
@@ -491,5 +621,5 @@ export function planChain(
     unsupported('no UDF in chain')
   }
 
-  return { cells }
+  return externalInputs.length ? { cells, externalInputs } : { cells }
 }

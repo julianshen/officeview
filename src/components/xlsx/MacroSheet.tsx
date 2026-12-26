@@ -12,6 +12,14 @@ import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type Pro
 import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { XlsxDocument, XlsxDrawing } from '../../xlsx/types'
 
+function addressList(addresses: readonly string[]) {
+  // Local A1 references contain only ASCII letters, digits and colons.
+  if (!addresses.some(address => address.includes('!'))) return addresses.join(', ')
+  return addresses.map((address, index) => <span key={address}>
+    {index > 0 && ', '}<bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{address}</bdi>
+  </span>)
+}
+
 interface Source { modules: VbaModule[]; choices: ProcedureChoice[]; snapshot: WorkbookSnapshot }
 interface Cursor { sheet: number; cell?: Address }
 export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize, sized?: readonly XlsxDrawing[]) => ReactElement | null
@@ -234,9 +242,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         </select></label>
         {canReview && !chain && <button type="button" disabled={busy} onClick={reviewChain}>Review formula chain</button>}
         {chain && <div>
-          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {chain.addresses.at(-1)}</p>
-          <p>Updates these formula cells together in this view: {chain.addresses.join(', ')}.</p>
-          {!!chain.inputs.length && <p>Read-only inputs: {chain.inputs.join(', ')}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
+          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {addressList(chain.addresses.slice(-1))}</p>
+          <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
+          {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
+          {!!chain.inputs.length && <p>Read-only inputs: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>
           <p>One run, up to {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations, 100,000 steps, 16 MiB and 2 seconds.</p>
