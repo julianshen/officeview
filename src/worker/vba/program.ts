@@ -7,6 +7,8 @@ export const LOCALS = 256
 export const STACK = 512
 export enum ArrayOp { Read, Write, Lower, Upper }
 const builtins = new Map([
+  ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
+  ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
   ['lbound', 1], ['ubound', 1],
   ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
@@ -86,7 +88,7 @@ export class Program {
     return 0
   }
   private reserved(name: string) {
-    return builtins.has(name) || name === 'msgbox' || this.adapter?.reserves(name)
+    return builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox'].includes(name) || this.adapter?.reserves(name)
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
@@ -124,14 +126,22 @@ export class Program {
     return s.tag[root] === Tag.Unary && s.word(s.token[root]) === '-' &&
       s.tag[s.a[root]] === Tag.Number && /^0*2147483648$/.test(s.raw(s.token[s.a[root]]))
   }
+  private literalKind(tag: Tag, t: number) {
+    switch (tag) {
+      case Tag.Number: return numberKind(this.s.raw(t))
+      case Tag.Date: return Kind.Date
+      case Tag.Currency: return Kind.Currency
+      case Tag.Text: return Kind.String
+      case Tag.Boolean: return Kind.Boolean
+      default: return this.s.fail('Unsupported', 'literal type', t)
+    }
+  }
   // The parser limits defaults to scalar literals with an optional sign.
   // Validate even when an explicit argument overrides the default.
   private checkDefault(param: number) {
     const s = this.s, root = s.c[param], id = s.tag[root] === Tag.Unary ? s.a[root] : root
     const t = s.token[id], tag = s.tag[id], type = this.locals[param]
-    if (tag === Tag.Date) s.fail('Unsupported', 'date literal', t)
-    const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
-      tag === Tag.Text ? Kind.String : Kind.Boolean
+    const kind = this.literalKind(tag, t)
     s.spend(t)
     if (type === Kind.Long && this.minimumLong(root)) return
     if (kind === Kind.Currency) currencyLiteral(s, t)
@@ -217,9 +227,7 @@ export class Program {
     const tag = s.tag[literal], t = s.token[literal]
     // Intersect permitted selector kinds across *all* clauses. A Long
     // matches both Currency and Double, which cannot match each other.
-    if (tag === Tag.Date) s.fail('Unsupported', 'date literal', t)
-    const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
-      tag === Tag.Text ? Kind.String : Kind.Boolean
+    const kind = this.literalKind(tag, t)
     let permitted = 1 << kind
     if (kind === Kind.Long) permitted |= (1 << Kind.Currency) | (1 << Kind.Double)
     if (kind === Kind.Currency || kind === Kind.Double) permitted |= 1 << Kind.Long
@@ -323,7 +331,6 @@ export class Program {
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
-      if (tag === Tag.Date) s.fail('Unsupported', 'date literal', t)
       if (tag === Tag.Currency) currencyLiteral(s, t)
       let count = 0
       const argument = (a: number) => {
@@ -361,7 +368,7 @@ export class Program {
         } else if (local && tag === Tag.Name && !invoke) {
           if (!this.locals[this.declarations[local]]) s.fail('Unsupported', 'range value', nt)
           this.slot[id] = local
-        } else if (proc || (simple && (builtins.has(name) || name === 'msgbox'))) {
+        } else if (proc || (simple && (builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox'].includes(name)))) {
           if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
           if (proc) {
             if (s.flags[proc] && s.mod[s.a[proc]] !== s.mod[nt]) s.fail('Unsupported', 'private procedure', nt)

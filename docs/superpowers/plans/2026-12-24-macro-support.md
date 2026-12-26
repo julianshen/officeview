@@ -11,8 +11,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [D5](2026-12-25-vba-arrays.md) adds fixed local arrays for batch receipts and volume pricing.
 [D6](2026-12-26-vba-each-with.md) adds For Each and With for deposit totals and basket pricing.
 [D7](2026-12-26-vba-dynamic-arrays.md) adds dynamic local arrays for transaction batches and variable pricing tables.
-The synthetic corpus in `tests/helpers/vba-cases.ts` covers nine button workflows (36 inputs)
-and nine formula workflows (40 inputs). Each workbook has a fixed hash.
+[D8](2026-12-26-vba-dates.md) adds whole-day dates for invoices and aging in 1900 and 1904 workbooks.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers eleven button workflows (42 inputs)
+and eleven formula workflows (46 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

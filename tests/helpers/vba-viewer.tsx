@@ -14,8 +14,13 @@ void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCa
     const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
     if (hex !== hashes[item.id as keyof typeof hashes]) throw new Error('Workbook changed ' + item.id)
   }
-  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected }) =>
-    ({ id, entry, target, input, expected })))
+  // B11/F11 have the same displayed dates in both systems. Their raw
+  // serials are pinned separately, including the General cell in B11.
+  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected, dateCells }) => ({
+    id, entry, target,
+    input: dateCells ? { ...input, A2: '2/29/2024', B2: '2/28/2024' } : input,
+    expected: dateCells ? { ...expected, A2: '2/29/2024', B2: '3/1/2024' } : expected,
+  })))
   const originals = files.map(bytes => bytes.slice())
   function Demo() {
     const [index, choose] = useState(0)

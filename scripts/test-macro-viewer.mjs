@@ -228,7 +228,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 76)
+  assert.equal(workflows.length, 88)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -259,7 +259,8 @@ try {
     if (id === 'B1-code-a' || id === 'F1-9' || id === 'B4-bulk-tie-down' || id === 'F4-tie-even-down' ||
         id === 'B5-plain' || id === 'F5-zero' || id === 'B6-partial' || id === 'F6-ordinary' ||
         id === 'B7-ordinary' || id === 'F7-10' || id === 'B8-cents' || id === 'F8-seven' ||
-        id === 'B9-cents' || id === 'F9-four') {
+        id === 'B9-cents' || id === 'F9-four' || id === 'B10-leap-jan31' || id === 'F10-leap-span' ||
+        id === 'B11-system-1904' || id === 'F11-system-1904') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()

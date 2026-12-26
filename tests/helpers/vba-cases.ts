@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D7 acceptance workbooks. Expected values were written from the
+// D1–D8 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -26,16 +26,19 @@ export interface VbaCase {
   changes: Cells
   /** Every populated cell afterwards, untouched controls included. */
   expected: Cells
+  date1904?: boolean
+  dateCells?: readonly string[]
 }
 
 /** Conditions shared by every case. Numbers compare exactly. */
-export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', dateSystem: '1900', tolerance: 0 })
+export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', defaultDateSystem: '1900', tolerance: 0 })
 
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source'> & { formulas?: VbaCase['formulas'] }
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source'> & { formulas?: VbaCase['formulas']; date1904?: boolean; dateCells?: readonly string[] }
 const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
 function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
   return Object.freeze({
     ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
+    dateCells: base.dateCells ? Object.freeze([...base.dateCells]) : undefined,
     input: Object.freeze(input), changes: Object.freeze(changes), expected: Object.freeze({ ...input, ...changes }),
   })
 }
@@ -473,6 +476,77 @@ const tableInput = (qty: number): Cells => ({
   A1: 'Sets', B1: 'Total', C1: 'With tax', A2: qty, B2: -1, C2: -99,
 })
 
+const dueDate: Workflow = {
+  workflow: 'B10', entry: 'DueDate', target: { button: 'Due date' }, formulas: { G2: 'D2*2' },
+  source: lines(
+    'Sub DueDate()',
+    'Dim y As Long',
+    'Dim m As Long',
+    'Dim d As Long',
+    'Dim due As Date',
+    'y = Cells(2, 1).Value',
+    'm = Cells(2, 2).Value',
+    'd = Cells(2, 3).Value',
+    'due = DateAdd("m", 1, DateSerial(y, m, d))',
+    'Range("D2").Value = Year(due)',
+    'Range("E2").Value = Month(due)',
+    'Range("F2").Value = Day(due)',
+    'End Sub',
+  ),
+}
+const dueDateInput = (year: number, month: number, day: number): Cells => ({
+  A1: 'Year', B1: 'Month', C1: 'Day', D1: 'Due year', E1: 'Due month', F1: 'Due day', G1: 'Double', H1: 'Batch',
+  A2: year, B2: month, C2: day, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
+})
+
+const aging: Workflow = {
+  workflow: 'F10', entry: 'AgeDays', target: { cell: 'G2' },
+  formulas: { G2: 'AgeDays(A2,B2,C2,D2,E2,F2)', H2: 'G2*2' },
+  source: lines(
+    'Function AgeDays(ByVal y1 As Long, ByVal m1 As Long, ByVal d1 As Long, ByVal y2 As Long, ByVal m2 As Long, ByVal d2 As Long) As Long',
+    'AgeDays = DateDiff("d", DateSerial(y1, m1, d1), DateSerial(y2, m2, d2))',
+    'End Function',
+  ),
+}
+const agingInput = (y1: number, m1: number, d1: number, y2: number, m2: number, d2: number): Cells => ({
+  A1: 'Start year', B1: 'Start month', C1: 'Start day', D1: 'End year', E1: 'End month', F1: 'End day',
+  G1: 'Age', H1: 'Double', I1: 'Batch',
+  A2: y1, B2: m1, C2: d1, D2: y2, E2: m2, F2: d2, G2: -1, H2: -99, I2: 7,
+})
+
+const tomorrowSource = lines(
+  'Sub Tomorrow()',
+  'Dim d As Date',
+  'd = Range("A2").Value',
+  'Range("B2").Value = DateAdd("d", 1, d)',
+  'Range("C2").Value2 = Range("A2").Value2',
+  'End Sub',
+)
+const tomorrow1900: Workflow = {
+  workflow: 'B11', entry: 'Tomorrow', target: { button: 'Tomorrow' }, formulas: { D2: 'B2+1' },
+  dateCells: ['A2', 'B2'], source: tomorrowSource,
+}
+const tomorrow1904: Workflow = { ...tomorrow1900, date1904: true }
+const tomorrowInput = (serial: number): Cells => ({
+  A1: 'Date', B1: 'Tomorrow', C1: 'Raw serial', D1: 'Double',
+  A2: serial, B2: serial - 1, C2: -1, D2: -99, E2: 7,
+})
+
+const tomorrowValueSource = lines(
+  'Function Tomorrow(ByVal startDay As Date) As Date',
+  'Tomorrow = DateAdd("d", 1, startDay)',
+  'End Function',
+)
+const tomorrowValue1900: Workflow = {
+  workflow: 'F11', entry: 'Tomorrow', target: { cell: 'B2' },
+  formulas: { B2: 'Tomorrow(A2)', C2: 'B2+1' }, dateCells: ['A2', 'B2'], source: tomorrowValueSource,
+}
+const tomorrowValue1904: Workflow = { ...tomorrowValue1900, date1904: true }
+const tomorrowValueInput = (serial: number): Cells => ({
+  A1: 'Date', B1: 'Tomorrow', C1: 'Double',
+  A2: serial, B2: serial - 1, C2: -99, D2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -571,6 +645,22 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(table, 'one', tableInput(1), { B2: 14 }),
   define(table, 'four', tableInput(4), { B2: 23 }),
   define(table, 'nine', tableInput(9), { B2: 38 }),
+
+  define(dueDate, 'year-end', dueDateInput(2026, 12, 15), { D2: 2027, E2: 1, F2: 15 }),
+  define(dueDate, 'leap-jan31', dueDateInput(2024, 1, 31), { D2: 2024, E2: 2, F2: 29 }),
+  define(dueDate, 'century-1900', dueDateInput(1900, 1, 31), { D2: 1900, E2: 2, F2: 28 }),
+  define(dueDate, 'month-zero', dueDateInput(2026, 0, 15), { D2: 2026, E2: 1, F2: 15 }),
+
+  define(aging, 'leap-span', agingInput(2024, 1, 1, 2024, 3, 1), { G2: 60 }),
+  define(aging, 'century-span', agingInput(1900, 1, 1, 1900, 3, 1), { G2: 59 }),
+  define(aging, 'year-transition', agingInput(2026, 12, 15, 2027, 1, 15), { G2: 31 }),
+  define(aging, 'negative', agingInput(2027, 3, 1, 2027, 1, 31), { G2: -29 }),
+
+  define(tomorrow1900, 'system-1900', tomorrowInput(45351), { B2: 45352, C2: 45351 }),
+  define(tomorrow1904, 'system-1904', tomorrowInput(43889), { B2: 43890, C2: 43889 }),
+
+  define(tomorrowValue1900, 'system-1900', tomorrowValueInput(45351), { B2: 45352 }),
+  define(tomorrowValue1904, 'system-1904', tomorrowValueInput(43889), { B2: 43890 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -581,7 +671,7 @@ function rowsOf(item: VbaCase, strings: string[]) {
   const rows = new Map<number, XlsxCellSpec[]>()
   for (const ref of Object.keys(item.input).sort()) {
     const value = item.input[ref], r = Number(ref.slice(1)), formula = item.formulas[ref]
-    const cell: XlsxCellSpec = { ref, ...(formula === undefined ? {} : { formula }) }
+    const cell: XlsxCellSpec = { ref, ...(formula === undefined ? {} : { formula }), ...(item.dateCells?.includes(ref) ? { style: 2 } : {}) }
     if (typeof value === 'number') cell.v = value
     else if (typeof value === 'boolean') Object.assign(cell, { t: 'b', v: Number(value) })
     else if (formula !== undefined) Object.assign(cell, { t: 'str', v: value })
@@ -601,6 +691,17 @@ export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
   const base = await buildXlsx([{ name: CASE_CONTEXT.sheet, rows }], strings)
   const parts: Record<string, string | Uint8Array> = {
     'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, item.source),
+  }
+  if (item.dateCells?.length || item.date1904) {
+    const zip = await JSZip.loadAsync(base)
+    if (item.dateCells?.length) {
+      const styles = await zip.file('xl/styles.xml')!.async('string')
+      parts['xl/styles.xml'] = styles.replace('<xf numFmtId="2"', '<xf numFmtId="14"')
+    }
+    if (item.date1904) {
+      const workbook = await zip.file('xl/workbook.xml')!.async('string')
+      parts['xl/workbook.xml'] = workbook.replace(/<workbook[^>]*>/, match => match + '<workbookPr date1904="1"/>')
+    }
   }
   if ('button' in item.target) {
     const path = 'xl/worksheets/sheet1.xml'
