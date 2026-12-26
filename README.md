@@ -1229,6 +1229,24 @@ Local helpers can update a caller’s scalar variables through required `ByRef` 
 
 Use a bare local or parameter of the exact declared type for each reference. Use `Call` for a Sub with reference parameters. Cells, function results, expressions, parenthesized variables and missing arguments cannot be references. Worksheet function entry parameters must explicitly use `ByVal`. Those functions can call pure helpers with references to their own local variables.
 
+To transform a rectangular batch, read multiple cells into a dynamic `Variant` array. Both dimensions start at 1. This button copies prices and calculates line totals in the adjacent columns.
+
+```vb
+Sub ScaleRows()
+    Dim data() As Variant
+    Dim r As Long
+    data = Range("A2:B4").Value2
+    For r = 1 To UBound(data, 1)
+        data(r, 2) = data(r, 1) * data(r, 2)
+    Next r
+    Range("C2:D4").Value2 = data
+End Sub
+```
+
+Use `.Value` for supported date cells or `.Value2` for their numeric serials. Use `Dim data() As Variant` for reads. A scalar `Variant` cannot hold a rectangle. A single-cell read is a scalar and cannot replace an array. Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` preserve the original values even where the rectangles overlap. A single value still fills the destination.
+
+Array and rectangle writes require an exact shape match. OfficeView refuses truncation or padding. A transfer can read up to 4,096 cells within the array budget. All writes share the limit of 1,000 distinct cells per run. A protected cell, unsupported value or limit failure cancels the entire action. Dependent formulas can remain stale.
+
 Use a local `Collection` when a procedure or direct worksheet function needs an ordered list of scalar values. This function removes a cancelled charge by key, then totals the remaining charges.
 
 ```vb

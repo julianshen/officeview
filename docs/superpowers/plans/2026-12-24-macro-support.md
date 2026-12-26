@@ -13,7 +13,8 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [D7](2026-12-26-vba-dynamic-arrays.md) adds dynamic local arrays for transaction batches and variable pricing tables.
 [D8](2026-12-26-vba-dates.md) adds whole-day dates for invoices and aging in 1900 and 1904 workbooks.
 [D9](2026-12-26-vba-collections.md) adds local collections for deposit buttons and pricing functions.
-The synthetic corpus in `tests/helpers/vba-cases.ts` covers twelve button workflows (46 inputs)
+[E2](2026-12-26-vba-formulas-and-bulk.md) adds rectangular Value and Value2 transfers for Excel procedures.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers thirteen button workflows (50 inputs)
 and twelve formula workflows (50 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.

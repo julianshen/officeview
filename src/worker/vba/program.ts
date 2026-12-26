@@ -7,6 +7,8 @@ export const LOCALS = 256
 export const STACK = 512
 export enum CollectionOp { Count, Item, Add, Remove }
 export enum ArrayOp { Read, Write, Lower, Upper }
+// Flags of an Assign that moves a rectangle instead of one scalar.
+export enum Transfer { None, Load, Store, Copy }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
@@ -20,6 +22,9 @@ export interface Adapter {
   // Return a positive closed operation ID and append only the arguments.
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void,
     capture: number, reference: (node: number) => number): number
+  // Turn a bound range read into one that also keeps its rectangle for a
+  // transfer. Return zero for any other operation.
+  transfer(op: number): number
 }
 
 // Validate reachable procedures before dispatch, including dead branches. Every
@@ -287,11 +292,30 @@ export class Program {
     } else if (tag === Tag.With) {
       this.expression(i, s.a[i])
     } else if (tag === Tag.Assign) {
-      const lhs = s.a[i]
+      const lhs = s.a[i], rhs = s.b[i]
+      if (s.tag[lhs] === Tag.Member) {
+        const source = this.matrix(rhs)
+        if (source) {
+          // The array is named, never evaluated. Only the range is bound.
+          this.expression(i, lhs, true)
+          if (!this.member[lhs]) s.fail('Unsupported', 'array value', s.token[rhs])
+          this.array[i] = source
+          s.flags[i] = Transfer.Store
+          return
+        }
+      }
       // A function on the right may update an index through ByRef. Finish
       // computing the value before resolving the indexed destination.
-      this.expression(i, s.b[i])
+      this.expression(i, rhs)
       if (s.tag[lhs] === Tag.Name) {
+        const target = this.matrix(lhs), op = this.transfer(rhs)
+        if (target && op && s.tag[s.c[target]] === Tag.Dynamic) {
+          if (this.traversals[this.slot[target]]) s.fail('Unsupported', 'array in use', t)
+          this.member[rhs] = op
+          this.array[i] = target
+          s.flags[i] = Transfer.Load
+          return
+        }
         this.slot[i] = this.local(s.token[lhs])
         if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'assignment', t)
         if (this.collection[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'collection assignment', t)
@@ -300,6 +324,11 @@ export class Program {
       } else {
         this.expression(i, lhs, true)
         if (this.array[lhs]) this.locals[i] = this.locals[this.array[lhs]]
+        const op = this.member[lhs] ? this.transfer(rhs) : 0
+        if (op) {
+          this.member[rhs] = op
+          s.flags[i] = Transfer.Copy
+        }
       }
     } else if (tag === Tag.For) {
       const init = s.a[i]
@@ -323,6 +352,17 @@ export class Program {
     } else if (tag === Tag.If || tag === Tag.ElseIf || tag === Tag.While || tag === Tag.Invoke) {
       this.expression(i, s.a[i])
     }
+  }
+  private transfer(node: number) {
+    return this.member[node] ? this.adapter?.transfer(this.member[node]) ?? 0 : 0
+  }
+  // The declaration of a bare local Variant array that can hold two
+  // dimensions. The rank of a dynamic array is known only at run time.
+  private matrix(node: number) {
+    const s = this.s
+    if (!this.hasIndexedLocals || s.tag[node] !== Tag.Name || s.flags[node]) return 0
+    const decl = this.array[this.declarations[this.local(s.token[node])]], shape = s.c[decl]
+    return decl && this.locals[decl] === Kind.Variant && (s.tag[shape] === Tag.Dynamic || s.next[shape]) ? decl : 0
   }
   private reference(node: number) {
     const s = this.s
