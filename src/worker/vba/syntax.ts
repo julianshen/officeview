@@ -59,6 +59,15 @@ export class Syntax {
     this.used = offset + length * 4
     return new Int32Array(this.memory, offset, length)
   }
+  // Only the interpreter's frame tables are temporary. The parsed tree,
+  // bound program, scalar pool, deadline and remaining steps span the run.
+  withFrames(run: () => void) {
+    const mark = this.used
+    run()
+    this.spend(0, Math.ceil((this.used - mark) / 1024))
+    new Uint8Array(this.memory, mark, this.used - mark).fill(0)
+    this.used = mark
+  }
   readonly bytes = new Uint8Array(this.words(LIMIT.source / 4).buffer, 0, LIMIT.source)
   readonly base = this.words(LIMIT.modules)
   readonly mod = this.words(LIMIT.tokens + 2)

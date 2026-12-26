@@ -1,10 +1,12 @@
 import { isDateFormat } from '../../charts/dates'
 import { isDateNumberStyle } from '../dateNumberFormat'
+import { isClockSensitive } from '../view/values'
 import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
-import { DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { eligible } from './admission'
+import { planChain } from './chain'
+import { ChainOp, DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
@@ -100,6 +102,71 @@ export class WorkbookSnapshot {
       }
     }
     return { name: match[1], args, cell }
+  }
+
+  hasFormula(cell: Address) {
+    return this.cells.get(key(cell))?.formula !== undefined
+  }
+
+  // Resolve input cells from the current view. Follow formula text even
+  // when an older run left a numeric value or the saved cache was an error.
+  reviewChain(target: Address, overlay: Overlay, choices: readonly { name: string; index: number; fn: boolean }[]) {
+    if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
+    const { cells } = planChain(target, cell => {
+      const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
+      if (!source && !change) return
+      if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
+        throw new Error('MacroUnsupportedError (volatile formula)')
+      return { value: change ? change.value : source!.value, formula: source?.formula, error: source?.valueIsError }
+    }, name => {
+      const id = name.toUpperCase()
+      if (name.length > 255 || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
+          this.doc.definedNames?.some(n => n.name.toUpperCase() === id)) return
+      const matches = choices.filter(c => c.fn && c.name.toUpperCase() === id)
+      return matches.length === 1 ? matches[0].index : undefined
+    })
+    const functions = new Map<string, { module: number; name: string }>()
+    for (const { ops } of cells) for (const op of ops) {
+      if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
+    }
+    const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
+    return {
+      addresses: cells.map(({ cell }) => columnToLetters(cell.col) + (cell.row + 1)),
+      functions: [...functions.values()],
+      encode(w: Wire) {
+        w.write(cells.length)
+        for (const { ops } of cells) {
+          w.write(ops.length)
+          for (const op of ops) {
+            switch (op.kind) {
+              case 'number': w.write(ChainOp.Number); w.scalar(op.value); break
+              case 'ref': w.write(ChainOp.Ref); w.write(op.index); break
+              case 'call':
+                w.write(ChainOp.Call)
+                w.write(op.module)
+                w.string(op.name, 255)
+                w.write(op.argc)
+                break
+              default: w.write(binary[op.kind])
+            }
+          }
+        }
+      },
+      // The worker cannot designate a write target. Only the numeric
+      // vector matching this exact review can update this overlay.
+      accept: (w: Wire) => {
+        requireValid(w.uint() === cells.length)
+        const next = new Map(overlay)
+        for (const { cell } of cells) {
+          const value = w.value()
+          requireValid(typeof value === 'number' && this.hasFormula(cell))
+          next.set(key(cell), { ...cell, value })
+        }
+        w.done()
+        this.combine(next)
+        return { overlay: next, messages: [] as string[] }
+      },
+    }
   }
 
   // The workbook with the overlay applied, one map per sheet. Accepting and

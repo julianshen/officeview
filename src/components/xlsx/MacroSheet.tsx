@@ -6,6 +6,7 @@ import type { ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
+import { CHAIN, chainLimits } from '../../worker/vba/wire'
 import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
@@ -75,7 +76,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const [document] = useState(() => ++epoch)
   const [source, setSource] = useState<Source>()
   const [cursor, setCursor] = useState<Cursor>({ sheet: 0 })
-  const [selection, select] = useState<number>()
+  const [selection, select] = useState<number | ReturnType<WorkbookSnapshot['reviewChain']>>()
   const [status, setStatus] = useState('')
   const [messages, setMessages] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -98,7 +99,19 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     setCursor({ sheet, cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
   }, [stop])
   const formula = source && cursor.cell && source.snapshot.formula(cursor.cell, overlay)
-  const chosen = selection === undefined ? undefined : source?.choices[selection]
+  const chosen = typeof selection === 'number' ? source?.choices[selection] : undefined
+  const chain = typeof selection === 'object' ? selection : undefined
+  const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
+  function reviewChain() {
+    if (!source || !cursor.cell || busy || state.current.current) return
+    select(undefined)
+    setStatus('')
+    try {
+      select(source.snapshot.reviewChain(cursor.cell, overlay, source.choices))
+    } catch (e) {
+      setStatus(e instanceof Error && /^Macro(Unsupported|Limit)Error/.test(e.message) ? e.message : 'MacroUnsupportedError (formula chain)')
+    }
+  }
   const target = chosen?.fn && cursor.cell
   const saved = target && doc.sheets[target.sheet].rows.find(r => r.index === target.row)?.cells.find(c => c.col === target.col)
   const invocation: Invocation | undefined = chosen?.fn ? formula : chosen && { name: chosen.name, args: [] }
@@ -156,7 +169,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
 
   async function run(event: MouseEvent<HTMLButtonElement>) {
     const live = state.current
-    if (!source || !chosen || !invocation || busy || live.current || chosen.name.toLowerCase() !== invocation.name.toLowerCase()) return
+    if (!source || busy || live.current) return
+    const action = chain ? { chain } : chosen && invocation && chosen.name.toLowerCase() === invocation.name.toLowerCase()
+      ? { chosen, invocation } : undefined
+    if (!action) return
     const controller = live.current = new AbortController()
     const version = live.generation
     setBusy(true)
@@ -165,16 +181,21 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     select(undefined)
     try {
       const result = await dispatchOnce(event.nativeEvent, true, { document, overlay: version, run: ++live.run }, controller.signal, w => {
-        w.write(Number(chosen.fn)); w.write(Number(source.snapshot.date1904))
-        w.write(chosen.index); w.string(chosen.name, 255)
+        w.write(action.chain ? CHAIN : Number(action.chosen.fn))
+        w.write(Number(source.snapshot.date1904))
+        if (!action.chain) {
+          w.write(action.chosen.index)
+          w.string(action.chosen.name, 255)
+        }
         w.write(source.modules.length)
         for (const m of source.modules) w.string(m.text, 1048576)
-        w.write(invocation.args.length)
-        for (const value of invocation.args) w.scalar(value)
-        if (!chosen.fn) source.snapshot.encode(w, overlay, cursor.sheet)
+        if (action.chain) return action.chain.encode(w)
+        w.write(action.invocation.args.length)
+        for (const value of action.invocation.args) w.scalar(value)
+        if (!action.chosen.fn) source.snapshot.encode(w, overlay, cursor.sheet)
       })
       if (version !== live.generation || controller.signal.aborted) return
-      const accepted = source.snapshot.accept(result, overlay, invocation.cell)
+      const accepted = action.chain ? action.chain.accept(result) : source.snapshot.accept(result, overlay, action.invocation.cell)
       publish(accepted.overlay)
       setMessages(accepted.messages)
       setStatus('Run complete.')
@@ -202,11 +223,20 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       <strong>Experimental macros require confirmation.</strong> {doc.macros?.[0].signed ? 'Signature present, unverified.' : 'Unsigned.'}
       {!source && <button type="button" disabled={busy} onClick={() => void prepare()}>Choose a macro</button>}
       {source && <>
-        <label> Procedure <select disabled={busy} value={selection ?? ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
+        <label> Procedure <select disabled={busy} value={typeof selection === 'number' ? selection : ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
           <option value="">Choose a procedure or select a formula cell</option>
           {source.choices.map((choice, i) => choice.fn && choice.name.toLowerCase() !== formula?.name.toLowerCase() ? null :
             <option key={i} value={i}>{source.modules[choice.index].name}.{choice.name}</option>)}
         </select></label>
+        {canReview && !chain && <button type="button" disabled={busy} onClick={reviewChain}>Review formula chain</button>}
+        {chain && <div>
+          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {chain.addresses.at(-1)}</p>
+          <p>Updates these formula cells together in this view: {chain.addresses.join(', ')}.</p>
+          <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
+            Source may differ from compiled Office code.</p>
+          <p>One run, up to {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations, 100,000 steps, 16 MiB and 2 seconds.</p>
+          <button type="button" disabled={busy} onClick={run}>Calculate chain once</button>
+        </div>}
         {chosen && invocation && <div>
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {source.modules[chosen.index].name}.{chosen.name}</p>
           <p>Runs source only. It may differ from compiled Office code. {invocation.cell

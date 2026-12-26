@@ -7,6 +7,11 @@ export const REPLY = ARENA - 256 * 1024
 export const VERSION = 2
 export const DATE_CELL = 4
 
+// Additional request kind. Older workers reject unknown kinds.
+export const CHAIN = 2
+export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64 } as const
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate }
+
 // Days representable on both the sheet and the Gregorian calendar.
 export function validDateSerial(serial: number, date1904: boolean): boolean {
   return Number.isInteger(serial) && (date1904

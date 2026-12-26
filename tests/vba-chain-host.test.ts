@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import JSZip from 'jszip'
+import { OfficePackage } from '../src/core/zip'
+import { parseXlsx } from '../src/xlsx/parse'
+import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
+import { ChainOp, Wire, type Value } from '../src/worker/vba/wire'
+import { buildVbaCase, VBA_CASES } from './helpers/vba-cases'
+
+const fee = VBA_CASES.find(c => c.id === 'F13-ordinary')!
+const target = { sheet: 0, row: 1, col: 4 }
+const choices = [{ name: fee.entry, index: 0, fn: true }]
+const previous: Overlay = new Map([['0/1/0', { ...target, col: 0, value: 20 }]])
+async function workbook(settings = '') {
+  const bytes = await buildVbaCase(fee)
+  if (!settings) return parseXlsx(await OfficePackage.load(bytes))
+  const zip = await JSZip.loadAsync(bytes)
+  const part = 'xl/workbook.xml'
+  const xml = await zip.file(part)!.async('string')
+  zip.file(part, xml.replace('</workbook>', settings + '</workbook>'))
+  return parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+}
+function wire(fill: (w: Wire) => void) {
+  const w = new Wire(new Uint8Array(4096))
+  fill(w)
+  w.finish()
+  return new Wire(w.bytes, true)
+}
+function reply(values: Value[], count = values.length) {
+  return wire(w => {
+    w.write(count)
+    for (const v of values) w.scalar(v)
+  })
+}
+describe('worksheet chain consent and output validation', () => {
+  it('takes inputs from the overlay, recomputes stale formulas and publishes only the reviewed targets', async () => {
+    const doc = await workbook()
+    const snapshot = new WorkbookSnapshot(doc)
+    const plan = snapshot.reviewChain(target, previous, choices)
+    expect(plan.addresses).toEqual(['C2', 'D2', 'E2'])
+    const r = wire(plan.encode)
+    expect([r.uint(), r.uint()]).toEqual([3, 3])
+    expect([r.uint(), r.value(), r.uint(), r.value(), r.uint()]).toEqual([ChainOp.Number, 20, ChainOp.Number, 10, ChainOp.Multiply])
+    expect([r.uint(), r.uint(), r.uint(), r.uint(), r.uint(), r.text(), r.uint()]).toEqual([2, ChainOp.Ref, 0, ChainOp.Call, 0, 'AddFee', 1])
+    expect([r.uint(), r.uint(), r.uint(), r.uint(), r.uint(), r.uint()]).toEqual([3, ChainOp.Ref, 0, ChainOp.Ref, 1, ChainOp.Add])
+    r.done()
+    const result = plan.accept(reply([200, 20, 220]))
+    const view = snapshot.view(result.overlay)
+    const row = view.sheets[0].rows[1].cells
+    expect(row.map(c => c.value)).toEqual([20, 10, 200, 20, 220, 7, -99])
+    expect(row[4].formula).toBe('SUM(C2:D2)')
+    expect(doc.sheets[0].rows[1].cells.map(c => c.value)).toEqual([12, 10, -1, -1, -1, 7, -99])
+    expect(previous.size).toBe(1)
+    // Stale intermediate results can never become literal inputs.
+    expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
+  })
+
+  it('rejects partial, oversized, nonnumeric or trailing results without disturbing earlier actions', async () => {
+    const snapshot = new WorkbookSnapshot(await workbook())
+    const plan = snapshot.reviewChain(target, previous, choices)
+    for (const w of [reply([1, 2]), reply([1, 2], 3), reply([1, 2, 3, 4]), reply([1, 2, 3, 4], 3),
+      reply([1, 2, null]), reply([1, 2, true]), reply([1, 2, '3'])]) expect(() => plan.accept(w)).toThrow()
+    expect(snapshot.view(previous).sheets[0].rows[1].cells.map(c => c.value)).toEqual([20, 10, -1, -1, -1, 7, -99])
+  })
+
+  it('checks even the last date-styled result before publishing anything', async () => {
+    const doc = await workbook()
+    const last = doc.sheets[0].rows[1].cells[4]
+    last.style = { ...last.style!, numFmtId: 14, formatCode: undefined }
+    last.value = 1
+    const plan = new WorkbookSnapshot(doc).reviewChain(target, previous, choices)
+    for (const invalid of [60, 220.5]) expect(() => plan.accept(reply([200, 20, invalid]))).toThrow('MacroProtectionError')
+    expect(last.value).toBe(1)
+    expect(previous.size).toBe(1)
+  })
+
+  it('refuses a missing, ambiguous, non-function or volatile entry', async () => {
+    const doc = await workbook()
+    const snapshot = new WorkbookSnapshot(doc)
+    for (const options of [[], choices.concat(choices), [{ ...choices[0], fn: false }]])
+      expect(() => snapshot.reviewChain(target, previous, options)).toThrow('MacroUnsupportedError')
+    const cell = doc.sheets[0].rows[1].cells[3]
+    cell.ca = true
+    expect(() => snapshot.reviewChain(target, previous, choices)).toThrow('volatile formula')
+    cell.ca = false
+    cell.formula = 'RAND()'
+    expect(() => snapshot.reviewChain(target, previous, [{ name: 'Rand', index: 0, fn: true }])).toThrow('volatile formula')
+  })
+
+  it.each(['0', 'false', 'invalid'])('refuses imprecise or unknown calculation settings %s', async flag => {
+    const snapshot = new WorkbookSnapshot(await workbook('<calcPr fullPrecision="' + flag + '"/>'))
+    expect(() => snapshot.reviewChain(target, previous, choices)).toThrow('workbook precision')
+  })
+  it.each([
+    '<calcPr xmlns:x="urn:other" x:fullPrecision="1"/>',
+    '<calcPr fullPrecision="1"/><calcPr fullPrecision="1"/>',
+    '<extra><calcPr fullPrecision="1"/></extra>',
+  ])('keeps direct actions independent of ambiguous precision metadata %s', async settings => {
+    const doc = await workbook(settings)
+    doc.sheets[0].rows[1].cells[3].formula = 'AddFee(A2)'
+    const snapshot = new WorkbookSnapshot(doc)
+    expect(() => snapshot.reviewChain(target, previous, choices)).toThrow('workbook precision')
+    expect(snapshot.formula({ ...target, col: 3 }, previous)).toMatchObject({ name: 'AddFee', args: [20] })
+  })
+  it.each(['1', 'true'])('accepts explicit full precision %s', async flag => {
+    const snapshot = new WorkbookSnapshot(await workbook('<calcPr fullPrecision="' + flag + '"/>'))
+    expect(snapshot.reviewChain(target, previous, choices).addresses).toHaveLength(3)
+  })
+})

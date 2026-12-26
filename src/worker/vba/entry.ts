@@ -1,11 +1,12 @@
 // Dedicated module worker only. Nothing is exported to the viewer bundle.
+import { calculateChain } from './calculateChain'
 import { Syntax, MacroError, LIMIT } from './syntax'
 import { Excel } from './excel'
 import { Parser } from './parser'
 import { Program } from './program'
 import { interpret } from './machine'
 import { Kind, Scalars } from './scalars'
-import { ARENA, REQUEST, REPLY, VERSION, Wire } from './wire'
+import { ARENA, CHAIN, REQUEST, REPLY, VERSION, Wire } from './wire'
 
 const scope = globalThis as unknown as {
   postMessage(message: ArrayBuffer, transfer: ArrayBuffer[]): void
@@ -40,14 +41,16 @@ function execute(memory: ArrayBuffer) {
   if (input.uint() !== VERSION) throw new Error('version')
   output.write(VERSION)
   for (let i = 0; i < 3; i++) output.write(input.uint()) // run, document, overlay
-  const kind = input.uint(), epoch = input.uint(), index = input.uint(), name = input.text(255)
-  if (kind > 1 || !/^[a-z][a-z0-9_]*$/i.test(name)) throw new Error('entry')
+  const kind = input.uint(), epoch = input.uint()
+  const index = kind === CHAIN ? 0 : input.uint(), name = kind === CHAIN ? '' : input.text(255)
+  if (kind > CHAIN || (kind !== CHAIN && !/^[a-z][a-z0-9_]*$/i.test(name))) throw new Error('entry')
   const count = input.uint()
   if (count > LIMIT.modules || index >= count) throw new Error('modules')
   const parser = new Parser(s)
   for (let i = 0; i < count; i++) parser.module(input.data(LIMIT.source))
   if (epoch > 1) s.fail('Protection', 'date system')
   const values = new Scalars(s, epoch === 1)
+  if (kind === CHAIN) return calculateChain(s, values, input, output)
   const argc = input.uint()
   if (argc > 64) s.fail('Unsupported', 'argument count')
   for (let a = 0; a < argc; a++) {

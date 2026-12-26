@@ -1,0 +1,423 @@
+import type { Address } from './overlay'
+import { chainLimits, type Value } from '../../worker/vba/wire'
+import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
+
+export type Op =
+  | { kind: 'number'; value: number }
+  | { kind: 'ref'; index: number }
+  | { kind: 'call'; name: string; module: number; argc: number }
+  | { kind: '+' | '-' | '*' | '/' | 'neg' }
+
+export interface Chain {
+  cells: { cell: Address; ops: Op[] }[]
+}
+
+export type CellInfo = { formula?: string; value: Value; error?: boolean }
+
+const MAX_DEPTH = 32
+const MAX_FORMULA_CHARS = 8192
+const MAX_SCAN_CHARS = 65_536
+
+const A1_RE = /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$/
+const IDENT_START_RE = /[A-Za-z_]/
+const IDENT_CONT_RE = /[A-Za-z0-9_.]/
+const NONZERO_DIGIT_RE = /[1-9]/
+
+function unsupported(reason: string): never {
+  throw new Error(`MacroUnsupportedError (${reason})`)
+}
+
+function limit(reason: string): never {
+  throw new Error(`MacroLimitError (${reason})`)
+}
+
+function cellKey(cell: Address): string {
+  return `${cell.sheet}/${cell.row}/${cell.col}`
+}
+
+function parseA1OnSheet(token: string, sheet: number): Address | undefined {
+  const match = A1_RE.exec(token)
+  if (!match) return undefined
+  let col: number
+  try {
+    col = lettersToColumn(match[1]!)
+  } catch {
+    return undefined
+  }
+  const row = Number(match[2]!) - 1
+  if (!isValidCoordinate(row, col)) return undefined
+  return { sheet, row, col }
+}
+
+function isDigit(ch: string): boolean {
+  return ch >= '0' && ch <= '9'
+}
+
+function isSpace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n'
+}
+
+/**
+ * Plan a bounded, same-sheet topological DAG of numeric formula precedents
+ * (including pure VBA UDF calls) for a single target output cell.
+ * Does not evaluate any formula or invoke any macro.
+ */
+export function planChain(
+  target: Address,
+  read: (cell: Address) => CellInfo | undefined,
+  resolve: (name: string) => number | undefined,
+): Chain {
+  if (!Number.isSafeInteger(target.sheet) || target.sheet < 0 || !isValidCoordinate(target.row, target.col)) {
+    unsupported('target coordinate')
+  }
+
+  const cells: { cell: Address; ops: Op[] }[] = []
+  const plannedIndex = new Map<string, number>()
+  const visiting = new Set<string>()
+  const readCache = new Map<string, CellInfo | undefined>()
+  let discoveredFormulas = 0
+  let totalOps = 0
+  let udfCalls = 0
+  let scannedChars = 0
+
+  function readCell(cell: Address): CellInfo | undefined {
+    const k = cellKey(cell)
+    if (readCache.has(k)) return readCache.get(k)
+    const info = read(cell)
+    readCache.set(k, info)
+    return info
+  }
+
+  function pushOp(ops: Op[], op: Op): void {
+    if (++totalOps > chainLimits.ops) limit('total ops')
+    ops.push(op)
+  }
+
+  function emitCellRef(cell: Address, ops: Op[], depth: number): void {
+    const k = cellKey(cell)
+    const existing = plannedIndex.get(k)
+    if (existing !== undefined) {
+      pushOp(ops, { kind: 'ref', index: existing })
+      return
+    }
+    if (visiting.has(k)) unsupported('formula cycle')
+
+    const info = readCell(cell)
+    if (!info) unsupported('missing input')
+    // Formula precedents ignore stale cached errors because they are recomputed.
+    if (info.formula !== undefined) {
+      const index = planFormulaCell(cell, info.formula, depth + 1)
+      pushOp(ops, { kind: 'ref', index })
+      return
+    }
+    if (info.error) unsupported('error input')
+    if (info.value === null) unsupported('blank input')
+    if (typeof info.value !== 'number' || !Number.isFinite(info.value)) {
+      unsupported('non-numeric input')
+    }
+    pushOp(ops, { kind: 'number', value: info.value })
+  }
+
+  function planFormulaCell(cell: Address, rawFormula: string, depth: number): number {
+    if (depth > MAX_DEPTH) limit('recursion depth')
+    const k = cellKey(cell)
+    const existing = plannedIndex.get(k)
+    if (existing !== undefined) return existing
+    if (visiting.has(k)) unsupported('formula cycle')
+    if (++discoveredFormulas > chainLimits.cells) limit('formula cells')
+
+    if (rawFormula.length > MAX_FORMULA_CHARS) limit('formula length')
+    scannedChars += rawFormula.length
+    if (scannedChars > MAX_SCAN_CHARS) limit('scan budget')
+
+    const src = rawFormula.startsWith('=') ? rawFormula.slice(1) : rawFormula
+    const ops: Op[] = []
+    visiting.add(k)
+    try {
+      parseExpressionSource(src, cell.sheet, ops, depth)
+    } finally {
+      visiting.delete(k)
+    }
+
+    const index = cells.length
+    cells.push({ cell: { sheet: cell.sheet, row: cell.row, col: cell.col }, ops })
+    plannedIndex.set(k, index)
+    return index
+  }
+
+  function parseExpressionSource(src: string, sheet: number, ops: Op[], baseDepth: number): void {
+    let pos = 0
+    const len = src.length
+
+    function skipSpaces(): void {
+      while (pos < len && isSpace(src[pos]!)) pos++
+    }
+
+    function peek(): string {
+      skipSpaces()
+      return pos < len ? src[pos]! : ''
+    }
+
+    function parseAdditive(depth: number): void {
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      parseMultiplicative(depth)
+      while (true) {
+        const ch = peek()
+        if (ch === '+' || ch === '-') {
+          pos++
+          parseMultiplicative(depth)
+          pushOp(ops, { kind: ch })
+        } else {
+          break
+        }
+      }
+    }
+
+    function parseMultiplicative(depth: number): void {
+      parseUnary(depth)
+      while (true) {
+        const ch = peek()
+        if (ch === '*' || ch === '/') {
+          pos++
+          parseUnary(depth)
+          pushOp(ops, { kind: ch })
+        } else {
+          break
+        }
+      }
+    }
+
+    function parseUnary(depth: number): void {
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      const ch = peek()
+      if (ch === '-') {
+        pos++
+        parseUnary(depth + 1)
+        pushOp(ops, { kind: 'neg' })
+        return
+      }
+      if (ch === '+') unsupported('unary plus')
+      parsePrimary(depth)
+    }
+
+    function parseNumber(): void {
+      const start = pos
+      let seenDigit = false
+      while (pos < len && isDigit(src[pos]!)) {
+        seenDigit = true
+        pos++
+      }
+      if (pos < len && src[pos] === '.') {
+        pos++
+        let fracDigits = 0
+        while (pos < len && isDigit(src[pos]!)) {
+          fracDigits++
+          pos++
+        }
+        if (fracDigits === 0) unsupported('numeric literal')
+        seenDigit = true
+      }
+      if (!seenDigit) unsupported('numeric literal')
+      // Reject exponents (1e5), trailing dots (1.2.3), or row ranges (1:1).
+      if (pos < len) {
+        const next = src[pos]!
+        if (next === '.' || next === ':' || IDENT_START_RE.test(next)) {
+          unsupported('numeric literal')
+        }
+      }
+      const raw = src.slice(start, pos)
+      const value = Number(raw)
+      if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER || (value === 0 && NONZERO_DIGIT_RE.test(raw))) {
+        unsupported('numeric precision')
+      }
+      pushOp(ops, { kind: 'number', value })
+    }
+
+    function parseRefToken(): string {
+      skipSpaces()
+      const start = pos
+      while (pos < len) {
+        const c = src[pos]!
+        if (c === '$' || IDENT_CONT_RE.test(c)) pos++
+        else break
+      }
+      return src.slice(start, pos)
+    }
+
+    function parseSum(depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (peek() === ')') unsupported('empty SUM')
+      let argCount = 0
+      let termCount = 0
+      while (true) {
+        if (++argCount > chainLimits.args) limit('call arguments')
+        const ch = peek()
+        if (ch === "'" || ch === '[' || ch === ']') unsupported('external reference')
+        if (ch === '' || ch === ',' || ch === ')') unsupported('SUM argument')
+
+        const firstToken = parseRefToken()
+        if (!firstToken) unsupported('SUM argument')
+        if (peek() === '!') unsupported('external reference')
+
+        const firstAddr = parseA1OnSheet(firstToken, sheet)
+        if (!firstAddr) unsupported('SUM reference')
+
+        let r0 = firstAddr.row
+        let r1 = firstAddr.row
+        let c0 = firstAddr.col
+        let c1 = firstAddr.col
+
+        if (peek() === ':') {
+          pos++
+          const nextCh = peek()
+          if (nextCh === "'" || nextCh === '[' || nextCh === ']') unsupported('external reference')
+          const secondToken = parseRefToken()
+          if (!secondToken) unsupported('SUM range')
+          if (peek() === '!') unsupported('external reference')
+          const secondAddr = parseA1OnSheet(secondToken, sheet)
+          if (!secondAddr) unsupported('SUM range')
+          r0 = Math.min(firstAddr.row, secondAddr.row)
+          r1 = Math.max(firstAddr.row, secondAddr.row)
+          c0 = Math.min(firstAddr.col, secondAddr.col)
+          c1 = Math.max(firstAddr.col, secondAddr.col)
+        }
+
+        const sep = peek()
+        if (sep !== ',' && sep !== ')') unsupported('SUM argument')
+
+        const area = (r1 - r0 + 1) * (c1 - c0 + 1)
+        const neededOps = termCount === 0 ? 2 * area - 1 : 2 * area
+        if (totalOps + neededOps > chainLimits.ops) limit('total ops')
+
+        for (let r = r0; r <= r1; r++) {
+          for (let c = c0; c <= c1; c++) {
+            emitCellRef({ sheet, row: r, col: c }, ops, depth)
+            if (termCount > 0) pushOp(ops, { kind: '+' })
+            termCount++
+          }
+        }
+
+        if (sep === ',') {
+          pos++
+          if (peek() === ')') unsupported('SUM argument')
+          continue
+        }
+        pos++ // consume ')'
+        return
+      }
+    }
+
+    function parseCall(name: string, depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (name.toUpperCase() === 'SUM') {
+        parseSum(depth)
+        return
+      }
+
+      const mod = resolve(name)
+      if (mod === undefined || !Number.isInteger(mod) || mod < 0) {
+        unsupported('function')
+      }
+      if (++udfCalls > chainLimits.calls) limit('UDF calls')
+
+      let argc = 0
+      if (peek() !== ')') {
+        while (true) {
+          if (++argc > chainLimits.args) limit('call arguments')
+          const ch = peek()
+          if (ch === ',' || ch === ')' || ch === '') unsupported('missing argument')
+          parseAdditive(depth)
+          const sep = peek()
+          if (sep === ',') {
+            pos++
+            if (peek() === ')') unsupported('missing argument')
+            continue
+          }
+          if (sep === ')') break
+          unsupported('call syntax')
+        }
+      }
+      pos++ // consume ')'
+      pushOp(ops, { kind: 'call', name, module: mod, argc })
+    }
+
+    function parsePrimary(depth: number): void {
+      const ch = peek()
+      if (!ch) unsupported('formula syntax')
+
+      if (ch === '(') {
+        pos++
+        if (peek() === ')') unsupported('empty parentheses')
+        parseAdditive(depth + 1)
+        if (peek() !== ')') unsupported('unclosed parenthesis')
+        pos++
+        return
+      }
+
+      if (isDigit(ch) || ch === '.') {
+        parseNumber()
+        return
+      }
+
+      if (ch === "'" || ch === '[' || ch === ']') {
+        unsupported('external reference')
+      }
+
+      if (ch === '$' || IDENT_START_RE.test(ch)) {
+        const start = pos
+        while (pos < len) {
+          const c = src[pos]!
+          if (c === '$' || IDENT_CONT_RE.test(c)) pos++
+          else break
+        }
+        const token = src.slice(start, pos)
+
+        // Direct function call: no '$' in function name and '(' immediately follows.
+        if (!token.includes('$') && pos < len && src[pos] === '(') {
+          pos++
+          parseCall(token, depth + 1)
+          return
+        }
+
+        const after = peek()
+        if (after === '!') unsupported('external reference')
+        if (after === '[') unsupported('external reference')
+        if (after === '(') unsupported('call syntax')
+
+        const addr = parseA1OnSheet(token, sheet)
+        if (!addr) unsupported('identifier')
+        if (after === ':') unsupported('range outside SUM')
+
+        emitCellRef(addr, ops, depth)
+        return
+      }
+
+      unsupported('formula syntax')
+    }
+
+    skipSpaces()
+    if (pos >= len) unsupported('empty formula')
+    parseAdditive(baseDepth)
+    skipSpaces()
+    if (pos < len) {
+      const ch = src[pos]!
+      if (ch === '!' || ch === '[' || ch === ']' || ch === "'") unsupported('external reference')
+      unsupported('formula syntax')
+    }
+  }
+
+  const targetInfo = readCell(target)
+  if (!targetInfo || targetInfo.formula === undefined) {
+    unsupported('target formula')
+  }
+
+  planFormulaCell(target, targetInfo.formula, 1)
+
+  if (udfCalls < 1) {
+    unsupported('no UDF in chain')
+  }
+
+  return { cells }
+}
