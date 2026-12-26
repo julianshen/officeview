@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D8 acceptance workbooks. Expected values were written from the
+// D1–D9 acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -547,6 +547,51 @@ const tomorrowValueInput = (serial: number): Cells => ({
   A2: serial, B2: serial - 1, C2: -99, D2: 7,
 })
 
+const collect: Workflow = {
+  workflow: 'B12', entry: 'Collect', target: { button: 'Collect deposits' }, formulas: { D2: 'B2*2' },
+  source: lines(
+    'Sub Collect()',
+    'Dim q As New Collection',
+    'Dim v As Variant',
+    'Dim total As Currency',
+    'q.Add CCur(Cells(2, 1).Value), "first"',
+    'q.Add CCur(Cells(3, 1).Value), "second"',
+    'q.Add CCur(Cells(4, 1).Value), "third"',
+    'q.Remove "second"',
+    'For Each v In q',
+    'total = total + CCur(v)',
+    'Next v',
+    'Range("B2").Value2 = total',
+    'Range("C2").Value = q.Count',
+    'Set q = Nothing',
+    'End Sub',
+  ),
+}
+const collectInput = (amounts: [number, number, number]): Cells => ({
+  A1: 'Deposit', B1: 'Total', C1: 'Entries', D1: 'Double',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -1, D2: -99, E2: 7,
+})
+
+const basketMath: Workflow = {
+  workflow: 'F12', entry: 'BasketMath', target: { cell: 'B2' },
+  formulas: { B2: 'BasketMath(A2)', C2: 'B2+5' },
+  source: lines(
+    'Function BasketMath(ByVal amount As Long) As Long',
+    'Dim q As Collection',
+    'Set q = New Collection',
+    'Call q.Add(amount, "base")',
+    'Call q.Add(amount + 10, "extra")',
+    'Call q.Add(amount + 100, "fees")',
+    'BasketMath = q.Item("base") + q(2) + q.Item("fees")',
+    'Set q = Nothing',
+    'End Function',
+  ),
+}
+const basketMathInput = (amount: number): Cells => ({
+  A1: 'Amount', B1: 'Total', C1: 'With tax',
+  A2: amount, B2: -1, C2: -99, D2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -661,6 +706,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
 
   define(tomorrowValue1900, 'system-1900', tomorrowValueInput(45351), { B2: 45352 }),
   define(tomorrowValue1904, 'system-1904', tomorrowValueInput(43889), { B2: 43890 }),
+
+  define(collect, 'ordinary', collectInput([125, 80, 49]), { B2: 174, C2: 2 }),
+  define(collect, 'cents', collectInput([19.95, 8.04, 3.5]), { B2: 23.45, C2: 2 }),
+  define(collect, 'credits', collectInput([0, -12.5, 4.25]), { B2: 4.25, C2: 2 }),
+  define(collect, 'boundary', collectInput([0.0001, 42, 0.0002]), { B2: 0.0003, C2: 2 }),
+
+  define(basketMath, 'ordinary', basketMathInput(25), { B2: 185 }),
+  define(basketMath, 'zero', basketMathInput(0), { B2: 110 }),
+  define(basketMath, 'credit', basketMathInput(-40), { B2: -10 }),
+  define(basketMath, 'boundary', basketMathInput(715827845), { B2: 2147483645 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

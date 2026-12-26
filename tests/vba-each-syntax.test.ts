@@ -139,7 +139,7 @@ it.each<[string, string[]]>([
   ['MacroSyntaxError identifier', ['Each c In a']],
   // With
   ['MacroSyntaxError identifier', ['With', 'End With']],
-  ['MacroUnsupportedError trailing syntax', ['With New Thing', 'End With']],
+  ['MacroSyntaxError identifier', ['With New Thing', 'End With']],
   ['MacroSyntaxError parenthesis', ['With a, b', 'End With']],
   ['MacroSyntaxError unclosed block', ['With a']],
   ['MacroSyntaxError mismatched block', ['End With']],

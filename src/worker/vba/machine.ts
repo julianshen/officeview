@@ -1,9 +1,10 @@
+import { LocalCollections } from './collections'
 import { dateSerial } from './dates'
 import { currencyLiteral } from './currency'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LocalArrays } from './arrays'
-import { LOCALS, Program, STACK, STRIDE } from './program'
+import { CollectionOp, LOCALS, Program, STACK, STRIDE } from './program'
 
 export interface Effects {
   message(text: string, t: number): void
@@ -25,12 +26,22 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
   // straight to its owner, never to another mapping or to an expression slot.
   const locations = s.words(LIMIT.frames * LOCALS)
   const arrays = new LocalArrays(program, values)
+  const collections = new LocalCollections(s, values)
+  // Offset zero holds the number of live collection locals in this frame.
+  const owned = s.words(LIMIT.frames * LOCALS)
+  const collectionId = (decl: number) => frame * LOCALS + program.slot[decl]
   function local(offset: number, owner = frame) {
     return locations[owner * LOCALS + offset]
   }
   function initialize(id: number) {
     const offset = program.slot[id], slot = base + offset
-    if (program.array[id]) arrays.declare(frame, id)
+    if (program.collection[id]) {
+      const owner = frame * LOCALS
+      const index = collectionId(id), count = ++owned[owner]
+      if (count >= LOCALS) s.fail('Limit', 'collection locals', s.token[id])
+      owned[owner + count] = index
+      collections.reset(index, !!s.flags[id], s.token[id])
+    } else if (program.array[id]) arrays.declare(frame, id)
     else {
       locations[frame * LOCALS + offset] = slot
       values.put(slot, program.locals[id], 0, s.token[id])
@@ -82,6 +93,20 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
   }
   // A counter separate from the control variable survives body assignments.
   function each(start: number, loop: number, index: number, t: number) {
+    if (program.collection[start]) {
+      // The two loop slots hold the next and current nodes. The body may
+      // replace its Variant, but cannot mutate this collection.
+      const dest = local(program.slot[start]), owner = collectionId(program.collection[start])
+      const node = index === 0 ? collections.first(owner, t) : values.value[loop]
+      if (node) {
+        values.put(loop, Kind.Long, collections.advance(owner, node, dest, t), t)
+        values.put(loop + 1, Kind.Long, node, t)
+        return s.next[start]
+      }
+      if (index !== 0) collections.advance(owner, values.value[loop + 1], dest, t)
+      loops[frame]--
+      return s.next[s.jump[start]]
+    }
     const decl = program.array[start]
     const more = decl ? arrays.visit(frame, decl, index, local(program.slot[start]), t)
       : effects.advance(start, base, index)
@@ -192,7 +217,16 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         returnPc[frame] = parent
         continue dispatch
       }
-      if (program.array[id]) target = arrays.operation(frame, id, sp, token)
+      if (program.collection[id]) {
+        const owner = collectionId(program.collection[id])
+        switch (s.flags[id]) {
+          case CollectionOp.Count: values.put(sp, Kind.Long, collections.count(owner, token), token); break
+          case CollectionOp.Item: collections.item(owner, sp, sp, token); break
+          case CollectionOp.Add: collections.add(owner, sp, n === 2 ? sp + 1 : -1, token); break
+          case CollectionOp.Remove: collections.remove(owner, sp, token); break
+          default: s.fail('Unsupported', 'collection operation', token)
+        }
+      } else if (program.array[id]) target = arrays.operation(frame, id, sp, token)
       else if (program.member[id]) effects.member(id, program.member[id], sp, base)
       else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
       else if (kind === Tag.Call && s.flags[id])
@@ -233,6 +267,12 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         next = s.a[pc]
         break
       case Tag.With: case Tag.EndWith: break // receiver captured by the bound expression
+      case Tag.CollectionSet: {
+        const decl = program.collection[pc]
+        // As New recreates an empty collection at the next reference.
+        collections.reset(collectionId(decl), !!(s.flags[pc] || s.flags[decl]), t)
+        break
+      }
       case Tag.ReDim: case Tag.Erase:
         arrays.change(frame, pc, first)
         break
@@ -253,7 +293,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         const start = s.a[pc], counter = local(program.slot[start])
         const loop = base + LOCALS + 2 * (loops[frame] - 1)
         if (s.tag[start] === Tag.Each) {
-          next = each(start, loop, values.number(loop, t) + 1, t)
+          next = each(start, loop, program.collection[start] ? 1 : values.number(loop, t) + 1, t)
           break
         }
         values.put(counter, Kind.Long, values.number(counter, t) + values.number(loop + 1, t), t)
@@ -269,6 +309,11 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         const dest = destinations[frame]
         if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
         else values.put(dest, Kind.Empty, 0, t)
+        const owner = frame * LOCALS
+        while (owned[owner]) {
+          const index = owner + owned[owner]--
+          collections.reset(owned[index], false, t)
+        }
         if (!frame) return
         arrays.leave(frame)
         next = returnPc[frame--]

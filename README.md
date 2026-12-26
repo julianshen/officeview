@@ -1229,6 +1229,28 @@ Local helpers can update a caller’s scalar variables through required `ByRef` 
 
 Use a bare local or parameter of the exact declared type for each reference. Use `Call` for a Sub with reference parameters. Cells, function results, expressions, parenthesized variables and missing arguments cannot be references. Worksheet function entry parameters must explicitly use `ByVal`. Those functions can call pure helpers with references to their own local variables.
 
+Use a local `Collection` when a procedure or direct worksheet function needs an ordered list of scalar values. This function removes a cancelled charge by key, then totals the remaining charges.
+
+```vb
+Function NetCharges(ByVal amount As Currency, ByVal fee As Currency) As Currency
+    Dim charges As New Collection
+    Dim entry As Variant
+    charges.Add amount, "base"
+    charges.Add 10@, "cancelled"
+    Call charges.Add(fee, "service")
+    charges.Remove "cancelled"
+    For Each entry In charges
+        NetCharges = NetCharges + entry
+    Next entry
+End Function
+```
+
+Read `charges.Count` without parentheses. Read an item with `charges.Item("base")` or `charges(1)`. Positions start at 1 and close up after removal. Keys are optional and unique, with ASCII letters, digits, underscores and hyphens. Start with a letter and use at most 64 characters. Lookup ignores ASCII case. Duplicate keys, missing keys and invalid positions cancel the action.
+
+You can also declare `Dim charges As Collection` and initialize it with `Set charges = New Collection`. Repeating that assignment starts an empty list. `Set charges = Nothing` releases the items. With `As New`, the next use starts empty again. Otherwise you must initialize the collection again. `New` and `Nothing` are reserved.
+
+A collection holds up to 1,024 items, with 4,096 live items across calls. Key searches scan the list and count toward the work budget, so keyed lists may reach the step limit sooner. Each read or iteration copies the value. You can change the loop variable, but cannot change its source during traversal. Use a bare local receiver. Object aliases, collection arguments and results, nested collections, indexed writes, named arguments and insertion before or after another item are unsupported.
+
 Use fixed local arrays for batch calculations and pricing tables. For example, `Dim cash(-1 To 1, 1 To 2) As Currency` holds three rows and two columns. Loop from `LBound(cash)` to `UBound(cash)` for rows and from `LBound(cash, 2)` to `UBound(cash, 2)` for columns. Read or write one element with `cash(i, j)`. Each procedure call starts with fresh elements. For array and cell assignments, the worker computes the value before it evaluates the destination indices. Use separate statements if a helper also changes an index.
 
 For a fixed array, specify both bounds as signed Long literals for each dimension. For a variable batch size, declare a dynamic array with empty parentheses. Supply explicit lower and upper Long expressions when allocating it. For example, this function adds a handling fee to a batch.
