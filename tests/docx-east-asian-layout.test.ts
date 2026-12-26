@@ -323,6 +323,17 @@ describe('review of #260', () => {
     expect(pages.map(page => [page.lines.length, page.images.length])).toEqual([[1, 1], [2, 0]])
   })
 
+  it('a paragraph moved away from an earlier paragraph\'s floating picture is laid out again at the full width', async () => {
+    const one = (word: string) => p(word, '', 'Times New Roman')
+    // a picture 48 pt wide and 70 pt tall on the first paragraph narrows the lines beside it; the last paragraph
+    // would leave its first line alone at the foot of the page, so it moves, and the picture stays
+    const pages = await lay(one('a') + one('b') + one('c') + one('d') + one('aaaa bbbb cccc dddd'), 6, 5.5 * 13.8, undefined, doc => {
+      doc.sections[0].paragraphs[0].images.push({ data: new Uint8Array(), widthEmu: 609600, heightEmu: 889000, floating: { behindDoc: false, relativeHeight: 1, wrap: 'square', wrapText: 'left', distEmu: { left: 0, right: 0, top: 0, bottom: 0 }, posH: { relativeFrom: 'column', offsetEmu: 304800 }, posV: { relativeFrom: 'paragraph', offsetEmu: 0 } } })
+    })
+    expect(pages.map(page => page.images.length)).toEqual([1, 0])
+    expect(pages[1].lines.map(l => [text(l).trim(), pt(l.xPx)])).toEqual([['aaaa bbbb', 72], ['cccc dddd', 72]])
+  })
+
   it('RTF: \\nowidctlpar turns widow control off, \\widctlpar on', () => {
     const paras = parseRtf('{\\rtf1\\ansi \\pard\\nowidctlpar one\\par \\pard\\widctlpar two\\par \\pard three\\par}').sections[0].paragraphs
     expect(paras.map(para => para.widowControl)).toEqual([false, true, undefined])

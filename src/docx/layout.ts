@@ -1692,9 +1692,10 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             return row === rows - 2 && rowOverflows(rows - 1, by)
           }
           // A paragraph that moves to the next page whole takes its floating pictures along: they are placed there and
-          // its lines laid out again beside them (the pictures were placed first, on the page the paragraph left).
+          // its lines laid out again beside them (the pictures were placed first, on the page the paragraph left). So
+          // is one laid out beside an earlier paragraph's picture, which stays behind: its lines have the full width there.
           let settled = false
-          if (hadAny && !closedBySplit && laid.lines.length > 0 && para.images?.some(image => image.floating) && (rowOverflows(0, 0) || leavesLineAlone(0, 0))) {
+          if (hadAny && !closedBySplit && laid.lines.length > 0 && page.images.some(image => image.floating) && (rowOverflows(0, 0) || leavesLineAlone(0, 0))) {
             page.images.length = imagesBefore
             commitPage()
             laid = placeAndLay()
