@@ -39,6 +39,13 @@ export interface OdfParaProps {
   spaceBeforeTwips?: number
   spaceAfterTwips?: number
   lineSpacing?: OdfLineSpacing
+  /** The larger of fo:widows and fo:orphans: the lines kept together at a page's top or foot. */
+  keepLines?: number
+  /** style:text-autospace ("none" turns the gap between East Asian and Latin text off), style:punctuation-wrap
+   *  ("simple": no mark past the margin) and style:line-break ("normal": any mark may start or end a line). */
+  autoSpace?: string
+  punctuationWrap?: string
+  lineBreak?: string
   /** style:master-page-name — a change starts a new section. */
   masterPageName?: string
   /** style:list-style-name — the paragraph participates in a list. */
@@ -217,6 +224,10 @@ function readParaProps(node: XmlNode | undefined): Omit<OdfParaProps, 'text' | '
   if (mr !== undefined) out.indentRightTwips = mr
   const ti = lengthTwips(a['text-indent'] as string | undefined)
   if (ti !== undefined) out.firstLineTwips = ti
+  if (a.widows ?? a.orphans) out.keepLines = Math.max(+(a.widows ?? 0), +(a.orphans ?? 0))
+  if (a['text-autospace']) out.autoSpace = a['text-autospace'] as string
+  if (a['punctuation-wrap']) out.punctuationWrap = a['punctuation-wrap'] as string
+  if (a['line-break']) out.lineBreak = a['line-break'] as string
   const mt = lengthTwips(a['margin-top'] as string | undefined)
   if (mt !== undefined) out.spaceBeforeTwips = mt
   const mb = lengthTwips(a['margin-bottom'] as string | undefined)
