@@ -12,6 +12,7 @@ import { PAGE_BREAK, type DocxBlock, type DocxDocument, type DocxFloating, type 
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
+import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, endsWithHangingMark, isEastAsianText } from './east-asian'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -120,6 +121,8 @@ export interface LineBox {
   heightPx: number
   /** Width of the content area this line flows in (page column or table cell). */
   contentWidthPx: number
+  /** The width of a closing mark standing past the right margin at the line's end (`w:overflowPunct`): part of `widthPx`, outside what is aligned. */
+  hangPx?: number
   /** List marker drawn in the left gutter (first line only). */
   marker?: { text: string; widthPx: number }
   inlineImages?: Array<{ image: DocxImage; xPx: number; yPx: number; widthPx: number; heightPx: number; clip?: ImageBox['clip'] }>
@@ -671,6 +674,11 @@ function layoutParagraph(
   let sizedSegs = 0
   /** The run styles of the spaces collapsed at the current line's start: they size a line that holds nothing else. */
   let collapsedSpaceStyles: RunStyle[] = []
+  // Word's East Asian line rules, each on unless the paragraph or its style turns it off (issue #259).
+  const kinsoku = para.kinsoku !== false, overflowPunct = para.overflowPunct !== false
+  const autoSpaceDE = para.autoSpaceDE !== false, autoSpaceDN = para.autoSpaceDN !== false
+  /** The last character of the text that ends the current line so far, with its size; none after a space, a tab, a picture or an equation. */
+  let lineEnd: { cp: number; sizePt: number } | undefined
   let inlineImages: Array<{
     image: DocxImage
     offset: number
@@ -782,12 +790,18 @@ function layoutParagraph(
     // no room for a first-line or hanging indent, so that indent does not apply to it.
     const lineIndent = indentLeft + (firstLine && !displayPlaced ? firstLineIndent : 0) + markerGutter
     const marker = firstLine && para.listMarker && !continuedParts.has(para) ? { text: para.listMarker, widthPx: markerGutter } : undefined
+    // A closing mark standing past the margin (`w:overflowPunct`) is outside what is aligned and justified: the text
+    // before it is set to the margin, and the mark follows it.
+    const ending = segs[segs.length - 1]
+    const hang = overflowPunct && ending && !ending.math && width > lineUsable && endsWithHangingMark(ending.text)
+      ? Math.min(width - lineUsable, measure(ending.text.slice(-1), ending.style)) : 0
+    const set = width - hang
     const alignOffset =
-      para.align === 'center' ? (lineUsable - width) / 2 : para.align === 'right' ? lineUsable - width : 0
+      para.align === 'center' ? (lineUsable - set) / 2 : para.align === 'right' ? lineUsable - set : 0
     // Non-final justified lines expand EVERY gap. Images and text must resolve to
     // the SAME expanded pen, so neither can overlap the other.
     const gaps = segs.reduce((n, s) => n + (s.text === ' ' ? 1 : 0), 0)
-    const extra = para.align === 'justify' && !isParagraphEnd && gaps > 0 ? (lineUsable - width) / gaps : 0
+    const extra = para.align === 'justify' && !isParagraphEnd && gaps > 0 ? (lineUsable - set) / gaps : 0
     const gapsBefore = (offset: number): number => {
       let n = 0
       for (const s of segs) if (s.text === ' ' && (s.penOffset ?? 0) < offset) n++
@@ -829,7 +843,8 @@ function layoutParagraph(
     lines.push({
       yPx: y,
       xPx: lineX + lineIndent,
-      widthPx: extra > 0 ? lineUsable : width,
+      widthPx: extra > 0 ? lineUsable + hang : width,
+      ...(hang > 0 ? { hangPx: hang } : {}),
       segs,
       align: displayPlaced ? 'left' : para.align,
       isParagraphEnd,
@@ -856,6 +871,7 @@ function layoutParagraph(
       rowGaps = []
     } else rowGaps = []
     segs = []
+    lineEnd = undefined
     collapsedSpaceStyles = []
     sizedSegs = 0
     width = 0
@@ -874,6 +890,8 @@ function layoutParagraph(
     segs.push({ text, run, style, widthPx: w, penOffset: width, logical, ...extra })
     sizedSegs++
     width += w
+    const last = extra?.math ? undefined : text.codePointAt(text.length - (text.length > 1 && text.charCodeAt(text.length - 1) >= 0xdc00 && text.charCodeAt(text.length - 1) <= 0xdfff ? 2 : 1))
+    lineEnd = last === undefined ? undefined : { cp: last, sizePt: style.fontSizePt }
   }
 
   /**
@@ -997,12 +1015,19 @@ function layoutParagraph(
     const cleanWord = word.replace(/\u00AD/g, '')
     const style = leveled(base, at, cleanWord.length)
     const w = widthOf(cleanWord, style)
+    // One closing mark may stand past the right margin (`w:overflowPunct`): the word fits when the rest of it does.
+    const hang = overflowPunct && endsWithHangingMark(cleanWord) ? measure(cleanWord.slice(-1), style) : 0
+    // A quarter-em gap separates East Asian text from a Latin letter or a digit beside it (`w:autoSpaceDE`, `DN`),
+    // never at the start of a line.
+    const first = cleanWord.codePointAt(0)
+    const gap = lineEnd && first !== undefined && width > 0 && (autoSpaceDE || autoSpaceDN) && autoSpaceBetween(lineEnd.cp, first, autoSpaceDE, autoSpaceDN)
+      ? (isEastAsianText(String.fromCodePoint(first)) ? style.fontSizePt : lineEnd.sizePt) * (96 / 72) * AUTO_SPACE_EM : 0
     // a word with soft hyphens can start a line where its first part and a hyphen fit
-    refreshBand(word.includes('\u00AD') ? widthOf(`${word.split('\u00AD')[0]}-`, leveled(base, at, word.split('\u00AD')[0].length, true)) : w)
+    refreshBand(word.includes('\u00AD') ? widthOf(`${word.split('\u00AD')[0]}-`, leveled(base, at, word.split('\u00AD')[0].length, true)) : w - hang)
     // An oversized word on an empty line still attempts a soft-hyphen break;
     // words with no usable break fall through to whole-word overflow so the
     // retry in the caller always makes progress (no empty-line retry loop).
-    if ((width > 0 && width + w > lineUsable) || (width === 0 && w > lineUsable && word.includes('\u00AD'))) {
+    if ((width > 0 && width + gap + w - hang > lineUsable) || (width === 0 && w > lineUsable && word.includes('\u00AD'))) {
       if (word.includes('\u00AD')) {
         const parts = word.split('\u00AD')
         let prefix = ''
@@ -1032,6 +1057,18 @@ function layoutParagraph(
       }
       if (width > 0) return false // needs new line
     }
+    // East Asian text is broken a character at a time but painted in pieces: a character joins the piece before it.
+    const before = segs[segs.length - 1]
+    if (gap === 0 && before && lineEnd && before.run === run && before.style === style && !before.math && !before.softHyphen && before.logical?.end === sourceBase + at
+      && before.logical.line === lines.length && (before.penOffset ?? 0) + before.widthPx === width && isEastAsianText(before.text) && isEastAsianText(cleanWord)) {
+      before.text += cleanWord
+      before.widthPx += w
+      before.logical = { ...before.logical, end: before.logical.end + cleanWord.length }
+      width += w
+      lineEnd = { cp: cleanWord.codePointAt(cleanWord.length - (cleanWord.length > 1 && cleanWord.charCodeAt(cleanWord.length - 1) >= 0xdc00 && cleanWord.charCodeAt(cleanWord.length - 1) <= 0xdfff ? 2 : 1))!, sizePt: style.fontSizePt }
+      return true
+    }
+    width += gap
     pushLeveled(cleanWord, run, style, at, false)
     return true
   }
@@ -1116,6 +1153,7 @@ function layoutParagraph(
         bottom = emuToPx(image.effectExtentEmu?.bottom ?? 0)
       inlineImages.push({ image, offset: width, width: w, height: h, top, bottom })
       width += w
+      lineEnd = undefined
       pictureHeight = Math.max(pictureHeight, top + h + bottom)
       continue
     }
@@ -1139,6 +1177,7 @@ function layoutParagraph(
       const w = Math.max(0, next - cur)
       segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width, logical: rangeOf(token.sourceStart, 1) })
       width += w
+      lineEnd = undefined
       continue
     }
     // text: split into words on spaces. Offsets count source characters: a soft hyphen is not one.
@@ -1168,10 +1207,25 @@ function layoutParagraph(
           if (width + w <= lineUsable) {
             segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width, logical: rangeOf(at, 1) })
             width += w
+            lineEnd = undefined
           }
           // else drop trailing space at wrap point
         } else collapsedSpaceStyles.push(token.style)
       } else {
+        // East Asian text has no spaces: a line may end between two of its characters (`breaksBetween`).
+        const code = ch.charCodeAt(0)
+        if (word && !(code >= 0xdc00 && code <= 0xdfff)) {
+          const lastUnit = word.charCodeAt(word.length - 1)
+          const before = word.codePointAt(word.length - (word.length > 1 && lastUnit >= 0xdc00 && lastUnit <= 0xdfff ? 2 : 1))!
+          if (breaksBetween(before, token.text.codePointAt(c)!, kinsoku)) {
+            if (!pushWord(word, token.run, token.style, wordAt)) {
+              flush(false)
+              firstLine = false
+              pushWord(word, token.run, token.style, wordAt)
+            }
+            word = ''
+          }
+        }
         if (!word) wordAt = at
         word += ch
         if (ch === '\u00AD') softHyphens++
@@ -1577,6 +1631,24 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           // margin; the same shift applies to the paragraph's remaining lines
           // and to the running flow position.
           let shift = 0
+          // `w:widowControl` (on unless turned off): the paragraph's first line never ends a page alone, nor does its
+          // last line start one. The rows (lines at one top) by their first line's index.
+          const rowStarts = para.widowControl === false ? [] : lines.flatMap((line, k) => k === 0 || lines[k - 1].yPx !== line.yPx ? [k] : [])
+          const rowOverflows = (row: number, by: number): boolean => {
+            const end = rowStarts[row + 1] ?? lines.length
+            let bottom = 0
+            for (let k = rowStarts[row]; k < end; k++) bottom = Math.max(bottom, lines[k].yPx + lines[k].heightPx)
+            return bottom + by > bodyBottom()
+          }
+          /** Whether breaking the page after the row that starts at line `at` would leave one line alone on either side. */
+          const leavesLineAlone = (at: number, by: number): boolean => {
+            const rows = rowStarts.length, row = rowStarts.indexOf(at)
+            if (rows < 2 || row < 0) return false
+            // the first line alone at the foot of the page; of three lines, the last alone at the top of the next
+            if (row === 0) return rowOverflows(1, by) || (rows === 3 && rowOverflows(2, by))
+            // the last line alone at the top of the next page: the line before it goes with it
+            return row === rows - 2 && rowOverflows(rows - 1, by)
+          }
           // The row's footnote references, the index after its last line, and its bottom.
           let rowIds: number[] = []
           let rowEnd = 0
@@ -1596,7 +1668,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               rowIds = flow ? footnoteIds(lines.slice(i, rowEnd)) : []
               // A line with references stays only with room for its notes (rules 3 and 5). The new page may start with
               // continued notes, so the row is checked again there; a page without footnote units takes it.
-              while (pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)))) {
+              while (pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
                 commitPage()
                 shift = contentTop - line.yPx
                 if (!flow?.hasUnits()) break
@@ -2599,8 +2671,9 @@ export function renderPages(
         let stretch = false
         try {
           let offset = 0
-          if (line.align === 'center') offset = (line.contentWidthPx - line.widthPx) / 2
-          else if (line.align === 'right') offset = line.contentWidthPx - line.widthPx
+          const set = line.widthPx - (line.hangPx ?? 0)
+          if (line.align === 'center') offset = (line.contentWidthPx - set) / 2
+          else if (line.align === 'right') offset = line.contentWidthPx - set
           let x = line.xPx + offset
           let maxAscent = 0
           for (const seg of line.segs) { const m = lineMetrics(seg.style); maxAscent = Math.max(maxAscent, m.gap + m.ascent) }

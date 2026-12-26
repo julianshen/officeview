@@ -21,7 +21,7 @@ export interface FontLineMetrics {
 /** Keyed by lower-cased family name, every name the font carries (localised CJK names included). */
 export const FONT_LINE_METRICS: Readonly<Record<string, FontLineMetrics>> = FONT_LINE_METRICS_DATA
 
-/** A run's line metrics in px: `gap + ascent` above the baseline, `descent` below. */
+/** A run's line metrics in px: `gap + ascent` above the baseline, `descent` below (an East Asian font's extra below the text included). */
 export interface LineMetricsPx {
   ascent: number
   descent: number
@@ -50,6 +50,15 @@ const FALLBACK_ASCENT_SHARE = 0.6
 
 const PX_PER_PT = 96 / 72
 
+/**
+ * East Asian fonts: Word's single line is 1.3 × (ascender + |descender|), without the font's own line gap, and half
+ * of the extra sits above the text (issue #259: PMingLiU and Microsoft JhengHei measured in a Word for Mac PDF; the
+ * other fonts follow the same rule unmeasured). Keyed by the font file, so every name of the font is covered.
+ */
+const EAST_ASIAN_FILES = new Set(['mingliu.ttc', 'MSJH.ttf', 'msyh.ttc', 'Simsun.ttc', 'msgothic.ttc', 'msmincho.ttc'])
+const EAST_ASIAN_LINE = 1.3
+const EAST_ASIAN_EXTRA_ABOVE = 0.5
+
 export function lineMetrics(style: RunStyle, measure?: MeasureFn): LineMetricsPx {
   const sizePx = style.fontSizePt * PX_PER_PT
   const key = (style.fontFamily ?? '').trim().toLowerCase()
@@ -57,6 +66,10 @@ export function lineMetrics(style: RunStyle, measure?: MeasureFn): LineMetricsPx
   const font = Object.prototype.hasOwnProperty.call(FONT_LINE_METRICS, key) ? FONT_LINE_METRICS[key] : undefined
   if (font) {
     const scale = sizePx / font.upm
+    if (EAST_ASIAN_FILES.has(font.file)) {
+      const extra = (font.ascender + font.descender) * scale * (EAST_ASIAN_LINE - 1)
+      return { ascent: font.ascender * scale, descent: font.descender * scale + extra * (1 - EAST_ASIAN_EXTRA_ABOVE), gap: extra * EAST_ASIAN_EXTRA_ABOVE }
+    }
     return { ascent: font.ascender * scale, descent: font.descender * scale, gap: font.lineGap * scale }
   }
   const box = measure?.fontBox?.(style)

@@ -48,6 +48,12 @@ in git history.
 
 ### Fixed
 
+- **Word documents: five layout rules of Chinese and Japanese text (#259).** Each follows its setting and is on when no paragraph or style sets it, as in Word.
+  - A line of Chinese or Japanese text ends between characters, not only at spaces, and not before a closing mark (`，。」）`) or after an opening one (`「（`) (`w:kinsoku`). Such lines used to run past the right margin.
+  - A line in an East Asian font (PMingLiU, MingLiU, Microsoft JhengHei, Microsoft YaHei, SimSun, MS Gothic, MS Mincho) is 1.3 × the font's ascender and descender, as Word sets it: PMingLiU 12 pt is 15.6 pt, where it was 14.4 pt.
+  - One closing mark may stand past the right margin instead of taking the character before it to the next line (`w:overflowPunct`).
+  - A quarter-em gap separates Chinese or Japanese text from a Latin letter or a digit beside it (`w:autoSpaceDE`, `w:autoSpaceDN`).
+  - The first line of a paragraph no longer ends a page alone, and its last line no longer starts one alone (`w:widowControl`). This applies to every language, so page breaks in existing documents can move by a line or two.
 - **Precision Paper chrome: seven fixes (#238).**
   - The spine's thumbnails follow the document: switching to another document, or re-making the pages (a watermark), repaints them. They were kept from the first document.
   - The docked spine's room is the viewer wrapper's left padding, not a margin on the pages container, so a host `style` with `width: '100%'` no longer pushes the pages off the right edge and a host `margin` no longer puts the spine over them.
