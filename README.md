@@ -1238,9 +1238,21 @@ End Sub
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 
-**Exact numeric lookups.** A reviewed formula chain can use `MATCH(C2,A2:A5,0)` to get a one-based position and `VLOOKUP(C2,A2:B5,2,FALSE)` to get the value alongside the first matching key. The review shows both lookup functions and their input ranges. The chain must still contain a local VBA function. A confirmed procedure can use `WorksheetFunction.Match` or `WorksheetFunction.VLookup` with a range, optionally prefixed by `Application.`. These names grant no access to desktop Office.
+**Exact lookups by number or text.** A reviewed formula chain can use `MATCH(C2,A2:A5,0)` to get a one-based position and `VLOOKUP(C2,A2:B5,2,FALSE)` to get the price alongside the first matching key. The review lists the lookup functions, ranges and cells supplying text keys. The chain must contain a local VBA function. A confirmed procedure can use the same operations through `WorksheetFunction`, optionally prefixed by `Application.`.
 
-Use an explicit zero for the match mode and `FALSE` or zero for the final lookup argument. Specify the return column as a positive integer literal. The lookup range must contain at most 1,024 cells. Every cell must be numeric, including unused columns and rows after the first match. Procedure results use `Long` for whole values in the signed 32-bit range and `Double` otherwise. This lets you pass a position to `Offset` but can cause integer overflow in subsequent arithmetic. Blanks, dates, text, errors and approximate matches are unsupported. A missing key cancels the entire calculation. Lookups in a chain share its 32-call limit with VBA functions. Deploy the viewer and worker together. Protocol version 3 rejects mismatched versions.
+```vb
+Sub LookupPrice()
+    Dim pos As Long
+    pos = WorksheetFunction.Match(Range("C2").Value2, Range("A2:A5"), 0)
+    Range("D2").Value = pos
+    Range("E2").Value2 = WorksheetFunction.VLookup(Range("C2").Value2, Range("A2:B5"), 2, False)
+End Sub
+```
+
+- For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
+- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run.
+- Use an explicit zero for the match mode and `FALSE` or zero for the final lookup argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
+- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
 
 **Excel tables.** To copy order amounts into a second column, use the saved column names. The following procedure works with a fixed table called `Orders` on the `Data` sheet.
 

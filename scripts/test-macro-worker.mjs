@@ -1,3 +1,5 @@
+import { textChainChecks } from './vba-text-chain-checks.mjs'
+import { textSubChecks } from './vba-text-sub-checks.mjs'
 import { lookupChecks } from './vba-lookup-checks.mjs'
 import { searchChecks } from './vba-search-checks.mjs'
 import { rangeChecks } from './vba-range-checks.mjs'
@@ -52,6 +54,7 @@ document.querySelector('button').onclick = async event => {
             if (kind === 0) w.scalar(arg)
             if (kind === 1) w.write(arg)
             if (kind === 10) w.write(arg)
+            if (kind === 11) w.string(arg)
             if (kind === 8) { w.write(arg); w.write(count) }
             if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
           }
@@ -143,6 +146,8 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await textChainChecks(check)
+  await textSubChecks(check)
   await lookupChecks(check)
   await searchChecks(check)
   await rangeChecks(check)

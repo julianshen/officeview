@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -793,6 +793,29 @@ const awards = (C2: number, A5 = 17) => ({
   A2: 31, A3: 10, A4: 0, A5, B2: 100, B3: 25.5, B4: 0, B5: 500, C2, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
 })
 
+const priceLookup: Workflow = {
+  workflow: 'B18', entry: 'LookupPrice', target: { button: 'Lookup price' }, formulas: { F2: 'D2*2' },
+  source: lines(
+    'Sub LookupPrice()',
+    'Dim pos As Long',
+    'pos = WorksheetFunction.Match(Range("C2").Value2, Range("A2:A5"), 0)',
+    'Range("D2").Value = pos',
+    'Range("E2").Value2 = WorksheetFunction.VLookup(Range("C2").Value2, Range("A2:B5"), 2, False)',
+    'End Sub',
+  ),
+}
+const priceLookupInput = (skus: [string, string, string, string], prices: [number, number, number, number], key: string): Cells => ({
+  A1: 'SKU', B1: 'Price', C1: 'Lookup key', D1: 'Position', E1: 'Price found', F1: 'Double', G1: 'Batch',
+  A2: skus[0], A3: skus[1], A4: skus[2], A5: skus[3],
+  B2: prices[0], B3: prices[1], B4: prices[2], B5: prices[3],
+  C2: key, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const rankedLookup: Workflow = { ...rankedAward, workflow: 'F19' }
+const rankedLookupInput = (...args: Parameters<typeof priceLookupInput>): Cells => ({
+  ...priceLookupInput(...args), F1: 'Award', G1: 'Double', H1: 'Batch', F2: -1, G2: -99, H2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -976,6 +999,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(rankedAward, 'first', awards(31), { D2: 1, E2: 100, F2: 110 }),
   define(rankedAward, 'duplicate', awards(10, 10), { D2: 2, E2: 25.5, F2: 25.5 }),
   define(rankedAward, 'zero', awards(0), { D2: 3, E2: 0, F2: 0 }),
+
+  define(priceLookup, 'ordinary', priceLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], 'SKU-3'), { D2: 3, E2: 30 }),
+  define(priceLookup, 'duplicate', priceLookupInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], 'APPLE'), { D2: 1, E2: 100 }),
+  define(priceLookup, 'leading-zero', priceLookupInput(['007', '070', '700', '7'], [11, 22, 33, 44], '007'), { D2: 1, E2: 11 }),
+  define(priceLookup, 'credit', priceLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], 'sku-2'), { D2: 2, E2: -5 }),
+
+  define(rankedLookup, 'ordinary', rankedLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], 'SKU-3'), { D2: 3, E2: 30, F2: 30 }),
+  define(rankedLookup, 'duplicate', rankedLookupInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], 'APPLE'), { D2: 1, E2: 100, F2: 110 }),
+  define(rankedLookup, 'leading-zero', rankedLookupInput(['007', '070', '700', '7'], [11, 22, 33, 44], '007'), { D2: 1, E2: 11, F2: 21 }),
+  define(rankedLookup, 'credit', rankedLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], 'sku-2'), { D2: 2, E2: -5, F2: -5 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
