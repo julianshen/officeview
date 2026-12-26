@@ -1,10 +1,10 @@
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
-import type { Wire, Value } from './wire'
+import { DATE_CELL, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
-const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096
+const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -20,6 +20,7 @@ const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX 
 export class Excel implements Adapter {
   private readonly names: Int32Array
   private readonly keys: Float64Array
+  private readonly dateCells: Int32Array
   private readonly flags: Int32Array
   private readonly dirty: Int32Array
   private readonly target: Int32Array
@@ -35,6 +36,7 @@ export class Excel implements Adapter {
     this.source = s.words(LIMIT.nodes + 1)
     this.dest = s.words(LIMIT.nodes + 1)
     this.names = s.words(256)
+    this.dateCells = s.words(HASH)
     this.flags = s.words(HASH)
     this.dirty = s.words(1000)
     const storage = s.words(HASH * 2 + 1)
@@ -54,10 +56,12 @@ export class Excel implements Adapter {
         if (!row || row > ROWS_MAX || !col || col > COLS_MAX) s.fail('Protection', 'coordinate')
         const id = this.locate(cellKey(i, row, col), 0)
         if (this.flags[id]) s.fail('Protection', 'duplicate cell')
-        const state = input.uint()
-        if (state > 2) s.fail('Protection', 'cell state')
+        const raw = input.uint(), state = raw & ~DATE_CELL
+        this.dateCells[id] = raw & DATE_CELL
+        if (raw > DATE_CELL + 2 || state > 2) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
         const value = input.value()
+        if (this.dateCells[id] && typeof value === 'number') v.worksheetDate(value, 0)
         if (typeof value === 'string') v.string(FIRST + id, value, 0)
         else if (typeof value === 'boolean') v.put(FIRST + id, Kind.Boolean, Number(value), 0)
         else if (typeof value === 'number') v.put(FIRST + id, Kind.Double, value, 0)
@@ -180,7 +184,7 @@ export class Excel implements Adapter {
       mode = name(ref) === 'rows' ? ROWS : name(ref) === 'columns' ? COLUMNS : 0
       ref = s.a[ref]
     } else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
-    else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = write ? WRITE : READ
+    else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = write ? WRITE : name(member) === 'value2' ? READ | VALUE2 : READ
     if (!mode) return 0
     const rangeFlags = bindRange(id, ref)
     return rangeFlags ? mode | rangeFlags : 0
@@ -248,6 +252,8 @@ export class Excel implements Adapter {
       // Match numeric entry arguments. Classify on read so saved cells and
       // values written earlier in this run have identical worksheet semantics.
       const source = FIRST + hit
+      if (this.dateCells[hit] && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
+        return v.put(slot, Kind.Date, v.worksheetDate(v.number(source, t), t), t)
       if (v.type[source] === Kind.Double && (v.value[source] | 0) === v.value[source])
         return v.put(slot, Kind.Long, v.value[source], t)
       return v.copy(slot, source, t)
@@ -278,9 +284,11 @@ export class Excel implements Adapter {
     for (let row = r; row <= lastRow; row++) for (let col = c; col <= lastCol; col++) {
       const id = this.locate(cellKey(sheet, row, col), t)
       if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
-      // Worksheet cells expose numbers on readback, never raw Currency slots.
-      if (slot >= 0 && this.v.type[slot] === Kind.Currency)
+      // Store worksheet numbers so Value and Value2 can read the same write.
+      if (slot >= 0 && (this.v.type[slot] === Kind.Currency || this.v.type[slot] === Kind.Date))
         this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
+      if (this.dateCells[id] && slot >= 0 && (this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
+        this.v.worksheetDate(this.v.number(slot, t), t)
       if (this.flags[id] !== 4) {
         if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
         this.dirty[this.changes++] = id

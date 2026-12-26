@@ -1,3 +1,4 @@
+import { dateChecks } from './vba-date-checks.mjs'
 import { redimChecks } from './vba-redim-checks.mjs'
 import { eachChecks } from './vba-each-checks.mjs'
 import { arrayChecks } from './vba-array-checks.mjs'
@@ -26,11 +27,11 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
-      w.write(+pure); w.write(0); w.string(name)
+      w.write(+pure); w.write(epoch); w.write(0); w.string(name)
       w.write(1); w.string(source, 1048576)
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
@@ -95,12 +96,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
-  // Date syntax is gated before dispatch, including unchosen branches.
-  await check(sub('Dim cutoff As Date'), 'MacroUnsupportedError (scalar type')
-  await check(sub('If False Then\nRange("A1").Value = #2/29/2024#\nEnd If'), 'MacroUnsupportedError (date literal')
-  await check(sub('Select Case 1\nCase #1/1/2026#\nEnd Select'), 'MacroUnsupportedError (date literal')
-  await check(sub('Call CheckDate()') + '\nPrivate Sub CheckDate(Optional ByVal d As Variant = #1/1/2026#)\nEnd Sub',
-    'MacroUnsupportedError (date literal')
+  await dateChecks(check, sub)
   await redimChecks(check, sub)
   await eachChecks(check, sub)
   await arrayChecks(check, sub)

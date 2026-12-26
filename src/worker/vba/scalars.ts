@@ -1,14 +1,17 @@
 import { checked, fromNumber, product, rounded, toNumber } from './currency'
+import { checkedDate, dateAdd, dateDiff, datePart, dateSerial } from './dates'
+import { validDateSerial } from './wire'
 import { LIMIT, Syntax } from './syntax'
 
 // Variant is a declaration only. Missing is a private, unreadable slot
 // state, observable only through a bound IsMissing(parameter) call.
-export enum Kind { Empty, Long, Double, String, Boolean, Currency, Variant, Missing }
+export enum Kind { Empty, Long, Double, String, Boolean, Currency, Variant, Missing, Date }
 export function numberKind(raw: string) {
   return raw.includes('.') || Number(raw) > 2147483647 ? Kind.Double : Kind.Long
 }
 export function scalar(name: string) {
   switch (name) {
+    case 'date': return Kind.Date
     case 'variant': return Kind.Variant
     case 'currency': return Kind.Currency
     case 'long': return Kind.Long
@@ -28,7 +31,7 @@ export class Scalars {
   private readonly pool: Uint16Array
   private used = 1
   private readonly utf8 = new TextEncoder()
-  constructor(readonly s: Syntax) {
+  constructor(readonly s: Syntax, readonly date1904 = false) {
     this.type = s.words(65536)
     const storage = s.words(this.type.length * 2 + 1)
     this.value = new Float64Array(s.memory, storage.byteOffset + (storage.byteOffset % 8), this.type.length)
@@ -50,12 +53,24 @@ export class Scalars {
     if (convert && this.type[slot] === Kind.Double) return fromNumber(this.s, t, this.value[slot])
     return this.s.fail('Unsupported', 'Currency operand', t)
   }
+  worksheetDate(serial: number, t: number) {
+    if (!validDateSerial(serial, this.date1904)) this.s.fail('Unsupported', 'worksheet date', t)
+    // Excel inserts a fictitious 1900-02-29 between serials 59 and 61.
+    return this.date1904 ? serial + 1462 : serial < 60 ? serial + 1 : serial
+  }
   worksheetNumber(slot: number, t: number) {
+    if (this.type[slot] === Kind.Date) {
+      const date = this.value[slot]
+      const serial = this.date1904 ? date - 1462 : date <= 60 ? date - 1 : date
+      if (!validDateSerial(serial, this.date1904)) this.s.fail('Unsupported', 'worksheet date', t)
+      return serial
+    }
     if (this.type[slot] === Kind.Currency) return toNumber(this.s, t, this.money(slot, t))
     return this.number(slot, t)
   }
   put(slot: number, kind: Kind, value: number, t: number) {
     if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)
+    if (kind === Kind.Date) value = checkedDate(this.s, t, value)
     if (kind === Kind.Currency) return this.amount(slot, fromNumber(this.s, t, value), t)
     if (!Number.isFinite(value) || (kind === Kind.Long && (value | 0) !== value)) this.s.fail('Runtime', 'overflow', t)
     this.type[slot] = kind === Kind.Variant ? Kind.Empty : kind
@@ -111,6 +126,10 @@ export class Scalars {
   }
   compare(left: number, right: number, op: string, t: number) {
     const comparable = (i: number) => {
+      if (this.type[left] === Kind.Date || this.type[right] === Kind.Date) {
+        if (this.type[i] !== Kind.Date) this.s.fail('Unsupported', 'date comparison', t)
+        return this.value[i]
+      }
       if (this.type[left] === Kind.Currency || this.type[right] === Kind.Currency) return this.money(i, t)
       if (this.type[i] === Kind.String && this.type[left] === this.type[right]) return this.text(i, t)
       if (this.type[i] === Kind.Boolean && this.type[left] === this.type[right]) return -this.value[i]
@@ -141,7 +160,15 @@ export class Scalars {
     if (['=', '<>', '<', '>', '<=', '>='].includes(op)) {
       return this.put(slot, Kind.Boolean, Number(this.compare(slot, right, op, t)), t)
     }
-    if (this.type[slot] === Kind.Currency || this.type[right] === Kind.Currency) {
+    const lhs = this.type[slot], rhs = this.type[right]
+    if (lhs === Kind.Date || rhs === Kind.Date) {
+      const a = this.value[slot], b = this.value[right]
+      if (op === '-' && lhs === Kind.Date && rhs === Kind.Date) return this.put(slot, Kind.Double, a - b, t)
+      if (op === '+' && (lhs === Kind.Long || rhs === Kind.Long)) return this.put(slot, Kind.Date, a + b, t)
+      if (op === '-' && rhs === Kind.Long) return this.put(slot, Kind.Date, a - b, t)
+      return this.s.fail('Unsupported', 'date operator', t)
+    }
+    if (lhs === Kind.Currency || rhs === Kind.Currency) {
       const a = this.money(slot, t), b = this.money(right, t)
       switch (op) {
         case '+': return this.amount(slot, a + b, t)
@@ -163,12 +190,27 @@ export class Scalars {
   }
   builtin(slot: number, t: number, count: number) {
     const name = this.s.word(t)
+    const arg = (i: number, kind: Kind) => {
+      if (this.type[slot + i] !== kind) this.s.fail('Unsupported', 'date argument', t)
+      return this.value[slot + i]
+    }
     const index = (i: number) => {
       const n = this.number(slot + i, t)
       if (!Number.isInteger(n) || n < 0 || n > 2147483647) this.s.fail('Runtime', 'substring index', t)
       return n
     }
     switch (name) {
+      case 'dateserial':
+        return this.put(slot, Kind.Date, dateSerial(this.s, t, arg(0, Kind.Long), arg(1, Kind.Long), arg(2, Kind.Long)), t)
+      case 'dateadd':
+        return this.put(slot, Kind.Date, dateAdd(this.s, t, this.text(slot, t), arg(1, Kind.Long), arg(2, Kind.Date)), t)
+      case 'datediff':
+        return this.put(slot, Kind.Long, dateDiff(this.s, t, this.text(slot, t), arg(1, Kind.Date), arg(2, Kind.Date)), t)
+      case 'cdate':
+        if (![Kind.Long, Kind.Double, Kind.Date].includes(this.type[slot])) this.s.fail('Unsupported', 'date argument', t)
+        return this.put(slot, Kind.Date, this.value[slot], t)
+      case 'year': case 'month': case 'day': case 'weekday':
+        return this.put(slot, Kind.Long, datePart(this.s, t, name, arg(0, Kind.Date)), t)
       case 'isempty': return this.put(slot, Kind.Boolean, Number(this.type[slot] === Kind.Empty), t)
       case 'ccur': return this.amount(slot, this.money(slot, t, true), t)
       case 'round': {

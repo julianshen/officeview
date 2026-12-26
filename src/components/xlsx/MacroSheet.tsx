@@ -37,7 +37,7 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
     const unit = module.name.toLowerCase()
     if (names.has(unit) || !/^[a-z][a-z0-9_]{0,254}$/.test(unit) || bytes > 1048576) throw new Error('Unsupported module inventory.')
     names.add(unit)
-    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:long|double|currency|boolean|string|variant)[ \t]*)?(?:'[^\r\n]*)?$/gim
+    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:long|double|currency|boolean|string|variant|date)[ \t]*)?(?:'[^\r\n]*)?$/gim
     // Mask quoted defaults for discovery only. Parentheses within a string
     // do not close the parameter list. The worker still receives the original.
     const headers = module.text.replace(/"[^"\r\n]*"/g, '""')
@@ -165,7 +165,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     select(undefined)
     try {
       const result = await dispatchOnce(event.nativeEvent, true, { document, overlay: version, run: ++live.run }, controller.signal, w => {
-        w.write(Number(chosen.fn)); w.write(chosen.index); w.string(chosen.name, 255)
+        w.write(Number(chosen.fn)); w.write(Number(source.snapshot.date1904))
+        w.write(chosen.index); w.string(chosen.name, 255)
         w.write(source.modules.length)
         for (const m of source.modules) w.string(m.text, 1048576)
         w.write(invocation.args.length)

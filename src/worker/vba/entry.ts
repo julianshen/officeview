@@ -40,13 +40,14 @@ function execute(memory: ArrayBuffer) {
   if (input.uint() !== VERSION) throw new Error('version')
   output.write(VERSION)
   for (let i = 0; i < 3; i++) output.write(input.uint()) // run, document, overlay
-  const kind = input.uint(), index = input.uint(), name = input.text(255)
+  const kind = input.uint(), epoch = input.uint(), index = input.uint(), name = input.text(255)
   if (kind > 1 || !/^[a-z][a-z0-9_]*$/i.test(name)) throw new Error('entry')
   const count = input.uint()
   if (count > LIMIT.modules || index >= count) throw new Error('modules')
   const parser = new Parser(s)
   for (let i = 0; i < count; i++) parser.module(input.data(LIMIT.source))
-  const values = new Scalars(s)
+  if (epoch > 1) s.fail('Protection', 'date system')
+  const values = new Scalars(s, epoch === 1)
   const argc = input.uint()
   if (argc > 64) s.fail('Unsupported', 'argument count')
   for (let a = 0; a < argc; a++) {

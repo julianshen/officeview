@@ -1,3 +1,4 @@
+import { dateSerial } from './dates'
 import { currencyLiteral } from './currency'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
@@ -60,13 +61,15 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       }
       locations[index] = slot
       if (valueCount > 0) {
-        values.copy(slot, args++, t, type)
+        if (!frame && type === Kind.Date)
+          values.put(slot, Kind.Date, values.worksheetDate(values.number(args++, t), t), t)
+        else values.copy(slot, args++, t, type)
         valueCount--
       } else if (type === Kind.Long && program.minimumLong(root)) {
         values.put(slot, Kind.Long, -2147483648, t)
       } else if (root) {
         const id = s.tag[root] === Tag.Unary ? s.a[root] : root
-        literal(s.tag[id], slot, s.token[id])
+        literal(id, slot)
         if (root !== id) values.unary(slot, s.token[root])
         values.copy(slot, slot, s.token[root], type)
       } else values.put(slot, Kind.Missing, 0, t)
@@ -98,8 +101,10 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     return s.next[start]
   }
 
-  function literal(kind: Tag, slot: number, token: number) {
+  function literal(id: number, slot: number) {
+    const kind = s.tag[id], token = s.token[id]
     if (kind === Tag.Empty) values.put(slot, Kind.Empty, 0, token)
+    else if (kind === Tag.Date) values.put(slot, Kind.Date, dateSerial(s, token, s.a[id], s.b[id], s.c[id]), token)
     else if (kind === Tag.Currency) values.amount(slot, currencyLiteral(s, token), token)
     else if (kind === Tag.Number) {
       const raw = s.raw(token), number = Number(raw)
@@ -118,7 +123,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     if (!s.depth[start] || selector >= first) s.fail('Limit', 'selector slots', t)
     if (values.type[first] === Kind.Empty) s.fail('Unsupported', 'empty selector', t)
     const kind = values.type[first]
-    if ((kind === Kind.Double || kind === Kind.Currency) && !(s.flags[start] & (1 << kind)))
+    const constrained = kind === Kind.Double || kind === Kind.Currency || kind === Kind.Date || (s.flags[start] & (1 << Kind.Date))
+    if (constrained && !(s.flags[start] & (1 << kind)))
       s.fail('Unsupported', 'incompatible Case literals', t)
     values.copy(selector, first, t)
     const end = s.jump[start]
@@ -134,7 +140,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
           s.spend(s.token[id])
           top -= program.count[id]
           if (top < first || top > first + 1) s.fail('Limit', 'Case operands', token)
-          literal(s.tag[id], top++, s.token[id])
+          literal(id, top++)
         }
         // Ordinary comparisons are charged as expression nodes. These
         // implicit operators need their own charge, including both bounds.
@@ -191,8 +197,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
       else if (kind === Tag.Call && s.flags[id])
         values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
-      else if (kind === Tag.Empty || kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
-        literal(kind, sp, token)
+      else if (kind === Tag.Empty || kind === Tag.Date || kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
+        literal(id, sp)
       else if (kind === Tag.Binary) values.binary(sp, token)
       else {
         const name = s.token[s.a[id]]

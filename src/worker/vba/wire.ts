@@ -4,7 +4,15 @@
 export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
-export const VERSION = 1
+export const VERSION = 2
+export const DATE_CELL = 4
+
+// Days representable on both the sheet and the Gregorian calendar.
+export function validDateSerial(serial: number, date1904: boolean): boolean {
+  return Number.isInteger(serial) && (date1904
+    ? serial >= 0 && serial <= 2957003
+    : serial >= 1 && serial !== 60 && serial <= 2958465)
+}
 export type Value = number | string | boolean | null
 
 export class Wire {

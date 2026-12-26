@@ -1,4 +1,7 @@
-import { attrs, getChildren, parseXml, xmlRoot, type XmlNode } from '../../core/xml'
+import {
+  attrs, getChildren, hasQualifiedAttribute, orderedChildren, orderedElementNamespaceUri,
+  parseXml, parseXmlOrdered, xmlRoot, type XmlNode,
+} from '../../core/xml'
 import type { OfficePackage } from '../../core/zip'
 import { columnWidthPx, DEFAULT_COLUMN_METRICS } from '../columnWidth'
 import type { XlsxDocument } from '../types'
@@ -9,6 +12,41 @@ const worksheetNamespaces = new Set([
 ])
 const visible = (px: number) => Number.isFinite(px) && px > 0
 const visibleRow = (pt?: number) => pt === undefined || visible(Math.round(pt * (96 / 72)))
+
+// The ordinary reader strips prefixes. Verify the actual namespace and
+// placement of workbookPr before allowing a date to cross the worker boundary.
+function knownDateSystem(source: string, workbook: XmlNode, doc: XlsxDocument) {
+  const root = xmlRoot(workbook)
+  if (root?.name !== 'workbook' || !root.uri || !worksheetNamespaces.has(root.uri)) return false
+  const properties = getChildren(workbook, 'workbookPr')
+  if (properties.length > 1) return false
+  let epoch: string | undefined
+  if (source.includes('workbookPr')) {
+    const tree = parseXmlOrdered(source)
+    const pending = [tree]
+    while (pending.length) {
+      const parent = pending.pop()!
+      for (const [name, child] of orderedChildren(parent)) {
+        if (name === '#text') continue
+        if (name === 'workbookPr') {
+          const uri = orderedElementNamespaceUri(child)
+          if (parent === tree) {
+            if (epoch !== undefined || uri !== root.uri || hasQualifiedAttribute(child, 'date1904') ||
+              attrs(child).date1904 !== attrs(properties[0]).date1904) return false
+            epoch = attrs(child).date1904 ?? '0'
+          } else if (!uri || worksheetNamespaces.has(uri)) return false
+          // Extension elements such as x15:workbookPr configure unrelated
+          // features. Their local names alone do not make them date settings.
+        }
+        pending.push(child)
+      }
+    }
+  }
+  if (properties.length !== Number(epoch !== undefined)) return false
+  const flag = epoch ?? '0'
+  return ['0', '1', 'false', 'true'].includes(flag) &&
+    doc.semantics?.dateSystem === (flag === '1' || flag === 'true' ? '1904' : '1900')
+}
 
 // Only a locally parsed workbook can carry this evidence. Do not trust a
 // deserialised model or assume an omitted protection flag means permission.
@@ -25,6 +63,8 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       getChildren(workbook, 'sheets').length !== 1) return
     const xml = await pkg.boundedText('[Content_Types].xml', 1024 * 1024)
     if (!xml) return
+    const source = await pkg.boundedText('xl/workbook.xml', 1024 * 1024)
+    if (!source || !knownDateSystem(source, workbook, doc)) return
     // Detection also reports orphan parts for inspection. Execution requires
     // one explicit, internal relationship to that exact project.
     const relations = await pkg.xml('xl/_rels/workbook.xml.rels')

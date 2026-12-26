@@ -1,8 +1,9 @@
+import { isDateFormat } from '../../charts/dates'
 import { isDateNumberStyle } from '../dateNumberFormat'
 import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
-import type { Value, Wire } from '../../worker/vba/wire'
+import { DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { eligible } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -18,12 +19,28 @@ function budget(valid: boolean) {
   if (!valid) throw new Error('MacroLimitError')
 }
 
+// Any section can hold a date format. A built-in date ID counts even when the
+// workbook gives it another code. The parser caps a code at 255 units.
+const dated = (style: XlsxCell['style']) => !!style && (isDateNumberStyle({ numFmtId: style.numFmtId }) ||
+  isDateFormat(style.formatCode, 'all'))
+// Year, month and day tokens with plain separators, in a Gregorian English
+// locale. Every other date, time or calendar format is refused.
+const wholeDay = (style: XlsxCell['style']) => {
+  const code = style?.formatCode
+  if (code === undefined) return !!style && style.numFmtId >= 14 && style.numFmtId <= 17
+  return /[ymd]/i.test(code) && /^(?:\[\$-(?:409|809|en-US|en-GB)\])?(?:[ymd]|\\?[ ,./-])+(?:;@)?$/i.test(code) && !/y{5}|m{6}|d{5}/i.test(code)
+}
+
 // Constructed once per immutable document. A first release conservatively
 // refuses workbooks with any inaccessible sheets, merges or oversized inputs.
 export class WorkbookSnapshot {
   private readonly cells = new Map<string, XlsxCell>()
+  private readonly dates = new Set<string>()
+  readonly date1904: boolean
   constructor(readonly doc: XlsxDocument) {
-    requireValid(eligible(doc))
+    // New cells take the default style.
+    requireValid(eligible(doc) && !dated(doc.cellStyles?.[0]))
+    this.date1904 = doc.semantics?.dateSystem === '1904'
     let bytes = 0, rows = 0
     for (const [sheet, ws] of doc.sheets.entries()) {
       for (const row of ws.rows) {
@@ -31,7 +48,12 @@ export class WorkbookSnapshot {
         for (const cell of row.cells) {
           const id = key({ sheet, ...cell })
           requireValid(isValidCoordinate(cell.row, cell.col) && row.index === cell.row && !this.cells.has(id) &&
-            !isDateNumberStyle(cell.style) && !cell.arrayRef && !cell.dynamicArray && !cell.sharedFormula && (!cell.formulaType || cell.formulaType === 'normal'))
+            !cell.arrayRef && !cell.dynamicArray && !cell.sharedFormula && (!cell.formulaType || cell.formulaType === 'normal'))
+          if (dated(cell.style)) {
+            requireValid(wholeDay(cell.style))
+            this.dates.add(id)
+            this.checkDate(id, cell.value)
+          }
           budget(this.cells.size < 10000 && (typeof cell.value !== 'string' || cell.value.length <= 32768))
           const length = size(cell.value)
           bytes += length + 20
@@ -40,6 +62,11 @@ export class WorkbookSnapshot {
         }
       }
     }
+  }
+  // A date cell can hold text, a Boolean or nothing. Any number must be a
+  // whole day of the workbook's date system.
+  private checkDate(id: string, value: Value) {
+    requireValid(typeof value !== 'number' || !this.dates.has(id) || validDateSerial(value, this.date1904))
   }
   // Match one direct function call only. This never invokes the formula
   // engine. Only literals or single local scalar cells may enter the worker.
@@ -76,7 +103,7 @@ export class WorkbookSnapshot {
   }
 
   // The workbook with the overlay applied, one map per sheet. Accepting and
-  // encoding share these limits so an accepted overlay can always be sent.
+  // encoding share these limits and date checks so an accepted overlay can always be sent.
   private combine(overlay: Overlay) {
     const sheets = this.doc.sheets.map(() => new Map<string, Change>())
     for (const [sheet, ws] of this.doc.sheets.entries()) {
@@ -85,7 +112,10 @@ export class WorkbookSnapshot {
         sheets[sheet].set(key(change), change)
       }
     }
-    for (const [id, change] of overlay) sheets[change.sheet].set(id, change)
+    for (const [id, change] of overlay) {
+      this.checkDate(id, change.value)
+      sheets[change.sheet].set(id, change)
+    }
     let bytes = 8, count = 0
     for (const [index, cells] of sheets.entries()) {
       bytes += 8 + size(this.doc.sheets[index].name)
@@ -113,7 +143,7 @@ export class WorkbookSnapshot {
         const state = unavailable ? 2 : formula ? 1 : 0
         w.write(change.row + 1)
         w.write(change.col + 1)
-        w.write(state)
+        w.write(this.dates.has(id) ? state | DATE_CELL : state)
         w.scalar(state === 2 ? null : change.value)
       }
     }

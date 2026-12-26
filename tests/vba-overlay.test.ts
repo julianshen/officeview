@@ -41,10 +41,17 @@ describe('local macro view transaction', () => {
     w.finish()
     expect(new Wire(w.bytes, true).uint()).toBe(1)
   })
-  it('refuses dates before interpreting a serial as a plain Double', async () => {
+  it('marks a whole-day date and refuses a serial that is not one', async () => {
     const doc = await load(await book())
     const cell = doc.sheets[0].rows[0].cells[0]
     cell.style = { ...cell.style!, numFmtId: 14, formatCode: undefined }
+    const w = new Wire(new Uint8Array(1024))
+    new WorkbookSnapshot(doc).encode(w, new Map(), 0)
+    w.finish()
+    const r = new Wire(w.bytes, true)
+    expect([r.uint(), r.uint(), r.text(), r.uint()]).toEqual([1, 0, 'Data', 2])
+    expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([1, 1, 4, 5])
+    cell.value = 5.5
     expect(() => new WorkbookSnapshot(doc)).toThrow('MacroProtectionError')
   })
   it('rejects forged coordinates, duplicate patches, formula writes and trailing data atomically', async () => {

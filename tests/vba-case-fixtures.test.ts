@@ -10,10 +10,10 @@ import hashes from './helpers/vba-case-hashes.json'
 
 it('pins every workbook once and counts workflow families separately for each track', () => {
   expect(VBA_CASES.map(item => item.id).sort()).toEqual(Object.keys(hashes).sort())
-  for (const [track, inputs] of [['B', 36], ['F', 40]] as const) {
+  for (const [track, inputs] of [['B', 42], ['F', 46]] as const) {
     const cases = VBA_CASES.filter(item => ('button' in item.target ? 'B' : 'F') === track)
     expect(cases).toHaveLength(inputs)
-    expect(new Set(cases.map(item => item.workflow))).toEqual(new Set(Array.from({ length: 9 }, (_, i) => track + (i + 1))))
+    expect(new Set(cases.map(item => item.workflow))).toEqual(new Set(Array.from({ length: 11 }, (_, i) => track + (i + 1))))
   }
 })
 
@@ -23,6 +23,8 @@ it.each(VBA_CASES)('preserves the input and entry for $id', async item => {
   const doc = await parseXlsx(await OfficePackage.load(bytes))
   const snapshot = new WorkbookSnapshot(doc)
   const sheet = doc.sheets[0]
+  expect(doc.semantics?.dateSystem).toBe(item.date1904 ? '1904' : '1900')
+  expect(sheet.rows.flatMap(row => row.cells.filter(c => c.style?.numFmtId === 14).map(c => c.ref))).toEqual(item.dateCells ?? [])
   expect(Object.fromEntries(sheet.rows.flatMap(row => row.cells.map(c => [c.ref, c.value])))).toEqual(item.input)
   if ('button' in item.target) {
     expect(controlsFor(sheet)).toMatchObject([{ label: item.target.button, binding: { name: item.entry.toLowerCase() } }])
