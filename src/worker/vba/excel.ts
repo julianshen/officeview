@@ -1,7 +1,7 @@
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
-import { DATE_CELL, type Wire, type Value } from './wire'
+import { DATE_CELL, isRangeName, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -11,6 +11,9 @@ const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 const CAPTURE_OFFSET = STACK - LIMIT.depth, EACH_OFFSET = CAPTURE_OFFSET - LIMIT.depth
 const TARGET_SLOTS = 35000
 const HASH = 16384, FIRST = TARGET_SLOTS
+// Scalar slots after the cells hold sheet names, then range names.
+const SHEETS_MAX = 256, SHEET_NAME = FIRST + HASH, RANGE_NAME = SHEET_NAME + SHEETS_MAX
+const NAMED_MAX = 256, NAMED_HASH = 512
 const ROWS_MAX = 1048576, COLS_MAX = 16384
 const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096
 const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX + row - 1) * COLS_MAX + col - 1)
@@ -27,6 +30,10 @@ export class Excel implements Adapter {
   private readonly receiver: Int32Array
   private readonly source: Int32Array
   private readonly dest: Int32Array
+  // Open-addressed index of (sheet, uppercase name). Zero is a free slot,
+  // otherwise one plus the entry in ranges: sheet, first cell, last cell.
+  private readonly named: Int32Array
+  private readonly ranges: Int32Array
   private readonly active: number
   private readonly sheets: number
   private changes = 0
@@ -35,7 +42,9 @@ export class Excel implements Adapter {
     this.receiver = s.words(LIMIT.nodes + 1)
     this.source = s.words(LIMIT.nodes + 1)
     this.dest = s.words(LIMIT.nodes + 1)
-    this.names = s.words(256)
+    this.names = s.words(SHEETS_MAX)
+    this.named = s.words(NAMED_HASH)
+    this.ranges = s.words(NAMED_MAX * 5)
     this.dateCells = s.words(HASH)
     this.flags = s.words(HASH)
     this.dirty = s.words(1000)
@@ -43,10 +52,10 @@ export class Excel implements Adapter {
     this.keys = new Float64Array(s.memory, storage.byteOffset + storage.byteOffset % 8, HASH)
     this.sheets = input.uint()
     this.active = input.uint()
-    if (this.sheets > 256 || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
+    if (this.sheets > SHEETS_MAX || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
     let total = 0
     for (let i = 0; i < this.sheets; i++) {
-      this.names[i] = FIRST + HASH + i
+      this.names[i] = SHEET_NAME + i
       v.string(this.names[i], input.text(128), 0)
       const count = input.uint()
       total += count
@@ -67,6 +76,40 @@ export class Excel implements Adapter {
         else if (typeof value === 'number') v.put(FIRST + id, Kind.Double, value, 0)
       }
     }
+    if (input.remaining) this.readNames(input)
+  }
+
+  // The host resolves scope and shadowing. Each entry is one fixed
+  // rectangle on the sheet whose Range call can use the name.
+  private readNames(input: Wire) {
+    const s = this.s, count = input.uint()
+    if (!count || count > NAMED_MAX) s.fail('Protection', 'named ranges')
+    for (let i = 0; i < count; i++) {
+      s.spend(0)
+      const sheet = input.uint(), raw = input.text(64)
+      const r = input.uint(), c = input.uint(), lastRow = input.uint(), lastCol = input.uint()
+      if (sheet >= this.sheets || !isRangeName(raw) || !r || !c || lastRow < r || lastCol < c ||
+          lastRow > ROWS_MAX || lastCol > COLS_MAX) s.fail('Protection', 'named range')
+      // Uppercase only after the ASCII check, because ß would become SS.
+      const name = raw.toUpperCase(), slot = this.locateName(sheet, name, 0)
+      if (this.named[slot]) s.fail('Protection', 'duplicate name')
+      this.v.string(RANGE_NAME + i, name, 0)
+      this.ranges.set([sheet, r, c, lastRow, lastCol], i * 5)
+      this.named[slot] = i + 1
+    }
+  }
+  // The table is at most half full, so every probe sequence ends.
+  private locateName(sheet: number, name: string, t: number) {
+    let hash = sheet + 1
+    for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 0x01000193)
+    let slot = Math.imul(hash, 0x9e3779b1) >>> 23
+    this.s.spend(t)
+    for (let entry = this.named[slot]; entry; entry = this.named[slot]) {
+      if (this.ranges[(entry - 1) * 5] === sheet && this.v.text(RANGE_NAME + entry - 1, t) === name) break
+      this.s.spend(t)
+      slot = (slot + 1) % NAMED_HASH
+    }
+    return slot
   }
 
   private locate(key: number, t: number) {
@@ -225,15 +268,25 @@ export class Excel implements Adapter {
         r = lastRow = v.number(arg, t)
         c = lastCol = v.number(arg + 1, t)
       } else {
-        const ref = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6}))?$/.exec(v.text(arg, t))
-        if (!ref) return s.fail('Unsupported', 'range address', t)
-        const column = (str: string) => {
-          let n = 0
-          for (const ch of str.toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64
-          return n
+        const text = v.text(arg, t)
+        const ref = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6}))?$/.exec(text)
+        if (ref) {
+          const column = (str: string) => {
+            let n = 0
+            for (const ch of str.toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64
+            return n
+          }
+          r = Number(ref[2]); c = column(ref[1])
+          lastRow = Number(ref[4] ?? ref[2]); lastCol = column(ref[3] ?? ref[1])
+        } else {
+          const entry = text.length <= 64 && isRangeName(text) ? this.named[this.locateName(sheet, text.toUpperCase(), t)] : 0
+          if (!entry) return s.fail('Unsupported', 'range address', t)
+          const at = (entry - 1) * 5
+          r = this.ranges[at + 1]
+          c = this.ranges[at + 2]
+          lastRow = this.ranges[at + 3]
+          lastCol = this.ranges[at + 4]
         }
-        r = Number(ref[2]); c = column(ref[1])
-        lastRow = Number(ref[4] ?? ref[2]); lastCol = column(ref[3] ?? ref[1])
       }
     }
     if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)

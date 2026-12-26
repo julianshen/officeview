@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -28,17 +28,20 @@ export interface VbaCase {
   expected: Cells
   date1904?: boolean
   dateCells?: readonly string[]
+  definedNames?: readonly (readonly [string, string])[]
 }
 
 /** Conditions shared by every case. Numbers compare exactly. */
 export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', defaultDateSystem: '1900', tolerance: 0 })
 
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source'> & { formulas?: VbaCase['formulas']; date1904?: boolean; dateCells?: readonly string[] }
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'date1904' | 'dateCells' | 'definedNames'> &
+  { formulas?: VbaCase['formulas'] }
 const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
 function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
   return Object.freeze({
     ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
     dateCells: base.dateCells ? Object.freeze([...base.dateCells]) : undefined,
+    definedNames: base.definedNames ? Object.freeze(base.definedNames.map(pair => Object.freeze([...pair] as const))) : undefined,
     input: Object.freeze(input), changes: Object.freeze(changes), expected: Object.freeze({ ...input, ...changes }),
   })
 }
@@ -626,6 +629,40 @@ const feeChainInput = (units: number, price: number): Cells => ({
   A2: units, B2: price, C2: -1, D2: -1, E2: -1, F2: 7, G2: -99,
 })
 
+const balanceDue: Workflow = {
+  workflow: 'B14', entry: 'Balance', target: { button: 'Balance deposits' }, formulas: { C2: 'B2*2' },
+  definedNames: [['Deposits', 'Data!$A$2:$A$4'], ['BalanceDue', 'Data!$B$2']],
+  source: lines(
+    'Sub Balance()',
+    'Dim cell As Range',
+    'Dim total As Currency',
+    'For Each cell In Range("Deposits")',
+    'total = total + CCur(cell.Value2)',
+    'Next cell',
+    'Range("BalanceDue").Value2 = total',
+    'End Sub',
+  ),
+}
+const balanceInput = (amounts: [number, number, number]): Cells => ({
+  A1: 'Deposit', B1: 'Balance due', C1: 'Double', D1: 'Batch',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -99, D2: 7,
+})
+
+const namedFee: Workflow = {
+  workflow: 'F14', entry: 'Fee', target: { cell: 'D2' },
+  formulas: { B2: 'SUM(Deposits)', C2: 'Fee(B2,FeeRate)', D2: 'B2+C2', E2: 'D2*2' },
+  definedNames: [['Deposits', 'Data!$A$2:$A$4'], ['FeeRate', 'Data!$G$2']],
+  source: lines(
+    'Function Fee(ByVal amount As Currency, ByVal rate As Currency) As Currency',
+    'Fee = Round(amount * rate, 2)',
+    'End Function',
+  ),
+}
+const namedFeeInput = (amounts: [number, number, number], rate: number): Cells => ({
+  A1: 'Deposit', B1: 'Deposits sum', C1: 'Fee', D1: 'Total due', E1: 'Double', F1: 'Batch', G1: 'Fee rate',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -1, D2: -1, E2: -99, F2: 7, G2: rate,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -764,6 +801,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(feeChain, 'zero', feeChainInput(0, 99), { C2: 0, D2: 0, E2: 0 }),
   define(feeChain, 'credit', feeChainInput(-40, 5), { C2: -200, D2: -20, E2: -220 }),
   define(feeChain, 'boundary', feeChainInput(123456789, 10), { C2: 1234567890, D2: 123456789, E2: 1358024679 }),
+
+  define(balanceDue, 'ordinary', balanceInput([125, 80, 49]), { B2: 254 }),
+  define(balanceDue, 'cents', balanceInput([19.95, 8.04, 3.5]), { B2: 31.49 }),
+  define(balanceDue, 'credits', balanceInput([0, -12.5, 4.25]), { B2: -8.25 }),
+  define(balanceDue, 'zero', balanceInput([0, 0, 0]), { B2: 0 }),
+
+  define(namedFee, 'ordinary', namedFeeInput([100, 80, 70], 0.1), { B2: 250, C2: 25, D2: 275 }),
+  define(namedFee, 'cents', namedFeeInput([10.25, 8.5, 3.75], 0.4), { B2: 22.5, C2: 9, D2: 31.5 }),
+  define(namedFee, 'zero', namedFeeInput([0, 0, 0], 0.1), { B2: 0, C2: 0, D2: 0 }),
+  define(namedFee, 'boundary', namedFeeInput([100000, 200000, 300000], 0.1), { B2: 600000, C2: 60000, D2: 660000 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -795,15 +842,20 @@ export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
   const parts: Record<string, string | Uint8Array> = {
     'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, item.source),
   }
-  if (item.dateCells?.length || item.date1904) {
+  if (item.dateCells?.length || item.date1904 || item.definedNames?.length) {
     const zip = await JSZip.loadAsync(base)
     if (item.dateCells?.length) {
       const styles = await zip.file('xl/styles.xml')!.async('string')
       parts['xl/styles.xml'] = styles.replace('<xf numFmtId="2"', '<xf numFmtId="14"')
     }
-    if (item.date1904) {
-      const workbook = await zip.file('xl/workbook.xml')!.async('string')
-      parts['xl/workbook.xml'] = workbook.replace(/<workbook[^>]*>/, match => match + '<workbookPr date1904="1"/>')
+    if (item.date1904 || item.definedNames?.length) {
+      let workbook = await zip.file('xl/workbook.xml')!.async('string')
+      if (item.date1904) workbook = workbook.replace(/<workbook[^>]*>/, match => match + '<workbookPr date1904="1"/>')
+      if (item.definedNames?.length) {
+        const names = item.definedNames.map(([name, ref]) => `<definedName name="${name}">${ref}</definedName>`).join('')
+        workbook = workbook.replace('</workbook>', `<definedNames>${names}</definedNames></workbook>`)
+      }
+      parts['xl/workbook.xml'] = workbook
     }
   }
   if ('button' in item.target) {
