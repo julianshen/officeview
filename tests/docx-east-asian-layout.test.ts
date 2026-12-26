@@ -7,7 +7,9 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { layoutDocx, type LineBox, type MeasureFn, type PageLayout } from '../src/docx/layout'
 import { parseDocx } from '../src/docx/parse'
-import { autoSpaceBetween, breaksBetween, endsWithHangingMark } from '../src/docx/east-asian'
+import { parseRtf } from '../src/rtf/parse'
+import type { DocxDocument } from '../src/docx/types'
+import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark } from '../src/docx/east-asian'
 import { lineMetrics, singleLineHeightPx } from '../src/docx/line-metrics'
 
 const measure = ((text: string, style: { fontSizePt: number }) =>
@@ -21,7 +23,7 @@ const p = (text: string, pPr = '', font = 'PMingLiU') =>
   `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${font}"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
 
 /** Room for `em` characters of 12 pt across and `heightPt` down, inside margins of an inch. */
-async function lay(body: string, em: number, heightPt = 600, styles?: string): Promise<PageLayout[]> {
+async function lay(body: string, em: number, heightPt = 600, styles?: string, edit?: (doc: DocxDocument) => void): Promise<PageLayout[]> {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`)
   zip.file('_rels/.rels', `<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`)
@@ -30,7 +32,9 @@ async function lay(body: string, em: number, heightPt = 600, styles?: string): P
     zip.file('word/styles.xml', `<w:styles ${NS}>${styles}</w:styles>`)
   }
   zip.file('word/document.xml', `<w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="${em * 240 + 2880}" w:h="${heightPt * 20 + 2880}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`)
-  return layoutDocx(await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' }))), measure)
+  const doc = await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+  edit?.(doc)
+  return layoutDocx(doc, measure)
 }
 const text = (line: LineBox) => line.segs.map(s => s.text).join('')
 const pt = (px: number) => +(px * 0.75).toFixed(2)
@@ -115,8 +119,10 @@ describe('3. w:overflowPunct: one closing mark may stand past the right margin',
 
   it('only one mark hangs, and only an East Asian one', async () => {
     expect(lines(await lay(p('春天的早上我們在河邊。」好'), 10))).toEqual(['春天的早上我們在河|108', '邊。」好|48'])
-    expect(lines(await lay(p('春天的早上我們在河邊.好'), 10))).toEqual(['春天的早上我們在河|108', '邊.好|30'])
-    expect([endsWithHangingMark('邊。'), endsWithHangingMark('邊.'), endsWithHangingMark('')]).toEqual([true, false, false])
+    // Word's list holds marks that Latin text shares: they hang after an East Asian character, not after a Latin one
+    expect(lines(await lay(p('春天的早上我們在河邊.好'), 10))).toEqual(['春天的早上我們在河邊.|126', '好|12'])
+    expect(lines(await lay(p('abcdefghijklmnopqr st.uv'), 10))).toEqual(['abcdefghijklmnopqr |114', 'st.uv|30'])
+    expect(['邊。', '邊.', '邊”', 'b.', '.', '', '邊「', '\u{20000}.'].map(endsWithHangingMark)).toEqual([true, true, true, false, false, false, false, true])
   })
 
   it('a mark in a run of its own hangs too', async () => {
@@ -200,5 +206,111 @@ describe('the settings come from the paragraph, its style or the document defaul
   it('the document defaults turn a rule off', async () => {
     const defaults = `<w:docDefaults><w:pPrDefault><w:pPr>${off('overflowPunct')}</w:pPr></w:pPrDefault></w:docDefaults>`
     expect(lines(await lay(p(sample), 10, 600, defaults))).toEqual(pulled)
+  })
+})
+
+describe('review of #260', () => {
+  const sentence = '春天的早上我們在河邊散步看見許多小鳥。'
+  it('the first line has the room its indent leaves: two characters less with a first-line indent, two more with a hanging one', async () => {
+    expect(lines(await lay(p(sentence, '<w:ind w:firstLine="480"/>'), 10))).toEqual(['春天的早上我們在|96', '河邊散步看見許多小鳥。|132'])
+    const hanging = (await lay(p(sentence, '<w:ind w:left="480" w:hanging="480"/>'), 10))[0].lines
+    expect(hanging.map(l => [text(l), pt(l.xPx), pt(l.widthPx)])).toEqual([['春天的早上我們在河邊', 72, 120], ['散步看見許多小鳥。', 96, 108]])
+    // no line passes the right margin (72 + 120 pt), a hanging mark aside
+    for (const l of [...(await lay(p(sentence, '<w:ind w:firstLine="480"/>'), 10))[0].lines, ...hanging]) expect(pt(l.xPx + l.widthPx - (l.hangPx ?? 0))).toBeLessThanOrEqual(192)
+  })
+
+  it('Latin text with a first-line indent wraps inside the margin too', async () => {
+    const first = (await lay(p('aaaa bbbb cccc dddd eeee', '<w:ind w:firstLine="480"/>', 'Times New Roman'), 10))[0].lines
+    expect(first.map(l => [text(l).trim(), pt(l.xPx)])).toEqual([['aaaa bbbb cccc', 96], ['dddd eeee', 72]])
+  })
+
+  it('a variation selector, a voicing mark and an emoji selector stay with their character, in one piece', async () => {
+    const name = '東京都葛\u{e0100}飾区'
+    expect((await lay(p(name), 20))[0].lines[0].segs.map(s => s.text)).toEqual([name])
+    // where the line is full after 葛, the selector goes with it
+    // (the test measurer gives the selector an em) where the line is full after it, the selector stays with 葛
+    expect((await lay(p('春天的早上我們在葛\u{e0100}飾区'), 10))[0].lines.map(text)).toEqual(['春天的早上我們在葛\u{e0100}', '飾区'])
+    expect((await lay(p('春天的早上我們在河葛\u{e0100}飾区'), 10))[0].lines.map(text)).toEqual(['春天的早上我們在河', '葛\u{e0100}飾区'])
+    expect([breaksBetween(0x845b, 0xe0100, true), breaksBetween(0x304b, 0x3099, true), breaksBetween(0x3297, 0xfe0f, true), breaksBetween(0xe0100, 0x98fe, true)]).toEqual([false, false, false, true])
+    expect(eastAsianUnits('か\u3099葛\u{e0100}区')).toEqual(['か\u3099', '葛\u{e0100}', '区'])
+  })
+
+  it('the gap is recorded on the piece after it, so a highlight or an underline on both sides runs across it', async () => {
+    const segs = (await lay(p('共有Apple和12個'), 20))[0].lines[0].segs
+    expect(segs.map(s => [s.text, pt(s.gapBeforePx ?? 0)])).toEqual([['共有', 0], ['Apple', 3], ['和', 3], ['12', 3], ['個', 3]])
+    // each piece starts where the one before ends plus its gap: nothing between them is left uncovered
+    segs.slice(1).forEach((s, i) => expect(s.penOffset! - s.gapBeforePx!).toBeCloseTo(segs[i].penOffset! + segs[i].widthPx, 6))
+  })
+
+  it('other sizes: a line of Chinese is still one piece', async () => {
+    for (const size of [11, 13, 14, 16, 10.5]) {
+      const body = `<w:p><w:r><w:rPr><w:rFonts w:eastAsia="PMingLiU"/><w:sz w:val="${size * 2}"/></w:rPr><w:t xml:space="preserve">abc ${'春天的早上我們在河邊散步看見許多小鳥也有魚'}</w:t></w:r></w:p>`
+      const first = (await lay(body, 60))[0].lines[0]
+      expect(first.segs.map(s => s.text), `${size} pt`).toEqual(['abc', ' ', '春天的早上我們在河邊散步看見許多小鳥也有魚'])
+    }
+  })
+
+  it('a row of marks that may not start a line is cut where the line is full, starting on the line it is on', async () => {
+    const rows = (await lay(p(`項目${'．'.repeat(16)}`), 10))[0].lines
+    expect(rows.map(l => [text(l), pt(l.widthPx)])).toEqual([['項目．．．．．．．．', 120], ['．．．．．．．．', 96]])
+  })
+
+  it('a double dash may be split over two lines', async () => {
+    expect(lines(await lay(p('春天的早上我們在河——好', off('overflowPunct')), 9.5))).toEqual(['春天的早上我們在河—|114', '—好|18'])
+    expect([breaksBetween(0x2014, 0x2014, true), breaksBetween(0x6cb3, 0x2014, true)]).toEqual([true, false])
+  })
+
+  it('every setting is read from a style and from the document defaults', async () => {
+    const style = (pPr: string) => `<w:style w:type="paragraph" w:styleId="S"><w:name w:val="S"/><w:pPr>${pPr}</w:pPr></w:style>`
+    const defaults = (pPr: string) => `<w:docDefaults><w:pPrDefault><w:pPr>${pPr}</w:pPr></w:pPrDefault></w:docDefaults>`
+    const styled = '<w:pStyle w:val="S"/>'
+    const mark = '春天的早上我們在河邊。天氣很好。', kin = ['春天的早上我們在河邊|120', '。天氣很好。|72']
+    for (const [pPr, sheet] of [[styled, style(off('kinsoku') + off('overflowPunct'))], ['', defaults(off('kinsoku') + off('overflowPunct'))]]) expect(lines(await lay(p(mark, pPr), 10, 600, sheet))).toEqual(kin)
+    const spaced = async (pPr: string, sheet: string) => (await lay(p('共有Apple和12個', pPr), 20, 600, sheet))[0].lines[0].segs.map(s => pt(s.penOffset ?? 0))
+    for (const [pPr, wrap] of [[styled, style], ['', defaults]] as const) {
+      expect(await spaced(pPr, wrap(off('autoSpaceDE')))).toEqual([0, 24, 54, 69, 84])
+      expect(await spaced(pPr, wrap(off('autoSpaceDN')))).toEqual([0, 27, 60, 72, 84])
+    }
+    const words = (n: number, pPr = '') => p(Array.from({ length: n }, (_, i) => `word${n}${i}`).join(' '), pPr, 'Times New Roman')
+    for (const [pPr, sheet] of [[styled, style(off('widowControl'))], ['', defaults(off('widowControl'))]]) {
+      const pages = (await lay(words(1) + words(5, pPr), 4, 5.5 * 13.8, sheet)).map(page => page.lines.length)
+      expect(pages).toEqual([5, 1])
+    }
+  })
+
+  it('a paragraph that widow control moves takes its floating picture to the new page, and wraps beside it there', async () => {
+    const words = (n: number) => p(Array.from({ length: n }, (_, i) => `word${n}${i}`).join(' '), '', 'Times New Roman')
+    // a 12 pt square picture at the left of its paragraph, text wrapping to its right
+    const float = (doc: DocxDocument) => {
+      const para = doc.sections[0].paragraphs.at(-1)!
+      para.images.push({ data: new Uint8Array(), widthEmu: 152400, heightEmu: 152400, floating: { behindDoc: false, relativeHeight: 1, wrap: 'square', distEmu: { left: 0, right: 0, top: 0, bottom: 0 }, posH: { relativeFrom: 'column', offsetEmu: 0 }, posV: { relativeFrom: 'paragraph', offsetEmu: 0 } } })
+    }
+    const pages = await lay(words(1) + words(1) + words(1) + words(1) + words(2), 6, 5.5 * 13.8, undefined, float)
+    expect(pages.map(page => [page.lines.length, page.images.length])).toEqual([[4, 0], [2, 1]])
+    const [image] = pages[1].images, [first] = pages[1].lines
+    // the picture is at the top of page 2 with the paragraph, and the first line starts to its right
+    expect([pt(image.yPx), pt(first.yPx), pt(image.xPx)]).toEqual([72, 72, 72])
+    expect(first.xPx).toBeGreaterThanOrEqual(image.xPx + image.widthPx)
+    // with widow control off the picture and the first line stay on page 1, as before
+    const kept = await lay(words(1) + words(1) + words(1) + words(1) + p('word20 word21', off('widowControl'), 'Times New Roman'), 6, 5.5 * 13.8, undefined, float)
+    expect(kept.map(page => [page.lines.length, page.images.length])).toEqual([[5, 1], [1, 0]])
+  })
+
+  it('a line whose footnote has no room counts as not fitting: the first line goes with it', async () => {
+    const words = (n: number, pPr = '') => p(Array.from({ length: n }, (_, i) => `word${n}${i}`).join(' '), pPr, 'Times New Roman')
+    // the second line of the last paragraph refers to a note: both lines fit the page, the note does not
+    const note = (pPr: string) => async () => (await lay(words(1) + words(1) + words(1) + words(2, pPr), 6, 5.2 * 13.8, undefined, doc => {
+      const para = doc.sections[0].paragraphs.at(-1)!
+      para.runs.push({ ...para.runs[0], text: '1', footnoteReference: { id: 2 } })
+      const body = { ...para, runs: [{ ...para.runs[0], text: 'note' }], images: [] }
+      doc.footnotes = [{ id: 2, paragraphs: [body], blocks: [{ kind: 'p', paragraph: body }] }]
+    })).map(page => page.lines.length)
+    expect(await note('')()).toEqual([3, 2])
+    expect(await note(off('widowControl'))()).toEqual([4, 1])
+  })
+
+  it('RTF: \\nowidctlpar turns widow control off, \\widctlpar on', () => {
+    const paras = parseRtf('{\\rtf1\\ansi \\pard\\nowidctlpar one\\par \\pard\\widctlpar two\\par \\pard three\\par}').sections[0].paragraphs
+    expect(paras.map(para => para.widowControl)).toEqual([false, true, undefined])
   })
 })

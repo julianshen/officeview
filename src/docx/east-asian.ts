@@ -3,9 +3,12 @@
  * closing mark may stand past the right margin (`w:overflowPunct`), and where a gap goes between East Asian text and
  * Latin letters or digits (`w:autoSpaceDE`, `w:autoSpaceDN`).
  *
- * The lists are Word's defaults for Traditional Chinese, Simplified Chinese and Japanese taken together, since the
- * layout does not know a paragraph's language. They are not checked against [MS-OI29500]; a document's own lists
- * (`w:noLineBreaksBefore`, `w:noLineBreaksAfter`) are not read. Korean keeps breaking at spaces.
+ * The layout does not know a paragraph's language, so the lists are those of Traditional Chinese, Simplified Chinese
+ * and Japanese taken together:
+ * - the marks that may not start or end a line are the defaults the standard gives for `w:kinsoku` (ECMA-376 Part 1
+ *   §17.3.1.16); `·` and `．`, which only Simplified Chinese keeps from ending a line, may end one;
+ * - the marks that may hang are the ones [MS-OI29500] lists for `w:overflowPunct` (Part 1 §17.3.1.21).
+ * A document's own lists (`w:noLineBreaksBefore`, `w:noLineBreaksAfter`) are not read. Korean keeps breaking at spaces.
  */
 
 /** Marks a line may not start with. */
@@ -19,10 +22,17 @@ const NO_BREAK_BEFORE = new Set([...
 /** Marks a line may not end with. */
 const NO_BREAK_AFTER = new Set([...'$([\\{£¥‘“‵〈《「『【〔〖〝︵︷︹︻︽︿﹁﹃﹙﹛﹝＄（［｛｢￡￥'])
 
-/** Closing marks of East Asian text that may hang past the margin. Latin marks never do. */
-const HANGS = new Set([...'、。，．：；？！｡､」』）〉》】〕'])
+/** East Asian marks that may hang past the right margin. */
+const HANGS = new Set([...'、。〃〉》」』】〕〗〞﹚﹜﹞！＂％＇），．：；？］｝｡､￠'])
+/** Marks the lists share with Latin text: they hang only after an East Asian character, so Latin lines are unchanged. */
+const HANGS_AFTER_EAST_ASIAN = new Set([...'!%),.:;>?]}¢°·ˇ’”‰′″℃∶'])
 
-const inRanges = (cp: number, ranges: readonly (readonly [number, number])[]): boolean => ranges.some(([from, to]) => cp >= from && cp <= to)
+const inRanges = (cp: number, ranges: readonly (readonly [number, number])[]): boolean => {
+  for (const range of ranges) if (cp <= range[1]) return cp >= range[0]
+  return false
+}
+/** The unified ideographs: most of a Chinese text, answered without a search. */
+const isCommonIdeograph = (cp: number): boolean => cp >= 0x4e00 && cp <= 0x9fff
 
 /** Text a line may end after any character of: ideographs, kana, bopomofo, and East Asian marks and full-width forms. */
 const BREAKABLE: readonly (readonly [number, number])[] = [
@@ -40,8 +50,11 @@ const LATIN_LETTERS: readonly (readonly [number, number])[] = [
   [0x41, 0x5a], [0x61, 0x7a], [0xc0, 0xd6], [0xd8, 0xf6], [0xf8, 0x24f], [0x370, 0x3ff], [0x400, 0x4ff],
 ]
 
-export const isEastAsianBreakable = (cp: number): boolean => cp >= 0x2e80 && inRanges(cp, BREAKABLE)
-export const isEastAsianLetter = (cp: number): boolean => cp >= 0x3005 && inRanges(cp, LETTERS)
+export const isEastAsianBreakable = (cp: number): boolean => cp >= 0x2e80 && (isCommonIdeograph(cp) || inRanges(cp, BREAKABLE))
+export const isEastAsianLetter = (cp: number): boolean => cp >= 0x3005 && (isCommonIdeograph(cp) || inRanges(cp, LETTERS))
+/** Combining marks (kana voicing marks included), variation selectors and the zero-width joiner: never apart from the character before. */
+export const isAttachedMark = (cp: number): boolean =>
+  (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x20d0 && cp <= 0x20ff) || cp === 0x3099 || cp === 0x309a || cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef)
 const isLatinLetter = (cp: number): boolean => inRanges(cp, LATIN_LETTERS)
 const isDigit = (cp: number): boolean => cp >= 0x30 && cp <= 0x39
 
@@ -50,14 +63,27 @@ const isDigit = (cp: number): boolean => cp >= 0x30 && cp <= 0x39
  * text, and with `kinsoku` not before a mark that may not start a line nor after one that may not end it.
  */
 export function breaksBetween(before: number, after: number, kinsoku: boolean): boolean {
+  // Word breaks between the two halves of a double dash, though a dash may not otherwise start a line
+  if (before < 0x2014 && after < 0x2014) return false
+  if (before === 0x2014 && after === 0x2014) return true
   if (!isEastAsianBreakable(before) && !isEastAsianBreakable(after)) return false
-  if (!kinsoku) return true
+  // a combining mark or a variation selector belongs to the character before it
+  if (isAttachedMark(after)) return false
+  if (!kinsoku || (isCommonIdeograph(before) && isCommonIdeograph(after))) return true
   return !NO_BREAK_BEFORE.has(String.fromCodePoint(after)) && !NO_BREAK_AFTER.has(String.fromCodePoint(before))
 }
 
 /** Whether `text` ends with a mark that may stand past the right margin. */
 export function endsWithHangingMark(text: string): boolean {
-  return text.length > 0 && HANGS.has(text[text.length - 1])
+  const mark = text[text.length - 1]
+  if (!mark) return false
+  const code = mark.charCodeAt(0)
+  // the common cases first: an ideograph never hangs, and a Latin mark only after an East Asian character
+  if (isCommonIdeograph(code) || (code < 0x2e80 && (text.length < 2 || text.charCodeAt(text.length - 2) < 0x2e80))) return false
+  if (HANGS.has(mark)) return true
+  if (!HANGS_AFTER_EAST_ASIAN.has(mark) || text.length < 2) return false
+  const low = text.charCodeAt(text.length - 2)
+  return isEastAsianBreakable(text.codePointAt(text.length - (low >= 0xdc00 && low <= 0xdfff && text.length > 2 ? 3 : 2))!)
 }
 
 /** Whether Word sets a gap between these two neighbours: East Asian text beside a Latin letter (`de`) or a digit (`dn`). */
@@ -72,6 +98,20 @@ export const AUTO_SPACE_EM = 0.25
 
 /** Whether every character of `text` is East Asian breakable text: such neighbours join into one painted piece. */
 export function isEastAsianText(text: string): boolean {
-  for (const ch of text) if (!isEastAsianBreakable(ch.codePointAt(0)!)) return false
+  for (let i = 0; i < text.length; i++) {
+    const cp = text.codePointAt(i)!
+    if (cp > 0xffff) i++
+    if (!isEastAsianBreakable(cp) && !isAttachedMark(cp)) return false
+  }
   return text.length > 0
+}
+
+/** `text` as the units a line may be cut between when nothing else fits: a character with the marks attached to it. */
+export function eastAsianUnits(text: string): string[] {
+  const units: string[] = []
+  for (const ch of text) {
+    if (units.length && isAttachedMark(ch.codePointAt(0)!)) units[units.length - 1] += ch
+    else units.push(ch)
+  }
+  return units
 }

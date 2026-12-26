@@ -39,6 +39,15 @@ export interface OdfParaProps {
   spaceBeforeTwips?: number
   spaceAfterTwips?: number
   lineSpacing?: OdfLineSpacing
+  /** fo:widows / fo:orphans: the lines kept together at a page's top and foot (2 or more turns the control on). */
+  widows?: number
+  orphans?: number
+  /** style:text-autospace: a gap between East Asian text and Latin letters or digits. */
+  autoSpace?: boolean
+  /** style:punctuation-wrap "hanging": a closing mark may stand past the margin. */
+  hangingPunctuation?: boolean
+  /** style:line-break "strict": the marks that may not start or end a line are kept from it. */
+  strictLineBreak?: boolean
   /** style:master-page-name — a change starts a new section. */
   masterPageName?: string
   /** style:list-style-name — the paragraph participates in a list. */
@@ -217,6 +226,14 @@ function readParaProps(node: XmlNode | undefined): Omit<OdfParaProps, 'text' | '
   if (mr !== undefined) out.indentRightTwips = mr
   const ti = lengthTwips(a['text-indent'] as string | undefined)
   if (ti !== undefined) out.firstLineTwips = ti
+  for (const key of ['widows', 'orphans'] as const) {
+    const lines = Number.parseInt(a[key] as string, 10)
+    if (Number.isFinite(lines)) out[key] = lines
+  }
+  const autoSpace = a['text-autospace'], wrap = a['punctuation-wrap'], lineBreak = a['line-break']
+  if (autoSpace === 'none' || autoSpace === 'ideograph-alpha') out.autoSpace = autoSpace !== 'none'
+  if (wrap === 'simple' || wrap === 'hanging') out.hangingPunctuation = wrap === 'hanging'
+  if (lineBreak === 'normal' || lineBreak === 'strict') out.strictLineBreak = lineBreak === 'strict'
   const mt = lengthTwips(a['margin-top'] as string | undefined)
   if (mt !== undefined) out.spaceBeforeTwips = mt
   const mb = lengthTwips(a['margin-bottom'] as string | undefined)

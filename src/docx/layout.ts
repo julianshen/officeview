@@ -12,7 +12,7 @@ import { PAGE_BREAK, type DocxBlock, type DocxDocument, type DocxFloating, type 
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
-import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, endsWithHangingMark, isEastAsianText } from './east-asian'
+import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianText } from './east-asian'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -55,6 +55,8 @@ export type MeasureFn = ((text: string, style: RunStyle) => number) & {
 }
 
 export interface Segment {
+  /** The gap set before this piece between East Asian text and a Latin letter or digit (`w:autoSpaceDE`, `DN`), px: already in `penOffset`. */
+  gapBeforePx?: number
   text: string
   run: DocxTextRun
   style: RunStyle
@@ -595,7 +597,14 @@ function layoutParagraph(
     return paragraphSingleHeight() * (rule === 'auto' ? para.lineSpacing!.value / 240 : 1)
   }
   let lineX = contentX
-  let lineUsable = fullUsable
+  // The first line is drawn shifted by its indent, so it has that much less room (more, with a hanging indent). A
+  // display equation is placed by the package across the full width, without the indent.
+  const firstUsable = para.runs.some(run => run.math?.display) ? fullUsable : Math.max(1, fullUsable - firstLineIndent)
+  /** The room of the line about to start, before any float narrows it. */
+  const openUsable = (): number => firstLine ? firstUsable : fullUsable
+  let lineUsable = opts.resume ? fullUsable : firstUsable
+  /** The room of the line about to start in a gap `bandWidth` wide beside a float. */
+  const bandUsable = (bandWidth: number): number => Math.min(openUsable(), bandWidth - indentLeft - indentRight - markerGutter - Math.max(0, fullUsable - openUsable()))
   /**
    * Beside a float with room on both sides, Word fills the gap on the left and goes on in the gap on the right at the
    * same height (measured in Word 16.115): the gaps still to fill on the current row, left to right, with the row's
@@ -633,7 +642,7 @@ function layoutParagraph(
       const bands = opts.floatBands?.(y, y + lineHeightEstimate())
       if (!bands) {
         lineX = contentX
-        lineUsable = fullUsable
+        lineUsable = openUsable()
         return
       }
       // As Word does (measured in Word 16.115): text uses a gap beside a float only when what starts the line fits
@@ -641,25 +650,26 @@ function layoutParagraph(
       // a right-to-left paragraph reads the row from its right gap (not measured in Word)
       const sorted = [...bands].sort((a, b) => para.bidi ? b.x - a.x : a.x - b.x)
       const first = sorted.findIndex(b => {
-        const usable = Math.min(fullUsable, b.width - indentLeft - indentRight - markerGutter)
+        const usable = bandUsable(b.width)
         return usable > 0 && usable >= need
       })
       if (first >= 0) {
         lineX = sorted[first].x
-        lineUsable = Math.min(fullUsable, sorted[first].width - indentLeft - indentRight - markerGutter)
+        lineUsable = bandUsable(sorted[first].width)
         rowGaps = sorted.slice(first + 1)
         return
       }
       const edge = opts.floatEdge?.(y, y + lineHeightEstimate())
       if (edge === undefined || edge <= y) {
         lineX = contentX
-        lineUsable = fullUsable
+        lineUsable = openUsable()
         return
       }
       y = edge
     }
   }
 
+  let firstLine = !opts.resume
   let y = startY
   let segs: Segment[] = []
   /** The current line holds a display equation line; `displayPlaced` when the package placed it. */
@@ -679,6 +689,8 @@ function layoutParagraph(
   const autoSpaceDE = para.autoSpaceDE !== false, autoSpaceDN = para.autoSpaceDN !== false
   /** The last character of the text that ends the current line so far, with its size; none after a space, a tab, a picture or an equation. */
   let lineEnd: { cp: number; sizePt: number } | undefined
+  /** The pieces made of East Asian text alone: the next such character joins one instead of starting a piece. */
+  const eastAsianPieces = new WeakSet<Segment>()
   let inlineImages: Array<{
     image: DocxImage
     offset: number
@@ -880,6 +892,7 @@ function layoutParagraph(
     displayOnLine = false
     displayPlaced = false
     lineX = contentX
+    // every caller clears `firstLine` right after a flush that does not end the paragraph
     lineUsable = fullUsable
   }
 
@@ -1055,12 +1068,28 @@ function layoutParagraph(
           return pushWord(remainder, run, base, at + prefix.length)
         }
       }
+      // East Asian text that no line can hold whole (a row of marks that may not start a line): it is cut wherever
+      // the line is full, starting on this line.
+      if (w - hang > fullUsable && !word.includes('\u00AD') && isEastAsianText(cleanWord)) {
+        const units = eastAsianUnits(cleanWord)
+        let take = 0, taken = ''
+        while (take < units.length - 1 && width + gap + widthOf(taken + units[take], leveled(base, at, taken.length + units[take].length)) <= lineUsable) taken += units[take++]
+        if (take === 0 && width === 0) taken = units[take++]
+        if (take > 0) {
+          width += gap
+          pushLeveled(taken, run, leveled(base, at, taken.length), at, false)
+          flush(false)
+          firstLine = false
+          return pushWord(cleanWord.slice(taken.length), run, base, at + taken.length)
+        }
+      }
       if (width > 0) return false // needs new line
     }
     // East Asian text is broken a character at a time but painted in pieces: a character joins the piece before it.
     const before = segs[segs.length - 1]
-    if (gap === 0 && before && lineEnd && before.run === run && before.style === style && !before.math && !before.softHyphen && before.logical?.end === sourceBase + at
-      && before.logical.line === lines.length && (before.penOffset ?? 0) + before.widthPx === width && isEastAsianText(before.text) && isEastAsianText(cleanWord)) {
+    const eastAsian = isEastAsianText(cleanWord)
+    if (gap === 0 && before && lineEnd && eastAsian && eastAsianPieces.has(before) && before.run === run && before.style === style && before.logical?.end === sourceBase + at
+      && before.logical.line === lines.length && Math.abs((before.penOffset ?? 0) + before.widthPx - width) < 0.01) {
       before.text += cleanWord
       before.widthPx += w
       before.logical = { ...before.logical, end: before.logical.end + cleanWord.length }
@@ -1069,7 +1098,11 @@ function layoutParagraph(
       return true
     }
     width += gap
+    const placedFrom = segs.length
     pushLeveled(cleanWord, run, style, at, false)
+    // the gap belongs to the piece after it: a highlight or an underline on both sides runs across it
+    if (gap > 0 && segs[placedFrom]) segs[placedFrom].gapBeforePx = gap
+    if (eastAsian && segs.length === placedFrom + 1 && style.levels === undefined) eastAsianPieces.add(segs[placedFrom])
     return true
   }
 
@@ -1081,7 +1114,6 @@ function layoutParagraph(
   const source: LogicalTextSource = opts.source?.source ?? { text: ownText }
   const sourceBase = opts.source?.start ?? 0
   const resume = opts.resume
-  let firstLine = !resume
   let imagesSeen = 0
 
   for (let i = 0; i < tokens.length; i++) {
@@ -1105,7 +1137,7 @@ function layoutParagraph(
       refreshBand()
       // The package laid the equation out across the full column. Beside a float the band is narrower: a line that
       // does not fit there goes below the float (bounded: the bands end with the float).
-      const banded = () => lineX !== contentX || lineUsable !== fullUsable
+      const banded = () => lineX !== contentX || lineUsable !== openUsable()
       for (let guard = 0; banded() && token.math.width > lineUsable && guard < 10_000; guard++) {
         y += Math.max(1, lineHeightEstimate())
         refreshBand()
@@ -1182,6 +1214,8 @@ function layoutParagraph(
     }
     // text: split into words on spaces. Offsets count source characters: a soft hyphen is not one.
     let word = ''
+    /** The last character of `word`, kept apart: reading it back from a string still being built is slow. */
+    let wordEnd = 0
     let wordAt = 0
     let softHyphens = 0
     for (let c = 0; c < token.text.length; c++) {
@@ -1214,10 +1248,11 @@ function layoutParagraph(
       } else {
         // East Asian text has no spaces: a line may end between two of its characters (`breaksBetween`).
         const code = ch.charCodeAt(0)
-        if (word && !(code >= 0xdc00 && code <= 0xdfff)) {
-          const lastUnit = word.charCodeAt(word.length - 1)
-          const before = word.codePointAt(word.length - (word.length > 1 && lastUnit >= 0xdc00 && lastUnit <= 0xdfff ? 2 : 1))!
-          if (breaksBetween(before, token.text.codePointAt(c)!, kinsoku)) {
+        const low = code >= 0xdc00 && code <= 0xdfff
+        const cp = low ? 0 : code >= 0xd800 && code <= 0xdbff ? token.text.codePointAt(c)! : code
+        // (two characters below the dashes never have a break between them: most of a Latin text)
+        if (word && !low && (cp >= 0x2014 || wordEnd >= 0x2014)) {
+          if (breaksBetween(wordEnd, cp, kinsoku)) {
             if (!pushWord(word, token.run, token.style, wordAt)) {
               flush(false)
               firstLine = false
@@ -1228,6 +1263,7 @@ function layoutParagraph(
         }
         if (!word) wordAt = at
         word += ch
+        if (!low) wordEnd = cp
         if (ch === '\u00AD') softHyphens++
       }
     }
@@ -1597,51 +1633,57 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           // paragraph's own text (and everything after it) can wrap around them.
           // They stay on the page where the anchor starts, even if the text
           // itself flows onward; paragraph/line-relative anchors use this y.
-          for (const image of para.images ?? []) {
-            if (!image.floating) continue
-            const w = emuToPx(image.widthEmu)
-            const h = emuToPx(image.heightEmu)
-            if (w <= 0 || h <= 0) continue
-            const place = resolveFloating(image, { pageWidthPx: widthPx, pageHeightPx: heightPx, contentX, contentWidth, flowY: y, m })
-            page.images.push({
-              xPx: place.x,
-              yPx: place.y,
-              widthPx: w,
-              heightPx: h,
-              imageIndex: imageIndex.get(image) ?? -1,
-              drawing: image.drawing, chartFallback: image.chartFallback,
-              floating: floatingBox(image.floating)
+          /** Places the paragraph's floating pictures on the current page at `y`, then lays its lines out beside them. */
+          const placeAndLay = () => {
+            for (const image of para.images ?? []) {
+              if (!image.floating) continue
+              const w = emuToPx(image.widthEmu)
+              const h = emuToPx(image.heightEmu)
+              if (w <= 0 || h <= 0) continue
+              const place = resolveFloating(image, { pageWidthPx: widthPx, pageHeightPx: heightPx, contentX, contentWidth, flowY: y, m })
+              page.images.push({
+                xPx: place.x,
+                yPx: place.y,
+                widthPx: w,
+                heightPx: h,
+                imageIndex: imageIndex.get(image) ?? -1,
+                drawing: image.drawing, chartFallback: image.chartFallback,
+                floating: floatingBox(image.floating)
+              })
+            }
+            return layoutParagraph(para, measure, {
+              contentX,
+              contentWidth,
+              startY: y,
+              defaults,
+              // body text flows beside floating objects that wrap square/tight
+              floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
+              clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
+              floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
+              math,
+              ...(partsSource ? { source: { source: partsSource, start: sourceAt } } : {})
             })
           }
-          const { lines, endY, sourceEnd } = layoutParagraph(para, measure, {
-            contentX,
-            contentWidth,
-            startY: y,
-            defaults,
-            // body text flows beside floating objects that wrap square/tight
-            floatBands: (top, bottom) => freeBandsFor(page.images, top, bottom, contentX, contentWidth),
-            clearBelow: (top, bottom) => clearOfTopAndBottom(page.images, top, bottom),
-            floatEdge: (top, bottom) => nextWrapEdge(page.images, top, bottom),
-            math,
-            ...(partsSource ? { source: { source: partsSource, start: sourceAt } } : {})
-          })
-          sourceAt = sourceEnd
-          // Lines carry absolute y measured from the section start. Any line
-          // past contentBottom rolls onto a fresh page, rebased to the top
-          // margin; the same shift applies to the paragraph's remaining lines
-          // and to the running flow position.
-          let shift = 0
-          // `w:widowControl` (on unless turned off): the paragraph's first line never ends a page alone, nor does its
-          // last line start one. The rows (lines at one top) by their first line's index.
-          const rowStarts = para.widowControl === false ? [] : lines.flatMap((line, k) => k === 0 || lines[k - 1].yPx !== line.yPx ? [k] : [])
+          const hadAny = pageHasAny()
+          const imagesBefore = page.images.length
+          let laid = placeAndLay()
+          /** The rows of the laid lines (lines at one top beside a float), by their first line's index. */
+          const rowStartsOf = (all: LineBox[]) => all.flatMap((line, k) => k === 0 || all[k - 1].yPx !== line.yPx ? [k] : [])
+          let rowStarts = rowStartsOf(laid.lines)
+          /** Whether the row does not fit on the page when moved by `by`: below the body's bottom, or without room for its footnotes. */
           const rowOverflows = (row: number, by: number): boolean => {
-            const end = rowStarts[row + 1] ?? lines.length
+            const end = rowStarts[row + 1] ?? laid.lines.length
             let bottom = 0
-            for (let k = rowStarts[row]; k < end; k++) bottom = Math.max(bottom, lines[k].yPx + lines[k].heightPx)
-            return bottom + by > bodyBottom()
+            for (let k = rowStarts[row]; k < end; k++) bottom = Math.max(bottom, laid.lines[k].yPx + laid.lines[k].heightPx)
+            if (bottom + by > bodyBottom()) return true
+            const ids = flow ? footnoteIds(laid.lines.slice(rowStarts[row], end)) : []
+            return ids.length > 0 && !flow!.fits(ids, bottom + by)
           }
+          // `w:widowControl` (on unless turned off): the paragraph's first line never ends a page alone, nor does its
+          // last line start one.
           /** Whether breaking the page after the row that starts at line `at` would leave one line alone on either side. */
           const leavesLineAlone = (at: number, by: number): boolean => {
+            if (para.widowControl === false) return false
             const rows = rowStarts.length, row = rowStarts.indexOf(at)
             if (rows < 2 || row < 0) return false
             // the first line alone at the foot of the page; of three lines, the last alone at the top of the next
@@ -1649,6 +1691,23 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
             // the last line alone at the top of the next page: the line before it goes with it
             return row === rows - 2 && rowOverflows(rows - 1, by)
           }
+          // A paragraph that moves to the next page whole takes its floating pictures along: they are placed there and
+          // its lines laid out again beside them (the pictures were placed first, on the page the paragraph left).
+          let settled = false
+          if (hadAny && !closedBySplit && laid.lines.length > 0 && para.images?.some(image => image.floating) && (rowOverflows(0, 0) || leavesLineAlone(0, 0))) {
+            page.images.length = imagesBefore
+            commitPage()
+            laid = placeAndLay()
+            rowStarts = rowStartsOf(laid.lines)
+            settled = true
+          }
+          const { lines, endY, sourceEnd } = laid
+          sourceAt = sourceEnd
+          // Lines carry absolute y measured from the section start. Any line
+          // past contentBottom rolls onto a fresh page, rebased to the top
+          // margin; the same shift applies to the paragraph's remaining lines
+          // and to the running flow position.
+          let shift = 0
           // The row's footnote references, the index after its last line, and its bottom.
           let rowIds: number[] = []
           let rowEnd = 0
@@ -1668,7 +1727,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               rowIds = flow ? footnoteIds(lines.slice(i, rowEnd)) : []
               // A line with references stays only with room for its notes (rules 3 and 5). The new page may start with
               // continued notes, so the row is checked again there; a page without footnote units takes it.
-              while (pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
+              while (!(settled && i === 0) && pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
                 commitPage()
                 shift = contentTop - line.yPx
                 if (!flow?.hasUnits()) break
@@ -2703,8 +2762,15 @@ export function renderPages(
             if (record && itemSource) record(markerText, markerX, baseline, measure(markerText, markerStyle), undefined, itemSource)
             else drawText(markerText, markerStyle, markerX, baseline, line.bidi)
           }
+          let previous: Segment | undefined
           for (const seg of line.segs) {
             const decorated = !!(seg.run.underline || seg.run.strike)
+            // The gap before this piece (East Asian text beside Latin) carries a highlight or a line that both sides have.
+            const before = previous
+            previous = seg
+            const gapBefore = seg.gapBeforePx && before && !line.bidi ? seg.gapBeforePx : 0
+            const highlightGap = gapBefore && before!.run.highlight === seg.run.highlight ? gapBefore : 0
+            const lineGap = gapBefore && !!before!.run.underline === !!seg.run.underline && !!before!.run.strike === !!seg.run.strike && before!.style.fontSizePt === seg.style.fontSizePt && before!.run.color === seg.run.color ? gapBefore : 0
             if (stretch && !decorated) { stretch = false; decorate?.(false) }
             if (decorated) { stretch = true; decorate?.('text') }
             const fontCssStr = fontCss(seg.style, resolveFamily)
@@ -2747,7 +2813,7 @@ export function renderPages(
             if (seg.run.highlight) {
               const hl = HIGHLIGHT_CSS[seg.run.highlight] ?? seg.run.highlight
               ctx.fillStyle = hl
-              ctx.fillRect(segX, line.yPx, seg.widthPx, line.heightPx)
+              ctx.fillRect(segX - highlightGap, line.yPx, seg.widthPx + highlightGap, line.heightPx)
             }
             const runColor = seg.math ? seg.mathColor : seg.run.color
             const color = runColor ? resolveColor(runColor) : '#000000'
@@ -2784,7 +2850,7 @@ export function renderPages(
               ctx.lineWidth = Math.max(1, seg.style.fontSizePt * 0.06)
               ctx.beginPath()
               const yy = seg.run.underline ? baseline + vertDy + seg.style.fontSizePt * 0.15 : baseline + vertDy - seg.style.fontSizePt * 0.3
-              ctx.moveTo(segX, yy)
+              ctx.moveTo(segX - lineGap, yy)
               ctx.lineTo(segX + seg.widthPx, yy)
               ctx.stroke()
             }

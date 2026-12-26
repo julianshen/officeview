@@ -93,6 +93,26 @@ describe('odt detection and paragraphs', () => {
   })
 })
 
+describe('ODT: the East Asian layout settings and widow control', () => {
+  test('a style turns each on or off; a style that says nothing has no widow control', async () => {
+    const style = (name: string, props: string) => `<style:style style:name="${name}" style:family="paragraph"><style:paragraph-properties ${props}/></style:style>`
+    const doc = await odtDoc({
+      extraCommonStyles: style('On', 'fo:widows="2" fo:orphans="2" style:text-autospace="ideograph-alpha" style:punctuation-wrap="hanging" style:line-break="strict"')
+        + style('Off', 'fo:widows="0" fo:orphans="0" style:text-autospace="none" style:punctuation-wrap="simple" style:line-break="normal"')
+        + style('Plain', 'fo:text-align="start"')
+        + '<style:style style:name="Child" style:family="paragraph" style:parent-style-name="On"/>',
+      paras: ['On', 'Off', 'Plain', 'Child'].map(name => ({ runs: [{ text: name }], style: name })),
+    })
+    const read = doc.sections[0].paragraphs.map(p => [p.widowControl, p.autoSpaceDE, p.autoSpaceDN, p.overflowPunct, p.kinsoku])
+    expect(read).toEqual([
+      [true, undefined, undefined, undefined, undefined],
+      [false, false, false, false, false],
+      [false, undefined, undefined, undefined, undefined],
+      [true, undefined, undefined, undefined, undefined],
+    ])
+  })
+})
+
 describe('visual review #16: ODT heading styles', () => {
   test('a Writer Heading 1 paragraph is bold and 130% of the 14pt Heading size', async () => {
     const doc = await odtDoc({
