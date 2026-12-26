@@ -4,6 +4,10 @@
  * PDF at 288 dpi): the equation counts as a run in the math font (its hhea gap + ascender above, descender below),
  * its ink adds the font's MathLeading above and nothing below. Each case is a reference line, the equation's line and
  * a reference line; the numbers are Word's baseline distances in pt.
+ *
+ * The fractions and the integral with limits were captured again on 2026-12-25, at 10, 12, 24 and 48 pt (Word for
+ * Mac's PDF, positions read from the file, which rounds them to 0.24 pt, so a distance can be 0.24 pt off either way).
+ * Two of their first 12 pt numbers (15.25 above the bare fraction, 15.5 below the integral) were up to 0.6 pt off (issue 163).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +22,8 @@ import { parseDocx } from '../src/docx/parse'
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', M = 'http://schemas.openxmlformats.org/officeDocument/2006/math'
 const RPR = '<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/></w:rPr>'
 const PPR = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${RPR}</w:pPr>`
+/** The same markup with every run at another text size. */
+const atSize = (xml: string, pt: number) => xml.split('<w:sz w:val="24"/>').join(`<w:sz w:val="${pt * 2}"/>`)
 const t = (s: string) => `<w:r>${RPR}<w:t xml:space="preserve">${s}</w:t></w:r>`
 const mr = (s: string) => `<m:r>${RPR}<m:t>${s}</m:t></m:r>`
 const p = (...xs: string[]) => `<w:p>${PPR}${xs.join('')}</w:p>`
@@ -29,8 +35,8 @@ const TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xml
 const RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
 
 /** Baseline distances, in pt, from the reference line to the equation's line and from it to the next reference line. */
-async function pitches(equation: string): Promise<[number, number]> {
-  const body = p(t('H reference line')) + p(t('H '), `<m:oMath>${equation}</m:oMath>`, t(' H')) + p(t('H reference line'))
+async function pitches(equation: string, sizePt = 12): Promise<[number, number]> {
+  const body = atSize(p(t('H reference line')) + p(t('H '), `<m:oMath>${equation}</m:oMath>`, t(' H')) + p(t('H reference line')), sizePt)
   const zip = new JSZip()
   zip.file('[Content_Types].xml', TYPES)
   zip.file('_rels/.rels', RELS)
@@ -44,24 +50,44 @@ async function pitches(equation: string): Promise<[number, number]> {
 const near = (ours: number, word: number, tolerance = 0.35) => expect(Math.abs(ours - word), `ours ${ours.toFixed(2)} pt, Word ${word} pt`).toBeLessThan(tolerance)
 
 describe('a line holding an inline equation, as Word sets it', () => {
-  // The last number is the tolerance in pt where it is not 0.35: the integral's and the bare fraction's own ink differs
-  // from Word's by up to half a point (the equation's geometry, not the line rule).
-  const cases: Array<[string, string, number, number, number?]> = [
+  const fraction = frac(mr('a'), mr('b')), inParens = `<m:d><m:e>${fraction}</m:e></m:d>`
+  const integral = nary('∫', mr('0'), mr('1'), mr('x'))
+  const cases: Array<[string, string, number, number]> = [
     ['a plain letter', mr('x'), 14.75, 14.0],
     ['a subscript', sub(mr('x'), mr('i')), 14.75, 14.0],
     ['a superscript', sup(mr('x'), mr('2')), 14.75, 14.0],
     ['a superscript on a capital', sup(mr('H'), mr('2')), 15.0, 14.0],
-    ['an integral with limits', nary('∫', mr('0'), mr('1'), mr('x')), 16.0, 15.5, 0.55],
-    ['a fraction', frac(mr('a'), mr('b')), 15.25, 18.25, 0.55],
-    ['a fraction in parentheses', `<m:d><m:e>${frac(mr('a'), mr('b'))}</m:e></m:d>`, 16.0, 18.25],
+    ['an integral with limits', integral, 15.84, 15.84],
+    ['a fraction', fraction, 15.84, 18.24],
+    ['a fraction in parentheses', inParens, 16.0, 18.25],
     ['a capital under a bar', `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${mr('H')}</m:e></m:bar>`, 16.0, 14.25],
     ['a limit', `<m:limLow><m:e>${mr('lim')}</m:e><m:lim>${mr('x→0')}</m:lim></m:limLow>`, 14.75, 19.25],
   ]
-  for (const [name, equation, above, below, tolerance] of cases) {
+  for (const [name, equation, above, below] of cases) {
     it(`${name}: ${above} pt down to it, ${below} pt on to the next line`, async () => {
       const [a, b] = await pitches(equation)
-      near(a, above, tolerance)
-      near(b, below, tolerance)
+      near(a, above)
+      near(b, below)
+    }, 60_000)
+  }
+
+  const sizes: Array<[string, string, number, number, number]> = [
+    ['a fraction', fraction, 10, 12.96, 15.36],
+    ['a fraction', fraction, 24, 31.44, 36.48],
+    ['a fraction', fraction, 48, 62.88, 73.44],
+    ['a fraction in parentheses', inParens, 10, 13.2, 15.36],
+    ['a fraction in parentheses', inParens, 24, 32.16, 36.72],
+    ['a fraction in parentheses', inParens, 48, 64.08, 73.44],
+    ['an integral with limits', integral, 10, 13.44, 13.2],
+    ['an integral with limits', integral, 24, 31.92, 31.68],
+    ['an integral with limits', integral, 48, 63.84, 63.6],
+  ]
+  for (const [name, equation, size, above, below] of sizes) {
+    it(`${name} at ${size} pt: ${above} pt down to it, ${below} pt on to the next line`, async () => {
+      const [a, b] = await pitches(equation, size)
+      // 0.35 pt, or 1% of the text size where that is more
+      near(a, above, Math.max(0.35, size / 100))
+      near(b, below, Math.max(0.35, size / 100))
     }, 60_000)
   }
 })

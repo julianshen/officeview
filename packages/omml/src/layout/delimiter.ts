@@ -11,8 +11,8 @@ type Delim = Extract<MathNode, { kind: 'd' }>
 
 /** Measured in Word 16.115 (STIX Two Math, 12 pt): a variant is kept until the content is 6/5 of it… */
 const DELIMITER_FACTOR = 5 / 6
-/** …or more than 5 pt taller than it. */
-const DELIMITER_SHORTFALL_TWIPS = 100
+/** …or taller than it by more than this many em: 5 pt at 12 pt. Word keeps the same variant from 10 to 48 pt, so it grows with the text. */
+const DELIMITER_SHORTFALL_EM = 5 / 12
 
 export function delimiter(engine: Layout, node: Delim, style: Style): Box {
   const ctx = engine.ctx
@@ -28,9 +28,9 @@ export function delimiter(engine: Layout, node: Delim, style: Style): Box {
     if (!node.grow || !ctx.font.verticalConstruction(glyph)) return { box: ctx.glyphBox(glyph, style), stretchy: false }
     if (node.shp === 'match') return { box: ctx.stretched(glyph, 'vertical', ascent + descent, style), stretchy: true }
     // Symmetric about the axis, the fence may fall short of the content as in Word (and TeX): it covers the larger of
-    // DELIMITER_FACTOR of the symmetric extent and that extent less DELIMITER_SHORTFALL_TWIPS.
+    // DELIMITER_FACTOR of the symmetric extent and that extent less DELIMITER_SHORTFALL_EM.
     const full = 2 * Math.max(ascent - axis, descent + axis)
-    const target = Math.max(full * DELIMITER_FACTOR, full - ctx.twips(DELIMITER_SHORTFALL_TWIPS))
+    const target = Math.max(full * DELIMITER_FACTOR, full - DELIMITER_SHORTFALL_EM * ctx.scale(style) * ctx.font.unitsPerEm)
     return { box: ctx.stretched(glyph, 'vertical', target, style), stretchy: true }
   }
   /** Baseline offset (y down) that centres a stretched fence on the axis, or on the content for `match`. */

@@ -21,12 +21,13 @@ describe('delimiter', () => {
     expect(glyphs[glyphs.length - 1]).toBe(glyphOf(0x29))
   })
 
-  it('a fraction inside makes the delimiters grow to cover it, symmetric about the axis', () => {
+  it('a fraction inside makes the delimiters grow with it, symmetric about the axis', () => {
     const b = box(d([tall]), { display: true })
     const open = part(b, '0:d.open'), content = part(b, '0:d.items.0')
     const axis = k('AxisHeight')
     const half = Math.max(content.ascent - axis, content.descent + axis)
-    expect(open.ascent + open.descent).toBeGreaterThanOrEqual(2 * half - 1e-6)
+    // Less the shortfall Word allows (layout-delimiter-shortfall.test.ts): 5/6 of the extent, or 5/12 em less.
+    expect(open.ascent + open.descent).toBeGreaterThanOrEqual(Math.max(2 * half * 5 / 6, 2 * half - 5000 / 12) - 1e-6)
     expect((top(open) + bottom(open)) / 2).toBeCloseTo(-axis, 6)
     expect(open.ascent + open.descent).toBeGreaterThan(part(box(d([r('a')])), '0:d.open').ascent)
   })
@@ -53,9 +54,9 @@ describe('delimiter', () => {
     expect(sep.x).toBeGreaterThanOrEqual(part(b, '0:d.items.0').x + part(b, '0:d.items.0').width - 1e-9)
     expect(sep.x + sep.width).toBeLessThanOrEqual(part(b, '0:d.items.1').x + 1e-9)
     // Each fence picks its own first variant that covers the shared target, so sizes differ by glyph. The target is
-    // the symmetric extent less the shortfall Word allows (layout-delimiter-shortfall.test.ts): 5/6 of it, or 5 pt less.
+    // the symmetric extent less the shortfall Word allows (layout-delimiter-shortfall.test.ts): 5/6 of it, or 5/12 em less.
     const full = 2 * Math.max(content.ascent - axis, content.descent + axis)
-    expect(sep.ascent + sep.descent).toBeGreaterThanOrEqual(Math.max(full * 5 / 6, full - 5) - 1e-6)
+    expect(sep.ascent + sep.descent).toBeGreaterThanOrEqual(Math.max(full * 5 / 6, full - 5000 / 12) - 1e-6)
     expect((top(sep) + bottom(sep)) / 2).toBeCloseTo(-axis, 6)
   })
 

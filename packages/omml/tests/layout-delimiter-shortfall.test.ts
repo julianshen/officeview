@@ -2,6 +2,8 @@
  * Growing delimiters fall short of their content as Word 16.115 sets them (STIX Two Math, 12 pt, PDF at 288 dpi,
  * a sweep of two-row matrices with exact row pitch): the delimiter must cover the larger of 5/6 of the symmetric
  * target and the target less 5 pt. The first glyph variant that tall is used, else an assembly of exactly that size.
+ * The 5 pt belong to 12 pt text: a second capture (2026-12-25, inline a/b in parentheses at 10, 12, 24 and 48 pt) has
+ * the same variant at every size, so the shortfall grows with the text.
  */
 import { describe, expect, it } from 'vitest'
 import { box, part, r } from './helpers/layout'
@@ -39,6 +41,16 @@ describe('delimiter shortfall as Word sets it', () => {
   it('past the largest variant the assembly is the target less 5 pt (Word: 48.0 for four rows, 78.0 for six)', () => {
     expect(paren(rows(4))).toBeCloseTo(48, 0)
     expect(paren(rows(6))).toBeCloseTo(78, 0)
+  })
+
+  it.each([10, 12, 24, 48])('an inline fraction takes the same variant at %i pt (Word: 1.41 to 1.43 em)', size => {
+    const p = part(box(d(frac(r('a'), r('b'))), { fontSize: size }), '0:d.open')
+    expect((p.ascent + p.descent) / size).toBeCloseTo(1.427, 2)
+  })
+
+  it('past the largest variant the shortfall still grows with the text', () => {
+    const at = (size: number) => { const p = part(box(d(rows(6)), { display: true, fontSize: size }), '0:d.open'); return (p.ascent + p.descent) / size }
+    expect(at(48)).toBeCloseTo(at(12), 6)
   })
 
   it('a display fraction takes the 22.9 pt variant (Word: 23.0)', () => {
