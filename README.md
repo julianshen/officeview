@@ -1202,6 +1202,27 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
 
+**Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
+
+```vb
+Sub PostBatch()
+    Dim n As Long
+    Dim cell As Range
+    Dim total As Currency
+    n = Range("A1").CurrentRegion.Rows.Count - 1
+    If n > 0 Then
+        For Each cell In Range("A1").Offset(1, 0).Resize(n, 1)
+            total = total + CCur(cell.Value2)
+        Next cell
+    End If
+    Range("C2").Value2 = total
+End Sub
+```
+
+`Offset(rows, columns)` moves a rectangle and `Resize(rows, columns)` changes its size from the top left. Both arguments must be Longs. Sizes must be positive. Use `.Count`, `.Rows.Count` or `.Columns.Count` to measure a result. Every step must stay inside the worksheet.
+
+`ActiveSheet.UsedRange` spans the recorded cells and view edits, including cleared cells. An empty sheet returns A1. This can differ from desktop Excel's historical formatting extent. `CurrentRegion` starts at one occupied cell and grows to blank boundaries, including diagonal neighbors. Regions and iterations are limited to 4,096 cells. Ambiguous blank text and unavailable values stop region discovery. Reset discards all edits.
+
 **Fixed named ranges.** A confirmed procedure can use `Range("Deposits")` to read or update a named rectangle. A reviewed chain can total it with `SUM(Deposits)` and use a named single cell in `Fee(B2,FeeRate)`. The VBA function receives the numeric value. The name must refer to an absolute address such as `Data!$A$2:$A$4` on the selected worksheet or the worksheet specified by the procedure.
 
 Defined names at workbook or worksheet scope must be unique across the workbook, ignoring case. Use up to 64 ASCII letters, digits or underscores, starting with a letter or underscore. Cell-like names, hidden names, table collisions, relative addresses, computed definitions and external references are unsupported. More than 256 definitions, including print areas, disables named ranges for these actions. Deploy the viewer and worker together. Older workers reject procedure requests containing names.

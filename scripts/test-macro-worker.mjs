@@ -1,4 +1,5 @@
 import { rangeChecks } from './vba-range-checks.mjs'
+import { navigationChecks } from './vba-navigation-checks.mjs'
 import { namedChecks } from './vba-named-checks.mjs'
 import { chainChecks } from './vba-chain-checks.mjs'
 import { bulkChecks } from './vba-bulk-checks.mjs'
@@ -132,6 +133,7 @@ try {
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await rangeChecks(check)
   await namedChecks(check)
+  await navigationChecks(check)
   await chainChecks(check)
   await bulkChecks(check, sub)
   await collectionChecks(check, sub)
