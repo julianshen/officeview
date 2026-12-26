@@ -228,7 +228,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 112)
+  assert.equal(workflows.length, 116)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -238,7 +238,7 @@ try {
     }
   }
   for (const { id, entry, target, input, expected } of workflows) {
-    const chain = id.startsWith('F13-') || id.startsWith('F14-')
+    const chain = /^F1[345]-/.test(id)
     await switchTo(id)
     await button('Choose a macro').waitFor()
     await cell(2).waitFor({ state: 'attached' })
@@ -255,7 +255,11 @@ try {
         await button('Review formula chain').click()
         const review = await page.getByLabel('Manual Excel macros').innerText()
         assert.ok(review.includes('Output ' + target.cell))
-        assert.match(review, id.startsWith('F13-') ? /C2, D2, E2/ : /B2, C2, D2/)
+        if (id.startsWith('F15-')) {
+          assert.match(review, /Read-only inputs: A2:A4/)
+          assert.match(review, /1,024 cells per range/)
+          assert.match(review, /Updates these formula cells together in this view: C2\./)
+        } else assert.match(review, id.startsWith('F13-') ? /C2, D2, E2/ : /B2, C2, D2/)
         assert.match(review, /100,000 steps/)
       } else await menu.selectOption({ label: 'Book.' + entry })
     }
@@ -268,7 +272,7 @@ try {
         id === 'B7-ordinary' || id === 'F7-10' || id === 'B8-cents' || id === 'F8-seven' ||
         id === 'B9-cents' || id === 'F9-four' || id === 'B10-leap-jan31' || id === 'F10-leap-span' ||
         id === 'B11-system-1904' || id === 'F11-system-1904' || id === 'B12-cents' || id === 'F12-boundary' || id === 'B13-ordinary' || id === 'F13-ordinary' ||
-        id === 'B14-ordinary' || id === 'F14-ordinary') {
+        id === 'B14-ordinary' || id === 'F14-ordinary' || id === 'F15-ordinary') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()
@@ -302,6 +306,7 @@ try {
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   console.log('Passed button, UDF, shape, Sub, reset, preflight cancellation, source change, opt-out, copy restrictions, signed, locked, automatic and original bytes')
 } catch (error) {
+  console.error('macro status', await page?.getByLabel('Manual Excel macros').getByRole('status').allTextContents())
   console.error('selection', await page?.locator('[role="gridcell"][aria-selected="true"]').allTextContents())
   console.error((await page?.locator('body').innerText())?.slice(0, 700), requests)
   throw error

@@ -4,6 +4,7 @@ import { currencyLiteral } from './currency'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LocalArrays } from './arrays'
+import { InputOp } from './rangeInputs'
 import { CollectionOp, LOCALS, Program, STACK, STRIDE, Transfer } from './program'
 
 export interface Effects {
@@ -76,6 +77,14 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         continue
       }
       locations[index] = slot
+      if (program.input[a]) {
+        // The chain keeps the snapshot. Its argument slot is never read.
+        if (frame || valueCount <= 0) s.fail('Unsupported', 'range argument', t)
+        values.put(slot, Kind.Missing, 0, t)
+        args++
+        valueCount--
+        continue
+      }
       if (valueCount > 0) {
         if (!frame && type === Kind.Date)
           values.put(slot, Kind.Date, values.worksheetDate(values.number(args++, t), t), t)
@@ -96,6 +105,43 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     }
     pc = s.next[proc]
   }
+  // Whole numbers are Long, as in reads through the workbook adapter.
+  function snapshot(id: number, slot: number, t: number) {
+    const { inputs } = program, index = program.input[id] - 1
+    if (!inputs || frame) return s.fail('Unsupported', 'range argument', t)
+    const rows = inputs.rows(index), cols = inputs.cols(index)
+    let offset = 0
+    switch (s.flags[id]) {
+      case InputOp.Rows: return values.put(slot, Kind.Long, rows, t)
+      case InputOp.Columns: return values.put(slot, Kind.Long, cols, t)
+      case InputOp.Count: return values.put(slot, Kind.Long, rows * cols, t)
+      case InputOp.Single:
+        if (rows !== 1 || cols !== 1) s.fail('Unsupported', 'array read', t)
+        break
+      case InputOp.Cell: {
+        if (values.type[slot] !== Kind.Long || values.type[slot + 1] !== Kind.Long) s.fail('Unsupported', 'range index', t)
+        const row = values.value[slot], col = values.value[slot + 1]
+        if (row < 1 || row > rows || col < 1 || col > cols) s.fail('Protection', 'range bounds', t)
+        offset = (row - 1) * cols + col - 1
+        break
+      }
+      case InputOp.Current:
+        offset = values.number(local(program.slot[id]), t)
+        break
+      default: s.fail('Unsupported', 'range operation', t)
+    }
+    const n = inputs.value(index, offset)
+    values.put(slot, (n | 0) === n ? Kind.Long : Kind.Double, n, t)
+  }
+  // The control variable has no readable value, so its slot holds the offset.
+  function visit(start: number, index: number, t: number) {
+    const { inputs } = program, input = program.input[start] - 1
+    if (!inputs || frame) return s.fail('Unsupported', 'range argument', t)
+    s.spend(t)
+    if (index >= inputs.rows(input) * inputs.cols(input)) return false
+    values.put(local(program.slot[start]), Kind.Long, index, t)
+    return true
+  }
   // A counter separate from the control variable survives body assignments.
   function each(start: number, loop: number, index: number, t: number) {
     if (program.collection[start]) {
@@ -113,7 +159,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       return s.next[s.jump[start]]
     }
     const decl = program.array[start]
-    const more = decl ? arrays.visit(frame, decl, index, local(program.slot[start]), t)
+    const more = program.input[start] ? visit(start, index, t)
+      : decl ? arrays.visit(frame, decl, index, local(program.slot[start]), t)
       : effects.advance(start, base, index)
     if (!more) {
       loops[frame]--
@@ -222,7 +269,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         returnPc[frame] = parent
         continue dispatch
       }
-      if (program.collection[id]) {
+      if (program.input[id]) snapshot(id, sp, token)
+      else if (program.collection[id]) {
         const owner = collectionId(program.collection[id])
         switch (s.flags[id]) {
           case CollectionOp.Count: values.put(sp, Kind.Long, collections.count(owner, token), token); break

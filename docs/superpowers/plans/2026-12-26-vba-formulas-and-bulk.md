@@ -57,5 +57,6 @@ Freeze synthetic inputs and expected changes for both tracks before browser
 execution. Check stale dependents, untouched cells, rollback, reset, preflight
 cancellation, byte-identical input and the production worker allowlist.
 Cross-review the host plan and worker independently. Native comparisons are
-still outstanding. Range arguments to custom functions, cross-sheet formula
-graphs, tables, named ranges and larger snapshots require further work.
+still outstanding. [E3](2026-12-26-vba-named-ranges.md) covers fixed named ranges.
+[E4](2026-12-26-vba-range-arguments.md) covers numeric range arguments to
+custom functions. Cross-sheet graphs, tables and larger snapshots remain open.

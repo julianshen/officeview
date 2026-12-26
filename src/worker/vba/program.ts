@@ -1,5 +1,6 @@
 import { currencyLiteral, fromNumber } from './currency'
 import { LIMIT, ParamMode, Syntax, Tag } from './syntax'
+import { InputOp, type RangeInputs } from './rangeInputs'
 import { Kind, numberKind, scalar } from './scalars'
 
 export const STRIDE = 1024
@@ -38,6 +39,9 @@ export class Program {
   readonly array: Int32Array
   // Local, Set, Each and each bound operation point to a Collection declaration.
   readonly collection: Int32Array
+  // One plus the argument position of the Range parameter that a parameter,
+  // Each or bound read uses. The flags of a read hold its InputOp.
+  readonly input: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
   readonly begin: Int32Array
@@ -58,8 +62,10 @@ export class Program {
   private variables = 0
   private elements = 0
   private hasIndexedLocals = false
+  private hasInputs = false
   private last = 0
-  constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
+  constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter,
+    readonly inputs?: RangeInputs) {
     const table = () => s.words(LIMIT.nodes + 1)
     this.reachable = table()
     this.queue = table()
@@ -68,6 +74,7 @@ export class Program {
     this.slot = table()
     this.array = table()
     this.collection = table()
+    this.input = table()
     this.callee = table()
     this.member = table()
     this.begin = table()
@@ -128,7 +135,11 @@ export class Program {
     } else if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
       // Range locals have no scalar representation. Only a bound Each
       // provides coordinates, and only inside its lexical body.
-      if (!this.adapter || this.pure) s.fail('Unsupported', 'range variable', t)
+      if (!this.hasInputs && (!this.adapter || this.pure)) s.fail('Unsupported', 'range variable', t)
+    } else if (s.tag[id] === Tag.Parameter && s.word(s.b[id]) === 'range') {
+      // Only a formula chain supplies snapshots.
+      if (!this.pure || !this.inputs) s.fail('Unsupported', 'range parameter', t)
+      this.hasInputs = true
     } else if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
   }
   // The positive magnitude of the smallest Long is a Double in isolation.
@@ -174,6 +185,8 @@ export class Program {
     const s = this.s
     let param = s.b[proc], values = 0
     for (let i = 0; i < count; i++, param = s.next[param]) {
+      // A Range parameter is always required, so this finds every one.
+      if (s.word(s.b[param]) === 'range') s.fail('Unsupported', 'range argument', s.token[this.args[i]])
       if (s.flags[param] !== ParamMode.ByRef) {
         this.args[values++] = this.args[i]
         continue
@@ -227,9 +240,11 @@ export class Program {
       this.variables = 0
       this.elements = 0
       this.hasIndexedLocals = false
+      this.hasInputs = false
       if (s.c[p]) this.declare(p)
-      for (let a = s.b[p]; a; a = s.next[a]) {
+      for (let a = s.b[p], position = 1; a; a = s.next[a], position++) {
         this.declare(a)
+        if (s.word(s.b[a]) === 'range') this.input[a] = position
         if (s.c[a]) this.checkDefault(a)
       }
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) {
@@ -288,8 +303,10 @@ export class Program {
         else if (this.array[sourceDecl]) this.array[i] = sourceDecl
         else s.fail('Unsupported', 'For Each source', t)
         this.traversals[slot]++
-      } else if (!this.locals[decl]) this.expression(i, source)
-      else s.fail('Unsupported', 'For Each variable', t)
+      } else if (!this.locals[decl]) {
+        this.input[i] = this.snapshot(source)
+        if (!this.input[i]) this.expression(i, source)
+      } else s.fail('Unsupported', 'For Each variable', t)
       this.iterators[variable] = i
     } else if (tag === Tag.Next) {
       const start = s.a[i], source = this.array[start] || this.collection[start]
@@ -377,6 +394,47 @@ export class Program {
     const slot = this.local(s.token[node])
     return slot && !this.locals[this.declarations[slot]] ? this.iterators[slot] : 0
   }
+  // The bare variable a node names, or zero.
+  private bare(node: number) {
+    return this.s.tag[node] === Tag.Name && !this.s.flags[node] ? this.local(this.s.token[node]) : 0
+  }
+  private snapshot(node: number) {
+    return this.hasInputs ? this.input[this.declarations[this.bare(node)]] : 0
+  }
+  // Bind one complete read of a Range parameter or of its For Each cell.
+  // Anything else stays unbound, so a Range is never a value or a target.
+  private read(id: number, argument: (id: number) => void) {
+    const s = this.s, name = s.word(s.token[id]), base = s.a[id]
+    const value = name === 'value' || name === 'value2'
+    const bound = (input: number, op: InputOp) => {
+      this.input[id] = input
+      s.flags[id] = op
+      return true
+    }
+    const slot = this.bare(base)
+    if (slot) {
+      const input = this.input[this.declarations[slot]], each = this.input[this.iterators[slot]]
+      if (input && value) return bound(input, InputOp.Single)
+      if (input && name === 'count') return bound(input, InputOp.Count)
+      if (!each || !value) return false
+      this.slot[id] = slot
+      return bound(each, InputOp.Current)
+    }
+    if (s.tag[base] === Tag.Member && name === 'count') {
+      const input = this.snapshot(s.a[base]), axis = s.word(s.token[base])
+      if (input && axis === 'rows') return bound(input, InputOp.Rows)
+      if (input && axis === 'columns') return bound(input, InputOp.Columns)
+    } else if (s.tag[base] === Tag.Call && value) {
+      const target = s.a[base], row = s.b[base], col = s.next[row]
+      if (s.tag[target] !== Tag.Member || s.word(s.token[target]) !== 'cells' || !row || !col || s.next[col]) return false
+      const input = this.snapshot(s.a[target])
+      if (!input) return false
+      argument(row)
+      argument(col)
+      return bound(input, InputOp.Cell)
+    }
+    return false
+  }
   private expression(stmt: number, root: number, write = false) {
     const { s, todo, args } = this
     let pending = 1
@@ -407,6 +465,8 @@ export class Program {
       } else if (tag === Tag.Binary || tag === Tag.Unary) {
         argument(s.a[id])
         if (tag === Tag.Binary) argument(s.b[id])
+      } else if (this.hasInputs && tag === Tag.Member && !invoke && !(write && id === root) && this.read(id, argument)) {
+        s.spend(t)
       } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name) {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)

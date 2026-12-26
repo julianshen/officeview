@@ -5,6 +5,7 @@ import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
 export type Op =
   | { kind: 'number'; value: number }
   | { kind: 'ref'; index: number }
+  | { kind: 'range'; first: Address; last: Address }
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
 
@@ -12,7 +13,7 @@ export interface Chain {
   cells: { cell: Address; ops: Op[] }[]
 }
 
-export type CellInfo = { formula?: string; value: Value; error?: boolean }
+export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean }
 export type NamedRange = { first: Address; last: Address }
 
 const MAX_DEPTH = 32
@@ -68,6 +69,7 @@ export function planChain(
   read: (cell: Address) => CellInfo | undefined,
   resolve: (name: string) => number | undefined,
   range?: (name: string) => NamedRange | undefined,
+  isRange?: (module: number, name: string, index: number) => boolean,
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -115,16 +117,18 @@ export function planChain(
     }
   }
 
-  function emitCellRef(cell: Address, ops: Op[], depth: number): void {
+  function emitCellRef(cell: Address, ops: Op[], depth: number, rejectDate = false): void {
     const k = cellKey(cell)
+    if (visiting.has(k)) unsupported('formula cycle')
+
+    const info = readCell(cell)
+    if (rejectDate && info?.date) unsupported('date cell')
+
     const existing = plannedIndex.get(k)
     if (existing !== undefined) {
       pushOp(ops, { kind: 'ref', index: existing })
       return
     }
-    if (visiting.has(k)) unsupported('formula cycle')
-
-    const info = readCell(cell)
     if (!info) unsupported('missing input')
     // Formula precedents ignore stale cached errors because they are recomputed.
     if (info.formula !== undefined) {
@@ -266,6 +270,74 @@ export function planChain(
       return src.slice(start, pos)
     }
 
+    function parseRectRef(context: 'SUM' | 'range'): { r0: number; r1: number; c0: number; c1: number } {
+      const ch = peek()
+      if (ch === "'" || ch === '[' || ch === ']') unsupported('external reference')
+      if (ch === '' || ch === ',' || ch === ')') unsupported(`${context} argument`)
+
+      const firstToken = parseRefToken()
+      if (!firstToken) unsupported(`${context} argument`)
+      if (peek() === '!') unsupported('external reference')
+
+      const firstAddr = parseA1OnSheet(firstToken, sheet)
+      if (firstAddr) {
+        let r0 = firstAddr.row
+        let r1 = firstAddr.row
+        let c0 = firstAddr.col
+        let c1 = firstAddr.col
+
+        if (peek() === ':') {
+          pos++
+          const nextCh = peek()
+          if (nextCh === "'" || nextCh === '[' || nextCh === ']') unsupported('external reference')
+          const secondToken = parseRefToken()
+          if (!secondToken) unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
+          if (peek() === '!') unsupported('external reference')
+          const secondAddr = parseA1OnSheet(secondToken, sheet)
+          if (!secondAddr) unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
+          r0 = Math.min(firstAddr.row, secondAddr.row)
+          r1 = Math.max(firstAddr.row, secondAddr.row)
+          c0 = Math.min(firstAddr.col, secondAddr.col)
+          c1 = Math.max(firstAddr.col, secondAddr.col)
+        }
+
+        const sep = peek()
+        if (sep !== ',' && sep !== ')') unsupported(`${context} argument`)
+        return { r0, r1, c0, c1 }
+      }
+
+      const afterFirst = peek()
+      if (afterFirst === ':') unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
+      if (afterFirst === '[' || afterFirst === ']') unsupported('external reference')
+      if (afterFirst !== ',' && afterFirst !== ')') unsupported(`${context} argument`)
+      const named = resolveNamedRange(firstToken, sheet)
+      if (!named) unsupported(`${context} reference`)
+      return {
+        r0: named.first.row,
+        r1: named.last.row,
+        c0: named.first.col,
+        c1: named.last.col,
+      }
+    }
+
+    function parseRangeArg(depth: number): void {
+      const { r0, r1, c0, c1 } = parseRectRef('range')
+      const area = (r1 - r0 + 1) * (c1 - c0 + 1)
+      if (area > chainLimits.rangeCells) limit('range cells')
+      if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
+
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          emitCellRef({ sheet, row: r, col: c }, ops, depth, true)
+        }
+      }
+      pushOp(ops, {
+        kind: 'range',
+        first: { sheet, row: r0, col: c0 },
+        last: { sheet, row: r1, col: c1 },
+      })
+    }
+
     function parseSum(depth: number): void {
       // '(' already consumed.
       if (depth > MAX_DEPTH) limit('recursion depth')
@@ -274,55 +346,7 @@ export function planChain(
       let termCount = 0
       while (true) {
         if (++argCount > chainLimits.args) limit('call arguments')
-        const ch = peek()
-        if (ch === "'" || ch === '[' || ch === ']') unsupported('external reference')
-        if (ch === '' || ch === ',' || ch === ')') unsupported('SUM argument')
-
-        const firstToken = parseRefToken()
-        if (!firstToken) unsupported('SUM argument')
-        if (peek() === '!') unsupported('external reference')
-
-        let r0: number
-        let r1: number
-        let c0: number
-        let c1: number
-
-        const firstAddr = parseA1OnSheet(firstToken, sheet)
-        if (firstAddr) {
-          r0 = firstAddr.row
-          r1 = firstAddr.row
-          c0 = firstAddr.col
-          c1 = firstAddr.col
-
-          if (peek() === ':') {
-            pos++
-            const nextCh = peek()
-            if (nextCh === "'" || nextCh === '[' || nextCh === ']') unsupported('external reference')
-            const secondToken = parseRefToken()
-            if (!secondToken) unsupported('SUM range')
-            if (peek() === '!') unsupported('external reference')
-            const secondAddr = parseA1OnSheet(secondToken, sheet)
-            if (!secondAddr) unsupported('SUM range')
-            r0 = Math.min(firstAddr.row, secondAddr.row)
-            r1 = Math.max(firstAddr.row, secondAddr.row)
-            c0 = Math.min(firstAddr.col, secondAddr.col)
-            c1 = Math.max(firstAddr.col, secondAddr.col)
-          }
-        } else {
-          const afterFirst = peek()
-          if (afterFirst === ':') unsupported('SUM range')
-          if (afterFirst === '[' || afterFirst === ']') unsupported('external reference')
-          if (afterFirst !== ',' && afterFirst !== ')') unsupported('SUM argument')
-          const named = resolveNamedRange(firstToken, sheet)
-          if (!named) unsupported('SUM reference')
-          r0 = named.first.row
-          r1 = named.last.row
-          c0 = named.first.col
-          c1 = named.last.col
-        }
-
-        const sep = peek()
-        if (sep !== ',' && sep !== ')') unsupported('SUM argument')
+        const { r0, r1, c0, c1 } = parseRectRef('SUM')
 
         const area = (r1 - r0 + 1) * (c1 - c0 + 1)
         const neededOps = termCount === 0 ? 2 * area - 1 : 2 * area
@@ -336,6 +360,7 @@ export function planChain(
           }
         }
 
+        const sep = peek()
         if (sep === ',') {
           pos++
           if (peek() === ')') unsupported('SUM argument')
@@ -363,10 +388,15 @@ export function planChain(
       let argc = 0
       if (peek() !== ')') {
         while (true) {
+          const argIndex = argc
           if (++argc > chainLimits.args) limit('call arguments')
           const ch = peek()
           if (ch === ',' || ch === ')' || ch === '') unsupported('missing argument')
-          parseAdditive(depth)
+          if (isRange?.(mod, name, argIndex)) {
+            parseRangeArg(depth)
+          } else {
+            parseAdditive(depth)
+          }
           const sep = peek()
           if (sep === ',') {
             pos++

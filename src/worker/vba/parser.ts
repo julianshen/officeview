@@ -225,7 +225,9 @@ export class Parser {
         if (!byVal) this.eat('byref')
         const param = this.name()
         if (this.word() === '(') s.fail('Unsupported', 'array parameter', this.t)
-        const type = this.scalar()
+        // A formula passes a public function a read-only snapshot. Nothing
+        // else can supply a Range, so no other signature may declare one.
+        const type = this.scalar(fn && !hidden && byVal && !optional)
         const id = s.node(Tag.Parameter, param, param, type)
         s.flags[id] = optional ? ParamMode.Optional : byVal ? ParamMode.ByVal : ParamMode.ByRef
         if (optional) {

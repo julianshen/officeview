@@ -1,3 +1,4 @@
+import { rangeChecks } from './vba-range-checks.mjs'
 import { namedChecks } from './vba-named-checks.mjs'
 import { chainChecks } from './vba-chain-checks.mjs'
 import { bulkChecks } from './vba-bulk-checks.mjs'
@@ -46,6 +47,7 @@ document.querySelector('button').onclick = async event => {
             w.write(kind)
             if (kind === 0) w.scalar(arg)
             if (kind === 1) w.write(arg)
+            if (kind === 8) { w.write(arg); w.write(count) }
             if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
           }
         }
@@ -128,6 +130,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await rangeChecks(check)
   await namedChecks(check)
   await chainChecks(check)
   await bulkChecks(check, sub)

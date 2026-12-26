@@ -11,6 +11,7 @@ import { admittedRanges, eligible, supportsChainPrecision } from './admission'
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
 export type Overlay = ReadonlyMap<string, Change>
+export interface ProcedureChoice { index: number; name: string; fn: boolean; rangeArgs?: readonly boolean[] }
 export interface Invocation { name: string; args: Value[]; cell?: Address }
 const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
 const size = (value: Value) => typeof value === 'string' ? new TextEncoder().encode(value).length : 8
@@ -112,14 +113,14 @@ export class WorkbookSnapshot {
 
   // Resolve input cells from the current view. Follow formula text even
   // when an older run left a numeric value or the saved cache was an error.
-  reviewChain(target: Address, overlay: Overlay, choices: readonly { name: string; index: number; fn: boolean }[]) {
+  reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[]) {
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
     const { cells } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
         throw new Error('MacroUnsupportedError (volatile formula)')
-      return { value: change ? change.value : source!.value, formula: source?.formula, error: source?.valueIsError }
+      return { value: change ? change.value : source!.value, formula: source?.formula, error: source?.valueIsError, date: this.dates.has(id) }
     }, name => {
       const id = name.toUpperCase()
       if (name.length > 255 || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
@@ -129,14 +130,24 @@ export class WorkbookSnapshot {
     }, name => {
       const id = name.toUpperCase()
       return this.ranges.find(r => r.first.sheet === target.sheet && r.name === id)
+    }, (module, name, index) => {
+      const id = name.toUpperCase()
+      return !!choices.find(c => c.fn && c.index === module && c.name.toUpperCase() === id)?.rangeArgs?.[index]
     })
+    const address = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
+    const inputs = new Set<string>()
     const functions = new Map<string, { module: number; name: string }>()
     for (const { ops } of cells) for (const op of ops) {
+      if (op.kind === 'range') {
+        const first = address(op.first), last = address(op.last)
+        inputs.add(first === last ? first : first + ':' + last)
+      }
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
-      addresses: cells.map(({ cell }) => columnToLetters(cell.col) + (cell.row + 1)),
+      addresses: cells.map(({ cell }) => address(cell)),
+      inputs: [...inputs],
       functions: [...functions.values()],
       encode(w: Wire) {
         w.write(cells.length)
@@ -146,6 +157,11 @@ export class WorkbookSnapshot {
             switch (op.kind) {
               case 'number': w.write(ChainOp.Number); w.scalar(op.value); break
               case 'ref': w.write(ChainOp.Ref); w.write(op.index); break
+              case 'range':
+                w.write(ChainOp.Range)
+                w.write(op.last.row - op.first.row + 1)
+                w.write(op.last.col - op.first.col + 1)
+                break
               case 'call':
                 w.write(ChainOp.Call)
                 w.write(op.module)

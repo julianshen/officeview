@@ -16,8 +16,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [E1](2026-12-26-vba-formulas-and-bulk.md) adds a confirmed calculation of one same-sheet numeric output and its prerequisites.
 [E2](2026-12-26-vba-formulas-and-bulk.md) adds rectangular Value and Value2 transfers for Excel procedures.
 [E3](2026-12-26-vba-named-ranges.md) adds fixed same-sheet names to both workflows.
+[E4](2026-12-26-vba-range-arguments.md) adds read-only numeric range arguments to reviewed formula chains.
 The synthetic corpus in `tests/helpers/vba-cases.ts` covers fourteen button workflows (54 inputs)
-and fourteen formula workflows (58 inputs). Each workbook has a fixed hash.
+and fifteen formula workflows (62 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

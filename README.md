@@ -1206,9 +1206,26 @@ The initial subset accepts a single unlocked project in a resident, interactive 
 
 Defined names at workbook or worksheet scope must be unique across the workbook, ignoring case. Use up to 64 ASCII letters, digits or underscores, starting with a letter or underscore. Cell-like names, hidden names, table collisions, relative addresses, computed definitions and external references are unsupported. More than 256 definitions, including print areas, disables named ranges for these actions. Deploy the viewer and worker together. Older workers reject procedure requests containing names.
 
-A formula chain follows same-sheet A1 references through their formulas and uses current view values for numeric inputs. It supports decimal literals, parentheses, unary minus, `+`, `-`, `*`, `/`, `SUM` of cell references and rectangles, and calls to unambiguous local functions with numeric arguments and results. Worksheet calls must use scalar `ByVal` parameters. The worker checks every reachable helper for purity and denies workbook access.
+A formula chain follows same-sheet A1 references through their formulas and uses current view values for numeric inputs. It supports decimal literals, parentheses, unary minus, `+`, `-`, `*`, `/`, `SUM` of cell references and rectangles, and calls to unambiguous local functions with numeric results. Worksheet calls require explicit `ByVal` parameters. The worker checks every reachable helper for purity and denies workbook access.
 
-A chain allows up to 128 formula cells, 2,048 operations after range expansion, 32 worksheet calls and 64 arguments per call. Formula text is limited to 8,192 characters per cell and 65,536 in total, with a combined nesting depth of 32. All calls share one worker and budget. Cycles, missing or nonnumeric inputs, volatile formulas, precision as displayed, external references, cross-sheet references and range arguments to custom functions are unsupported. As in the workbook engine, chain results round to 15 significant digits at each cell boundary. The direct one-cell action retains its existing numeric precision.
+A chain allows up to 128 formula cells, 2,048 operations after range expansion, 32 worksheet calls and 64 arguments per call. Formula text is limited to 8,192 characters per cell and 65,536 in total, with a combined nesting depth of 32. All calls share one worker and budget. Cycles, missing or nonnumeric inputs, volatile formulas, precision as displayed, external references and cross-sheet references are unsupported. As in the workbook engine, chain results round to 15 significant digits at each cell boundary. The direct one-cell action retains its existing numeric precision.
+
+**Read-only range arguments.** For a formula such as `=NetDeposits(A2:A4,B2)`, select the formula cell and choose **Review formula chain**. Check the input rectangle and formula cells, then choose **Calculate chain once**. Even a single cell passed as a Range needs this review. This example subtracts the fee once from the sum of the deposits.
+
+```vb
+Function NetDeposits(ByVal items As Range, ByVal fee As Currency) As Currency
+    Dim cell As Range
+    Dim total As Currency
+    For Each cell In items
+        total = total + CCur(cell.Value2)
+    Next cell
+    NetDeposits = total - fee
+End Function
+```
+
+Use a same-sheet A1 rectangle or fixed name with up to 1,024 numeric cells. Each cell counts toward the chain’s 2,048 operations. Blank, text, Boolean and date-formatted inputs are unsupported in these rectangles. The function receives a snapshot in row order and can read `.Count`, `.Rows.Count`, `.Columns.Count` and `.Cells(row, column).Value2` using one-based Long indices. A single cell also supports `.Value` and `.Value2`. Both properties read the raw number, including in currency-formatted cells. Use `CCur(cell.Value2)` to round an amount to four decimal places. Whole numbers within the signed 32-bit range are Longs, so Long arithmetic can overflow. Other values are Doubles.
+
+The range cannot be modified, passed to another procedure or used to access the rest of the workbook. Deploy the viewer and worker together.
 
 Block `Select Case` evaluates its selector once. It accepts Long, Double, Currency, Date, Boolean or binary text comparisons. Each `Case` can list literals separated by commas. Numeric tests also accept signed values, inclusive ranges such as `10 To 19`, and comparisons such as `Is >= 20`. The first match wins. A final `Case Else` is optional. Without a match or fallback, execution continues after `End Select`. Each block requires at least one ordinary clause. Date tests accept single dates, comparisons and inclusive date ranges. Mixed text, Boolean, date and numeric tests, computed test expressions and implicit conversions are unsupported. Long values can widen to Double or Currency. Every branch is checked for prohibited operations, including branches the selector skips.
 

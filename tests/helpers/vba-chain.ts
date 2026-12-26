@@ -1,5 +1,5 @@
 import { expect } from 'vitest'
-import type { CellInfo, Op } from '../../src/xlsx/vba/chain'
+import type { CellInfo, NamedRange, Op } from '../../src/xlsx/vba/chain'
 import type { Address } from '../../src/xlsx/vba/overlay'
 import { parseA1 } from '../../src/xlsx/view/coordinates'
 
@@ -28,6 +28,7 @@ export function evalOps(ops: readonly Op[], refs: readonly number[], callFn: (na
   for (const op of ops) {
     if (op.kind === 'number') stack.push(op.value)
     else if (op.kind === 'ref') stack.push(refs[op.index]!)
+    else if (op.kind === 'range') throw new Error('scalar fixture expected')
     else if (op.kind === 'neg') stack.push(-stack.pop()!)
     else if (op.kind === 'call') {
       const args = stack.splice(stack.length - op.argc, op.argc)
@@ -39,4 +40,28 @@ export function evalOps(ops: readonly Op[], refs: readonly number[], callFn: (na
   }
   expect(stack).toHaveLength(1)
   return stack[0]!
+}
+
+export function rect(firstRef: string, lastRef: string = firstRef, sheet = 0): NamedRange {
+  return { first: addr(firstRef, sheet), last: addr(lastRef, sheet) }
+}
+
+export const names = (table: Record<string, NamedRange>) => {
+  const lower = new Map(Object.entries(table).map(([k, v]) => [k.toLowerCase(), v]))
+  return (name: string) => lower.get(name.toLowerCase())
+}
+
+export function expectUnsupportedNoEcho(fn: () => unknown, forbiddenToken?: string) {
+  let caught: unknown
+  try {
+    fn()
+  } catch (err) {
+    caught = err
+  }
+  expect(caught).toBeInstanceOf(Error)
+  const msg = (caught as Error).message
+  expect(msg).toMatch(/^MacroUnsupportedError \(/)
+  if (forbiddenToken) {
+    expect(msg).not.toContain(forbiddenToken)
+  }
 }
