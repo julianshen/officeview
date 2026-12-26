@@ -5,6 +5,7 @@ import { Kind, numberKind, scalar } from './scalars'
 export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
+export enum CollectionOp { Count, Item, Add, Remove }
 export enum ArrayOp { Read, Write, Lower, Upper }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
@@ -30,6 +31,8 @@ export class Program {
   readonly slot: Int32Array
   // Array operations name a declaration. Its slot selects frame-local storage.
   readonly array: Int32Array
+  // Local, Set, Each and each bound operation point to a Collection declaration.
+  readonly collection: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
   readonly begin: Int32Array
@@ -49,7 +52,7 @@ export class Program {
   private proc = 0
   private variables = 0
   private elements = 0
-  private hasArrays = false
+  private hasIndexedLocals = false
   private last = 0
   constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
     const table = () => s.words(LIMIT.nodes + 1)
@@ -59,6 +62,7 @@ export class Program {
     this.count = table()
     this.slot = table()
     this.array = table()
+    this.collection = table()
     this.callee = table()
     this.member = table()
     this.begin = table()
@@ -92,10 +96,8 @@ export class Program {
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
-    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'collection')
-      s.fail('Unsupported', 'collection', t)
     if (s.tag[id] === Tag.Local && s.c[id]) {
-      this.hasArrays = true
+      this.hasIndexedLocals = true
       this.array[id] = id
     }
     if (this.array[id] && s.tag[s.c[id]] === Tag.Dimension) {
@@ -115,7 +117,10 @@ export class Program {
     this.declarations[this.variables] = id
     this.slot[id] = this.variables
     this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
-    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
+    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'collection') {
+      this.hasIndexedLocals = true
+      this.collection[id] = id
+    } else if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
       // Range locals have no scalar representation. Only a bound Each
       // provides coordinates, and only inside its lexical body.
       if (!this.adapter || this.pure) s.fail('Unsupported', 'range variable', t)
@@ -172,7 +177,7 @@ export class Program {
       s.spend(t)
       const local = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(t) : 0
       const decl = this.declarations[local]
-      if (!local || this.array[decl] || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
+      if (!local || this.collection[decl] || this.array[decl] || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
         s.fail('Unsupported', 'ByRef argument', t)
       if (this.locals[decl] !== scalar(s.word(s.b[param]))) s.fail('Unsupported', 'ByRef type', t)
       this.slot[arg] = local
@@ -210,7 +215,7 @@ export class Program {
       this.proc = p
       this.variables = 0
       this.elements = 0
-      this.hasArrays = false
+      this.hasIndexedLocals = false
       if (s.c[p]) this.declare(p)
       for (let a = s.b[p]; a; a = s.next[a]) {
         this.declare(a)
@@ -242,8 +247,12 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
-    if (tag === Tag.CollectionSet) s.fail('Unsupported', 'collection', t)
-    if (tag === Tag.ReDim || tag === Tag.Erase) {
+    if (tag === Tag.CollectionSet) {
+      const slot = this.local(s.a[i]), decl = this.collection[this.declarations[slot]]
+      if (!decl) s.fail('Unsupported', 'collection target', s.a[i])
+      if (this.traversals[slot]) s.fail('Unsupported', 'collection in use', s.a[i])
+      this.collection[i] = decl
+    } else if (tag === Tag.ReDim || tag === Tag.Erase) {
       const slot = this.local(s.a[i]), decl = this.array[this.declarations[slot]]
       if (!decl || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
         s.fail('Unsupported', tag === Tag.ReDim ? 'ReDim target' : 'Erase target', s.a[i])
@@ -257,23 +266,24 @@ export class Program {
       }
     } else if (tag === Tag.Each) {
       const variable = this.local(s.token[s.a[i]]), decl = this.declarations[variable]
-      if (s.tag[decl] !== Tag.Local || this.array[decl] || this.iterators[variable])
+      if (s.tag[decl] !== Tag.Local || this.array[decl] || this.collection[decl] || this.iterators[variable])
         s.fail('Unsupported', 'For Each variable', t)
       this.slot[i] = variable
       const source = s.b[i]
       if (this.locals[decl] === Kind.Variant) {
         const slot = s.tag[source] === Tag.Name && !s.flags[source] ? this.local(s.token[source]) : 0
-        const array = this.array[this.declarations[slot]]
-        if (!array) s.fail('Unsupported', 'For Each source', t)
-        this.array[i] = array
+        const sourceDecl = this.declarations[slot]
+        if (this.collection[sourceDecl]) this.collection[i] = sourceDecl
+        else if (this.array[sourceDecl]) this.array[i] = sourceDecl
+        else s.fail('Unsupported', 'For Each source', t)
         this.traversals[slot]++
       } else if (!this.locals[decl]) this.expression(i, source)
       else s.fail('Unsupported', 'For Each variable', t)
       this.iterators[variable] = i
     } else if (tag === Tag.Next) {
-      const start = s.a[i], array = this.array[start]
+      const start = s.a[i], source = this.array[start] || this.collection[start]
       this.iterators[this.slot[start]] = 0
-      if (array) this.traversals[this.slot[array]]--
+      if (source) this.traversals[this.slot[source]]--
     } else if (tag === Tag.With) {
       this.expression(i, s.a[i])
     } else if (tag === Tag.Assign) {
@@ -284,6 +294,7 @@ export class Program {
       if (s.tag[lhs] === Tag.Name) {
         this.slot[i] = this.local(s.token[lhs])
         if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'assignment', t)
+        if (this.collection[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'collection assignment', t)
         this.locals[i] = this.locals[this.declarations[this.slot[i]]]
         if (!this.locals[i]) s.fail('Unsupported', 'range value', t)
       } else {
@@ -354,12 +365,27 @@ export class Program {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name
-        const local = simple && (tag === Tag.Name || this.hasArrays) ? this.local(nt) : 0
+        const local = simple && (tag === Tag.Name || this.hasIndexedLocals) ? this.local(nt) : 0
         const array = local && this.array[this.declarations[local]]
         const proc = simple && this.resolve(nt)
         const store = write && id === root
+        // A bare name followed by an index is the default Item member.
+        // No adapter dispatch, aliases or arbitrary property chains.
+        const receiver = simple ? target : s.tag[target] === Tag.Member ? s.a[target] : 0
+        const owner = simple ? local : this.hasIndexedLocals && s.tag[receiver] === Tag.Name ? this.local(s.token[receiver]) : 0
+        const collection = owner && this.collection[this.declarations[owner]]
         if (store && tag === Tag.Call && !array) s.fail('Unsupported', 'indexed assignment', nt)
-        if (array) {
+        if (collection) {
+          if (s.flags[receiver] || store || (simple && tag !== Tag.Call)) s.fail('Unsupported', 'collection value', nt)
+          if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
+          this.collection[id] = collection
+          if (!invoke && !simple && name === 'count' && tag === Tag.Member) s.flags[id] = CollectionOp.Count
+          else if (!invoke && (simple || name === 'item') && count === 1) s.flags[id] = CollectionOp.Item
+          else if (invoke && !simple && ((name === 'add' && (count === 1 || count === 2)) || (name === 'remove' && count === 1))) {
+            if (this.traversals[owner]) s.fail('Unsupported', 'collection in use', nt)
+            s.flags[id] = name === 'add' ? CollectionOp.Add : CollectionOp.Remove
+          } else s.fail('Unsupported', 'collection member', nt)
+        } else if (array) {
           if (store && this.traversals[local]) s.fail('Unsupported', 'array in use', nt)
           if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
           for (let a = s.b[id]; a; a = s.next[a]) argument(a)

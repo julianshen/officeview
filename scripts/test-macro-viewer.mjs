@@ -228,7 +228,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 88)
+  assert.equal(workflows.length, 96)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -260,7 +260,7 @@ try {
         id === 'B5-plain' || id === 'F5-zero' || id === 'B6-partial' || id === 'F6-ordinary' ||
         id === 'B7-ordinary' || id === 'F7-10' || id === 'B8-cents' || id === 'F8-seven' ||
         id === 'B9-cents' || id === 'F9-four' || id === 'B10-leap-jan31' || id === 'F10-leap-span' ||
-        id === 'B11-system-1904' || id === 'F11-system-1904') {
+        id === 'B11-system-1904' || id === 'F11-system-1904' || id === 'B12-cents' || id === 'F12-boundary') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()
@@ -277,7 +277,12 @@ try {
       count++
     }
     await confirm.click()
-    await button('Reset to saved values').waitFor()
+    try {
+      await button('Reset to saved values').waitFor()
+    } catch (error) {
+      const status = await page.getByLabel('Manual Excel macros').getByRole('status').textContent()
+      throw new Error(id + ' failed to apply: ' + status, { cause: error })
+    }
     assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
     await checkCells(id, expected)
     await button('Reset to saved values').click()
