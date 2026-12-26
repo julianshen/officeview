@@ -129,6 +129,7 @@ export class Program {
   private checkDefault(param: number) {
     const s = this.s, root = s.c[param], id = s.tag[root] === Tag.Unary ? s.a[root] : root
     const t = s.token[id], tag = s.tag[id], type = this.locals[param]
+    if (tag === Tag.Date) s.fail('Unsupported', 'date literal', t)
     const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
       tag === Tag.Text ? Kind.String : Kind.Boolean
     s.spend(t)
@@ -216,6 +217,7 @@ export class Program {
     const tag = s.tag[literal], t = s.token[literal]
     // Intersect permitted selector kinds across *all* clauses. A Long
     // matches both Currency and Double, which cannot match each other.
+    if (tag === Tag.Date) s.fail('Unsupported', 'date literal', t)
     const kind = tag === Tag.Number ? numberKind(s.raw(t)) : tag === Tag.Currency ? Kind.Currency :
       tag === Tag.Text ? Kind.String : Kind.Boolean
     let permitted = 1 << kind
@@ -321,6 +323,7 @@ export class Program {
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
+      if (tag === Tag.Date) s.fail('Unsupported', 'date literal', t)
       if (tag === Tag.Currency) currencyLiteral(s, t)
       let count = 0
       const argument = (a: number) => {
