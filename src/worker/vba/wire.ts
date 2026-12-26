@@ -28,7 +28,13 @@ export function isTableColumn(name: string) {
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup }
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText }
+
+// Exact identifier lookup only. Do not trim, parse numbers, or give wildcard
+// and escape characters any meaning. ASCII also bounds encoded bytes.
+export function isLookupText(value: string) {
+  return /^[ -~]{1,255}$/.test(value) && !/[*?~]/.test(value)
+}
 
 // Days representable on both the sheet and the Gregorian calendar.
 export function validDateSerial(serial: number, date1904: boolean): boolean {

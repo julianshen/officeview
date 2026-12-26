@@ -542,11 +542,13 @@ export class Excel implements Adapter {
       if (height * width > chainLimits.rangeCells) s.fail('Limit', 'range elements', t)
       if (!column && height > 1 && width > 1) s.fail('Unsupported', 'lookup vector', t)
       if (column > width) s.fail('Unsupported', 'lookup column', t)
-      const result = exactLookup(s, t, v.number(slot, t), height * width, width, column, index => {
+      const key = v.type[slot] === Kind.String ? v.text(slot, t) : v.number(slot, t)
+      const result = exactLookup(s, t, key, height * width, width, column, (index, text) => {
         const hit = this.locate(cellKey(sheet, r + Math.floor(index / width), c + index % width), t)
         if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
         if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', 'lookup date', t)
-        return v.number(FIRST + hit, t)
+        if (!text) return v.number(FIRST + hit, t)
+        return v.type[FIRST + hit] === Kind.String ? v.text(FIRST + hit, t) : s.fail('Unsupported', 'lookup text', t)
       })
       return v.put(slot, (result | 0) === result ? Kind.Long : Kind.Double, result, t)
     }

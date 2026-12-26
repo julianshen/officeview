@@ -3,7 +3,11 @@ import { interpret, type Effects } from './machine'
 import { Program } from './program'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { chainLimits, ChainOp, type Wire } from './wire'
+import { chainLimits, ChainOp, isLookupText, type Wire } from './wire'
+
+// Chain runs have no Excel adapter. Reuse part of its cell band for up to
+// 2,048 string handles, above all call frames and below collections (52,000).
+const TEXT_BASE = 35000
 
 // Calculate only a host-approved formula closure. No addresses, workbook
 // adapter, messages or mutable sheet data cross this entry point.
@@ -17,12 +21,13 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     return new Float64Array(s.memory, words.byteOffset + words.byteOffset % 8, length)
   }
   const literals = numbers(chainLimits.ops), stack = numbers(chainLimits.ops), results = numbers(count)
-  // A range operand points to its closing Range opcode. Its preceding
-  // Number/Ref ops are the snapshot, in row-major order. Zero means scalar.
+  // Operand tags: zero for a number, a positive Range opcode index for a
+  // packed rectangle, or -(index + 1) for a lookup-only text literal.
+  // Range inputs are contiguous in row-major order immediately before Range.
   const ranges = s.words(chainLimits.ops), rows = s.words(chainLimits.ops), cols = s.words(chainLimits.ops)
   let base = 0, actual = 0
   function rangeAt(index: number) {
-    if (!Number.isInteger(index) || index < 0 || index >= actual || !ranges[base + index])
+    if (!Number.isInteger(index) || index < 0 || index >= actual || ranges[base + index] <= 0)
       s.fail('Unsupported', 'range argument')
     return ranges[base + index]
   }
@@ -46,9 +51,13 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.VLookup) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.LookupText) s.fail('Unsupported', 'chain operator')
       code[n] = op
-      if (op === ChainOp.Number) {
+      if (op === ChainOp.LookupText) {
+        const text = input.text(255)
+        if (!isLookupText(text)) s.fail('Unsupported', 'lookup text')
+        values.string(TEXT_BASE + n, text, 0)
+      } else if (op === ChainOp.Number) {
         const value = input.value()
         if (typeof value !== 'number') return s.fail('Unsupported', 'chain input')
         literals[n] = value
@@ -68,7 +77,8 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         // or other ranges. Do not permit packing across cell boundaries.
         for (let i = n - area; i < n; i++) {
           s.spend(0)
-          if (code[i] !== ChainOp.Number && code[i] !== ChainOp.Ref) s.fail('Unsupported', 'range input')
+          if (code[i] === ChainOp.LookupText) arg[n] = 1 // never a numeric UDF range
+          else if (code[i] !== ChainOp.Number && code[i] !== ChainOp.Ref) s.fail('Unsupported', 'range input')
         }
         rows[n] = height
         cols[n] = width
@@ -78,13 +88,25 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         if (depth < 2) s.fail('Unsupported', 'chain operands')
         depth -= 2
         const end = ranges[depth + 1]
-        if (ranges[depth] || !end) s.fail('Unsupported', 'lookup operands')
+        if (ranges[depth] > 0 || end <= 0) s.fail('Unsupported', 'lookup operands')
+        const text = ranges[depth] < 0
         if (op === ChainOp.Match) {
           if (rows[end] !== 1 && cols[end] !== 1) s.fail('Unsupported', 'lookup vector')
         } else {
           const column = input.uint()
           if (!column || column > cols[end]) s.fail('Unsupported', 'lookup column')
+          if (text && column === 1) s.fail('Unsupported', 'lookup column')
           arg[n] = column
+        }
+        // Validate the full key vector before running even an earlier UDF.
+        // The rest of a VLOOKUP table must remain numeric.
+        if (text || arg[end]) {
+          const start = end - rows[end] * cols[end]
+          for (let i = start; i < end; i++) {
+            s.spend(0)
+            const keyCell = op === ChainOp.Match || (i - start) % cols[end] === 0
+            if ((code[i] === ChainOp.LookupText) !== (text && keyCell)) s.fail('Unsupported', 'lookup type')
+          }
         }
       } else if (op === ChainOp.Call) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
@@ -101,14 +123,16 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         let param = s.b[entry]
         for (let i = 0; i < argc; i++, param = s.next[param]) {
           s.spend(0)
-          if (!!ranges[depth + i] !== (s.word(s.b[param]) === 'range')) s.fail('Unsupported', 'range argument')
+          const tag = ranges[depth + i]
+          if (tag < 0 || (tag && arg[tag])) s.fail('Unsupported', 'lookup argument')
+          if (!!tag !== (s.word(s.b[param]) === 'range')) s.fail('Unsupported', 'range argument')
         }
       } else {
         const operands = op === ChainOp.Negate ? 1 : 2
         if (depth < operands) s.fail('Unsupported', 'chain operands')
         for (let i = 0; i < operands; i++) if (ranges[--depth]) s.fail('Unsupported', 'range operand')
       }
-      ranges[depth++] = op === ChainOp.Range ? n : 0
+      ranges[depth++] = op === ChainOp.Range ? n : op === ChainOp.LookupText ? -n - 1 : 0
     }
     if (depth !== 1 || ranges[0]) s.fail('Unsupported', 'chain result')
   }
@@ -125,6 +149,10 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; pc < ends[cell]; pc++) {
       s.spend(0)
       const op = code[pc]
+      if (op === ChainOp.LookupText) {
+        ranges[top++] = -pc - 1
+        continue
+      }
       if (op === ChainOp.Range) {
         top -= rows[pc] * cols[pc]
         ranges[top++] = pc
@@ -133,11 +161,13 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       if (op === ChainOp.Ref) literals[pc] = results[arg[pc]]
       if (op === ChainOp.Number || op === ChainOp.Ref) stack[top++] = literals[pc]
       else if (op === ChainOp.Match || op === ChainOp.VLookup) {
-        // A packed range holds only numeric literals and resolved cell
-        // references. MATCH scans a vector, VLOOKUP the first column.
-        const end = ranges[--top], key = stack[top - 1]
+        const end = ranges[--top], tag = ranges[top - 1]
+        const key = tag < 0 ? values.text(TEXT_BASE - tag - 1, 0) : stack[top - 1]
         const width = cols[end], area = rows[end] * width
-        stack[top - 1] = exactLookup(s, 0, key, area, width, arg[pc], i => literals[end - area + i])
+        stack[top - 1] = exactLookup(s, 0, key, area, width, arg[pc], i => {
+          const index = end - area + i
+          return code[index] === ChainOp.LookupText ? values.text(TEXT_BASE + index, 0) : literals[index]
+        })
       } else if (op === ChainOp.Call) {
         const argc = arg[pc]
         top -= argc

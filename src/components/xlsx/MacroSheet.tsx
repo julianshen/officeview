@@ -245,7 +245,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {addressList(chain.addresses.slice(-1))}</p>
           <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
           {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
-          {!!chain.lookups.length && <p>Exact numeric lookup with {chain.lookups.join(' and ')} uses the first match. A missing key cancels the calculation.</p>}
+          {!!chain.lookups.length && <p>{chain.lookups.join(' and ')} use{chain.lookups.length === 1 ? 's' : ''} the first exact match. A missing key cancels the calculation.</p>}
+          {chain.hasTextLookup && <p>Text comparisons ignore ASCII case and preserve spaces and leading zeros.
+            {!!chain.textKeys.length && <> Text keys: {addressList(chain.textKeys)}.</>}</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>Read-only inputs: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
