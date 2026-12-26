@@ -10,7 +10,9 @@ bytes stay unchanged. There is no automatic calculation or server execution.
 Admit static rectangles during local workbook admission, before any VBA runs.
 Require agreement between the ordered and ordinary XML readers on the definition
 and its attributes. Require the expected workbook namespace, one direct name
-group and a complete table inventory. Never evaluate a definition.
+group and a complete table inventory. Check for unique worksheet relationship
+IDs and matching table references. Withhold names if a table has a nested
+table, namespace collision or unexpected root. Never evaluate a definition.
 
 - Accept explicitly sheet-qualified absolute references such as
   `Data!$A$2:$A$4` or `'Bob''s Sales'!$C$3`. The sheet title must match exactly.

@@ -108,6 +108,15 @@ it('excludes table name and displayName collisions and withholds all names if th
   const good = await open(xml, { ...parts, 'xl/tables/table1.xml': table })
   expect(good.doc.tables).toHaveLength(1)
   expect(encoded(good)).toEqual([[0, 'BONUS', 1, 3, 1, 3]])
+  const decoy = table.replace('dUE', 'Decoy').replace('Rate', 'Other')
+  const spoofed = table.replace('ref="A1:A2"', 'xmlns:x="urn:other" x:name="Decoy" x:displayName="Other" ref="A1:A2"')
+  const nested = table.replace('</table>', decoy + '</table>')
+  const duplicate = rels.replace('</Relationships>', '<Relationship Id="t" Type="' + rel + '/table" Target="../tables/table2.xml"/></Relationships>')
+  for (const [kind, body, relationships] of [['attributes', spoofed, rels], ['nested', nested, rels], ['duplicate', table, duplicate]]) {
+    const conflict = await open(xml, { ...parts, 'xl/worksheets/_rels/sheet1.xml.rels': relationships,
+      'xl/tables/table1.xml': body, 'xl/tables/table2.xml': decoy })
+    expect.soft(encoded(conflict), kind).toEqual([])
+  }
   const missing = await open(xml, parts)
   expect(missing.doc.sheets[0].tablesUnknown).toBe(true)
   expect(encoded(missing)).toEqual([])
