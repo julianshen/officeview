@@ -65,6 +65,20 @@ it('sends current numbers and shape only, recomputes prerequisites and leaves in
   r.done()
 })
 
+it('keeps the raw amount when a range input has currency formatting', async () => {
+  const doc = await open('A2')
+  const amount = doc.sheets[0].rows.find(r => r.index === 1)!.cells[0]
+  amount.style = { ...amount.style!, numFmtId: 164, formatCode: '"$"#,##0.00' }
+  amount.value = 1.234567
+  const review = new WorkbookSnapshot(doc).reviewChain(target, new Map(), choices)
+  const w = new Wire(new Uint8Array(512))
+  review.encode(w)
+  w.finish()
+  const r = new Wire(w.bytes, true)
+  expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([1, 4, ChainOp.Number, 1.234567])
+  expect([r.uint(), r.uint(), r.uint()]).toEqual([ChainOp.Range, 1, 1])
+})
+
 it('refuses a date-styled cell in the input and a stale scalar signature', async () => {
   const doc = await open('A2:A4')
   expect(() => new WorkbookSnapshot(doc).reviewChain(target, new Map(), [{ ...choices[0], rangeArgs: [] }])).toThrow('MacroUnsupportedError')

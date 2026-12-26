@@ -37,6 +37,9 @@ Read `.Count`, `.Rows.Count`, `.Columns.Count`, or one cell via
 inside the rectangle. Direct `.Value` and `.Value2` require one cell.
 `For Each cell In items` uses a local declared `As Range`. Only the current
 cell's value is available within that loop. Scalar helpers can process values.
+Both properties use raw numeric values, including in currency-formatted cells.
+As with the sheet adapter, signed 32-bit integers become Longs and other
+numbers become Doubles. Use `CCur` for explicit four-place conversion.
 Reject writes, aliases, range forwarding, ambient sheet access and messages
 even in unchosen branches. The dedicated worker shares the existing step,
 memory and deadline limits across the chain. Only a valid complete reply

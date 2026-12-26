@@ -39,8 +39,10 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // WithRef: a = nearest open With. It is only the base of a leading-dot Member.
 // Exit: a = target, b = number of For and Each blocks left by a loop exit.
 // Test: a = literal, b = optional upper endpoint, c = optional Is operator token.
-// Local / parameter: a = name, b = scalar type (or Range for a scalar Local). For: a = initializer assignment,
-// b = upper bound, c = optional step. Other statement fields are expression IDs.
+// Local / parameter: a = name, b = type token. A Range can be a scalar Local
+// or a required ByVal parameter of a public Function.
+// For: a = initializer assignment, b = upper bound, c = optional step.
+// Other statement fields are expression IDs.
 // Local: c = first Dimension, or Dynamic for `a()` (0 for a scalar). Dimension: a, b = inclusive lower
 // and upper bounds as signed values, next = second Dimension.
 // ReDim: a = name, b = first Bounds, flags = 1 for Preserve. Erase: a = name.
