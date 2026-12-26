@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -760,6 +760,39 @@ const netOrders: Workflow = {
 const orderRows = (A2: number, A3: number, A4: number, D2 = -1) =>
   ({ A1: 'Amount', B1: 'Posted', A2, A3, A4, B2: -1, B3: -1, B4: -1, C2: -1, D2, E2: -99, F2: 7 })
 
+const dispatchOrder: Workflow = {
+  workflow: 'B17', entry: 'DispatchOrder', target: { button: 'Dispatch order' },
+  formulas: { F2: 'D2*2' },
+  source: lines(
+    'Sub DispatchOrder()',
+    'Range("E2").Value = Range("A1048576").End(xlUp).Row',
+    'With Range("A2:A5").Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)',
+    'Range("D2").Value = .Row',
+    '.Offset(0, 1).Value = "Sent"',
+    'End With',
+    'End Sub',
+  ),
+}
+const dispatchRows = (C2: string, A5?: string) => ({
+  A2: 'AX', A3: 'BY', A4: 'CZ', ...(A5 ? { A5 } : {}), B2: 'Hold', B3: 'Hold', B4: 'Hold', B5: 'Hold',
+  C2, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+const rankedAward: Workflow = {
+  workflow: 'F18', entry: 'Award', target: { cell: 'F2' },
+  formulas: { D2: 'MATCH(C2,A2:A5,0)', E2: 'VLOOKUP(C2,A2:B5,2,FALSE)', F2: 'Award(D2,E2)', G2: 'F2*2' },
+  source: lines(
+    'Function Award(ByVal position As Long, ByVal amount As Currency) As Currency',
+    'Award = amount',
+    'If position = 1 Then',
+    'Award = amount + 10@',
+    'End If',
+    'End Function',
+  ),
+}
+const awards = (C2: number, A5 = 17) => ({
+  A2: 31, A3: 10, A4: 0, A5, B2: 100, B3: 25.5, B4: 0, B5: 500, C2, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -933,6 +966,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(netOrders, 'cents', orderRows(19.95, 8.04, 3.5, 1.49), { C2: 30 }),
   define(netOrders, 'credit', orderRows(0, -12.5, 4.25, 1), { C2: -9.25 }),
   define(netOrders, 'zero', orderRows(0, 0, 0, 5), { C2: -5 }),
+
+  define(dispatchOrder, 'ordinary', dispatchRows('CZ', 'DW'), { B4: 'Sent', D2: 4, E2: 5 }),
+  define(dispatchOrder, 'duplicate', dispatchRows('by', 'BY'), { B3: 'Sent', D2: 3, E2: 5 }),
+  define(dispatchOrder, 'short', dispatchRows('ax'), { B2: 'Sent', D2: 2, E2: 4 }),
+  define(dispatchOrder, 'wrap', dispatchRows('DW', 'DW'), { B5: 'Sent', D2: 5, E2: 5 }),
+
+  define(rankedAward, 'ordinary', awards(17), { D2: 4, E2: 500, F2: 500 }),
+  define(rankedAward, 'first', awards(31), { D2: 1, E2: 100, F2: 110 }),
+  define(rankedAward, 'duplicate', awards(10, 10), { D2: 2, E2: 25.5, F2: 25.5 }),
+  define(rankedAward, 'zero', awards(0), { D2: 3, E2: 0, F2: 0 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

@@ -4,8 +4,11 @@
 export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
-export const VERSION = 2
+// v3 requires text-format evidence for Find, including newly written cells.
+export const VERSION = 3
 export const DATE_CELL = 4
+export const FORMATTED_TEXT = 8
+export const DEFAULT_FORMATTED_TEXT = 1 << 16 // active-sheet word, outside the sheet index
 
 // Shared spelling rules for static Excel names. Never reinterpret a cell
 // address (even an out-of-grid one) or an R1C1 selector as a writable name.
@@ -25,7 +28,7 @@ export function isTableColumn(name: string) {
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range }
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup }
 
 // Days representable on both the sheet and the Gregorian calendar.
 export function validDateSerial(serial: number, date1904: boolean): boolean {

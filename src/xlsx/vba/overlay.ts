@@ -5,7 +5,7 @@ import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
-import { ChainOp, TABLES, DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -26,6 +26,17 @@ function budget(valid: boolean) {
 // workbook gives it another code. The parser caps a code at 255 units.
 const dated = (style: XlsxCell['style']) => !!style && (isDateNumberStyle({ numFmtId: style.numFmtId }) ||
   isDateFormat(style.formatCode, 'all'))
+// Find compares displayed text. Withhold custom formats that can hide or
+// decorate text, even if a particular section might leave it unchanged.
+function textFormat(style: XlsxCell['style']) {
+  if (!style) return false
+  const code = style.formatCode
+  // Built-in accounting formats can pad text without an authored code.
+  if (code === undefined) return (style.numFmtId >= 41 && style.numFmtId <= 44) || style.numFmtId >= 164
+  // A fourth section can hide text even without @. Counting quoted or
+  // escaped separators too is conservative. Codes are capped at 255 units.
+  return code !== '@' && (code.includes('@') || code.split(';').length >= 4)
+}
 // Year, month and day tokens with plain separators, in a Gregorian English
 // locale. Every other date, time or calendar format is refused.
 const wholeDay = (style: XlsxCell['style']) => {
@@ -192,19 +203,20 @@ export class WorkbookSnapshot {
     }
     const vertical = spans('row'), horizontal = spans('col')
     const references = vertical.length <= horizontal.length ? vertical : horizontal
-    const inputs = new Set<string>()
+    const inputs = new Set<string>(), lookups = new Set<string>()
     const functions = new Map<string, { module: number; name: string }>()
     for (const { ops } of cells) for (const op of ops) {
       if (op.kind === 'range') {
         const first = address(op.first)
         inputs.add(local(op.first) === local(op.last) ? first : first + ':' + local(op.last))
       }
+      if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
-      inputs: [...inputs], references,
+      inputs: [...inputs], references, lookups: [...lookups],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
         name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
@@ -221,6 +233,8 @@ export class WorkbookSnapshot {
                 w.write(op.last.row - op.first.row + 1)
                 w.write(op.last.col - op.first.col + 1)
                 break
+              case 'match': w.write(ChainOp.Match); break
+              case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
               case 'call':
                 w.write(ChainOp.Call)
                 w.write(op.module)
@@ -287,7 +301,8 @@ export class WorkbookSnapshot {
     requireValid(this.doc.sheets[active])
     const { sheets, tables } = this.combine(overlay)
     w.write(sheets.length)
-    w.write(active)
+    const fallback = this.doc.cellStyles?.[0]
+    w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0))
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
       w.write(cells.size)
@@ -300,7 +315,9 @@ export class WorkbookSnapshot {
         const state = unavailable ? 2 : formula || this.headers.has(id) ? 1 : 0
         w.write(change.row + 1)
         w.write(change.col + 1)
-        w.write(this.dates.has(id) ? state | DATE_CELL : state)
+        // Admitted dates have no text decoration (at most a plain ;@).
+        const format = this.dates.has(id) ? DATE_CELL : textFormat(source?.style ?? fallback) ? FORMATTED_TEXT : 0
+        w.write(state | format)
         w.scalar(state === 2 ? null : change.value)
       }
     }

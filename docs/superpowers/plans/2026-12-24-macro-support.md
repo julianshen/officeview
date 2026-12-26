@@ -20,8 +20,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [E5](2026-12-26-vba-range-navigation.md) adds bounded range navigation to confirmed procedures.
 [E6](2026-12-26-vba-cross-sheet.md) extends reviewed formula chains across worksheets.
 [E7](2026-12-26-vba-listobjects.md) adds fixed Excel table ranges and reviewed structured column references.
-The synthetic corpus in `tests/helpers/vba-cases.ts` covers sixteen button workflows (62 inputs)
-and seventeen formula workflows (70 inputs). Each workbook has a fixed hash.
+[E8](2026-12-27-vba-search-and-lookups.md) adds directional navigation, text search and exact numeric lookups.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers seventeen button workflows (66 inputs)
+and eighteen formula workflows (74 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

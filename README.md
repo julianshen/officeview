@@ -1223,6 +1223,25 @@ End Sub
 
 `ActiveSheet.UsedRange` spans the recorded cells and view edits, including cleared cells. An empty sheet returns A1. This can differ from desktop Excel's historical formatting extent. `CurrentRegion` starts at one occupied cell and grows to blank boundaries, including diagonal neighbors. Regions and iterations are limited to 4,096 cells. Ambiguous blank text and unavailable values stop region discovery. Reset discards all edits.
 
+**Find a record and the last used row.** This button procedure marks a matching order in column B. The order codes in A2:A5 and the search key in C2 are printable ASCII text. If no order matches, the earlier edit to E2 is discarded too.
+
+```vb
+Sub DispatchOrder()
+    Range("E2").Value = Cells(Rows.Count, 1).End(xlUp).Row
+    With Range("A2:A5").Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)
+        .Offset(0, 1).Value = "Sent"
+    End With
+End Sub
+```
+
+`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run.
+
+Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
+
+**Exact numeric lookups.** A reviewed formula chain can use `MATCH(C2,A2:A5,0)` to get a one-based position and `VLOOKUP(C2,A2:B5,2,FALSE)` to get the value alongside the first matching key. The review shows both lookup functions and their input ranges. The chain must still contain a local VBA function. A confirmed procedure can use `WorksheetFunction.Match` or `WorksheetFunction.VLookup` with a range, optionally prefixed by `Application.`. These names grant no access to desktop Office.
+
+Use an explicit zero for the match mode and `FALSE` or zero for the final lookup argument. Specify the return column as a positive integer literal. The lookup range must contain at most 1,024 cells. Every cell must be numeric, including unused columns and rows after the first match. Procedure results use `Long` for whole values in the signed 32-bit range and `Double` otherwise. This lets you pass a position to `Offset` but can cause integer overflow in subsequent arithmetic. Blanks, dates, text, errors and approximate matches are unsupported. A missing key cancels the entire calculation. Lookups in a chain share its 32-call limit with VBA functions. Deploy the viewer and worker together. Protocol version 3 rejects mismatched versions.
+
 **Excel tables.** To copy order amounts into a second column, use the saved column names. The following procedure works with a fixed table called `Orders` on the `Data` sheet.
 
 ```vb

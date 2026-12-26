@@ -1,3 +1,5 @@
+import { lookupChecks } from './vba-lookup-checks.mjs'
+import { searchChecks } from './vba-search-checks.mjs'
 import { rangeChecks } from './vba-range-checks.mjs'
 import { tableChecks } from './vba-table-checks.mjs'
 import { navigationChecks } from './vba-navigation-checks.mjs'
@@ -34,7 +36,7 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook, named, tables, chain, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook, named, tables, chain, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
@@ -49,6 +51,7 @@ document.querySelector('button').onclick = async event => {
             w.write(kind)
             if (kind === 0) w.scalar(arg)
             if (kind === 1) w.write(arg)
+            if (kind === 10) w.write(arg)
             if (kind === 8) { w.write(arg); w.write(count) }
             if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
           }
@@ -57,7 +60,7 @@ document.querySelector('button').onclick = async event => {
       }
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
-        w.write(workbook.length); w.write(0)
+        w.write(workbook.length); w.write(active)
         for (const [name, cells] of workbook) {
           w.string(name); w.write(cells.length)
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
@@ -140,6 +143,8 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await lookupChecks(check)
+  await searchChecks(check)
   await rangeChecks(check)
   await tableChecks(check)
   await namedChecks(check)

@@ -56,6 +56,10 @@ export class Parser {
     if (events.test(w)) this.s.fail('Forbidden', 'event procedure', this.t)
     return this.t++
   }
+  // End is a block terminator everywhere except after a member dot.
+  private memberName() {
+    return this.word() === 'end' ? this.t++ : this.name()
+  }
   private scalar(range = false) {
     this.need('as')
     if (!scalar.has(this.word()) && !(range && this.word() === 'range')) this.s.fail('Unsupported', 'scalar type', this.t)
@@ -165,7 +169,7 @@ export class Parser {
           if (!this.receiver) s.fail('Syntax', 'member outside With', t)
           push(s.node(Tag.WithRef, t, this.receiver), 1)
           this.t++
-          push(s.node(Tag.Member, this.name(), values[--size]), 2)
+          push(s.node(Tag.Member, this.memberName(), values[--size]), 2)
           expecting = false
           continue
         } else if (w === '-' || w === '+' || w === 'not') {
@@ -187,7 +191,7 @@ export class Parser {
           s.fail(this.receiver ? 'Unsupported' : 'Syntax', this.receiver ? 'implicit argument' : 'member outside With', t)
         this.t++
         const base = values[--size]
-        push(s.node(Tag.Member, this.name(), base), s.depth[base] + 1)
+        push(s.node(Tag.Member, this.memberName(), base), s.depth[base] + 1)
         continue
       } else {
         const rank = precedence(w)
