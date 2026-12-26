@@ -274,10 +274,10 @@ function parseOdtParagraph(node: XmlNode, ctx: OdtContext, opts?: { outlineLevel
   if (resolved.spaceAfterTwips !== undefined) paragraph.spacingAfterTwips = resolved.spaceAfterTwips
   if (resolved.lineSpacing) paragraph.lineSpacing = resolved.lineSpacing
   // Widow and orphan control is on where the style keeps two or more lines together; a style that says nothing has none.
-  paragraph.widowControl = (resolved.widows ?? 0) >= 2 || (resolved.orphans ?? 0) >= 2
-  if (resolved.autoSpace === false) paragraph.autoSpaceDE = paragraph.autoSpaceDN = false
-  if (resolved.hangingPunctuation === false) paragraph.overflowPunct = false
-  if (resolved.strictLineBreak === false) paragraph.kinsoku = false
+  paragraph.widowControl = resolved.keepLines! >= 2
+  if (resolved.autoSpace === 'none') paragraph.autoSpaceDE = paragraph.autoSpaceDN = false
+  if (resolved.punctuationWrap === 'simple') paragraph.overflowPunct = false
+  if (resolved.lineBreak === 'normal') paragraph.kinsoku = false
   if (opts?.outlineLevel !== undefined) paragraph.outlineLevel = opts.outlineLevel
   const basePt = resolved.text.fontSizePt ?? ctx.styles.defaultFontSizePt
   const inherited: OdfTextProps = {

@@ -496,7 +496,7 @@ class RtfParser {
       spacingBeforeTwips: this.para.spacingBeforeTwips,
       spacingAfterTwips: this.para.spacingAfterTwips,
       lineSpacing: this.para.lineSpacing,
-      ...(this.para.widowControl === undefined ? {} : { widowControl: this.para.widowControl }),
+      widowControl: this.para.widowControl,
     }
     if (this.para.isListPara) {
       p.listMarker = this.para.listMarker ?? '•'
@@ -1209,8 +1209,8 @@ class RtfParser {
       case 'qc': para.align = 'center'; return
       case 'qj': para.align = 'justify'; return
       // widow and orphan control for the paragraph, and its explicit off
-      case 'widctlpar': para.widowControl = true; return
-      case 'nowidctlpar': para.widowControl = false; return
+      case 'widctlpar':
+      case 'nowidctlpar': para.widowControl = name[0] === 'w'; return
       case 'li': para.indentLeftTwips = param ?? 0; return
       case 'ri': para.indentRightTwips = param ?? 0; return
       case 'fi': para.indentFirstLineTwips = param ?? 0; return
