@@ -95,6 +95,12 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  // Date syntax is gated before dispatch, including unchosen branches.
+  await check(sub('Dim cutoff As Date'), 'MacroUnsupportedError (scalar type')
+  await check(sub('If False Then\nRange("A1").Value = #2/29/2024#\nEnd If'), 'MacroUnsupportedError (date literal')
+  await check(sub('Select Case 1\nCase #1/1/2026#\nEnd Select'), 'MacroUnsupportedError (date literal')
+  await check(sub('Call CheckDate()') + '\nPrivate Sub CheckDate(Optional ByVal d As Variant = #1/1/2026#)\nEnd Sub',
+    'MacroUnsupportedError (date literal')
   await redimChecks(check, sub)
   await eachChecks(check, sub)
   await arrayChecks(check, sub)

@@ -1,7 +1,7 @@
 import { lex } from './lexer'
 import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
-const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant'])
+const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant', 'date'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
 const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop next not on option optional paramarray preserve private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
@@ -81,6 +81,16 @@ export class Parser {
     return id
   }
 
+  // The lexer guarantees the shape #M/D/YYYY#.
+  private date(t: number) {
+    const s = this.s, raw = s.raw(t), slash = raw.indexOf('/'), last = raw.lastIndexOf('/')
+    const month = Number(raw.slice(1, slash)), day = Number(raw.slice(slash + 1, last)), year = Number(raw.slice(last + 1, -1))
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+    const days = month === 2 ? 28 + Number(leap) : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+    if (year < 100 || month < 1 || month > 12 || day < 1 || day > days) s.fail('Unsupported', 'date value', t)
+    return s.node(Tag.Date, t, year, month, day)
+  }
+
   private expression(stopAtAssignment = false, delimited = false) {
     const { s, ops, values, priority, arity, heads, tails } = this
     let top = 0, size = 0, expecting = true
@@ -154,6 +164,7 @@ export class Parser {
         } else {
           if (type === Token.Text) push(s.node(Tag.Text, t), 1)
           else if (type === Token.Currency) push(s.node(Tag.Currency, t), 1)
+          else if (type === Token.Date) push(this.date(t), 1)
           else if (type === Token.Number) push(s.node(Tag.Number, t), 1)
           else if (w === 'empty') push(s.node(Tag.Empty, t), 1)
           else if (w === 'true' || w === 'false') push(s.node(Tag.Boolean, t), 1)
@@ -232,6 +243,7 @@ export class Parser {
       const id = s.node(s.type[token] === Token.Currency ? Tag.Currency : Tag.Number, token)
       return signed ? s.node(Tag.Unary, t, id) : id
     }
+    if (!signed && s.type[t] === Token.Date) return this.date(this.t++)
     if (signed || numeric) s.fail('Syntax', 'numeric ' + context, token)
     if (s.type[t] === Token.Text) return s.node(Tag.Text, this.t++)
     if (this.eat('true') || this.eat('false')) return s.node(Tag.Boolean, t)
@@ -244,7 +256,7 @@ export class Parser {
     const negative = this.eat('-')
     if (!negative) this.eat('+')
     const token = this.t, raw = s.raw(token)
-    if (s.type[token] === Token.Word || s.type[token] === Token.Currency || s.type[token] === Token.Text)
+    if (s.type[token] === Token.Word || s.type[token] === Token.Currency || s.type[token] === Token.Text || s.type[token] === Token.Date)
       s.fail('Unsupported', 'array bound', token)
     if (s.type[token] !== Token.Number) s.fail('Syntax', 'array bound', token)
     const value = negative ? -Number(raw) : Number(raw)
@@ -310,8 +322,10 @@ export class Parser {
       const low = this.literal(!!op)
       let high = 0
       if (!op && this.eat('to')) {
-        if (s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Currency && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
+        const dated = s.tag[low] === Tag.Date
+        if (!dated && s.tag[low] !== Tag.Number && s.tag[low] !== Tag.Currency && s.tag[low] !== Tag.Unary) s.fail('Syntax', 'numeric range', test)
         high = this.literal(true)
+        if (dated !== (s.tag[high] === Tag.Date)) s.fail('Unsupported', 'mixed Case range', test)
       }
       const id = s.node(Tag.Test, test, low, high, op)
       if (tail) s.next[tail] = id

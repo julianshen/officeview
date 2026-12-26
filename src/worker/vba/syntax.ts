@@ -15,13 +15,14 @@ export class MacroError extends Error {
   }
 }
 
-export enum Token { End, Line, Word, Number, Text, Symbol, Currency }
+export enum Token { End, Line, Word, Number, Text, Symbol, Currency, Date }
 export enum Tag {
   Procedure = 1, Parameter, Local, Assign, Invoke, If, ElseIf, Else, EndIf,
   For, Next, While, Loop, Exit, End, Name, Number, Text, Boolean, Unary, Binary, Call, Member,
   Select, Case, Test, EndSelect, Currency, Empty, Dimension,
   Each, With, EndWith, WithRef,
   Dynamic, ReDim, Bounds, Erase,
+  Date,
 }
 // Stored in a parameter's flags.
 export enum ParamMode { ByVal, Optional, ByRef }
@@ -43,6 +44,7 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // and upper bounds as signed values, next = second Dimension.
 // ReDim: a = name, b = first Bounds, flags = 1 for Preserve. Erase: a = name.
 // Bounds: a, b = lower and upper expressions, next = second Bounds.
+// Date: a = year, b = month, c = day, as values of a valid Gregorian date.
 // Parameter: c = default literal, flags = ParamMode. Name: flags = 1 if grouped,
 // which makes an argument a value rather than a variable reference.
 export class Syntax {

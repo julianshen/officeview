@@ -119,7 +119,7 @@ describe('VBA Select Case syntax (D1)', () => {
     'Case "a" To "z"', 'Case True To False', 'Case Is', 'Case Is =', 'Case Is 1', 'Case Is = 1 2', 'Case Is And True', 'Case Is Or False',
     'Case Is Like "a"', 'Case Is & "x"', 'Case Is + 1', 'Case Is Not 1', 'Case Is = n', 'Case Is = Abs(1)', 'Case n', 'Case Abs(1)', 'Case n + 1',
     'Case 1 + 2', 'Case 1 = 1', 'Case Empty', 'Case Null', 'Case Nothing', 'Case -"A"', 'Case --1', 'Case Not True', 'Case 1&', 'Case &H10',
-    'Case 1e5', 'Case #1/2/2020#', 'Case 1.5!', 'Case Else 1', 'Case Else Is = 1', 'Case Else, 1',
+    'Case 1e5', 'Case #1/2/20#', 'Case 1.5!', 'Case Else 1', 'Case Else Is = 1', 'Case Else, 1',
   ])('rejects the malformed clause %j on its own line', clause => {
     const source = select('Case 8', clause, 'Case 9')
     const error = refused(source)

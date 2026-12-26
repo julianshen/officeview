@@ -94,6 +94,27 @@ export function lex(s: Syntax, source: Uint8Array) {
       if (i - from - 2 > LIMIT.string) s.fail('Limit', 'string', t)
       continue
     }
+    // At the start of a line, # begins a directive. Directly after a word or
+    // number, it is a type suffix.
+    if (ch === 35 && s.tokens >= first && s.type[s.tokens] !== Token.Line && !letter(data[i - 2]) && !digit(data[i - 2]) && data[i - 2] !== 95) {
+      const digits = (max: number) => {
+        const start = i
+        while (i < end && i - start < max && digit(data[i])) i++
+        return i - start
+      }
+      const separator = (code: number) => {
+        if (i >= end || data[i] !== code) return false
+        i++
+        return true
+      }
+      // Only #M/D/YYYY#. The parser checks the calendar.
+      if (!(digits(2) && separator(47) && digits(2) && separator(47) && digits(4) === 4 && separator(35))) {
+        i = from + 1
+        reject(from, 'date literal', true)
+      }
+      emit(Token.Date, from)
+      continue
+    }
     if (ch === 60 && data[i] === 62 || (ch === 60 || ch === 62) && data[i] === 61) i++
     else if (!'()+-*/&=<>.,'.includes(String.fromCharCode(ch))) reject(from, 'character', true)
     emit(Token.Symbol, from)
