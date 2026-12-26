@@ -309,6 +309,20 @@ describe('review of #260', () => {
     expect(await note(off('widowControl'))()).toEqual([4, 1])
   })
 
+  it('a no-break space or a word joiner beside East Asian text keeps its neighbours on one line', async () => {
+    expect((await lay(p('春天的早上我們在河甲\u00a0乙'), 10))[0].lines.map(text)).toEqual(['春天的早上我們在河', '甲\u00a0乙'])
+    expect([0xa0, 0x202f, 0x2060, 0xfeff].flatMap(glue => [breaksBetween(0x7532, glue, true), breaksBetween(glue, 0x4e59, true)])).toEqual(Array(8).fill(false))
+  })
+
+  it('a paragraph that starts a page keeps its floating picture there: widow control leaves no page with the picture alone', async () => {
+    const body = p(Array.from({ length: 3 }, (_, i) => `word3${i}`).join(' '), '', 'Times New Roman')
+    const pages = await lay(body, 6, 2.5 * 13.8, undefined, doc => {
+      doc.sections[0].paragraphs[0].images.push({ data: new Uint8Array(), widthEmu: 152400, heightEmu: 152400, floating: { behindDoc: true, relativeHeight: 1, wrap: 'none', posH: { relativeFrom: 'column', offsetEmu: 0 }, posV: { relativeFrom: 'paragraph', offsetEmu: 0 } } })
+    })
+    // (three lines cannot keep two together on both pages: the last two go on, the first stays with the picture)
+    expect(pages.map(page => [page.lines.length, page.images.length])).toEqual([[1, 1], [2, 0]])
+  })
+
   it('RTF: \\nowidctlpar turns widow control off, \\widctlpar on', () => {
     const paras = parseRtf('{\\rtf1\\ansi \\pard\\nowidctlpar one\\par \\pard\\widctlpar two\\par \\pard three\\par}').sections[0].paragraphs
     expect(paras.map(para => para.widowControl)).toEqual([false, true, undefined])

@@ -55,6 +55,7 @@ export const isEastAsianLetter = (cp: number): boolean => cp >= 0x3005 && (isCom
 /** Combining marks (kana voicing marks included), variation selectors and the zero-width joiner: never apart from the character before. */
 export const isAttachedMark = (cp: number): boolean =>
   (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x20d0 && cp <= 0x20ff) || cp === 0x3099 || cp === 0x309a || cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef)
+const isGlue = (cp: number): boolean => cp === 0xa0 || cp === 0x202f || cp === 0x2060 || cp === 0xfeff
 const isLatinLetter = (cp: number): boolean => inRanges(cp, LATIN_LETTERS)
 const isDigit = (cp: number): boolean => cp >= 0x30 && cp <= 0x39
 
@@ -67,8 +68,9 @@ export function breaksBetween(before: number, after: number, kinsoku: boolean): 
   if (before < 0x2014 && after < 0x2014) return false
   if (before === 0x2014 && after === 0x2014) return true
   if (!isEastAsianBreakable(before) && !isEastAsianBreakable(after)) return false
-  // a combining mark or a variation selector belongs to the character before it
-  if (isAttachedMark(after)) return false
+  // a combining mark or a variation selector belongs to the character before it; a no-break space, a narrow one, a
+  // word joiner or a zero-width no-break space keeps its neighbours together
+  if (isAttachedMark(after) || isGlue(before) || isGlue(after)) return false
   if (!kinsoku || (isCommonIdeograph(before) && isCommonIdeograph(after))) return true
   return !NO_BREAK_BEFORE.has(String.fromCodePoint(after)) && !NO_BREAK_AFTER.has(String.fromCodePoint(before))
 }

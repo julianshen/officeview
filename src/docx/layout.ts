@@ -1727,7 +1727,8 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
               rowIds = flow ? footnoteIds(lines.slice(i, rowEnd)) : []
               // A line with references stays only with room for its notes (rules 3 and 5). The new page may start with
               // continued notes, so the row is checked again there; a page without footnote units takes it.
-              while (!(settled && i === 0) && pageHasAny() && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
+              // (the paragraph's own floating pictures are not content before it: its first line stays on a page it starts)
+              while (!(settled && i === 0) && (i === 0 ? hadAny : pageHasAny()) && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
                 commitPage()
                 shift = contentTop - line.yPx
                 if (!flow?.hasUnits()) break
