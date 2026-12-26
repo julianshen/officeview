@@ -118,7 +118,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.7.0",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "canvas": "^3.2.3",
     "jsdom": "^29.0.1",
     "postcss": "^8.5.30",
