@@ -14,6 +14,14 @@ export function isRangeName(name: string) {
     !/^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i.test(name)
 }
 
+// Optional table section before the named ranges. An older worker refuses
+// this marker as an oversized name count, before interpreting a Sub.
+export const TABLES = 0x54424c31
+export const isTableName = isRangeName
+export function isTableColumn(name: string) {
+  return /^[ -~]{1,64}$/.test(name) && !/[\[\]#@']/.test(name) && name === name.trim()
+}
+
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const

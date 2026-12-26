@@ -5,6 +5,7 @@ import {
 import type { OfficePackage } from '../../core/zip'
 import { columnWidthPx, DEFAULT_COLUMN_METRICS } from '../columnWidth'
 import type { XlsxDocument } from '../types'
+import { readTables, type StaticTable } from './tables'
 import { readNamedRanges, type NamedRange } from './namedRanges'
 
 const worksheetNamespaces = new Set([
@@ -100,6 +101,8 @@ const admitted = new WeakSet<XlsxDocument>()
 // the viewing fallback name or a second alias of an existing worksheet.
 const chainSheets = new WeakMap<XlsxDocument, readonly string[]>()
 export const admittedSheetNames = (doc: XlsxDocument) => chainSheets.get(doc)
+const tables = new WeakMap<XlsxDocument, readonly StaticTable[]>()
+export const admittedTables = (doc: XlsxDocument) => tables.get(doc) ?? []
 const ranges = new WeakMap<XlsxDocument, readonly NamedRange[]>()
 export const admittedRanges = (doc: XlsxDocument) => ranges.get(doc) ?? []
 export const eligible = (doc: XlsxDocument) => admitted.has(doc)
@@ -130,6 +133,7 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
     const sheets = getChildren(getChildren(workbook, 'sheets')[0], 'sheet')
     if (sheets.length !== doc.sheets.length) return
     let checkNames = !!doc.definedNames?.length && doc.definedNames.length <= 256 && !!doc.tables
+    let checkTables = !!doc.tables?.length && doc.tables.length <= 64
     const seen = new Set<string>()
     for (const [i, sheet] of doc.sheets.entries()) {
       const name = sheet.name.toUpperCase()
@@ -152,7 +156,7 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       if (!root) return
       const element = xmlRoot(root)
       if (element?.name !== 'worksheet' || element.collision || !element.uri || !worksheetNamespaces.has(element.uri)) return
-      if (checkNames && !knownTableLinks(root, rels)) checkNames = false
+      if ((checkTables || checkNames) && !knownTableLinks(root, rels)) checkNames = checkTables = false
       // Ordinary viewing takes the first container and merges duplicate rows.
       // Their discarded geometry cannot establish visibility for a macro.
       if (getChildren(root, 'worksheet').length || getChildren(root, 'cols').length > 1 ||
@@ -175,6 +179,10 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
             !name.startsWith("'") && !name.endsWith("'"))) {
         chainSheets.set(doc, Object.freeze(doc.sheets.map(s => s.name)))
       }
+    }
+    if (checkTables && chainSheets.has(doc)) {
+      try { tables.set(doc, await readTables(doc, pkg, types, workbook)) }
+      catch { /* Incomplete table evidence withholds table access only. */ }
     }
     if (!checkNames) return
     // Inspect the cached part itself. Prefix stripping can overwrite a

@@ -2,22 +2,27 @@ import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
-import { DATE_CELL, isRangeName, type Wire, type Value } from './wire'
+import { Tables } from './tableRanges'
+import { DATE_CELL, isRangeName, TABLES, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
 // One navigation step, applied to the rectangle its receiver yields. DERIVED
 // means an earlier step left that rectangle in the first argument's target.
 const OFFSET = 1 << 15, RESIZE = 1 << 16, USED = 1 << 17, REGION = 1 << 18, DERIVED = 1 << 19, COUNT = 1 << 20
+// One part of a table: its data rows, its header row or neither for both,
+// limited to a single column by COLUMN.
+const TABLE = 1 << 21, BODY = 1 << 22, HEADER = 1 << 23, COLUMN = 1 << 24
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
 const CAPTURE_OFFSET = STACK - LIMIT.depth, EACH_OFFSET = CAPTURE_OFFSET - LIMIT.depth
 const TARGET_SLOTS = 35000
 const HASH = 16384, FIRST = TARGET_SLOTS
-// Scalar slots after the cells hold sheet names, then range names.
+// Scalar slots after the cells hold sheet, range and then table names.
+// The 64 table names end below the collection items at 52000.
 const SHEETS_MAX = 256, SHEET_NAME = FIRST + HASH, RANGE_NAME = SHEET_NAME + SHEETS_MAX
-const NAMED_MAX = 256, NAMED_HASH = 512
+const NAMED_MAX = 256, NAMED_HASH = 512, TABLE_NAME = RANGE_NAME + NAMED_MAX
 const ROWS_MAX = 1048576, COLS_MAX = 16384
 const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096, REGION_MAX_CELLS = 4096
 const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX + row - 1) * COLS_MAX + col - 1)
@@ -38,6 +43,7 @@ export class Excel implements Adapter {
   // otherwise one plus the entry in ranges: sheet, first cell, last cell.
   private readonly named: Int32Array
   private readonly ranges: Int32Array
+  private readonly tables: Tables
   private readonly active: number
   private readonly sheets: number
   // First and last used cell of each sheet. A zero first row means none.
@@ -62,6 +68,7 @@ export class Excel implements Adapter {
     this.spans = s.words(8)
     const storage = s.words(HASH * 2 + 1)
     this.keys = new Float64Array(s.memory, storage.byteOffset + storage.byteOffset % 8, HASH)
+    this.tables = new Tables(s, v, TABLE_NAME)
     this.sheets = input.uint()
     this.active = input.uint()
     if (this.sheets > SHEETS_MAX || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
@@ -89,13 +96,24 @@ export class Excel implements Adapter {
         else if (typeof value === 'number') v.put(FIRST + id, Kind.Double, value, 0)
       }
     }
-    if (input.remaining) this.readNames(input)
+    // Tables come before names. Their marker is too large for a name count.
+    if (!input.remaining) return
+    let count = input.uint()
+    if (count === TABLES) {
+      this.tables.read(input, this.sheets, ROWS_MAX, COLS_MAX, (sheet, row, col) => {
+        const id = this.locate(cellKey(sheet, row, col), 0)
+        return this.flags[id] === 2 ? FIRST + id : 0
+      })
+      if (!input.remaining) return
+      count = input.uint()
+    }
+    this.readNames(input, count)
   }
 
   // The host resolves scope and shadowing. Each entry is one fixed
   // rectangle on the sheet whose Range call can use the name.
-  private readNames(input: Wire) {
-    const s = this.s, count = input.uint()
+  private readNames(input: Wire, count: number) {
+    const { s } = this
     if (!count || count > NAMED_MAX) s.fail('Protection', 'named ranges')
     for (let i = 0; i < count; i++) {
       s.spend(0)
@@ -198,6 +216,28 @@ export class Excel implements Adapter {
       }
       return 0
     }
+    // The Member called with one literal argument, or zero.
+    const literalCall = (node: number, method: string) => {
+      const target = s.a[node], arg = s.b[node]
+      return s.tag[node] === Tag.Call && s.tag[target] === Tag.Member && name(target) === method && arg && !s.next[arg] &&
+        (s.tag[arg] === Tag.Text || (method === 'listcolumns' && s.tag[arg] === Tag.Number)) ? target : 0
+    }
+    const bindTable = (owner: number, node: number) => {
+      const target = literalCall(node, 'listobjects')
+      const flags = target && bindSheet(owner, s.a[target])
+      if (!flags) return 0
+      argument(s.b[node])
+      return TABLE | (flags & ~SHEET_OP)
+    }
+    // A table's rectangle never changes, so it needs no step of its own.
+    const bindPart = (owner: number, node: number) => {
+      const part = name(node), base = s.a[node], column = literalCall(base, 'listcolumns')
+      if (s.tag[node] !== Tag.Member || (part !== 'range' && part !== 'databodyrange' && (part !== 'headerrowrange' || column))) return 0
+      const flags = bindTable(owner, column ? s.a[column] : base)
+      if (!flags) return 0
+      if (column) argument(s.b[base])
+      return flags | (column ? COLUMN : 0) | (part === 'databodyrange' ? BODY : part === 'headerrowrange' ? HEADER : 0)
+    }
     // The Member of a navigation step, or zero.
     const stepOf = (node: number) => {
       if (s.tag[node] === Tag.Member) return name(node) === 'usedrange' || name(node) === 'currentregion' ? node : 0
@@ -238,7 +278,7 @@ export class Excel implements Adapter {
         this.source[owner] = ref
         return REF_RANGE
       }
-      if (s.tag[node] !== Tag.Call) return 0
+      if (s.tag[node] !== Tag.Call) return bindPart(owner, node)
       const target = s.a[node], args = s.b[node], cells = name(target) === 'cells'
       if ((!cells && name(target) !== 'range') || !args) return 0
       // Validate arguments before appending any qualifier so failed binds leave no side effects.
@@ -284,6 +324,10 @@ export class Excel implements Adapter {
     if (name(member) === 'count' && !write && !invoke && s.tag[ref] === Tag.Member) {
       mode = name(ref) === 'rows' ? ROWS : name(ref) === 'columns' ? COLUMNS : 0
       if (mode) ref = s.a[ref]
+      else if (name(ref) === 'listrows' || name(ref) === 'listcolumns') {
+        const flags = bindTable(id, s.a[ref])
+        return flags && (flags | (name(ref) === 'listrows' ? BODY | ROWS : COLUMNS))
+      }
     }
     if (!mode && name(member) === 'count' && !write && !invoke) mode = COUNT
     else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
@@ -324,7 +368,15 @@ export class Excel implements Adapter {
         sheet = this.target[this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5]
       } else sheet = this.active
       if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
-      if (op & USED) {
+      if (op & TABLE) {
+        const { fields } = this.tables, at = this.tables.find(sheet, v.text(arg++, t), t)
+        this.checkEdges(at, t)
+        r = fields[at + 1] + (op & BODY ? 1 : 0)
+        c = fields[at + 2]
+        lastRow = op & HEADER ? r : fields[at + 3]
+        lastCol = fields[at + 4]
+        if (op & COLUMN) c = lastCol = this.tables.column(at, arg++, t)
+      } else if (op & USED) {
         const at = sheet * 4, none = !this.extents[at]
         r = none ? 1 : this.extents[at]
         c = none ? 1 : this.extents[at + 1]
@@ -396,6 +448,20 @@ export class Excel implements Adapter {
     this.setTarget(slot, sheet, r, c, lastRow, lastCol, t)
     if (op & CLEAR) this.assign(slot, -1, t)
     else if (!(op & WRITE)) v.put(slot, Kind.Missing, 0, t) // a step has no scalar value
+  }
+  // Excel can grow a table when a macro writes just below or to the right of
+  // it. Refuse the table after such a write instead of using its old size.
+  private checkEdges(at: number, t: number) {
+    const { fields } = this.tables
+    const sheet = fields[at], r = fields[at + 1], c = fields[at + 2], lastRow = fields[at + 3], lastCol = fields[at + 4]
+    for (let i = fields[at + 5]; i < this.changes; i++) {
+      this.s.spend(t)
+      const key = this.keys[this.dirty[i]], cell = Math.floor(key / COLS_MAX)
+      const row = cell % ROWS_MAX + 1, col = key % COLS_MAX + 1
+      if (Math.floor(cell / ROWS_MAX) === sheet && ((row === lastRow + 1 && col >= c && col <= lastCol) ||
+          (col === lastCol + 1 && row >= r && row <= lastRow))) this.s.fail('Unsupported', 'table size', t)
+    }
+    fields[at + 5] = this.changes
   }
   private region(sheet: number, row: number, col: number, t: number) {
     const { rect } = this

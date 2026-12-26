@@ -60,4 +60,5 @@ Cross-review the host plan and worker independently. Native comparisons are
 still outstanding. [E3](2026-12-26-vba-named-ranges.md) covers fixed named ranges.
 [E4](2026-12-26-vba-range-arguments.md) covers numeric range arguments to
 custom functions. [E6](2026-12-26-vba-cross-sheet.md) adds same-workbook
-cross-sheet graphs. Tables and larger snapshots remain open.
+cross-sheet graphs. [E7](2026-12-26-vba-listobjects.md) adds fixed table columns.
+Larger snapshots remain open.

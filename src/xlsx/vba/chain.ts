@@ -1,5 +1,5 @@
 import type { Address } from './overlay'
-import { chainLimits, isRangeName, type Value } from '../../worker/vba/wire'
+import { chainLimits, isRangeName, isTableColumn, isTableName, type Value } from '../../worker/vba/wire'
 import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
 
 export type Op =
@@ -9,9 +9,17 @@ export type Op =
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
 
+export interface TableInput {
+  name: string
+  column: string
+  first: Address
+  last: Address
+}
+
 export interface Chain {
   cells: { cell: Address; ops: Op[] }[]
   externalInputs?: Address[]
+  tableInputs?: TableInput[]
 }
 
 export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean }
@@ -83,6 +91,7 @@ export function planChain(
   range?: (name: string, sheet: number) => NamedRange | undefined,
   isRange?: (module: number, name: string, index: number) => boolean,
   resolveSheet?: (name: string) => number | undefined,
+  table?: (name: string, column: string) => NamedRange | undefined,
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -92,6 +101,8 @@ export function planChain(
   const cells: { cell: Address; ops: Op[] }[] = []
   const externalInputs: Address[] = []
   const externalInputKeys = new Set<string>()
+  const tableInputs: TableInput[] = []
+  const tableInputKeys = new Set<string>()
   const plannedIndex = new Map<string, number>()
   const visiting = new Set<string>()
   const readCache = new Map<string, CellInfo | undefined>()
@@ -146,6 +157,35 @@ export function planChain(
     return {
       first: { sheet, row: r0, col: c0 },
       last: { sheet, row: r1, col: c1 },
+    }
+  }
+
+  function resolveTableColumn(tableName: string, columnName: string): NamedRange {
+    if (!table || !isTableName(tableName) || !isTableColumn(columnName)) {
+      unsupported('table reference')
+    }
+    const resolved = table(tableName, columnName)
+    if (!resolved || typeof resolved !== 'object' || !resolved.first || !resolved.last) {
+      unsupported('table reference')
+    }
+    const { first, last } = resolved
+    const firstSheet = first.sheet
+    const lastSheet = last.sheet
+    if (
+      !Number.isSafeInteger(firstSheet) ||
+      Object.is(firstSheet, -0) ||
+      firstSheet < 0 ||
+      !Object.is(firstSheet, lastSheet)
+    ) {
+      unsupported('table sheet')
+    }
+    const r0 = first.row, c0 = first.col, r1 = last.row, c1 = last.col
+    if (!isValidCoordinate(r0, c0) || !isValidCoordinate(r1, c1) || r0 > r1 || c0 !== c1) {
+      unsupported('table coordinate')
+    }
+    return {
+      first: { sheet: firstSheet, row: r0, col: c0 },
+      last: { sheet: firstSheet, row: r1, col: c1 },
     }
   }
 
@@ -342,6 +382,24 @@ export function planChain(
       unsupported('external reference')
     }
 
+    function parseTableColumn(): string {
+      // Opening '[' is at src[pos].
+      pos++
+      const start = pos
+      while (pos < len) {
+        const c = src[pos]!
+        if (c === ']') {
+          const column = src.slice(start, pos)
+          pos++
+          if (!isTableColumn(column)) unsupported('table reference')
+          return column
+        }
+        if (c === '[' || pos - start >= 64) unsupported('table reference')
+        pos++
+      }
+      unsupported('table reference')
+    }
+
     function parseRectRef(context: 'SUM' | 'range'): {
       targetSheet: number
       r0: number
@@ -379,6 +437,29 @@ export function planChain(
           firstToken = parseImmediateToken()
           if (!firstToken) unsupported('external reference')
           if (peek() === '!') unsupported('external reference')
+        } else if (pos < len && src[pos] === '[') {
+          const column = parseTableColumn()
+          const sep = peek()
+          if (sep === ':') unsupported(context === 'SUM' ? 'SUM range' : 'range reference')
+          if (sep !== ',' && sep !== ')') unsupported(`${context} argument`)
+          const resolved = resolveTableColumn(firstToken, column)
+          const tableKey = `${resolved.first.sheet}/${resolved.first.row}/${resolved.first.col}/${resolved.last.row}/${resolved.last.col}/${firstToken.toLowerCase()}/${column.toLowerCase()}`
+          if (!tableInputKeys.has(tableKey)) {
+            tableInputKeys.add(tableKey)
+            tableInputs.push({
+              name: firstToken,
+              column,
+              first: { ...resolved.first },
+              last: { ...resolved.last },
+            })
+          }
+          return {
+            targetSheet: resolved.first.sheet,
+            r0: resolved.first.row,
+            r1: resolved.last.row,
+            c0: resolved.first.col,
+            c1: resolved.last.col,
+          }
         } else if (peek() === '!') {
           unsupported('external reference')
         }
@@ -621,5 +702,8 @@ export function planChain(
     unsupported('no UDF in chain')
   }
 
-  return externalInputs.length ? { cells, externalInputs } : { cells }
+  const result: Chain = { cells }
+  if (externalInputs.length) result.externalInputs = externalInputs
+  if (tableInputs.length) result.tableInputs = tableInputs
+  return result
 }
