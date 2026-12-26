@@ -22,7 +22,7 @@ function budget(valid: boolean) {
 // Any section can hold a date format. A built-in date ID counts even when the
 // workbook gives it another code. The parser caps a code at 255 units.
 const dated = (style: XlsxCell['style']) => !!style && (isDateNumberStyle({ numFmtId: style.numFmtId }) ||
-  !!style.formatCode?.replace(/"[^"]*"|\\./g, '').split(';').some(isDateFormat))
+  isDateFormat(style.formatCode, 'all'))
 // Year, month and day tokens with plain separators, in a Gregorian English
 // locale. Every other date, time or calendar format is refused.
 const wholeDay = (style: XlsxCell['style']) => {

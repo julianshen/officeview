@@ -68,6 +68,7 @@ describe('date cells in a macro snapshot', () => {
 
   it.each<Options>([
     ...[18, 19, 20, 21, 22, 27, 36, 45, 46, 47, 50, 58].map(id => ({ id })),
+    ...['0_"h:mm"', '0_"yyyy-mm-dd"', '0_";h:mm"', '0*"yyyy-mm-dd"', '[a"]h:mm"', '[a"]yyyy-mm-dd"', '0;0_"h:mm"'].map(format => ({ format })),
     ...['h:mm', 'yyyy-mm-dd hh:mm', 'm/d/yyyy h:mm AM/PM', '[h]:mm', '[$-F400]h:mm:ss', '[$-F800]dddd, mmmm dd, yyyy', '[$-D070000]d/mm/yyyy', '[$-411]ge.m.d',
       'e/m/d', 'yyyyy', 'ddddd', 'mmmmmm', 'yyyy"T"mm', 'yyyy;0', '0;yyyy-mm-dd', '0;-0;h:mm', '0;"a;b"yyyy', '0;\\;yyyy', '[Red]yyyy-mm-dd', '[>1]yyyy-mm-dd;0', 'yyyy-mm-dd;;', 'yyyy_-', 'yyyy*-', 'yyyy-mm-dd@']
       .map(format => ({ format })),

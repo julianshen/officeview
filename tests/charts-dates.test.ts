@@ -181,6 +181,14 @@ describe('chart dates (spec 5.1)', () => {
     expect(mixed.axes.get('1')!.role).toBe('category')
   })
 
+  it('keeps chart detection on the first section while macro admission checks all sections', () => {
+    expect(isDateFormat('0;h:mm')).toBe(false)
+    expect(isDateFormat('0;h:mm', 'all')).toBe(true)
+    for (const format of ['0"; yd";-0', '0;0_m', '0;0*d', '0;0\\y', '0;[Red]0']) {
+      expect(isDateFormat(format, 'all')).toBe(false)
+    }
+  })
+
   it('classifies date number formats', () => {
     for (const code of ['m/d/yyyy', 'd-mmm-yy', 'mmm-yy', 'yyyy', 'h:mm AM/PM', '[$-409]mmmm d, yyyy', 'dd/mm/yyyy hh:mm']) expect(isDateFormat(code)).toBe(true)
     for (const code of [undefined, 'General', '0.00', '#,##0', '0%', '"days"0', '0.0E+00', '[Red]0.00', '\\d0']) expect(isDateFormat(code)).toBe(false)

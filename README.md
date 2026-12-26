@@ -1211,7 +1211,7 @@ Function DueDate(ByVal issued As Date) As Date
 End Function
 ```
 
-Use literals such as `#1/31/2024#` (month/day/four-digit year) or `DateSerial(year, month, day)` with Long arguments. Month and day can roll into another year. Use `Year`, `Month`, `Day` and `Weekday` (Sunday is 1). Add or subtract Long days, or subtract two dates for elapsed days. `DateAdd` shifts a date by a Long count. `DateDiff` counts crossed boundaries. Both accept days (`d` or `y`), months (`m`), quarters (`q`) and years (`yyyy`). Times, clock access, two-digit years and text conversion are unsupported.
+Use literals such as `#1/31/2024#` (month/day/four-digit year) or `DateSerial(year, month, day)` with Long arguments. Month and day can roll into another year. Use `Year`, `Month`, `Day` and `Weekday` (Sunday is 1). Add or subtract Long days, or subtract two dates for elapsed days as a `Double`. For a `Long` result, use `DateDiff("d", startDay, endDay)`. `DateAdd` shifts a date by a Long count. `DateDiff` counts crossed boundaries. Both accept days (`d` or `y`), months (`m`), quarters (`q`) and years (`yyyy`). Times, clock access, two-digit years and text conversion are unsupported. The worker reserves the date function names and `Date`, `Time`, `Now` and `Timer`. Use other names for variables and procedures.
 
 The macro view accepts built-in date formats 14–17 and simple year, month and day patterns such as `yyyy-mm-dd`. A time format, an unsupported date pattern or a date as the default cell format disables actions across the workbook. The macro check also requires the workbook XML part to fit within 1 MiB.
 

@@ -39,8 +39,9 @@ export function convertSerial(v: number, from: ChartEpoch, to: ChartEpoch): numb
 /**
  * Whether a number format code formats dates or times: a d, m, y, h or s token (or e/g/b year forms) in its
  * first section outside quotes, escapes and brackets (an elapsed `[h]` counts). `General` and plain numbers do not.
+ * Macro writes can change which section applies, so admission checks every section.
  */
-export function isDateFormat(code: string | undefined): boolean {
+export function isDateFormat(code: string | undefined, sections: 'first' | 'all' = 'first'): boolean {
   if (!code) return false
   let quoted = false, escaped = false, bracket: string | undefined
   for (let i = 0; i < code.length; i++) {
@@ -51,7 +52,7 @@ export function isDateFormat(code: string | undefined): boolean {
     }
     if (quoted) { if (ch === '"') quoted = false; continue }
     if (escaped) { escaped = false; continue }
-    if (ch === ';') break
+    if (ch === ';' && sections === 'first') break
     if (ch === '"') quoted = true
     else if (ch === '\\' || ch === '_' || ch === '*') escaped = true
     else if (ch === '[') bracket = ''
