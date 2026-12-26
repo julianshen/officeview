@@ -32,13 +32,20 @@ async function registerFontFace(family: string, bytes: Uint8Array, d: FaceDescri
   fonts.add(face)
 }
 
+/** A loop, not `/\/+$/`: that pattern takes quadratic time on a long run of slashes that is not at the end. */
+function trimTrailingSlashes(url: string): string {
+  let end = url.length
+  while (end > 0 && url[end - 1] === '/') end--
+  return url.slice(0, end)
+}
+
 /** Returns the ids of the required faces that are NOT available, hash-verified. */
 export async function resolveFaces(required: Required, baseUrl: string | undefined, o: ResolveFacesOptions = {}): Promise<string[]> {
   const ids = required.map((f) => f.id)
   if (!ids.length) return []
   if (!baseUrl) return ids
   const get = o.fetch ?? fetch, register = o.register ?? registerFontFace
-  const base = baseUrl.replace(/\/+$/, '')
+  const base = trimTrailingSlashes(baseUrl)
   let pack: PackFace[]
   try {
     const r = await get(`${base}/pack.json`)
