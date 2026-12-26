@@ -4,13 +4,18 @@ import { currencyLiteral } from './currency'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LocalArrays } from './arrays'
-import { CollectionOp, LOCALS, Program, STACK, STRIDE } from './program'
+import { CollectionOp, LOCALS, Program, STACK, STRIDE, Transfer } from './program'
 
 export interface Effects {
   message(text: string, t: number): void
   member(id: number, op: number, slot: number, base: number): void
   advance(start: number, base: number, index: number): boolean
   assign(target: number, source: number, t: number): void
+  // Rectangle transfers. A target or source names a slot whose bounds the
+  // adapter recorded while the statement's operands were evaluated.
+  load(target: number, op: number, t: number, allocate: (rows: number, cols: number) => number): void
+  store(target: number, start: number, rows: number, cols: number, scratch: number, t: number): void
+  copy(target: number, source: number, op: number, t: number): void
 }
 
 // Execution is private to the disposable worker. Each frame has independent
@@ -253,7 +258,13 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         break
       case Tag.EndSelect: break
       case Tag.Assign:
-        if (program.slot[pc]) values.copy(slot, first, t, program.locals[pc])
+        if (s.flags[pc] === Transfer.Load)
+          effects.load(first, program.member[s.b[pc]], t, (rows, cols) => arrays.allocate(frame, program.array[pc], rows, cols, t))
+        else if (s.flags[pc] === Transfer.Store)
+          // No value was pushed, so the range is at first. The next slot is free.
+          arrays.matrix(frame, program.array[pc], t, (start, rows, cols) => effects.store(first, start, rows, cols, first + 1, t))
+        else if (s.flags[pc] === Transfer.Copy) effects.copy(first + 1, first, program.member[s.b[pc]], t)
+        else if (program.slot[pc]) values.copy(slot, first, t, program.locals[pc])
         else if (target) values.copy(target, first, t, program.locals[pc])
         else effects.assign(first + 1, first, t)
         break

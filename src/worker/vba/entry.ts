@@ -73,6 +73,9 @@ function execute(memory: ArrayBuffer) {
     member(id, op, slot, base) { excel!.member(id, op, slot, base) },
     advance(start, base, index) { return excel!.advance(start, base, index) },
     assign(target, source, t) { excel!.assign(target, source, t) },
+    load(target, op, t, allocate) { excel!.load(target, op, t, allocate) },
+    store(target, start, rows, cols, scratch, t) { excel!.store(target, start, rows, cols, scratch, t) },
+    copy(target, source, op, t) { excel!.copy(target, source, op, t) },
   })
   output.write(0)
   switch (values.type[0]) {

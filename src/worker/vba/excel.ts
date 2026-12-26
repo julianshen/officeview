@@ -4,7 +4,7 @@ import { STACK, type Adapter } from './program'
 import { DATE_CELL, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
-const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192
+const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -12,7 +12,7 @@ const CAPTURE_OFFSET = STACK - LIMIT.depth, EACH_OFFSET = CAPTURE_OFFSET - LIMIT
 const TARGET_SLOTS = 35000
 const HASH = 16384, FIRST = TARGET_SLOTS
 const ROWS_MAX = 1048576, COLS_MAX = 16384
-const EACH_MAX_CELLS = 4096
+const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096
 const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX + row - 1) * COLS_MAX + col - 1)
 
 // The adapter receives only scalar cells in admitted sheets. No Office handles,
@@ -101,6 +101,9 @@ export class Excel implements Adapter {
   }
   reserves(name: string) {
     return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells'
+  }
+  transfer(op: number) {
+    return op & READ ? op | TRANSFER : 0
   }
   bind(
     id: number,
@@ -246,21 +249,32 @@ export class Excel implements Adapter {
     }
     if (op & (ROWS | COLUMNS)) return v.put(slot, Kind.Long, op & ROWS ? lastRow - r + 1 : lastCol - c + 1, t)
     if (op & READ) {
-      if (lastRow !== r || lastCol !== c) s.fail('Unsupported', 'array read', t)
-      const hit = this.locate(cellKey(sheet, r, c), t)
-      if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
-      // Match numeric entry arguments. Classify on read so saved cells and
-      // values written earlier in this run have identical worksheet semantics.
-      const source = FIRST + hit
-      if (this.dateCells[hit] && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
-        return v.put(slot, Kind.Date, v.worksheetDate(v.number(source, t), t), t)
-      if (v.type[source] === Kind.Double && (v.value[source] | 0) === v.value[source])
-        return v.put(slot, Kind.Long, v.value[source], t)
-      return v.copy(slot, source, t)
+      const single = lastRow === r && lastCol === c
+      if (op & TRANSFER) this.setTarget(slot, sheet, r, c, lastRow, lastCol, t)
+      else if (!single) s.fail('Unsupported', 'array read', t)
+      // Read one cell now. A larger source has no code to run before its
+      // transfer, because only a one-cell Cells target can call a helper.
+      if (single) this.read(sheet, r, c, op, slot, t)
+      return
     }
-    if (slot < 0 || slot >= TARGET_SLOTS) s.fail('Limit', 'target slots', t)
-    this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
+    this.setTarget(slot, sheet, r, c, lastRow, lastCol, t)
     if (op & CLEAR) this.assign(slot, -1, t)
+  }
+  private setTarget(slot: number, sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number) {
+    if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
+    this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
+  }
+  private read(sheet: number, row: number, col: number, op: number, slot: number, t: number) {
+    const v = this.v, hit = this.locate(cellKey(sheet, row, col), t)
+    if (this.flags[hit] === 3) this.s.fail('Unsupported', 'unavailable cell', t)
+    // Match numeric entry arguments. Classify on read so saved cells and
+    // values written earlier in this run have identical worksheet semantics.
+    const source = FIRST + hit
+    if (this.dateCells[hit] && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
+      return v.put(slot, Kind.Date, v.worksheetDate(v.number(source, t), t), t)
+    if (v.type[source] === Kind.Double && (v.value[source] | 0) === v.value[source])
+      return v.put(slot, Kind.Long, v.value[source], t)
+    return v.copy(slot, source, t)
   }
 
   advance(start: number, base: number, index: number): boolean {
@@ -281,21 +295,63 @@ export class Excel implements Adapter {
   assign(target: number, slot: number, t: number) {
     const [sheet, r, c, lastRow, lastCol] = this.target.subarray(target * 5, target * 5 + 5)
     this.s.spend(t, (lastRow - r + 1) * (lastCol - c + 1))
-    for (let row = r; row <= lastRow; row++) for (let col = c; col <= lastCol; col++) {
-      const id = this.locate(cellKey(sheet, row, col), t)
-      if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
-      // Store worksheet numbers so Value and Value2 can read the same write.
-      if (slot >= 0 && (this.v.type[slot] === Kind.Currency || this.v.type[slot] === Kind.Date))
-        this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
-      if (this.dateCells[id] && slot >= 0 && (this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
-        this.v.worksheetDate(this.v.number(slot, t), t)
-      if (this.flags[id] !== 4) {
-        if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
-        this.dirty[this.changes++] = id
-        this.flags[id] = 4
-      }
-      if (slot < 0) this.v.put(FIRST + id, Kind.Empty, 0, t)
-      else this.v.copy(FIRST + id, slot, t)
+    for (let row = r; row <= lastRow; row++) for (let col = c; col <= lastCol; col++)
+      this.write(sheet, row, col, slot, t)
+  }
+  // Converts the source slot in place. Transfers must pass a scratch copy.
+  private write(sheet: number, row: number, col: number, slot: number, t: number) {
+    const id = this.locate(cellKey(sheet, row, col), t)
+    if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
+    // Store worksheet numbers so Value and Value2 can read the same write.
+    if (slot >= 0 && (this.v.type[slot] === Kind.Currency || this.v.type[slot] === Kind.Date))
+      this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
+    if (this.dateCells[id] && slot >= 0 && (this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
+      this.v.worksheetDate(this.v.number(slot, t), t)
+    if (this.flags[id] !== 4) {
+      if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
+      this.dirty[this.changes++] = id
+      this.flags[id] = 4
+    }
+    if (slot < 0) this.v.put(FIRST + id, Kind.Empty, 0, t)
+    else this.v.copy(FIRST + id, slot, t)
+  }
+
+  // Array elements are contiguous with the row varying fastest.
+  load(target: number, op: number, t: number, allocate: (rows: number, cols: number) => number) {
+    const [sheet, r, c, lastRow, lastCol] = this.target.subarray(target * 5, target * 5 + 5)
+    const rows = lastRow - r + 1, cols = lastCol - c + 1
+    // One cell yields a scalar, which VBA cannot assign to an array.
+    if (rows === 1 && cols === 1) this.s.fail('Runtime', 'array shape', t)
+    const start = allocate(rows, cols)
+    for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+      this.s.spend(t)
+      this.read(sheet, r + row, c + col, op, start + row + col * rows, t)
+    }
+  }
+  store(target: number, start: number, rows: number, cols: number, scratch: number, t: number) {
+    const [sheet, r, c, lastRow, lastCol] = this.target.subarray(target * 5, target * 5 + 5)
+    if (lastRow - r + 1 !== rows || lastCol - c + 1 !== cols) this.s.fail('Runtime', 'array shape', t)
+    for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+      this.s.spend(t)
+      this.v.copy(scratch, start + row + col * rows, t)
+      this.write(sheet, r + row, c + col, scratch, t)
+    }
+  }
+  copy(target: number, source: number, op: number, t: number) {
+    const [from, r, c, lastRow, lastCol] = this.target.subarray(source * 5, source * 5 + 5)
+    if (lastRow === r && lastCol === c) return this.assign(target, source, t)
+    const [sheet, toRow, toCol, toLastRow, toLastCol] = this.target.subarray(target * 5, target * 5 + 5)
+    const rows = lastRow - r + 1, cols = lastCol - c + 1, cells = rows * cols
+    if (toLastRow - toRow + 1 !== rows || toLastCol - toCol + 1 !== cols) this.s.fail('Runtime', 'array shape', t)
+    if (cells > TRANSFER_MAX_CELLS) this.s.fail('Limit', 'range elements', t)
+    // Walk away from the shift, as memmove does, so every overlapping cell
+    // is read before it is overwritten. The source value slot is scratch.
+    const backward = sheet === from && (toRow > r || (toRow === r && toCol > c))
+    for (let i = 0; i < cells; i++) {
+      this.s.spend(t, 2)
+      const at = backward ? cells - 1 - i : i, row = Math.floor(at / cols), col = at % cols
+      this.read(from, r + row, c + col, op, source, t)
+      this.write(sheet, toRow + row, toCol + col, source, t)
     }
   }
   publish(out: Wire) {

@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D9 acceptance workbooks. Expected values were written from the
+// D1–D9 and Stage E acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -592,6 +592,26 @@ const basketMathInput = (amount: number): Cells => ({
   A2: amount, B2: -1, C2: -99, D2: 7,
 })
 
+const scaledRows: Workflow = {
+  workflow: 'B13', entry: 'ScaleRows', target: { button: 'Scale rows' }, formulas: { E2: 'D2*2' },
+  source: lines(
+    'Sub ScaleRows()',
+    'Dim data() As Variant',
+    'Dim r As Long',
+    'data = Range("A2:B4").Value2',
+    'For r = 1 To 3',
+    'data(r, 2) = data(r, 1) * data(r, 2)',
+    'Next r',
+    'Range("C2:D4").Value2 = data',
+    'End Sub',
+  ),
+}
+const scaledRowsInput = (prices: [number, number, number], qtys: [number, number, number]): Cells => ({
+  A1: 'Unit price', B1: 'Qty', C1: 'Price', D1: 'Line total', E1: 'Double', F1: 'Batch',
+  A2: prices[0], B2: qtys[0], A3: prices[1], B3: qtys[1], A4: prices[2], B4: qtys[2],
+  C2: -1, D2: -1, E2: -99, F2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -716,6 +736,15 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(basketMath, 'zero', basketMathInput(0), { B2: 110 }),
   define(basketMath, 'credit', basketMathInput(-40), { B2: -10 }),
   define(basketMath, 'boundary', basketMathInput(715827845), { B2: 2147483645 }),
+
+  define(scaledRows, 'ordinary', scaledRowsInput([125, 80, 49], [2, 3, 4]),
+    { C2: 125, C3: 80, C4: 49, D2: 250, D3: 240, D4: 196 }),
+  define(scaledRows, 'cents', scaledRowsInput([12.25, 8.5, 3.75], [2, 1, 4]),
+    { C2: 12.25, C3: 8.5, C4: 3.75, D2: 24.5, D3: 8.5, D4: 15 }),
+  define(scaledRows, 'credits', scaledRowsInput([10, 20, 5], [2, -1, 3]),
+    { C2: 10, C3: 20, C4: 5, D2: 20, D3: -20, D4: 15 }),
+  define(scaledRows, 'zero', scaledRowsInput([12.5, 0, 5], [0, 7, 0]),
+    { C2: 12.5, C3: 0, C4: 5, D2: 0, D3: 0, D4: 0 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

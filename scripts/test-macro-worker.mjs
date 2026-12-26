@@ -1,3 +1,4 @@
+import { bulkChecks } from './vba-bulk-checks.mjs'
 import { collectionChecks } from './vba-collection-checks.mjs'
 import { dateChecks } from './vba-date-checks.mjs'
 import { redimChecks } from './vba-redim-checks.mjs'
@@ -97,6 +98,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await bulkChecks(check, sub)
   await collectionChecks(check, sub)
   await dateChecks(check, sub)
   await redimChecks(check, sub)
