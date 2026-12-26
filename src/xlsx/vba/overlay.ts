@@ -6,7 +6,7 @@ import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coo
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
 import { ChainOp, DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { eligible, supportsChainPrecision } from './admission'
+import { admittedRanges, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
@@ -38,10 +38,12 @@ const wholeDay = (style: XlsxCell['style']) => {
 export class WorkbookSnapshot {
   private readonly cells = new Map<string, XlsxCell>()
   private readonly dates = new Set<string>()
+  private readonly ranges: ReturnType<typeof admittedRanges>
   readonly date1904: boolean
   constructor(readonly doc: XlsxDocument) {
     // New cells take the default style.
     requireValid(eligible(doc) && !dated(doc.cellStyles?.[0]))
+    this.ranges = admittedRanges(doc)
     this.date1904 = doc.semantics?.dateSystem === '1904'
     let bytes = 0, rows = 0
     for (const [sheet, ws] of doc.sheets.entries()) {
@@ -124,6 +126,9 @@ export class WorkbookSnapshot {
           this.doc.definedNames?.some(n => n.name.toUpperCase() === id)) return
       const matches = choices.filter(c => c.fn && c.name.toUpperCase() === id)
       return matches.length === 1 ? matches[0].index : undefined
+    }, name => {
+      const id = name.toUpperCase()
+      return this.ranges.find(r => r.first.sheet === target.sheet && r.name === id)
     })
     const functions = new Map<string, { module: number; name: string }>()
     for (const { ops } of cells) for (const op of ops) {
@@ -183,7 +188,10 @@ export class WorkbookSnapshot {
       this.checkDate(id, change.value)
       sheets[change.sheet].set(id, change)
     }
+    // Optional suffix: count, then sheet, length-prefixed ASCII name and four coordinates.
     let bytes = 8, count = 0
+    if (this.ranges.length) bytes += 4
+    for (const { name } of this.ranges) bytes += 24 + name.length
     for (const [index, cells] of sheets.entries()) {
       bytes += 8 + size(this.doc.sheets[index].name)
       count += cells.size
@@ -212,6 +220,17 @@ export class WorkbookSnapshot {
         w.write(change.col + 1)
         w.write(this.dates.has(id) ? state | DATE_CELL : state)
         w.scalar(state === 2 ? null : change.value)
+      }
+    }
+    if (this.ranges.length) {
+      w.write(this.ranges.length)
+      for (const { name, first, last } of this.ranges) {
+        w.write(first.sheet)
+        w.string(name, 64)
+        w.write(first.row + 1)
+        w.write(first.col + 1)
+        w.write(last.row + 1)
+        w.write(last.col + 1)
       }
     }
   }

@@ -7,6 +7,13 @@ export const REPLY = ARENA - 256 * 1024
 export const VERSION = 2
 export const DATE_CELL = 4
 
+// Shared spelling rules for static Excel names. Never reinterpret a cell
+// address (even an out-of-grid one) or an R1C1 selector as a writable name.
+export function isRangeName(name: string) {
+  return /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) &&
+    !/^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i.test(name)
+}
+
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64 } as const
@@ -37,6 +44,7 @@ export class Wire {
     this.offset += n
     return at
   }
+  get remaining() { return this.limit - this.offset }
   done() { if (this.offset !== this.limit) throw new Error('trailing payload') }
   finish() { this.view.setUint32(0, this.offset, true) }
   uint() { return this.view.getUint32(this.take(4), true) }

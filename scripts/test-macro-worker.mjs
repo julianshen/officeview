@@ -1,3 +1,4 @@
+import { namedChecks } from './vba-named-checks.mjs'
 import { chainChecks } from './vba-chain-checks.mjs'
 import { bulkChecks } from './vba-bulk-checks.mjs'
 import { collectionChecks } from './vba-collection-checks.mjs'
@@ -30,7 +31,7 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook, chain, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook, named, chain, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
@@ -56,6 +57,13 @@ document.querySelector('button').onclick = async event => {
         for (const [name, cells] of workbook) {
           w.string(name); w.write(cells.length)
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
+        }
+        if (named) {
+          w.write(named.length)
+          for (const [sheet, name, ...bounds] of named) {
+            w.write(sheet); w.string(name)
+            for (const n of bounds) w.write(n)
+          }
         }
       }
     })
@@ -120,6 +128,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await namedChecks(check)
   await chainChecks(check)
   await bulkChecks(check, sub)
   await collectionChecks(check, sub)

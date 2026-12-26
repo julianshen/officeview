@@ -15,8 +15,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [D9](2026-12-26-vba-collections.md) adds local collections for deposit buttons and pricing functions.
 [E1](2026-12-26-vba-formulas-and-bulk.md) adds a confirmed calculation of one same-sheet numeric output and its prerequisites.
 [E2](2026-12-26-vba-formulas-and-bulk.md) adds rectangular Value and Value2 transfers for Excel procedures.
-The synthetic corpus in `tests/helpers/vba-cases.ts` covers thirteen button workflows (50 inputs)
-and thirteen formula workflows (54 inputs). Each workbook has a fixed hash.
+[E3](2026-12-26-vba-named-ranges.md) adds fixed same-sheet names to both workflows.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers fourteen button workflows (54 inputs)
+and fourteen formula workflows (58 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

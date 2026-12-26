@@ -228,7 +228,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 104)
+  assert.equal(workflows.length, 112)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -238,7 +238,7 @@ try {
     }
   }
   for (const { id, entry, target, input, expected } of workflows) {
-    const chain = id.startsWith('F13-')
+    const chain = id.startsWith('F13-') || id.startsWith('F14-')
     await switchTo(id)
     await button('Choose a macro').waitFor()
     await cell(2).waitFor({ state: 'attached' })
@@ -254,8 +254,8 @@ try {
       if (chain) {
         await button('Review formula chain').click()
         const review = await page.getByLabel('Manual Excel macros').innerText()
-        assert.match(review, /Output E2/)
-        assert.match(review, /C2, D2, E2/)
+        assert.ok(review.includes('Output ' + target.cell))
+        assert.match(review, id.startsWith('F13-') ? /C2, D2, E2/ : /B2, C2, D2/)
         assert.match(review, /100,000 steps/)
       } else await menu.selectOption({ label: 'Book.' + entry })
     }
@@ -267,7 +267,8 @@ try {
         id === 'B5-plain' || id === 'F5-zero' || id === 'B6-partial' || id === 'F6-ordinary' ||
         id === 'B7-ordinary' || id === 'F7-10' || id === 'B8-cents' || id === 'F8-seven' ||
         id === 'B9-cents' || id === 'F9-four' || id === 'B10-leap-jan31' || id === 'F10-leap-span' ||
-        id === 'B11-system-1904' || id === 'F11-system-1904' || id === 'B12-cents' || id === 'F12-boundary' || id === 'B13-ordinary' || id === 'F13-ordinary') {
+        id === 'B11-system-1904' || id === 'F11-system-1904' || id === 'B12-cents' || id === 'F12-boundary' || id === 'B13-ordinary' || id === 'F13-ordinary' ||
+        id === 'B14-ordinary' || id === 'F14-ordinary') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()

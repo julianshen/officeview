@@ -5,6 +5,7 @@ import {
 import type { OfficePackage } from '../../core/zip'
 import { columnWidthPx, DEFAULT_COLUMN_METRICS } from '../columnWidth'
 import type { XlsxDocument } from '../types'
+import { readNamedRanges, type NamedRange } from './namedRanges'
 
 const worksheetNamespaces = new Set([
   'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
@@ -76,9 +77,27 @@ function normalPrecision(source: string, workbook: XmlNode) {
   return found
 }
 
+// The viewing parser takes the last relationship for each ID. A missing
+// or repeated ID must not hide a table that would shadow a defined name.
+function knownTableLinks(root: XmlNode, rels?: XmlNode) {
+  const ids = new Set<string>(), tables = new Set<string>()
+  for (const rel of getChildren(rels, 'Relationship')) {
+    const { Id, Type } = attrs(rel)
+    if (!Id || ids.has(Id)) return false
+    ids.add(Id)
+    if (Type?.endsWith('/table')) tables.add(Id)
+  }
+  for (const parts of getChildren(root, 'tableParts')) {
+    for (const part of getChildren(parts, 'tablePart')) if (!tables.delete(attrs(part).id)) return false
+  }
+  return !tables.size
+}
+
 // Only a locally parsed workbook can carry this evidence. Do not trust a
 // deserialised model or assume an omitted protection flag means permission.
 const admitted = new WeakSet<XlsxDocument>()
+const ranges = new WeakMap<XlsxDocument, readonly NamedRange[]>()
+export const admittedRanges = (doc: XlsxDocument) => ranges.get(doc) ?? []
 export const eligible = (doc: XlsxDocument) => admitted.has(doc)
 export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workbook: XmlNode) {
   if (doc.valuePolicy === 'cached' || doc.macros?.length !== 1 || doc.macros[0].kind !== 'vba' ||
@@ -106,6 +125,7 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
     if (xmlRoot(types)?.collision || main.length !== 1 || !/^application\/vnd\.ms-excel\.(sheet|template)\.macroEnabled\.main\+xml$/.test(String(attrs(main[0]).ContentType))) return
     const sheets = getChildren(getChildren(workbook, 'sheets')[0], 'sheet')
     if (sheets.length !== doc.sheets.length) return
+    let checkNames = !!doc.definedNames?.length && doc.definedNames.length <= 256 && !!doc.tables
     const seen = new Set<string>()
     for (const [i, sheet] of doc.sheets.entries()) {
       const name = sheet.name.toUpperCase()
@@ -128,6 +148,7 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       if (!root) return
       const element = xmlRoot(root)
       if (element?.name !== 'worksheet' || element.collision || !element.uri || !worksheetNamespaces.has(element.uri)) return
+      if (checkNames && !knownTableLinks(root, rels)) checkNames = false
       // Ordinary viewing takes the first container and merges duplicate rows.
       // Their discarded geometry cannot establish visibility for a macro.
       if (getChildren(root, 'worksheet').length || getChildren(root, 'cols').length > 1 ||
@@ -138,5 +159,15 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
     }
     admitted.add(doc)
     if (normalPrecision(source, workbook)) fullPrecision.add(doc)
+    if (!checkNames) return
+    // Inspect the cached part itself. Prefix stripping can overwrite a
+    // name, and the ordinary reader prefers a nested table if present.
+    for (const table of doc.tables ?? []) {
+      const root = await pkg.xml(table.partPath)
+      const element = root && xmlRoot(root)
+      if (!root || element?.name !== 'table' || element.collision || !element.uri ||
+          !worksheetNamespaces.has(element.uri) || getChildren(root, 'table').length) return
+    }
+    ranges.set(doc, readNamedRanges(source, workbook, doc))
   } catch { /* Missing evidence disables execution, never ordinary viewing. */ }
 }
