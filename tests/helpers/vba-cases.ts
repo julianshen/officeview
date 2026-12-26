@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -612,6 +612,20 @@ const scaledRowsInput = (prices: [number, number, number], qtys: [number, number
   C2: -1, D2: -1, E2: -99, F2: 7,
 })
 
+const feeChain: Workflow = {
+  workflow: 'F13', entry: 'AddFee', target: { cell: 'E2' },
+  formulas: { C2: 'A2*B2', D2: 'AddFee(C2)', E2: 'SUM(C2:D2)', G2: 'E2*2' },
+  source: lines(
+    'Function AddFee(ByVal amount As Double) As Double',
+    'AddFee = amount / 10',
+    'End Function',
+  ),
+}
+const feeChainInput = (units: number, price: number): Cells => ({
+  A1: 'Units', B1: 'Price', C1: 'Subtotal', D1: 'Fee', E1: 'Total', F1: 'Batch',
+  A2: units, B2: price, C2: -1, D2: -1, E2: -1, F2: 7, G2: -99,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -745,6 +759,11 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
     { C2: 10, C3: 20, C4: 5, D2: 20, D3: -20, D4: 15 }),
   define(scaledRows, 'zero', scaledRowsInput([12.5, 0, 5], [0, 7, 0]),
     { C2: 12.5, C3: 0, C4: 5, D2: 0, D3: 0, D4: 0 }),
+
+  define(feeChain, 'ordinary', feeChainInput(12, 10), { C2: 120, D2: 12, E2: 132 }),
+  define(feeChain, 'zero', feeChainInput(0, 99), { C2: 0, D2: 0, E2: 0 }),
+  define(feeChain, 'credit', feeChainInput(-40, 5), { C2: -200, D2: -20, E2: -220 }),
+  define(feeChain, 'boundary', feeChainInput(123456789, 10), { C2: 1234567890, D2: 123456789, E2: 1358024679 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

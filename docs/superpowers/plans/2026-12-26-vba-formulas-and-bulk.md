@@ -32,6 +32,13 @@ cell in order. The host owns all coordinates. Validate the entire reply and
 the combined overlay before one publication. Unrelated dependents remain
 potentially stale. Failures, cancellation and navigation keep the old overlay.
 
+Use the workbook engine's 15-significant-digit normalization once per cell,
+before reading it in a later formula. Operators inside a cell keep binary64
+precision. If normalization would lose precision on a final Currency call,
+refuse that chain. The separate direct action preserves its existing conversion.
+Reject precision-as-displayed workbooks for this path. Include a 0.1 + 0.2
+subtotal followed by subtraction of 0.3 in the pending native checks.
+
 ## E2 — Transform a rectangular batch in a confirmed procedure
 
 A button reads A2:B4 into a dynamic Variant array, multiplies each unit price

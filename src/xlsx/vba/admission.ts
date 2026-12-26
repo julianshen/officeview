@@ -48,6 +48,34 @@ function knownDateSystem(source: string, workbook: XmlNode, doc: XlsxDocument) {
     doc.semantics?.dateSystem === (flag === '1' || flag === 'true' ? '1904' : '1900')
 }
 
+// A precision-as-displayed workbook needs formatting-aware arithmetic.
+// Keep the existing direct action separate from chain eligibility.
+const fullPrecision = new WeakSet<XlsxDocument>()
+export const supportsChainPrecision = (doc: XlsxDocument) => fullPrecision.has(doc)
+function normalPrecision(source: string, workbook: XmlNode) {
+  if (!source.includes('fullPrecision')) return true
+  const settings = getChildren(workbook, 'calcPr')
+  if (settings.length !== 1) return false
+  const tree = parseXmlOrdered(source)
+  const pending = [tree]
+  let found = false
+  while (pending.length) {
+    const parent = pending.pop()!
+    for (const [name, child] of orderedChildren(parent)) {
+      if (name === '#text') continue
+      if (name === 'calcPr') {
+        const flag = attrs(child).fullPrecision
+        if (found || parent !== tree || orderedElementNamespaceUri(child) !== xmlRoot(workbook)?.uri ||
+          hasQualifiedAttribute(child, 'fullPrecision') || flag !== attrs(settings[0]).fullPrecision ||
+          (flag !== '1' && flag !== 'true')) return false
+        found = true
+      }
+      pending.push(child)
+    }
+  }
+  return found
+}
+
 // Only a locally parsed workbook can carry this evidence. Do not trust a
 // deserialised model or assume an omitted protection flag means permission.
 const admitted = new WeakSet<XlsxDocument>()
@@ -109,5 +137,6 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
         attrs(getChildren(root, 'sheetFormatPr')[0]).zeroHeight !== undefined) return
     }
     admitted.add(doc)
+    if (normalPrecision(source, workbook)) fullPrecision.add(doc)
   } catch { /* Missing evidence disables execution, never ordinary viewing. */ }
 }

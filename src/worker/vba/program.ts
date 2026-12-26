@@ -197,16 +197,22 @@ export class Program {
   bind(module: number, name: string) {
     const s = this.s
     let entry = 0
+    // A formula chain may have several public roots sharing helpers.
+    // Index signatures once and bind only newly reachable procedures.
+    const start = this.end
     for (let p = s.first; p; p = s.next[s.jump[p]]) {
       const t = s.a[p]
-      if (this.resolve(t) !== p || this.reserved(s.word(t)))
+      s.spend(t)
+      if (!start && (this.resolve(t) !== p || this.reserved(s.word(t))))
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
       for (let a = s.b[p]; a; a = s.next[a]) {
         s.spend(s.token[a])
         if (p === entry && s.flags[a] === ParamMode.ByRef) s.fail('Unsupported', 'ByRef entry', s.token[a])
-        if (s.flags[a] !== ParamMode.Optional) this.required[p]++
-        this.params[p]++
+        if (!start) {
+          if (s.flags[a] !== ParamMode.Optional) this.required[p]++
+          this.params[p]++
+        }
       }
       if (this.params[p] > this.args.length) s.fail('Limit', 'parameters', t)
     }
@@ -215,7 +221,7 @@ export class Program {
     // Unrelated button procedures may use the workbook even when the
     // selected function is pure. Validate every branch of every callee.
     this.enqueue(entry)
-    for (let cursor = 0; cursor < this.end; cursor++) {
+    for (let cursor = start; cursor < this.end; cursor++) {
       const p = this.queue[cursor]
       this.proc = p
       this.variables = 0

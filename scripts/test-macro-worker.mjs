@@ -1,3 +1,4 @@
+import { chainChecks } from './vba-chain-checks.mjs'
 import { bulkChecks } from './vba-bulk-checks.mjs'
 import { collectionChecks } from './vba-collection-checks.mjs'
 import { dateChecks } from './vba-date-checks.mjs'
@@ -29,12 +30,26 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook, chain, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
-      w.write(+pure); w.write(epoch); w.write(0); w.string(name)
+      w.write(chain ? 2 : +pure); w.write(epoch)
+      if (!chain) { w.write(0); w.string(name) }
       w.write(1); w.string(source, 1048576)
+      if (chain) {
+        w.write(chain.length)
+        for (const ops of chain) {
+          w.write(ops.length)
+          for (const [kind, arg, count, module = 0] of ops) {
+            w.write(kind)
+            if (kind === 0) w.scalar(arg)
+            if (kind === 1) w.write(arg)
+            if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
+          }
+        }
+        return
+      }
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
         w.write(workbook.length); w.write(0)
@@ -46,6 +61,13 @@ document.querySelector('button').onclick = async event => {
     })
     if (cancel) controller.abort()
     const r = await result, messages = []
+    if (chain) {
+      const results = []
+      for (let n = r.uint(); n; n--) results.push(r.value())
+      r.done()
+      output.textContent = JSON.stringify(results)
+      return
+    }
     while (r.uint() === 1) messages.push(r.text(1024))
     const value = r.value()
     const changes = []
@@ -98,6 +120,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await chainChecks(check)
   await bulkChecks(check, sub)
   await collectionChecks(check, sub)
   await dateChecks(check, sub)
