@@ -14,7 +14,7 @@ import type { XlsxDocument, XlsxDrawing } from '../../xlsx/types'
 
 function addressList(addresses: readonly string[]) {
   // Local A1 references contain only ASCII letters, digits and colons.
-  if (!addresses.some(address => address.includes('!'))) return addresses.join(', ')
+  if (!addresses.some(address => /[!\[]/.test(address))) return addresses.join(', ')
   return addresses.map((address, index) => <span key={address}>
     {index > 0 && ', '}<bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{address}</bdi>
   </span>)
@@ -245,6 +245,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {addressList(chain.addresses.slice(-1))}</p>
           <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
           {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
+          {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>Read-only inputs: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>

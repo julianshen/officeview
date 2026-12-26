@@ -5,8 +5,8 @@ import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
-import { ChainOp, DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
+import { ChainOp, TABLES, DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
@@ -40,6 +40,8 @@ export class WorkbookSnapshot {
   private readonly cells = new Map<string, XlsxCell>()
   private readonly dates = new Set<string>()
   private readonly ranges: ReturnType<typeof admittedRanges>
+  private readonly tables: ReturnType<typeof admittedTables>
+  private readonly headers = new Set<string>()
   readonly date1904: boolean
   constructor(readonly doc: XlsxDocument) {
     // New cells take the default style.
@@ -67,6 +69,30 @@ export class WorkbookSnapshot {
         }
       }
     }
+    // A header is part of the schema. Never grant table access based on
+    // a formula cache, stale metadata or an edited public table descriptor.
+    const tables = admittedTables(doc)
+    this.tables = tables.every(({ first, columns }) => columns.every((title, i) => {
+      const cell = this.cells.get(key({ ...first, col: first.col + i }))
+      return cell?.value === title && !cell.valueIsError && cell.formula === undefined
+    })) ? tables : []
+    for (const { first, columns } of this.tables) {
+      for (let i = 0; i < columns.length; i++) this.headers.add(key({ ...first, col: first.col + i }))
+    }
+  }
+  // Match the worker's edge guard across runs. Never infer that an edit
+  // adjacent to a table did or did not resize it in Excel.
+  private currentTables(overlay: Overlay) {
+    if (!overlay.size) return this.tables
+    return this.tables.filter(({ first, last }) => {
+      for (const [id, { sheet, row, col }] of overlay) {
+        // Recalculating an existing formula cannot grow a table.
+        if (this.cells.get(id)?.formula !== undefined) continue
+        if (first.sheet === sheet && ((row === last.row + 1 && col >= first.col && col <= last.col) ||
+            (col === last.col + 1 && row >= first.row && row <= last.row))) return false
+      }
+      return true
+    })
   }
   // A date cell can hold text, a Boolean or nothing. Any number must be a
   // whole day of the workbook's date system.
@@ -115,11 +141,11 @@ export class WorkbookSnapshot {
   // when an older run left a numeric value or the saved cache was an error.
   reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[]) {
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
-    const names = admittedSheetNames(this.doc)
+    const names = admittedSheetNames(this.doc), tables = this.currentTables(overlay)
     // Match ASCII case without conflating different Unicode sheet names.
     const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
     const sheets = new Map(names?.map((name, i) => [fold(name), i]))
-    const { cells, externalInputs = [] } = planChain(target, cell => {
+    const { cells, externalInputs = [], tableInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
@@ -137,7 +163,14 @@ export class WorkbookSnapshot {
     }, (module, name, index) => {
       const id = name.toUpperCase()
       return !!choices.find(c => c.fn && c.index === module && c.name.toUpperCase() === id)?.rangeArgs?.[index]
-    }, name => sheets.get(fold(name)))
+    }, name => sheets.get(fold(name)), (name, column) => {
+      const table = tables.find(t => fold(t.name) === fold(name))
+      if (!table) return
+      const index = table.columns.findIndex(c => fold(c) === fold(column))
+      if (index < 0) return
+      const col = table.first.col + index
+      return { first: { ...table.first, row: table.first.row + 1, col }, last: { ...table.last, col } }
+    })
     const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
     const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
     const address = (cell: Address) => cross
@@ -172,6 +205,8 @@ export class WorkbookSnapshot {
     return {
       addresses: cells.map(({ cell }) => address(cell)),
       inputs: [...inputs], references,
+      tableInputs: tableInputs.map(({ name, column, first, last }) =>
+        name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
       encode(w: Wire) {
         w.write(cells.length)
@@ -225,11 +260,18 @@ export class WorkbookSnapshot {
       }
     }
     for (const [id, change] of overlay) {
+      requireValid(!this.headers.has(id))
       this.checkDate(id, change.value)
       sheets[change.sheet].set(id, change)
     }
-    // Optional suffix: count, then sheet, length-prefixed ASCII name and four coordinates.
+    // Optional sections use ASCII, so each code unit occupies one byte.
     let bytes = 8, count = 0
+    const tables = this.currentTables(overlay)
+    if (tables.length) bytes += 8
+    for (const { name, columns } of tables) {
+      bytes += 24 + name.length
+      for (const title of columns) bytes += 4 + title.length
+    }
     if (this.ranges.length) bytes += 4
     for (const { name } of this.ranges) bytes += 24 + name.length
     for (const [index, cells] of sheets.entries()) {
@@ -238,12 +280,12 @@ export class WorkbookSnapshot {
       for (const { value } of cells.values()) bytes += 20 + size(value)
     }
     budget(count <= 10000 && bytes <= 2097152)
-    return sheets
+    return { sheets, tables }
   }
 
   encode(w: Wire, overlay: Overlay, active: number) {
     requireValid(this.doc.sheets[active])
-    const sheets = this.combine(overlay)
+    const { sheets, tables } = this.combine(overlay)
     w.write(sheets.length)
     w.write(active)
     for (const [index, cells] of sheets.entries()) {
@@ -255,11 +297,24 @@ export class WorkbookSnapshot {
         // The cell remains read-only even though a subsequent Sub can read it.
         const formula = source?.formula !== undefined
         const unavailable = !overlay.has(id) && (source?.valueIsError || (formula && source.value == null))
-        const state = unavailable ? 2 : formula ? 1 : 0
+        const state = unavailable ? 2 : formula || this.headers.has(id) ? 1 : 0
         w.write(change.row + 1)
         w.write(change.col + 1)
         w.write(this.dates.has(id) ? state | DATE_CELL : state)
         w.scalar(state === 2 ? null : change.value)
+      }
+    }
+    if (tables.length) {
+      w.write(TABLES)
+      w.write(tables.length)
+      for (const { name, first, last, columns } of tables) {
+        w.write(first.sheet)
+        w.string(name, 64)
+        w.write(first.row + 1)
+        w.write(first.col + 1)
+        w.write(last.row + 1)
+        w.write(last.col + 1)
+        for (const title of columns) w.string(title, 64)
       }
     }
     if (this.ranges.length) {

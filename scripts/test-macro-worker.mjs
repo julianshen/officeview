@@ -1,4 +1,5 @@
 import { rangeChecks } from './vba-range-checks.mjs'
+import { tableChecks } from './vba-table-checks.mjs'
 import { navigationChecks } from './vba-navigation-checks.mjs'
 import { namedChecks } from './vba-named-checks.mjs'
 import { chainChecks } from './vba-chain-checks.mjs'
@@ -33,7 +34,7 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook, named, chain, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, workbook, named, tables, chain, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
@@ -60,6 +61,14 @@ document.querySelector('button').onclick = async event => {
         for (const [name, cells] of workbook) {
           w.string(name); w.write(cells.length)
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
+        }
+        if (tables) {
+          w.write(0x54424c31); w.write(tables.length)
+          for (const [sheet, name, r, c, lastRow, lastCol, columns] of tables) {
+            w.write(sheet); w.string(name)
+            for (const n of [r, c, lastRow, lastCol]) w.write(n)
+            for (const column of columns) w.string(column)
+          }
         }
         if (named) {
           w.write(named.length)
@@ -132,6 +141,7 @@ try {
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await rangeChecks(check)
+  await tableChecks(check)
   await namedChecks(check)
   await navigationChecks(check)
   await chainChecks(check)

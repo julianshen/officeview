@@ -1223,6 +1223,22 @@ End Sub
 
 `ActiveSheet.UsedRange` spans the recorded cells and view edits, including cleared cells. An empty sheet returns A1. This can differ from desktop Excel's historical formatting extent. `CurrentRegion` starts at one occupied cell and grows to blank boundaries, including diagonal neighbors. Regions and iterations are limited to 4,096 cells. Ambiguous blank text and unavailable values stop region discovery. Reset discards all edits.
 
+**Excel tables.** To copy order amounts into a second column, use the saved column names. The following procedure works with a fixed table called `Orders` on the `Data` sheet.
+
+```vb
+Sub PostOrders()
+    With Worksheets("Data")
+        .ListObjects("Orders").ListColumns("Posted").DataBodyRange.Value2 = .ListObjects("Orders").ListColumns("Amount").DataBodyRange.Value2
+    End With
+End Sub
+```
+
+Use a literal table name on `ActiveSheet` or `Worksheets(...)`. Read `ListRows.Count`, `ListColumns.Count`, `HeaderRowRange`, `Range` or `DataBodyRange`. For a single column, use `ListColumns("Amount")` or `ListColumns(1)` before `Range` or `DataBodyRange`. Admitted headers stay read-only even through a cell address. Edits immediately below or to the right make the affected table unavailable for further lookups until reset. The viewer never resizes, sorts or filters a table.
+
+In **Review formula chain**, check the table column and its resolved cells before confirming. Both `SUM(Orders[Amount])` and a function such as `NetDeposits(Orders[Amount],B2)` can use a single data column. Row selectors, totals, escaped headers and multi-column references are unsupported.
+
+Use one header row and at least one data row. The workbook limit is 64 tables and 512 columns in total. Table names follow the fixed-name spelling rules below. Column headers must match saved text exactly and use 1–64 printable ASCII characters without leading or trailing spaces, brackets, apostrophes, `#` or `@`. An unsupported or ambiguous table withholds table access throughout the workbook. This includes calculated column definitions, active filters, sort metadata, totals, insert rows and query tables. Deploy the viewer and worker together. Older workers reject procedure requests containing table metadata.
+
 **Fixed named ranges.** A confirmed procedure can use `Range("Deposits")` to read or update a named rectangle. A reviewed chain can total it with `SUM(Deposits)` and use a named single cell in `Fee(B2,FeeRate)`. The VBA function receives the numeric value. The name must refer to an absolute address such as `Data!$A$2:$A$4` on the selected worksheet or the worksheet specified by the procedure.
 
 Defined names at workbook or worksheet scope must be unique across the workbook, ignoring case. Use up to 64 ASCII letters, digits or underscores, starting with a letter or underscore. Cell-like names, hidden names, table collisions, relative addresses, computed definitions and external references are unsupported. More than 256 definitions, including print areas, disables named ranges for these actions. Deploy the viewer and worker together. Older workers reject procedure requests containing names.
@@ -1248,7 +1264,7 @@ Function NetDeposits(ByVal items As Range, ByVal fee As Currency) As Currency
 End Function
 ```
 
-Use a single-sheet A1 rectangle or fixed name with up to 1,024 numeric cells. Each cell counts toward the chain’s 2,048 operations. Blank, text, Boolean and date-formatted inputs are unsupported in these rectangles. The function receives a snapshot in row order and can read `.Count`, `.Rows.Count`, `.Columns.Count` and `.Cells(row, column).Value2` using one-based Long indices. A single cell also supports `.Value` and `.Value2`. Both properties read the raw number, including in currency-formatted cells. Use `CCur(cell.Value2)` to round an amount to four decimal places. Whole numbers within the signed 32-bit range are Longs, so Long arithmetic can overflow. Other values are Doubles.
+Use a single-sheet A1 rectangle, fixed name or table column with up to 1,024 numeric cells. Each cell counts toward the chain’s 2,048 operations. Blank, text, Boolean and date-formatted inputs are unsupported in these rectangles. The function receives a snapshot in row order and can read `.Count`, `.Rows.Count`, `.Columns.Count` and `.Cells(row, column).Value2` using one-based Long indices. A single cell also supports `.Value` and `.Value2`. Both properties read the raw number, including in currency-formatted cells. Use `CCur(cell.Value2)` to round an amount to four decimal places. Whole numbers within the signed 32-bit range are Longs, so Long arithmetic can overflow. Other values are Doubles.
 
 The range cannot be modified, passed to another procedure or used to access the rest of the workbook. Deploy the viewer and worker together.
 

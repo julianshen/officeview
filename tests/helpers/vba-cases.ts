@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -731,6 +731,35 @@ function invoiceCase(name: string, price: number, second: number, shipping: numb
   })
 }
 
+const postOrders: Workflow = {
+  workflow: 'B16', entry: 'PostOrders', target: { button: 'Post orders' },
+  formulas: { E2: 'D2*2' },
+  source: lines(
+    'Sub PostOrders()',
+    'With Worksheets("Data")',
+    '.ListObjects("Orders").ListColumns("Posted").DataBodyRange.Value2 = .ListObjects("Orders").ListColumns("Amount").DataBodyRange.Value2',
+    'Range("D2").Value = .ListObjects("Orders").DataBodyRange.Rows.Count',
+    'End With',
+    'End Sub',
+  ),
+}
+const netOrders: Workflow = {
+  workflow: 'F17', entry: 'NetOrders', target: { cell: 'C2' },
+  formulas: { C2: 'NetOrders(Orders[Amount],D2)', E2: 'C2*2' },
+  source: lines(
+    'Function NetOrders(ByVal items As Range, ByVal fee As Currency) As Currency',
+    'Dim item As Range',
+    'Dim total As Currency',
+    'For Each item In items',
+    'total = total + CCur(item.Value2)',
+    'Next item',
+    'NetOrders = total - fee',
+    'End Function',
+  ),
+}
+const orderRows = (A2: number, A3: number, A4: number, D2 = -1) =>
+  ({ A1: 'Amount', B1: 'Posted', A2, A3, A4, B2: -1, B3: -1, B4: -1, C2: -1, D2, E2: -99, F2: 7 })
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -894,6 +923,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   invoiceCase('cents', 1.25, 2.5, 0.5, 2.5, 7.5, 10, 10.5),
   invoiceCase('credit', -20, 5, 1, -40, 15, -25, -24),
   invoiceCase('zero', 0, 0, 0, 0, 0, 0, 0),
+
+  define(postOrders, 'ordinary', orderRows(125, 80, 49), { B2: 125, B3: 80, B4: 49, D2: 3 }),
+  define(postOrders, 'cents', orderRows(19.95, 8.04, 3.5), { B2: 19.95, B3: 8.04, B4: 3.5, D2: 3 }),
+  define(postOrders, 'credit', orderRows(0, -12.5, 4.25), { B2: 0, B3: -12.5, B4: 4.25, D2: 3 }),
+  define(postOrders, 'zero', orderRows(0, 0, 0), { B2: 0, B3: 0, B4: 0, D2: 3 }),
+
+  define(netOrders, 'ordinary', orderRows(125, 80, 49, 20), { C2: 234 }),
+  define(netOrders, 'cents', orderRows(19.95, 8.04, 3.5, 1.49), { C2: 30 }),
+  define(netOrders, 'credit', orderRows(0, -12.5, 4.25, 1), { C2: -9.25 }),
+  define(netOrders, 'zero', orderRows(0, 0, 0, 5), { C2: -5 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -954,8 +993,20 @@ export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
       `<v:shape id="${item.target.button}" style="position:absolute;margin-left:20pt;margin-top:120pt;width:90pt;height:24pt">` +
       `<x:ClientData ObjectType="Button"><x:FmlaMacro>[0]!${item.entry}</x:FmlaMacro></x:ClientData></v:shape></xml>`
   }
+  let tableType = ''
+  if (item.workflow === 'B16' || item.workflow === 'F17') {
+    const path = 'xl/worksheets/sheet1.xml', rels = 'xl/worksheets/_rels/sheet1.xml.rels'
+    const sheet = parts[path] ?? (await (await JSZip.loadAsync(base)).file(path)!.async('string'))
+      .replace('<worksheet ', `<worksheet xmlns:r="${REL}" `)
+    parts[path] = String(sheet).replace('</worksheet>', '<tableParts count="1"><tablePart r:id="tbl"/></tableParts></worksheet>')
+    const links = parts[rels] ?? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    parts[rels] = String(links).replace('</Relationships>', `<Relationship Id="tbl" Type="${REL}/table" Target="../tables/table1.xml"/></Relationships>`)
+    parts['xl/tables/table1.xml'] = '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Orders" displayName="Orders" ref="A1:B4" totalsRowShown="0">' +
+      '<autoFilter ref="A1:B4"/><tableColumns count="2"><tableColumn id="1" name="Amount"/><tableColumn id="2" name="Posted"/></tableColumns></table>'
+    tableType = '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>'
+  }
   const source = await JSZip.loadAsync(await asVariant(base, 'xlsm', {
-    parts, contentTypes: '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>',
+    parts, contentTypes: tableType + '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>',
   }))
   const zip = new JSZip()
   for (const path of Object.keys(source.files).sort()) {
