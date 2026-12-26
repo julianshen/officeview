@@ -1,3 +1,4 @@
+import { exactLookup } from './lookup'
 import { interpret, type Effects } from './machine'
 import { Program } from './program'
 import { Kind, type Scalars } from './scalars'
@@ -34,7 +35,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       return literals[end - size + offset]
     },
   })
-  let n = 0, calls = 0
+  let n = 0, calls = 0, udfCalls = 0
   // Bind every call and check the complete postfix stream before evaluating.
   for (let cell = 0; cell < count; cell++) {
     s.spend(0)
@@ -45,7 +46,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.Range) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.VLookup) s.fail('Unsupported', 'chain operator')
       code[n] = op
       if (op === ChainOp.Number) {
         const value = input.value()
@@ -72,8 +73,22 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         rows[n] = height
         cols[n] = width
         depth -= area
+      } else if (op === ChainOp.Match || op === ChainOp.VLookup) {
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        if (depth < 2) s.fail('Unsupported', 'chain operands')
+        depth -= 2
+        const end = ranges[depth + 1]
+        if (ranges[depth] || !end) s.fail('Unsupported', 'lookup operands')
+        if (op === ChainOp.Match) {
+          if (rows[end] !== 1 && cols[end] !== 1) s.fail('Unsupported', 'lookup vector')
+        } else {
+          const column = input.uint()
+          if (!column || column > cols[end]) s.fail('Unsupported', 'lookup column')
+          arg[n] = column
+        }
       } else if (op === ChainOp.Call) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        udfCalls++
         const module = input.uint(), name = input.text(255), argc = input.uint()
         if (module >= s.modules || !/^[a-z][a-z0-9_]*$/i.test(name)) s.fail('Unsupported', 'chain entry')
         const entry = program.bind(module, name)
@@ -98,7 +113,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     if (depth !== 1 || ranges[0]) s.fail('Unsupported', 'chain result')
   }
   input.done()
-  if (!calls) s.fail('Unsupported', 'chain function')
+  if (!udfCalls) s.fail('Unsupported', 'chain function')
   // Backward-only references and no unused intermediates guarantee that
   // every formula belongs to the closure of the final output.
   for (let i = 0; i < count - 1; i++) if (!used[i]) s.fail('Unsupported', 'unused formula')
@@ -117,7 +132,13 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       }
       if (op === ChainOp.Ref) literals[pc] = results[arg[pc]]
       if (op === ChainOp.Number || op === ChainOp.Ref) stack[top++] = literals[pc]
-      else if (op === ChainOp.Call) {
+      else if (op === ChainOp.Match || op === ChainOp.VLookup) {
+        // A packed range holds only numeric literals and resolved cell
+        // references. MATCH scans a vector, VLOOKUP the first column.
+        const end = ranges[--top], key = stack[top - 1]
+        const width = cols[end], area = rows[end] * width
+        stack[top - 1] = exactLookup(s, 0, key, area, width, arg[pc], i => literals[end - area + i])
+      } else if (op === ChainOp.Call) {
         const argc = arg[pc]
         top -= argc
         base = top

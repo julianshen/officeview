@@ -67,7 +67,7 @@ End Function`
   for (const [chain, reason] of [
     [[[ref(0), call()]], 'chain reference'], [[[ref(1), call()], [num(1)]], 'chain reference'],
     [[[num(1)], [num(2), call()]], 'unused formula'], [[[num(1)]], 'chain function'],
-    [[[num(1), [9]]], 'chain operator'], [[[num(1), [4294967295]]], 'chain operator'],
+    [[[num(1), [11]]], 'chain operator'], [[[num(1), [4294967295]]], 'chain operator'],
     [[[num('text'), call()]], 'chain input'], [[[call()]], 'chain operands'],
     [[[num(1), add, call()]], 'chain operands'], [[[num(1), num(2), call()]], 'chain result'],
     [[[call('Fee', 0)]], 'argument count'], [[[num(1), [2, 'Fee', 1, 1]]], 'chain entry'],

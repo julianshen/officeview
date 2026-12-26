@@ -1,9 +1,11 @@
+import { exactLookup } from './lookup'
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
+import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { Tables } from './tableRanges'
-import { DATE_CELL, isRangeName, TABLES, type Wire, type Value } from './wire'
+import { chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, isRangeName, TABLES, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -13,6 +15,10 @@ const OFFSET = 1 << 15, RESIZE = 1 << 16, USED = 1 << 17, REGION = 1 << 18, DERI
 // One part of a table: its data rows, its header row or neither for both,
 // limited to a single column by COLUMN.
 const TABLE = 1 << 21, BODY = 1 << 22, HEADER = 1 << 23, COLUMN = 1 << 24
+// Two more steps, each yielding one cell. VERTICAL moves along a column, or
+// searches down each column first. BACKWARD is up, left or previous.
+const END = 1 << 25, FIND = 1 << 26, VERTICAL = 1 << 27, BACKWARD = 1 << 28, MATCH_CASE = 1 << 29
+const LOOKUP = 1 << 30
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -24,7 +30,7 @@ const HASH = 16384, FIRST = TARGET_SLOTS
 const SHEETS_MAX = 256, SHEET_NAME = FIRST + HASH, RANGE_NAME = SHEET_NAME + SHEETS_MAX
 const NAMED_MAX = 256, NAMED_HASH = 512, TABLE_NAME = RANGE_NAME + NAMED_MAX
 const ROWS_MAX = 1048576, COLS_MAX = 16384
-const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096, REGION_MAX_CELLS = 4096
+const EACH_MAX_CELLS = 4096, TRANSFER_MAX_CELLS = 4096, REGION_MAX_CELLS = 4096, FIND_MAX_CELLS = 4096
 const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX + row - 1) * COLS_MAX + col - 1)
 
 // The adapter receives only scalar cells in admitted sheets. No Office handles,
@@ -32,7 +38,8 @@ const cellKey = (sheet: number, row: number, col: number) => ((sheet * ROWS_MAX 
 export class Excel implements Adapter {
   private readonly names: Int32Array
   private readonly keys: Float64Array
-  private readonly dateCells: Int32Array
+  private readonly formats: Int32Array
+  private readonly defaultFormat: number
   private readonly flags: Int32Array
   private readonly dirty: Int32Array
   private readonly target: Int32Array
@@ -50,6 +57,9 @@ export class Excel implements Adapter {
   private readonly extents: Int32Array
   private readonly rect: Int32Array
   private readonly spans: Int32Array
+  // Every materialized cell, so a search can skip the gaps between them.
+  private readonly cells: Int32Array
+  private materialized = 0
   private changes = 0
   private revision = 0 // cell writes so far
   constructor(private readonly s: Syntax, private readonly v: Scalars, input: Wire) {
@@ -60,9 +70,10 @@ export class Excel implements Adapter {
     this.names = s.words(SHEETS_MAX)
     this.named = s.words(NAMED_HASH)
     this.ranges = s.words(NAMED_MAX * 5)
-    this.dateCells = s.words(HASH)
+    this.formats = s.words(HASH)
     this.flags = s.words(HASH)
     this.dirty = s.words(1000)
+    this.cells = s.words(HASH)
     this.extents = s.words(SHEETS_MAX * 4)
     this.rect = s.words(4)
     this.spans = s.words(8)
@@ -70,7 +81,9 @@ export class Excel implements Adapter {
     this.keys = new Float64Array(s.memory, storage.byteOffset + storage.byteOffset % 8, HASH)
     this.tables = new Tables(s, v, TABLE_NAME)
     this.sheets = input.uint()
-    this.active = input.uint()
+    const active = input.uint()
+    this.active = (active & ~DEFAULT_FORMATTED_TEXT) >>> 0
+    this.defaultFormat = active & DEFAULT_FORMATTED_TEXT ? FORMATTED_TEXT : 0
     if (this.sheets > SHEETS_MAX || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
     let total = 0
     for (let i = 0; i < this.sheets; i++) {
@@ -84,13 +97,14 @@ export class Excel implements Adapter {
         if (!row || row > ROWS_MAX || !col || col > COLS_MAX) s.fail('Protection', 'coordinate')
         const id = this.locate(cellKey(i, row, col), 0)
         if (this.flags[id]) s.fail('Protection', 'duplicate cell')
-        const raw = input.uint(), state = raw & ~DATE_CELL
-        this.dateCells[id] = raw & DATE_CELL
-        if (raw > DATE_CELL + 2 || state > 2) s.fail('Protection', 'cell state')
+        const raw = input.uint(), state = (raw & ~(DATE_CELL | FORMATTED_TEXT)) >>> 0
+        this.formats[id] = raw & (DATE_CELL | FORMATTED_TEXT)
+        if (state > 2) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
+        this.cells[this.materialized++] = id
         this.extend(i, row, col)
         const value = input.value()
-        if (this.dateCells[id] && typeof value === 'number') v.worksheetDate(value, 0)
+        if ((this.formats[id] & DATE_CELL) && typeof value === 'number') v.worksheetDate(value, 0)
         if (typeof value === 'string') v.string(FIRST + id, value, 0)
         else if (typeof value === 'boolean') v.put(FIRST + id, Kind.Boolean, Number(value), 0)
         else if (typeof value === 'number') v.put(FIRST + id, Kind.Double, value, 0)
@@ -181,7 +195,8 @@ export class Excel implements Adapter {
     return v.number(slot, t) - 1
   }
   reserves(name: string) {
-    return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells'
+    return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells' ||
+      name === 'rows' || name === 'columns' || name === 'application' || name === 'worksheetfunction' || constants.has(name)
   }
   transfer(op: number) {
     return op & READ ? op | TRANSFER : 0
@@ -242,7 +257,30 @@ export class Excel implements Adapter {
     const stepOf = (node: number) => {
       if (s.tag[node] === Tag.Member) return name(node) === 'usedrange' || name(node) === 'currentregion' ? node : 0
       if (s.tag[node] !== Tag.Call || s.tag[s.a[node]] !== Tag.Member) return 0
-      return name(s.a[node]) === 'offset' || name(s.a[node]) === 'resize' ? s.a[node] : 0
+      return ['offset', 'resize', 'end', 'find'].includes(name(s.a[node])) ? s.a[node] : 0
+    }
+    const endFlags = (arg: number) => {
+      if (!arg || s.next[arg] || !ungroupedName(arg)) return 0
+      switch (name(arg)) {
+        case 'xlup': return END | VERTICAL | BACKWARD
+        case 'xldown': return END | VERTICAL
+        case 'xltoleft': return END | BACKWARD
+        case 'xltoright': return END
+        default: return 0
+      }
+    }
+    // What, After, LookIn, LookAt, SearchOrder, SearchDirection, MatchCase,
+    // MatchByte, SearchFormat. Excel remembers omitted options between calls.
+    const findFlags = (what: number) => {
+      const after = s.next[what], lookIn = s.next[after], lookAt = s.next[lookIn], order = s.next[lookAt]
+      const direction = s.next[order], matchCase = s.next[direction], matchByte = s.next[matchCase], format = s.next[matchByte]
+      const constant = (node: number, ...allowed: string[]) => ungroupedName(node) && allowed.includes(name(node))
+      const no = (node: number) => s.tag[node] === Tag.Boolean && name(node) === 'false'
+      if (!format || s.next[format] || s.tag[after] !== Tag.Call || name(s.a[after]) !== 'range' ||
+          !constant(lookIn, 'xlvalues') || !constant(lookAt, 'xlwhole') || !constant(order, 'xlbyrows', 'xlbycolumns') ||
+          !constant(direction, 'xlnext', 'xlprevious') || s.tag[matchCase] !== Tag.Boolean || !no(matchByte) || !no(format)) return 0
+      return FIND | (name(order) === 'xlbycolumns' ? VERTICAL : 0) | (name(direction) === 'xlprevious' ? BACKWARD : 0) |
+        (no(matchCase) ? 0 : MATCH_CASE)
     }
     // Steps are separate operations. Each one finishes before the arguments
     // of the next, which may call a helper that changes the sheet.
@@ -257,6 +295,18 @@ export class Excel implements Adapter {
         return flags && (REGION | flags)
       }
       const first = s.b[node], second = s.next[first]
+      if (name(step) === 'end' || name(step) === 'find') {
+        const options = name(step) === 'end' ? endFlags(first) : findFlags(first)
+        const flags = options && bindRange(owner, from)
+        if (!flags) return 0
+        if (options & FIND) {
+          argument(first)
+          // After is a range operand with its own sheet.
+          this.receiver[second] = RECEIVER_RANGE
+          argument(second)
+        }
+        return options | flags
+      }
       if (!first || !second || s.next[second]) return 0
       const flags = bindRange(owner, from)
       if (!flags) return 0
@@ -316,20 +366,52 @@ export class Excel implements Adapter {
       }
       return 0
     }
-    if (this.receiver[id] === RECEIVER_RANGE) return bindStep(id, id)
+    if (this.receiver[id] === RECEIVER_RANGE) return bindRange(id, id)
+    // These are syntax-only roots. Neither Application nor WorksheetFunction
+    // is ever a value. Evaluate the key before any range operands.
+    if (!invoke && !write && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member) {
+      const method = s.a[id], fn = name(method), root = s.a[method]
+      if (fn === 'match' || fn === 'vlookup') {
+        const app = s.a[root]
+        if (name(root) !== 'worksheetfunction' || !(ungroupedName(root) ||
+            (s.tag[root] === Tag.Member && ungroupedName(app) && name(app) === 'application'))) return 0
+        const key = s.b[id], data = s.next[key], third = s.next[data]
+        const mode = fn === 'match' ? third : s.next[third]
+        const zero = s.tag[mode] === Tag.Number && s.raw(s.token[mode]) === '0'
+        if (!mode || s.next[mode] || (!zero && !(fn === 'vlookup' && s.tag[mode] === Tag.Boolean && name(mode) === 'false'))) return 0
+        if (fn === 'vlookup') {
+          const column = s.raw(s.token[third])
+          if (s.tag[third] !== Tag.Number || !/^[1-9][0-9]{0,3}$/.test(column)) return 0
+          this.dest[id] = Number(column)
+        }
+        argument(key)
+        const flags = bindRange(id, data)
+        return flags && (LOOKUP | flags)
+      }
+    }
     // Call .ClearContents() and .ClearContents have the same receiver.
     const member = invoke && s.tag[id] === Tag.Call && !s.b[id] ? s.a[id] : id
     if (s.tag[member] !== Tag.Member) return 0
     let ref = s.a[member], mode = 0
+    if (name(member) === 'count' && !write && !invoke && ungroupedName(ref)) {
+      if (name(ref) === 'rows') return SHEET_OP | ROWS
+      if (name(ref) === 'columns') return SHEET_OP | COLUMNS
+    }
     if (name(member) === 'count' && !write && !invoke && s.tag[ref] === Tag.Member) {
       mode = name(ref) === 'rows' ? ROWS : name(ref) === 'columns' ? COLUMNS : 0
-      if (mode) ref = s.a[ref]
-      else if (name(ref) === 'listrows' || name(ref) === 'listcolumns') {
+      if (mode) {
+        ref = s.a[ref]
+        const sheet = bindSheet(id, ref)
+        if (sheet) return sheet | mode
+      } else if (name(ref) === 'listrows' || name(ref) === 'listcolumns') {
         const flags = bindTable(id, s.a[ref])
         return flags && (flags | (name(ref) === 'listrows' ? BODY | ROWS : COLUMNS))
       }
     }
     if (!mode && name(member) === 'count' && !write && !invoke) mode = COUNT
+    // The first row or column, as opposed to how many there are.
+    else if (name(member) === 'row' && !write && !invoke) mode = COUNT | ROWS
+    else if (name(member) === 'column' && !write && !invoke) mode = COUNT | COLUMNS
     else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
     else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = write ? WRITE : name(member) === 'value2' ? READ | VALUE2 : READ
     if (!mode) return 0
@@ -344,12 +426,13 @@ export class Excel implements Adapter {
       if (op & QUALIFIED) sheet = this.resolveSheet(slot, t)
       else if (op & REF_SHEET) sheet = this.target[this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5]
       if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
+      if (op & (ROWS | COLUMNS)) return v.put(slot, Kind.Long, op & ROWS ? ROWS_MAX : COLS_MAX, t)
       const dest = this.slotOf(base, CAPTURE_OFFSET, this.dest[id], t)
       this.target.set([sheet, 0, 0, 0, 0], dest * 5)
       return
     }
     let sheet: number, r: number, c: number, lastRow: number, lastCol: number
-    let arg = slot
+    let arg = slot + (op & LOOKUP ? 1 : 0)
     if (op & DERIVED) {
       [sheet, r, c, lastRow, lastCol] = this.target.subarray(arg * 5, arg * 5 + 5)
       arg++
@@ -424,6 +507,48 @@ export class Excel implements Adapter {
     } else if (op & REGION) {
       if (lastRow !== r || lastCol !== c) s.fail('Unsupported', 'region source', t)
       ;[r, c, lastRow, lastCol] = this.region(sheet, r, c, t)
+    } else if (op & END) {
+      if (lastRow !== r || lastCol !== c) s.fail('Unsupported', 'End source', t)
+      const line = (at: number) => this.filled(sheet, op & VERTICAL ? at : r, op & VERTICAL ? c : at, t)
+      const step = op & BACKWARD ? -1 : 1
+      const at = endOf(op & VERTICAL ? r : c, op & VERTICAL ? ROWS_MAX : COLS_MAX, step, line,
+        from => this.nearest(sheet, op & VERTICAL ? c : r, from, !!(op & VERTICAL), step, line, t))
+      if (op & VERTICAL) r = lastRow = at
+      else c = lastCol = at
+    } else if (op & FIND) {
+      const rows = lastRow - r + 1, cols = lastCol - c + 1, after = (arg + 1) * 5
+      const [on, row, col, endRow, endCol] = this.target.subarray(after, after + 5)
+      if (rows * cols > FIND_MAX_CELLS) s.fail('Limit', 'search cells', t)
+      // Excel can widen a search of a single cell to the whole sheet.
+      if (rows * cols === 1) s.fail('Unsupported', 'search range', t)
+      if (on !== sheet || row !== endRow || col !== endCol || row < r || row > lastRow || col < c || col > lastCol)
+        s.fail('Unsupported', 'search start', t)
+      const what = v.type[arg] === Kind.String ? v.text(arg, t) : ''
+      if (!searchText(what)) s.fail('Unsupported', 'search text', t)
+      if (wildcard(what)) s.fail('Unsupported', 'search wildcard', t)
+      const width = op & VERTICAL ? rows : cols
+      const start = op & VERTICAL ? (col - c) * rows + row - r : (row - r) * cols + col - c
+      const hit = findFrom(start, rows * cols, op & BACKWARD ? -1 : 1, index => {
+        const major = Math.floor(index / width), minor = index % width
+        return this.equals(sheet, r + (op & VERTICAL ? minor : major), c + (op & VERTICAL ? major : minor), what, !!(op & MATCH_CASE), t)
+      })
+      if (hit < 0) s.fail('Runtime', 'search result', t)
+      const major = Math.floor(hit / width), minor = hit % width
+      r = lastRow = r + (op & VERTICAL ? minor : major)
+      c = lastCol = c + (op & VERTICAL ? major : minor)
+    }
+    if (op & LOOKUP) {
+      const width = lastCol - c + 1, height = lastRow - r + 1, column = this.dest[id]
+      if (height * width > chainLimits.rangeCells) s.fail('Limit', 'range elements', t)
+      if (!column && height > 1 && width > 1) s.fail('Unsupported', 'lookup vector', t)
+      if (column > width) s.fail('Unsupported', 'lookup column', t)
+      const result = exactLookup(s, t, v.number(slot, t), height * width, width, column, index => {
+        const hit = this.locate(cellKey(sheet, r + Math.floor(index / width), c + index % width), t)
+        if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
+        if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', 'lookup date', t)
+        return v.number(FIRST + hit, t)
+      })
+      return v.put(slot, (result | 0) === result ? Kind.Long : Kind.Double, result, t)
     }
     if (op & CAPTURE) {
       const stmt = this.dest[id]
@@ -433,6 +558,7 @@ export class Excel implements Adapter {
       this.target.set([sheet, r, c, lastRow, lastCol], dest * 5)
       return
     }
+    if (op & COUNT && op & (ROWS | COLUMNS)) return v.put(slot, Kind.Long, op & ROWS ? r : c, t)
     if (op & COUNT) return v.put(slot, Kind.Long, (lastRow - r + 1) * (lastCol - c + 1), t)
     if (op & (ROWS | COLUMNS)) return v.put(slot, Kind.Long, op & ROWS ? lastRow - r + 1 : lastCol - c + 1, t)
     if (op & READ) {
@@ -483,6 +609,43 @@ export class Excel implements Adapter {
     if (state && this.v.type[slot] === Kind.String && !this.v.text(slot, t)) this.s.fail('Unsupported', 'blank text', t)
     return !!state && this.v.type[slot] !== Kind.Empty
   }
+  // The first occupied position after from on one row or column, or zero.
+  // Walk a short used span. Visit every materialized cell when that is less.
+  private nearest(sheet: number, line: number, from: number, vertical: boolean, step: number, filled: (at: number) => boolean, t: number) {
+    const at = sheet * 4 + (vertical ? 0 : 1), low = this.extents[at], high = this.extents[at + 2]
+    if (!low) return 0
+    const first = step > 0 ? Math.max(from + 1, low) : Math.min(from - 1, high)
+    const span = (step > 0 ? high - first : first - low) + 1
+    if (span <= this.materialized) {
+      for (let i = 0; i < span; i++) if (filled(first + i * step)) return first + i * step
+      return 0
+    }
+    let best = 0
+    for (let i = 0; i < this.materialized; i++) {
+      this.s.spend(t)
+      const id = this.cells[i], key = this.keys[id], cell = Math.floor(key / COLS_MAX)
+      const row = cell % ROWS_MAX + 1, col = key % COLS_MAX + 1, position = vertical ? row : col
+      if (Math.floor(cell / ROWS_MAX) !== sheet || (vertical ? col : row) !== line || (position - first) * step < 0 ||
+          (best && (position - best) * step >= 0)) continue
+      // Keep a cell without a usable value, so that filled refuses it below.
+      if (this.v.type[FIRST + id] !== Kind.Empty || this.flags[id] === 2 || this.flags[id] === 3) best = position
+    }
+    return best && filled(best) ? best : 0
+  }
+  // Find compares displayed text. A number, date or Boolean is displayed in
+  // a format unknown here, so it could match and cannot be passed over.
+  private equals(sheet: number, row: number, col: number, what: string, matchCase: boolean, t: number) {
+    const { s, v } = this
+    s.spend(t)
+    const id = this.locate(cellKey(sheet, row, col), t), slot = FIRST + id
+    if (this.flags[id] === 3) s.fail('Unsupported', 'unavailable cell', t)
+    if (!this.flags[id] || v.type[slot] === Kind.Empty) return false
+    if (v.type[slot] !== Kind.String) s.fail('Unsupported', 'search value', t)
+    if (this.formats[id] & FORMATTED_TEXT) s.fail('Unsupported', 'search format', t)
+    const text = v.text(slot, t)
+    s.spend(t, Math.ceil(text.length / 16))
+    return matches(text, what, matchCase) ?? s.fail('Unsupported', 'search value', t)
+  }
   private setTarget(slot: number, sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number) {
     if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
     this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
@@ -493,7 +656,7 @@ export class Excel implements Adapter {
     // Match numeric entry arguments. Classify on read so saved cells and
     // values written earlier in this run have identical worksheet semantics.
     const source = FIRST + hit
-    if (this.dateCells[hit] && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
+    if ((this.formats[hit] & DATE_CELL) && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
       return v.put(slot, Kind.Date, v.worksheetDate(v.number(source, t), t), t)
     if (v.type[source] === Kind.Double && (v.value[source] | 0) === v.value[source])
       return v.put(slot, Kind.Long, v.value[source], t)
@@ -528,10 +691,14 @@ export class Excel implements Adapter {
     // Store worksheet numbers so Value and Value2 can read the same write.
     if (slot >= 0 && (this.v.type[slot] === Kind.Currency || this.v.type[slot] === Kind.Date))
       this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
-    if (this.dateCells[id] && slot >= 0 && (this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
+    if ((this.formats[id] & DATE_CELL) && slot >= 0 && (this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
       this.v.worksheetDate(this.v.number(slot, t), t)
     if (this.flags[id] !== 4) {
       if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
+      if (!this.flags[id]) {
+        this.formats[id] = this.defaultFormat
+        this.cells[this.materialized++] = id
+      }
       this.dirty[this.changes++] = id
       this.flags[id] = 4
     }

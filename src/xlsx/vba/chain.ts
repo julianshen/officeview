@@ -6,6 +6,8 @@ export type Op =
   | { kind: 'number'; value: number }
   | { kind: 'ref'; index: number }
   | { kind: 'range'; first: Address; last: Address }
+  | { kind: 'match' }
+  | { kind: 'vlookup'; column: number }
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
 
@@ -108,6 +110,7 @@ export function planChain(
   const readCache = new Map<string, CellInfo | undefined>()
   let discoveredFormulas = 0
   let totalOps = 0
+  let totalCalls = 0
   let udfCalls = 0
   let scannedChars = 0
 
@@ -509,9 +512,12 @@ export function planChain(
       }
     }
 
-    function parseRangeArg(depth: number): void {
+    function parseRangeArg(depth: number, vectorOnly = false): { height: number; width: number } {
       const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
-      const area = (r1 - r0 + 1) * (c1 - c0 + 1)
+      const height = r1 - r0 + 1
+      const width = c1 - c0 + 1
+      if (vectorOnly && height > 1 && width > 1) unsupported('MATCH vector')
+      const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
       if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
 
@@ -525,6 +531,67 @@ export function planChain(
         first: { sheet: targetSheet, row: r0, col: c0 },
         last: { sheet: targetSheet, row: r1, col: c1 },
       })
+      return { height, width }
+    }
+
+    function parseMatch(depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      const ch = peek()
+      if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
+      parseAdditive(depth)
+      if (peek() !== ',') unsupported('MATCH arguments')
+      pos++
+      parseRangeArg(depth, true)
+      if (peek() !== ',') unsupported('MATCH arguments')
+      pos++
+      skipSpaces()
+      if (pos >= len || src[pos] !== '0') unsupported('MATCH mode')
+      pos++
+      if (peek() !== ')') unsupported('MATCH mode')
+      pos++
+      pushOp(ops, { kind: 'match' })
+    }
+
+    function parseVlookup(depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      const ch = peek()
+      if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
+      parseAdditive(depth)
+      if (peek() !== ',') unsupported('VLOOKUP arguments')
+      pos++
+      const { width } = parseRangeArg(depth)
+      if (peek() !== ',') unsupported('VLOOKUP arguments')
+      pos++
+      skipSpaces()
+      const colStart = pos
+      if (pos >= len || src[pos]! < '1' || src[pos]! > '9') unsupported('VLOOKUP column')
+      while (pos < len && isDigit(src[pos]!)) {
+        pos++
+        if (pos - colStart > 4) unsupported('VLOOKUP column')
+      }
+      if (pos < len && !isSpace(src[pos]!) && src[pos] !== ',') unsupported('VLOOKUP column')
+      const column = Number(src.slice(colStart, pos))
+      if (!Number.isSafeInteger(column) || column < 1 || column > width) unsupported('VLOOKUP column')
+      if (peek() !== ',') unsupported('VLOOKUP arguments')
+      pos++
+      skipSpaces()
+      if (pos < len && src[pos] === '0') {
+        pos++
+      } else {
+        const modeStart = pos
+        while (pos < len && /[A-Za-z]/.test(src[pos]!)) {
+          pos++
+          if (pos - modeStart > 5) unsupported('VLOOKUP mode')
+        }
+        if (src.slice(modeStart, pos).toUpperCase() !== 'FALSE') unsupported('VLOOKUP mode')
+      }
+      if (peek() !== ')') unsupported('VLOOKUP mode')
+      pos++
+      pushOp(ops, { kind: 'vlookup', column })
     }
 
     function parseSum(depth: number): void {
@@ -563,8 +630,17 @@ export function planChain(
     function parseCall(name: string, depth: number): void {
       // '(' already consumed.
       if (depth > MAX_DEPTH) limit('recursion depth')
-      if (name.toUpperCase() === 'SUM') {
+      const upper = name.toUpperCase()
+      if (upper === 'SUM') {
         parseSum(depth)
+        return
+      }
+      if (upper === 'MATCH') {
+        parseMatch(depth)
+        return
+      }
+      if (upper === 'VLOOKUP') {
+        parseVlookup(depth)
         return
       }
 
@@ -572,7 +648,8 @@ export function planChain(
       if (mod === undefined || !Number.isInteger(mod) || mod < 0) {
         unsupported('function')
       }
-      if (++udfCalls > chainLimits.calls) limit('UDF calls')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      udfCalls++
 
       let argc = 0
       if (peek() !== ')') {
