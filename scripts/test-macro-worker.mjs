@@ -1,3 +1,4 @@
+import { collectionChecks } from './vba-collection-checks.mjs'
 import { dateChecks } from './vba-date-checks.mjs'
 import { redimChecks } from './vba-redim-checks.mjs'
 import { eachChecks } from './vba-each-checks.mjs'
@@ -96,9 +97,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
-  // The D9 grammar cannot enable a collection before storage and binding land.
-  for (const line of ['Dim q As New Collection', 'Dim q As Collection', 'Set q = New Collection', 'Set q = Nothing'])
-    await check(sub('If False Then\n' + line + '\nEnd If'), 'MacroUnsupportedError (collection')
+  await collectionChecks(check, sub)
   await dateChecks(check, sub)
   await redimChecks(check, sub)
   await eachChecks(check, sub)
