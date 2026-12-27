@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -857,6 +857,44 @@ const aggregateChainInput = (regions: [string, string, string, string], amounts:
   I1: 'Net', J1: 'Double', K1: 'Batch', I2: -1, J2: -99, K2: 7,
 })
 
+const statisticsButton: Workflow = {
+  workflow: 'B20', entry: 'PostAverages', target: { button: 'Post averages' }, formulas: { I2: 'E2*2' },
+  source: lines(
+    'Sub PostAverages()',
+    'Range("E2").Value2 = WorksheetFunction.AverageIf(Range("A2:A5"), Range("D2").Value2, Range("B2:B5"))',
+    'Range("F2").Value2 = WorksheetFunction.AverageIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")',
+    'Range("G2").Value2 = WorksheetFunction.MinIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid")',
+    'Range("H2").Value2 = WorksheetFunction.MaxIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2)',
+    'End Sub',
+  ),
+}
+const statisticsInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  ...aggregateInput(regions, amounts, statuses, key),
+  E1: 'Region average', F1: 'Paid positive average', G1: 'Paid minimum', H1: 'Region maximum',
+})
+
+const statisticsChain: Workflow = {
+  workflow: 'F21', entry: 'Summary', target: { cell: 'I2' },
+  formulas: {
+    E2: 'AVERAGEIF(A2:A5,D2,B2:B5)',
+    F2: 'AVERAGEIFS(B2:B5,A2:A5,D2,C2:C5,"Paid",B2:B5,">0")',
+    G2: '_xlfn.MINIFS(B2:B5,A2:A5,D2,C2:C5,"Paid")',
+    H2: '_xlfn.MAXIFS(B2:B5,A2:A5,D2)',
+    I2: 'Summary(E2,F2,G2,H2)', J2: 'I2*2',
+  },
+  source: lines(
+    'Function Summary(ByVal avgRegion As Currency, ByVal avgPaid As Currency, ByVal low As Currency, ByVal high As Currency) As Currency',
+    'Summary = avgRegion + avgPaid + high - low',
+    'End Function',
+  ),
+}
+const statisticsChainInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  ...aggregateChainInput(regions, amounts, statuses, key),
+  E1: 'Region average', F1: 'Paid positive average', G1: 'Paid minimum', H1: 'Region maximum',
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -1068,6 +1106,24 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
     { E2: -25, F2: 2, G2: 25, H2: 1, I2: -49 }),
   define(aggregateChain, 'no-match', aggregateChainInput(['North', 'South', 'East', 'West'], [100, 50, 25, 10], ['Paid', 'Paid', 'Paid', 'Paid'], 'Central'),
     { E2: 0, F2: 0, G2: 0, H2: 0, I2: 0 }),
+
+  define(statisticsButton, 'ordinary', statisticsInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 62.75, F2: 62.75, G2: 25.5, H2: 100 }),
+  define(statisticsButton, 'case-insensitive', statisticsInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 20, F2: 15, G2: 10, H2: 30 }),
+  define(statisticsButton, 'credits', statisticsInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -12.5, F2: 25, G2: -50, H2: 25 }),
+  define(statisticsButton, 'zero', statisticsInput(['North', 'South', 'North', 'East'], [0, 50, 10, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 5, F2: 10, G2: 0, H2: 10 }),
+
+  define(statisticsChain, 'ordinary', statisticsChainInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 62.75, F2: 62.75, G2: 25.5, H2: 100, I2: 200 }),
+  define(statisticsChain, 'case-insensitive', statisticsChainInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 20, F2: 15, G2: 10, H2: 30, I2: 55 }),
+  define(statisticsChain, 'credits', statisticsChainInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -12.5, F2: 25, G2: -50, H2: 25, I2: 87.5 }),
+  define(statisticsChain, 'zero', statisticsChainInput(['North', 'South', 'North', 'East'], [0, 50, 10, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 5, F2: 10, G2: 0, H2: 10, I2: 25 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

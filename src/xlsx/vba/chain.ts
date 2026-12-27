@@ -1,7 +1,9 @@
 import type { Address } from './overlay'
 import {
   aggregateKinds,
+  aggregateMaxArgs,
   aggregateRange,
+  aggregateValueRange,
   chainLimits,
   isLookupText,
   isRangeName,
@@ -49,6 +51,8 @@ const MAX_SHEET_NAME_CHARS = 31
 const A1_RE = /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$/
 const IDENT_START_RE = /[A-Za-z_]/
 const IDENT_CONT_RE = /[A-Za-z0-9_.]/
+// Excel saves these two newer functions with a prefix. Refuse any other prefixed name.
+const PREFIXED_AGGREGATE_RE = /^_xlfn\.(minifs|maxifs)$/
 const NONZERO_DIGIT_RE = /[1-9]/
 const FORBIDDEN_SHEET_CHARS_RE = /[\[\]:*?\/\\]/
 const AMBIGUOUS_UNQUOTED_SHEET_RE = /^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i
@@ -625,8 +629,11 @@ export function planChain(
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       if (peek() === ')') unsupported('aggregate arguments')
 
-      const maxArgs = kind === 'countif' ? 2 : kind === 'sumif' ? 3 : kind === 'countifs' ? 16 : 17
+      const maxArgs = aggregateMaxArgs(kind)
+      // Where the values are when no optional argument is left out.
+      const valueIndex = aggregateValueRange(kind, maxArgs)
       let argc = 0
+      let firstKind: 'number' | 'text' | undefined
       let expectedShape: { height: number; width: number } | undefined
       let lastCriteriaKind: 'number' | 'text' | undefined
 
@@ -637,10 +644,11 @@ export function planChain(
         if (ch === ',' || ch === ')' || ch === '') unsupported('missing argument')
 
         if (aggregateRange(kind, argIndex)) {
-          const isSumRange = (kind === 'sumifs' && argIndex === 0) || (kind === 'sumif' && argIndex === 2)
-          const res = parseRangeArg(depth, false, isSumRange ? undefined : 'auto', expectedShape)
+          const isValueRange = argIndex === valueIndex
+          const res = parseRangeArg(depth, false, isValueRange ? undefined : 'auto', expectedShape)
           expectedShape ??= res
-          if (!isSumRange) lastCriteriaKind = res.kind
+          firstKind ??= res.kind
+          if (!isValueRange) lastCriteriaKind = res.kind
         } else {
           const start = ops.length
           let critKind = parseLookupKey(depth, 'criterion')
@@ -665,7 +673,8 @@ export function planChain(
       }
       pos++ // consume ')'
       if (!validAggregateArity(kind, argc)) unsupported('aggregate arguments')
-      if (kind === 'sumif' && argc === 2 && lastCriteriaKind !== 'number') unsupported('aggregate type')
+      // Without its last argument, SUMIF or AVERAGEIF uses the criteria range.
+      if (aggregateValueRange(kind, argc) === 0 && firstKind !== 'number') unsupported('aggregate type')
       pushOp(ops, { kind: 'aggregate', fn: kind, argc })
     }
 
@@ -780,11 +789,13 @@ export function planChain(
         return
       }
       const lower = name.toLowerCase()
-      const aggregate = aggregateKinds.find(fn => fn === lower)
+      const plain = PREFIXED_AGGREGATE_RE.exec(lower)?.[1] ?? lower
+      const aggregate = aggregateKinds.find(fn => fn === plain)
       if (aggregate) {
         parseAggregate(aggregate, depth)
         return
       }
+      if (lower.startsWith('_xlfn.')) unsupported('function')
 
       const mod = resolve(name)
       if (mod === undefined || !Number.isInteger(mod) || mod < 0) {

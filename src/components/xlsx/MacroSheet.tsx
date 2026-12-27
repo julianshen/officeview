@@ -246,8 +246,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
           {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
           {!!chain.lookups.length && <p>{chain.lookups.join(' and ')} use{chain.lookups.length === 1 ? 's' : ''} the first exact match. A missing key cancels the calculation.</p>}
-          {!!chain.aggregates.length && <p>Conditional totals and counts use {chain.aggregates.join(', ')}.
-            All conditions must match. No matches return zero. Criteria like "007" compare as numbers, even when quoted.</p>}
+          {!!chain.aggregates.length && <p>Conditional calculations use {chain.aggregates.join(', ')}.
+            All conditions must match. {chain.aggregates.some(fn => fn.startsWith('AVERAGE'))
+              ? 'An average with no matches cancels the calculation. Other conditional functions return zero for no matches.'
+              : 'No matches return zero.'} Criteria like "007" compare as numbers, even when quoted.</p>}
           {chain.hasTextLookup && <p>Text comparisons ignore ASCII case and preserve spaces and leading zeros.
             {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}

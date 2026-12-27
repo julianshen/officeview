@@ -95,7 +95,7 @@ export async function aggregateSubChecks(check) {
     `SumIf(${A})`, `SumIf(${A}, "a", ${B}, 1)`, `CountIf(${A}, "a", ${B})`, `SumIfs(${B}, ${A})`, `CountIfs(${A}, "a", ${B})`,
     'CountIf(1, 1)', 'CountIf("A1:A5", 1)', 'CountIf(Range("A1").Value, 1)', 'CountIf(Range("A1").Row, 1)',
     `CountIf(${A}, ${B})`, `SumIf(${A}, "a", 5)`, 'CountIf(Worksheets("Data"), 1)', `CountIf(${A}.Rows.Count, 1)`,
-    'AverageIf(Range("B1:B5"), 1)',
+    'AverageA(Range("B1:B5"))',
   ]) await run('If False Then\n' + call(text) + '\nEnd If', member)
   await run('If False Then\n' + call(`CountIf(${A}, "a")`, 'Application') + '\nEnd If', member)
   await run('Dim v(1 To 2) As Double\nIf False Then\n' + call('CountIf(v(1), 1)') + '\nEnd If', member)

@@ -1,3 +1,5 @@
+import { statisticsChainChecks } from './vba-statistics-chain-checks.mjs'
+import { statisticsSubChecks } from './vba-statistics-sub-checks.mjs'
 import { aggregateChainChecks } from './vba-aggregate-chain-checks.mjs'
 import { aggregateSubChecks } from './vba-aggregate-sub-checks.mjs'
 import { textChainChecks } from './vba-text-chain-checks.mjs'
@@ -151,6 +153,8 @@ try {
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await aggregateChainChecks(check)
   await aggregateSubChecks(check)
+  await statisticsChainChecks(check)
+  await statisticsSubChecks(check)
   await textChainChecks(check)
   await textSubChecks(check)
   await lookupChecks(check)

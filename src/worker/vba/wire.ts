@@ -36,18 +36,33 @@ export function isLookupText(value: string) {
   return /^[ -~]{1,255}$/.test(value) && !/[*?~]/.test(value)
 }
 
-// Source argument order is preserved on the wire. SUMIF's optional sum
-// range comes last, SUMIFS puts it first. Each pair is range, criterion.
-export const aggregateKinds = ['sumif', 'countif', 'sumifs', 'countifs'] as const
+// Wire indices are append-only. A procedure and a chain see the same
+// argument order, including the optional last range of SUMIF and AVERAGEIF.
+export const aggregateKinds = ['sumif', 'countif', 'sumifs', 'countifs',
+  'averageif', 'averageifs', 'minifs', 'maxifs'] as const
 export type AggregateKind = typeof aggregateKinds[number]
+export function aggregateMaxArgs(kind: AggregateKind) {
+  switch (kind) {
+    case 'countif': return 2
+    case 'sumif': case 'averageif': return 3
+    case 'countifs': return 16
+    default: return 17 // initial values, then up to eight range/criterion pairs
+  }
+}
 export function validAggregateArity(kind: AggregateKind, argc: number) {
-  if (kind === 'sumif') return argc === 2 || argc === 3
-  if (kind === 'countif') return argc === 2
-  const pairs = (argc - (kind === 'sumifs' ? 1 : 0)) / 2
-  return Number.isInteger(pairs) && pairs >= 1 && pairs <= 8
+  const max = aggregateMaxArgs(kind)
+  return Number.isInteger(argc) && argc >= 2 && argc <= max && (max === 3 || (max - argc) % 2 === 0)
+}
+export function aggregateValueRange(kind: AggregateKind, argc: number) {
+  if (kind === 'countif' || kind === 'countifs') return -1
+  if (kind === 'sumif' || kind === 'averageif') return argc === 3 ? 2 : 0
+  return 0
+}
+export function aggregateFirstCriterion(kind: AggregateKind) {
+  return kind === 'sumifs' || kind === 'averageifs' || kind === 'minifs' || kind === 'maxifs' ? 2 : 1
 }
 export function aggregateRange(kind: AggregateKind, index: number) {
-  return index === 0 || index % 2 === (kind === 'sumifs' ? 1 : 0)
+  return index === 0 || index % 2 !== aggregateFirstCriterion(kind) % 2
 }
 
 // A numeric-looking criterion is a comparison against numbers, unlike an

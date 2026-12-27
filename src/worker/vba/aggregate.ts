@@ -1,5 +1,5 @@
 import type { Syntax } from './syntax'
-import { aggregateRange, chainLimits, isLookupText, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
+import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
 
 type Scalar = number | string
 type Criterion = NonNullable<ReturnType<typeof parseCriterion>>
@@ -38,13 +38,13 @@ export function aggregate(s: Syntax, t: number, kind: AggregateKind, argc: numbe
       s.fail('Unsupported', 'aggregate shape', t)
   }
   const size = height * width
-  const sum = kind === 'sumifs' ? 0 : kind === 'sumif' ? argc === 3 ? 2 : 0 : -1
-  let total = 0
+  const values = aggregateValueRange(kind, argc)
+  let result = 0, matchesFound = 0
   // Scratch is released on each call, including inside loops. Inspect every
   // element even if an earlier condition has already excluded that position.
   s.withFrames(() => {
     const excluded = s.words(size)
-    for (let i = kind === 'sumifs' ? 2 : 1; i < argc; i += 2) {
+    for (let i = aggregateFirstCriterion(kind); i < argc; i += 2) {
       const raw = criterion(i)
       s.spend(t, typeof raw === 'string' ? 1 + Math.ceil(raw.length / 16) : 1)
       const test = parseCriterion(raw) ?? s.fail('Unsupported', 'aggregate criterion', t)
@@ -55,11 +55,20 @@ export function aggregate(s: Syntax, t: number, kind: AggregateKind, argc: numbe
     }
     for (let j = 0; j < size; j++) {
       s.spend(t)
-      const add = sum < 0 ? 1 : read(sum, j)
-      if (typeof add !== 'number' || !Number.isFinite(add)) return s.fail('Unsupported', 'aggregate type', t)
-      if (!excluded[j]) total += add
-      if (!Number.isFinite(total)) s.fail('Runtime', 'overflow', t)
+      const value = values < 0 ? 1 : read(values, j)
+      if (typeof value !== 'number' || !Number.isFinite(value)) return s.fail('Unsupported', 'aggregate type', t)
+      if (excluded[j]) continue
+      // Seed extrema with the first match. Zero is only the empty result.
+      if (kind === 'minifs') result = matchesFound ? Math.min(result, value) : value
+      else if (kind === 'maxifs') result = matchesFound ? Math.max(result, value) : value
+      else result += value
+      if (!Number.isFinite(result)) s.fail('Runtime', 'overflow', t)
+      matchesFound++
     }
   })
-  return total
+  if (kind === 'averageif' || kind === 'averageifs') {
+    if (!matchesFound) s.fail('Runtime', 'division by zero', t)
+    return result / matchesFound
+  }
+  return result
 }
