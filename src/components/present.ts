@@ -15,6 +15,7 @@ import type { WatermarkOptions } from '../core/watermark'
 import type { RemoteOfficeDoc } from '../stream/remote/remote-doc'
 import type { ViewerController } from './controller/types'
 import { pptxPackageHandle } from '../pptx/parse'
+import type { TextSource } from '../i18n/types'
 
 export type { SlideShowDiagnostic }
 
@@ -178,6 +179,8 @@ export interface PresentRequest {
   motion: SlideShowMotion
   watermark?: WatermarkOptions
   allowCopy?: boolean
+  /** The interface text at the start of the show. */
+  text?: TextSource
   /** Draw equations as math (OfficeDoc's `officeMath`). */
   officeMath?: boolean
   /** The viewer's document epoch: aborting it cancels the start or ends the show. */

@@ -271,7 +271,7 @@ function PageCanvas({
   overlay?: SearchOverlay
 }): ReactElement {
   const ref = useRef<HTMLCanvasElement | null>(null)
-  const t = say(useContext(TextContext), core)
+  const text = useContext(TextContext), t = say(text, core)
   const [visible, setVisible] = useState(true)
 
   // Only pages the user can actually see get the high-resolution backing
@@ -318,8 +318,8 @@ function PageCanvas({
     ctx.setTransform(backingW / spec.widthPx, 0, 0, backingW / spec.widthPx, 0, 0)
     paint(ctx)
     if (overlay) paintHighlights(ctx, overlay, overlay.colors)
-    // overlay.key changes whenever the match set or active match changes
-  }, [paint, backingW, backingH, spec.widthPx, overlay?.key])
+    // overlay.key changes whenever the match set or active match changes; the table when the language does
+  }, [paint, backingW, backingH, spec.widthPx, overlay?.key, text?.table])
 
   return (
     <canvas
@@ -370,6 +370,9 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 }: OfficeDocProps & { document: LocalDocSource }, ref: Ref<OfficeViewerHandle>): ReactElement {
   const instance = useId()
   const text = useContext(TextContext)
+  // Pages read the text as they are painted, so a language change never lays the document out again.
+  const words = useRef(text)
+  words.current = text
   // The host's props where given, else the reader's stored choice.
   const look = useAppearance(hostTheme, hostAccent, hostCustomAccent)
   const { theme, accent, customAccent } = look
@@ -380,7 +383,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const hostRef = useRef<HTMLDivElement>(null)
   const epoch = useRef<AbortController>(null)
   const gen = useRef(0)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(''), showFailed = notice == core['core.showFailed']
   useLayoutEffect(() => {
     const c = epoch.current = new AbortController()
     gen.current++
@@ -392,7 +395,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const present = (opts?: PresentOptions) => {
     setNotice('')
     const run = startPresent({
-      doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
+      doc: document, host: hostRef.current!, opts, text, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
       callbacks: { onStart: (s) => shown(s, onSlideShowStart), onEnd: () => shown(null, onSlideShowEnd), onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
     })
     run.catch((e) => e.code == 'load-failed' && setNotice(e.message))
@@ -432,7 +435,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setPages([])
     commit(IDENTITY)
     pending.current = 0
-    const loading = getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+    const loading = getPaintables(document, { text: () => words.current, signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
     // The search index sets its text the way these pages did: with the shaper, or without it when it did not load.
     displayShaped.current = { owner, shaped: shaping ? loading.then(p => !shapingUnavailable(p), () => undefined) : Promise.resolve(false) }
     loading.then(p => {
@@ -776,7 +779,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
         // Text the index measures one way and the page draws another puts highlights and clicks off the glyphs,
         // so the index follows what the display got: no shaper there, none here; a shaper there, one more try here.
         const shaped = shaping ? (displayShaped.current?.owner === owner ? await displayShaped.current.shaped : undefined) : false
-        const load = () => getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping && shaped !== false ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+        const load = () => getPaintables(document, { text: () => words.current, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping && shaped !== false ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
         let paintables = fallback = await load()
         if (shaped && shapingUnavailable(paintables)) {
           paintables.dispose()
@@ -1068,7 +1071,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
           slide show and hosts find it there); the wrapper's left padding is the docked spine's room. */}
       {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
-      {notice && <div role="alert" data-officeview-notice="" style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{notice}</div>}
+      {notice && <div role="alert" data-officeview-notice="" lang={showFailed ? text?.tag : undefined} style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{showFailed ? say(text, core)('core.showFailed') : notice}</div>}
       {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
       {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ marginLeft: over, height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />
