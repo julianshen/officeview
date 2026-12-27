@@ -67,15 +67,17 @@ it('checks the archived formulas independently and never counts pending rows as 
   const evidence = { chromium: replay.chromium, worker: replay.workerSha256, probes: replay.probeSourcesSha256,
     values: replay.results.map(r => [r.id, r.viewer]) }
   const log = 'V1 ' + JSON.stringify(evidence)
-  const result = await report(log)
+  const current = replay.workerSha256
+  await expect(report(log, 'a'.repeat(64))).rejects.toThrow('different worker build')
+  const result = await report(log, current)
   expect(result).toEqual(replay)
   expect(result.results.filter(r => !r.dateExpression && r.status === 'match')).toHaveLength(9)
   expect(result.results.filter(r => r.status === 'pending-native')).toHaveLength(37)
   expect(result.results.find(r => r.id === 'date-1900')).toMatchObject({ native: 60, viewer: 61, status: 'api-difference' })
-  await expect(report(log + '\n' + log)).rejects.toThrow('one browser run')
-  await expect(report(log.replace(evidence.probes, 'wrong'))).rejects.toThrow('outdated')
-  await expect(report('V1 ' + JSON.stringify({ ...evidence, values: evidence.values.slice(1) }))).rejects.toThrow('missing')
-  const fresh = await report(log, { version: 'synthetic', bytes: await syntheticSave() })
+  await expect(report(log + '\n' + log, current)).rejects.toThrow('one browser run')
+  await expect(report(log.replace(evidence.probes, 'wrong'), current)).rejects.toThrow('outdated')
+  await expect(report('V1 ' + JSON.stringify({ ...evidence, values: evidence.values.slice(1) }), current)).rejects.toThrow('missing')
+  const fresh = await report(log, current, { version: 'synthetic', bytes: await syntheticSave() })
   expect(fresh.results.every(r => r.status === 'mismatch')).toBe(true)
 })
 

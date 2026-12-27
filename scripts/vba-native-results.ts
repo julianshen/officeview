@@ -67,7 +67,7 @@ export async function savedResults(saved: Uint8Array) {
   return new Map(probes.map(({ id }, i) => [id, actual.get('J' + (i + 1))!.value as number]))
 }
 
-export async function report(observations: string, live?: { version: string; bytes: Uint8Array }) {
+export async function report(observations: string, currentWorkerSha: string, live?: { version: string; bytes: Uint8Array }) {
   const lines = observations.split('\n').filter(line => line.startsWith('V1 '))
   if (lines.length !== 1) throw Error('expected one browser run')
   const { chromium, worker, probes: inputSha, values: pairs } = JSON.parse(lines[0].slice(3)) as {
@@ -76,6 +76,7 @@ export async function report(observations: string, live?: { version: string; byt
   const digest = sha(Buffer.concat(['vba-native-probes.ts', 'vba-native-cases.json', '../tests/helpers/vba-native-host.ts']
     .map(file => readFileSync(join(dirname(fileURLToPath(import.meta.url)), file)))))
   if (inputSha !== digest || !/^[a-f0-9]{64}$/.test(worker) || !chromium) throw Error('invalid or outdated browser evidence')
+  if (worker !== currentWorkerSha) throw Error('browser observations came from a different worker build')
   const viewer = new Map(pairs)
   if (viewer.size !== pairs.length || viewer.size !== probes.length) throw Error('duplicate or missing observation')
   const native = live ? await savedResults(live.bytes) : archived()

@@ -37,6 +37,6 @@ bun run test:macros:native --excel
 
 Only the fresh mode asks Excel to open a newly generated, temporary, formula-only .xlsx. It verifies workbook identity, requires a recalculated sentinel and reads saved caches with formula evaluation disabled. Changed inputs, missing cells, missing caches, invalid numbers or changed formulas fail the run. The host may leave Excel running. If it cannot confirm safe cleanup, the error identifies the retained temporary workbook.
 
-To separate browser and Excel machines, run `node scripts/test-vba-native.mjs > worker.log` on the browser machine, then `bun run test:macros:native --excel --observations worker.log` on the Mac with the same checkout. Use only logs from your own trusted build. Digests identify the inputs and executable but do not authenticate logs.
+To separate browser and Excel machines, run `node scripts/test-vba-native.mjs > worker.log` on the browser machine, then `bun run test:macros:native --excel --observations worker.log` on the Mac with the same checkout. The Mac rebuilds the worker and checks its SHA-256 against the log before starting Excel. Use only logs from your own trusted build. Digests identify the inputs and executable but do not authenticate logs.
 
 The report keeps raw numbers. Any unexpected difference, even one that disappears at 15 significant digits, exits nonzero. An unavailable native run fails explicitly. The default archive comparison leaves unobserved values null. Unit tests use fabricated caches only to check the reader and never record them as Excel results.
