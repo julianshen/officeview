@@ -228,7 +228,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 156)
+  assert.equal(workflows.length, 164)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -238,7 +238,7 @@ try {
     }
   }
   for (const { id, entry, target, input, expected, lines } of workflows) {
-    const chain = !!lines || /^F(?:1[345789]|20)-/.test(id)
+    const chain = !!lines || /^F(?:1[345789]|2[01])-/.test(id)
     await switchTo(id)
     await button('Choose a macro').waitFor()
     await cell(2).waitFor({ state: 'attached' })
@@ -259,9 +259,15 @@ try {
           assert.ok(review.includes("'Order Lines'!A2, 'Order Lines'!A3, 'Data'!C2, 'Data'!D2"))
           assert.ok(review.includes("Read-only inputs: 'Order Lines'!A2:A3"))
           assert.ok(review.includes("Cross-sheet references: 'Data'!A2:A3, 'Order Lines'!B2:B3"))
-        } else if (id.startsWith('F20-')) {
-          assert.ok(review.includes('SUMIF, COUNTIF, SUMIFS, COUNTIFS'))
-          assert.ok(review.includes('No matches return zero'))
+        } else if (id.startsWith('F20-') || id.startsWith('F21-')) {
+          if (id.startsWith('F21-')) {
+            assert.ok(review.includes('AVERAGEIF, AVERAGEIFS, MINIFS, MAXIFS'))
+            assert.ok(review.includes('An average with no matches cancels the calculation'))
+            assert.ok(!review.includes('No matches return zero'))
+          } else {
+            assert.ok(review.includes('SUMIF, COUNTIF, SUMIFS, COUNTIFS'))
+            assert.ok(review.includes('No matches return zero'))
+          }
           assert.ok(review.includes('Criteria like "007" compare as numbers'))
           assert.ok(review.includes('Text inputs: D2'))
           assert.ok(review.includes('Read-only inputs: A2:A5, B2:B5, C2:C5'))
@@ -292,7 +298,8 @@ try {
         id === 'B11-system-1904' || id === 'F11-system-1904' || id === 'B12-cents' || id === 'F12-boundary' || id === 'B13-ordinary' || id === 'F13-ordinary' ||
         id === 'B14-ordinary' || id === 'B15-ordinary' || id === 'F14-ordinary' || id === 'F15-ordinary' || id === 'F16-ordinary' ||
         id === 'B16-ordinary' || id === 'F17-ordinary' || id === 'B17-ordinary' || id === 'F18-ordinary' ||
-        id === 'B18-ordinary' || id === 'F19-ordinary' || id === 'B19-ordinary' || id === 'F20-ordinary') {
+        id === 'B18-ordinary' || id === 'F19-ordinary' || id === 'B19-ordinary' || id === 'F20-ordinary' ||
+        id === 'B20-ordinary' || id === 'F21-ordinary') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()

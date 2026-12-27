@@ -54,6 +54,12 @@ describe('worksheet chain consent and output validation', () => {
     expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
   })
 
+  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs'])('never dispatches %s as a direct VBA call', async name => {
+    const doc = await workbook()
+    doc.sheets[0].rows[1].cells[4].formula = name + '(A2,B2,10)'
+    expect(new WorkbookSnapshot(doc).formula(target, previous)).toBeUndefined()
+  })
+
   it('reads text keys from the reviewed overlay and still accepts only numeric results', async () => {
     const item = VBA_CASES.find(c => c.id === 'F19-ordinary')!
     const doc = await parseXlsx(await OfficePackage.load(await buildVbaCase(item)))

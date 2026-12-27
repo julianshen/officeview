@@ -39,7 +39,7 @@ export async function aggregateChainChecks(check) {
   await test([[...rect(1, 1e308, 1e308), text('>0'), [12, 0, 2], id]], 'MacroRuntimeError (overflow')
   // A malformed operation in a later formula is refused before division.
   const refuse = (ops, reason) => test([[n(1), n(0), [6]], [...ops, id]], 'MacroUnsupportedError (' + reason)
-  for (const op of [[12, 4, 2], [12, 0, 1], [12, 1, 3], [12, 2, 4], [12, 3, 3], [12, 2, 19], [12, 3, 18],
+  for (const op of [[12, 8, 2], [12, 0, 1], [12, 1, 3], [12, 2, 4], [12, 3, 3], [12, 2, 19], [12, 3, 18],
     [12, 0xffffffff, 2], [12, 2, 0xffffffff]]) await refuse([...north, op], 'aggregate arguments')
   await refuse([countIf], 'chain operands')
   await refuse([n(1), n(1), countIf], 'aggregate operands')

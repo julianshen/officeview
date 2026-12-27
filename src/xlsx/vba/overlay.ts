@@ -13,6 +13,10 @@ interface Change extends Address { value: Value }
 export type Overlay = ReadonlyMap<string, Change>
 export interface ProcedureChoice { index: number; name: string; fn: boolean; rangeArgs?: readonly boolean[] }
 export interface Invocation { name: string; args: Value[]; cell?: Address }
+// Some built-ins supported by the reviewed chain are absent from the
+// general formula engine. Never offer those names as direct VBA calls.
+const builtin = (id: string) => Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
+  aggregateKinds.some(fn => fn.toUpperCase() === id)
 const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
 const size = (value: Value) => typeof value === 'string' ? new TextEncoder().encode(value).length : 8
 function requireValid(valid: unknown): asserts valid {
@@ -116,7 +120,7 @@ export class WorkbookSnapshot {
     const source = this.cells.get(key(cell))?.formula
     if (!source || source.length > 8192) return
     const match = /^=?([a-z][a-z0-9_]*)\((.*)\)$/i.exec(source)
-    if (!match || match[1].length > 255 || Object.prototype.hasOwnProperty.call(FUNCTIONS, match[1].toUpperCase()) ||
+    if (!match || match[1].length > 255 || builtin(match[1].toUpperCase()) ||
         this.doc.definedNames?.some(n => n.name.toUpperCase() === match[1].toUpperCase())) return
     const args: Value[] = []
     const token = /\s*("(?:[^"]|"")*"|true|false|[+-]?\d+(?:\.\d+)?|\$?[a-z]{1,3}\$?[1-9]\d{0,6})\s*(,|$)/iy
@@ -164,7 +168,7 @@ export class WorkbookSnapshot {
       return { value: change ? change.value : source!.value, formula: source?.formula, error: source?.valueIsError, date: this.dates.has(id) }
     }, name => {
       const id = name.toUpperCase()
-      if (name.length > 255 || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
+      if (name.length > 255 || builtin(id) ||
           this.doc.definedNames?.some(n => n.name.toUpperCase() === id)) return
       const matches = choices.filter(c => c.fn && c.name.toUpperCase() === id)
       return matches.length === 1 ? matches[0].index : undefined

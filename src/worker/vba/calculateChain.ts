@@ -4,7 +4,7 @@ import { interpret, type Effects } from './machine'
 import { Program } from './program'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, chainLimits, ChainOp, isLookupText, parseCriterion, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, chainLimits, ChainOp, isLookupText, parseCriterion, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -128,7 +128,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
           if (aggregateRange(kind, i)) {
             if (tag <= 0) s.fail('Unsupported', 'aggregate operands')
             if (rows[tag] !== rows[first] || cols[tag] !== cols[first]) s.fail('Unsupported', 'aggregate shape')
-            if (arg[tag] && ((kind === 'sumifs' && i === 0) || (kind === 'sumif' && (i === 2 || argc === 2))))
+            if (arg[tag] && i === aggregateValueRange(kind, argc))
               s.fail('Unsupported', 'aggregate type')
           } else {
             if (tag > 0) s.fail('Unsupported', 'aggregate operands')
