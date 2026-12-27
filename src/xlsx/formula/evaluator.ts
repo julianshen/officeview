@@ -1,3 +1,4 @@
+import { comparisonNumber, finalSum, roundAmount } from '../../core/worksheetMath'
 import type { ArgumentProgress, AstNode, BinaryOp, ElementValue, EvaluationContext, EvaluationMode, FormulaError, FormulaValue, EvaluationError, EvaluationValue, MatrixValue, ReferenceNode, ResolvedRef } from './types'
 import { parseFormula } from './parser'
 import { FUNCTIONS } from './functions'
@@ -296,39 +297,13 @@ export function round15(val: number): number {
   return rounded === 0 ? 0 : rounded
 }
 
-/** Native Excel decimal ROUND per root guidance: shortest-decimal significand
- * + BigInt half-away rounding, no 15-digit pre-rounding, no huge allocations.
- * d >= #fractionalDigits returns the input; very negative d rounds to 0. */
-export function decimalRound(num: number, digits: number): number | EvaluationError {
-  if (!Number.isFinite(num)) return formulaError('#NUM!')
-  const neg = num < 0
-  const abs = Math.abs(num)
-  if (abs === 0) return num
-  const s = String(abs)
-  const eIdx = s.search(/e/i)
-  let mant = s, explicitExp = 0
-  if (eIdx >= 0) { mant = s.slice(0, eIdx); explicitExp = parseInt(s.slice(eIdx + 1), 10) }
-  const dot = mant.indexOf('.')
-  const fracDigits = dot >= 0 ? mant.length - dot - 1 : 0
-  const significand = BigInt((dot >= 0 ? mant.slice(0, dot) + mant.slice(dot + 1) : mant).replace(/^0+/, '') || '0')
-  const e = explicitExp - fracDigits
-  const shift = e + digits
-  if (shift >= 0) return num
-  const places = -shift
-  const len = significand.toString().replace(/^0+$/, '0').length
-  if (places > len + 16) return neg ? -0 : 0
-  const div = 10n ** BigInt(places)
-  let q = significand / div
-  const r = significand % div
-  if (2n * r >= div) q += 1n
-  const out = Number(`${q.toString()}e${-digits}`)
-  if (!Number.isFinite(out)) return formulaError('#NUM!')
-  return neg ? -out : out
+export function decimalRound(num: number, digits: number, mode: 'round' | 'roundup' | 'rounddown' = 'round'): number | EvaluationError {
+  if (!Number.isFinite(num) || !Number.isFinite(digits)) return formulaError('#NUM!')
+  return finiteOrNum(roundAmount(num, Math.trunc(digits), mode))
 }
 
 /** Function-result guard: NO inline 15-digit normalization — native chains
- * (INT(SUM(1.999999999999999))=1) must see the raw computed value; the single
- * 15-digit normalization happens at the public/cell boundary. */
+ * keep binary64 intermediates except at specific function boundaries. */
 export function finiteOrNum(res: number): number | EvaluationError {
   if (!Number.isFinite(res) || Number.isNaN(res)) {
     return formulaError('#NUM!')
@@ -407,42 +382,6 @@ function getTypeRank(val: EvaluationValue): number {
   return 0 // null
 }
 
-/** Excel 15-significant-digit storage TRUNCATION (no rounding) used for
- * numeric comparisons, operating on the value's SHORTEST round-trip decimal
- * (native: 1.999999999999999=2 FALSE while 1.000000000000001=1 TRUE and
- * 0.1+0.2=0.3 TRUE). */
-export function trunc15(v: number): number {
-  if (!Number.isFinite(v) || v === 0) return v
-  const s = String(v)
-  const eIdx = s.search(/e/i)
-  let mant = s, exp = 0
-  if (eIdx >= 0) { mant = s.slice(0, eIdx); exp = parseInt(s.slice(eIdx + 1), 10) }
-  const dot = mant.indexOf('.')
-  const intPart = dot >= 0 ? mant.slice(0, dot) : mant
-  const fracPart = dot >= 0 ? mant.slice(dot + 1) : ''
-  let digits: string
-  let place0: number
-  if (intPart === '0' || intPart === '-0') {
-    const neg = intPart.startsWith('-')
-    const frac = neg ? fracPart : fracPart
-    let zeros = 0
-    while (zeros < frac.length && frac[zeros] === '0') zeros++
-    digits = frac.slice(zeros) || '0'
-    place0 = exp - 1 - zeros
-    if (neg) digits = '-' + digits
-  } else {
-    const stripped = intPart.replace(/^-/, '').replace(/^0+/, '') || '0'
-    digits = (intPart.startsWith('-') ? '-' : '') + stripped + fracPart
-    place0 = exp + stripped.length - 1
-  }
-  if (digits.replace(/^-/, '').length <= 15) return v
-  const neg = digits.startsWith('-')
-  const mag = digits.replace(/^-/, '')
-  const keep = mag.slice(0, 15)
-  const reassembled = parseFloat(`${keep[0]}.${keep.slice(1)}e${place0}`)
-  return neg ? -reassembled : reassembled
-}
-
 export function compareValues(v1: EvaluationValue, v2: EvaluationValue): number {
   if (v1 === null && v2 === null) return 0
 
@@ -467,12 +406,8 @@ export function compareValues(v1: EvaluationValue, v2: EvaluationValue): number 
   }
 
   if (typeof a === 'number' && typeof b === 'number') {
-    // Excel numeric comparisons run on 15-significant-digit storage values,
-    // which TRUNCATE entered/computed values at the 15th digit (no rounding):
-    // 1.999999999999999 keeps '1.99999999999999' -> =2 is FALSE, while
-    // 1.000000000000001 truncates to 1 -> =1 is TRUE (native-verified).
-    const rA = trunc15(a)
-    const rB = trunc15(b)
+    const rA = comparisonNumber(a)
+    const rB = comparisonNumber(b)
     if (rA < rB) return -1
     if (rA > rB) return 1
     return 0
@@ -531,10 +466,9 @@ function evaluateCellRef(node: Extract<AstNode, { type: 'cell' }>, ctx: Evaluati
   }
 }
 
-/** Combine one binary operation from already-computed child values. */
-/** Intermediate arithmetic keeps FULL native precision (chained formulas must
- * reproduce native float controls like (0.1+0.2)-0.3 = 5.55e-17); the 15-digit
- * Excel value normalization happens ONCE at the final public/cell boundary. */
+// A scratch view is used only during synchronous final additions.
+const sumBits = new DataView(new ArrayBuffer(8))
+
 function finiteOrRaw(res: number): number | EvaluationError {
   if (!Number.isFinite(res) || Number.isNaN(res)) {
     return formulaError('#NUM!')
@@ -542,7 +476,7 @@ function finiteOrRaw(res: number): number | EvaluationError {
   return res
 }
 
-export function combineBinary(node: { op: BinaryOp }, leftVal: EvaluationValue, rightVal: EvaluationValue): EvaluationValue {
+export function combineBinary(node: { op: BinaryOp; final?: boolean }, leftVal: EvaluationValue, rightVal: EvaluationValue): EvaluationValue {
   if (isEvaluationError(leftVal)) return leftVal
   if (isEvaluationError(rightVal)) return rightVal
 
@@ -583,10 +517,10 @@ export function combineBinary(node: { op: BinaryOp }, leftVal: EvaluationValue, 
 
   switch (node.op) {
     case '+':
-      return finiteOrRaw(n1 + n2)
+      return finiteOrRaw(node.final ? finalSum(n1, n2, sumBits) : n1 + n2)
 
     case '-':
-      return finiteOrRaw(n1 - n2)
+      return finiteOrRaw(node.final ? finalSum(n1, -n2, sumBits) : n1 - n2)
 
     case '*':
       return finiteOrRaw(n1 * n2)
@@ -636,15 +570,16 @@ export function combineUnary(node: { op: '+' | '-' | '%' }, inner: EvaluationVal
  */
 function combineBinaryNode(
   op: BinaryOp,
+  final: boolean,
   left: EvaluationValue,
   right: EvaluationValue,
   ctx: EvaluationContext | undefined,
 ): EvaluationValue {
   if (isEvaluationError(right)) return right
   if (ctx?.mode === 'array' && (isMatrixValue(left) || isMatrixValue(right))) {
-    return broadcastCombine(op, left, right, ctx)
+    return broadcastCombine(op, final, left, right, ctx)
   }
-  return combineBinary({ op }, scalarProjection(left), scalarProjection(right))
+  return combineBinary({ op, final }, scalarProjection(left), scalarProjection(right))
 }
 
 function combineUnaryNode(op: '+' | '-' | '%', inner: EvaluationValue, ctx: EvaluationContext | undefined): EvaluationValue {
@@ -657,6 +592,7 @@ function combineUnaryNode(op: '+' | '-' | '%', inner: EvaluationValue, ctx: Eval
 
 function broadcastCombine(
   op: BinaryOp,
+  final: boolean,
   left: EvaluationValue,
   right: EvaluationValue,
   ctx: EvaluationContext | undefined,
@@ -685,7 +621,7 @@ function broadcastCombine(
   const values: ElementValue[][] = []
   for (let row = 0; row < rows; row++) {
     const out: ElementValue[] = []
-    for (let col = 0; col < cols; col++) out.push(combineBinary({ op }, at(left, row, col), at(right, row, col)) as ElementValue)
+    for (let col = 0; col < cols; col++) out.push(combineBinary({ op, final }, at(left, row, col), at(right, row, col)) as ElementValue)
     values.push(out)
   }
   if (rows === 1 && cols === 1) return values[0][0]
@@ -839,8 +775,7 @@ function evaluateNodeDriven(node: AstNode, ctx: EvaluationContext | undefined, m
       }
       switch (n.type) {
         case 'number':
-          // Literal values are ingested as parsed (no 15-digit pre-rounding:
-          // INT(1.999999999999999) must truncate the ACTUAL value to 1).
+          // The lexer already shortened the decimal significand.
           memo.set(n, n.value)
           stack.pop()
           continue
@@ -1072,7 +1007,7 @@ function evaluateNodeDriven(node: AstNode, ctx: EvaluationContext | undefined, m
       if (isEvaluationError(left)) { memo.set(n, left); stack.pop(); continue }
       const right = memo.get(n.right)
       if (right === undefined) { push(n.right, frame.mode); continue }
-      memo.set(n, combineBinaryNode(n.op, left, right, ctx))
+      memo.set(n, combineBinaryNode(n.op, n === node && !n.grouped, left, right, ctx))
       stack.pop()
       continue
     }

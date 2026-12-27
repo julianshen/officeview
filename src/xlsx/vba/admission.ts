@@ -5,6 +5,8 @@ import {
 import type { OfficePackage } from '../../core/zip'
 import { columnWidthPx, DEFAULT_COLUMN_METRICS } from '../columnWidth'
 import type { XlsxDocument } from '../types'
+import { readTables, type StaticTable } from './tables'
+import { readNamedRanges, type NamedRange } from './namedRanges'
 
 const worksheetNamespaces = new Set([
   'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
@@ -48,9 +50,61 @@ function knownDateSystem(source: string, workbook: XmlNode, doc: XlsxDocument) {
     doc.semantics?.dateSystem === (flag === '1' || flag === 'true' ? '1904' : '1900')
 }
 
+// A precision-as-displayed workbook needs formatting-aware arithmetic.
+// Keep the existing direct action separate from chain eligibility.
+const fullPrecision = new WeakSet<XlsxDocument>()
+export const supportsChainPrecision = (doc: XlsxDocument) => fullPrecision.has(doc)
+function normalPrecision(source: string, workbook: XmlNode) {
+  if (!source.includes('fullPrecision')) return true
+  const settings = getChildren(workbook, 'calcPr')
+  if (settings.length !== 1) return false
+  const tree = parseXmlOrdered(source)
+  const pending = [tree]
+  let found = false
+  while (pending.length) {
+    const parent = pending.pop()!
+    for (const [name, child] of orderedChildren(parent)) {
+      if (name === '#text') continue
+      if (name === 'calcPr') {
+        const flag = attrs(child).fullPrecision
+        if (found || parent !== tree || orderedElementNamespaceUri(child) !== xmlRoot(workbook)?.uri ||
+          hasQualifiedAttribute(child, 'fullPrecision') || flag !== attrs(settings[0]).fullPrecision ||
+          (flag !== '1' && flag !== 'true')) return false
+        found = true
+      }
+      pending.push(child)
+    }
+  }
+  return found
+}
+
+// The viewing parser takes the last relationship for each ID. A missing
+// or repeated ID must not hide a table that would shadow a defined name.
+function knownTableLinks(root: XmlNode, rels?: XmlNode) {
+  const ids = new Set<string>(), tables = new Set<string>()
+  for (const rel of getChildren(rels, 'Relationship')) {
+    const { Id, Type } = attrs(rel)
+    if (!Id || ids.has(Id)) return false
+    ids.add(Id)
+    if (Type?.endsWith('/table')) tables.add(Id)
+  }
+  for (const parts of getChildren(root, 'tableParts')) {
+    for (const part of getChildren(parts, 'tablePart')) if (!tables.delete(attrs(part).id)) return false
+  }
+  return !tables.size
+}
+
 // Only a locally parsed workbook can carry this evidence. Do not trust a
 // deserialised model or assume an omitted protection flag means permission.
 const admitted = new WeakSet<XlsxDocument>()
+// Cross-sheet consent needs actual, distinct sheet identities. Never use
+// the viewing fallback name or a second alias of an existing worksheet.
+const chainSheets = new WeakMap<XlsxDocument, readonly string[]>()
+export const admittedSheetNames = (doc: XlsxDocument) => chainSheets.get(doc)
+const tables = new WeakMap<XlsxDocument, readonly StaticTable[]>()
+export const admittedTables = (doc: XlsxDocument) => tables.get(doc) ?? []
+const ranges = new WeakMap<XlsxDocument, readonly NamedRange[]>()
+export const admittedRanges = (doc: XlsxDocument) => ranges.get(doc) ?? []
 export const eligible = (doc: XlsxDocument) => admitted.has(doc)
 export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workbook: XmlNode) {
   if (doc.valuePolicy === 'cached' || doc.macros?.length !== 1 || doc.macros[0].kind !== 'vba' ||
@@ -78,6 +132,8 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
     if (xmlRoot(types)?.collision || main.length !== 1 || !/^application\/vnd\.ms-excel\.(sheet|template)\.macroEnabled\.main\+xml$/.test(String(attrs(main[0]).ContentType))) return
     const sheets = getChildren(getChildren(workbook, 'sheets')[0], 'sheet')
     if (sheets.length !== doc.sheets.length) return
+    let checkNames = !!doc.definedNames?.length && doc.definedNames.length <= 256 && !!doc.tables
+    let checkTables = !!doc.tables?.length && doc.tables.length <= 64
     const seen = new Set<string>()
     for (const [i, sheet] of doc.sheets.entries()) {
       const name = sheet.name.toUpperCase()
@@ -100,6 +156,7 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       if (!root) return
       const element = xmlRoot(root)
       if (element?.name !== 'worksheet' || element.collision || !element.uri || !worksheetNamespaces.has(element.uri)) return
+      if ((checkTables || checkNames) && !knownTableLinks(root, rels)) checkNames = checkTables = false
       // Ordinary viewing takes the first container and merges duplicate rows.
       // Their discarded geometry cannot establish visibility for a macro.
       if (getChildren(root, 'worksheet').length || getChildren(root, 'cols').length > 1 ||
@@ -109,5 +166,33 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
         attrs(getChildren(root, 'sheetFormatPr')[0]).zeroHeight !== undefined) return
     }
     admitted.add(doc)
+    if (normalPrecision(source, workbook)) fullPrecision.add(doc)
+    if (new Set(doc.sheets.map(s => s.sourcePartPath)).size === sheets.length) {
+      const group = getChildren(parseXmlOrdered(source), 'sheets')[0]
+      const ordered = getChildren(group, 'sheet')
+      const uri = xmlRoot(workbook)?.uri
+      if (orderedElementNamespaceUri(group) === uri && ordered.length === sheets.length &&
+          doc.sheets.every(({ name }, i) => orderedElementNamespaceUri(ordered[i]) === uri &&
+            attrs(ordered[i]).name === name && attrs(sheets[i]).name === name &&
+            !hasQualifiedAttribute(ordered[i], 'name') && !hasQualifiedAttribute(ordered[i], 'state') &&
+            !/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\[\]:*?\\/]|[^\S ]/u.test(name) &&
+            !name.startsWith("'") && !name.endsWith("'"))) {
+        chainSheets.set(doc, Object.freeze(doc.sheets.map(s => s.name)))
+      }
+    }
+    if (checkTables && chainSheets.has(doc)) {
+      try { tables.set(doc, await readTables(doc, pkg, types, workbook)) }
+      catch { /* Incomplete table evidence withholds table access only. */ }
+    }
+    if (!checkNames) return
+    // Inspect the cached part itself. Prefix stripping can overwrite a
+    // name, and the ordinary reader prefers a nested table if present.
+    for (const table of doc.tables ?? []) {
+      const root = await pkg.xml(table.partPath)
+      const element = root && xmlRoot(root)
+      if (!root || element?.name !== 'table' || element.collision || !element.uri ||
+          !worksheetNamespaces.has(element.uri) || getChildren(root, 'table').length) return
+    }
+    ranges.set(doc, readNamedRanges(source, workbook, doc))
   } catch { /* Missing evidence disables execution, never ordinary viewing. */ }
 }

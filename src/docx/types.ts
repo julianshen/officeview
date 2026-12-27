@@ -160,6 +160,17 @@ export interface DocxParagraph {
   suppressAutoHyphens?: boolean
   /** w:pageBreakBefore, direct or from the paragraph's style: the paragraph starts a new page in the body flow. */
   pageBreakBefore?: boolean
+  /**
+   * Word's line and page rules that are on unless the paragraph or its style turns them off (so `undefined` is on):
+   * `w:kinsoku` (East Asian marks that may not start or end a line), `w:overflowPunct` (a closing mark may stand past
+   * the right margin), `w:autoSpaceDE` / `w:autoSpaceDN` (a gap between East Asian text and Latin letters / digits),
+   * `w:widowControl` (no first or last line alone on a page).
+   */
+  kinsoku?: boolean
+  overflowPunct?: boolean
+  autoSpaceDE?: boolean
+  autoSpaceDN?: boolean
+  widowControl?: boolean
   /** Unsupported appearance or warp diagnostics associated with this paragraph */
   diagnostics?: Array<{ kind: 'unsupported-text-alignment' | 'unsupported-text-appearance' | 'unsupported-text-warp' | 'unsupported-math'; feature: string; message: string }>
 }

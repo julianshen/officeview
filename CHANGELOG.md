@@ -12,11 +12,33 @@ in git history.
 
 ### Added
 
+- Added runtime overflow checks for VBA integer literal arithmetic. A failed run discards its pending changes and messages.
+
+- Added optional typed viewer recordings and an offline comparison with owner-supplied Excel VBA results. Missing observations are reported by input and workflow.
+
+- Added `bun run test:excel:precision` for offline comparison with a recorded Excel precision grid. An explicit `--excel` option recalculates the generated macro-free workbook on a Mac.
+
 - **Accent themes (`accent`, `customAccent`).** The chrome takes one accent colour for primary actions, selected states, selection and Find on the page, and focus rings. Seven are built in (`red`, the default, `blue`, `silver`, `forest`, `amber`, `violet`, `teal`), each for light and dark; `accent="custom"` with `customAccent="#RRGGBB"` derives the hover, signal and pale tiers from one colour. The theme root carries `data-ov-accent`, and the four new custom properties `--ov-accent`, `--ov-accent-hover`, `--ov-accent-signal` and `--ov-accent-pale` are the contract a host overrides to brand the viewer. Switching accent or theme does not reload the document, move the layout or change the page's pixels.
 
 - Macro buttons stay within the cell viewport. Clickable shapes follow row and column resizing and span frozen panes. Excel macro views preserve the last row and column on narrow or short screens when applying or resetting results.
 - **Inspect VBA source** with the local viewer’s Macros button. Protected projects are withheld.
 - **Experimental, opt-in Excel macros** for local interactive XLSM and XLTM workbooks. Deploy the isolated worker and set `allowMacroExecution` to offer individually confirmed procedures, shapes, buttons and direct formula functions. Changes stay in a resettable view. Applying or resetting results preserves the sheet, selection, zoom and scroll position. Later runs can read confirmed formula results. Hidden controls and ambiguous bindings are excluded. Automatic execution and operating-system automation are permanently excluded.
+- **Excel formula chains** let you review and calculate a numeric output together with its prerequisites across visible sheets in the same workbook and local VBA functions. The review identifies the participating sheets and cells. One confirmation applies the entire result or keeps the previous view.
+- **Read-only Excel range arguments** let a reviewed formula chain pass up to 1,024 numeric cells per rectangle to a VBA function. The review lists input ranges and formula cells before confirmation. Deploy the viewer and worker together.
+- **Fixed Excel named ranges** work in confirmed procedures and formula chains. Buttons can update a named rectangle, and formulas can use named cells or total a rectangle with `SUM`.
+- **Excel comparison harness** for contributors. Run `bun run test:macros:native` to compare synthetic worker results with archived Excel values. Only the explicit `--excel` option opens a temporary formula-only workbook in Excel for Mac.
+- **Excel range statistics** add AVERAGE, MIN, MAX and COUNT to confirmed procedures and reviewed formula chains. Zero counts as a number. The review lists the functions and input ranges. Text entered by a macro stops these calculations to avoid guessing how Excel would convert it.
+- **Excel invoice rounding** supports `ROUND`, `ROUNDUP` and `ROUNDDOWN` in confirmed procedures and reviewed formula chains. The review identifies the rounding rule for each affected cell. Worksheet `ROUND` rounds ties away from zero. VBA `Round` retains ties-to-even behavior. Deploy the viewer and worker together.
+- **Excel weighted averages** can use `SUMPRODUCT` in confirmed procedures and reviewed formula chains. Procedures also support `WorksheetFunction.Sum` over one numeric rectangle. A zero divisor cancels the run and preserves the previous view. Deploy the viewer and worker together.
+- **Excel price and discount lookups** support numeric `INDEX` results, nested `MATCH` and exact `XLOOKUP` in confirmed procedures and reviewed formula chains. Review the input ranges and any numeric fallback before confirming. Deploy the viewer and worker together.
+- **Conditional averages, minimums and maximums** are available in confirmed Excel procedures and reviewed chains through `AVERAGEIF`, `AVERAGEIFS`, `MINIFS` and `MAXIFS`. An empty match cancels an average and returns zero for a minimum or maximum. Formula calls use the built-in names ahead of same-named VBA functions. Deploy the viewer and worker together.
+- **Conditional totals and counts in Excel macros** let confirmed buttons and reviewed formula chains use `SUMIF`, `COUNTIF`, `SUMIFS` and `COUNTIFS` with numeric comparisons or exact text conditions. The review identifies the functions and input ranges before you run the calculation. Deploy the viewer and worker together.
+- **Text lookups in Excel macros** let buttons and reviewed formula chains match product codes with `MATCH` and `VLOOKUP`. ASCII case is ignored, spaces and leading zeros are preserved, and results stay numeric. Deploy the viewer and worker together.
+- **Excel search and exact lookups** let confirmed procedures use `Range.End`, `Range.Find`, `Row`, `Column` and numeric `WorksheetFunction.Match` and `VLookup`. Reviewed formula chains support exact numeric `MATCH` and `VLOOKUP`. A missing key discards all pending changes. Procedures now reserve `Rows`, `Columns`, the lookup roots and search constants. Deploy the viewer and isolated worker together for protocol version 3.
+- **Excel tables** support confirmed VBA reads and edits through fixed `ListObjects` ranges. Reviewed calculations show the cells behind structured column references such as `Orders[Amount]`. Admitted headers are read-only. Deploy the viewer and isolated worker together.
+- **Excel range navigation** lets confirmed VBA procedures process variable-sized batches with `Offset`, `Resize`, `UsedRange` and `CurrentRegion`.
+- **Bulk Excel range transfers** let confirmed procedures read, transform and write two-dimensional Variant arrays or copy matching rectangles, including overlapping ranges.
+- **Local VBA collections** let confirmed Excel procedures and formula functions append, look up, iterate and remove scalar values by position or key. The worker reserves `New` and `Nothing` and permits construction only of local collections.
 - **Whole-day Excel VBA dates** support invoice due dates and aging with `DateSerial`, `DateAdd`, `DateDiff` and date parts. Confirmed actions can read and write supported date cells in 1900 and 1904 workbooks. Date function names such as `Year` and `Day` are now reserved. Deploy the matching worker with the viewer for the new request format.
 - **Dynamic local VBA arrays** let confirmed Excel procedures and formula functions size a batch with `ReDim`, change the last upper bound with `ReDim Preserve`, and release storage with `Erase`. Fixed and dynamic arrays share the existing element limits.
 - **Excel VBA `For Each` and `With`** let confirmed procedures iterate rectangular ranges and reuse a worksheet or range inside nested blocks. Procedures and direct formula functions can also iterate fixed local arrays. Each range loop accepts up to 4,096 cells.
@@ -45,6 +67,22 @@ in git history.
 
 ### Fixed
 
+- The isolated VBA worker now disables two additional legacy synchronous filesystem APIs before accepting input.
+
+- Workbook recalculation retains intermediate precision across cells, edits and restores. Worksheet `ROUNDUP`, `ROUNDDOWN`, `ROUND`, `INT` and final additions and subtractions now follow observed Excel behavior. Formula literals and conditional comparisons use 15 significant digits. Reviewed chains share the arithmetic and criteria rules. Date formatting agrees with DAY near midnight, and DAYS drops each fractional day before subtracting.
+
+- **Excel macro chains** preserve the precision of calculated cells for later formulas, range arguments and view-only results. This corrects calculations that amplify small differences across cells.
+
+- **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together for protocol v5.
+
+- **Word documents: five layout rules of Chinese and Japanese text (#259).** Each follows its setting and is on when no paragraph or style sets it, as in Word.
+  - A line of Chinese or Japanese text ends between characters, not only at spaces, and not before a closing mark (`，。」）`) or after an opening one (`「（`) (`w:kinsoku`). Such lines used to run past the right margin.
+  - A line in an East Asian font (PMingLiU, MingLiU, Microsoft JhengHei, Microsoft YaHei, SimSun, MS Gothic, MS Mincho) is 1.3 × the font's ascender and descender, as Word sets it: PMingLiU 12 pt is 15.6 pt, where it was 14.4 pt.
+  - One closing mark may stand past the right margin instead of taking the character before it to the next line (`w:overflowPunct`).
+  - A quarter-em gap separates Chinese or Japanese text from a Latin letter or a digit beside it (`w:autoSpaceDE`, `w:autoSpaceDN`).
+  - The first line of a paragraph no longer ends a page alone, and its last line no longer starts one alone (`w:widowControl`). This applies to every language, so page breaks in existing documents can move by a line or two. A paragraph that moves to the next page takes its floating pictures with it, and a line whose footnote has no room counts as not fitting.
+  - The first line of a paragraph has the room its indent leaves: with a first-line indent it ran past the right margin by the indent, and with a hanging indent it broke that much too early. This applies to every language, so line breaks in existing documents with such indents can move.
+  - RTF (`\widctlpar`, `\nowidctlpar`) and ODT (`fo:widows`, `fo:orphans`, `style:text-autospace`, `style:punctuation-wrap`, `style:line-break`) set the same rules. An ODT paragraph has widow control only where its style keeps two or more lines together.
 - **Precision Paper chrome: seven fixes (#238).**
   - The spine's thumbnails follow the document: switching to another document, or re-making the pages (a watermark), repaints them. They were kept from the first document.
   - The docked spine's room is the viewer wrapper's left padding, not a margin on the pages container, so a host `style` with `width: '100%'` no longer pushes the pages off the right edge and a host `margin` no longer puts the spine over them.

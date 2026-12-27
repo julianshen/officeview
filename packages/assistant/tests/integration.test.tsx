@@ -17,6 +17,7 @@ import { parseXlsx } from '../../../src/xlsx/parse'
 import type { DocxDocument } from '../../../src/docx/types'
 import { buildDocx, buildPptxDeck, buildXlsx } from '../../../src/testdata/ooxml-builders'
 import { mockViewerLayout } from '../../../tests/helpers/paged-viewer'
+import { afterTrackingFrame, withTrackingFrames } from '../../../tests/helpers/tracking-frames'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from '../../../tests/helpers/viewer-timing'
 import { createDocumentTools } from '../src/index'
 import type { DocumentToolsOptions } from '../src/index'
@@ -66,7 +67,7 @@ const pagesPainted = (min: number) => (container: HTMLElement) => expect(contain
 
 describe('a docx', () => {
   test('get_outline, get_text, search, show_match and go_to answer from the real controller', FIRST_PAINT_TEST, async () => {
-    const { ref } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
+    const { ui, ref } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
     const tools = createDocumentTools(ref)
 
     const outline = await tools.run('get_outline', {}) as Record<string, unknown>
@@ -86,8 +87,10 @@ describe('a docx', () => {
     expect(found.matches.map((m) => [m.match, m.page])).toEqual([[1, 1], [2, 1]])
     expect(found.matches[0].snippet).toContain('fox')
 
-    expect(await tools.run('show_match', { match: 2 })).toEqual({ match: 2, page: 1 })
-    expect(await tools.run('go_to', { page: 2 })).toEqual({ kind: 'document', page: 2, count: outline.count, presenting: false })
+    await withTrackingFrames(ui, async () => {
+      expect(await afterTrackingFrame(tools.run('show_match', { match: 2 }))).toEqual({ match: 2, page: 1 })
+      expect(await afterTrackingFrame(tools.run('go_to', { page: 2 }))).toEqual({ kind: 'document', page: 2, count: outline.count, presenting: false })
+    })
     expect(c.where().page).toBe(1)
     expect(await tools.run('go_to', { page: 99 })).toMatchObject({ error: 'no-such-page' })
     expect(await tools.run('show_match', { match: 3 })).toMatchObject({ error: 'no-such-match' })

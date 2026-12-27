@@ -41,6 +41,18 @@ describe('local macro view transaction', () => {
     w.finish()
     expect(new Wire(w.bytes, true).uint()).toBe(1)
   })
+  it('keeps text returned by a formula read-only and distinct from text entered by a Sub', async () => {
+    const snapshot = new WorkbookSnapshot(await load(await book()))
+    const { overlay } = snapshot.accept(reply('7', []), new Map(), target)
+    const w = new Wire(new Uint8Array(1024))
+    snapshot.encode(w, overlay, 0)
+    w.finish()
+    const r = new Wire(w.bytes, true)
+    r.uint(); r.uint(); r.text()
+    const cells = Array.from({ length: r.uint() }, () => [r.uint(), r.uint(), r.uint(), r.value()])
+    expect(cells).toContainEqual([1, 2, 1, '7'])
+    r.done()
+  })
   it('marks a whole-day date and refuses a serial that is not one', async () => {
     const doc = await load(await book())
     const cell = doc.sheets[0].rows[0].cells[0]

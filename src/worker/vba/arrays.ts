@@ -113,6 +113,17 @@ export class LocalArrays {
     if (!this.size[id]) this.program.s.fail('Runtime', 'unallocated array', t)
     return id
   }
+  // Replace a dynamic array with an empty one-based rectangle.
+  allocate(frame: number, decl: number, rows: number, cols: number, t: number) {
+    this.resize(frame, decl, t, false, 1, rows, 1, cols, true)
+    return this.start[frame * LOCALS + this.program.slot[decl]]
+  }
+  // Pass the storage of a two-dimensional array to one synchronous transfer.
+  matrix(frame: number, decl: number, t: number, use: (start: number, rows: number, cols: number) => void) {
+    const id = this.allocated(frame, decl, t), d = 2 * id
+    if (!this.hasSecondDimension(id)) this.program.s.fail('Runtime', 'array rank', t)
+    use(this.start[id], this.upper[d] - this.lower[d] + 1, this.upper[d + 1] - this.lower[d + 1] + 1)
+  }
   // Resolve the address anew on each step. Resizing a different local
   // can move this allocation while its For Each loop is active.
   visit(frame: number, decl: number, index: number, dest: number, t: number) {

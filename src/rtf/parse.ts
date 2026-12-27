@@ -225,6 +225,8 @@ interface CharProps {
 }
 
 interface ParaProps {
+  /** `\widctlpar` / `\nowidctlpar`: widow and orphan control, when the paragraph says. */
+  widowControl?: boolean
   align: ParagraphAlign
   indentLeftTwips: number
   indentRightTwips: number
@@ -494,6 +496,7 @@ class RtfParser {
       spacingBeforeTwips: this.para.spacingBeforeTwips,
       spacingAfterTwips: this.para.spacingAfterTwips,
       lineSpacing: this.para.lineSpacing,
+      widowControl: this.para.widowControl,
     }
     if (this.para.isListPara) {
       p.listMarker = this.para.listMarker ?? '•'
@@ -1205,6 +1208,9 @@ class RtfParser {
       case 'qr': para.align = 'right'; return
       case 'qc': para.align = 'center'; return
       case 'qj': para.align = 'justify'; return
+      // widow and orphan control for the paragraph, and its explicit off
+      case 'widctlpar':
+      case 'nowidctlpar': para.widowControl = name[0] === 'w'; return
       case 'li': para.indentLeftTwips = param ?? 0; return
       case 'ri': para.indentRightTwips = param ?? 0; return
       case 'fi': para.indentFirstLineTwips = param ?? 0; return

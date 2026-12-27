@@ -1,3 +1,28 @@
+import { integerChecks } from './vba-integer-checks.mjs'
+import { sandboxChecks } from './vba-sandbox-checks.mjs'
+import { summaryChainChecks } from './vba-summary-chain-checks.mjs'
+import { summarySubChecks } from './vba-summary-sub-checks.mjs'
+import { roundingChainChecks } from './vba-rounding-chain-checks.mjs'
+import { roundingSubChecks } from './vba-rounding-sub-checks.mjs'
+import { productChainChecks } from './vba-product-chain-checks.mjs'
+import { productSubChecks } from './vba-product-sub-checks.mjs'
+import { indexChainChecks } from './vba-index-chain-checks.mjs'
+import { indexSubChecks } from './vba-index-sub-checks.mjs'
+import { statisticsChainChecks } from './vba-statistics-chain-checks.mjs'
+import { statisticsSubChecks } from './vba-statistics-sub-checks.mjs'
+import { aggregateChainChecks } from './vba-aggregate-chain-checks.mjs'
+import { aggregateSubChecks } from './vba-aggregate-sub-checks.mjs'
+import { textChainChecks } from './vba-text-chain-checks.mjs'
+import { textSubChecks } from './vba-text-sub-checks.mjs'
+import { lookupChecks } from './vba-lookup-checks.mjs'
+import { searchChecks } from './vba-search-checks.mjs'
+import { rangeChecks } from './vba-range-checks.mjs'
+import { tableChecks } from './vba-table-checks.mjs'
+import { navigationChecks } from './vba-navigation-checks.mjs'
+import { namedChecks } from './vba-named-checks.mjs'
+import { chainChecks } from './vba-chain-checks.mjs'
+import { bulkChecks } from './vba-bulk-checks.mjs'
+import { collectionChecks } from './vba-collection-checks.mjs'
 import { dateChecks } from './vba-date-checks.mjs'
 import { redimChecks } from './vba-redim-checks.mjs'
 import { eachChecks } from './vba-each-checks.mjs'
@@ -21,29 +46,79 @@ const bundle = await build({ configFile: false, publicDir: false, build: {
   write: false, lib: { entry: 'src/worker/vba/host.ts', formats: ['es'] },
 } })
 const host = bundle[0].output[0].code
-const html = `<!doctype html><meta charset="UTF-8"><textarea></textarea><button>Run once</button><output></output>
+const html = `<!doctype html><meta charset="UTF-8"><textarea></textarea><button>Run once</button><button hidden id="cancel">Cancel</button><output></output>
 <script type="module">
 import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook, epoch = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
+  document.getElementById('cancel').onclick = () => controller.abort()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
-      w.write(+pure); w.write(epoch); w.write(0); w.string(name)
+      w.write(chain ? 2 : +pure); w.write(epoch)
+      if (!chain) { w.write(0); w.string(name) }
       w.write(1); w.string(source, 1048576)
+      if (chain) {
+        w.write(chain.length)
+        for (const ops of chain) {
+          w.write(ops.length)
+          for (const [kind, arg, count, module = 0] of ops) {
+            w.write(kind)
+            if (kind === 0) w.scalar(arg)
+            if (kind === 1) w.write(arg)
+            if (kind === 10) w.write(arg)
+            if (kind === 11) w.string(arg)
+            if (kind === 13 || kind === 15 || kind === 16) w.write(arg)
+            if (kind === 14) w.scalar(arg ?? null)
+            if (kind === 12 || kind === 17) { w.write(arg); w.write(count) }
+            if (kind === 8) { w.write(arg); w.write(count) }
+            if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
+          }
+        }
+        return
+      }
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
-        w.write(workbook.length); w.write(0)
+        w.write(workbook.length); w.write(active)
         for (const [name, cells] of workbook) {
           w.string(name); w.write(cells.length)
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
         }
+        if (tables) {
+          w.write(0x54424c31); w.write(tables.length)
+          for (const [sheet, name, r, c, lastRow, lastCol, columns] of tables) {
+            w.write(sheet); w.string(name)
+            for (const n of [r, c, lastRow, lastCol]) w.write(n)
+            for (const column of columns) w.string(column)
+          }
+        }
+        if (named) {
+          w.write(named.length)
+          for (const [sheet, name, ...bounds] of named) {
+            w.write(sheet); w.string(name)
+            for (const n of bounds) w.write(n)
+          }
+        }
       }
     })
+    if (replay) {
+      const repeated = await dispatchOnce(event, enabled, {run, document: 7, overlay: 0}, controller.signal, () => {})
+        .then(() => 'accepted', error => error.message)
+      if (repeated !== 'MacroConsentError') throw new Error('replayed event: ' + repeated)
+    }
+    if (interrupt === 'pagehide') window.dispatchEvent(new Event('pagehide'))
+    if (interrupt === 'visibilitychange') document.dispatchEvent(new Event('visibilitychange'))
     if (cancel) controller.abort()
     const r = await result, messages = []
+    if (chain) {
+      const results = []
+      for (let n = r.uint(); n; n--) results.push(r.value())
+      r.done()
+      output.textContent = JSON.stringify(results)
+      return
+    }
     while (r.uint() === 1) messages.push(r.text(1024))
     const value = r.value()
     const changes = []
@@ -82,13 +157,16 @@ try {
   await page.goto(origin)
   const storage = () => page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])
   const before = await storage()
+  page.on('popup', () => unexpected.push('popup'))
+  page.on('download', () => unexpected.push('download'))
   const output = page.locator('output')
   let tests = 0
   async function check(source, expected, options = {}) {
     await page.locator('textarea').fill(JSON.stringify({ source, name: 'Main', pure: false, args: [], workbook: [['Data', []]], enabled: true, ...options }))
     await output.evaluate(el => { el.textContent = '' })
-    if (options.synthetic) await page.locator('button').evaluate(button => button.click())
-    else await page.getByRole('button').click()
+    const run = page.getByRole('button', { name: 'Run once', exact: true })
+    if (options.synthetic) await run.evaluate(button => button.click())
+    else await run.click()
     await page.waitForFunction(() => !!document.querySelector('output').textContent)
     const result = await output.textContent()
     if (typeof expected === 'string') assert.ok(result.startsWith(expected), expected + ' vs ' + result)
@@ -96,6 +174,31 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
+  await integerChecks(check, sub)
+  await summaryChainChecks(check)
+  await summarySubChecks(check)
+  await roundingChainChecks(check)
+  await roundingSubChecks(check)
+  await productChainChecks(check)
+  await productSubChecks(check)
+  await indexChainChecks(check)
+  await indexSubChecks(check)
+  await aggregateChainChecks(check)
+  await aggregateSubChecks(check)
+  await statisticsChainChecks(check)
+  await statisticsSubChecks(check)
+  await textChainChecks(check)
+  await textSubChecks(check)
+  await lookupChecks(check)
+  await searchChecks(check)
+  await rangeChecks(check)
+  await tableChecks(check)
+  await namedChecks(check)
+  await navigationChecks(check)
+  await chainChecks(check)
+  await bulkChecks(check, sub)
+  await collectionChecks(check, sub)
   await dateChecks(check, sub)
   await redimChecks(check, sub)
   await eachChecks(check, sub)
@@ -181,10 +284,12 @@ try {
   await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), { messages: [], value: null })
   await check(sub('Abs(1) = 2'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
-  // Both a truncated reply and a valid-size previous run must be rejected.
+  // Reject a truncated reply, a previous run and a v4 reply with the correct stamp.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
   await check('', 'MacroProtocolError')
-  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,1,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,5,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  await check('', 'MacroStaleError')
+  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,4,run,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
   transportFixture = undefined
   await page.evaluate(() => { window.Worker = undefined })

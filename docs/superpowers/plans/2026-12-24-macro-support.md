@@ -12,9 +12,33 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [D6](2026-12-26-vba-each-with.md) adds For Each and With for deposit totals and basket pricing.
 [D7](2026-12-26-vba-dynamic-arrays.md) adds dynamic local arrays for transaction batches and variable pricing tables.
 [D8](2026-12-26-vba-dates.md) adds whole-day dates for invoices and aging in 1900 and 1904 workbooks.
-The synthetic corpus in `tests/helpers/vba-cases.ts` covers eleven button workflows (42 inputs)
-and eleven formula workflows (46 inputs). Each workbook has a fixed hash.
-Native Office comparison and release review are outstanding.
+[D9](2026-12-26-vba-collections.md) adds local collections for deposit buttons and pricing functions.
+[E1](2026-12-26-vba-formulas-and-bulk.md) adds a confirmed calculation of one same-sheet numeric output and its prerequisites.
+[E2](2026-12-26-vba-formulas-and-bulk.md) adds rectangular Value and Value2 transfers for Excel procedures.
+[E3](2026-12-26-vba-named-ranges.md) adds fixed same-sheet names to both workflows.
+[E4](2026-12-26-vba-range-arguments.md) adds read-only numeric range arguments to reviewed formula chains.
+[E5](2026-12-26-vba-range-navigation.md) adds bounded range navigation to confirmed procedures.
+[E6](2026-12-26-vba-cross-sheet.md) extends reviewed formula chains across worksheets.
+[E7](2026-12-26-vba-listobjects.md) adds fixed Excel table ranges and reviewed structured column references.
+[E8](2026-12-27-vba-search-and-lookups.md) adds directional navigation, text search and exact numeric lookups.
+[E9](2026-12-27-vba-text-lookups.md) adds exact text keys for product and order lookups.
+[E10](2026-12-27-vba-conditional-aggregates.md) adds conditional totals and counts to procedures and reviewed chains.
+[E11](2026-12-27-vba-conditional-statistics.md) adds conditional averages, minimums and maximums to both workflows.
+[E12](2026-12-27-vba-index-xlookup.md) adds numeric INDEX and exact XLOOKUP to buttons and formula chains.
+[E13](2026-12-27-vba-sumproduct.md) adds SUMPRODUCT and weighted averages to both workflows.
+[E14](2026-12-27-vba-worksheet-rounding.md) adds worksheet rounding for invoice buttons and reviewed formula chains.
+[E15](2026-12-27-vba-range-statistics.md) adds range averages, minima, maxima and numeric counts to both workflows.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers twenty-four button workflows (95 inputs)
+and twenty-five formula workflows (103 inputs). Each workbook has a fixed hash.
+[V1](../../../validation/vba-native/2026-12-27/REPORT.md) compares the worker with Excel for Mac 16.118.1.
+Of 44 worksheet formulas, 40 matched exactly, three differed and one differed beyond 15 significant digits.
+Four date analogues are reported separately.
+[V2](../../../validation/vba-native/2026-12-27/V2.md) fixes all three arithmetic differences. Of 44 worksheet formulas,
+43 match exactly and one differs beyond 15 significant digits. [V3](../../../validation/vba-native/2026-12-27/V3.md) preserves binary64 results across formula cells and matches all 44 worksheet probes. [V4](../../../validation/vba-native/2026-12-27/V4.md) brings ordinary worksheet recalculation into line with the measured arithmetic rules, including raw references, criteria and exact lookups. [V5](../../../validation/vba-native/2026-12-27/V5.md) replays 8,027 numeric grid results and 24 controls offline. Native VBA comparison and release review remain open.
+[V6](../../../validation/vba-native/2026-12-28/V6.md) records OfficeView outcomes for 198 inputs. All 49 workflows await independent native VBA results.
+[V7](../../../validation/vba-native/2026-12-28/V7.md) checks overflow in literal Integer arithmetic against Microsoft's documented example.
+[V8](../../../validation/vba-native/2026-12-28/V8.md) extends the Chrome sandbox checks and removes two legacy worker filesystem globals. Browser coverage and native comparisons remain partial.
+
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

@@ -205,12 +205,12 @@ it.skipIf(corpusFiles.length === 0)('renderUnit scales 2× exactly', async () =>
   expect(nonWhite).toBeGreaterThan(0)
 })
 
-it('renderUnit skip is exact above 8192 px/side at scale (round-10 finding 7)', () => {
+it('renderUnit skip is exact above 8192 px/side at scale (round-10 finding 7)', async () => {
   // Synthetic: 5000×5000 (document-space) unit at scale 2 ⇒ ceil(10000) >
   // 8192 ⇒ the harness must report `oversize` instead of a canvas larger
   // than a backend can hold, no clamp and no crash.
   const fake: Unit = { index: 0, widthPx: 5000, heightPx: 5000, paint: () => {} }
-  expect(renderUnit(fake, 2)).resolves.toEqual({ skipped: 'oversize' })
+  await expect(renderUnit(fake, 2)).resolves.toEqual({ skipped: 'oversize' })
 })
 
 it('writeResult writes status, gate and gitSha', () => {

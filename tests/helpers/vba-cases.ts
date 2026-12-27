@@ -3,7 +3,7 @@ import { asVariant } from '../../src/testdata/macro-fixtures'
 import { buildXlsx, type XlsxCellSpec } from '../../src/testdata/ooxml-builders'
 import { fixture, metadata } from './vba-fixture'
 
-// D1–D8 acceptance workbooks. Expected values were written from the
+// D1–D9 and Stage E acceptance workbooks. Expected values were written from the
 // plan and the VBA language rules before any implementation ran. Correct an
 // expectation only with evidence about VBA, never to agree with the worker.
 
@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'B23' | 'B24' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23' | 'F24' | 'F25'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -26,19 +26,23 @@ export interface VbaCase {
   changes: Cells
   /** Every populated cell afterwards, untouched controls included. */
   expected: Cells
+  lines?: { name: string; outputs: readonly string[]; input: Cells; formulas: Readonly<Record<string, string>>; expected: Cells }
   date1904?: boolean
   dateCells?: readonly string[]
+  definedNames?: readonly (readonly [string, string])[]
 }
 
 /** Conditions shared by every case. Numbers compare exactly. */
 export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', defaultDateSystem: '1900', tolerance: 0 })
 
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source'> & { formulas?: VbaCase['formulas']; date1904?: boolean; dateCells?: readonly string[] }
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'date1904' | 'dateCells' | 'definedNames'> &
+  { formulas?: VbaCase['formulas'] }
 const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
 function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
   return Object.freeze({
     ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
     dateCells: base.dateCells ? Object.freeze([...base.dateCells]) : undefined,
+    definedNames: base.definedNames ? Object.freeze(base.definedNames.map(pair => Object.freeze([...pair] as const))) : undefined,
     input: Object.freeze(input), changes: Object.freeze(changes), expected: Object.freeze({ ...input, ...changes }),
   })
 }
@@ -547,6 +551,482 @@ const tomorrowValueInput = (serial: number): Cells => ({
   A2: serial, B2: serial - 1, C2: -99, D2: 7,
 })
 
+const collect: Workflow = {
+  workflow: 'B12', entry: 'Collect', target: { button: 'Collect deposits' }, formulas: { D2: 'B2*2' },
+  source: lines(
+    'Sub Collect()',
+    'Dim q As New Collection',
+    'Dim v As Variant',
+    'Dim total As Currency',
+    'q.Add CCur(Cells(2, 1).Value), "first"',
+    'q.Add CCur(Cells(3, 1).Value), "second"',
+    'q.Add CCur(Cells(4, 1).Value), "third"',
+    'q.Remove "second"',
+    'For Each v In q',
+    'total = total + CCur(v)',
+    'Next v',
+    'Range("B2").Value2 = total',
+    'Range("C2").Value = q.Count',
+    'Set q = Nothing',
+    'End Sub',
+  ),
+}
+const collectInput = (amounts: [number, number, number]): Cells => ({
+  A1: 'Deposit', B1: 'Total', C1: 'Entries', D1: 'Double',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -1, D2: -99, E2: 7,
+})
+
+const basketMath: Workflow = {
+  workflow: 'F12', entry: 'BasketMath', target: { cell: 'B2' },
+  formulas: { B2: 'BasketMath(A2)', C2: 'B2+5' },
+  source: lines(
+    'Function BasketMath(ByVal amount As Long) As Long',
+    'Dim q As Collection',
+    'Set q = New Collection',
+    'Call q.Add(amount, "base")',
+    'Call q.Add(amount + 10, "extra")',
+    'Call q.Add(amount + 100, "fees")',
+    'BasketMath = q.Item("base") + q(2) + q.Item("fees")',
+    'Set q = Nothing',
+    'End Function',
+  ),
+}
+const basketMathInput = (amount: number): Cells => ({
+  A1: 'Amount', B1: 'Total', C1: 'With tax',
+  A2: amount, B2: -1, C2: -99, D2: 7,
+})
+
+const scaledRows: Workflow = {
+  workflow: 'B13', entry: 'ScaleRows', target: { button: 'Scale rows' }, formulas: { E2: 'D2*2' },
+  source: lines(
+    'Sub ScaleRows()',
+    'Dim data() As Variant',
+    'Dim r As Long',
+    'data = Range("A2:B4").Value2',
+    'For r = 1 To 3',
+    'data(r, 2) = data(r, 1) * data(r, 2)',
+    'Next r',
+    'Range("C2:D4").Value2 = data',
+    'End Sub',
+  ),
+}
+const scaledRowsInput = (prices: [number, number, number], qtys: [number, number, number]): Cells => ({
+  A1: 'Unit price', B1: 'Qty', C1: 'Price', D1: 'Line total', E1: 'Double', F1: 'Batch',
+  A2: prices[0], B2: qtys[0], A3: prices[1], B3: qtys[1], A4: prices[2], B4: qtys[2],
+  C2: -1, D2: -1, E2: -99, F2: 7,
+})
+
+const feeChain: Workflow = {
+  workflow: 'F13', entry: 'AddFee', target: { cell: 'E2' },
+  formulas: { C2: 'A2*B2', D2: 'AddFee(C2)', E2: 'SUM(C2:D2)', G2: 'E2*2' },
+  source: lines(
+    'Function AddFee(ByVal amount As Double) As Double',
+    'AddFee = amount / 10',
+    'End Function',
+  ),
+}
+const feeChainInput = (units: number, price: number): Cells => ({
+  A1: 'Units', B1: 'Price', C1: 'Subtotal', D1: 'Fee', E1: 'Total', F1: 'Batch',
+  A2: units, B2: price, C2: -1, D2: -1, E2: -1, F2: 7, G2: -99,
+})
+
+const balanceDue: Workflow = {
+  workflow: 'B14', entry: 'Balance', target: { button: 'Balance deposits' }, formulas: { C2: 'B2*2' },
+  definedNames: [['Deposits', 'Data!$A$2:$A$4'], ['BalanceDue', 'Data!$B$2']],
+  source: lines(
+    'Sub Balance()',
+    'Dim cell As Range',
+    'Dim total As Currency',
+    'For Each cell In Range("Deposits")',
+    'total = total + CCur(cell.Value2)',
+    'Next cell',
+    'Range("BalanceDue").Value2 = total',
+    'End Sub',
+  ),
+}
+const balanceInput = (amounts: [number, number, number]): Cells => ({
+  A1: 'Deposit', B1: 'Balance due', C1: 'Double', D1: 'Batch',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -99, D2: 7,
+})
+
+const namedFee: Workflow = {
+  workflow: 'F14', entry: 'Fee', target: { cell: 'D2' },
+  formulas: { B2: 'SUM(Deposits)', C2: 'Fee(B2,FeeRate)', D2: 'B2+C2', E2: 'D2*2' },
+  definedNames: [['Deposits', 'Data!$A$2:$A$4'], ['FeeRate', 'Data!$G$2']],
+  source: lines(
+    'Function Fee(ByVal amount As Currency, ByVal rate As Currency) As Currency',
+    'Fee = Round(amount * rate, 2)',
+    'End Function',
+  ),
+}
+const namedFeeInput = (amounts: [number, number, number], rate: number): Cells => ({
+  A1: 'Deposit', B1: 'Deposits sum', C1: 'Fee', D1: 'Total due', E1: 'Double', F1: 'Batch', G1: 'Fee rate',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: -1, C2: -1, D2: -1, E2: -99, F2: 7, G2: rate,
+})
+
+const reconcileBatch: Workflow = {
+  workflow: 'B15', entry: 'PostBatch', target: { button: 'Post batch' },
+  formulas: { F2: 'C2*2' },
+  source: lines(
+    'Sub PostBatch()',
+    'Dim n As Long',
+    'Dim cell As Range',
+    'Dim total As Currency',
+    'n = Range("A1").CurrentRegion.Rows.Count - 1',
+    'If n > 0 Then',
+    'For Each cell In Range("A1").Offset(1, 0).Resize(n, 1)',
+    'total = total + CCur(cell.Value2)',
+    'Next cell',
+    'End If',
+    'Range("C2").Value2 = total',
+    'Range("D2").Value2 = n',
+    'Range("E2").Value2 = ActiveSheet.UsedRange.Columns.Count',
+    'End Sub',
+  ),
+}
+const batchRows = (rows: Cells): Cells => ({ A1: 'Receipts', ...rows, C2: -1, D2: -1, E2: -1, F2: -99, G2: 7 })
+
+const netDeposits: Workflow = {
+  workflow: 'F15', entry: 'NetDeposits', target: { cell: 'C2' },
+  formulas: { C2: 'NetDeposits(A2:A4,B2)', D2: 'C2*2' },
+  source: lines(
+    'Function NetDeposits(ByVal items As Range, ByVal fee As Currency) As Currency',
+    'Dim cell As Range',
+    'Dim total As Currency',
+    'For Each cell In items',
+    'total = total + CCur(cell.Value2)',
+    'Next cell',
+    'NetDeposits = total - fee',
+    'End Function',
+  ),
+}
+const netDepositsInput = (amounts: [number, number, number], fee: number): Cells => ({
+  A1: 'Deposit', B1: 'Fee', C1: 'Net', D1: 'Double', E1: 'Batch',
+  A2: amounts[0], A3: amounts[1], A4: amounts[2], B2: fee, C2: -1, D2: -99, E2: 7,
+})
+
+const crossSheetInvoice: Workflow = {
+  workflow: 'F16', entry: 'LineTotal', target: { cell: 'D2' },
+  formulas: { C2: "LineTotal('Order Lines'!A2:A3)", D2: 'C2+B2', E2: 'D2*2' },
+  source: lines(
+    'Function LineTotal(ByVal amounts As Range) As Currency',
+    'Dim item As Range',
+    'Dim total As Currency',
+    'For Each item In amounts',
+    'total = total + CCur(item.Value2)',
+    'Next item',
+    'LineTotal = total',
+    'End Function',
+  ),
+}
+function invoiceCase(name: string, price: number, second: number, shipping: number,
+  firstLine: number, secondLine: number, subtotal: number, due: number): VbaCase {
+  const input = Object.freeze({ A2: -2, A3: -3, B2: 2, B3: 3, C2: -99 })
+  return Object.freeze({
+    ...define(crossSheetInvoice, name, { A2: price, A3: second, B2: shipping, C2: -1, D2: -1, E2: -99, F2: 7 }, { C2: subtotal, D2: due }),
+    lines: Object.freeze({
+      name: 'Order Lines', outputs: Object.freeze(['A2', 'A3']), input, expected: Object.freeze({ ...input, A2: firstLine, A3: secondLine }),
+      formulas: Object.freeze({ A2: 'Data!$A$2*B2', A3: 'Data!A3*B3', C2: 'A2+A3' }),
+    }),
+  })
+}
+
+const postOrders: Workflow = {
+  workflow: 'B16', entry: 'PostOrders', target: { button: 'Post orders' },
+  formulas: { E2: 'D2*2' },
+  source: lines(
+    'Sub PostOrders()',
+    'With Worksheets("Data")',
+    '.ListObjects("Orders").ListColumns("Posted").DataBodyRange.Value2 = .ListObjects("Orders").ListColumns("Amount").DataBodyRange.Value2',
+    'Range("D2").Value = .ListObjects("Orders").DataBodyRange.Rows.Count',
+    'End With',
+    'End Sub',
+  ),
+}
+const netOrders: Workflow = {
+  workflow: 'F17', entry: 'NetOrders', target: { cell: 'C2' },
+  formulas: { C2: 'NetOrders(Orders[Amount],D2)', E2: 'C2*2' },
+  source: lines(
+    'Function NetOrders(ByVal items As Range, ByVal fee As Currency) As Currency',
+    'Dim item As Range',
+    'Dim total As Currency',
+    'For Each item In items',
+    'total = total + CCur(item.Value2)',
+    'Next item',
+    'NetOrders = total - fee',
+    'End Function',
+  ),
+}
+const orderRows = (A2: number, A3: number, A4: number, D2 = -1) =>
+  ({ A1: 'Amount', B1: 'Posted', A2, A3, A4, B2: -1, B3: -1, B4: -1, C2: -1, D2, E2: -99, F2: 7 })
+
+const dispatchOrder: Workflow = {
+  workflow: 'B17', entry: 'DispatchOrder', target: { button: 'Dispatch order' },
+  formulas: { F2: 'D2*2' },
+  source: lines(
+    'Sub DispatchOrder()',
+    'Range("E2").Value = Range("A1048576").End(xlUp).Row',
+    'With Range("A2:A5").Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)',
+    'Range("D2").Value = .Row',
+    '.Offset(0, 1).Value = "Sent"',
+    'End With',
+    'End Sub',
+  ),
+}
+const dispatchRows = (C2: string, A5?: string) => ({
+  A2: 'AX', A3: 'BY', A4: 'CZ', ...(A5 ? { A5 } : {}), B2: 'Hold', B3: 'Hold', B4: 'Hold', B5: 'Hold',
+  C2, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+const rankedAward: Workflow = {
+  workflow: 'F18', entry: 'Award', target: { cell: 'F2' },
+  formulas: { D2: 'MATCH(C2,A2:A5,0)', E2: 'VLOOKUP(C2,A2:B5,2,FALSE)', F2: 'Award(D2,E2)', G2: 'F2*2' },
+  source: lines(
+    'Function Award(ByVal position As Long, ByVal amount As Currency) As Currency',
+    'Award = amount',
+    'If position = 1 Then',
+    'Award = amount + 10@',
+    'End If',
+    'End Function',
+  ),
+}
+const awards = (C2: number, A5 = 17) => ({
+  A2: 31, A3: 10, A4: 0, A5, B2: 100, B3: 25.5, B4: 0, B5: 500, C2, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
+})
+
+const priceLookup: Workflow = {
+  workflow: 'B18', entry: 'LookupPrice', target: { button: 'Lookup price' }, formulas: { F2: 'D2*2' },
+  source: lines(
+    'Sub LookupPrice()',
+    'Dim pos As Long',
+    'pos = WorksheetFunction.Match(Range("C2").Value2, Range("A2:A5"), 0)',
+    'Range("D2").Value = pos',
+    'Range("E2").Value2 = WorksheetFunction.VLookup(Range("C2").Value2, Range("A2:B5"), 2, False)',
+    'End Sub',
+  ),
+}
+const priceLookupInput = (skus: [string, string, string, string], prices: [number, number, number, number], key: string): Cells => ({
+  A1: 'SKU', B1: 'Price', C1: 'Lookup key', D1: 'Position', E1: 'Price found', F1: 'Double', G1: 'Batch',
+  A2: skus[0], A3: skus[1], A4: skus[2], A5: skus[3],
+  B2: prices[0], B3: prices[1], B4: prices[2], B5: prices[3],
+  C2: key, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const rankedLookup: Workflow = { ...rankedAward, workflow: 'F19' }
+const rankedLookupInput = (...args: Parameters<typeof priceLookupInput>): Cells => ({
+  ...priceLookupInput(...args), F1: 'Award', G1: 'Double', H1: 'Batch', F2: -1, G2: -99, H2: 7,
+})
+
+const aggregateButton: Workflow = {
+  workflow: 'B19', entry: 'PostTotals', target: { button: 'Post totals' }, formulas: { I2: 'E2*2' },
+  source: lines(
+    'Sub PostTotals()',
+    'Range("E2").Value2 = WorksheetFunction.SumIf(Range("A2:A5"), Range("D2").Value2, Range("B2:B5"))',
+    'Range("F2").Value2 = WorksheetFunction.CountIf(Range("A2:A5"), Range("D2").Value2)',
+    'Range("G2").Value2 = WorksheetFunction.SumIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")',
+    'Range("H2").Value2 = WorksheetFunction.CountIfs(Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")',
+    'End Sub',
+  ),
+}
+const aggregateInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  A1: 'Region', B1: 'Amount', C1: 'Status', D1: 'Region key', E1: 'Region sum', F1: 'Region count',
+  G1: 'Paid positive sum', H1: 'Paid positive count', I1: 'Double', J1: 'Batch',
+  A2: regions[0], A3: regions[1], A4: regions[2], A5: regions[3],
+  B2: amounts[0], B3: amounts[1], B4: amounts[2], B5: amounts[3],
+  C2: statuses[0], C3: statuses[1], C4: statuses[2], C5: statuses[3],
+  D2: key, E2: -1, F2: -1, G2: -1, H2: -1, I2: -99, J2: 7,
+})
+
+const aggregateChain: Workflow = {
+  workflow: 'F20', entry: 'NetOf', target: { cell: 'I2' },
+  formulas: {
+    E2: 'SUMIF(A2:A5,D2,B2:B5)', F2: 'COUNTIF(A2:A5,D2)',
+    G2: 'SUMIFS(B2:B5,A2:A5,D2,C2:C5,"Paid",B2:B5,">0")',
+    H2: 'COUNTIFS(A2:A5,D2,C2:C5,"Paid",B2:B5,">0")',
+    I2: 'NetOf(E2,F2,G2,H2)', J2: 'I2*2',
+  },
+  source: lines(
+    'Function NetOf(ByVal total As Currency, ByVal records As Long, ByVal paid As Currency, ByVal settled As Long) As Currency',
+    'NetOf = total - paid + (records - settled)',
+    'End Function',
+  ),
+}
+const aggregateChainInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  ...aggregateInput(regions, amounts, statuses, key),
+  I1: 'Net', J1: 'Double', K1: 'Batch', I2: -1, J2: -99, K2: 7,
+})
+
+const statisticsButton: Workflow = {
+  workflow: 'B20', entry: 'PostAverages', target: { button: 'Post averages' }, formulas: { I2: 'E2*2' },
+  source: lines(
+    'Sub PostAverages()',
+    'Range("E2").Value2 = WorksheetFunction.AverageIf(Range("A2:A5"), Range("D2").Value2, Range("B2:B5"))',
+    'Range("F2").Value2 = WorksheetFunction.AverageIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")',
+    'Range("G2").Value2 = WorksheetFunction.MinIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid")',
+    'Range("H2").Value2 = WorksheetFunction.MaxIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2)',
+    'End Sub',
+  ),
+}
+const statisticsInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  ...aggregateInput(regions, amounts, statuses, key),
+  E1: 'Region average', F1: 'Paid positive average', G1: 'Paid minimum', H1: 'Region maximum',
+})
+
+const statisticsChain: Workflow = {
+  workflow: 'F21', entry: 'Summary', target: { cell: 'I2' },
+  formulas: {
+    E2: 'AVERAGEIF(A2:A5,D2,B2:B5)',
+    F2: 'AVERAGEIFS(B2:B5,A2:A5,D2,C2:C5,"Paid",B2:B5,">0")',
+    G2: '_xlfn.MINIFS(B2:B5,A2:A5,D2,C2:C5,"Paid")',
+    H2: '_xlfn.MAXIFS(B2:B5,A2:A5,D2)',
+    I2: 'Summary(E2,F2,G2,H2)', J2: 'I2*2',
+  },
+  source: lines(
+    'Function Summary(ByVal avgRegion As Currency, ByVal avgPaid As Currency, ByVal low As Currency, ByVal high As Currency) As Currency',
+    'Summary = avgRegion + avgPaid + high - low',
+    'End Function',
+  ),
+}
+const statisticsChainInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  ...aggregateChainInput(regions, amounts, statuses, key),
+  E1: 'Region average', F1: 'Paid positive average', G1: 'Paid minimum', H1: 'Region maximum',
+})
+
+const priceLookupButton: Workflow = {
+  workflow: 'B21', entry: 'LookupPrice', target: { button: 'Lookup price' }, formulas: { G2: 'E2*2' },
+  source: lines(
+    'Sub LookupPrice()',
+    'Range("E2").Value2 = WorksheetFunction.Index(Range("B2:B5"), WorksheetFunction.Match(Range("D2").Value2, Range("C2:C5"), 0))',
+    'Range("F2").Value2 = WorksheetFunction.XLookup(Range("D2").Value2, Range("C2:C4"), Range("A2:A4"), 0, 0, 1)',
+    'End Sub',
+  ),
+}
+const discountInput = (skus: [string, string, string, string], prices: [number, number, number, number],
+  discounts: [number, number, number, number], key: string): Cells => ({
+  A1: 'Discount', B1: 'Price', C1: 'SKU', D1: 'Lookup key', E1: 'Price found', F1: 'Discount found', G1: 'Double', H1: 'Batch',
+  C2: skus[0], C3: skus[1], C4: skus[2], C5: skus[3],
+  B2: prices[0], B3: prices[1], B4: prices[2], B5: prices[3],
+  A2: discounts[0], A3: discounts[1], A4: discounts[2], A5: discounts[3],
+  D2: key, E2: -1, F2: -999, G2: -99, H2: 7,
+})
+
+const finalPrice: Workflow = {
+  workflow: 'F22', entry: 'FinalPrice', target: { cell: 'G2' },
+  formulas: {
+    E2: 'INDEX(B2:B5,MATCH(D2,C2:C5,0))',
+    F2: '_xlfn.XLOOKUP(D2,C2:C4,A2:A4,0,0,1)',
+    G2: 'FinalPrice(E2,F2)', H2: 'G2*2',
+  },
+  source: lines(
+    'Function FinalPrice(ByVal price As Currency, ByVal discount As Currency) As Currency',
+    'FinalPrice = price - discount',
+    'End Function',
+  ),
+}
+const finalPriceInput = (skus: [string, string, string, string], prices: [number, number, number, number],
+  discounts: [number, number, number, number], key: string): Cells => ({
+  ...discountInput(skus, prices, discounts, key),
+  G1: 'Final price', H1: 'Double', I1: 'Batch', G2: -1, H2: -99, I2: 7,
+})
+
+const weightedButton: Workflow = {
+  workflow: 'B22', entry: 'PostAverages', target: { button: 'Post averages' }, formulas: { E2: 'C2*2' },
+  source: lines(
+    'Sub PostAverages()',
+    'Range("C2").Value2 = WorksheetFunction.SumProduct(Range("A2:A5"), Range("B2:B5"))',
+    'Range("D2").Value2 = Range("C2").Value2 / WorksheetFunction.Sum(Range("B2:B5"))',
+    'End Sub',
+  ),
+}
+const weightedInput = (prices: [number, number, number, number], qtys: [number, number, number, number]): Cells => ({
+  A1: 'Price', B1: 'Qty', C1: 'Total', D1: 'Weighted average', E1: 'Double', F1: 'Batch',
+  A2: prices[0], A3: prices[1], A4: prices[2], A5: prices[3],
+  B2: qtys[0], B3: qtys[1], B4: qtys[2], B5: qtys[3],
+  C2: -1, D2: -1, E2: -99, F2: 7,
+})
+
+const weightedChain: Workflow = {
+  workflow: 'F23', entry: 'Settle', target: { cell: 'E2' },
+  formulas: { C2: 'SUMPRODUCT(A2:A5,B2:B5)', D2: 'C2/SUM(B2:B5)', E2: 'Settle(C2,D2)', F2: 'E2*2' },
+  source: lines(
+    'Function Settle(ByVal total As Currency, ByVal average As Currency) As Currency',
+    'Settle = total + average',
+    'End Function',
+  ),
+}
+const weightedChainInput = (prices: [number, number, number, number], qtys: [number, number, number, number]): Cells => ({
+  A1: 'Price', B1: 'Qty', C1: 'Total', D1: 'Weighted average', E1: 'Settled', F1: 'Double', G1: 'Batch',
+  A2: prices[0], A3: prices[1], A4: prices[2], A5: prices[3],
+  B2: qtys[0], B3: qtys[1], B4: qtys[2], B5: qtys[3],
+  C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const roundingButton: Workflow = {
+  workflow: 'B23', entry: 'PostRounds', target: { button: 'Post rounds' }, formulas: { F2: 'C2*2' },
+  source: lines(
+    'Sub PostRounds()',
+    'Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)',
+    'Range("D2").Value2 = WorksheetFunction.RoundUp(Range("A2").Value2, Range("B2").Value2)',
+    'Range("E2").Value2 = WorksheetFunction.RoundDown(Range("A2").Value2, Range("B2").Value2)',
+    'End Sub',
+  ),
+}
+const roundingInput = (amount: number, digits: number): Cells => ({
+  A1: 'Amount', B1: 'Digits', C1: 'Round', D1: 'Round up', E1: 'Round down', F1: 'Double', G1: 'Batch',
+  A2: amount, B2: digits, C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const roundingChain: Workflow = {
+  workflow: 'F24', entry: 'Invoice', target: { cell: 'F2' },
+  formulas: { C2: 'ROUND(A2,B2)', D2: 'ROUNDUP(A2,B2)', E2: 'ROUNDDOWN(A2,B2)', F2: 'Invoice(C2,D2,E2)', G2: 'F2*2' },
+  source: lines(
+    'Function Invoice(ByVal rounded As Currency, ByVal up As Currency, ByVal down As Currency) As Currency',
+    'Invoice = rounded + up - down',
+    'End Function',
+  ),
+}
+const roundingChainInput = (amount: number, digits: number): Cells => ({
+  A1: 'Amount', B1: 'Digits', C1: 'Round', D1: 'Round up', E1: 'Round down', F1: 'Invoice', G1: 'Double', H1: 'Batch',
+  A2: amount, B2: digits, C2: -1, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
+})
+
+const summaryButton: Workflow = {
+  workflow: 'B24', entry: 'PostStats', target: { button: 'Post stats' }, formulas: { F2: 'B2*2' },
+  source: lines(
+    'Sub PostStats()',
+    'Range("B2").Value2 = WorksheetFunction.Average(Range("A2:A5"))',
+    'Range("C2").Value2 = WorksheetFunction.Min(Range("A2:A5"))',
+    'Range("D2").Value2 = WorksheetFunction.Max(Range("A2:A5"))',
+    'Range("E2").Value2 = WorksheetFunction.Count(Range("A2:A5"))',
+    'End Sub',
+  ),
+}
+const summaryInput = (amounts: readonly (number | string | undefined)[]): Cells => ({
+  A1: 'Amount', B1: 'Average', C1: 'Minimum', D1: 'Maximum', E1: 'Count', F1: 'Double', G1: 'Batch',
+  ...Object.fromEntries(amounts.flatMap((value, index) => value === undefined ? [] : [['A' + (index + 2), value]])),
+  B2: -1, C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const summaryChain: Workflow = {
+  workflow: 'F25', entry: 'Report', target: { cell: 'F2' },
+  formulas: {
+    B2: 'AVERAGE(A2:A5)', C2: 'MIN(A2:A5)', D2: 'MAX(A2:A5)', E2: 'COUNT(A2:A5)',
+    F2: 'Report(B2,C2,D2,E2)', G2: 'F2*2',
+  },
+  source: lines(
+    'Function Report(ByVal mean As Double, ByVal low As Double, ByVal high As Double, ByVal qty As Double) As Double',
+    'Report = mean + high - low + qty',
+    'End Function',
+  ),
+}
+const summaryChainInput = (amounts: readonly (number | string | undefined)[]): Cells => ({
+  ...summaryInput(amounts),
+  F1: 'Report', G1: 'Double', H1: 'Batch', F2: -1, G2: -99, H2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -661,13 +1141,182 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
 
   define(tomorrowValue1900, 'system-1900', tomorrowValueInput(45351), { B2: 45352 }),
   define(tomorrowValue1904, 'system-1904', tomorrowValueInput(43889), { B2: 43890 }),
+
+  define(collect, 'ordinary', collectInput([125, 80, 49]), { B2: 174, C2: 2 }),
+  define(collect, 'cents', collectInput([19.95, 8.04, 3.5]), { B2: 23.45, C2: 2 }),
+  define(collect, 'credits', collectInput([0, -12.5, 4.25]), { B2: 4.25, C2: 2 }),
+  define(collect, 'boundary', collectInput([0.0001, 42, 0.0002]), { B2: 0.0003, C2: 2 }),
+
+  define(basketMath, 'ordinary', basketMathInput(25), { B2: 185 }),
+  define(basketMath, 'zero', basketMathInput(0), { B2: 110 }),
+  define(basketMath, 'credit', basketMathInput(-40), { B2: -10 }),
+  define(basketMath, 'boundary', basketMathInput(715827845), { B2: 2147483645 }),
+
+  define(scaledRows, 'ordinary', scaledRowsInput([125, 80, 49], [2, 3, 4]),
+    { C2: 125, C3: 80, C4: 49, D2: 250, D3: 240, D4: 196 }),
+  define(scaledRows, 'cents', scaledRowsInput([12.25, 8.5, 3.75], [2, 1, 4]),
+    { C2: 12.25, C3: 8.5, C4: 3.75, D2: 24.5, D3: 8.5, D4: 15 }),
+  define(scaledRows, 'credits', scaledRowsInput([10, 20, 5], [2, -1, 3]),
+    { C2: 10, C3: 20, C4: 5, D2: 20, D3: -20, D4: 15 }),
+  define(scaledRows, 'zero', scaledRowsInput([12.5, 0, 5], [0, 7, 0]),
+    { C2: 12.5, C3: 0, C4: 5, D2: 0, D3: 0, D4: 0 }),
+
+  define(feeChain, 'ordinary', feeChainInput(12, 10), { C2: 120, D2: 12, E2: 132 }),
+  define(feeChain, 'zero', feeChainInput(0, 99), { C2: 0, D2: 0, E2: 0 }),
+  define(feeChain, 'credit', feeChainInput(-40, 5), { C2: -200, D2: -20, E2: -220 }),
+  define(feeChain, 'boundary', feeChainInput(123456789, 10), { C2: 1234567890, D2: 123456789, E2: 1358024679 }),
+
+  define(balanceDue, 'ordinary', balanceInput([125, 80, 49]), { B2: 254 }),
+  define(balanceDue, 'cents', balanceInput([19.95, 8.04, 3.5]), { B2: 31.49 }),
+  define(balanceDue, 'credits', balanceInput([0, -12.5, 4.25]), { B2: -8.25 }),
+  define(balanceDue, 'zero', balanceInput([0, 0, 0]), { B2: 0 }),
+
+  define(namedFee, 'ordinary', namedFeeInput([100, 80, 70], 0.1), { B2: 250, C2: 25, D2: 275 }),
+  define(namedFee, 'cents', namedFeeInput([10.25, 8.5, 3.75], 0.4), { B2: 22.5, C2: 9, D2: 31.5 }),
+  define(namedFee, 'zero', namedFeeInput([0, 0, 0], 0.1), { B2: 0, C2: 0, D2: 0 }),
+  define(namedFee, 'boundary', namedFeeInput([100000, 200000, 300000], 0.1), { B2: 600000, C2: 60000, D2: 660000 }),
+
+  define(reconcileBatch, 'ordinary', batchRows({ A2: 125, A3: 80, A4: 49 }), { C2: 254, D2: 3, E2: 7 }),
+  define(reconcileBatch, 'cents', batchRows({ A2: 19.95, A3: 8.04 }), { C2: 27.99, D2: 2, E2: 7 }),
+  define(reconcileBatch, 'gap', batchRows({ A2: -5, A4: 300 }), { C2: -5, D2: 1, E2: 7 }),
+  define(reconcileBatch, 'empty', batchRows({}), { C2: 0, D2: 0, E2: 7 }),
+
+  define(netDeposits, 'ordinary', netDepositsInput([125, 80, 49], 20), { C2: 234 }),
+  define(netDeposits, 'cents', netDepositsInput([19.95, 8.04, 3.5], 1.49), { C2: 30 }),
+  define(netDeposits, 'zero', netDepositsInput([0, 0, 0], 5), { C2: -5 }),
+  define(netDeposits, 'boundary', netDepositsInput([1000000, 2000000, 3000000], 0.5), { C2: 5999999.5 }),
+
+  invoiceCase('ordinary', 12, 10, 5, 24, 30, 54, 59),
+  invoiceCase('cents', 1.25, 2.5, 0.5, 2.5, 7.5, 10, 10.5),
+  invoiceCase('credit', -20, 5, 1, -40, 15, -25, -24),
+  invoiceCase('zero', 0, 0, 0, 0, 0, 0, 0),
+
+  define(postOrders, 'ordinary', orderRows(125, 80, 49), { B2: 125, B3: 80, B4: 49, D2: 3 }),
+  define(postOrders, 'cents', orderRows(19.95, 8.04, 3.5), { B2: 19.95, B3: 8.04, B4: 3.5, D2: 3 }),
+  define(postOrders, 'credit', orderRows(0, -12.5, 4.25), { B2: 0, B3: -12.5, B4: 4.25, D2: 3 }),
+  define(postOrders, 'zero', orderRows(0, 0, 0), { B2: 0, B3: 0, B4: 0, D2: 3 }),
+
+  define(netOrders, 'ordinary', orderRows(125, 80, 49, 20), { C2: 234 }),
+  define(netOrders, 'cents', orderRows(19.95, 8.04, 3.5, 1.49), { C2: 30 }),
+  define(netOrders, 'credit', orderRows(0, -12.5, 4.25, 1), { C2: -9.25 }),
+  define(netOrders, 'zero', orderRows(0, 0, 0, 5), { C2: -5 }),
+
+  define(dispatchOrder, 'ordinary', dispatchRows('CZ', 'DW'), { B4: 'Sent', D2: 4, E2: 5 }),
+  define(dispatchOrder, 'duplicate', dispatchRows('by', 'BY'), { B3: 'Sent', D2: 3, E2: 5 }),
+  define(dispatchOrder, 'short', dispatchRows('ax'), { B2: 'Sent', D2: 2, E2: 4 }),
+  define(dispatchOrder, 'wrap', dispatchRows('DW', 'DW'), { B5: 'Sent', D2: 5, E2: 5 }),
+
+  define(rankedAward, 'ordinary', awards(17), { D2: 4, E2: 500, F2: 500 }),
+  define(rankedAward, 'first', awards(31), { D2: 1, E2: 100, F2: 110 }),
+  define(rankedAward, 'duplicate', awards(10, 10), { D2: 2, E2: 25.5, F2: 25.5 }),
+  define(rankedAward, 'zero', awards(0), { D2: 3, E2: 0, F2: 0 }),
+
+  define(priceLookup, 'ordinary', priceLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], 'SKU-3'), { D2: 3, E2: 30 }),
+  define(priceLookup, 'duplicate', priceLookupInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], 'APPLE'), { D2: 1, E2: 100 }),
+  define(priceLookup, 'leading-zero', priceLookupInput(['007', '070', '700', '7'], [11, 22, 33, 44], '007'), { D2: 1, E2: 11 }),
+  define(priceLookup, 'credit', priceLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], 'sku-2'), { D2: 2, E2: -5 }),
+
+  define(rankedLookup, 'ordinary', rankedLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], 'SKU-3'), { D2: 3, E2: 30, F2: 30 }),
+  define(rankedLookup, 'duplicate', rankedLookupInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], 'APPLE'), { D2: 1, E2: 100, F2: 110 }),
+  define(rankedLookup, 'leading-zero', rankedLookupInput(['007', '070', '700', '7'], [11, 22, 33, 44], '007'), { D2: 1, E2: 11, F2: 21 }),
+  define(rankedLookup, 'credit', rankedLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], 'sku-2'), { D2: 2, E2: -5, F2: -5 }),
+
+  define(aggregateButton, 'ordinary', aggregateInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 125.5, F2: 2, G2: 125.5, H2: 2 }),
+  define(aggregateButton, 'case-insensitive', aggregateInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 60, F2: 3, G2: 30, H2: 2 }),
+  define(aggregateButton, 'credits', aggregateInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -25, F2: 2, G2: 25, H2: 1 }),
+  define(aggregateButton, 'no-match', aggregateInput(['North', 'South', 'East', 'West'], [100, 50, 25, 10], ['Paid', 'Paid', 'Paid', 'Paid'], 'Central'),
+    { E2: 0, F2: 0, G2: 0, H2: 0 }),
+
+  define(aggregateChain, 'ordinary', aggregateChainInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 125.5, F2: 2, G2: 125.5, H2: 2, I2: 0 }),
+  define(aggregateChain, 'case-insensitive', aggregateChainInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 60, F2: 3, G2: 30, H2: 2, I2: 31 }),
+  define(aggregateChain, 'credits', aggregateChainInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -25, F2: 2, G2: 25, H2: 1, I2: -49 }),
+  define(aggregateChain, 'no-match', aggregateChainInput(['North', 'South', 'East', 'West'], [100, 50, 25, 10], ['Paid', 'Paid', 'Paid', 'Paid'], 'Central'),
+    { E2: 0, F2: 0, G2: 0, H2: 0, I2: 0 }),
+
+  define(statisticsButton, 'ordinary', statisticsInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 62.75, F2: 62.75, G2: 25.5, H2: 100 }),
+  define(statisticsButton, 'case-insensitive', statisticsInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 20, F2: 15, G2: 10, H2: 30 }),
+  define(statisticsButton, 'credits', statisticsInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -12.5, F2: 25, G2: -50, H2: 25 }),
+  define(statisticsButton, 'zero', statisticsInput(['North', 'South', 'North', 'East'], [0, 50, 10, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 5, F2: 10, G2: 0, H2: 10 }),
+
+  define(statisticsChain, 'ordinary', statisticsChainInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 62.75, F2: 62.75, G2: 25.5, H2: 100, I2: 200 }),
+  define(statisticsChain, 'case-insensitive', statisticsChainInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 20, F2: 15, G2: 10, H2: 30, I2: 55 }),
+  define(statisticsChain, 'credits', statisticsChainInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -12.5, F2: 25, G2: -50, H2: 25, I2: 87.5 }),
+  define(statisticsChain, 'zero', statisticsChainInput(['North', 'South', 'North', 'East'], [0, 50, 10, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 5, F2: 10, G2: 0, H2: 10, I2: 25 }),
+
+  define(priceLookupButton, 'ordinary', discountInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [100, 50, 25.5, 10], [5, 2.5, 1, 0.5], 'SKU-3'),
+    { E2: 25.5, F2: 1 }),
+  define(priceLookupButton, 'duplicate', discountInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], [10, 20, 30, 40], 'APPLE'),
+    { E2: 100, F2: 10 }),
+  define(priceLookupButton, 'leading-zero', discountInput(['007', '070', '700', '7'], [11, 22, 33, 44], [1, 2, 3, 4], '007'),
+    { E2: 11, F2: 1 }),
+  define(priceLookupButton, 'credit', discountInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], [0, -1, 3, 4], 'sku-2'),
+    { E2: -5, F2: -1 }),
+
+  // Only the first three products are eligible for a discount.
+  define(priceLookupButton, 'no-discount', discountInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], [1, 2, 3, 4], 'SKU-4'),
+    { E2: 40, F2: 0 }),
+
+  define(finalPrice, 'ordinary', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [100, 50, 25.5, 10], [5, 2.5, 1, 0.5], 'SKU-3'),
+    { E2: 25.5, F2: 1, G2: 24.5 }),
+  define(finalPrice, 'duplicate', finalPriceInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], [10, 20, 30, 40], 'APPLE'),
+    { E2: 100, F2: 10, G2: 90 }),
+  define(finalPrice, 'leading-zero', finalPriceInput(['007', '070', '700', '7'], [11, 22, 33, 44], [1, 2, 3, 4], '007'),
+    { E2: 11, F2: 1, G2: 10 }),
+  define(finalPrice, 'credit', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], [0, -1, 3, 4], 'sku-2'),
+    { E2: -5, F2: -1, G2: -4 }),
+  define(finalPrice, 'no-discount', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], [1, 2, 3, 4], 'SKU-4'),
+    { E2: 40, F2: 0, G2: 40 }),
+
+  define(weightedButton, 'ordinary', weightedInput([100, 50, 20, 10], [2, 3, 4, 1]), { C2: 440, D2: 44 }),
+  define(weightedButton, 'fractional', weightedInput([12.25, 8.5, 3.75, 2], [2, 1, 4, 3]), { C2: 54, D2: 5.4 }),
+  define(weightedButton, 'credits', weightedInput([10, -5, 30, 40], [2, 2, -1, 1]), { C2: 20, D2: 5 }),
+  define(weightedButton, 'zero-weight', weightedInput([10, 99, 5, 20], [0, 2, 0, 2]), { C2: 238, D2: 59.5 }),
+
+  define(weightedChain, 'ordinary', weightedChainInput([100, 50, 20, 10], [2, 3, 4, 1]), { C2: 440, D2: 44, E2: 484 }),
+  define(weightedChain, 'fractional', weightedChainInput([12.25, 8.5, 3.75, 2], [2, 1, 4, 3]), { C2: 54, D2: 5.4, E2: 59.4 }),
+  define(weightedChain, 'credits', weightedChainInput([10, -5, 30, 40], [2, 2, -1, 1]), { C2: 20, D2: 5, E2: 25 }),
+  define(weightedChain, 'zero-weight', weightedChainInput([10, 99, 5, 20], [0, 2, 0, 2]), { C2: 238, D2: 59.5, E2: 297.5 }),
+
+  define(roundingButton, 'ordinary', roundingInput(12.345, 2), { C2: 12.35, D2: 12.35, E2: 12.34 }),
+  define(roundingButton, 'credit', roundingInput(-12.341, 2), { C2: -12.34, D2: -12.35, E2: -12.34 }),
+  define(roundingButton, 'tens', roundingInput(125, -1), { C2: 130, D2: 130, E2: 120 }),
+  define(roundingButton, 'zero', roundingInput(0, 2), { C2: 0, D2: 0, E2: 0 }),
+
+  define(roundingChain, 'ordinary', roundingChainInput(12.345, 2), { C2: 12.35, D2: 12.35, E2: 12.34, F2: 12.36 }),
+  define(roundingChain, 'credit', roundingChainInput(-12.341, 2), { C2: -12.34, D2: -12.35, E2: -12.34, F2: -12.35 }),
+  define(roundingChain, 'tens', roundingChainInput(125, -1), { C2: 130, D2: 130, E2: 120, F2: 140 }),
+  define(roundingChain, 'zero', roundingChainInput(0, 2), { C2: 0, D2: 0, E2: 0, F2: 0 }),
+
+  define(summaryButton, 'ordinary', summaryInput([10, 20, 30, 40]), { B2: 25, C2: 10, D2: 40, E2: 4 }),
+  define(summaryButton, 'credits', summaryInput([-10, -20, -30, -40]), { B2: -25, C2: -40, D2: -10, E2: 4 }),
+  define(summaryButton, 'sparse', summaryInput([0, undefined, 'pending', 10]), { B2: 5, C2: 0, D2: 10, E2: 2 }),
+  define(summaryButton, 'fractional', summaryInput([1.25, 2.75, 0, 2]), { B2: 1.5, C2: 0, D2: 2.75, E2: 4 }),
+
+  define(summaryChain, 'ordinary', summaryChainInput([10, 20, 30, 40]), { B2: 25, C2: 10, D2: 40, E2: 4, F2: 59 }),
+  define(summaryChain, 'credits', summaryChainInput([-10, -20, -30, -40]), { B2: -25, C2: -40, D2: -10, E2: 4, F2: 9 }),
+  define(summaryChain, 'sparse', summaryChainInput([0, undefined, 'pending', 10]), { B2: 5, C2: 0, D2: 10, E2: 2, F2: 17 }),
+  define(summaryChain, 'fractional', summaryChainInput([1.25, 2.75, 0, 2]), { B2: 1.5, C2: 0, D2: 2.75, E2: 4, F2: 8.25 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 // JSZip stores the UTC fields, so the bytes do not depend on the time zone.
 const ZIP_DATE = new Date(Date.UTC(2026, 0, 1))
 
-function rowsOf(item: VbaCase, strings: string[]) {
+function rowsOf(item: Pick<VbaCase, 'input' | 'formulas' | 'dateCells'>, strings: string[]) {
   const rows = new Map<number, XlsxCellSpec[]>()
   for (const ref of Object.keys(item.input).sort()) {
     const value = item.input[ref], r = Number(ref.slice(1)), formula = item.formulas[ref]
@@ -684,23 +1333,38 @@ function rowsOf(item: VbaCase, strings: string[]) {
   return [...rows].sort(([a], [b]) => a - b).map(([r, cells]) => ({ r, cells }))
 }
 
+export function caseAction(c: VbaCase) {
+  return 'button' in c.target ? 'button' : Number(c.workflow.slice(1)) >= 13 ? 'chain' : 'direct'
+}
+
+export function caseTable(c: VbaCase) {
+  return c.workflow === 'B16' || c.workflow === 'F17' ? { name: 'Orders', ref: 'A1:B4' } : null
+}
+
 /** The case as an XLSM. The same case always gives the same bytes. */
 export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
   const strings: string[] = []
   const rows = rowsOf(item, strings)
-  const base = await buildXlsx([{ name: CASE_CONTEXT.sheet, rows }], strings)
+  const sheets = [{ name: CASE_CONTEXT.sheet as string, rows }]
+  if (item.lines) sheets.push({ name: item.lines.name, rows: rowsOf(item.lines, strings) })
+  const base = await buildXlsx(sheets, strings)
   const parts: Record<string, string | Uint8Array> = {
     'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'), 3, 1252, item.source),
   }
-  if (item.dateCells?.length || item.date1904) {
+  if (item.dateCells?.length || item.date1904 || item.definedNames?.length) {
     const zip = await JSZip.loadAsync(base)
     if (item.dateCells?.length) {
       const styles = await zip.file('xl/styles.xml')!.async('string')
       parts['xl/styles.xml'] = styles.replace('<xf numFmtId="2"', '<xf numFmtId="14"')
     }
-    if (item.date1904) {
-      const workbook = await zip.file('xl/workbook.xml')!.async('string')
-      parts['xl/workbook.xml'] = workbook.replace(/<workbook[^>]*>/, match => match + '<workbookPr date1904="1"/>')
+    if (item.date1904 || item.definedNames?.length) {
+      let workbook = await zip.file('xl/workbook.xml')!.async('string')
+      if (item.date1904) workbook = workbook.replace(/<workbook[^>]*>/, match => match + '<workbookPr date1904="1"/>')
+      if (item.definedNames?.length) {
+        const names = item.definedNames.map(([name, ref]) => `<definedName name="${name}">${ref}</definedName>`).join('')
+        workbook = workbook.replace('</workbook>', `<definedNames>${names}</definedNames></workbook>`)
+      }
+      parts['xl/workbook.xml'] = workbook
     }
   }
   if ('button' in item.target) {
@@ -714,8 +1378,20 @@ export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
       `<v:shape id="${item.target.button}" style="position:absolute;margin-left:20pt;margin-top:120pt;width:90pt;height:24pt">` +
       `<x:ClientData ObjectType="Button"><x:FmlaMacro>[0]!${item.entry}</x:FmlaMacro></x:ClientData></v:shape></xml>`
   }
+  let tableType = ''
+  if (caseTable(item)) {
+    const path = 'xl/worksheets/sheet1.xml', rels = 'xl/worksheets/_rels/sheet1.xml.rels'
+    const sheet = parts[path] ?? (await (await JSZip.loadAsync(base)).file(path)!.async('string'))
+      .replace('<worksheet ', `<worksheet xmlns:r="${REL}" `)
+    parts[path] = String(sheet).replace('</worksheet>', '<tableParts count="1"><tablePart r:id="tbl"/></tableParts></worksheet>')
+    const links = parts[rels] ?? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    parts[rels] = String(links).replace('</Relationships>', `<Relationship Id="tbl" Type="${REL}/table" Target="../tables/table1.xml"/></Relationships>`)
+    parts['xl/tables/table1.xml'] = '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Orders" displayName="Orders" ref="A1:B4" totalsRowShown="0">' +
+      '<autoFilter ref="A1:B4"/><tableColumns count="2"><tableColumn id="1" name="Amount"/><tableColumn id="2" name="Posted"/></tableColumns></table>'
+    tableType = '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>'
+  }
   const source = await JSZip.loadAsync(await asVariant(base, 'xlsm', {
-    parts, contentTypes: '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>',
+    parts, contentTypes: tableType + '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>',
   }))
   const zip = new JSZip()
   for (const path of Object.keys(source.files).sort()) {

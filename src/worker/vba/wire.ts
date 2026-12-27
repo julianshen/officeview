@@ -4,8 +4,96 @@
 export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
-export const VERSION = 2
+// v5 distinguishes final addition and subtraction from grouped or intermediate arithmetic.
+export const VERSION = 5
 export const DATE_CELL = 4
+export const FORMATTED_TEXT = 8
+export const WRITTEN_TEXT = 16 // text from an earlier Sub, without Excel entry coercion
+export const DEFAULT_FORMATTED_TEXT = 1 << 16 // active-sheet word, outside the sheet index
+
+// Shared spelling rules for static Excel names. Never reinterpret a cell
+// address (even an out-of-grid one) or an R1C1 selector as a writable name.
+export function isRangeName(name: string) {
+  return /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) &&
+    !/^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i.test(name)
+}
+
+// Optional table section before the named ranges. An older worker refuses
+// this marker as an oversized name count, before interpreting a Sub.
+export const TABLES = 0x54424c31
+export const isTableName = isRangeName
+export function isTableColumn(name: string) {
+  return /^[ -~]{1,64}$/.test(name) && !/[\[\]#@']/.test(name) && name === name.trim()
+}
+
+// Additional request kind. Older workers reject unknown kinds.
+export const CHAIN = 2
+export const summaryKinds = ['average', 'min', 'max', 'count'] as const
+export type SummaryKind = typeof summaryKinds[number]
+export const MAX_SUMMARY_RANGES = 30
+export const roundingKinds = ['round', 'roundup', 'rounddown'] as const
+export type RoundingKind = typeof roundingKinds[number]
+export const MAX_PRODUCT_RANGES = 30
+export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding, Summary, Ignored, FinalAdd, FinalSubtract }
+
+// Exact identifier lookup only. Do not trim, parse numbers, or give wildcard
+// and escape characters any meaning. ASCII also bounds encoded bytes.
+export function isLookupText(value: string) {
+  return /^[ -~]{1,255}$/.test(value) && !/[*?~]/.test(value)
+}
+
+// Wire indices are append-only. A procedure and a chain see the same
+// argument order, including the optional last range of SUMIF and AVERAGEIF.
+export const aggregateKinds = ['sumif', 'countif', 'sumifs', 'countifs',
+  'averageif', 'averageifs', 'minifs', 'maxifs'] as const
+export type AggregateKind = typeof aggregateKinds[number]
+export function aggregateMaxArgs(kind: AggregateKind) {
+  switch (kind) {
+    case 'countif': return 2
+    case 'sumif': case 'averageif': return 3
+    case 'countifs': return 16
+    default: return 17 // initial values, then up to eight range/criterion pairs
+  }
+}
+export function validAggregateArity(kind: AggregateKind, argc: number) {
+  const max = aggregateMaxArgs(kind)
+  return Number.isInteger(argc) && argc >= 2 && argc <= max && (max === 3 || (max - argc) % 2 === 0)
+}
+export function aggregateValueRange(kind: AggregateKind, argc: number) {
+  if (kind === 'countif' || kind === 'countifs') return -1
+  if (kind === 'sumif' || kind === 'averageif') return argc === 3 ? 2 : 0
+  return 0
+}
+export function aggregateFirstCriterion(kind: AggregateKind) {
+  return kind === 'sumifs' || kind === 'averageifs' || kind === 'minifs' || kind === 'maxifs' ? 2 : 1
+}
+export function aggregateRange(kind: AggregateKind, index: number) {
+  return index === 0 || index % 2 !== aggregateFirstCriterion(kind) % 2
+}
+
+// A numeric-looking criterion is a comparison against numbers, unlike an
+// exact identifier in MATCH. Never treat malformed operators as literal text.
+export function parseCriterion(input: number | string) {
+  if (typeof input === 'number') return Number.isFinite(input) ? { op: '=', value: input } : undefined
+  if (!isLookupText(input)) return
+  const prefix = /^(<=|>=|<>|=|<|>)/.exec(input)?.[0] ?? ''
+  const op = prefix || '=', body = input.slice(prefix.length)
+  if (!body || /^[<>=]/.test(body)) return
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(body)) {
+    const value = Number(body)
+    const digits = body.split(/[eE]/)[0].replace(/[.+-]/g, '').replace(/^0+|0+$/g, '')
+    if (!Number.isFinite(value) || digits.length > 15 || (!value && digits.length)) return
+    return { op, value }
+  }
+  if ((op !== '=' && op !== '<>') || /^(?:true|false|#.*)$/i.test(body.trim())) return
+  // Do not guess locale-specific currency, percent, grouped numbers, dates
+  // or times. Ordinary identifiers such as SKU-31 are still text.
+  if (/\d/.test(body) && (!/[a-z]/i.test(body) || /^[\d eE.+-]+$/.test(body) ||
+      /(?:^|[^a-z])(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|am|pm)(?![a-z])/i.test(body) ||
+      /^\s*\d{1,2}(?::\d{1,2}){0,2}\s*[ap]$/i.test(body))) return
+  return { op, value: body.toLowerCase() }
+}
 
 // Days representable on both the sheet and the Gregorian calendar.
 export function validDateSerial(serial: number, date1904: boolean): boolean {
@@ -32,6 +120,7 @@ export class Wire {
     this.offset += n
     return at
   }
+  get remaining() { return this.limit - this.offset }
   done() { if (this.offset !== this.limit) throw new Error('trailing payload') }
   finish() { this.view.setUint32(0, this.offset, true) }
   uint() { return this.view.getUint32(this.take(4), true) }

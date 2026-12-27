@@ -481,6 +481,10 @@ export function applyParagraphDefaults(paragraph: DocxParagraph, p: XmlNode, con
     if (outline !== undefined) paragraph.outlineLevel = Number(outline)
     const pageBreakBefore = getChildren(pPr, 'pageBreakBefore')[0]
     if (pageBreakBefore) paragraph.pageBreakBefore = !['0', 'false', 'off'].includes(attrs(pageBreakBefore).val as string)
+    for (const name of ['kinsoku', 'overflowPunct', 'autoSpaceDE', 'autoSpaceDN', 'widowControl'] as const) {
+      const node = getChildren(pPr, name)[0]
+      if (node) paragraph[name] = !['0', 'false', 'off'].includes(attrs(node).val as string)
+    }
   }
   if (lineValue !== undefined) paragraph.lineSpacing = { value: lineValue, rule: lineRule }
   // Logical start/end (and no authored alignment, which means start) resolve

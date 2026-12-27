@@ -332,7 +332,7 @@ describe('date/text dispatch boundary controls', () => {
     ['DATE(2024,3,0)', 45351],
     ['DATE(2024,3,-1)', 45350],
     ['DATE(1900,3,0)', 60],
-    ['DAYS(61.75,59.25)', 2.5],
+    ['DAYS(61.75,59.25)', 2],
     ['DATEVALUE("1899-12-31")', '#VALUE!'],
     ['DAYS(2958466,1)', '#NUM!'],
   ])('%s = %s', (formula, expected) => {

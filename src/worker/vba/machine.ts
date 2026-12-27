@@ -1,15 +1,22 @@
+import { LocalCollections } from './collections'
 import { dateSerial } from './dates'
 import { currencyLiteral } from './currency'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LocalArrays } from './arrays'
-import { LOCALS, Program, STACK, STRIDE } from './program'
+import { InputOp } from './rangeInputs'
+import { CollectionOp, LOCALS, Program, STACK, STRIDE, Transfer } from './program'
 
 export interface Effects {
   message(text: string, t: number): void
   member(id: number, op: number, slot: number, base: number): void
   advance(start: number, base: number, index: number): boolean
   assign(target: number, source: number, t: number): void
+  // Rectangle transfers. A target or source names a slot whose bounds the
+  // adapter recorded while the statement's operands were evaluated.
+  load(target: number, op: number, t: number, allocate: (rows: number, cols: number) => number): void
+  store(target: number, start: number, rows: number, cols: number, scratch: number, t: number): void
+  copy(target: number, source: number, op: number, t: number): void
 }
 
 // Execution is private to the disposable worker. Each frame has independent
@@ -25,12 +32,22 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
   // straight to its owner, never to another mapping or to an expression slot.
   const locations = s.words(LIMIT.frames * LOCALS)
   const arrays = new LocalArrays(program, values)
+  const collections = new LocalCollections(s, values)
+  // Offset zero holds the number of live collection locals in this frame.
+  const owned = s.words(LIMIT.frames * LOCALS)
+  const collectionId = (decl: number) => frame * LOCALS + program.slot[decl]
   function local(offset: number, owner = frame) {
     return locations[owner * LOCALS + offset]
   }
   function initialize(id: number) {
     const offset = program.slot[id], slot = base + offset
-    if (program.array[id]) arrays.declare(frame, id)
+    if (program.collection[id]) {
+      const owner = frame * LOCALS
+      const index = collectionId(id), count = ++owned[owner]
+      if (count >= LOCALS) s.fail('Limit', 'collection locals', s.token[id])
+      owned[owner + count] = index
+      collections.reset(index, !!s.flags[id], s.token[id])
+    } else if (program.array[id]) arrays.declare(frame, id)
     else {
       locations[frame * LOCALS + offset] = slot
       values.put(slot, program.locals[id], 0, s.token[id])
@@ -60,6 +77,14 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         continue
       }
       locations[index] = slot
+      if (program.input[a]) {
+        // The chain keeps the snapshot. Its argument slot is never read.
+        if (frame || valueCount <= 0) s.fail('Unsupported', 'range argument', t)
+        values.put(slot, Kind.Missing, 0, t)
+        args++
+        valueCount--
+        continue
+      }
       if (valueCount > 0) {
         if (!frame && type === Kind.Date)
           values.put(slot, Kind.Date, values.worksheetDate(values.number(args++, t), t), t)
@@ -80,10 +105,62 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     }
     pc = s.next[proc]
   }
+  // Whole numbers are Long, as in reads through the workbook adapter.
+  function snapshot(id: number, slot: number, t: number) {
+    const { inputs } = program, index = program.input[id] - 1
+    if (!inputs || frame) return s.fail('Unsupported', 'range argument', t)
+    const rows = inputs.rows(index), cols = inputs.cols(index)
+    let offset = 0
+    switch (s.flags[id]) {
+      case InputOp.Rows: return values.put(slot, Kind.Long, rows, t)
+      case InputOp.Columns: return values.put(slot, Kind.Long, cols, t)
+      case InputOp.Count: return values.put(slot, Kind.Long, rows * cols, t)
+      case InputOp.Single:
+        if (rows !== 1 || cols !== 1) s.fail('Unsupported', 'array read', t)
+        break
+      case InputOp.Cell: {
+        if (values.type[slot] !== Kind.Long || values.type[slot + 1] !== Kind.Long) s.fail('Unsupported', 'range index', t)
+        const row = values.value[slot], col = values.value[slot + 1]
+        if (row < 1 || row > rows || col < 1 || col > cols) s.fail('Protection', 'range bounds', t)
+        offset = (row - 1) * cols + col - 1
+        break
+      }
+      case InputOp.Current:
+        offset = values.number(local(program.slot[id]), t)
+        break
+      default: s.fail('Unsupported', 'range operation', t)
+    }
+    const n = inputs.value(index, offset)
+    values.put(slot, (n | 0) === n ? Kind.Long : Kind.Double, n, t)
+  }
+  // The control variable has no readable value, so its slot holds the offset.
+  function visit(start: number, index: number, t: number) {
+    const { inputs } = program, input = program.input[start] - 1
+    if (!inputs || frame) return s.fail('Unsupported', 'range argument', t)
+    s.spend(t)
+    if (index >= inputs.rows(input) * inputs.cols(input)) return false
+    values.put(local(program.slot[start]), Kind.Long, index, t)
+    return true
+  }
   // A counter separate from the control variable survives body assignments.
   function each(start: number, loop: number, index: number, t: number) {
+    if (program.collection[start]) {
+      // The two loop slots hold the next and current nodes. The body may
+      // replace its Variant, but cannot mutate this collection.
+      const dest = local(program.slot[start]), owner = collectionId(program.collection[start])
+      const node = index === 0 ? collections.first(owner, t) : values.value[loop]
+      if (node) {
+        values.put(loop, Kind.Long, collections.advance(owner, node, dest, t), t)
+        values.put(loop + 1, Kind.Long, node, t)
+        return s.next[start]
+      }
+      if (index !== 0) collections.advance(owner, values.value[loop + 1], dest, t)
+      loops[frame]--
+      return s.next[s.jump[start]]
+    }
     const decl = program.array[start]
-    const more = decl ? arrays.visit(frame, decl, index, local(program.slot[start]), t)
+    const more = program.input[start] ? visit(start, index, t)
+      : decl ? arrays.visit(frame, decl, index, local(program.slot[start]), t)
       : effects.advance(start, base, index)
     if (!more) {
       loops[frame]--
@@ -192,7 +269,17 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         returnPc[frame] = parent
         continue dispatch
       }
-      if (program.array[id]) target = arrays.operation(frame, id, sp, token)
+      if (program.input[id]) snapshot(id, sp, token)
+      else if (program.collection[id]) {
+        const owner = collectionId(program.collection[id])
+        switch (s.flags[id]) {
+          case CollectionOp.Count: values.put(sp, Kind.Long, collections.count(owner, token), token); break
+          case CollectionOp.Item: collections.item(owner, sp, sp, token); break
+          case CollectionOp.Add: collections.add(owner, sp, n === 2 ? sp + 1 : -1, token); break
+          case CollectionOp.Remove: collections.remove(owner, sp, token); break
+          default: s.fail('Unsupported', 'collection operation', token)
+        }
+      } else if (program.array[id]) target = arrays.operation(frame, id, sp, token)
       else if (program.member[id]) effects.member(id, program.member[id], sp, base)
       else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
       else if (kind === Tag.Call && s.flags[id])
@@ -205,6 +292,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         if (s.word(name) === 'msgbox') effects.message(values.text(sp, name), name)
         else values.builtin(sp, name, n)
       }
+      if (program.isInteger(id) && (values.value[sp] < -32768 || values.value[sp] > 32767)) s.fail('Runtime', 'overflow', token)
       sp++
     }
     let next = s.next[pc]
@@ -219,7 +307,13 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         break
       case Tag.EndSelect: break
       case Tag.Assign:
-        if (program.slot[pc]) values.copy(slot, first, t, program.locals[pc])
+        if (s.flags[pc] === Transfer.Load)
+          effects.load(first, program.member[s.b[pc]], t, (rows, cols) => arrays.allocate(frame, program.array[pc], rows, cols, t))
+        else if (s.flags[pc] === Transfer.Store)
+          // No value was pushed, so the range is at first. The next slot is free.
+          arrays.matrix(frame, program.array[pc], t, (start, rows, cols) => effects.store(first, start, rows, cols, first + 1, t))
+        else if (s.flags[pc] === Transfer.Copy) effects.copy(first + 1, first, program.member[s.b[pc]], t)
+        else if (program.slot[pc]) values.copy(slot, first, t, program.locals[pc])
         else if (target) values.copy(target, first, t, program.locals[pc])
         else effects.assign(first + 1, first, t)
         break
@@ -233,6 +327,12 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         next = s.a[pc]
         break
       case Tag.With: case Tag.EndWith: break // receiver captured by the bound expression
+      case Tag.CollectionSet: {
+        const decl = program.collection[pc]
+        // As New recreates an empty collection at the next reference.
+        collections.reset(collectionId(decl), !!(s.flags[pc] || s.flags[decl]), t)
+        break
+      }
       case Tag.ReDim: case Tag.Erase:
         arrays.change(frame, pc, first)
         break
@@ -253,7 +353,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         const start = s.a[pc], counter = local(program.slot[start])
         const loop = base + LOCALS + 2 * (loops[frame] - 1)
         if (s.tag[start] === Tag.Each) {
-          next = each(start, loop, values.number(loop, t) + 1, t)
+          next = each(start, loop, program.collection[start] ? 1 : values.number(loop, t) + 1, t)
           break
         }
         values.put(counter, Kind.Long, values.number(counter, t) + values.number(loop + 1, t), t)
@@ -269,6 +369,11 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         const dest = destinations[frame]
         if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
         else values.put(dest, Kind.Empty, 0, t)
+        const owner = frame * LOCALS
+        while (owned[owner]) {
+          const index = owner + owned[owner]--
+          collections.reset(owned[index], false, t)
+        }
         if (!frame) return
         arrays.leave(frame)
         next = returnPc[frame--]

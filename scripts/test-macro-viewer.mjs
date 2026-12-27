@@ -1,11 +1,18 @@
 // Synthetic workbook. Only the dedicated worker receives a confirmed run.
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { chromium } from '@playwright/test'
 import { build } from 'vite'
 import './build-macro-worker.mjs'
+
+// Optional record of what the viewer displayed after each confirmed run. The
+// file must not exist yet and is written only when every check has passed.
+const observationsPath = process.env.OV_VBA_OBSERVATIONS
+if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
+const observations = []
 
 const worker = readFileSync('dist/officeview-vba.js')
 const [bundle] = await build({
@@ -18,7 +25,8 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div><script type="module" src="/app.js"></script>')
+    const observe = observationsPath ? '<script>window.__ovVbaObserve = true</script>' : ''
+    return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
   if (req.url === '/officeview-vba.js') {
@@ -62,10 +70,16 @@ try {
   await button('Review macro for Submit').click()
   await button('Run once').waitFor()
   assert.deepEqual(requests, [])
+  const stale = page.getByText(/Dependent formulas and charts may show stale values/)
+  await button('Print').waitFor()
   await button('Run once').click()
   await button('Reset to saved values').waitFor()
   await verify(7,10)
+  await stale.waitFor()
+  assert.equal(await button('Print').count(), 0)
   await button('Reset to saved values').click()
+  await button('Print').waitFor()
+  assert.equal(await stale.count(), 0)
   await verify(5,10)
   await grid.press('ArrowRight')
   const menu = page.locator('section[aria-label="Manual Excel macros"] select')
@@ -228,16 +242,42 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 88)
+  assert.equal(workflows.length, 198)
+  // What the fixture page saw WorkbookSnapshot.view build, never the expectations.
+  const observedView = () => page.evaluate(() => window.__ovVbaView)
+  const seenSnapshots = new Set()
+  async function typedSheets(id, before) {
+    await page.waitForFunction(seq => window.__ovVbaView?.seq > seq && window.__ovVbaView.changed.length > 0, before)
+    const view = await observedView()
+    assert.equal(view.shown, id, id + ' observed while ' + view.shown + ' was shown')
+    assert.ok(!seenSnapshots.has(view.snapshot), id + ' reuses the workbook snapshot of an earlier case')
+    seenSnapshots.add(view.snapshot)
+    for (const { sheet, address } of view.changed) {
+      const values = view.sheets.find(s => s.name === sheet)?.values
+      assert.ok(values && Object.hasOwn(values, address), id + ' changed ' + sheet + '!' + address + ' is not in the built view')
+    }
+    for (const { name, values } of view.sheets) for (const [address, value] of Object.entries(values)) {
+      assert.ok(typeof value !== 'number' || (Number.isFinite(value) && !Object.is(value, -0)), id + ' ' + name + '!' + address + ' has no JSON form: ' + String(value))
+    }
+    return { changed: view.changed, sheets: view.sheets }
+  }
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
+    const shown = {}
     for (const [address, value] of Object.entries(expected)) {
       const text = cells.find(s => s.startsWith(address + ', value '))
       const display = typeof value === 'boolean' ? String(value).toUpperCase() : String(value)
-      assert.equal(text?.split(', value ')[1]?.split(', ')[0], display, id + ' ' + address + ' ' + text)
+      const actual = text?.split(', value ')[1]?.split(', ')[0]
+      assert.equal(actual, display, id + ' ' + address + ' ' + text)
+      // The cell text is "<address>, value <text>", then "; original <address>"
+      // for a moved row. A value that itself holds ", " must not be recorded cut.
+      const whole = text.slice((address + ', value ').length).replace(/; original [A-Z]+[0-9]+$/, '')
+      if (observationsPath) assert.equal(whole, actual, id + ' ' + address + ' shows more than was compared: ' + text)
+      shown[address] = whole
     }
+    return shown
   }
-  for (const { id, entry, target, input, expected } of workflows) {
+  for (const { id, inputSha256, entry, target, input, expected, lines, chain } of workflows) {
     await switchTo(id)
     await button('Choose a macro').waitFor()
     await cell(2).waitFor({ state: 'attached' })
@@ -250,9 +290,65 @@ try {
       await button('Go To').press('Enter')
       await grid.locator('[role="gridcell"][aria-selected="true"]').filter({ hasText: target.cell + ',' }).waitFor({ state: 'attached' })
       await button('Choose a macro').click()
-      await menu.selectOption({ label: 'Book.' + entry })
+      if (chain) {
+        await button('Review formula chain').click()
+        const review = await page.getByLabel('Manual Excel macros').innerText()
+        assert.ok(review.includes('Output ' + (lines ? "'Data'!" : '') + target.cell))
+        if (lines) {
+          assert.ok(review.includes("'Order Lines'!A2, 'Order Lines'!A3, 'Data'!C2, 'Data'!D2"))
+          assert.ok(review.includes("Read-only inputs: 'Order Lines'!A2:A3"))
+          assert.ok(review.includes("Cross-sheet references: 'Data'!A2:A3, 'Order Lines'!B2:B3"))
+        } else if (id.startsWith('F25-')) {
+          assert.ok(review.includes('Range calculations use AVERAGE, MIN, MAX, COUNT.'))
+          assert.ok(review.includes('Numeric zero counts.'))
+          assert.ok(review.includes('Read-only inputs: A2:A5'))
+          assert.ok(review.includes('B2, C2, D2, E2, F2'))
+        } else if (id.startsWith('F24-')) {
+          assert.ok(review.includes('ROUND in C2 rounds to the nearest value, with ties away from zero.'))
+          assert.ok(review.includes('ROUNDUP in D2 rounds away from zero.'))
+          assert.ok(review.includes('ROUNDDOWN in E2 rounds toward zero.'))
+          assert.ok(review.includes('C2, D2, E2, F2'))
+        } else if (id.startsWith('F23-')) {
+          assert.ok(review.includes('SUMPRODUCT in C2 multiplies corresponding values'))
+          assert.ok(review.includes('Division by zero cancels the calculation'))
+          assert.ok(review.includes('Read-only inputs: A2:A5, B2:B5'))
+          assert.ok(review.includes('C2, D2, E2'))
+        } else if (id.startsWith('F22-')) {
+          assert.ok(review.includes('MATCH uses the first exact match. A missing key cancels'))
+          assert.ok(review.includes('INDEX selects one numeric cell by position'))
+          assert.ok(review.includes('XLOOKUP in F2 uses the first exact match. A missing key returns 0.'))
+          assert.ok(review.includes('Text keys: D2'))
+          assert.ok(review.includes('Read-only inputs: B2:B5, C2:C5, C2:C4, A2:A4'))
+          assert.ok(review.includes('E2, F2, G2'))
+        } else if (id.startsWith('F20-') || id.startsWith('F21-')) {
+          if (id.startsWith('F21-')) {
+            assert.ok(review.includes('AVERAGEIF, AVERAGEIFS, MINIFS, MAXIFS'))
+            assert.ok(review.includes('An average with no matches cancels the calculation'))
+            assert.ok(!review.includes('No matches return zero'))
+          } else {
+            assert.ok(review.includes('SUMIF, COUNTIF, SUMIFS, COUNTIFS'))
+            assert.ok(review.includes('No matches return zero'))
+          }
+          assert.ok(review.includes('Criteria like "007" compare as numbers'))
+          assert.ok(review.includes('Text inputs: D2'))
+          assert.ok(review.includes('Read-only inputs: A2:A5, B2:B5, C2:C5'))
+          assert.ok(review.includes('E2, F2, G2, H2, I2'))
+        } else if (id.startsWith('F18-') || id.startsWith('F19-')) {
+          assert.equal(review.includes('Text keys: C2'), id.startsWith('F19-'))
+          assert.equal(review.includes('ignore ASCII case'), id.startsWith('F19-'))
+          assert.ok(review.includes('MATCH and VLOOKUP'))
+          assert.ok(review.includes('Read-only inputs: A2:A5, A2:B5'))
+          assert.ok(review.includes('D2, E2, F2'))
+        } else if (id.startsWith('F15-') || id.startsWith('F17-')) {
+          if (id.startsWith('F17-')) assert.ok(review.includes('Orders[Amount] (A2:A4)'))
+          assert.match(review, /Read-only inputs: A2:A4/)
+          assert.match(review, /1,024 cells per range/)
+          assert.match(review, /Updates these formula cells together in this view: C2\./)
+        } else assert.match(review, id.startsWith('F13-') ? /C2, D2, E2/ : /B2, C2, D2/)
+        assert.match(review, /100,000 steps/)
+      } else await menu.selectOption({ label: 'Book.' + entry })
     }
-    const confirm = button(target.button ? 'Run once' : 'Calculate this cell once')
+    const confirm = button(target.button ? 'Run once' : chain ? 'Calculate chain once' : 'Calculate this cell once')
     await confirm.waitFor()
     assert.ok((await page.getByLabel('Manual Excel macros').innerText()).includes('Book.' + entry))
     assert.equal(requests.length, count)
@@ -260,7 +356,13 @@ try {
         id === 'B5-plain' || id === 'F5-zero' || id === 'B6-partial' || id === 'F6-ordinary' ||
         id === 'B7-ordinary' || id === 'F7-10' || id === 'B8-cents' || id === 'F8-seven' ||
         id === 'B9-cents' || id === 'F9-four' || id === 'B10-leap-jan31' || id === 'F10-leap-span' ||
-        id === 'B11-system-1904' || id === 'F11-system-1904') {
+        id === 'B11-system-1904' || id === 'F11-system-1904' || id === 'B12-cents' || id === 'F12-boundary' || id === 'B13-ordinary' || id === 'F13-ordinary' ||
+        id === 'B14-ordinary' || id === 'B15-ordinary' || id === 'F14-ordinary' || id === 'F15-ordinary' || id === 'F16-ordinary' ||
+        id === 'B16-ordinary' || id === 'F17-ordinary' || id === 'B17-ordinary' || id === 'F18-ordinary' ||
+        id === 'B18-ordinary' || id === 'F19-ordinary' || id === 'B19-ordinary' || id === 'F20-ordinary' ||
+        id === 'B20-ordinary' || id === 'F21-ordinary' || id === 'B21-ordinary' || id === 'F22-no-discount' ||
+        id === 'B22-ordinary' || id === 'F23-ordinary' || id === 'B23-ordinary' || id === 'F24-ordinary' ||
+        id === 'B24-ordinary' || id === 'F25-ordinary') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()
@@ -273,21 +375,57 @@ try {
       await checkCells(id, input)
       assert.equal(await confirm.count(), 0)
       if (target.button) await button('Review macro for ' + target.button).click()
+      else if (chain) await button('Review formula chain').click()
       else await menu.selectOption({ label: 'Book.' + entry })
       count++
     }
+    const viewsBefore = observationsPath ? (await observedView())?.seq ?? 0 : 0
     await confirm.click()
-    await button('Reset to saved values').waitFor()
+    try {
+      await button('Reset to saved values').waitFor()
+    } catch (error) {
+      const status = await page.getByLabel('Manual Excel macros').getByRole('status').textContent()
+      throw new Error(id + ' failed to apply: ' + status, { cause: error })
+    }
     assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
-    await checkCells(id, expected)
+    const observation = { id, inputSha256, data: await checkCells(id, expected) }
+    if (observationsPath) Object.assign(observation, await typedSheets(id, viewsBefore))
+    if (id === 'F17-ordinary') {
+      // Recalculating C2, beside the table, must leave it available.
+      await button('Review formula chain').click()
+      const again = button('Calculate chain once')
+      await again.waitFor()
+      assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
+      await again.click()
+      await page.getByRole('status').filter({ hasText: 'Run complete.' }).waitFor()
+      assert.deepEqual(requests.slice(count), ['HEAD', 'GET', 'HEAD', 'GET'])
+      await checkCells(id, expected)
+    }
+    if (lines) {
+      await page.getByRole('tab', { name: lines.name, exact: true }).click()
+      await grid.getByRole('gridcell').filter({ hasText: 'B2, value 2' }).waitFor({ state: 'attached' })
+      observation.lines = await checkCells(id, lines.expected)
+    }
     await button('Reset to saved values').click()
+    if (lines) {
+      await grid.getByRole('gridcell').filter({ hasText: 'A2, value -2' }).waitFor({ state: 'attached' })
+      await checkCells(id, lines.input)
+      await page.getByRole('tab', { name: 'Data', exact: true }).click()
+      await grid.getByRole('gridcell').filter({ hasText: 'C2, value -1' }).waitFor({ state: 'attached' })
+    }
     await checkCells(id, input)
+    observations.push(observation)
     console.log('Verified', id)
   }
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
+  assert.equal(observations.length, workflows.length)
+  if (observationsPath) writeFileSync(observationsPath, JSON.stringify({
+    schema: 1, browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), cases: observations,
+  }) + '\n', { flag: 'wx' })
   console.log('Passed button, UDF, shape, Sub, reset, preflight cancellation, source change, opt-out, copy restrictions, signed, locked, automatic and original bytes')
 } catch (error) {
+  console.error('macro status', await page?.getByLabel('Manual Excel macros').getByRole('status').allTextContents())
   console.error('selection', await page?.locator('[role="gridcell"][aria-selected="true"]').allTextContents())
   console.error((await page?.locator('body').innerText())?.slice(0, 700), requests)
   throw error

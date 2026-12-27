@@ -1,11 +1,15 @@
 import { currencyLiteral, fromNumber } from './currency'
 import { LIMIT, ParamMode, Syntax, Tag } from './syntax'
+import { InputOp, type RangeInputs } from './rangeInputs'
 import { Kind, numberKind, scalar } from './scalars'
 
 export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
+export enum CollectionOp { Count, Item, Add, Remove }
 export enum ArrayOp { Read, Write, Lower, Upper }
+// Flags of an Assign that moves a rectangle instead of one scalar.
+export enum Transfer { None, Load, Store, Copy }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
@@ -19,6 +23,9 @@ export interface Adapter {
   // Return a positive closed operation ID and append only the arguments.
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void,
     capture: number, reference: (node: number) => number): number
+  // Turn a bound range read into one that also keeps its rectangle for a
+  // transfer. Return zero for any other operation.
+  transfer(op: number): number
 }
 
 // Validate reachable procedures before dispatch, including dead branches. Every
@@ -30,6 +37,11 @@ export class Program {
   readonly slot: Int32Array
   // Array operations name a declaration. Its slot selects frame-local storage.
   readonly array: Int32Array
+  // Local, Set, Each and each bound operation point to a Collection declaration.
+  readonly collection: Int32Array
+  // One plus the argument position of the Range parameter that a parameter,
+  // Each or bound read uses. The flags of a read hold its InputOp.
+  readonly input: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
   readonly begin: Int32Array
@@ -49,9 +61,11 @@ export class Program {
   private proc = 0
   private variables = 0
   private elements = 0
-  private hasArrays = false
+  private hasIndexedLocals = false
+  private hasInputs = false
   private last = 0
-  constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter) {
+  constructor(readonly s: Syntax, readonly pure: boolean, private readonly adapter?: Adapter,
+    readonly inputs?: RangeInputs) {
     const table = () => s.words(LIMIT.nodes + 1)
     this.reachable = table()
     this.queue = table()
@@ -59,6 +73,8 @@ export class Program {
     this.count = table()
     this.slot = table()
     this.array = table()
+    this.collection = table()
+    this.input = table()
     this.callee = table()
     this.member = table()
     this.begin = table()
@@ -93,7 +109,7 @@ export class Program {
   private declare(id: number) {
     const s = this.s, t = s.a[id]
     if (s.tag[id] === Tag.Local && s.c[id]) {
-      this.hasArrays = true
+      this.hasIndexedLocals = true
       this.array[id] = id
     }
     if (this.array[id] && s.tag[s.c[id]] === Tag.Dimension) {
@@ -113,10 +129,17 @@ export class Program {
     this.declarations[this.variables] = id
     this.slot[id] = this.variables
     this.locals[id] = scalar(s.word(id === this.proc ? s.c[id] : s.b[id]))
-    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
+    if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'collection') {
+      this.hasIndexedLocals = true
+      this.collection[id] = id
+    } else if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
       // Range locals have no scalar representation. Only a bound Each
       // provides coordinates, and only inside its lexical body.
-      if (!this.adapter || this.pure) s.fail('Unsupported', 'range variable', t)
+      if (!this.hasInputs && (!this.adapter || this.pure)) s.fail('Unsupported', 'range variable', t)
+    } else if (s.tag[id] === Tag.Parameter && s.word(s.b[id]) === 'range') {
+      // Only a formula chain supplies snapshots.
+      if (!this.pure || !this.inputs) s.fail('Unsupported', 'range parameter', t)
+      this.hasInputs = true
     } else if (!this.locals[id]) s.fail('Unsupported', 'scalar type', t)
   }
   // The positive magnitude of the smallest Long is a Double in isolation.
@@ -162,6 +185,8 @@ export class Program {
     const s = this.s
     let param = s.b[proc], values = 0
     for (let i = 0; i < count; i++, param = s.next[param]) {
+      // A Range parameter is always required, so this finds every one.
+      if (s.word(s.b[param]) === 'range') s.fail('Unsupported', 'range argument', s.token[this.args[i]])
       if (s.flags[param] !== ParamMode.ByRef) {
         this.args[values++] = this.args[i]
         continue
@@ -170,7 +195,7 @@ export class Program {
       s.spend(t)
       const local = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(t) : 0
       const decl = this.declarations[local]
-      if (!local || this.array[decl] || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
+      if (!local || this.collection[decl] || this.array[decl] || (s.tag[decl] !== Tag.Local && s.tag[decl] !== Tag.Parameter))
         s.fail('Unsupported', 'ByRef argument', t)
       if (this.locals[decl] !== scalar(s.word(s.b[param]))) s.fail('Unsupported', 'ByRef type', t)
       this.slot[arg] = local
@@ -185,16 +210,22 @@ export class Program {
   bind(module: number, name: string) {
     const s = this.s
     let entry = 0
+    // A formula chain may have several public roots sharing helpers.
+    // Index signatures once and bind only newly reachable procedures.
+    const start = this.end
     for (let p = s.first; p; p = s.next[s.jump[p]]) {
       const t = s.a[p]
-      if (this.resolve(t) !== p || this.reserved(s.word(t)))
+      s.spend(t)
+      if (!start && (this.resolve(t) !== p || this.reserved(s.word(t))))
         s.fail('Unsupported', 'ambiguous procedure', t)
       if (s.mod[t] === module && s.word(t) === name.toLowerCase() && !s.flags[p]) entry = p
       for (let a = s.b[p]; a; a = s.next[a]) {
         s.spend(s.token[a])
         if (p === entry && s.flags[a] === ParamMode.ByRef) s.fail('Unsupported', 'ByRef entry', s.token[a])
-        if (s.flags[a] !== ParamMode.Optional) this.required[p]++
-        this.params[p]++
+        if (!start) {
+          if (s.flags[a] !== ParamMode.Optional) this.required[p]++
+          this.params[p]++
+        }
       }
       if (this.params[p] > this.args.length) s.fail('Limit', 'parameters', t)
     }
@@ -203,15 +234,17 @@ export class Program {
     // Unrelated button procedures may use the workbook even when the
     // selected function is pure. Validate every branch of every callee.
     this.enqueue(entry)
-    for (let cursor = 0; cursor < this.end; cursor++) {
+    for (let cursor = start; cursor < this.end; cursor++) {
       const p = this.queue[cursor]
       this.proc = p
       this.variables = 0
       this.elements = 0
-      this.hasArrays = false
+      this.hasIndexedLocals = false
+      this.hasInputs = false
       if (s.c[p]) this.declare(p)
-      for (let a = s.b[p]; a; a = s.next[a]) {
+      for (let a = s.b[p], position = 1; a; a = s.next[a], position++) {
         this.declare(a)
+        if (s.word(s.b[a]) === 'range') this.input[a] = position
         if (s.c[a]) this.checkDefault(a)
       }
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) {
@@ -240,7 +273,12 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
-    if (tag === Tag.ReDim || tag === Tag.Erase) {
+    if (tag === Tag.CollectionSet) {
+      const slot = this.local(s.a[i]), decl = this.collection[this.declarations[slot]]
+      if (!decl) s.fail('Unsupported', 'collection target', s.a[i])
+      if (this.traversals[slot]) s.fail('Unsupported', 'collection in use', s.a[i])
+      this.collection[i] = decl
+    } else if (tag === Tag.ReDim || tag === Tag.Erase) {
       const slot = this.local(s.a[i]), decl = this.array[this.declarations[slot]]
       if (!decl || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
         s.fail('Unsupported', tag === Tag.ReDim ? 'ReDim target' : 'Erase target', s.a[i])
@@ -254,38 +292,66 @@ export class Program {
       }
     } else if (tag === Tag.Each) {
       const variable = this.local(s.token[s.a[i]]), decl = this.declarations[variable]
-      if (s.tag[decl] !== Tag.Local || this.array[decl] || this.iterators[variable])
+      if (s.tag[decl] !== Tag.Local || this.array[decl] || this.collection[decl] || this.iterators[variable])
         s.fail('Unsupported', 'For Each variable', t)
       this.slot[i] = variable
       const source = s.b[i]
       if (this.locals[decl] === Kind.Variant) {
         const slot = s.tag[source] === Tag.Name && !s.flags[source] ? this.local(s.token[source]) : 0
-        const array = this.array[this.declarations[slot]]
-        if (!array) s.fail('Unsupported', 'For Each source', t)
-        this.array[i] = array
+        const sourceDecl = this.declarations[slot]
+        if (this.collection[sourceDecl]) this.collection[i] = sourceDecl
+        else if (this.array[sourceDecl]) this.array[i] = sourceDecl
+        else s.fail('Unsupported', 'For Each source', t)
         this.traversals[slot]++
-      } else if (!this.locals[decl]) this.expression(i, source)
-      else s.fail('Unsupported', 'For Each variable', t)
+      } else if (!this.locals[decl]) {
+        this.input[i] = this.snapshot(source)
+        if (!this.input[i]) this.expression(i, source)
+      } else s.fail('Unsupported', 'For Each variable', t)
       this.iterators[variable] = i
     } else if (tag === Tag.Next) {
-      const start = s.a[i], array = this.array[start]
+      const start = s.a[i], source = this.array[start] || this.collection[start]
       this.iterators[this.slot[start]] = 0
-      if (array) this.traversals[this.slot[array]]--
+      if (source) this.traversals[this.slot[source]]--
     } else if (tag === Tag.With) {
       this.expression(i, s.a[i])
     } else if (tag === Tag.Assign) {
-      const lhs = s.a[i]
+      const lhs = s.a[i], rhs = s.b[i]
+      if (s.tag[lhs] === Tag.Member) {
+        const source = this.matrix(rhs)
+        if (source) {
+          // The array is named, never evaluated. Only the range is bound.
+          this.expression(i, lhs, true)
+          if (!this.member[lhs]) s.fail('Unsupported', 'array value', s.token[rhs])
+          this.array[i] = source
+          s.flags[i] = Transfer.Store
+          return
+        }
+      }
       // A function on the right may update an index through ByRef. Finish
       // computing the value before resolving the indexed destination.
-      this.expression(i, s.b[i])
+      this.expression(i, rhs)
       if (s.tag[lhs] === Tag.Name) {
+        const target = this.matrix(lhs), op = this.transfer(rhs)
+        if (target && op && s.tag[s.c[target]] === Tag.Dynamic) {
+          if (this.traversals[this.slot[target]]) s.fail('Unsupported', 'array in use', t)
+          this.member[rhs] = op
+          this.array[i] = target
+          s.flags[i] = Transfer.Load
+          return
+        }
         this.slot[i] = this.local(s.token[lhs])
         if (!this.slot[i] || this.array[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'assignment', t)
+        if (this.collection[this.declarations[this.slot[i]]]) s.fail('Unsupported', 'collection assignment', t)
         this.locals[i] = this.locals[this.declarations[this.slot[i]]]
         if (!this.locals[i]) s.fail('Unsupported', 'range value', t)
       } else {
         this.expression(i, lhs, true)
         if (this.array[lhs]) this.locals[i] = this.locals[this.array[lhs]]
+        const op = this.member[lhs] ? this.transfer(rhs) : 0
+        if (op) {
+          this.member[rhs] = op
+          s.flags[i] = Transfer.Copy
+        }
       }
     } else if (tag === Tag.For) {
       const init = s.a[i]
@@ -310,12 +376,84 @@ export class Program {
       this.expression(i, s.a[i])
     }
   }
+  private transfer(node: number) {
+    return this.member[node] ? this.adapter?.transfer(this.member[node]) ?? 0 : 0
+  }
+  // The declaration of a bare local Variant array that can hold two
+  // dimensions. The rank of a dynamic array is known only at run time.
+  private matrix(node: number) {
+    const s = this.s
+    if (!this.hasIndexedLocals || s.tag[node] !== Tag.Name || s.flags[node]) return 0
+    const decl = this.array[this.declarations[this.local(s.token[node])]], shape = s.c[decl]
+    return decl && this.locals[decl] === Kind.Variant && (s.tag[shape] === Tag.Dynamic || s.next[shape]) ? decl : 0
+  }
   private reference(node: number) {
     const s = this.s
     if (s.tag[node] === Tag.WithRef) return s.a[node]
     if (s.tag[node] !== Tag.Name || s.flags[node]) return 0
     const slot = this.local(s.token[node])
     return slot && !this.locals[this.declarations[slot]] ? this.iterators[slot] : 0
+  }
+  // The bare variable a node names, or zero.
+  private bare(node: number) {
+    return this.s.tag[node] === Tag.Name && !this.s.flags[node] ? this.local(this.s.token[node]) : 0
+  }
+  private snapshot(node: number) {
+    return this.hasInputs ? this.input[this.declarations[this.bare(node)]] : 0
+  }
+  // Bind one complete read of a Range parameter or of its For Each cell.
+  // Anything else stays unbound, so a Range is never a value or a target.
+  private read(id: number, argument: (id: number) => void) {
+    const s = this.s, name = s.word(s.token[id]), base = s.a[id]
+    const value = name === 'value' || name === 'value2'
+    const bound = (input: number, op: InputOp) => {
+      this.input[id] = input
+      s.flags[id] = op
+      return true
+    }
+    const slot = this.bare(base)
+    if (slot) {
+      const input = this.input[this.declarations[slot]], each = this.input[this.iterators[slot]]
+      if (input && value) return bound(input, InputOp.Single)
+      if (input && name === 'count') return bound(input, InputOp.Count)
+      if (!each || !value) return false
+      this.slot[id] = slot
+      return bound(each, InputOp.Current)
+    }
+    if (s.tag[base] === Tag.Member && name === 'count') {
+      const input = this.snapshot(s.a[base]), axis = s.word(s.token[base])
+      if (input && axis === 'rows') return bound(input, InputOp.Rows)
+      if (input && axis === 'columns') return bound(input, InputOp.Columns)
+    } else if (s.tag[base] === Tag.Call && value) {
+      const target = s.a[base], row = s.b[base], col = s.next[row]
+      if (s.tag[target] !== Tag.Member || s.word(s.token[target]) !== 'cells' || !row || !col || s.next[col]) return false
+      const input = this.snapshot(s.a[target])
+      if (!input) return false
+      argument(row)
+      argument(col)
+      return bound(input, InputOp.Cell)
+    }
+    return false
+  }
+  // Flags of a Number, Unary or Binary node hold 1 for an Integer. On other
+  // nodes they mean something else.
+  isInteger(id: number) {
+    const tag = this.s.tag[id]
+    return (tag === Tag.Number || tag === Tag.Unary || tag === Tag.Binary) && this.s.flags[id] === 1
+  }
+  // An unsuffixed literal up to 32767 is an Integer, and so is + - * of two
+  // Integers. Operands precede their operator in postorder. A larger literal
+  // is a Long, which makes every enclosing operation a Long.
+  private markInteger(id: number) {
+    const s = this.s, tag = s.tag[id]
+    if (tag === Tag.Number) {
+      const raw = s.raw(s.token[id])
+      s.flags[id] = Number(numberKind(raw) === Kind.Long && Number(raw) <= 32767)
+    } else if (tag === Tag.Unary || tag === Tag.Binary) {
+      const op = s.word(s.token[id])
+      if (op === '+' || op === '-' || op === '*')
+        s.flags[id] = Number(this.isInteger(s.a[id]) && (tag === Tag.Unary || this.isInteger(s.b[id])))
+    }
   }
   private expression(stmt: number, root: number, write = false) {
     const { s, todo, args } = this
@@ -328,6 +466,7 @@ export class Program {
         if (this.last) this.after[this.last] = -id
         else this.begin[stmt] = -id
         this.last = -id
+        this.markInteger(-id)
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
@@ -347,16 +486,33 @@ export class Program {
       } else if (tag === Tag.Binary || tag === Tag.Unary) {
         argument(s.a[id])
         if (tag === Tag.Binary) argument(s.b[id])
+      } else if (this.hasInputs && tag === Tag.Member && !invoke && !(write && id === root) && this.read(id, argument)) {
+        s.spend(t)
       } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name) {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name
-        const local = simple && (tag === Tag.Name || this.hasArrays) ? this.local(nt) : 0
+        const local = simple && (tag === Tag.Name || this.hasIndexedLocals) ? this.local(nt) : 0
         const array = local && this.array[this.declarations[local]]
         const proc = simple && this.resolve(nt)
         const store = write && id === root
+        // A bare name followed by an index is the default Item member.
+        // No adapter dispatch, aliases or arbitrary property chains.
+        const receiver = simple ? target : s.tag[target] === Tag.Member ? s.a[target] : 0
+        const owner = simple ? local : this.hasIndexedLocals && s.tag[receiver] === Tag.Name ? this.local(s.token[receiver]) : 0
+        const collection = owner && this.collection[this.declarations[owner]]
         if (store && tag === Tag.Call && !array) s.fail('Unsupported', 'indexed assignment', nt)
-        if (array) {
+        if (collection) {
+          if (s.flags[receiver] || store || (simple && tag !== Tag.Call)) s.fail('Unsupported', 'collection value', nt)
+          if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
+          this.collection[id] = collection
+          if (!invoke && !simple && name === 'count' && tag === Tag.Member) s.flags[id] = CollectionOp.Count
+          else if (!invoke && (simple || name === 'item') && count === 1) s.flags[id] = CollectionOp.Item
+          else if (invoke && !simple && ((name === 'add' && (count === 1 || count === 2)) || (name === 'remove' && count === 1))) {
+            if (this.traversals[owner]) s.fail('Unsupported', 'collection in use', nt)
+            s.flags[id] = name === 'add' ? CollectionOp.Add : CollectionOp.Remove
+          } else s.fail('Unsupported', 'collection member', nt)
+        } else if (array) {
           if (store && this.traversals[local]) s.fail('Unsupported', 'array in use', nt)
           if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
           for (let a = s.b[id]; a; a = s.next[a]) argument(a)

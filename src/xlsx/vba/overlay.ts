@@ -1,15 +1,23 @@
 import { isDateFormat } from '../../charts/dates'
 import { isDateNumberStyle } from '../dateNumberFormat'
+import { isClockSensitive } from '../view/values'
 import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
-import { DATE_CELL, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { eligible } from './admission'
+import { planChain } from './chain'
+import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
 export type Overlay = ReadonlyMap<string, Change>
+export interface ProcedureChoice { index: number; name: string; fn: boolean; rangeArgs?: readonly boolean[] }
 export interface Invocation { name: string; args: Value[]; cell?: Address }
+// Some built-ins supported by the reviewed chain are absent from the
+// general formula engine. Never offer those names as direct VBA calls.
+const builtin = (id: string) => id === 'SUMPRODUCT' || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
+  aggregateKinds.some(fn => fn.toUpperCase() === id) || roundingKinds.some(fn => fn.toUpperCase() === id) ||
+  summaryKinds.some(fn => fn.toUpperCase() === id)
 const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
 const size = (value: Value) => typeof value === 'string' ? new TextEncoder().encode(value).length : 8
 function requireValid(valid: unknown): asserts valid {
@@ -23,6 +31,17 @@ function budget(valid: boolean) {
 // workbook gives it another code. The parser caps a code at 255 units.
 const dated = (style: XlsxCell['style']) => !!style && (isDateNumberStyle({ numFmtId: style.numFmtId }) ||
   isDateFormat(style.formatCode, 'all'))
+// Find compares displayed text. Withhold custom formats that can hide or
+// decorate text, even if a particular section might leave it unchanged.
+function textFormat(style: XlsxCell['style']) {
+  if (!style) return false
+  const code = style.formatCode
+  // Built-in accounting formats can pad text without an authored code.
+  if (code === undefined) return (style.numFmtId >= 41 && style.numFmtId <= 44) || style.numFmtId >= 164
+  // A fourth section can hide text even without @. Counting quoted or
+  // escaped separators too is conservative. Codes are capped at 255 units.
+  return code !== '@' && (code.includes('@') || code.split(';').length >= 4)
+}
 // Year, month and day tokens with plain separators, in a Gregorian English
 // locale. Every other date, time or calendar format is refused.
 const wholeDay = (style: XlsxCell['style']) => {
@@ -36,10 +55,14 @@ const wholeDay = (style: XlsxCell['style']) => {
 export class WorkbookSnapshot {
   private readonly cells = new Map<string, XlsxCell>()
   private readonly dates = new Set<string>()
+  private readonly ranges: ReturnType<typeof admittedRanges>
+  private readonly tables: ReturnType<typeof admittedTables>
+  private readonly headers = new Set<string>()
   readonly date1904: boolean
   constructor(readonly doc: XlsxDocument) {
     // New cells take the default style.
     requireValid(eligible(doc) && !dated(doc.cellStyles?.[0]))
+    this.ranges = admittedRanges(doc)
     this.date1904 = doc.semantics?.dateSystem === '1904'
     let bytes = 0, rows = 0
     for (const [sheet, ws] of doc.sheets.entries()) {
@@ -62,6 +85,30 @@ export class WorkbookSnapshot {
         }
       }
     }
+    // A header is part of the schema. Never grant table access based on
+    // a formula cache, stale metadata or an edited public table descriptor.
+    const tables = admittedTables(doc)
+    this.tables = tables.every(({ first, columns }) => columns.every((title, i) => {
+      const cell = this.cells.get(key({ ...first, col: first.col + i }))
+      return cell?.value === title && !cell.valueIsError && cell.formula === undefined
+    })) ? tables : []
+    for (const { first, columns } of this.tables) {
+      for (let i = 0; i < columns.length; i++) this.headers.add(key({ ...first, col: first.col + i }))
+    }
+  }
+  // Match the worker's edge guard across runs. Never infer that an edit
+  // adjacent to a table did or did not resize it in Excel.
+  private currentTables(overlay: Overlay) {
+    if (!overlay.size) return this.tables
+    return this.tables.filter(({ first, last }) => {
+      for (const [id, { sheet, row, col }] of overlay) {
+        // Recalculating an existing formula cannot grow a table.
+        if (this.cells.get(id)?.formula !== undefined) continue
+        if (first.sheet === sheet && ((row === last.row + 1 && col >= first.col && col <= last.col) ||
+            (col === last.col + 1 && row >= first.row && row <= last.row))) return false
+      }
+      return true
+    })
   }
   // A date cell can hold text, a Boolean or nothing. Any number must be a
   // whole day of the workbook's date system.
@@ -74,7 +121,7 @@ export class WorkbookSnapshot {
     const source = this.cells.get(key(cell))?.formula
     if (!source || source.length > 8192) return
     const match = /^=?([a-z][a-z0-9_]*)\((.*)\)$/i.exec(source)
-    if (!match || match[1].length > 255 || Object.prototype.hasOwnProperty.call(FUNCTIONS, match[1].toUpperCase()) ||
+    if (!match || match[1].length > 255 || builtin(match[1].toUpperCase()) ||
         this.doc.definedNames?.some(n => n.name.toUpperCase() === match[1].toUpperCase())) return
     const args: Value[] = []
     const token = /\s*("(?:[^"]|"")*"|true|false|[+-]?\d+(?:\.\d+)?|\$?[a-z]{1,3}\$?[1-9]\d{0,6})\s*(,|$)/iy
@@ -102,6 +149,164 @@ export class WorkbookSnapshot {
     return { name: match[1], args, cell }
   }
 
+  hasFormula(cell: Address) {
+    return this.cells.get(key(cell))?.formula !== undefined
+  }
+
+  // Resolve input cells from the current view. Follow formula text even
+  // when an older run left a numeric value or the saved cache was an error.
+  reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[]) {
+    if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
+    const names = admittedSheetNames(this.doc), tables = this.currentTables(overlay)
+    // Match ASCII case without conflating different Unicode sheet names.
+    const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
+    const sheets = new Map(names?.map((name, i) => [fold(name), i]))
+    const { cells, externalInputs = [], tableInputs = [] } = planChain(target, cell => {
+      const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
+      if (!source && !change) return
+      if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
+        throw new Error('MacroUnsupportedError (volatile formula)')
+      return {
+        value: change ? change.value : source!.value, formula: source?.formula,
+        error: source?.valueIsError, date: this.dates.has(id),
+        writtenText: source?.formula === undefined && typeof change?.value === 'string',
+      }
+    }, name => {
+      const id = name.toUpperCase()
+      if (name.length > 255 || builtin(id) ||
+          this.doc.definedNames?.some(n => n.name.toUpperCase() === id)) return
+      const matches = choices.filter(c => c.fn && c.name.toUpperCase() === id)
+      return matches.length === 1 ? matches[0].index : undefined
+    }, (name, sheet) => {
+      const id = name.toUpperCase()
+      return this.ranges.find(r => r.first.sheet === sheet && r.name === id)
+    }, (module, name, index) => {
+      const id = name.toUpperCase()
+      return !!choices.find(c => c.fn && c.index === module && c.name.toUpperCase() === id)?.rangeArgs?.[index]
+    }, name => sheets.get(fold(name)), (name, column) => {
+      const table = tables.find(t => fold(t.name) === fold(name))
+      if (!table) return
+      const index = table.columns.findIndex(c => fold(c) === fold(column))
+      if (index < 0) return
+      const col = table.first.col + index
+      return { first: { ...table.first, row: table.first.row + 1, col }, last: { ...table.last, col } }
+    })
+    const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
+    const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
+    const address = (cell: Address) => cross
+      ? "'" + names![cell.sheet].replace(/'/g, "''") + "'!" + local(cell)
+      : local(cell)
+    // Use the shorter exact list of horizontal or vertical spans. Never
+    // include gaps or combine references from different sheets.
+    const spans = (axis: 'row' | 'col') => {
+      const fixed = axis === 'row' ? 'col' : 'row'
+      const sorted = [...externalInputs].sort((a, b) => a.sheet - b.sheet || a[fixed] - b[fixed] || a[axis] - b[axis])
+      const result: string[] = []
+      for (let i = 0; i < sorted.length; i++) {
+        const first = sorted[i]
+        while (i + 1 < sorted.length && sorted[i + 1].sheet === first.sheet &&
+          sorted[i + 1][fixed] === first[fixed] && sorted[i + 1][axis] === sorted[i][axis] + 1) i++
+        result.push(address(first) + (first === sorted[i] ? '' : ':' + local(sorted[i])))
+      }
+      return result
+    }
+    const vertical = spans('row'), horizontal = spans('col')
+    const references = vertical.length <= horizontal.length ? vertical : horizontal
+    const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
+    const summaries = new Set<string>()
+    const rounding = new Map<string, Set<string>>()
+    const aggregates = new Set<string>(), products = new Set<string>()
+    let hasTextLookup = false, hasIndex = false
+    const xlookups: { cell: string; fallback?: number }[] = []
+    const functions = new Map<string, { module: number; name: string }>()
+    for (const { cell, ops } of cells) for (const op of ops) {
+      if (op.kind === 'range') {
+        const first = address(op.first)
+        inputs.add(local(op.first) === local(op.last) ? first : first + ':' + local(op.last))
+      }
+      if (op.kind === 'lookupText') {
+        hasTextLookup = true
+        if (op.cell) textKeys.add(address(op.cell))
+      }
+      if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
+      if (op.kind === 'summary') summaries.add(op.fn.toUpperCase())
+      if (op.kind === 'rounding') {
+        const fn = op.fn.toUpperCase()
+        if (!rounding.has(fn)) rounding.set(fn, new Set())
+        rounding.get(fn)!.add(address(cell))
+      }
+      if (op.kind === 'sumproduct') products.add(address(cell))
+      if (op.kind === 'index') hasIndex = true
+      if (op.kind === 'xlookup') xlookups.push({ cell: address(cell), fallback: op.fallback })
+      if (op.kind === 'aggregate') aggregates.add(op.fn.toUpperCase())
+      if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
+    }
+    const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
+    return {
+      addresses: cells.map(({ cell }) => address(cell)),
+      summaries: [...summaries],
+      rounding: [...rounding].map(([fn, cells]) => ({ fn, cells: [...cells] })),
+      inputs: [...inputs], references, products: [...products], aggregates: [...aggregates], lookups: [...lookups], hasIndex, xlookups, hasTextLookup, textKeys: [...textKeys],
+      tableInputs: tableInputs.map(({ name, column, first, last }) =>
+        name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
+      functions: [...functions.values()],
+      encode(w: Wire) {
+        w.write(cells.length)
+        for (const { ops } of cells) {
+          w.write(ops.length)
+          for (const op of ops) {
+            switch (op.kind) {
+              case 'number': w.write(ChainOp.Number); w.scalar(op.value); break
+              case 'lookupText': w.write(ChainOp.LookupText); w.string(op.value, 255); break
+              case 'ref': w.write(ChainOp.Ref); w.write(op.index); break
+              case 'range':
+                w.write(ChainOp.Range)
+                w.write(op.last.row - op.first.row + 1)
+                w.write(op.last.col - op.first.col + 1)
+                break
+              case 'match': w.write(ChainOp.Match); break
+              case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
+              case 'ignored': w.write(ChainOp.Ignored); break
+              case 'summary': w.write(ChainOp.Summary); w.write(summaryKinds.indexOf(op.fn)); w.write(op.argc); break
+              case 'rounding': w.write(ChainOp.Rounding); w.write(roundingKinds.indexOf(op.fn)); break
+              case 'sumproduct': w.write(ChainOp.SumProduct); w.write(op.argc); break
+              case 'index': w.write(ChainOp.Index); w.write(op.argc); break
+              case 'xlookup': w.write(ChainOp.XLookup); w.scalar(op.fallback ?? null); break
+              case 'aggregate':
+                w.write(ChainOp.Aggregate)
+                w.write(aggregateKinds.indexOf(op.fn))
+                w.write(op.argc)
+                break
+              case 'call':
+                w.write(ChainOp.Call)
+                w.write(op.module)
+                w.string(op.name, 255)
+                w.write(op.argc)
+                break
+              case '+': w.write(op.final ? ChainOp.FinalAdd : ChainOp.Add); break
+              case '-': w.write(op.final ? ChainOp.FinalSubtract : ChainOp.Subtract); break
+              default: w.write(binary[op.kind])
+            }
+          }
+        }
+      },
+      // The worker cannot designate a write target. Only the numeric
+      // vector matching this exact review can update this overlay.
+      accept: (w: Wire) => {
+        requireValid(w.uint() === cells.length)
+        const next = new Map(overlay)
+        for (const { cell } of cells) {
+          const value = w.value()
+          requireValid(typeof value === 'number' && this.hasFormula(cell))
+          next.set(key(cell), { ...cell, value })
+        }
+        w.done()
+        this.combine(next)
+        return { overlay: next, messages: [] as string[] }
+      },
+    }
+  }
+
   // The workbook with the overlay applied, one map per sheet. Accepting and
   // encoding share these limits and date checks so an accepted overlay can always be sent.
   private combine(overlay: Overlay) {
@@ -113,24 +318,35 @@ export class WorkbookSnapshot {
       }
     }
     for (const [id, change] of overlay) {
+      requireValid(!this.headers.has(id))
       this.checkDate(id, change.value)
       sheets[change.sheet].set(id, change)
     }
+    // Optional sections use ASCII, so each code unit occupies one byte.
     let bytes = 8, count = 0
+    const tables = this.currentTables(overlay)
+    if (tables.length) bytes += 8
+    for (const { name, columns } of tables) {
+      bytes += 24 + name.length
+      for (const title of columns) bytes += 4 + title.length
+    }
+    if (this.ranges.length) bytes += 4
+    for (const { name } of this.ranges) bytes += 24 + name.length
     for (const [index, cells] of sheets.entries()) {
       bytes += 8 + size(this.doc.sheets[index].name)
       count += cells.size
       for (const { value } of cells.values()) bytes += 20 + size(value)
     }
     budget(count <= 10000 && bytes <= 2097152)
-    return sheets
+    return { sheets, tables }
   }
 
   encode(w: Wire, overlay: Overlay, active: number) {
     requireValid(this.doc.sheets[active])
-    const sheets = this.combine(overlay)
+    const { sheets, tables } = this.combine(overlay)
     w.write(sheets.length)
-    w.write(active)
+    const fallback = this.doc.cellStyles?.[0]
+    w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0))
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
       w.write(cells.size)
@@ -140,11 +356,38 @@ export class WorkbookSnapshot {
         // The cell remains read-only even though a subsequent Sub can read it.
         const formula = source?.formula !== undefined
         const unavailable = !overlay.has(id) && (source?.valueIsError || (formula && source.value == null))
-        const state = unavailable ? 2 : formula ? 1 : 0
+        const state = unavailable ? 2 : formula || this.headers.has(id) ? 1 : 0
         w.write(change.row + 1)
         w.write(change.col + 1)
-        w.write(this.dates.has(id) ? state | DATE_CELL : state)
+        // Admitted dates have no text decoration (at most a plain ;@).
+        const format = this.dates.has(id) ? DATE_CELL : textFormat(source?.style ?? fallback) ? FORMATTED_TEXT : 0
+        const written = !state && overlay.has(id) && typeof change.value === 'string'
+        w.write(state | format | (written ? WRITTEN_TEXT : 0))
         w.scalar(state === 2 ? null : change.value)
+      }
+    }
+    if (tables.length) {
+      w.write(TABLES)
+      w.write(tables.length)
+      for (const { name, first, last, columns } of tables) {
+        w.write(first.sheet)
+        w.string(name, 64)
+        w.write(first.row + 1)
+        w.write(first.col + 1)
+        w.write(last.row + 1)
+        w.write(last.col + 1)
+        for (const title of columns) w.string(title, 64)
+      }
+    }
+    if (this.ranges.length) {
+      w.write(this.ranges.length)
+      for (const { name, first, last } of this.ranges) {
+        w.write(first.sheet)
+        w.string(name, 64)
+        w.write(first.row + 1)
+        w.write(first.col + 1)
+        w.write(last.row + 1)
+        w.write(last.col + 1)
       }
     }
   }

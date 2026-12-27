@@ -139,7 +139,7 @@ describe('StageA: native decimal ROUND/INT/0^0/MOD', () => {
     expect(evaluateFormula('ROUND(-1.5, 0)')).toBe(-2)
     expect(evaluateFormula('ROUND(2.5, 0)')).toBe(3)
   })
-  it('INT truncates the actual value without premature 15-digit rounding', () => {
+  it('INT distinguishes truncated literals from computed inputs', () => {
     expect(evaluateFormula('INT(1.999999999999999)')).toBe(1)
     expect(evaluateFormula('INT(2.1)')).toBe(2)
     expect(evaluateFormula('INT(-3.7)')).toBe(-4)
@@ -269,7 +269,8 @@ describe('StageA: NATIVE-BOUNDARIES.json verified rows (implemented constructs o
     expect(evaluateFormula('1.999999999999999=2')).toBe(false)
     expect(evaluateFormula('1.000000000000001=1')).toBe(true)
     expect(evaluateFormula('0.1+0.2=0.3')).toBe(true)
-    expect(Math.abs(evaluateFormula('(0.1+0.2)-0.3') as number - 5.551115123125783e-17)).toBeLessThan(1e-30)
+    expect(evaluateFormula('(0.1+0.2)-0.3')).toBe(0)
+    expect(Math.abs(evaluateFormula('((0.1+0.2)-0.3)') as number - 5.551115123125783e-17)).toBeLessThan(1e-30)
   })
   it('numeric-text grammar: currency and thousands separators; percent in COUNT/SUM', () => {
     expect(evaluateFormula('COUNT("10%")')).toBe(1)

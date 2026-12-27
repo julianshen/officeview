@@ -1159,7 +1159,7 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 ## Current coverage
 
-**Word (.docx)** — paragraphs and runs (bold/italic/underline/strike/size/color/highlight), alignment incl. justify, indents, spacing, line spacing, page size and margins, section breaks, pagination, hyperlinks, embedded images (inline **and** floating/anchored, incl. `behindDoc`), tables (spans, vertical merges across rows *and* page breaks, shading, borders, per-row heights, `w:vAlign`, repeating header rows), headers/footers on every page with live `PAGE`/`NUMPAGES` fields, `w:titlePg` first-page variants, and list numbering (decimal, bullet, alphabetic, roman, nested levels) with hanging indents.
+**Word (.docx)** — paragraphs and runs (bold/italic/underline/strike/size/color/highlight), alignment incl. justify, indents, spacing, line spacing, page size and margins, section breaks, pagination, hyperlinks, embedded images (inline **and** floating/anchored, incl. `behindDoc`), tables (spans, vertical merges across rows *and* page breaks, shading, borders, per-row heights, `w:vAlign`, repeating header rows), headers/footers on every page with live `PAGE`/`NUMPAGES` fields, `w:titlePg` first-page variants, and list numbering (decimal, bullet, alphabetic, roman, nested levels) with hanging indents. Chinese and Japanese text follows Word's line rules, each by its setting: lines end between characters but not before a closing mark or after an opening one (`w:kinsoku`), one closing mark may stand past the right margin (`w:overflowPunct`), a quarter-em gap separates it from Latin letters and digits (`w:autoSpaceDE`, `w:autoSpaceDN`), and seven East Asian font families (PMingLiU, MingLiU, Microsoft JhengHei, Microsoft YaHei, SimSun, MS Gothic, MS Mincho) get Word's taller line; others, such as DFKai-SB, do not yet. No first or last line of a paragraph stands alone on a page (`w:widowControl`). A line's room counts its first-line or hanging indent. RTF (`\widctlpar`, `\nowidctlpar`) and ODT (`fo:widows`, `fo:orphans`, `style:text-autospace`, `style:punctuation-wrap`, `style:line-break`) set the same rules. Not covered: the paragraph's language (the marks are those of Traditional Chinese, Simplified Chinese and Japanese together), a document's own lists of marks (`w:noLineBreaksBefore`, `w:noLineBreaksAfter`), Korean line breaking, spreading a justified line between Chinese characters, `w:keepNext` and `w:keepLines`.
 
 **Excel (.xlsx)** — sheets, shared and inline strings, numbers/booleans, styles (fonts, fills, borders, number formats incl. percent, thousands, date serials), custom column widths and row heights, and merged cells painted across their full range with interior gridlines masked out. Charts (see [Charts](#charts)), line, column and win/loss sparklines (see [Sparklines](#sparklines)), table and pivot table styles, slicers and timelines (see [Tables](#tables)) and conditional formatting (see [Conditional formatting](#conditional-formatting)) are drawn in place. In the interactive viewer, pivot tables, slicers and timelines can be changed (see [Changing pivot tables](#changing-pivot-tables)).
 
@@ -1197,9 +1197,183 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 
 - Choose **Choose a macro** and select a public standard-module Sub without parameters, or click a supported bound shape or button. You can click any visible part of a bound shape, even across frozen panes or after resizing rows and columns. Check the workbook, sheet and procedure, then choose **Run once**.
 - For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
+- For a numeric output that depends on a custom formula, select the output, choose **Choose a macro**, then **Review formula chain**. Check the worksheet, cells, functions and limits before choosing **Calculate chain once**. If C2 is `A2*B2`, D2 is `AddFee(C2)` and E2 is `SUM(C2:D2)`, confirming E2 updates C2, D2 and E2 together. A failure keeps the previous view. Nothing else recalculates.
 - Changes are private to the current view. Applying or resetting results preserves the sheet, selection, zoom and scroll position, including at the edges of a small viewer. Other formulas and charts may be stale. **Reset to saved values**, closing the view or revoking opt-in discards changes. Printing is disabled while changes are visible. The original file is unchanged.
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
+
+**Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
+
+```vb
+Sub PostBatch()
+    Dim n As Long
+    Dim cell As Range
+    Dim total As Currency
+    n = Range("A1").CurrentRegion.Rows.Count - 1
+    If n > 0 Then
+        For Each cell In Range("A1").Offset(1, 0).Resize(n, 1)
+            total = total + CCur(cell.Value2)
+        Next cell
+    End If
+    Range("C2").Value2 = total
+End Sub
+```
+
+`Offset(rows, columns)` moves a rectangle and `Resize(rows, columns)` changes its size from the top left. Both arguments must be Longs. Sizes must be positive. Use `.Count`, `.Rows.Count` or `.Columns.Count` to measure a result. Every step must stay inside the worksheet.
+
+`ActiveSheet.UsedRange` spans the recorded cells and view edits, including cleared cells. An empty sheet returns A1. This can differ from desktop Excel's historical formatting extent. `CurrentRegion` starts at one occupied cell and grows to blank boundaries, including diagonal neighbors. Regions and iterations are limited to 4,096 cells. Ambiguous blank text and unavailable values stop region discovery. Reset discards all edits.
+
+**Find a record and the last used row.** This button procedure marks a matching order in column B. The order codes in A2:A5 and the search key in C2 are printable ASCII text. If no order matches, the earlier edit to E2 is discarded too.
+
+```vb
+Sub DispatchOrder()
+    Range("E2").Value = Cells(Rows.Count, 1).End(xlUp).Row
+    With Range("A2:A5").Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)
+        .Offset(0, 1).Value = "Sent"
+    End With
+End Sub
+```
+
+`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run.
+
+Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
+
+**Summarizing a range.** A confirmed procedure can write `Range("B2").Value2 = WorksheetFunction.Average(Range("A2:A5"))`. A reviewed formula chain can pass `AVERAGE(A2:A5)`, `MIN(A2:A5)`, `MAX(A2:A5)` and `COUNT(A2:A5)` to a local function. The review lists the statistics and input ranges.
+
+For example, a range containing 0, a blank, the label `pending` and 10 has two numbers. Its average is 5, minimum is 0 and maximum is 10. Saved text (including numeric strings), blanks and Booleans are skipped. With no numbers, MIN, MAX and COUNT return zero. AVERAGE cancels the entire run.
+
+- Pass 1–30 ranges, each up to 1,024 cells. Shapes can differ. Repeated cells count each time. Scalar arguments and expressions in place of ranges are unsupported.
+- Date-formatted cells, unavailable values and errors stop the calculation, even for COUNT. Text entered by a Sub also stops it because Excel may convert the entry. This includes an empty string. Use `ClearContents` for a blank, or reset to the saved state.
+- All four worksheet methods return `Double`. Use a Double variable for the result, including Count. Deploy the viewer and worker together for protocol v5.
+
+**Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
+
+| Worksheet function | Rule | 12.345 at 2 places | −12.341 at 2 places |
+| --- | --- | ---: | ---: |
+| `ROUND` | Nearest, ties away from zero | 12.35 | −12.34 |
+| `ROUNDUP` | Away from zero | 12.35 | −12.35 |
+| `ROUNDDOWN` | Toward zero | 12.34 | −12.34 |
+
+Use two numeric arguments. The number of places must be an integer from −15 to 15. Negative places round to the left of the decimal point. Worksheet functions return a Double. For example, `WorksheetFunction.Round(2.5, 0)` returns 3, while VBA `Round(2.5@, 0)` rounds the Currency tie to even and returns 2. The three worksheet functions first round the amount to 15 significant digits. For example, `ROUNDUP(0.1+0.2,1)` returns 0.3, `ROUNDDOWN(4.35*100,0)` returns 435 and `ROUND(4.35*100,-1)` returns 440.
+
+In reviewed formula chains, a final ungrouped addition or subtraction can cancel a tiny floating-point remainder. For example, `(0.1+0.2)-0.3` returns zero. Parentheses around the entire subtraction preserve the remainder. Calculated cells retain full binary64 precision for later references and for view-only results. A cell displaying 0.3 can hold 0.30000000000000004. See the [Excel comparison](validation/vba-native/2026-12-27/V3.md) for examples and limits.
+
+Ordinary workbook recalculation also keeps intermediate binary64 values. The public formula result and displayed cell model retain 15 significant digits. Both calculation paths shorten typed decimal constants to 15 significant digits, apply worksheet rounding rules and compare numeric criteria at 15 digits. Exact lookups still compare the underlying numbers. For example, when A1 contains `0.1+0.2`, `COUNTIF(A1,0.3)` counts one match while `MATCH(0.3,A1:A1,0)` finds none. See the [Excel controls](validation/vba-native/2026-12-27/V4.md).
+
+Run `bun run test:excel:precision` to compare the ordinary formula evaluator with 8,027 recorded numeric results from Excel for Mac and replay 24 earlier controls. The default check runs offline. The [precision report](validation/vba-native/2026-12-27/V5.md) describes the separate opt-in Excel capture and its limits.
+
+**Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
+
+```vb
+Sub PostAverages()
+    Range("C2").Value2 = WorksheetFunction.SumProduct(Range("A2:A5"), Range("B2:B5"))
+    Range("D2").Value2 = Range("C2").Value2 / WorksheetFunction.Sum(Range("B2:B5"))
+End Sub
+```
+
+For a reviewed formula chain, use `=SUMPRODUCT(A2:A5,B2:B5)` in C2 and `=C2/SUM(B2:B5)` in D2. Select an output that calls a local VBA function, for example `=Settle(C2,D2)` in E2. Review the input ranges and calculation cells before confirming. The built-in `SUMPRODUCT` takes precedence over a VBA function with that name.
+
+- Procedures accept 2–30 ranges for `SumProduct` and one for `Sum`. Both return `Double`. Formula chains accept 1–30 ranges for `SUMPRODUCT`.
+- Use equally shaped rectangles of up to 1,024 numeric cells each. Blank, text, Boolean, error and date-formatted cells in a product range cancel the calculation, even at zero weight. Array expressions and implicit conversions are unsupported.
+- The chain's 2,048 operations include packing each input range. A simple `=MyFunction(SUMPRODUCT(A1:A1022,B1:B1022))` uses the entire budget. Summing the weights and dividing takes additional operations.
+
+**Conditional calculations.** A confirmed procedure can use `WorksheetFunction.SumIf`, `CountIf`, `SumIfs` and `CountIfs`. In this example column A holds regions, B amounts, C payment status and D2 the selected region. The button totals positive paid amounts for that region.
+
+```vb
+Sub PostPaid()
+    Range("G2").Value2 = WorksheetFunction.SumIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")
+End Sub
+```
+
+A reviewed formula chain can use `SUMIFS(B2:B5,A2:A5,D2,C2:C5,"Paid",B2:B5,">0")` alongside a local VBA function. The review lists the functions, input ranges and cells supplying text criteria. All conditions must match at the same position.
+
+The same two workflows support `AVERAGEIF`, `AVERAGEIFS`, `MINIFS` and `MAXIFS`. For example, `AVERAGEIF(A2:A5,D2,B2:B5)` gives the average amount in the selected region. To find the smallest paid amount there, a button can use this procedure.
+
+```vb
+Sub MinimumPaid()
+    Range("G2").Value2 = WorksheetFunction.MinIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid")
+End Sub
+```
+
+A matching zero counts toward an average. If no rows match, an average cancels the entire run with a division-by-zero error. Sums, counts, minimums and maximums return zero for an empty match. Formula calls to these eight functions use the built-ins even if a workbook has a VBA function with the same name.
+
+Use up to eight conditions with equally shaped ranges of up to 1,024 cells each. Values to sum, average or compare for a minimum or maximum must be numeric. Each criteria range must contain either all numbers or all plain text. Numeric comparisons support `=`, `<>`, `<`, `>`, `<=` and `>=`. A criterion like `"007"` means the number 7. For identifier lookups that preserve leading zeros, use exact `MATCH` or `VLOOKUP`. Text equality and inequality ignore ASCII case and preserve spaces. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Blanks, errors, dates, Booleans, mixed ranges and ambiguous criteria such as `"1/2"` stop the calculation. Deploy the viewer and worker together.
+
+**Exact lookups by number or text.** A reviewed formula chain can use `MATCH(C2,A2:A5,0)` to get a one-based position and `VLOOKUP(C2,A2:B5,2,FALSE)` to get the price alongside the first matching key. The review lists the lookup functions, ranges and cells supplying text keys. The chain must contain a local VBA function. A confirmed procedure can use the same operations through `WorksheetFunction`, optionally prefixed by `Application.`.
+
+```vb
+Sub LookupPrice()
+    Dim pos As Long
+    pos = WorksheetFunction.Match(Range("C2").Value2, Range("A2:A5"), 0)
+    Range("D2").Value = pos
+    Range("E2").Value2 = WorksheetFunction.VLookup(Range("C2").Value2, Range("A2:B5"), 2, False)
+End Sub
+```
+
+- For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
+- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
+- For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
+- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, rounding, range statistics, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
+
+**Selecting a price and discount.** Suppose column C holds product codes, B holds prices and A holds discounts. D2 contains the requested code. A reviewed formula chain can use `INDEX(B2:B5,MATCH(D2,C2:C5,0))` to find the price and `XLOOKUP(D2,C2:C4,A2:A4,0)` to look left for a discount. Only the first three products qualify for discounts. A missing discount returns zero. A missing product cancels the calculation. A button can do the same work.
+
+```vb
+Sub LookupPrice()
+    Range("E2").Value2 = WorksheetFunction.Index(Range("B2:B5"), WorksheetFunction.Match(Range("D2").Value2, Range("C2:C5"), 0))
+    Range("F2").Value2 = WorksheetFunction.XLookup(Range("D2").Value2, Range("C2:C4"), Range("A2:A4"), 0, 0, 1)
+End Sub
+```
+
+- `INDEX(range, row, column)` selects one numeric value from a numeric rectangle. Positions start at one and must be whole numbers within the rectangle. You can omit the column for a single-column range.
+- `XLOOKUP(key, keys, results)` searches a single row or column from the start. The first exact match wins. Results must be numeric and have the same shape as the keys. You can append a numeric literal for a missing key, then mode `0` and search direction `1` in order. The review shows the fallback for each call. Other errors still cancel the calculation.
+- Both vectors count toward the 2,048-operation limit in a reviewed chain. A simple two-vector lookup feeding one VBA function fits up to 1,021 pairs. Extra formulas or calls leave room for fewer pairs.
+
+**Excel tables.** To copy order amounts into a second column, use the saved column names. The following procedure works with a fixed table called `Orders` on the `Data` sheet.
+
+```vb
+Sub PostOrders()
+    With Worksheets("Data")
+        .ListObjects("Orders").ListColumns("Posted").DataBodyRange.Value2 = .ListObjects("Orders").ListColumns("Amount").DataBodyRange.Value2
+    End With
+End Sub
+```
+
+Use a literal table name on `ActiveSheet` or `Worksheets(...)`. Read `ListRows.Count`, `ListColumns.Count`, `HeaderRowRange`, `Range` or `DataBodyRange`. For a single column, use `ListColumns("Amount")` or `ListColumns(1)` before `Range` or `DataBodyRange`. Admitted headers stay read-only even through a cell address. Edits immediately below or to the right make the affected table unavailable for further lookups until reset. The viewer never resizes, sorts or filters a table.
+
+In **Review formula chain**, check the table column and its resolved cells before confirming. Both `SUM(Orders[Amount])` and a function such as `NetDeposits(Orders[Amount],B2)` can use a single data column. Row selectors, totals, escaped headers and multi-column references are unsupported.
+
+Use one header row and at least one data row. The workbook limit is 64 tables and 512 columns in total. Table names follow the fixed-name spelling rules below. Column headers must match saved text exactly and use 1–64 printable ASCII characters without leading or trailing spaces, brackets, apostrophes, `#` or `@`. An unsupported or ambiguous table withholds table access throughout the workbook. This includes calculated column definitions, active filters, sort metadata, totals, insert rows and query tables. Deploy the viewer and worker together. Older workers reject procedure requests containing table metadata.
+
+**Fixed named ranges.** A confirmed procedure can use `Range("Deposits")` to read or update a named rectangle. A reviewed chain can total it with `SUM(Deposits)` and use a named single cell in `Fee(B2,FeeRate)`. The VBA function receives the numeric value. The name must refer to an absolute address such as `Data!$A$2:$A$4` on the selected worksheet or the worksheet specified by the procedure.
+
+Defined names at workbook or worksheet scope must be unique across the workbook, ignoring case. Use up to 64 ASCII letters, digits or underscores, starting with a letter or underscore. Cell-like names, hidden names, table collisions, relative addresses, computed definitions and external references are unsupported. More than 256 definitions, including print areas, disables named ranges for these actions. Deploy the viewer and worker together. Older workers reject procedure requests containing names.
+
+A formula chain follows A1 references within the workbook through their formulas and uses current view values for numeric inputs. It supports decimal literals, parentheses, unary minus, `+`, `-`, `*`, `/`, `SUM` of cell references and rectangles, and calls to unambiguous local functions with numeric results. Worksheet calls require explicit `ByVal` parameters. The worker checks every reachable helper for purity and denies workbook access.
+
+**Cross-sheet calculations.** A formula such as `=LineTotal('Order Lines'!A2:A3)` can use a read-only range on another visible sheet. Each line can in turn use a price from `Data!A2`. Unqualified references inside a formula use that formula’s own sheet. Review the sheet-qualified outputs, numeric inputs from other sheets and range arguments before confirming. Reset restores saved values on all sheets together.
+
+Use single quotes for sheet names containing spaces or resembling addresses, and double any embedded apostrophe, as in `'Buyer''s Costs'!B2`. Qualify a rectangle only once. Use unqualified fixed names on the sheet where they are defined. External workbooks and references spanning a series of sheets are unsupported. If any sheet identity is unverified or a name contains invisible control characters or non-ASCII spaces, cross-sheet calculations are unavailable for that workbook.
+
+A chain allows up to 128 formula cells, 2,048 operations after range expansion, 32 worksheet calls and 64 arguments per call. Formula text is limited to 8,192 characters per cell and 65,536 in total, with a combined nesting depth of 32. All calls share one worker and budget. Cycles, missing or nonnumeric inputs, volatile formulas, precision as displayed and external references are unsupported. A chain refuses a final Currency call in any cell if rounding it to 15 significant digits would lose precision. The direct one-cell action retains its existing numeric precision.
+
+**Read-only range arguments.** For a formula such as `=NetDeposits(A2:A4,B2)`, select the formula cell and choose **Review formula chain**. Check the input rectangle and formula cells, then choose **Calculate chain once**. Even a single cell passed as a Range needs this review. This example subtracts the fee once from the sum of the deposits.
+
+```vb
+Function NetDeposits(ByVal items As Range, ByVal fee As Currency) As Currency
+    Dim cell As Range
+    Dim total As Currency
+    For Each cell In items
+        total = total + CCur(cell.Value2)
+    Next cell
+    NetDeposits = total - fee
+End Function
+```
+
+Use a single-sheet A1 rectangle, fixed name or table column with up to 1,024 numeric cells. Each cell counts toward the chain’s 2,048 operations. Blank, text, Boolean and date-formatted inputs are unsupported in these rectangles. The function receives a snapshot in row order and can read `.Count`, `.Rows.Count`, `.Columns.Count` and `.Cells(row, column).Value2` using one-based Long indices. A single cell also supports `.Value` and `.Value2`. Both properties read the raw number, including in currency-formatted cells. Use `CCur(cell.Value2)` to round an amount to four decimal places. Whole numbers within the signed 32-bit range are Longs, so Long arithmetic can overflow. Other values are Doubles.
+
+The range cannot be modified, passed to another procedure or used to access the rest of the workbook. Deploy the viewer and worker together.
+
+In a VBA expression made entirely of unsuffixed whole-number literals up to 32767, unary signs and `+`, `-` or `*`, each intermediate result must fit −32768 through 32767. For example, [Microsoft’s overflow example](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/overflow-error-6) fails at `2000 * 365` even when assigned to a Long. To compute 730000, first assign 2000 to a Long variable and multiply that variable by 365. The viewer still does not support `As Integer` declarations or the `&` Long suffix.
 
 Block `Select Case` evaluates its selector once. It accepts Long, Double, Currency, Date, Boolean or binary text comparisons. Each `Case` can list literals separated by commas. Numeric tests also accept signed values, inclusive ranges such as `10 To 19`, and comparisons such as `Is >= 20`. The first match wins. A final `Case Else` is optional. Without a match or fallback, execution continues after `End Select`. Each block requires at least one ordinary clause. Date tests accept single dates, comparisons and inclusive date ranges. Mixed text, Boolean, date and numeric tests, computed test expressions and implicit conversions are unsupported. Long values can widen to Double or Currency. Every branch is checked for prohibited operations, including branches the selector skips.
 
@@ -1228,6 +1402,46 @@ Local helpers and direct worksheet functions can omit trailing arguments. For ex
 Local helpers can update a caller’s scalar variables through required `ByRef` parameters. For example, a payment button can use `Call ApplyCap(balance, paid, cap)` to update both `balance` and `paid`. In a helper declaration, `amount As Currency` defaults to `ByRef amount As Currency`. Use `ByVal` for a private copy. Passing a variable twice shares one value, and forwarding it to another helper preserves that link.
 
 Use a bare local or parameter of the exact declared type for each reference. Use `Call` for a Sub with reference parameters. Cells, function results, expressions, parenthesized variables and missing arguments cannot be references. Worksheet function entry parameters must explicitly use `ByVal`. Those functions can call pure helpers with references to their own local variables.
+
+To transform a rectangular batch, read multiple cells into a dynamic `Variant` array. Both dimensions start at 1. This button copies prices and calculates line totals in the adjacent columns.
+
+```vb
+Sub ScaleRows()
+    Dim data() As Variant
+    Dim r As Long
+    data = Range("A2:B4").Value2
+    For r = 1 To UBound(data, 1)
+        data(r, 2) = data(r, 1) * data(r, 2)
+    Next r
+    Range("C2:D4").Value2 = data
+End Sub
+```
+
+Use `.Value` for supported date cells or `.Value2` for their numeric serials. Use `Dim data() As Variant` for reads. A scalar `Variant` cannot hold a rectangle. A single-cell read is a scalar and cannot replace an array. Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` preserve the original values even where the rectangles overlap. A single value still fills the destination.
+
+Array and rectangle writes require an exact shape match. OfficeView refuses truncation or padding. A transfer can read up to 4,096 cells within the array budget. All writes share the limit of 1,000 distinct cells per run. A protected cell, unsupported value or limit failure cancels the entire action. Dependent formulas can remain stale.
+
+Use a local `Collection` when a procedure or direct worksheet function needs an ordered list of scalar values. This function removes a cancelled charge by key, then totals the remaining charges.
+
+```vb
+Function NetCharges(ByVal amount As Currency, ByVal fee As Currency) As Currency
+    Dim charges As New Collection
+    Dim entry As Variant
+    charges.Add amount, "base"
+    charges.Add 10@, "cancelled"
+    Call charges.Add(fee, "service")
+    charges.Remove "cancelled"
+    For Each entry In charges
+        NetCharges = NetCharges + entry
+    Next entry
+End Function
+```
+
+Read `charges.Count` without parentheses. Read an item with `charges.Item("base")` or `charges(1)`. Positions start at 1 and close up after removal. Keys are optional and unique, with ASCII letters, digits, underscores and hyphens. Start with a letter and use at most 64 characters. Lookup ignores ASCII case. Duplicate keys, missing keys and invalid positions cancel the action.
+
+You can also declare `Dim charges As Collection` and initialize it with `Set charges = New Collection`. Repeating that assignment starts an empty list. `Set charges = Nothing` releases the items. With `As New`, the next use starts empty again. Otherwise you must initialize the collection again. `New` and `Nothing` are reserved.
+
+A collection holds up to 1,024 items, with 4,096 live items across calls. Key searches scan the list and count toward the work budget, so keyed lists may reach the step limit sooner. Each read or iteration copies the value. You can change the loop variable, but cannot change its source during traversal. Use a bare local receiver. Object aliases, collection arguments and results, nested collections, indexed writes, named arguments and insertion before or after another item are unsupported.
 
 Use fixed local arrays for batch calculations and pricing tables. For example, `Dim cash(-1 To 1, 1 To 2) As Currency` holds three rows and two columns. Loop from `LBound(cash)` to `UBound(cash)` for rows and from `LBound(cash, 2)` to `UBound(cash, 2)` for columns. Read or write one element with `cash(i, j)`. Each procedure call starts with fresh elements. For array and cell assignments, the worker computes the value before it evaluates the destination indices. Use separate statements if a helper also changes an index.
 
@@ -1276,6 +1490,8 @@ End Sub
 Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Range`, `Cells` and the current range iterator. Use explicit members such as `.Value2`, `.ClearContents` and `.Rows.Count`. Unqualified `Range` and `Cells` still use the active sheet. Worksheet functions and their helpers cannot access worksheet objects.
 
 OfficeView reads VBA source only. Desktop Office can behave differently. No OS or other application automation, external files or network, ActiveX, event handlers, Excel 4.0 macros or server execution. Word and PowerPoint support source inspection only. The Chrome checks in `bun run test:macros` use synthetic workbooks. Native Office parity has not been established.
+
+The [V8 sandbox review](validation/vba-native/2026-12-28/V8.md) covers Chrome, including cancellation after worker startup, malformed replies and the worker response policy. Verify the separate worker asset and its headers in each deployment.
 
 ## Charts
 
@@ -1664,6 +1880,8 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run build` | Type-check + lib build to `dist/` (ESM) |
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
+| `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
+| `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
 | `bun run test:server` | The stream server's tests (`server/`) |
