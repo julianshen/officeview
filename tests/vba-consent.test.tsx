@@ -147,3 +147,12 @@ it('selects through a button only an unambiguous local Sub and withdraws it on n
   expect(twin.queryByText('Run once')).toBeNull()
   expect(twin.getByRole('combobox')).toHaveProperty('value', '')
 })
+
+it('offers a formula function declared As Integer only after project discovery', async () => {
+  const read = vi.fn<ProjectReader>().mockResolvedValue(project(code.replace(/As Double/g, 'As Integer')))
+  const ui = await mount(read)
+  fireEvent.click(ui.getByText('B1 10'))
+  fireEvent.click(ui.getByText('Choose a macro'))
+  expect(await ui.findByRole('option', { name: 'Book.Tax' })).toBeTruthy()
+  expect(ui.queryByText('Run once')).toBeNull()
+})

@@ -7,7 +7,7 @@ import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -91,8 +91,9 @@ export class Excel implements Adapter {
     this.tables = new Tables(s, v, TABLE_NAME)
     this.sheets = input.uint()
     const active = input.uint()
-    this.active = (active & ~DEFAULT_FORMATTED_TEXT) >>> 0
-    this.defaultFormat = active & DEFAULT_FORMATTED_TEXT ? FORMATTED_TEXT : 0
+    this.active = (active & ~(DEFAULT_FORMATTED_TEXT | DEFAULT_CURRENCY)) >>> 0
+    this.defaultFormat = (active & DEFAULT_FORMATTED_TEXT ? FORMATTED_TEXT : 0) |
+      (active & DEFAULT_CURRENCY ? CURRENCY_CELL : 0)
     if (this.sheets > SHEETS_MAX || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
     let total = 0
     for (let i = 0; i < this.sheets; i++) {
@@ -106,9 +107,9 @@ export class Excel implements Adapter {
         if (!row || row > ROWS_MAX || !col || col > COLS_MAX) s.fail('Protection', 'coordinate')
         const id = this.locate(cellKey(i, row, col), 0)
         if (this.flags[id]) s.fail('Protection', 'duplicate cell')
-        const raw = input.uint(), state = (raw & ~(DATE_CELL | FORMATTED_TEXT | WRITTEN_TEXT)) >>> 0
-        this.formats[id] = raw & (DATE_CELL | FORMATTED_TEXT | WRITTEN_TEXT)
-        if (state > 2) s.fail('Protection', 'cell state')
+        const raw = input.uint(), state = (raw & ~(DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT)) >>> 0
+        this.formats[id] = raw & (DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT)
+        if (state > 2 || ((raw & CURRENCY_CELL) && (raw & DATE_CELL))) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
         this.cells[this.materialized++] = id
         this.extend(i, row, col)
@@ -828,6 +829,8 @@ export class Excel implements Adapter {
     const source = FIRST + hit
     if ((this.formats[hit] & DATE_CELL) && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
       return v.put(slot, Kind.Date, v.worksheetDate(v.number(source, t), t), t)
+    if ((this.formats[hit] & CURRENCY_CELL) && !(op & VALUE2) && (v.type[source] === Kind.Double || v.type[source] === Kind.Long))
+      return v.put(slot, Kind.Currency, v.number(source, t), t)
     if (v.type[source] === Kind.Double && (v.value[source] | 0) === v.value[source])
       return v.put(slot, Kind.Long, v.value[source], t)
     return v.copy(slot, source, t)

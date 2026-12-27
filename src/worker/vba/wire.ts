@@ -4,8 +4,10 @@
 export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
-// v5 distinguishes final addition and subtraction from grouped or intermediate arithmetic.
-export const VERSION = 5
+// v6 requires currency format evidence for procedure reads.
+export const VERSION = 6
+export const CURRENCY_CELL = 32
+export const DEFAULT_CURRENCY = 1 << 17
 export const DATE_CELL = 4
 export const FORMATTED_TEXT = 8
 export const WRITTEN_TEXT = 16 // text from an earlier Sub, without Excel entry coercion

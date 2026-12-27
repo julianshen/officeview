@@ -45,7 +45,7 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
     const unit = module.name.toLowerCase()
     if (names.has(unit) || !/^[a-z][a-z0-9_]{0,254}$/.test(unit) || bytes > 1048576) throw new Error('Unsupported module inventory.')
     names.add(unit)
-    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:long|double|currency|boolean|string|variant|date)[ \t]*)?(?:'[^\r\n]*)?$/gim
+    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:integer|long|double|currency|boolean|string|variant|date)[ \t]*)?(?:'[^\r\n]*)?$/gim
     // Mask quoted defaults for discovery only. Parentheses within a string
     // do not close the parameter list. The worker still receives the original.
     const headers = module.text.replace(/"[^"\r\n]*"/g, '""')

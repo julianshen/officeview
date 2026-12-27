@@ -14,9 +14,12 @@ in git history.
 
 - **Interface languages (`locale`, `messages`), experimental and only begun.** `<OfficeDoc>`, `<OfficeFile>` and `useOfficeFile` take a `locale`: `en-US` (the default), `en-GB`, `zh-CN`, `zh-TW`, `zh-HK`, `ja`, `ko`, `de` or `es`. So far only file errors, load notices and loading text are translated; toolbars, menus, dialogs and the slideshow are still in English. The translations are drafts that no native speaker has reviewed. `messages` replaces single texts with the host's own; its ids may change in any release. A language loads on demand, and without these props nothing changes. The document's content, and the numbers and dates in cells, are never affected.
 
-- Added runtime overflow checks for VBA integer literal arithmetic. A failed run discards its pending changes and messages.
+- Added VBA `Integer` declarations, checked arithmetic, `CInt` and `CLng`. Numeric assignments and `ByVal` arguments to Integer and Long now round ties to even and check for overflow. The conversion names are reserved.
+- Excel procedures now read recognized currency cells through `.Value` at four decimal places. Use `.Value2` to keep the stored number. Deploy the viewer and worker together for protocol v6.
 
 - Added optional typed viewer recordings and an offline comparison with owner-supplied Excel VBA results. Missing observations are reported by input and workflow.
+
+- Added an offline comparison and opt-in Excel worksheet capture for 514 results across 198 business inputs. The generated workbook contains no macros.
 
 - Added `bun run test:excel:precision` for offline comparison with a recorded Excel precision grid. An explicit `--excel` option recalculates the generated macro-free workbook on a Mac.
 
@@ -76,7 +79,7 @@ in git history.
 
 - **Excel macro chains** preserve the precision of calculated cells for later formulas, range arguments and view-only results. This corrects calculations that amplify small differences across cells.
 
-- **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together for protocol v5.
+- **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together.
 
 - **Word documents: five layout rules of Chinese and Japanese text (#259).** Each follows its setting and is on when no paragraph or style sets it, as in Word.
   - A line of Chinese or Japanese text ends between characters, not only at spaces, and not before a closing mark (`，。」）`) or after an opening one (`「（`) (`w:kinsoku`). Such lines used to run past the right margin.

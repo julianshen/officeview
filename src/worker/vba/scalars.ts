@@ -1,11 +1,13 @@
-import { checked, fromNumber, product, rounded, toNumber } from './currency'
+import { checked, fromNumber, integerValue, product, rounded, toNumber } from './currency'
 import { checkedDate, dateAdd, dateDiff, datePart, dateSerial } from './dates'
 import { validDateSerial } from './wire'
 import { LIMIT, Syntax } from './syntax'
 
 // Variant is a declaration only. Missing is a private, unreadable slot
-// state, observable only through a bound IsMissing(parameter) call.
-export enum Kind { Empty, Long, Double, String, Boolean, Currency, Variant, Missing, Date }
+// state, observable only through a bound IsMissing(parameter) call. Integer
+// is a declaration too. Its slots hold a Long within the 16-bit range, and the
+// binder decides which operations must stay within it.
+export enum Kind { Empty, Long, Double, String, Boolean, Currency, Variant, Missing, Date, Integer }
 export function numberKind(raw: string) {
   return raw.includes('.') || Number(raw) > 2147483647 ? Kind.Double : Kind.Long
 }
@@ -14,6 +16,7 @@ export function scalar(name: string) {
     case 'date': return Kind.Date
     case 'variant': return Kind.Variant
     case 'currency': return Kind.Currency
+    case 'integer': return Kind.Integer
     case 'long': return Kind.Long
     case 'double': return Kind.Double
     case 'string': return Kind.String
@@ -72,6 +75,10 @@ export class Scalars {
     if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)
     if (kind === Kind.Date) value = checkedDate(this.s, t, value)
     if (kind === Kind.Currency) return this.amount(slot, fromNumber(this.s, t, value), t)
+    if (kind === Kind.Integer) {
+      if (value << 16 >> 16 !== value) this.s.fail('Runtime', 'overflow', t)
+      kind = Kind.Long
+    }
     if (!Number.isFinite(value) || (kind === Kind.Long && (value | 0) !== value)) this.s.fail('Runtime', 'overflow', t)
     this.type[slot] = kind === Kind.Variant ? Kind.Empty : kind
     this.value[slot] = value
@@ -85,11 +92,23 @@ export class Scalars {
     this.type.copyWithin(to, from, end)
     this.units.copyWithin(to, from, end)
   }
+  // Round a number to a whole one, with ties to even.
+  private whole(slot: number, t: number, bits: 16 | 32, feature: string) {
+    switch (this.type[slot]) {
+      case Kind.Long: return this.value[slot]
+      case Kind.Double: return integerValue(this.s, t, this.value[slot], bits)
+      case Kind.Currency: return integerValue(this.s, t, this.units[slot], bits)
+      default: return this.s.fail('Unsupported', feature, t)
+    }
+  }
   copy(to: number, from: number, t: number, required?: Kind) {
     const type = this.type[from]
     if (type === Kind.Missing) this.s.fail('Unsupported', 'missing argument', t)
     if (required === Kind.Variant) required = undefined
     if ((required ?? type) === Kind.Currency) return this.amount(to, this.money(from, t, true), t)
+    if (required === Kind.Integer || required === Kind.Long)
+      return this.put(to, required, this.whole(from, t, required === Kind.Integer ? 16 : 32, 'implicit conversion'), t)
+    if (required === Kind.Double && type === Kind.Currency) return this.put(to, Kind.Double, toNumber(this.s, t, this.units[from]), t)
     if (required !== undefined && type !== required && !(required === Kind.Double && type === Kind.Long))
       this.s.fail('Unsupported', 'implicit conversion', t)
     this.put(to, required ?? type, this.value[from], t)
@@ -213,6 +232,8 @@ export class Scalars {
         return this.put(slot, Kind.Long, datePart(this.s, t, name, arg(0, Kind.Date)), t)
       case 'isempty': return this.put(slot, Kind.Boolean, Number(this.type[slot] === Kind.Empty), t)
       case 'ccur': return this.amount(slot, this.money(slot, t, true), t)
+      case 'cint': return this.put(slot, Kind.Integer, this.whole(slot, t, 16, 'CInt argument'), t)
+      case 'clng': return this.put(slot, Kind.Long, this.whole(slot, t, 32, 'CLng argument'), t)
       case 'round': {
         if (this.type[slot] !== Kind.Currency || (count === 2 && this.type[slot + 1] !== Kind.Long))
           this.s.fail('Unsupported', 'Round arguments', t)

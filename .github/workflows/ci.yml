@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install system libraries for node-canvas
         run: |
@@ -54,7 +54,7 @@ jobs:
           bun-version: 1.4.5
 
       - name: Restore bun dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -101,7 +101,7 @@ jobs:
       # from the cache when the manifest and the pinned hashes are unchanged. The fetch still verifies every file.
       - name: Restore the corpus cache
         id: corpus-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             corpus
@@ -114,7 +114,7 @@ jobs:
       # Saved here, not at the end of the job, so a later test failure does not cost the next run its corpus.
       - name: Save the corpus cache
         if: steps.corpus-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             corpus
@@ -150,7 +150,7 @@ jobs:
         shard: [1, 2]
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install system libraries for node-canvas
         run: |
@@ -163,7 +163,7 @@ jobs:
           bun-version: 1.4.5
 
       - name: Restore bun dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -189,7 +189,7 @@ jobs:
       # from the cache when the manifest and the pinned hashes are unchanged. The fetch still verifies every file.
       - name: Restore the corpus cache
         id: corpus-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             corpus
@@ -202,7 +202,7 @@ jobs:
       # Saved here, not at the end of the job, so a later test failure does not cost the next run its corpus.
       - name: Save the corpus cache
         if: steps.corpus-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             corpus
@@ -225,7 +225,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install system libraries for node-canvas
         run: |
@@ -243,7 +243,7 @@ jobs:
           bun-version: 1.4.5
 
       - name: Restore bun dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -258,7 +258,7 @@ jobs:
       # from the cache when the manifest and the pinned hashes are unchanged. The fetch still verifies every file.
       - name: Restore the corpus cache
         id: corpus-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             corpus
@@ -271,7 +271,7 @@ jobs:
       # Saved here, not at the end of the job, so a later test failure does not cost the next run its corpus.
       - name: Save the corpus cache
         if: steps.corpus-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             corpus
@@ -292,7 +292,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install system libraries for node-canvas
         run: |
@@ -305,7 +305,7 @@ jobs:
           bun-version: 1.4.5
 
       - name: Restore bun dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -326,7 +326,7 @@ jobs:
       # from the cache when the manifest and the pinned hashes are unchanged. The fetch still verifies every file.
       - name: Restore the corpus cache
         id: corpus-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             corpus
@@ -339,7 +339,7 @@ jobs:
       # Saved here, not at the end of the job, so a later test failure does not cost the next run its corpus.
       - name: Save the corpus cache
         if: steps.corpus-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             corpus

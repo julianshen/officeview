@@ -51,6 +51,9 @@ const LATIN_LETTERS: readonly (readonly [number, number])[] = [
 ]
 
 export const isEastAsianBreakable = (cp: number): boolean => cp >= 0x2e80 && (isCommonIdeograph(cp) || inRanges(cp, BREAKABLE))
+/** Text set in a run's East Asian font: the same with Korean, which breaks at its spaces instead. */
+export const isEastAsianScript = (cp: number): boolean =>
+  isEastAsianBreakable(cp) || (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x3130 && cp <= 0x318f) || (cp >= 0xa960 && cp <= 0xa97f) || (cp >= 0xac00 && cp <= 0xd7ff)
 export const isEastAsianLetter = (cp: number): boolean => cp >= 0x3005 && (isCommonIdeograph(cp) || inRanges(cp, LETTERS))
 /** Combining marks (kana voicing marks included), variation selectors and the zero-width joiner: never apart from the character before. */
 export const isAttachedMark = (cp: number): boolean =>
@@ -116,4 +119,28 @@ export function eastAsianUnits(text: string): string[] {
     else units.push(ch)
   }
   return units
+}
+
+/** Marks with no script of their own (quotes, dash, ellipsis, middle dot): East Asian when they stand in such text. */
+const NEUTRAL = new Set([...'‘’“”—…‥·–'])
+
+/**
+ * `text` in stretches of one script, for a run that names a Latin font beside its East Asian one. A mark without a
+ * script goes with the text before it, else with the text after it; an attached mark stays with its character.
+ */
+export function scriptStretches(text: string): { text: string; eastAsian: boolean }[] {
+  const out: { text: string; eastAsian: boolean }[] = []
+  const units = eastAsianUnits(text), of = (unit: string) => isEastAsianScript(unit.codePointAt(0)!)
+  for (let i = 0; i < units.length; i++) {
+    const last = out[out.length - 1]
+    let eastAsian = of(units[i])
+    if (!eastAsian && NEUTRAL.has(units[i])) {
+      let next = i + 1
+      while (next < units.length && NEUTRAL.has(units[next])) next++
+      eastAsian = !!last?.eastAsian || (next < units.length && of(units[next]))
+    }
+    if (last && last.eastAsian === eastAsian) last.text += units[i]
+    else out.push({ text: units[i], eastAsian })
+  }
+  return out
 }
