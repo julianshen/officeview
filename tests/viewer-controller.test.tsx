@@ -18,6 +18,7 @@ import { pageOffsets } from '../src/components/scrollPan'
 import type { DocxDocument } from '../src/docx/types'
 import { docxModel, fakePaintables, mockViewerLayout, type FakePage } from './helpers/paged-viewer'
 import { colName, repeat, xlsxBytes } from './helpers/xlsx-package'
+import { afterTrackingFrame, withTrackingFrames } from './helpers/tracking-frames'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 import type { XlsxDocument } from '../src/xlsx/types'
 
@@ -76,18 +77,6 @@ async function mount(props: Record<string, unknown> = {}): Promise<Mounted> {
   return { ...ui, region: ui.getByRole('region', { name: 'Document viewer' }), c, ref }
 }
 const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-async function withTrackingFrames(ui: RenderResult, check: () => Promise<void>) {
-  // The chrome installs tracking in an effect. Drain its initial frame, then
-  // drive the tracking frames inside act, before goTo's settle deadline.
-  await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT)
-  await frame()
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'Date', 'setTimeout', 'clearTimeout'] })
-  try {
-    await check()
-  } finally {
-    vi.useRealTimers()
-  }
-}
 async function expectNavigation(ui: RenderResult, c: ViewerController, region: HTMLElement, events: ViewerEvent[]) {
   await withTrackingFrames(ui, async () => {
     const move = c.goTo({ page: 1 })
@@ -444,14 +433,15 @@ describe('legacy controller', () => {
     ui.unmount()
   })
 
-  test('goTo', async () => {
+  test('goTo', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
-    const moved = ui.c.goTo({ page: 2 })
-    const result = await moved
-    expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
+    await withTrackingFrames(ui, async () => {
+      const result = await afterTrackingFrame(ui.c.goTo({ page: 2 }))
+      expect(result).toMatchObject({ kind: 'document', page: 2, count: 3, presenting: false })
+      expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
+    })
     await scrollTo(ui.region, ui.region.scrollTop)
     expect(ui.c.where()).toEqual({ kind: 'document', page: 2, count: 3, presenting: false })
-    expect(result).toMatchObject({ kind: 'document', count: 3, presenting: false })
     for (const page of [-1, 3]) expect(await ui.c.goTo({ page })).toMatchObject({ error: 'no-such-page' })
     expect(await ui.c.goTo({ sheet: 'x' })).toMatchObject({ error: 'not-a-spreadsheet' })
     expect(ui.region.scrollTop).toBe(PAD + offsets.top[2])
