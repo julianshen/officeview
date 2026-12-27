@@ -1244,7 +1244,7 @@ For example, a range containing 0, a blank, the label `pending` and 10 has two n
 
 - Pass 1–30 ranges, each up to 1,024 cells. Shapes can differ. Repeated cells count each time. Scalar arguments and expressions in place of ranges are unsupported.
 - Date-formatted cells, unavailable values and errors stop the calculation, even for COUNT. Text entered by a Sub also stops it because Excel may convert the entry. This includes an empty string. Use `ClearContents` for a blank, or reset to the saved state.
-- All four worksheet methods return `Double`. Use a Double variable for the result, including Count. Deploy the viewer and worker together for protocol v4.
+- All four worksheet methods return `Double`. Assigning a result to an Integer or Long rounds it to a whole number. Deploy the viewer and worker together for protocol v6.
 
 **Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
 
@@ -1254,7 +1254,13 @@ For example, a range containing 0, a blank, the label `pending` and 10 has two n
 | `ROUNDUP` | Away from zero | 12.35 | −12.35 |
 | `ROUNDDOWN` | Toward zero | 12.34 | −12.34 |
 
-Use two numeric arguments. The number of places must be an integer from −15 to 15. Negative places round to the left of the decimal point. Worksheet functions return a Double. For example, `WorksheetFunction.Round(2.5, 0)` returns 3, while VBA `Round(2.5@, 0)` rounds the Currency tie to even and returns 2. Within a formula, small floating-point differences can affect directional rounding. Each completed formula cell is normalized to 15 significant digits.
+Use two numeric arguments. The number of places must be an integer from −15 to 15. Negative places round to the left of the decimal point. Worksheet functions return a Double. For example, `WorksheetFunction.Round(2.5, 0)` returns 3, while VBA `Round(2.5@, 0)` rounds the Currency tie to even and returns 2. The three worksheet functions first round the amount to 15 significant digits. For example, `ROUNDUP(0.1+0.2,1)` returns 0.3, `ROUNDDOWN(4.35*100,0)` returns 435 and `ROUND(4.35*100,-1)` returns 440.
+
+In reviewed formula chains, a final ungrouped addition or subtraction can cancel a tiny floating-point remainder. For example, `(0.1+0.2)-0.3` returns zero. Parentheses around the entire subtraction preserve the remainder. Calculated cells retain full binary64 precision for later references and for view-only results. A cell displaying 0.3 can hold 0.30000000000000004. See the [Excel comparison](validation/vba-native/2026-12-27/V3.md) for examples and limits.
+
+Ordinary workbook recalculation also keeps intermediate binary64 values. The public formula result and displayed cell model retain 15 significant digits. Both calculation paths shorten typed decimal constants to 15 significant digits, apply worksheet rounding rules and compare numeric criteria at 15 digits. Exact lookups still compare the underlying numbers. For example, when A1 contains `0.1+0.2`, `COUNTIF(A1,0.3)` counts one match while `MATCH(0.3,A1:A1,0)` finds none. See the [Excel controls](validation/vba-native/2026-12-27/V4.md).
+
+Run `bun run test:excel:precision` to compare the ordinary formula evaluator with 8,027 recorded numeric results from Excel for Mac and replay 24 earlier controls. The default check runs offline. The [precision report](validation/vba-native/2026-12-27/V5.md) describes the separate opt-in Excel capture and its limits.
 
 **Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
 
@@ -1348,7 +1354,7 @@ A formula chain follows A1 references within the workbook through their formulas
 
 Use single quotes for sheet names containing spaces or resembling addresses, and double any embedded apostrophe, as in `'Buyer''s Costs'!B2`. Qualify a rectangle only once. Use unqualified fixed names on the sheet where they are defined. External workbooks and references spanning a series of sheets are unsupported. If any sheet identity is unverified or a name contains invisible control characters or non-ASCII spaces, cross-sheet calculations are unavailable for that workbook.
 
-A chain allows up to 128 formula cells, 2,048 operations after range expansion, 32 worksheet calls and 64 arguments per call. Formula text is limited to 8,192 characters per cell and 65,536 in total, with a combined nesting depth of 32. All calls share one worker and budget. Cycles, missing or nonnumeric inputs, volatile formulas, precision as displayed and external references are unsupported. As in the workbook engine, chain results round to 15 significant digits at each cell boundary. The direct one-cell action retains its existing numeric precision.
+A chain allows up to 128 formula cells, 2,048 operations after range expansion, 32 worksheet calls and 64 arguments per call. Formula text is limited to 8,192 characters per cell and 65,536 in total, with a combined nesting depth of 32. All calls share one worker and budget. Cycles, missing or nonnumeric inputs, volatile formulas, precision as displayed and external references are unsupported. A chain refuses a final Currency call in any cell if rounding it to 15 significant digits would lose precision. The direct one-cell action retains its existing numeric precision.
 
 **Read-only range arguments.** For a formula such as `=NetDeposits(A2:A4,B2)`, select the formula cell and choose **Review formula chain**. Check the input rectangle and formula cells, then choose **Calculate chain once**. Even a single cell passed as a Range needs this review. This example subtracts the fee once from the sum of the deposits.
 
@@ -1367,7 +1373,13 @@ Use a single-sheet A1 rectangle, fixed name or table column with up to 1,024 num
 
 The range cannot be modified, passed to another procedure or used to access the rest of the workbook. Deploy the viewer and worker together.
 
-Block `Select Case` evaluates its selector once. It accepts Long, Double, Currency, Date, Boolean or binary text comparisons. Each `Case` can list literals separated by commas. Numeric tests also accept signed values, inclusive ranges such as `10 To 19`, and comparisons such as `Is >= 20`. The first match wins. A final `Case Else` is optional. Without a match or fallback, execution continues after `End Select`. Each block requires at least one ordinary clause. Date tests accept single dates, comparisons and inclusive date ranges. Mixed text, Boolean, date and numeric tests, computed test expressions and implicit conversions are unsupported. Long values can widen to Double or Currency. Every branch is checked for prohibited operations, including branches the selector skips.
+**Integer arithmetic and conversions.** You can declare local variables, array elements, parameters and function results `As Integer` (−32768 to 32767). Small whole-number literals, Integer variables and `CInt` results retain their 16-bit limit through unary signs, `Abs`, `Int`, `Fix`, addition, subtraction and multiplication. Each intermediate result must fit. For example, [Microsoft’s overflow example](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/overflow-error-6) fails at `2000 * 365` even when assigned to a Long. Use `CLng(2000) * 365` to compute 730000. The `&` Long suffix remains unsupported.
+
+Use [`CInt` or `CLng`](https://learn.microsoft.com/en-us/office/vba/language/concepts/getting-started/type-conversion-functions) for numeric inputs. Both round to the nearest whole number, with ties to even, then check the signed 16-bit or 32-bit range. For example, `CInt(2.5)` gives 2, `CLng(3.5@)` gives 4 and `CInt(32767.5)` overflows. Assignments, function results and `ByVal` parameters follow the same rule, including arguments from worksheet cells. Text, Boolean, Date and Empty do not convert to integers. `ByRef` requires the exact declared type.
+
+Use whole-number operands for loop bounds, steps, array subscripts and cell indices. These positions reject Double and Currency inputs. An Integer loop counter can overflow on the final `Next` after 32767. Use Long for large loops.
+
+Block `Select Case` evaluates its selector once. It accepts Integer, Long, Double, Currency, Date, Boolean or binary text comparisons. Each `Case` can list literals separated by commas. Numeric tests also accept signed values, inclusive ranges such as `10 To 19`, and comparisons such as `Is >= 20`. The first match wins. A final `Case Else` is optional. Without a match or fallback, execution continues after `End Select`. Each block requires at least one ordinary clause. Date tests accept single dates, comparisons and inclusive date ranges. Mixed text, Boolean, date and numeric tests, computed test expressions and implicit conversions are unsupported. Long values can widen to Double or Currency. Every branch is checked for prohibited operations, including branches the selector skips.
 
 For invoice dates, use whole Gregorian days from year 0100 through 9999. This direct worksheet function clips the due date to the last day of a shorter month. For example, an invoice dated January 31, 2024 is due February 29.
 
@@ -1383,13 +1395,15 @@ The macro view accepts built-in date formats 14–17 and simple year, month and 
 
 On a supported date-formatted cell, `.Value` reads a numeric value as a Date and `.Value2` returns the raw Excel serial. Declare a worksheet function parameter as `ByVal issued As Date` to receive a date. Variant and numeric parameters receive the serial. Date inputs and results use the workbook's 1900 or 1904 date system. Existing cell formats stay in place. A General cell shows the serial. The 1900 system excludes serial 60 (the fictitious February 29) and starts at 1. The 1904 system starts at 0. Inside VBA, numeric `CDate` uses whole days from December 30, 1899 regardless of the workbook. Deploy the viewer and worker together. Mismatched protocol versions cancel the action.
 
+In a procedure, `.Value` reads numeric cells with recognized currency formats as four-place Currency amounts. Use [`.Value2`](https://learn.microsoft.com/en-us/office/vba/api/excel.range.value2) to keep the underlying number. This applies to scalar reads, arrays and direct range copies. The [format rules and limits](validation/vba-native/2026-12-28/V10.md) cover selected built-in and custom formats. Formula function arguments still use raw worksheet numbers.
+
 For invoice buttons and fee functions, use `As Currency` for locals, parameters and results. The worker stores signed 64-bit amounts with four decimal places. Use literals such as `19.95@` for exact decimal input. For example, `Round(CCur(Range("A2").Value) * 0.075@, 2)` calculates tax from a numeric worksheet cell. Numeric assignment and `CCur` round the binary input to four places. Multiplication rounds the product to four places. VBA `Round` accepts zero to four places and defaults to zero. Each rounds ties to even.
 
-Currency supports signs, `Abs`, addition, subtraction, multiplication and comparisons with Currency or Long. Convert worksheet numbers explicitly before arithmetic. Every Case literal must be compatible with the selector, even after an earlier match. Mixed Double operations, division, conversion from text and implicit assignment to other declared types are unsupported. Overflow or loss of a ten-thousandth when exporting a result to a worksheet number cancels all changes from that run.
+Currency supports signs, `Abs`, addition, subtraction, multiplication and comparisons with Currency or Long. Convert worksheet numbers explicitly before arithmetic. Every Case literal must be compatible with the selector, even after an earlier match. Mixed Double arithmetic, division and conversion from text are unsupported. Currency can be assigned to Double if the value round-trips to four decimal places. Overflow or loss of a ten-thousandth when exporting a result to a worksheet number cancels all changes from that run.
 
 Use `As Variant` for a local, a parameter or a function result that can hold different scalar types. A Variant starts as `Empty`. Use `IsEmpty(value)` to check it or assign `Empty` to reset it. An Empty worksheet function result is refused. Assigning Empty to a cell clears it in the view.
 
-Local helpers and direct worksheet functions can omit trailing arguments. For example, `Function Fee(ByVal amount As Currency, Optional ByVal rate As Variant) As Currency` can use `IsMissing(rate)` to distinguish an omitted rate from an explicit zero. Check for omission before reading the parameter. A literal default such as `Optional ByVal count As Long = 2` supplies a value when omitted. All optional parameters except Variant require defaults. Named arguments, argument gaps, implicit types, Optional ByRef, ParamArray, array parameters, objects and Null are unsupported. Public Sub entry points still take no arguments. Names such as `Empty`, `IsEmpty`, `IsMissing`, `CCur` and `Round` are reserved.
+Local helpers and direct worksheet functions can omit trailing arguments. For example, `Function Fee(ByVal amount As Currency, Optional ByVal rate As Variant) As Currency` can use `IsMissing(rate)` to distinguish an omitted rate from an explicit zero. Check for omission before reading the parameter. A literal default such as `Optional ByVal count As Long = 2` supplies a value when omitted. All optional parameters except Variant require defaults. Named arguments, argument gaps, implicit types, Optional ByRef, ParamArray, array parameters, objects and Null are unsupported. Public Sub entry points still take no arguments. Names such as `Empty`, `IsEmpty`, `IsMissing`, `CInt`, `CLng`, `CCur` and `Round` are reserved.
 
 Local helpers can update a caller’s scalar variables through required `ByRef` parameters. For example, a payment button can use `Call ApplyCap(balance, paid, cap)` to update both `balance` and `paid`. In a helper declaration, `amount As Currency` defaults to `ByRef amount As Currency`. Use `ByVal` for a private copy. Passing a variable twice shares one value, and forwarding it to another helper preserves that link.
 
@@ -1409,7 +1423,7 @@ Sub ScaleRows()
 End Sub
 ```
 
-Use `.Value` for supported date cells or `.Value2` for their numeric serials. Use `Dim data() As Variant` for reads. A scalar `Variant` cannot hold a rectangle. A single-cell read is a scalar and cannot replace an array. Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` preserve the original values even where the rectangles overlap. A single value still fills the destination.
+Use `.Value` for supported date cells or `.Value2` for their numeric serials. Use `Dim data() As Variant` for reads. A scalar `Variant` cannot hold a rectangle. A single-cell read is a scalar and cannot replace an array. Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` read the original source cells before overwriting them, even where the rectangles overlap. Use `.Value2` on the source to copy raw numbers. A single value still fills the destination.
 
 Array and rectangle writes require an exact shape match. OfficeView refuses truncation or padding. A transfer can read up to 4,096 cells within the array budget. All writes share the limit of 1,000 distinct cells per run. A protected cell, unsupported value or limit failure cancels the entire action. Dependent formulas can remain stale.
 
@@ -1460,7 +1474,7 @@ End Function
 
 Plain `ReDim` resets the elements and can change between one and two dimensions. `ReDim Preserve` can allocate the array initially. After that, it can change only the final upper bound. Growing adds default values. Shrinking discards the removed elements. `Erase` releases a dynamic array or restores a fixed array’s default values without changing its bounds.
 
-Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. Arrays can hold Long, Double, Currency, Date, String, Boolean or Variant values. Use Long indices and dimension numbers. A reversed bound, bad subscript or access before allocation cancels the action. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
+Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. Arrays can hold Integer, Long, Double, Currency, Date, String, Boolean or Variant values. Use Long indices and dimension numbers. A reversed bound, bad subscript or access before allocation cancels the action. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
 
 Use `For Each` with a local `Variant` to visit an allocated array in a confirmed procedure or formula function. For two dimensions the first index advances fastest. The loop copies each element. You can change the copy. Writing, resizing or erasing the array during traversal is unsupported.
 
@@ -1482,6 +1496,8 @@ End Sub
 Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Range`, `Cells` and the current range iterator. Use explicit members such as `.Value2`, `.ClearContents` and `.Rows.Count`. Unqualified `Range` and `Cells` still use the active sheet. Worksheet functions and their helpers cannot access worksheet objects.
 
 OfficeView reads VBA source only. Desktop Office can behave differently. No OS or other application automation, external files or network, ActiveX, event handlers, Excel 4.0 macros or server execution. Word and PowerPoint support source inspection only. The Chrome checks in `bun run test:macros` use synthetic workbooks. Native Office parity has not been established.
+
+The [V8 sandbox review](validation/vba-native/2026-12-28/V8.md) covers Chrome, including cancellation after worker startup, malformed replies and the worker response policy. Verify the separate worker asset and its headers in each deployment.
 
 ## Charts
 
@@ -1871,6 +1887,8 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
+| `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
+| `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
 | `bun run test:server` | The stream server's tests (`server/`) |

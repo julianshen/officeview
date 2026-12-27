@@ -33,19 +33,19 @@
     "id": "roundup-binary-addition",
     "inputs": {},
     "formula": "ROUNDUP(0.1+0.2,1)",
-    "expected": 0.4
+    "expected": 0.3
   },
   {
     "id": "rounddown-binary-product",
     "inputs": {},
     "formula": "ROUNDDOWN(4.35*100,0)",
-    "expected": 434
+    "expected": 435
   },
   {
     "id": "round-half-away-binary-tie",
     "inputs": { "A1": 1.005, "B1": 2.675 },
     "formula": "ROUND(A1,2)+ROUND(B1,2)",
-    "expected": 3.69
+    "expected": 3.6900000000000004
   },
   {
     "id": "round-negative-ties-away",

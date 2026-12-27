@@ -70,3 +70,26 @@ export function toNumber(s: Syntax, t: number, n: bigint): number {
   if (scaled(result) !== n) s.fail('Unsupported', 'numeric precision', t)
   return result
 }
+
+/**
+ * A number as a 16- or 32-bit integer: the nearest whole number, ties to
+ * even, then the range check, so 32767.4 fits an Integer and 32767.5 does
+ * not. A bigint is a Currency amount in ten-thousandths and is rounded
+ * exactly. A number must be finite.
+ */
+export function integerValue(s: Syntax, t: number, value: number | bigint, bits: 16 | 32): number {
+  const limit = 2 ** (bits - 1)
+  let whole: number
+  if (typeof value === 'bigint') {
+    // At most 15 digits, so the quotient is an exact Number.
+    whole = Number(divide(checked(s, t, value), SCALE))
+  } else {
+    if (!Number.isFinite(value)) s.fail('Runtime', 'overflow', t)
+    // Exact: a double of 2^52 or more is already whole.
+    const floor = Math.floor(value), rest = value - floor
+    whole = rest < 0.5 ? floor : rest > 0.5 || floor % 2 !== 0 ? floor + 1 : floor
+  }
+  if (whole < -limit || whole >= limit) s.fail('Runtime', 'overflow', t)
+  // Never negative zero.
+  return whole === 0 ? 0 : whole
+}

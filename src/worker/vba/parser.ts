@@ -1,7 +1,7 @@
 import { lex } from './lexer'
 import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
-const scalar = new Set(['long', 'double', 'string', 'boolean', 'currency', 'variant', 'date'])
+const scalar = new Set(['integer', 'long', 'double', 'string', 'boolean', 'currency', 'variant', 'date'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
 const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop new next not nothing on option optional paramarray preserve private public redim select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {

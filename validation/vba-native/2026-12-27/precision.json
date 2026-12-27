@@ -1,0 +1,150 @@
+{
+  "excel": "16.118.1",
+  "savedSha256": "31d79bd2a6fbc29e7f0ff6c9c854dc2aa6db959d0caf88adf305a78e73e2a804",
+  "results": [
+    {
+      "cell": "A1",
+      "original": "0.1+0.2",
+      "savedFormula": "0.1+0.2",
+      "raw": "0.30000000000000004"
+    },
+    {
+      "cell": "A2",
+      "original": "4.35*100",
+      "savedFormula": "4.35*100",
+      "raw": "434.99999999999994"
+    },
+    {
+      "cell": "A3",
+      "original": "(0.1+0.2)-0.3",
+      "savedFormula": "(0.1+0.2)-0.3",
+      "raw": "0"
+    },
+    {
+      "cell": "A4",
+      "original": "((0.1+0.2)-0.3)",
+      "savedFormula": "((0.1+0.2)-0.3)",
+      "raw": "5.5511151231257827E-17"
+    },
+    {
+      "cell": "A5",
+      "original": "(0.1+0.2)-0.3+0",
+      "savedFormula": "(0.1+0.2)-0.3+0",
+      "raw": "5.5511151231257827E-17"
+    },
+    {
+      "cell": "A6",
+      "original": "((0.1+0.2)-0.3)*1E17",
+      "savedFormula": "((0.1+0.2)-0.3)*100000000000000000",
+      "raw": "5.5511151231257827"
+    },
+    {
+      "cell": "A7",
+      "original": "(A1-0.3)*1E17",
+      "savedFormula": "(A1-0.3)*100000000000000000",
+      "raw": "5.5511151231257827"
+    },
+    {
+      "cell": "A8",
+      "original": "A1-0.3",
+      "savedFormula": "A1-0.3",
+      "raw": "0"
+    },
+    {
+      "cell": "A9",
+      "original": "(A1-0.3)",
+      "savedFormula": "(A1-0.3)",
+      "raw": "5.5511151231257827E-17"
+    },
+    {
+      "cell": "A10",
+      "original": "ROUNDUP(A1,1)",
+      "savedFormula": "ROUNDUP(A1,1)",
+      "raw": "0.3"
+    },
+    {
+      "cell": "A11",
+      "original": "ROUNDDOWN(A2,0)",
+      "savedFormula": "ROUNDDOWN(A2,0)",
+      "raw": "435"
+    },
+    {
+      "cell": "A12",
+      "original": "INT(A2)",
+      "savedFormula": "INT(A2)",
+      "raw": "435"
+    },
+    {
+      "cell": "A13",
+      "original": "ROUNDUP(0.1+0.2,1)",
+      "savedFormula": "ROUNDUP(0.1+0.2,1)",
+      "raw": "0.3"
+    },
+    {
+      "cell": "A14",
+      "original": "ROUNDDOWN(4.35*100,0)",
+      "savedFormula": "ROUNDDOWN(4.35*100,0)",
+      "raw": "435"
+    },
+    {
+      "cell": "A15",
+      "original": "ROUNDUP(0.3+1E-15,1)",
+      "savedFormula": "ROUNDUP(0.3+0.000000000000001,1)",
+      "raw": "0.4"
+    },
+    {
+      "cell": "A16",
+      "original": "ROUNDUP(0.3+1E-14,1)",
+      "savedFormula": "ROUNDUP(0.3+0.00000000000001,1)",
+      "raw": "0.4"
+    },
+    {
+      "cell": "A17",
+      "original": "ROUNDDOWN(435-1E-12,0)",
+      "savedFormula": "ROUNDDOWN(435-0.000000000001,0)",
+      "raw": "434"
+    },
+    {
+      "cell": "A18",
+      "original": "ROUNDDOWN(435-1E-11,0)",
+      "savedFormula": "ROUNDDOWN(435-0.00000000001,0)",
+      "raw": "434"
+    },
+    {
+      "cell": "A19",
+      "original": "1+1E-15-1",
+      "savedFormula": "1+0.000000000000001-1",
+      "raw": "0"
+    },
+    {
+      "cell": "A20",
+      "original": "1+1E-14-1",
+      "savedFormula": "1+0.00000000000001-1",
+      "raw": "9.9920072216264089E-15"
+    },
+    {
+      "cell": "A21",
+      "original": "(1+1E-15-1)*1E17",
+      "savedFormula": "(1+0.000000000000001-1)*100000000000000000",
+      "raw": "111.02230246251565"
+    },
+    {
+      "cell": "A22",
+      "original": "(1+1E-14-1)*1E17",
+      "savedFormula": "(1+0.00000000000001-1)*100000000000000000",
+      "raw": "999.20072216264089"
+    },
+    {
+      "cell": "A23",
+      "original": "1E-18-0",
+      "savedFormula": "0.000000000000000001-0",
+      "raw": "1.0000000000000001E-18"
+    },
+    {
+      "cell": "A24",
+      "original": "37+5",
+      "savedFormula": "37+5",
+      "raw": "42"
+    }
+  ]
+}

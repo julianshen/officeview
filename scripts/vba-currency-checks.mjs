@@ -112,8 +112,6 @@ export async function currencyChecks(check, sub) {
     ['Dim c As Currency\nc = Round(1.5@, 5)', 'Round places'],
     ['Dim c As Currency\nc = Round(1.5@, 2, 3)', 'built-in signature'],
     ['Dim c As Currency\nc = CCur(1, 2)', 'built-in signature'],
-    ['Dim c As Double\nc = 1@', 'implicit conversion'],
-    ['Dim c As Long\nc = 1@', 'implicit conversion'],
     ['Dim c As String\nc = 1@', 'implicit conversion'],
     ['Cells(1,1).Value = 1@\nCells(1,2).Value = 922337203685477.5807@', 'numeric precision'],
   ]) {

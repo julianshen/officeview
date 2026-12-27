@@ -53,4 +53,23 @@ describe('resolveFaces', () => {
     const missing = await resolveFaces([{ id: 'carlito-regular', hash: await hash96(good) }], 'https://cdn/fontpack', { fetch: (async () => { throw new Error('offline') }) as typeof fetch, register: async () => {} })
     expect(missing).toEqual(['carlito-regular'])
   })
+  it('trailing slashes on the baseUrl are dropped; slashes elsewhere are kept', async () => {
+    const packUrl = async (baseUrl: string) => {
+      const urls: string[] = []
+      await resolveFaces([{ id: 'carlito-regular', hash: 'x'.repeat(24) }], baseUrl, { fetch: (async (url: string) => { urls.push(String(url)); return new Response('', { status: 404 }) }) as typeof fetch, register: async () => {} })
+      return urls
+    }
+    expect(await packUrl('https://cdn/fontpack')).toEqual(['https://cdn/fontpack/pack.json'])
+    expect(await packUrl('https://cdn/fontpack/')).toEqual(['https://cdn/fontpack/pack.json'])
+    expect(await packUrl('https://cdn//fontpack///')).toEqual(['https://cdn//fontpack/pack.json'])
+    expect(await packUrl('/')).toEqual(['/pack.json'])
+  })
+  it('a long run of slashes inside the baseUrl does not slow it down', async () => {
+    const baseUrl = `https://cdn${'/'.repeat(100_000)}fontpack`
+    const urls: string[] = []
+    const start = performance.now()
+    await resolveFaces([{ id: 'carlito-regular', hash: 'x'.repeat(24) }], baseUrl, { fetch: (async (url: string) => { urls.push(String(url)); return new Response('', { status: 404 }) }) as typeof fetch, register: async () => {} })
+    expect(performance.now() - start).toBeLessThan(2_000)
+    expect(urls[0] === `${baseUrl}/pack.json`).toBe(true)
+  })
 })

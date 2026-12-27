@@ -46,7 +46,7 @@ describe('planChain ByVal Range arguments', () => {
           { kind: 'number', value: 10 },
           { kind: 'number', value: 20 },
           { kind: '+' },
-          { kind: '+' },
+          { kind: '+', final: true },
         ],
       }],
     })

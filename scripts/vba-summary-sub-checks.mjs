@@ -71,7 +71,7 @@ export async function summarySubChecks(check) {
   await run(call('Count(Range("A1:A2"))'), found(1), book(['7'], [1]))
   await run('Range("A1").Value = 7\n' + call('Average(Range("A1:A2"))'), edit([0, 0, 0, 7], [0, 0, 7, 4]), written)
   await run('Range("A1").ClearContents\n' + call('Count(Range("A1:A2"))'), edit([0, 0, 0, null], [0, 0, 7, 1]), written)
-  for (const [state, value] of [[16, 7], [17, '7'], [18, '7'], [32, '7']])
+  for (const [state, value] of [[16, 7], [17, '7'], [18, '7'], [64, '7']])
     await run(call('Count(Range("A1:A2"))'), 'MacroProtectionError (cell state', { workbook: [['Data', [[1, 1, state, value]]]] })
 
   // No numbers: Min/Max/Count yield 0; Average fails with division by zero and rolls back staged effects.
@@ -108,7 +108,7 @@ export async function summarySubChecks(check) {
 
   // Double returns (including Count, and values beyond 32-bit Long).
   await run(`Dim d As Double\nd = WorksheetFunction.Average(${A}) + WorksheetFunction.Min(${A}) + WorksheetFunction.Max(${A}) + WorksheetFunction.Count(${A})\n${dest}d`, found(11))
-  await run('Dim r As Long\nr = WorksheetFunction.Count(Range("A1:A3"))', 'MacroUnsupportedError (implicit conversion')
+  await run('Dim r As Long\nr = WorksheetFunction.Count(Range("A1:A3"))\n' + dest + 'r', found(3))
   const big = book([4000000000], [6000000000])
   await run(call('Average(Range("A1:A2"))'), found(5000000000), big)
   await run(call('Min(Range("A1:A2"))'), found(4000000000), big)

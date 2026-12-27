@@ -433,13 +433,14 @@ export async function arrayChecks(check, sub) {
   ]) {
     await check(sub(body), 'MacroUnsupportedError (array bound')
   }
+  for (const [type, value, result] of [['Long', '1.5', 2], ['Long', '1@', 1], ['Double', '1@', 1]]) {
+    await check(sub('Dim a(1 To 2) As ' + type + '\na(1) = ' + value + '\nCells(1,1).Value = a(1)'),
+      { messages: [], value: null, changes: [[0, 0, 0, result]] })
+  }
   for (const body of [
-    'Dim a(1 To 2) As Long\na(1) = 1.5',
     'Dim a(1 To 2) As Long\na(1) = "1"',
     'Dim a(1 To 2) As Long\na(1) = True',
-    'Dim a(1 To 2) As Long\na(1) = 1@',
     'Dim a(1 To 2) As Long\na(1) = Empty',
-    'Dim d(1 To 2) As Double\nd(1) = 1@',
     'Dim s(1 To 2) As String\ns(1) = 1',
     'Dim b(1 To 2) As Boolean\nb(1) = 1',
   ]) {

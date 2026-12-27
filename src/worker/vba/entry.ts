@@ -26,6 +26,7 @@ function lockdown() {
     'importScripts', 'Worker', 'SharedWorker', 'BroadcastChannel', 'MessageChannel', 'postMessage',
     'eval', 'Function', 'WebAssembly', 'SharedArrayBuffer', 'Atomics', 'setTimeout', 'setInterval',
     'requestAnimationFrame', 'FileReader', 'FileReaderSync', 'webkitRequestFileSystem', 'webkitResolveLocalFileSystemURL',
+    'webkitRequestFileSystemSync', 'webkitResolveLocalFileSystemSyncURL',
   ]
   for (const name of blocked) {
     for (let p = globalThis; p; p = Object.getPrototypeOf(p)) {

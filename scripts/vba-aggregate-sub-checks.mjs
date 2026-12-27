@@ -27,6 +27,13 @@ export async function aggregateSubChecks(check) {
   for (const [text, count] of [['20', 1], ['"20"', 1], ['"=20"', 1], ['"<>20"', 4], ['"<20"', 3], ['"<=20"', 4],
     ['">20"', 1], ['">=20"', 2], ['-5.5', 1], ['"=-5.5"', 1], ['0', 1], ['99', 0]])
     await run(call(`CountIf(${B}, ${text})`), found(count))
+  // Conditions compare 15 significant digits. Sums keep the raw amounts.
+  const precise = book([0.30000000000000004, 434.99999999999994], [0.4, 1])
+  for (const text of ['A1:A2"), 0.3', 'A1:A2"), "0.3"', 'A1:A2"), 0.1 + 0.2', 'B1:B2"), 435', 'B1:B2"), ">=435"'])
+    await run(call(`CountIf(Range("${text})`), found(1), precise)
+  await run(call('CountIf(Range("B1:B2"), "<435")'), found(1), precise)
+  await run(call('SumIf(Range("A1:A2"), 0.3, Range("B1:B2"))'), found(434.99999999999994), precise)
+  await run(call('SumIfs(Range("B1:B2"), Range("B1:B2"), 435)'), found(434.99999999999994), precise)
   for (const [text, count] of [['"=east"', 2], ['"<>East"', 3], ['"none"', 0], ['"East "', 0], ['"<>none"', 5]])
     await run(call(`CountIf(${A}, ${text})`), found(count))
   await run(call(`SumIf(${A}, "none", ${B})`), found(0))

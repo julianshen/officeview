@@ -183,7 +183,7 @@ describe('planChain reviewed MATCH and VLOOKUP', () => {
       { kind: 'number', value: 200 },
       { kind: 'range', first: addr('C1'), last: addr('D2') },
       { kind: 'vlookup', column: 2 },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
   })
 

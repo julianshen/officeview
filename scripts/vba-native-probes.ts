@@ -33,7 +33,7 @@ const controls: Probe[] = [
   { id: 'year-end', formula: 'DATE(2024,12,31)+1', dateExpression: 'DateAdd("d",1,DateSerial(2024,12,31))', expected: 45658 },
   { id: 'vlookup', formula: 'VLOOKUP(2,A1:B4,2,FALSE)', expected: 20 },
   { id: 'boundary', formula: 'I1-0.3', expected: 0 },
-  { id: 'within-cell', formula: '(0.1+0.2)-0.3', expected: 5.55111512312578e-17 },
+  { id: 'within-cell', formula: '(0.1+0.2)-0.3', expected: 0 },
 ]
 const allowed = new Set(['AVERAGE', 'MIN', 'MAX', 'COUNT', 'SUM', 'ROUND', 'ROUNDUP', 'ROUNDDOWN',
   'MATCH', 'VLOOKUP', 'XLOOKUP', 'INDEX', 'SUMPRODUCT', 'SUMIF', 'SUMIFS', 'COUNTIF', 'COUNTIFS',

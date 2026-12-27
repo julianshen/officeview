@@ -287,6 +287,8 @@ export interface DocxDocument {
   openTypeFeatures?: false
   /** The distance between default tab stops (w:defaultTabStop), twips; 720 when absent. */
   defaultTabStopTwips?: number
+  /** False when settings.xml keeps a justified line that ends at a line break from stretching (`w:doNotExpandShiftReturn`). */
+  expandLineBreaks?: false
   /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
   mathPr?: XmlNode
 }

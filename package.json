@@ -68,6 +68,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:macros": "node scripts/test-macro-worker.mjs && node scripts/test-macro-viewer.mjs",
+    "test:excel:precision": "bun scripts/test-excel-precision.ts",
+    "test:macros:business": "bun scripts/test-vba-business.ts",
+    "test:macros:reference": "bun scripts/test-vba-reference.ts",
     "test:macros:native": "bun scripts/vba-native.ts",
     "test:browser": "playwright test --config playwright.viewer.config.ts",
     "test:browser:stream": "playwright test --config playwright.viewer.config.ts --project stream --project stream-4b --project stream-4c",
@@ -119,7 +122,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.7.0",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "canvas": "^3.2.3",
     "jsdom": "^29.0.1",
     "postcss": "^8.5.30",
@@ -129,7 +132,7 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "trustedDependencies": [
     "canvas",

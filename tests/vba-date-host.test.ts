@@ -6,14 +6,14 @@ import { asVariant } from '../src/testdata/macro-fixtures'
 import { parseXlsx } from '../src/xlsx/parse'
 import { eligible } from '../src/xlsx/vba/admission'
 import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
-import { DATE_CELL, Wire, type Value } from '../src/worker/vba/wire'
+import { CURRENCY_CELL, DATE_CELL, Wire, type Value } from '../src/worker/vba/wire'
 import { buildVbaCase, VBA_CASES } from './helpers/vba-cases'
 
 const DAY = 46_000
 const target = { sheet: 0, row: 0, col: 1 }
 interface Options { format?: string; id?: number; pr?: string; value?: number }
 
-// A1 and the formula in B1 are date cells, C1 is a plain number.
+// A1 and the formula in B1 share the tested style, C1 is a plain number.
 async function load({ format, id = format === undefined ? 14 : 164, pr = '', value = DAY }: Options = {}) {
   const zip = await JSZip.loadAsync(await asVariant(await buildXlsx([{
     name: 'Data', rows: [{ r: 1, cells: [{ ref: 'A1', v: value }, { ref: 'B1', v: value, formula: 'Due(A1)' }, { ref: 'C1', v: 7 }] }],
@@ -222,4 +222,9 @@ describe('workbook date system admission', () => {
     expect(doc.sheets).toHaveLength(1)
     expect(eligible(doc)).toBe(false)
   })
+})
+
+it.each<Options>([{ id: 7 }, { format: '[$€-407]0.00' }])('preserves raw currency values and protection for %j', async options => {
+  const snapshot = new WorkbookSnapshot(await load({ ...options, value: 1.23456 }))
+  expect(cells(snapshot)).toEqual([[1, 1, CURRENCY_CELL, 1.23456], [1, 2, CURRENCY_CELL | 1, 1.23456], [1, 3, 0, 7]])
 })

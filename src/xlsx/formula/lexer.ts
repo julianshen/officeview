@@ -1,3 +1,4 @@
+import { worksheetLiteral } from '../../core/worksheetMath'
 import type { AxisEndpoint, Token, WholeColSyntax, WholeRowSyntax } from './types'
 
 const MAX_FORMULA_LENGTH = 8192
@@ -242,7 +243,7 @@ export function tokenize(input: string, options?: TokenizeOptions): Token[] {
         }
       }
       const numStr = str.slice(start, i)
-      const numVal = parseFloat(numStr)
+      const numVal = worksheetLiteral(numStr)
       emit({ type: 'number', value: numStr, start: tokenStart, numValue: numVal })
       continue
     }

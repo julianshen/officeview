@@ -120,3 +120,27 @@ export function eastAsianUnits(text: string): string[] {
   }
   return units
 }
+
+/** Marks with no script of their own (quotes, dash, ellipsis, middle dot): East Asian when they stand in such text. */
+const NEUTRAL = new Set([...'‘’“”—…‥·–'])
+
+/**
+ * `text` in stretches of one script, for a run that names a Latin font beside its East Asian one. A mark without a
+ * script goes with the text before it, else with the text after it; an attached mark stays with its character.
+ */
+export function scriptStretches(text: string): { text: string; eastAsian: boolean }[] {
+  const out: { text: string; eastAsian: boolean }[] = []
+  const units = eastAsianUnits(text), of = (unit: string) => isEastAsianScript(unit.codePointAt(0)!)
+  for (let i = 0; i < units.length; i++) {
+    const last = out[out.length - 1]
+    let eastAsian = of(units[i])
+    if (!eastAsian && NEUTRAL.has(units[i])) {
+      let next = i + 1
+      while (next < units.length && NEUTRAL.has(units[next])) next++
+      eastAsian = !!last?.eastAsian || (next < units.length && of(units[next]))
+    }
+    if (last && last.eastAsian === eastAsian) last.text += units[i]
+    else out.push({ text: units[i], eastAsian })
+  }
+  return out
+}

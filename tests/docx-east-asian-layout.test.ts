@@ -9,7 +9,7 @@ import { layoutDocx, type LineBox, type MeasureFn, type PageLayout } from '../sr
 import { parseDocx } from '../src/docx/parse'
 import { parseRtf } from '../src/rtf/parse'
 import type { DocxDocument } from '../src/docx/types'
-import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark } from '../src/docx/east-asian'
+import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, scriptStretches } from '../src/docx/east-asian'
 import { lineMetrics, singleLineHeightPx } from '../src/docx/line-metrics'
 
 const measure = ((text: string, style: { fontSizePt: number }) =>
@@ -23,7 +23,7 @@ const p = (text: string, pPr = '', font = 'PMingLiU') =>
   `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${font}"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
 
 /** Room for `em` characters of 12 pt across and `heightPt` down, inside margins of an inch. */
-async function lay(body: string, em: number, heightPt = 600, styles?: string, edit?: (doc: DocxDocument) => void): Promise<PageLayout[]> {
+async function lay(body: string, em: number, heightPt = 600, styles?: string, edit?: (doc: DocxDocument) => void, settings?: string): Promise<PageLayout[]> {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`)
   zip.file('_rels/.rels', `<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`)
@@ -31,6 +31,7 @@ async function lay(body: string, em: number, heightPt = 600, styles?: string, ed
     zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE}/styles" Target="styles.xml"/></Relationships>`)
     zip.file('word/styles.xml', `<w:styles ${NS}>${styles}</w:styles>`)
   }
+  if (settings) zip.file('word/settings.xml', `<w:settings ${NS}>${settings}</w:settings>`)
   zip.file('word/document.xml', `<w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="${em * 240 + 2880}" w:h="${heightPt * 20 + 2880}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`)
   const doc = await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
   edit?.(doc)
@@ -155,7 +156,7 @@ describe('4. w:autoSpaceDE and w:autoSpaceDN: a quarter em between Chinese and L
   })
 
   it('none beside a space or a mark, and none at the start of a line', async () => {
-    expect(await pens('共有 Apple，和（12）個')).toEqual([[['共有', 0], [' ', 24], ['Apple，', 30], ['和', 72], ['（12）', 84], ['個', 120]]])
+    expect(await pens('共有 Apple，和（12）個')).toEqual([[['共有', 0], [' ', 24], ['Apple', 30], ['，和（', 60], ['12', 96], ['）個', 108]]])
     // "Apple" does not fit after 共有 with its gap (24 + 3 + 30 > 54), and starts the next line at the margin
     expect(await pens('共有Apple和', '', 4.5)).toEqual([[['共有', 0]], [['Apple', 0], ['和', 33]]])
     expect([autoSpaceBetween(0x6709, 0x41, true, true), autoSpaceBetween(0x32, 0x500b, true, true), autoSpaceBetween(0x6709, 0x28, true, true), autoSpaceBetween(0x41, 0x42, true, true), autoSpaceBetween(0x6709, 0x41, false, true), autoSpaceBetween(0x6709, 0x31, true, false)]).toEqual([true, true, false, false, false, false])
@@ -337,5 +338,151 @@ describe('review of #260', () => {
   it('RTF: \\nowidctlpar turns widow control off, \\widctlpar on', () => {
     const paras = parseRtf('{\\rtf1\\ansi \\pard\\nowidctlpar one\\par \\pard\\widctlpar two\\par \\pard three\\par}').sections[0].paragraphs
     expect(paras.map(para => para.widowControl)).toEqual([false, true, undefined])
+  })
+})
+
+describe('a run that names a font for each script (w:rFonts)', () => {
+  it('sets Latin letters and digits in the Latin font, and marks with the text around them', async () => {
+    expect((await lay(p('共12項……ABC'), 20))[0].lines[0].segs.map(s => [s.text, s.style.fontFamily])).toEqual([['共', 'PMingLiU'], ['12', 'Times New Roman'], ['項……', 'PMingLiU'], ['ABC', 'Times New Roman']])
+    expect(scriptStretches('“你好”A葛\u{e0100}“')).toEqual([{ text: '“你好”', eastAsian: true }, { text: 'A', eastAsian: false }, { text: '葛\u{e0100}“', eastAsian: true }])
+  })
+
+  it('Korean takes the East Asian font too, and a word of both scripts still ends no line inside', async () => {
+    expect(scriptStretches('한글ABC')).toEqual([{ text: '한글', eastAsian: true }, { text: 'ABC', eastAsian: false }])
+    const pages = await lay(p('우리 한글ABC', '', 'Batang'), 4)
+    expect(pages[0].lines.map(l => l.segs.filter(s => s.text.trim()).map(s => [s.text, s.style.fontFamily]))).toEqual([[['우리', 'Batang']], [['한글', 'Batang'], ['ABC', 'Times New Roman']]])
+  })
+
+  it('a word of both scripts wider than its column stays whole and passes the margin, as a word of one font does', async () => {
+    const shown = async (body: string) => (await lay(p(body, '', 'Batang'), 4)).flatMap(page => page.lines.map(l => text(l).trim()))
+    expect(await shown('한글ABCDEFG')).toEqual(['한글ABCDEFG'])
+    expect(await shown('한글\u00a0ABCDEFG')).toEqual(['한글\u00a0ABCDEFG'])
+    expect(await shown('우리 한글ABCDEFG')).toEqual(['우리', '한글ABCDEFG'])
+    expect(await shown('ABCDEFG한글')).toEqual(['ABCDEFG한글'])
+  })
+
+  it('leaves a run of one font, or without an East Asian one, in one piece', async () => {
+    const body = '<w:p><w:r><w:rPr><w:rFonts w:ascii="PMingLiU" w:hAnsi="PMingLiU" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>共A，項</w:t></w:r></w:p>'
+    expect((await lay(body, 20))[0].lines[0].segs.every(s => s.style.fontFamily === 'PMingLiU')).toBe(true)
+  })
+
+  it('w:kinsoku holds between two runs, and between two fonts of one run', async () => {
+    const no = off('overflowPunct') + off('autoSpaceDE')
+    const bold = (text: string) => `<w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r>`
+    const two = `<w:p><w:pPr>${no}</w:pPr>${bold('一二三')}<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>四</w:t></w:r>${bold('，五')}</w:p>`
+    const pages = await lay(two, 4)
+    expect(lines(pages)).toEqual(['一二三|36', '四，五|36'])
+    expect(pages[0].lines[1].segs.map(s => [s.text, s.run.bold, s.logical!.start, s.logical!.end, s.logical!.line])).toEqual([['四', undefined, 3, 4, 1], ['，五', true, 4, 6, 1]])
+    expect(lines(await lay(p('一二三ABC，四', no), 5))).toEqual(['一二三|36', 'ABC，四|42'])
+    expect(lines(await lay(p('一二三「ABC', no), 5))).toEqual(['一二三|36', '「ABC|30'])
+  })
+
+  it('no gap stands beside the number of a note', async () => {
+    const edit = (doc: DocxDocument) => { doc.sections[0].paragraphs[0].runs[1].footnoteReference = { id: 1 } as never }
+    const run = (text: string) => `<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r>`
+    expect((await lay(`<w:p>${run('中')}${run('1')}${run('文')}</w:p>`, 20, 600, undefined, edit))[0].lines[0].segs.map(s => pt(s.penOffset ?? 0))).toEqual([0, 12, 18])
+  })
+})
+
+it('the space a line-spacing multiple adds below a line may pass the bottom of the page', async () => {
+  const body = Array.from({ length: 4 }, () => p('春天', '<w:spacing w:line="480" w:lineRule="auto"/>')).join('')
+  // PMingLiU 12 pt at two lines is 31.2 pt, half of it below the text: the text of three lines ends at 78 pt
+  const onPages = async (heightPt: number) => (await lay(body, 10, heightPt)).map(page => page.lines.length)
+  expect(await onPages(94)).toEqual([3, 1])
+  expect(await onPages(79)).toEqual([3, 1])
+  expect(await onPages(77)).toEqual([2, 2])
+})
+
+describe('w:jc both: a line of Chinese text stretches between its characters', () => {
+  const both = '<w:jc w:val="both"/>'
+  const placed = (line: LineBox) => line.segs.map(s => [s.text, pt(s.penOffset ?? 0)])
+  const end = (line: LineBox) => { const last = line.segs[line.segs.length - 1]; return pt(last.penOffset! + last.widthPx) }
+
+  it('to the margin, but not on the last line', async () => {
+    const [first, last] = (await lay(p('一二三四，五六', both + off('overflowPunct')), 4))[0].lines
+    expect([placed(first), placed(last)]).toEqual([[['一', 0], ['二', 18], ['三', 36]], [['四，五六', 0]]])
+    expect(first.segs.map(s => [s.logical!.start, s.logical!.end])).toEqual([[0, 1], [1, 2], [2, 3]])
+  })
+
+  it('the gap beside Latin text is kept, and Latin words stay whole', async () => {
+    const [line] = (await lay(p('一二AB三四五六七', both), 6))[0].lines
+    expect(line.segs.map(s => s.text)).toEqual(['一', '二', 'AB', '三', '四'])
+    expect(end(line)).toBe(72)
+    const extra = pt(line.segs[1].gapBeforePx!)
+    expect(line.segs.slice(2).map(s => pt(s.gapBeforePx!))).toEqual([extra + 3, extra + 3, extra])
+    line.segs.slice(1).forEach((s, i) => expect(s.penOffset! - s.gapBeforePx!).toBeCloseTo(line.segs[i].penOffset! + line.segs[i].widthPx, 6))
+  })
+
+  it('with a mark past the margin the text before it ends there, also where the paragraph ends', async () => {
+    for (const sample of ['一二三四，五六', '一二三四，']) {
+      const [line] = (await lay(p(sample, both), 4.5))[0].lines
+      expect(placed(line)).toEqual([['一', 0], ['二', 14], ['三', 28], ['四', 42], ['，', 54]])
+    }
+  })
+
+  it('stretches at a space too, and leaves out the space the line ends with', async () => {
+    const [line] = (await lay(p('一 二三 四五六七', both), 4.5))[0].lines
+    expect(line.segs[line.segs.length - 1].text).not.toBe(' ')
+    expect(end(line)).toBe(54)
+  })
+
+  it('a line of Latin text stretches at its spaces, as before', async () => {
+    const [line] = (await lay(p('ab cd ef gh', both), 4.5))[0].lines
+    expect(line.segs.map(s => s.text)).toEqual(['ab', ' ', 'cd', ' ', 'ef', ' '])
+    expect(line.segs.some(s => s.gapBeforePx !== undefined)).toBe(false)
+  })
+})
+
+describe('what a line of mixed text keeps together, and how far it stretches', () => {
+  const both = '<w:jc w:val="both"/>'
+  const ends = (page: PageLayout) => page.lines.map(l => pt(l.segs.at(-1)!.penOffset! + l.segs.at(-1)!.widthPx))
+
+  it('a quote stays with the Latin word inside it, though they are set in two fonts', async () => {
+    const texts = async (body: string, em: number) => (await lay(p(body), em)).flatMap(page => page.lines.map(text))
+    expect(await texts('一二三“ABC”四五', 4.5)).toEqual(['一二三', '“ABC”四五'])
+    expect(await texts('一二“ABC”四五', 4)).toEqual(['一二', '“ABC”四', '五'])
+  })
+
+  it('a word wider than the line is not pulled back over what stands before it', async () => {
+    for (const body of ['（Supercalifragilistic 中文', 'https://example.com/a/long/address」，中文']) {
+      for (const line of (await lay(p(body, both, 'Times New Roman'), 5))[0].lines) {
+        const pens = line.segs.map(s => s.penOffset!)
+        expect(pens[0]).toBe(0)
+        line.segs.slice(1).forEach((s, i) => expect(s.penOffset!).toBeGreaterThanOrEqual(line.segs[i].penOffset! + line.segs[i].widthPx - 0.01))
+      }
+    }
+  })
+
+  it('a picture after a space stays inside the margin', async () => {
+    const picture = (doc: DocxDocument) => {
+      const para = doc.sections[0].paragraphs[0], image = { data: new Uint8Array(), widthEmu: 12700 * 48, heightEmu: 12700 * 12 }
+      para.images.push(image)
+      para.inline = [{ kind: 'text', run: para.runs[0] }, { kind: 'image', image }, { kind: 'text', run: { ...para.runs[0], text: '六七八九十六七八九十' } }]
+    }
+    const [page] = await lay(p('一二三四五 ', both), 10, 600, undefined, picture)
+    expect(pt(page.images[0].xPx + page.images[0].widthPx)).toBeCloseTo(72 + 120, 1)
+  })
+
+  it('a tab that ends the line stays, with its place in the text', async () => {
+    const tab = '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>姓名</w:t><w:tab/><w:br/><w:t>地址</w:t></w:r></w:p>'
+    const [first] = (await lay(tab, 10))[0].lines
+    expect(text(first)).toBe('姓名 ')
+    expect(first.segs.at(-1)!.logical).toMatchObject({ start: 2, end: 3 })
+  })
+
+  it('a line ended by a line break stretches, unless the document says not to (w:doNotExpandShiftReturn)', async () => {
+    const broken = '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>地址</w:t><w:br/><w:t>電話</w:t></w:r></w:p>'
+    const shown = async (settings?: string) => ends((await lay(broken, 10, 600, undefined, undefined, settings))[0])
+    expect(await shown()).toEqual([120, 24])
+    expect(await shown('<w:compat><w:doNotExpandShiftReturn/></w:compat>')).toEqual([24, 24])
+    expect(await shown('<w:compat><w:doNotExpandShiftReturn w:val="0"/></w:compat>')).toEqual([120, 24])
+  })
+
+  it('a line ended by a line break is not stretched under w:doNotExpandShiftReturn, also with a mark past the margin', async () => {
+    const hung = '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>一二三四，</w:t><w:br/><w:t>五六</w:t></w:r></w:p>'
+    const shown = async (settings?: string) => ends((await lay(hung, 4.5, 600, undefined, undefined, settings))[0])
+    // stretched, the text ends at the margin (54 pt) and the mark follows it; unstretched, the mark follows the text where it ends
+    expect(await shown()).toEqual([66, 24])
+    expect(await shown('<w:compat><w:doNotExpandShiftReturn/></w:compat>')).toEqual([60, 24])
   })
 })

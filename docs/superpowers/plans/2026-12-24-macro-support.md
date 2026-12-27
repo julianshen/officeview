@@ -32,7 +32,15 @@ The synthetic corpus in `tests/helpers/vba-cases.ts` covers twenty-four button w
 and twenty-five formula workflows (103 inputs). Each workbook has a fixed hash.
 [V1](../../../validation/vba-native/2026-12-27/REPORT.md) compares the worker with Excel for Mac 16.118.1.
 Of 44 worksheet formulas, 40 matched exactly, three differed and one differed beyond 15 significant digits.
-Four date analogues are reported separately. Arithmetic follow-up, native VBA comparison and release review remain outstanding.
+Four date analogues are reported separately.
+[V2](../../../validation/vba-native/2026-12-27/V2.md) fixes all three arithmetic differences. Of 44 worksheet formulas,
+43 match exactly and one differs beyond 15 significant digits. [V3](../../../validation/vba-native/2026-12-27/V3.md) preserves binary64 results across formula cells and matches all 44 worksheet probes. [V4](../../../validation/vba-native/2026-12-27/V4.md) brings ordinary worksheet recalculation into line with the measured arithmetic rules, including raw references, criteria and exact lookups. [V5](../../../validation/vba-native/2026-12-27/V5.md) replays 8,027 numeric grid results and 24 controls offline. Native VBA comparison and release review remain open.
+[V6](../../../validation/vba-native/2026-12-28/V6.md) records OfficeView outcomes for 198 inputs. All 49 workflows await independent native VBA results.
+[V7](../../../validation/vba-native/2026-12-28/V7.md) checks overflow in literal Integer arithmetic against Microsoft's documented example.
+[V10](../../../validation/vba-native/2026-12-28/V10.md) extends these checks to declared Integer values, adds numeric assignment conversions and recognizes currency formats in procedure reads.
+[V8](../../../validation/vba-native/2026-12-28/V8.md) extends the Chrome sandbox checks and removes two legacy worker filesystem globals. Browser coverage and native comparisons remain partial.
+[V9](../../../validation/vba-native/2026-12-28/V9.md) compares selected business results with a macro-free worksheet. Native VBA results remain pending.
+
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

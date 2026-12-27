@@ -1,3 +1,4 @@
+import { finalSum } from '../../core/worksheetMath'
 import { aggregate, summarize, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { interpret, type Effects } from './machine'
@@ -14,6 +15,7 @@ const TEXT_BASE = 35000
 // Calculate only a host-approved formula closure. No addresses, workbook
 // adapter, messages or mutable sheet data cross this entry point.
 export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire) {
+  const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
   const count = input.uint()
   if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
   const ends = s.words(count), used = s.words(count)
@@ -53,7 +55,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.Ignored) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.FinalSubtract) s.fail('Unsupported', 'chain operator')
+      if ((op === ChainOp.FinalAdd || op === ChainOp.FinalSubtract) && n + 1 !== ends[cell])
+        s.fail('Unsupported', 'final operator')
       code[n] = op
       if (op === ChainOp.Ignored) {
         unclaimed++
@@ -326,20 +330,29 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       } else if (op === ChainOp.Negate) stack[top - 1] = -stack[top - 1]
       else {
         const right = stack[--top], left = stack[top - 1]
-        if (op === ChainOp.Divide && !right) s.fail('Runtime', 'division by zero')
-        stack[top - 1] = op === ChainOp.Add ? left + right : op === ChainOp.Subtract ? left - right :
-          op === ChainOp.Multiply ? left * right : left / right
+        switch (op) {
+          case ChainOp.FinalAdd: stack[top - 1] = finalSum(left, right, scratch); break
+          case ChainOp.FinalSubtract: stack[top - 1] = finalSum(left, -right, scratch); break
+          case ChainOp.Add: stack[top - 1] = left + right; break
+          case ChainOp.Subtract: stack[top - 1] = left - right; break
+          case ChainOp.Multiply: stack[top - 1] = left * right; break
+          case ChainOp.Divide:
+            if (!right) s.fail('Runtime', 'division by zero')
+            stack[top - 1] = left / right
+            break
+          default: s.fail('Unsupported', 'chain operator')
+        }
       }
       ranges[top - 1] = 0
       if (!Number.isFinite(stack[top - 1])) s.fail('Runtime', 'chain overflow')
     }
-    // Match formula/workbook.ts: normalize at a formula cell boundary,
-    // never between arithmetic operators or nested calls in the same cell.
+    // Excel stores the raw binary64 result of a cell. References and output
+    // both read it unrounded. The 15-digit value only decides refusals.
     const rounded = Number(stack[0].toPrecision(15))
     if (!Number.isFinite(rounded)) s.fail('Runtime', 'chain overflow')
     if (code[pc - 1] === ChainOp.Call && values.type[0] === Kind.Currency && rounded !== stack[0])
       s.fail('Unsupported', 'numeric precision')
-    results[cell] = rounded === 0 ? 0 : rounded
+    results[cell] = stack[0] === 0 ? 0 : stack[0]
   }
   output.write(0)
   output.write(count)

@@ -1540,7 +1540,7 @@ async function loadCommentsPart(
   }
 }
 
-async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; defaultTabStopTwips?: number }> {
+async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; defaultTabStopTwips?: number; expandLineBreaks?: false }> {
   try {
     const rel = [...docRels.values()].find(r => r.type.endsWith('/settings'))
     const defaultPath = 'word/settings.xml'
@@ -1551,7 +1551,7 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     const part = await pkg.xml(path)
     if (!part) return {}
     const autoHyphen = getChildren(part, 'autoHyphenation')[0]
-    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; defaultTabStopTwips?: number } = {}
+    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; defaultTabStopTwips?: number; expandLineBreaks?: false } = {}
     if (autoHyphen) out.autoHyphenation = !['0', 'false', 'off'].includes(attrs(autoHyphen).val as string)
     const compat = getChildren(getChildren(part, 'compat')[0], 'compatSetting').map(attrs)
       .filter(a => a.uri === 'http://schemas.microsoft.com/office/word')
@@ -1561,6 +1561,8 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     if (openType !== undefined && ['0', 'false', 'off'].includes(String(openType).trim())) out.openTypeFeatures = false
     const tabStop = Number(attrs(getChildren(part, 'defaultTabStop')[0]).val)
     if (tabStop > 0) out.defaultTabStopTwips = tabStop
+    const unexpanded = getChildren(getChildren(part, 'compat')[0], 'doNotExpandShiftReturn')[0]
+    if (unexpanded && !['0', 'false', 'off'].includes(attrs(unexpanded).val as string)) out.expandLineBreaks = false
     // The ordered reader records namespaces on every element, which the OMML package needs to recognise m:mathPr's children.
     const mathPr = getChildren(await pkg.xmlOrdered(path), 'mathPr')[0]
     if (mathPr) out.mathPr = mathPr
@@ -1765,6 +1767,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     compatibilityMode: settings.compatibilityMode,
     ...(settings.openTypeFeatures === false ? { openTypeFeatures: false as const } : {}),
     ...(settings.defaultTabStopTwips ? { defaultTabStopTwips: settings.defaultTabStopTwips } : {}),
+    ...(settings.expandLineBreaks === false ? { expandLineBreaks: false as const } : {}),
     mathPr: settings.mathPr,
   }
   if (macros) bindProject(parsedDoc, macros, pkg)

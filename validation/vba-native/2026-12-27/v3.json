@@ -1,0 +1,400 @@
+{
+  "excel": "16.118.1",
+  "source": "archive",
+  "chromium": "159.0.8154.113",
+  "workerSha256": "35c28d82f35878309cce63f817e756a496a181ad329a26e7314af6b5fbfcbcbe",
+  "probeSourcesSha256": "4355e1dbc5a1a2a072533cee74019ed8151627bd7ba8fdeb2277f6557df1c9c6",
+  "inputSha256": "2c532ef982b032dcdf2d0956504df392792a0ca7e2e841dadc62515aad11935a",
+  "replaySha256": "0c14e9eb0a821a64c72204e59b9a5ed3f65333ff05a56c343c41f018cca3a3ea",
+  "recordedWorkbookSha256": "bc2367488a2c0d17d2be64a868832d56ac06b44ba7159571c472004f565c1338",
+  "results": [
+    {
+      "id": "sum",
+      "formula": "SUM(A1:A4)",
+      "expected": 8,
+      "viewer": 8,
+      "native": 8,
+      "status": "match"
+    },
+    {
+      "id": "average",
+      "formula": "AVERAGE(A1:A4)",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "count",
+      "formula": "COUNT(A1:A4)",
+      "expected": 4,
+      "viewer": 4,
+      "native": 4,
+      "status": "match"
+    },
+    {
+      "id": "sumif",
+      "formula": "SUMIF(A1:A4,\">1\",B1:B4)",
+      "expected": 90,
+      "viewer": 90,
+      "native": 90,
+      "status": "match"
+    },
+    {
+      "id": "countifs",
+      "formula": "COUNTIFS(A1:A4,\">=2\",B1:B4,\"<40\")",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "xlookup",
+      "formula": "XLOOKUP(2,A1:A4,B1:B4)",
+      "expected": 20,
+      "viewer": 20,
+      "native": 20,
+      "status": "match"
+    },
+    {
+      "id": "match",
+      "formula": "MATCH(2,A1:A4,0)",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "index",
+      "formula": "INDEX(A1:B4,3,2)",
+      "expected": 30,
+      "viewer": 30,
+      "native": 30,
+      "status": "match"
+    },
+    {
+      "id": "sumproduct",
+      "formula": "SUMPRODUCT(A1:A4,B1:B4)",
+      "expected": 230,
+      "viewer": 230,
+      "native": 230,
+      "status": "match"
+    },
+    {
+      "id": "date-1900",
+      "formula": "DATE(1900,2,29)",
+      "dateExpression": "DateSerial(1900,2,29)",
+      "expected": 61,
+      "viewer": 61,
+      "native": 60,
+      "status": "api-difference"
+    },
+    {
+      "id": "date-leap",
+      "formula": "DATEVALUE(\"2024-02-29\")",
+      "dateExpression": "DateSerial(2024,2,29)",
+      "expected": 45351,
+      "viewer": 45351,
+      "native": 45351,
+      "status": "match"
+    },
+    {
+      "id": "month-end",
+      "formula": "EDATE(DATE(2024,1,31),1)",
+      "dateExpression": "DateAdd(\"m\",1,DateSerial(2024,1,31))",
+      "expected": 45351,
+      "viewer": 45351,
+      "native": 45351,
+      "status": "match"
+    },
+    {
+      "id": "year-end",
+      "formula": "DATE(2024,12,31)+1",
+      "dateExpression": "DateAdd(\"d\",1,DateSerial(2024,12,31))",
+      "expected": 45658,
+      "viewer": 45658,
+      "native": 45658,
+      "status": "match"
+    },
+    {
+      "id": "vlookup",
+      "formula": "VLOOKUP(2,A1:B4,2,FALSE)",
+      "expected": 20,
+      "viewer": 20,
+      "native": 20,
+      "status": "match"
+    },
+    {
+      "id": "boundary",
+      "formula": "I1-0.3",
+      "expected": 0,
+      "viewer": 0,
+      "native": 0,
+      "status": "match"
+    },
+    {
+      "id": "within-cell",
+      "formula": "(0.1+0.2)-0.3",
+      "expected": 0,
+      "viewer": 0,
+      "native": 0,
+      "status": "match"
+    },
+    {
+      "id": "sparse-average-mixed",
+      "formula": "AVERAGE(A17:F17)",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "sparse-min-positive",
+      "formula": "MIN(A18:F18)",
+      "expected": 4,
+      "viewer": 4,
+      "native": 4,
+      "status": "match"
+    },
+    {
+      "id": "sparse-max-credits",
+      "formula": "MAX(A19:F19)",
+      "expected": -4.5,
+      "viewer": -4.5,
+      "native": -4.5,
+      "status": "match"
+    },
+    {
+      "id": "sparse-count-zeros-overlap",
+      "formula": "COUNT(A20:D20,D20:F20)",
+      "expected": 4,
+      "viewer": 4,
+      "native": 4,
+      "status": "match"
+    },
+    {
+      "id": "summary-empty-max-zero",
+      "formula": "MAX(A21:D21)+MIN(A21:D21)+COUNT(A21:D21)",
+      "expected": 0,
+      "viewer": 0,
+      "native": 0,
+      "status": "match"
+    },
+    {
+      "id": "roundup-binary-addition",
+      "formula": "ROUNDUP(0.1+0.2,1)",
+      "expected": 0.3,
+      "viewer": 0.3,
+      "native": 0.3,
+      "status": "match"
+    },
+    {
+      "id": "rounddown-binary-product",
+      "formula": "ROUNDDOWN(4.35*100,0)",
+      "expected": 435,
+      "viewer": 435,
+      "native": 435,
+      "status": "match"
+    },
+    {
+      "id": "round-half-away-binary-tie",
+      "formula": "ROUND(A24,2)+ROUND(B24,2)",
+      "expected": 3.6900000000000004,
+      "viewer": 3.6900000000000004,
+      "native": 3.6900000000000004,
+      "status": "match"
+    },
+    {
+      "id": "round-negative-ties-away",
+      "formula": "ROUND(A25,0)+ROUND(B25,2)+ROUND(C25,-1)",
+      "expected": -134.01,
+      "viewer": -134.01,
+      "native": -134.01,
+      "status": "match"
+    },
+    {
+      "id": "roundup-rounddown-credits",
+      "formula": "ROUNDUP(A26,1)+ROUNDDOWN(B26,1)+ROUNDUP(C26,-1)",
+      "expected": -5,
+      "viewer": -5,
+      "native": -5,
+      "status": "match"
+    },
+    {
+      "id": "round-negative-zero-normalization",
+      "formula": "ROUND(A27,0)+ROUNDDOWN(B27,0)",
+      "expected": 0,
+      "viewer": 0,
+      "native": 0,
+      "status": "match"
+    },
+    {
+      "id": "match-text-case-duplicate",
+      "formula": "MATCH(E28,A28:D28,0)",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "match-text-spaces-preserved",
+      "formula": "MATCH(\" X \",A29:D29,0)",
+      "expected": 3,
+      "viewer": 3,
+      "native": 3,
+      "status": "match"
+    },
+    {
+      "id": "match-numeric-duplicate-credit",
+      "formula": "MATCH(-2.5,A30:D30,0)",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "vlookup-text-exact-single-row",
+      "formula": "VLOOKUP(\"sku-31\",A31:D31,3,FALSE)",
+      "expected": -5.5,
+      "viewer": -5.5,
+      "native": -5.5,
+      "status": "match"
+    },
+    {
+      "id": "vlookup-numeric-exact-single-row",
+      "formula": "VLOOKUP(-10,A32:C32,2,0)",
+      "expected": 42.5,
+      "viewer": 42.5,
+      "native": 42.5,
+      "status": "match"
+    },
+    {
+      "id": "xlookup-text-duplicate-first",
+      "formula": "XLOOKUP(\"Ab-10\",A33:D33,E33:H33,0,0,1)",
+      "expected": 25,
+      "viewer": 25,
+      "native": 25,
+      "status": "match"
+    },
+    {
+      "id": "xlookup-text-miss-negative-fallback",
+      "formula": "XLOOKUP(\"x\",A34:D34,E34:H34,-9.5,0,1)",
+      "expected": -9.5,
+      "viewer": -9.5,
+      "native": -9.5,
+      "status": "match"
+    },
+    {
+      "id": "xlookup-numeric-credit-match",
+      "formula": "XLOOKUP(-2,A35:D35,E35:H35)",
+      "expected": -5.5,
+      "viewer": -5.5,
+      "native": -5.5,
+      "status": "match"
+    },
+    {
+      "id": "index-match-horizontal-credit",
+      "formula": "INDEX(E36:H36,1,MATCH(\"West\",A36:D36,0))",
+      "expected": -4.5,
+      "viewer": -4.5,
+      "native": -4.5,
+      "status": "match"
+    },
+    {
+      "id": "index-single-cell-two-arg",
+      "formula": "INDEX(A37,1)",
+      "expected": -17.25,
+      "viewer": -17.25,
+      "native": -17.25,
+      "status": "match"
+    },
+    {
+      "id": "sumproduct-weighted-average-credits",
+      "formula": "SUMPRODUCT(A38:D38,E38:H38)/SUM(E38:H38)",
+      "expected": 5,
+      "viewer": 5,
+      "native": 5,
+      "status": "match"
+    },
+    {
+      "id": "sumproduct-zero-weights-fractional",
+      "formula": "SUMPRODUCT(A39:D39,E39:H39)/SUM(E39:H39)",
+      "expected": 59.5,
+      "viewer": 59.5,
+      "native": 59.5,
+      "status": "match"
+    },
+    {
+      "id": "sumproduct-three-ranges",
+      "formula": "SUMPRODUCT(A40:B40,C40:D40,E40:F40)",
+      "expected": -14,
+      "viewer": -14,
+      "native": -14,
+      "status": "match"
+    },
+    {
+      "id": "sumif-text-credits",
+      "formula": "SUMIF(A41:D41,\"east\",E41:H41)",
+      "expected": 4.5,
+      "viewer": 4.5,
+      "native": 4.5,
+      "status": "match"
+    },
+    {
+      "id": "sumif-numeric-two-arg-positive",
+      "formula": "SUMIF(A42:D42,\">0\")",
+      "expected": 35.5,
+      "viewer": 35.5,
+      "native": 35.5,
+      "status": "match"
+    },
+    {
+      "id": "countif-text-inequality-spaces",
+      "formula": "COUNTIF(A43:D43,\"<>east\")",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "sumifs-multi-criteria-mixed",
+      "formula": "SUMIFS(A44:B44,C44:D44,\"east\",E44:F44,\">1\")",
+      "expected": -4,
+      "viewer": -4,
+      "native": -4,
+      "status": "match"
+    },
+    {
+      "id": "countifs-numeric-bounds",
+      "formula": "COUNTIFS(A45:C45,\"<>east\",D45:F45,\"<=3\")",
+      "expected": 2,
+      "viewer": 2,
+      "native": 2,
+      "status": "match"
+    },
+    {
+      "id": "averageif-text-credits",
+      "formula": "AVERAGEIF(A46:D46,\"east\",E46:H46)",
+      "expected": 2.25,
+      "viewer": 2.25,
+      "native": 2.25,
+      "status": "match"
+    },
+    {
+      "id": "maxifs-negative-only-credits",
+      "formula": "MAXIFS(E47:H47,A47:D47,\"east\")",
+      "expected": -12,
+      "viewer": -12,
+      "native": -12,
+      "status": "match"
+    },
+    {
+      "id": "minifs-positive-and-nomatch-zero",
+      "formula": "MINIFS(E48:H48,A48:D48,\"west\")+MAXIFS(E48:H48,A48:D48,\"none\")",
+      "expected": 20,
+      "viewer": 20,
+      "native": 20,
+      "status": "match"
+    }
+  ]
+}

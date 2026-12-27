@@ -22,7 +22,7 @@ describe('planChain', () => {
           { kind: 'number', value: 0.5 },
           { kind: 'call', name: 'Tax', module: 0, argc: 4 },
           { kind: 'call', name: 'BaseRate', module: 2, argc: 0 },
-          { kind: '+' },
+          { kind: '+', final: true },
         ],
       }],
     })
@@ -49,7 +49,7 @@ describe('planChain', () => {
     expect(chain.cells[2]!.ops).toEqual([
       { kind: 'ref', index: 1 },
       { kind: 'number', value: 12.5 },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
   })
 
@@ -63,14 +63,14 @@ describe('planChain', () => {
     })
     const chain = planChain(addr('E1'), read, udfs({ Fee: 1 }))
     expect(chain.cells.map(c => c.cell)).toEqual([addr('B1'), addr('C1'), addr('D1'), addr('E1')])
-    expect(chain.cells[1]!.ops).toEqual([{ kind: 'ref', index: 0 }, { kind: 'number', value: 1 }, { kind: '+' }])
+    expect(chain.cells[1]!.ops).toEqual([{ kind: 'ref', index: 0 }, { kind: 'number', value: 1 }, { kind: '+', final: true }])
     expect(chain.cells[2]!.ops).toEqual([{ kind: 'ref', index: 0 }, { kind: 'number', value: 2 }, { kind: '*' }])
     expect(chain.cells[3]!.ops).toEqual([
       { kind: 'ref', index: 1 },
       { kind: 'ref', index: 2 },
       { kind: '+' },
       { kind: 'ref', index: 0 },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
   })
 
@@ -130,7 +130,7 @@ describe('planChain', () => {
       { kind: 'call', name: 'F', module: 0, argc: 1 },
       { kind: 'number', value: 7 },
       { kind: 'call', name: 'F', module: 0, argc: 1 },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
   })
 
@@ -283,10 +283,10 @@ describe('planChain', () => {
       expect((err as Error).message).not.toContain('SecretIdentifierToken')
     })
 
-    it('rejects non-safe large numeric literals and underflow to zero while accepting exact safe numbers and zero', () => {
+    it('checks safety and underflow before shortening formula literals to 15 significant digits', () => {
       const ok = makeSheet({ A1: { formula: '=F(9007199254740991, 0, 0.000)', value: 0 } })
       expect(planChain(addr('A1'), ok, udfs({ F: 0 })).cells[0]!.ops).toEqual([
-        { kind: 'number', value: 9007199254740991 },
+        { kind: 'number', value: 9007199254740990 },
         { kind: 'number', value: 0 },
         { kind: 'number', value: 0 },
         { kind: 'call', name: 'F', module: 0, argc: 3 },

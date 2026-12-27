@@ -14,9 +14,9 @@ Return a Double. Negative places affect whole-number positions. Exact multiples 
 
 ## Worker and review
 
-Use the shortest decimal form of the finite input, consistent with the formula engine's decimalRound. Split the exponent and decimal digits, then inspect the discarded digits and increment the retained integer when required. The coefficient has at most 17 significant digits. Tiny values never require a large power or a padded string. Charge the operation and retain the normal 15-significant-digit boundary between completed formula cells.
+As of V2, first round the finite amount to 15 significant digits, check for overflow and use the shortest decimal form of that result. Split the exponent and decimal digits, then inspect the discarded digits and increment the retained integer when required. Tiny values never require a large power or a padded string. Charge the operation and retain the normal 15-significant-digit boundary between completed formula cells.
 
-Protocol v3 appends operation 16 with one unsigned mode word (0 nearest, 1 away, 2 toward zero). Check mode, stack depth and scalar tags throughout the plan before evaluating the first UDF. Validate computed places at execution. Each rounding call consumes one of the 32 shared calls. The review lists each rounding rule with its formula addresses. Deploy the viewer and worker together. Older workers reject the new operation.
+Protocol v3 introduced operation 16 with one unsigned mode word (0 nearest, 1 away, 2 toward zero). Check mode, stack depth and scalar tags throughout the plan before evaluating the first UDF. Validate computed places at execution. Each rounding call consumes one of the 32 shared calls. The review lists each rounding rule with its formula addresses. Deploy the viewer and worker together. Older workers reject the new operation.
 
 ## Verification
 
@@ -31,4 +31,4 @@ B23 writes the three results to C2:E2. F24 feeds those cells to Invoice, which a
 
 Check nested expressions, signed ties, carries, exact multiples, extreme exponents, invalid types, malformed streams, calls across helpers, overflow and rollback. Verify stale dependents, untouched neighbors, cancellation, reset and original bytes.
 
-Native Excel comparison remains open. In particular compare ROUNDUP(0.1+0.2,1) and ROUNDDOWN(4.35*100,0) within a cell and across cell boundaries, and the equivalent procedure calls. The worker preserves intermediate binary values within an expression, so these directional results can be sensitive to tiny differences.
+[V2](../../../validation/vba-native/2026-12-27/V2.md) compares worksheet formulas with Excel for Mac 16.118.1. The worker now returns 0.3 for ROUNDUP(0.1+0.2,1) and 435 for ROUNDDOWN(4.35*100,0). Protocol v5 also distinguishes final ungrouped addition and subtraction. Native VBA procedure calls and general cross-cell precision remain open.

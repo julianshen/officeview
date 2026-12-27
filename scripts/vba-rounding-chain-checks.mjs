@@ -23,9 +23,18 @@ export async function roundingChainChecks(check) {
     await run([num(value), num(places), up], away)
     await run([num(value), num(places), down], toward)
   }
-  // Preserve the raw expression until the formula's final cell boundary.
-  await run([num(0.1), num(0.2), [3], num(1), up], 0.4)
-  await test([[num(0.1), num(0.2), [3]], [ref(0), num(1), up, id]], [0.3, 0.3])
+  // Worksheet rounding functions clean the argument at their own boundary.
+  for (const sign of [1, -1]) {
+    await run([num(sign * 4.35), num(100), [5], num(-1), round], sign * 440)
+    await run([num(sign * 0.1), num(sign * 0.2), [3], num(1), up], sign * 0.3)
+    await run([num(sign * 4.35), num(100), [5], num(0), down], sign * 435)
+    await run([num(sign * (0.3 + 1e-15)), num(1), up], sign * 0.4)
+    await run([num(sign * (435 - 1e-12)), num(0), down], sign * 434)
+  }
+  await run([num(1), num(3), [6], num(15), up], 0.333333333333333)
+  await run([num(2), num(3), [6], num(15), down], 0.666666666666667)
+  await run([num(Number.MAX_VALUE), num(0), down], 'MacroRuntimeError (overflow')
+  await test([[num(0.1), num(0.2), [3]], [ref(0), num(1), up, id]], [0.30000000000000004, 0.3])
   await test([[num(5), num(3), [4]], [num(12.349), id, ref(0), down]], [2, 12.34])
   await run([num(124.99), num(0), round, num(-1), round], 130)
   await run([num(1.23), num(2), id, up, num(2.39), num(1), down, [3]], 3.53)

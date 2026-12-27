@@ -67,7 +67,7 @@ export async function savedResults(saved: Uint8Array) {
   return new Map(probes.map(({ id }, i) => [id, actual.get('J' + (i + 1))!.value as number]))
 }
 
-export async function report(observations: string, currentWorkerSha: string, live?: { version: string; bytes: Uint8Array }) {
+export async function report(observations: string, currentWorkerSha: string, capture?: () => Promise<{ version: string; bytes: Uint8Array }>) {
   const lines = observations.split('\n').filter(line => line.startsWith('V1 '))
   if (lines.length !== 1) throw Error('expected one browser run')
   const { chromium, worker, probes: inputSha, values: pairs } = JSON.parse(lines[0].slice(3)) as {
@@ -79,20 +79,46 @@ export async function report(observations: string, currentWorkerSha: string, liv
   if (worker !== currentWorkerSha) throw Error('browser observations came from a different worker build')
   const viewer = new Map(pairs)
   if (viewer.size !== pairs.length || viewer.size !== probes.length) throw Error('duplicate or missing observation')
-  const native = live ? await savedResults(live.bytes) : archived()
-  const selected = live ? probes : probes.filter(p => p.archive !== undefined)
-  const compared = compare(selected, native, new Map(selected.map(p => [p.id, viewer.get(p.id)!])))
-  const results = probes.map(({ id, expected, formula, dateExpression }) => {
-    const seen = viewer.get(id)
-    if (typeof seen !== 'number' || !Number.isFinite(seen)) throw Error('invalid observation ' + id)
-    const row = compared.find(c => c.id === id)
-    let status: string = row?.status ?? (seen === expected ? 'pending-native' : 'viewer-regression')
-    if (status === 'mismatch' && id === 'date-1900' && row?.native === 60 && seen === 61) status = 'api-difference'
-    if (row && status === 'mismatch' && Number(row.native.toPrecision(15)) === seen) status = 'precision-only'
-    return { id, formula, dateExpression, expected, viewer: seen, native: row?.native ?? null, status }
+  const inputSha256 = sha(await probeBook('excel'))
+  // Fresh probes may differ from the archive. Validate the browser run before
+  // launching Excel, without requiring a matching historical workbook.
+  if (probes.some(p => !Number.isFinite(viewer.get(p.id)))) throw Error('invalid browser result')
+  const live = await capture?.()
+  const native = live ? await savedResults(live.bytes) : decemberCapture(inputSha256)
+  const results = compare(probes, native, viewer).map((row, i) => {
+    const { id, expected, formula, dateExpression } = probes[i]
+    let status: string = row.status
+    if (status === 'mismatch' && id === 'date-1900' && row.native === 60 && row.viewer === 61) status = 'api-difference'
+    if (status === 'mismatch' && Number(row.native.toPrecision(15)) === row.viewer) status = 'precision-only'
+    return { id, formula, dateExpression, expected, viewer: row.viewer, native: row.native, status }
   })
-  return { excel: live?.version ?? '16.106.1', source: live ? 'fresh' : 'archive',
-    chromium, workerSha256: worker, probeSourcesSha256: digest, inputSha256: sha(await probeBook('excel')),
+  return { excel: live?.version ?? '16.118.1', source: live ? 'fresh' : 'archive',
+    chromium, workerSha256: worker, probeSourcesSha256: digest, inputSha256,
     savedSha256: live ? sha(live.bytes) : undefined,
-    replaySha256: live ? undefined : replaySha, recordedWorkbookSha256: live ? undefined : nativeSha, results }
+    replaySha256: live ? undefined : decemberSha, recordedWorkbookSha256: live ? undefined : decemberBook, results }
+}
+
+// Use the native column only. V1's viewer results and expectations are historical.
+const decemberSha = '0c14e9eb0a821a64c72204e59b9a5ed3f65333ff05a56c343c41f018cca3a3ea'
+const decemberBook = 'bc2367488a2c0d17d2be64a868832d56ac06b44ba7159571c472004f565c1338'
+function decemberCapture(input: string) {
+  const bytes = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../validation/vba-native/2026-12-27/fresh.json'))
+  if (sha(bytes) !== decemberSha) throw Error('December capture digest changed')
+  const capture = JSON.parse(bytes.toString('utf8')) as typeof import('../validation/vba-native/2026-12-27/fresh.json')
+  if (capture.inputSha256 !== input || capture.savedSha256 !== decemberBook ||
+      capture.source !== 'fresh' || capture.excel !== '16.118.1') throw Error('unexpected Excel capture')
+  const native = new Map<string, number>()
+  for (const [i, row] of capture.results.entries()) {
+    const probe = probes[i]
+    if (!probe || probe.id !== row.id || probe.formula !== row.formula || probe.dateExpression !== row.dateExpression)
+      throw Error('unexpected Excel probe ' + row.id)
+    native.set(row.id, row.native)
+  }
+  return native
+}
+
+// Only the worksheet DATE versus VBA DateSerial distinction is expected.
+export function unexpectedResult(row: Awaited<ReturnType<typeof report>>['results'][number]) {
+  return row.status !== 'match' && !(row.status === 'api-difference' &&
+    row.id === 'date-1900' && row.native === 60 && row.viewer === 61)
 }

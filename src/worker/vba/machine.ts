@@ -292,6 +292,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         if (s.word(name) === 'msgbox') effects.message(values.text(sp, name), name)
         else values.builtin(sp, name, n)
       }
+      if (program.isInteger(id) && (values.value[sp] < -32768 || values.value[sp] > 32767)) s.fail('Runtime', 'overflow', token)
       sp++
     }
     let next = s.next[pc]
@@ -341,9 +342,12 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       case Tag.For: {
         const loop = base + LOCALS + 2 * loops[frame]++
         if (values.type[slot] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
-        values.copy(slot, first, t, Kind.Long)
-        values.copy(loop, first + 1, t, Kind.Long)
-        if (s.c[pc]) values.copy(loop + 1, first + 2, t, Kind.Long)
+        for (let i = s.c[pc] ? 2 : 1; i >= 0; i--)
+          if (values.type[first + i] !== Kind.Long) s.fail('Unsupported', 'implicit conversion', t)
+        const kind = program.locals[pc]
+        values.copy(slot, first, t, kind)
+        values.copy(loop, first + 1, t, kind)
+        if (s.c[pc]) values.copy(loop + 1, first + 2, t, kind)
         else values.put(loop + 1, Kind.Long, 1, t)
         next = testFor(pc, slot, loop, t)
         break
@@ -355,7 +359,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
           next = each(start, loop, program.collection[start] ? 1 : values.number(loop, t) + 1, t)
           break
         }
-        values.put(counter, Kind.Long, values.number(counter, t) + values.number(loop + 1, t), t)
+        values.put(counter, program.locals[start], values.number(counter, t) + values.number(loop + 1, t), t)
         next = testFor(start, counter, loop, t)
         break
       }

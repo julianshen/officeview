@@ -43,6 +43,15 @@ export async function roundingSubChecks(check) {
     ['100', '-2', 100], ['-100', '-2', -100], ['101', '-2', 200], ['-101', '-2', -200],
   ]) await run(call(`RoundUp(${value}, ${digits})`), found(expected))
 
+  // The shared worksheet implementation also receives computed Doubles.
+  await run(call('Round(4.35 * 100, -1)'), found(440))
+  await run(call('Round(-4.35 * 100, -1)'), found(-440))
+  await run(call('RoundUp(0.1 + 0.2, 1)'), found(0.3))
+  await run(call('RoundDown(4.35 * 100, 0)'), found(435))
+  await run(call('RoundUp(-0.1 - 0.2, 1)'), found(-0.3))
+  await run(call('RoundDown(-4.35 * 100, 0)'), found(-435))
+  await run(dest + '(0.1 + 0.2) - 0.3', found(5.551115123125783e-17))
+
   // Excel RoundDown: toward zero.
   for (const [value, digits, expected] of [
     ['2.999', '0', 2], ['-2.999', '0', -2], ['2.5', '0', 2], ['-2.5', '0', -2],
@@ -91,7 +100,7 @@ export async function roundingSubChecks(check) {
   await run(call('Round(150, -4 / 2)'), found(200))
   await run('Dim d As Double\nd = 2\n' + call('Round(2.675, d)'), found(2.68))
   await run('Dim d As Double\nd = WorksheetFunction.Round(2.5, 0) + WorksheetFunction.RoundUp(2.1, 0) + WorksheetFunction.RoundDown(2.9, 0)\n' + dest + 'd', found(8))
-  await run('Dim r As Long\nr = WorksheetFunction.Round(2.5, 0)', 'MacroUnsupportedError (implicit conversion')
+  await run('Dim r As Long\nr = WorksheetFunction.Round(2.5, 0)\n' + dest + 'r', found(3))
   await run(call('Round(Range("A3").Value, 0)'), found(4000000001))
   await run(call('RoundDown(Range("A3").Value, 0)'), found(4000000000))
 

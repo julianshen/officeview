@@ -14,7 +14,7 @@ const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
   ['lbound', 1], ['ubound', 1],
-  ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['round', 1], ['int', 1], ['fix', 1],
+  ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['cint', 1], ['clng', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
 ])
 export interface Adapter {
@@ -167,6 +167,11 @@ export class Program {
     const kind = this.literalKind(tag, t)
     s.spend(t)
     if (type === Kind.Long && this.minimumLong(root)) return
+    if (type === Kind.Integer && kind === Kind.Long) {
+      const n = Number(s.raw(t))
+      if (n > (s.word(s.token[root]) === '-' ? 32768 : 32767)) s.fail('Runtime', 'overflow', t)
+      return
+    }
     if (kind === Kind.Currency) currencyLiteral(s, t)
     if (tag === Tag.Number) {
       const n = Number(s.raw(t))
@@ -359,7 +364,8 @@ export class Program {
       if (!this.slot[i] || this.array[this.declarations[this.slot[i]]] || this.iterators[this.slot[i]])
         s.fail('Unsupported', 'counter', t)
       this.iterators[this.slot[i]] = i
-      if (this.locals[this.declarations[this.slot[i]]] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
+      this.locals[i] = this.locals[this.declarations[this.slot[i]]]
+      if (this.locals[i] !== Kind.Long && this.locals[i] !== Kind.Integer) s.fail('Unsupported', 'For counter type', t)
       this.expression(i, s.b[init])
       this.expression(i, s.b[i])
       if (s.c[i]) this.expression(i, s.c[i])
@@ -435,6 +441,32 @@ export class Program {
     }
     return false
   }
+  isInteger(id: number) {
+    return this.locals[id] === Kind.Integer
+  }
+  // Expression nodes record only a declared type of Integer. A Variant is not
+  // one, whatever it holds, so its arithmetic can widen. Operands precede
+  // their operator in postorder.
+  private markInteger(id: number) {
+    const s = this.s, tag = s.tag[id], t = s.token[id]
+    let integer = false
+    if (tag === Tag.Number) {
+      // An unsuffixed literal up to 32767 is an Integer. A larger one is a
+      // Long, which makes every enclosing operation a Long.
+      const raw = s.raw(t)
+      integer = numberKind(raw) === Kind.Long && Number(raw) <= 32767
+    } else if (tag === Tag.Unary || tag === Tag.Binary) {
+      integer = ['+', '-', '*'].includes(s.word(t)) && this.isInteger(s.a[id]) &&
+        (tag === Tag.Unary || this.isInteger(s.b[id]))
+    } else if (this.callee[id]) integer = scalar(s.word(s.c[this.callee[id]])) === Kind.Integer
+    else if (this.array[id]) integer = s.flags[id] === ArrayOp.Read && this.isInteger(this.array[id])
+    else if (tag === Tag.Name) integer = this.isInteger(this.declarations[this.slot[id]])
+    else if (tag === Tag.Call && s.tag[s.a[id]] === Tag.Name) {
+      const name = s.word(s.token[s.a[id]])
+      integer = name === 'cint' || ((name === 'abs' || name === 'int' || name === 'fix') && this.isInteger(s.b[id]))
+    }
+    if (integer) this.locals[id] = Kind.Integer
+  }
   private expression(stmt: number, root: number, write = false) {
     const { s, todo, args } = this
     let pending = 1
@@ -446,6 +478,7 @@ export class Program {
         if (this.last) this.after[this.last] = -id
         else this.begin[stmt] = -id
         this.last = -id
+        this.markInteger(-id)
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke

@@ -1,3 +1,4 @@
+import { worksheetLiteral } from '../../core/worksheetMath'
 import type { Address } from './overlay'
 import {
   aggregateKinds,
@@ -37,7 +38,10 @@ export type Op =
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
   | { kind: 'rounding'; fn: RoundingKind }
   | { kind: 'call'; name: string; module: number; argc: number }
-  | { kind: '+' | '-' | '*' | '/' | 'neg' }
+  // final: the last operation of its whole formula, outside any parentheses.
+  // Excel treats a near-zero result differently there than anywhere else.
+  | { kind: '+' | '-'; final?: true }
+  | { kind: '*' | '/' | 'neg' }
 
 export interface TableInput {
   name: string
@@ -318,7 +322,7 @@ export function planChain(
 
     // A plain cell can supply text as a key or criterion. Nested expressions
     // and arithmetic keep the ordinary numeric grammar.
-    function parseAdditive(depth: number, use: KeyUse = 'scalar'): void {
+    function parseAdditive(depth: number, use: KeyUse = 'scalar', wholeFormula = false): void {
       if (depth > MAX_DEPTH) limit('recursion depth')
       parseMultiplicative(depth, use)
       while (true) {
@@ -326,7 +330,7 @@ export function planChain(
         if (ch === '+' || ch === '-') {
           pos++
           parseMultiplicative(depth)
-          pushOp(ops, { kind: ch })
+          pushOp(ops, wholeFormula && peek() === '' ? { kind: ch, final: true } : { kind: ch })
         } else {
           break
         }
@@ -391,7 +395,8 @@ export function planChain(
       if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER || (value === 0 && NONZERO_DIGIT_RE.test(raw))) {
         unsupported('numeric precision')
       }
-      return value
+      // Check the supplied magnitude before truncating the significand.
+      return worksheetLiteral(raw)
     }
 
     function parseImmediateToken(): string {
@@ -1060,7 +1065,7 @@ export function planChain(
 
     skipSpaces()
     if (pos >= len) unsupported('empty formula')
-    parseAdditive(baseDepth)
+    parseAdditive(baseDepth, 'scalar', true)
     skipSpaces()
     if (pos < len) {
       const ch = src[pos]!

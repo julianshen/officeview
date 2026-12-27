@@ -26,7 +26,7 @@ export interface VbaCase {
   changes: Cells
   /** Every populated cell afterwards, untouched controls included. */
   expected: Cells
-  lines?: { name: string; input: Cells; formulas: Readonly<Record<string, string>>; expected: Cells }
+  lines?: { name: string; outputs: readonly string[]; input: Cells; formulas: Readonly<Record<string, string>>; expected: Cells }
   date1904?: boolean
   dateCells?: readonly string[]
   definedNames?: readonly (readonly [string, string])[]
@@ -725,7 +725,7 @@ function invoiceCase(name: string, price: number, second: number, shipping: numb
   return Object.freeze({
     ...define(crossSheetInvoice, name, { A2: price, A3: second, B2: shipping, C2: -1, D2: -1, E2: -99, F2: 7 }, { C2: subtotal, D2: due }),
     lines: Object.freeze({
-      name: 'Order Lines', input, expected: Object.freeze({ ...input, A2: firstLine, A3: secondLine }),
+      name: 'Order Lines', outputs: Object.freeze(['A2', 'A3']), input, expected: Object.freeze({ ...input, A2: firstLine, A3: secondLine }),
       formulas: Object.freeze({ A2: 'Data!$A$2*B2', A3: 'Data!A3*B3', C2: 'A2+A3' }),
     }),
   })
@@ -1333,6 +1333,14 @@ function rowsOf(item: Pick<VbaCase, 'input' | 'formulas' | 'dateCells'>, strings
   return [...rows].sort(([a], [b]) => a - b).map(([r, cells]) => ({ r, cells }))
 }
 
+export function caseAction(c: VbaCase) {
+  return 'button' in c.target ? 'button' : Number(c.workflow.slice(1)) >= 13 ? 'chain' : 'direct'
+}
+
+export function caseTable(c: VbaCase) {
+  return c.workflow === 'B16' || c.workflow === 'F17' ? { name: 'Orders', ref: 'A1:B4' } : null
+}
+
 /** The case as an XLSM. The same case always gives the same bytes. */
 export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
   const strings: string[] = []
@@ -1371,7 +1379,7 @@ export async function buildVbaCase(item: VbaCase): Promise<Uint8Array> {
       `<x:ClientData ObjectType="Button"><x:FmlaMacro>[0]!${item.entry}</x:FmlaMacro></x:ClientData></v:shape></xml>`
   }
   let tableType = ''
-  if (item.workflow === 'B16' || item.workflow === 'F17') {
+  if (caseTable(item)) {
     const path = 'xl/worksheets/sheet1.xml', rels = 'xl/worksheets/_rels/sheet1.xml.rels'
     const sheet = parts[path] ?? (await (await JSZip.loadAsync(base)).file(path)!.async('string'))
       .replace('<worksheet ', `<worksheet xmlns:r="${REL}" `)
