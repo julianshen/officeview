@@ -1272,9 +1272,22 @@ End Sub
 ```
 
 - For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
-- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run.
-- Use an explicit zero for the match mode and `FALSE` or zero for the final lookup argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
-- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
+- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
+- For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
+- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
+
+**Selecting a price and discount.** Suppose column C holds product codes, B holds prices and A holds discounts. D2 contains the requested code. A reviewed formula chain can use `INDEX(B2:B5,MATCH(D2,C2:C5,0))` to find the price and `XLOOKUP(D2,C2:C4,A2:A4,0)` to look left for a discount. Only the first three products qualify for discounts. A missing discount returns zero. A missing product cancels the calculation. A button can do the same work.
+
+```vb
+Sub LookupPrice()
+    Range("E2").Value2 = WorksheetFunction.Index(Range("B2:B5"), WorksheetFunction.Match(Range("D2").Value2, Range("C2:C5"), 0))
+    Range("F2").Value2 = WorksheetFunction.XLookup(Range("D2").Value2, Range("C2:C4"), Range("A2:A4"), 0, 0, 1)
+End Sub
+```
+
+- `INDEX(range, row, column)` selects one numeric value from a numeric rectangle. Positions start at one and must be whole numbers within the rectangle. You can omit the column for a single-column range.
+- `XLOOKUP(key, keys, results)` searches a single row or column from the start. The first exact match wins. Results must be numeric and have the same shape as the keys. You can append a numeric literal for a missing key, then mode `0` and search direction `1` in order. The review shows the fallback for each call. Other errors still cancel the calculation.
+- Both vectors count toward the 2,048-operation limit in a reviewed chain. A simple two-vector lookup feeding one VBA function fits up to 1,021 pairs. Extra formulas or calls leave room for fewer pairs.
 
 **Excel tables.** To copy order amounts into a second column, use the saved column names. The following procedure works with a fixed table called `Orders` on the `Data` sheet.
 

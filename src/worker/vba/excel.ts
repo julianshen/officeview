@@ -1,5 +1,5 @@
 import { aggregate } from './aggregate'
-import { exactLookup } from './lookup'
+import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
@@ -20,9 +20,11 @@ const TABLE = 1 << 21, BODY = 1 << 22, HEADER = 1 << 23, COLUMN = 1 << 24
 // searches down each column first. BACKWARD is up, left or previous.
 const END = 1 << 25, FIND = 1 << 26, VERTICAL = 1 << 27, BACKWARD = 1 << 28, MATCH_CASE = 1 << 29
 const LOOKUP = 1 << 30
-// No sheet operation is a lookup, so this exact pair names the aggregates.
+// Sheet operations never combine with LOOKUP. Use exact combinations for
+// functions whose arguments have independent rectangle slots.
 // The low bits of dest hold how many arguments there are, then the kind.
 const AGGREGATE = SHEET_OP | LOOKUP, ARGC_BITS = 5
+const INDEX = AGGREGATE | CELLS, XLOOKUP = AGGREGATE | QUALIFIED
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -384,6 +386,12 @@ export class Excel implements Adapter {
     const rangeOperand = (node: number) => !!stepOf(node) || (s.tag[node] === Tag.Call
       ? name(s.a[node]) === 'range' || name(s.a[node]) === 'cells'
       : s.tag[node] === Tag.Member && ['range', 'databodyrange', 'headerrowrange'].includes(name(node)))
+    const rangeArgument = (node: number) => {
+      if (!rangeOperand(node)) return false
+      this.receiver[node] = RECEIVER_RANGE
+      argument(node)
+      return true
+    }
     if (!invoke && !write && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member) {
       const method = s.a[id], fn = name(method), root = s.a[method]
       const kind = aggregateKinds.findIndex(each => each === fn)
@@ -393,13 +401,40 @@ export class Excel implements Adapter {
         if (!worksheetFunction(root) || !validAggregateArity(aggregateKinds[kind], argc)) return 0
         for (let a = s.b[id], i = 0; a; a = s.next[a], i++) {
           if (aggregateRange(aggregateKinds[kind], i)) {
-            if (!rangeOperand(a)) return 0
-            this.receiver[a] = RECEIVER_RANGE
-          }
-          argument(a)
+            if (!rangeArgument(a)) return 0
+          } else argument(a)
         }
         this.dest[id] = kind << ARGC_BITS | argc
         return AGGREGATE
+      }
+      if (fn === 'index' || fn === 'xlookup') {
+        if (!worksheetFunction(root)) return 0
+        const first = s.b[id], second = s.next[first], third = s.next[second]
+        if (!second) return 0
+        if (fn === 'index') {
+          if (s.next[third] || !rangeArgument(first)) return 0
+          argument(second)
+          if (third) argument(third)
+          this.dest[id] = third ? 3 : 2
+          return INDEX
+        }
+        if (!third) return 0
+        const fallback = s.next[third]
+        // A fallback cannot run code, read a cell or fault on a successful
+        // match. Accept a signed numeric literal only. Modes are syntax.
+        if (fallback) {
+          const signed = s.tag[fallback] === Tag.Unary && (name(fallback) === '-' || name(fallback) === '+')
+          const literal = signed ? s.a[fallback] : fallback
+          if (s.tag[literal] !== Tag.Number) return 0
+          const match = s.next[fallback], search = s.next[match]
+          const mode = (node: number, raw: string) => s.tag[node] === Tag.Number && s.raw(s.token[node]) === raw
+          if ((match && !mode(match, '0')) || (search && (!mode(search, '1') || s.next[search]))) return 0
+        }
+        argument(first)
+        if (!rangeArgument(second) || !rangeArgument(third)) return 0
+        if (fallback) argument(fallback)
+        this.dest[id] = fallback ? 4 : 3
+        return XLOOKUP
       }
       // Evaluate the key before any range operands.
       if (fn === 'match' || fn === 'vlookup') {
@@ -451,6 +486,7 @@ export class Excel implements Adapter {
   member(id: number, op: number, slot: number, base: number) {
     const s = this.s, v = this.v, t = s.token[id]
     if (op === AGGREGATE) return this.aggregate(id, slot, t)
+    if (op === INDEX || op === XLOOKUP) return this.selectValue(op, this.dest[id], slot, t)
     if (op & SHEET_OP) {
       let sheet = this.active
       if (op & QUALIFIED) sheet = this.resolveSheet(slot, t)
@@ -574,11 +610,7 @@ export class Excel implements Adapter {
       if (column > width) s.fail('Unsupported', 'lookup column', t)
       const key = v.type[slot] === Kind.String ? v.text(slot, t) : v.number(slot, t)
       const result = exactLookup(s, t, key, height * width, width, column, (index, text) => {
-        const hit = this.locate(cellKey(sheet, r + Math.floor(index / width), c + index % width), t)
-        if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
-        if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', 'lookup date', t)
-        if (!text) return v.number(FIRST + hit, t)
-        return v.type[FIRST + hit] === Kind.String ? v.text(FIRST + hit, t) : s.fail('Unsupported', 'lookup text', t)
+        return this.lookupCell(sheet, r, c, width, index, text, t)
       })
       return v.put(slot, (result | 0) === result ? Kind.Long : Kind.Double, result, t)
     }
@@ -607,6 +639,39 @@ export class Excel implements Adapter {
     if (op & CLEAR) this.assign(slot, -1, t)
     else if (!(op & WRITE)) v.put(slot, Kind.Missing, 0, t) // a step has no scalar value
   }
+  private lookupCell(sheet: number, row: number, col: number, width: number, index: number, text: boolean, t: number) {
+    const { s, v } = this
+    const hit = this.locate(cellKey(sheet, row + Math.floor(index / width), col + index % width), t)
+    if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
+    if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', 'lookup date', t)
+    if (!text) return v.number(FIRST + hit, t)
+    return v.type[FIRST + hit] === Kind.String ? v.text(FIRST + hit, t) : s.fail('Unsupported', 'lookup text', t)
+  }
+
+  private selectValue(op: number, argc: number, slot: number, t: number) {
+    const { s, v, target } = this
+    const rectangle = (at: number, text = false) => {
+      if (v.type[at] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+      const pos = at * 5
+      const sheet = target[pos], row = target[pos + 1], col = target[pos + 2]
+      const height = target[pos + 3] - row + 1, width = target[pos + 4] - col + 1
+      return { height, width, read: (i: number) => this.lookupCell(sheet, row, col, width, i, text, t) }
+    }
+    let result: number
+    if (op === INDEX) {
+      const data = rectangle(slot)
+      result = indexValue(s, t, data.height, data.width, v.number(slot + 1, t),
+        argc === 3 ? v.number(slot + 2, t) : undefined, data.read)
+    } else {
+      const key = v.type[slot] === Kind.String ? v.text(slot, t) : v.number(slot, t)
+      const keys = rectangle(slot + 1, typeof key === 'string'), output = rectangle(slot + 2)
+      checkVectors(s, t, keys.height, keys.width, output.height, output.width)
+      result = xlookup(s, t, key, keys.height * keys.width, keys.read, output.read,
+        argc === 4 ? v.number(slot + 3, t) : undefined)
+    }
+    v.put(slot, (result | 0) === result ? Kind.Long : Kind.Double, result, t)
+  }
+
   // Each operand has its own slot. A range left only its rectangle there, so
   // the cells are read now, after every argument has been evaluated.
   private aggregate(id: number, slot: number, t: number) {

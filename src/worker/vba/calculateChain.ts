@@ -1,5 +1,5 @@
 import { aggregate } from './aggregate'
-import { exactLookup } from './lookup'
+import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { interpret, type Effects } from './machine'
 import { Program } from './program'
 import { Kind, type Scalars } from './scalars'
@@ -52,7 +52,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.Aggregate) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.XLookup) s.fail('Unsupported', 'chain operator')
       code[n] = op
       if (op === ChainOp.LookupText) {
         const text = input.text(255)
@@ -109,6 +109,34 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
             if ((code[i] === ChainOp.LookupText) !== (text && keyCell)) s.fail('Unsupported', 'lookup type')
           }
         }
+      } else if (op === ChainOp.Index) {
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const argc = input.uint()
+        if (argc !== 2 && argc !== 3) s.fail('Unsupported', 'index arguments')
+        if (depth < argc) s.fail('Unsupported', 'chain operands')
+        depth -= argc
+        const end = ranges[depth]
+        if (end <= 0 || ranges[depth + 1] || (argc === 3 && ranges[depth + 2]))
+          s.fail('Unsupported', 'index operands')
+        if (arg[end]) s.fail('Unsupported', 'lookup type')
+        if (argc === 2 && cols[end] !== 1) s.fail('Unsupported', 'index column')
+        arg[n] = argc
+      } else if (op === ChainOp.XLookup) {
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const fallback = input.value()
+        if (fallback !== null) {
+          if (typeof fallback !== 'number' || Math.abs(fallback) > Number.MAX_SAFE_INTEGER)
+            return s.fail('Unsupported', 'lookup fallback')
+          arg[n] = 1
+          literals[n] = fallback
+        }
+        if (depth < 3) s.fail('Unsupported', 'chain operands')
+        depth -= 3
+        const key = ranges[depth], keys = ranges[depth + 1], output = ranges[depth + 2]
+        if (key > 0 || keys <= 0 || output <= 0) s.fail('Unsupported', 'lookup operands')
+        checkVectors(s, 0, rows[keys], cols[keys], rows[output], cols[output])
+        if (arg[output] || arg[keys] !== (key < 0 ? rows[keys] * cols[keys] : 0))
+          s.fail('Unsupported', 'lookup type')
       } else if (op === ChainOp.Aggregate) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
         const fn = input.uint(), argc = input.uint()
@@ -202,6 +230,16 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       else if (op === ChainOp.Match || op === ChainOp.VLookup) {
         const end = ranges[--top], width = cols[end]
         stack[top - 1] = exactLookup(s, 0, scalar(top - 1), rows[end] * width, width, arg[pc], i => element(end, i))
+      } else if (op === ChainOp.Index) {
+        const first = top - arg[pc], end = ranges[first]
+        stack[first] = indexValue(s, 0, rows[end], cols[end], stack[first + 1],
+          arg[pc] === 3 ? stack[first + 2] : undefined, i => element(end, i))
+        top = first + 1
+      } else if (op === ChainOp.XLookup) {
+        const first = top - 3, keys = ranges[first + 1], output = ranges[first + 2]
+        stack[first] = xlookup(s, 0, scalar(first), rows[keys] * cols[keys],
+          i => element(keys, i), i => element(output, i), arg[pc] ? literals[pc] : undefined)
+        top = first + 1
       } else if (op === ChainOp.Aggregate) {
         const argc = arg[pc], first = top - argc
         stack[first] = aggregate(s, 0, aggregateKinds[proc[pc]], argc,

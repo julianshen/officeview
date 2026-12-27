@@ -209,9 +209,10 @@ export class WorkbookSnapshot {
     const references = vertical.length <= horizontal.length ? vertical : horizontal
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
     const aggregates = new Set<string>()
-    let hasTextLookup = false
+    let hasTextLookup = false, hasIndex = false
+    const xlookups: { cell: string; fallback?: number }[] = []
     const functions = new Map<string, { module: number; name: string }>()
-    for (const { ops } of cells) for (const op of ops) {
+    for (const { cell, ops } of cells) for (const op of ops) {
       if (op.kind === 'range') {
         const first = address(op.first)
         inputs.add(local(op.first) === local(op.last) ? first : first + ':' + local(op.last))
@@ -221,13 +222,15 @@ export class WorkbookSnapshot {
         if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
+      if (op.kind === 'index') hasIndex = true
+      if (op.kind === 'xlookup') xlookups.push({ cell: address(cell), fallback: op.fallback })
       if (op.kind === 'aggregate') aggregates.add(op.fn.toUpperCase())
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
-      inputs: [...inputs], references, aggregates: [...aggregates], lookups: [...lookups], hasTextLookup, textKeys: [...textKeys],
+      inputs: [...inputs], references, aggregates: [...aggregates], lookups: [...lookups], hasIndex, xlookups, hasTextLookup, textKeys: [...textKeys],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
         name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
@@ -247,6 +250,8 @@ export class WorkbookSnapshot {
                 break
               case 'match': w.write(ChainOp.Match); break
               case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
+              case 'index': w.write(ChainOp.Index); w.write(op.argc); break
+              case 'xlookup': w.write(ChainOp.XLookup); w.scalar(op.fallback ?? null); break
               case 'aggregate':
                 w.write(ChainOp.Aggregate)
                 w.write(aggregateKinds.indexOf(op.fn))

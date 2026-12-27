@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -895,6 +895,43 @@ const statisticsChainInput = (regions: [string, string, string, string], amounts
   E1: 'Region average', F1: 'Paid positive average', G1: 'Paid minimum', H1: 'Region maximum',
 })
 
+const priceLookupButton: Workflow = {
+  workflow: 'B21', entry: 'LookupPrice', target: { button: 'Lookup price' }, formulas: { G2: 'E2*2' },
+  source: lines(
+    'Sub LookupPrice()',
+    'Range("E2").Value2 = WorksheetFunction.Index(Range("B2:B5"), WorksheetFunction.Match(Range("D2").Value2, Range("C2:C5"), 0))',
+    'Range("F2").Value2 = WorksheetFunction.XLookup(Range("D2").Value2, Range("C2:C4"), Range("A2:A4"), 0, 0, 1)',
+    'End Sub',
+  ),
+}
+const discountInput = (skus: [string, string, string, string], prices: [number, number, number, number],
+  discounts: [number, number, number, number], key: string): Cells => ({
+  A1: 'Discount', B1: 'Price', C1: 'SKU', D1: 'Lookup key', E1: 'Price found', F1: 'Discount found', G1: 'Double', H1: 'Batch',
+  C2: skus[0], C3: skus[1], C4: skus[2], C5: skus[3],
+  B2: prices[0], B3: prices[1], B4: prices[2], B5: prices[3],
+  A2: discounts[0], A3: discounts[1], A4: discounts[2], A5: discounts[3],
+  D2: key, E2: -1, F2: -999, G2: -99, H2: 7,
+})
+
+const finalPrice: Workflow = {
+  workflow: 'F22', entry: 'FinalPrice', target: { cell: 'G2' },
+  formulas: {
+    E2: 'INDEX(B2:B5,MATCH(D2,C2:C5,0))',
+    F2: '_xlfn.XLOOKUP(D2,C2:C4,A2:A4,0,0,1)',
+    G2: 'FinalPrice(E2,F2)', H2: 'G2*2',
+  },
+  source: lines(
+    'Function FinalPrice(ByVal price As Currency, ByVal discount As Currency) As Currency',
+    'FinalPrice = price - discount',
+    'End Function',
+  ),
+}
+const finalPriceInput = (skus: [string, string, string, string], prices: [number, number, number, number],
+  discounts: [number, number, number, number], key: string): Cells => ({
+  ...discountInput(skus, prices, discounts, key),
+  G1: 'Final price', H1: 'Double', I1: 'Batch', G2: -1, H2: -99, I2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -1124,6 +1161,30 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
     { E2: -12.5, F2: 25, G2: -50, H2: 25, I2: 87.5 }),
   define(statisticsChain, 'zero', statisticsChainInput(['North', 'South', 'North', 'East'], [0, 50, 10, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
     { E2: 5, F2: 10, G2: 0, H2: 10, I2: 25 }),
+
+  define(priceLookupButton, 'ordinary', discountInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [100, 50, 25.5, 10], [5, 2.5, 1, 0.5], 'SKU-3'),
+    { E2: 25.5, F2: 1 }),
+  define(priceLookupButton, 'duplicate', discountInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], [10, 20, 30, 40], 'APPLE'),
+    { E2: 100, F2: 10 }),
+  define(priceLookupButton, 'leading-zero', discountInput(['007', '070', '700', '7'], [11, 22, 33, 44], [1, 2, 3, 4], '007'),
+    { E2: 11, F2: 1 }),
+  define(priceLookupButton, 'credit', discountInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], [0, -1, 3, 4], 'sku-2'),
+    { E2: -5, F2: -1 }),
+
+  // Only the first three products are eligible for a discount.
+  define(priceLookupButton, 'no-discount', discountInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], [1, 2, 3, 4], 'SKU-4'),
+    { E2: 40, F2: 0 }),
+
+  define(finalPrice, 'ordinary', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [100, 50, 25.5, 10], [5, 2.5, 1, 0.5], 'SKU-3'),
+    { E2: 25.5, F2: 1, G2: 24.5 }),
+  define(finalPrice, 'duplicate', finalPriceInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], [10, 20, 30, 40], 'APPLE'),
+    { E2: 100, F2: 10, G2: 90 }),
+  define(finalPrice, 'leading-zero', finalPriceInput(['007', '070', '700', '7'], [11, 22, 33, 44], [1, 2, 3, 4], '007'),
+    { E2: 11, F2: 1, G2: 10 }),
+  define(finalPrice, 'credit', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], [0, -1, 3, 4], 'sku-2'),
+    { E2: -5, F2: -1, G2: -4 }),
+  define(finalPrice, 'no-discount', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], [1, 2, 3, 4], 'SKU-4'),
+    { E2: 40, F2: 0, G2: 40 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

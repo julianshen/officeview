@@ -23,6 +23,8 @@ export type Op =
   | { kind: 'range'; first: Address; last: Address }
   | { kind: 'match' }
   | { kind: 'vlookup'; column: number }
+  | { kind: 'index'; argc: 2 | 3 }
+  | { kind: 'xlookup'; fallback?: number }
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
@@ -51,8 +53,8 @@ const MAX_SHEET_NAME_CHARS = 31
 const A1_RE = /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$/
 const IDENT_START_RE = /[A-Za-z_]/
 const IDENT_CONT_RE = /[A-Za-z0-9_.]/
-// Excel saves these two newer functions with a prefix. Refuse any other prefixed name.
-const PREFIXED_AGGREGATE_RE = /^_xlfn\.(minifs|maxifs)$/
+// Excel saves these newer functions with a prefix. Refuse any other prefixed name.
+const PREFIXED_FUNCTION_RE = /^_xlfn\.(minifs|maxifs|xlookup)$/
 const NONZERO_DIGIT_RE = /[1-9]/
 const FORBIDDEN_SHEET_CHARS_RE = /[\[\]:*?\/\\]/
 const AMBIGUOUS_UNQUOTED_SHEET_RE = /^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i
@@ -342,7 +344,7 @@ export function planChain(
       parsePrimary(depth, use)
     }
 
-    function parseNumber(): void {
+    function parseNumber(): number {
       const start = pos
       let seenDigit = false
       while (pos < len && isDigit(src[pos]!)) {
@@ -373,7 +375,7 @@ export function planChain(
       if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER || (value === 0 && NONZERO_DIGIT_RE.test(raw))) {
         unsupported('numeric precision')
       }
-      pushOp(ops, { kind: 'number', value })
+      return value
     }
 
     function parseImmediateToken(): string {
@@ -581,17 +583,17 @@ export function planChain(
 
     function parseRangeArg(
       depth: number,
-      vectorOnly = false,
+      vector?: 'MATCH' | 'XLOOKUP',
       textMode?: 'all' | 'firstCol' | 'auto',
       expectedShape?: { height: number; width: number },
     ): { height: number; width: number; kind: 'number' | 'text' } {
       const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
       const height = r1 - r0 + 1
       const width = c1 - c0 + 1
-      if (vectorOnly && height > 1 && width > 1) unsupported('MATCH vector')
+      if (vector && height > 1 && width > 1) unsupported(`${vector} vector`)
       if (textMode === 'firstCol' && width < 2) unsupported('VLOOKUP column')
       if (expectedShape && (height !== expectedShape.height || width !== expectedShape.width)) {
-        unsupported('aggregate dimensions')
+        unsupported(`${vector ?? 'aggregate'} dimensions`)
       }
       const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
@@ -645,7 +647,7 @@ export function planChain(
 
         if (aggregateRange(kind, argIndex)) {
           const isValueRange = argIndex === valueIndex
-          const res = parseRangeArg(depth, false, isValueRange ? undefined : 'auto', expectedShape)
+          const res = parseRangeArg(depth, undefined, isValueRange ? undefined : 'auto', expectedShape)
           expectedShape ??= res
           firstKind ??= res.kind
           if (!isValueRange) lastCriteriaKind = res.kind
@@ -687,7 +689,7 @@ export function planChain(
       const keyKind = parseLookupKey(depth)
       if (peek() !== ',') unsupported('MATCH arguments')
       pos++
-      parseRangeArg(depth, true, keyKind === 'text' ? 'all' : undefined)
+      parseRangeArg(depth, 'MATCH', keyKind === 'text' ? 'all' : undefined)
       if (peek() !== ',') unsupported('MATCH arguments')
       pos++
       skipSpaces()
@@ -707,7 +709,7 @@ export function planChain(
       const keyKind = parseLookupKey(depth)
       if (peek() !== ',') unsupported('VLOOKUP arguments')
       pos++
-      const { width } = parseRangeArg(depth, false, keyKind === 'text' ? 'firstCol' : undefined)
+      const { width } = parseRangeArg(depth, undefined, keyKind === 'text' ? 'firstCol' : undefined)
       if (peek() !== ',') unsupported('VLOOKUP arguments')
       pos++
       skipSpaces()
@@ -737,6 +739,71 @@ export function planChain(
       if (peek() !== ')') unsupported('VLOOKUP mode')
       pos++
       pushOp(ops, { kind: 'vlookup', column })
+    }
+
+    // The worker checks the positions, because they can depend on other results.
+    function parseIndex(depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      const { width } = parseRangeArg(depth)
+      let argc = 1
+      while (peek() === ',') {
+        if (++argc > 3) unsupported('INDEX arguments')
+        pos++
+        const ch = peek()
+        if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
+        parseAdditive(depth)
+      }
+      if (peek() !== ')') unsupported('INDEX arguments')
+      pos++
+      if (argc !== 2 && argc !== 3) unsupported('INDEX arguments')
+      if (argc === 2 && width !== 1) unsupported('INDEX column')
+      pushOp(ops, { kind: 'index', argc })
+    }
+
+    function parseXlookupFallback(): number {
+      const sign = peek()
+      if (sign === '-' || sign === '+') pos++
+      const ch = peek()
+      if (!isDigit(ch) && ch !== '.') unsupported('XLOOKUP fallback')
+      const value = parseNumber()
+      const after = peek()
+      if (after !== ',' && after !== ')') unsupported('XLOOKUP fallback')
+      return sign === '-' && value !== 0 ? -value : value
+    }
+
+    function parseXlookup(depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      const ch = peek()
+      if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
+      const keyKind = parseLookupKey(depth)
+      if (peek() !== ',') unsupported('XLOOKUP arguments')
+      pos++
+      const shape = parseRangeArg(depth, 'XLOOKUP', keyKind === 'text' ? 'all' : undefined)
+      if (peek() !== ',') unsupported('XLOOKUP arguments')
+      pos++
+      parseRangeArg(depth, 'XLOOKUP', undefined, shape)
+
+      const op: Op = { kind: 'xlookup' }
+      if (peek() === ',') {
+        pos++
+        op.fallback = parseXlookupFallback()
+        // Only an exact match, searched from the first cell, is supported.
+        for (const [literal, reason] of [['0', 'XLOOKUP mode'], ['1', 'XLOOKUP search']] as const) {
+          if (peek() !== ',') break
+          pos++
+          if (peek() !== literal) unsupported(reason)
+          pos++
+          const after = peek()
+          if (after !== ')' && (after !== ',' || literal === '1')) unsupported(reason)
+        }
+      }
+      if (peek() !== ')') unsupported('XLOOKUP arguments')
+      pos++
+      pushOp(ops, op)
     }
 
     function parseSum(depth: number): void {
@@ -788,8 +855,16 @@ export function planChain(
         parseVlookup(depth)
         return
       }
+      if (upper === 'INDEX') {
+        parseIndex(depth)
+        return
+      }
       const lower = name.toLowerCase()
-      const plain = PREFIXED_AGGREGATE_RE.exec(lower)?.[1] ?? lower
+      const plain = PREFIXED_FUNCTION_RE.exec(lower)?.[1] ?? lower
+      if (plain === 'xlookup') {
+        parseXlookup(depth)
+        return
+      }
       const aggregate = aggregateKinds.find(fn => fn === plain)
       if (aggregate) {
         parseAggregate(aggregate, depth)
@@ -857,7 +932,7 @@ export function planChain(
       }
 
       if (isDigit(ch) || ch === '.') {
-        parseNumber()
+        pushOp(ops, { kind: 'number', value: parseNumber() })
         return
       }
 
