@@ -457,12 +457,62 @@ export function paragraphRunDefaults(
   return merged
 }
 
-export function applyParagraphDefaults(paragraph: DocxParagraph, p: XmlNode, context?: DocxStyleContext, table?: ParagraphStyleLayers): void {
+/** The size of the text a document's default paragraph style gives, in twips: Word's character unit for indents. */
+function characterUnitTwips(context: DocxStyleContext): number {
+  let halfPoints = 20
+  for (const rPr of [context.runDefaults, ...styleChain(context.defaultParagraph, context).map(style => getChildren(style, 'rPr')[0])])
+    halfPoints = Number(attrs(getChildren(rPr, 'sz')[0]).val) || halfPoints
+  return halfPoints * 10
+}
+
+/**
+ * The indents of a paragraph through its style layers. An indent in character units (w:leftChars and so on) is no
+ * lesser copy of the one in twips: once a layer gives one, a later layer's twips do not replace it, only a later
+ * character unit does, and zero there gives the word back to the twips ([MS-OI29500] 2.1.44). A left indent in
+ * character units is where a hanging first line starts, so the hanging part is added to it for the other lines
+ * (measured in Word for Mac; Word writes w:left beside it as that sum).
+ */
+class IndentCascade {
+  private left?: number
+  private right?: number
+  private first?: number
+  private charLeft?: number
+  private charRight?: number
+  private charFirst?: number
+
+  private get hanging(): number { return Math.max(0, -(this.charFirst ?? this.first ?? 0)) }
+
+  add(ind: Record<string, string | undefined>, context: DocxStyleContext): void {
+    const number = (value: string | undefined): number | undefined => value === undefined || !Number.isFinite(Number(value)) ? undefined : Number(value)
+    const units = (chars: number): number => chars / 100 * characterUnitTwips(context)
+    const left = number(ind.left ?? ind.start), right = number(ind.right ?? ind.end)
+    const hanging = number(ind.hanging), first = number(ind.firstLine) ?? (hanging === undefined ? undefined : -hanging)
+    const hangingChars = number(ind.hangingChars), firstChars = number(ind.firstLineChars) || (hangingChars === undefined ? number(ind.firstLineChars) : -hangingChars)
+    const leftChars = number(ind.leftChars ?? ind.startChars), rightChars = number(ind.rightChars ?? ind.endChars)
+    if (first !== undefined) this.first = first
+    if (firstChars !== undefined) this.charFirst = firstChars ? first ?? units(firstChars) : undefined
+    if (left !== undefined) this.left = left
+    if (leftChars !== undefined) this.charLeft = leftChars ? left !== undefined ? left - this.hanging : units(leftChars) : undefined
+    if (right !== undefined) this.right = right
+    if (rightChars !== undefined) this.charRight = rightChars ? right ?? units(rightChars) : undefined
+  }
+
+  applyTo(paragraph: DocxParagraph): void {
+    const first = this.charFirst ?? this.first, right = this.charRight ?? this.right
+    const left = this.charLeft === undefined ? this.left : this.charLeft + this.hanging
+    if (left !== undefined) paragraph.indentLeftTwips = left
+    if (right !== undefined) paragraph.indentRightTwips = right
+    if (first !== undefined) paragraph.indentFirstLineTwips = first
+  }
+}
+
+export function applyParagraphDefaults(paragraph: DocxParagraph, p: XmlNode, context?: DocxStyleContext, table?: ParagraphStyleLayers, listLevel?: XmlNode): void {
   if (!context) return
   const direct = getChildren(p, 'pPr')[0]
   const id = attrs(getChildren(direct, 'pStyle')[0]).val ?? context.defaultParagraph
   let lineValue: number | undefined, lineRule: 'auto' | 'exact' | 'atLeast' = 'auto'
   let jc: string | undefined
+  const indents = new IndentCascade()
   for (const pPr of [context.paragraphDefaults, ...(table?.pPr ?? []), ...styleChain(id, context).map(style => getChildren(style, 'pPr')[0]), direct]) {
     const spacing = attrs(getChildren(pPr, 'spacing')[0])
     if (spacing.before !== undefined) paragraph.spacingBeforeTwips = Number(spacing.before)
@@ -474,9 +524,11 @@ export function applyParagraphDefaults(paragraph: DocxParagraph, p: XmlNode, con
     // absent value means on). Later layers, including direct formatting, win.
     const bidiNode = getChildren(pPr, 'bidi')[0]
     if (bidiNode) paragraph.bidi = !['0', 'false', 'off'].includes(attrs(bidiNode).val as string)
-    const ind = attrs(getChildren(pPr, 'ind')[0])
-    for (const [key, value] of [['indentLeftTwips', ind.left ?? ind.start], ['indentRightTwips', ind.right ?? ind.end], ['indentFirstLineTwips', ind.firstLine ?? (ind.hanging !== undefined ? -Number(ind.hanging) : undefined)]] as const)
-      if (value !== undefined) paragraph[key] = Number(value)
+    // the indents of the item's list level come after the styles' and before the paragraph's own
+    for (const from of pPr === direct ? [listLevel, direct] : [pPr]) {
+      const ind = getChildren(from, 'ind')[0]
+      if (ind) indents.add(attrs(ind), context)
+    }
     const outline = attrs(getChildren(pPr, 'outlineLvl')[0]).val
     if (outline !== undefined) paragraph.outlineLevel = Number(outline)
     const pageBreakBefore = getChildren(pPr, 'pageBreakBefore')[0]
@@ -486,6 +538,7 @@ export function applyParagraphDefaults(paragraph: DocxParagraph, p: XmlNode, con
       if (node) paragraph[name] = !['0', 'false', 'off'].includes(attrs(node).val as string)
     }
   }
+  indents.applyTo(paragraph)
   if (lineValue !== undefined) paragraph.lineSpacing = { value: lineValue, rule: lineRule }
   // Logical start/end (and no authored alignment, which means start) resolve
   // against the FINAL direction, wherever in the cascade either came from:

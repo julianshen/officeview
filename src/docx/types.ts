@@ -129,6 +129,20 @@ export type DocxDrawing = DrawingContent<DocxParagraph, ParsedDrawingTextBody>
  */
 export type DocxInline = { kind: 'text'; run: DocxTextRun } | { kind: 'image'; image: DocxImage } | { kind: 'math'; run: DocxTextRun }
 
+export interface DocxListMarkerFormat {
+  run: Partial<DocxTextRun>
+  /** Marks without a script of their own (such as a bullet) take the East Asian font (w:rFonts w:hint="eastAsia"). */
+  eastAsianMarks?: true
+  /** What stands between the marker and the text (w:suff); a tab when absent. */
+  suffix?: 'space' | 'nothing'
+  /** Which part of the marker stands at the first line's start (w:lvlJc); its left edge when absent. */
+  align?: 'center' | 'right'
+}
+
+/** A paragraph's first-line indent where its list marker is not drawn: the hanging part is the marker's room, so nothing hangs without it. */
+export const firstLineWithoutMarker = (para: DocxParagraph): number =>
+  para.listMarkerFormat ? Math.max(0, para.indentFirstLineTwips ?? 0) : para.indentFirstLineTwips ?? 0
+
 export interface DocxParagraph {
   /** Formatting of the paragraph mark, used for an empty line. */
   paragraphMark?: Partial<DocxTextRun>
@@ -150,6 +164,11 @@ export interface DocxParagraph {
   listMarker?: string
   /** List level (0-based) from w:numPr/w:ilvl. */
   listLevel?: number
+  /**
+   * How the marker is set: the paragraph mark's formatting under the list level's own, never the item's text. Absent
+   * where a reader gives none (ODT, RTF): the marker then takes the look of the item's first run.
+   */
+  listMarkerFormat?: DocxListMarkerFormat
   /** Preset WordArt warp configuration for text routed through this paragraph */
   textWarp?: TextWarp
   /** Right-to-left BiDi paragraph flag (w:bidi) */
@@ -266,6 +285,8 @@ export interface DocxDocument {
    * ignores the runs' ligature, number-form, stylistic-set and contextual-alternate settings. Unset otherwise.
    */
   openTypeFeatures?: false
+  /** The distance between default tab stops (w:defaultTabStop), twips; 720 when absent. */
+  defaultTabStopTwips?: number
   /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
   mathPr?: XmlNode
 }
