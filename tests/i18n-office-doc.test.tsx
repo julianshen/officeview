@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor, type RenderResult } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -72,6 +72,17 @@ describe('opening in another language', () => {
     await waitFor(() => expect(document.head.querySelector('[data-ov-print-guard]')).toBeTruthy())
     expect(placeholder(ui)).toBeTruthy()
     expect(ui.queryByRole('searchbox')).toBeNull()
+  })
+
+  it('opens the search asked for while the language was loading', async () => {
+    const arrive = gated()
+    const ui = render(<OfficeDoc document={await docx()} locale="de" />)
+    await act(async () => { await import('../src/components/paged/PagedChrome') })
+    await waitFor(() => expect(arrive.de).toBeDefined())
+    act(() => { fireEvent.keyDown(viewer(ui), { key: 'f', ctrlKey: true, metaKey: true }) })
+    await act(async () => {})
+    await arrive.de!()
+    expect(document.activeElement).toBe(await ui.findByRole('searchbox'))
   })
 
   it('shows the placeholder, then the language, and never English', async () => {

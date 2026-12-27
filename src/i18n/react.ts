@@ -20,7 +20,7 @@ export const textLoader = { load: () => import('./load') }
 export function useLanguage(waiting: unknown, wanted: unknown, locale: string | undefined, got: (x?: Loaded | null) => void): void {
   useEffect(() => {
     if (!waiting) return
-    const late = setTimeout(() => { warnChunk('language'); got() }, 3000)
+    const late = setTimeout(() => { warnChunk('yet: language'); got() }, 3000)
     return () => clearTimeout(late)
   }, [waiting])
   useEffect(() => {

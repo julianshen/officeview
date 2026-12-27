@@ -69,6 +69,7 @@ in git history.
 
 ### Fixed
 
+- `<OfficeFile>` and `useOfficeFile` report an error when a `data` promise rejects with `undefined` or `null`. They stayed on loading for ever.
 - The isolated VBA worker now disables two additional legacy synchronous filesystem APIs before accepting input.
 
 - Workbook recalculation retains intermediate precision across cells, edits and restores. Worksheet `ROUNDUP`, `ROUNDDOWN`, `ROUND`, `INT` and final additions and subtractions now follow observed Excel behavior. Formula literals and conditional comparisons use 15 significant digits. Reviewed chains share the arithmetic and criteria rules. Date formatting agrees with DAY near midnight, and DAYS drops each fractional day before subtracting.

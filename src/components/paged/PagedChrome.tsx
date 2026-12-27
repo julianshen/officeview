@@ -185,9 +185,9 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
     // replay a cancelled request; the separate owner effect aborts it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.print, p.owner, p.pages])
-  // A request made while search was off is dropped, not replayed later.
+  // A request made while search was off is dropped, not replayed later. One made before the text is ready waits for it.
   const request = search && p.focusSearchRequest > (honoured.get(containerRef) ?? 0) ? p.focusSearchRequest : 0
-  useEffect(() => { honoured.set(containerRef, Math.max(honoured.get(containerRef) ?? 0, p.focusSearchRequest)) }, [p.focusSearchRequest, containerRef])
+  useEffect(() => { if (ready) honoured.set(containerRef, Math.max(honoured.get(containerRef) ?? 0, p.focusSearchRequest)) }, [p.focusSearchRequest, containerRef, ready])
 
   const kind = kindOf(p.document)
   return <>
