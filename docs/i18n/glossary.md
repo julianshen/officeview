@@ -1,0 +1,112 @@
+# Interface glossary
+
+The words the viewer's interface uses in each language. They follow Microsoft Office, so a reader meets the same names
+they know from Word, Excel and PowerPoint. Look here before translating a message, and add a term here before using a new
+one. No native speaker has reviewed this list yet.
+
+`en-GB` differs from `en-US` in spelling only (colour, centre, cancelled). `zh-HK` uses the `zh-TW` word unless its own
+column has one.
+
+## Tone
+
+| Language | Rule |
+|---|---|
+| `zh-CN`, `zh-TW`, `zh-HK` | Neutral and short. 请 / 請 before an instruction. Full-width punctuation. |
+| `ja` | です・ます. Instructions end in してください. A space between Japanese and Latin words, as Office does. |
+| `ko` | Statements in 합니다체. Instructions end in 하세요, as in Office. |
+| `de` | Formal "Sie". |
+| `es` | Neutral, for Spain and Latin America, with "usted". |
+
+## General
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| document | 文档 | 文件 | | ドキュメント | 문서 | Dokument | documento |
+| page | 页面 | 頁面 | | ページ | 페이지 | Seite | página |
+| file | 文件 | 檔案 | | ファイル | 파일 | Datei | archivo |
+| image | 图像 | 影像 | 圖像 | 画像 | 이미지 | Bild | imagen |
+| viewer | 查看器 | 檢視器 | | ビューアー | 뷰어 | Ansicht | visor |
+| toolbar | 工具栏 | 工具列 | | ツール バー | 도구 모음 | Symbolleiste | barra de herramientas |
+| menu | 菜单 | 功能表 | | メニュー | 메뉴 | Menü | menú |
+| dialog | 对话框 | 對話方塊 | | ダイアログ | 대화 상자 | Dialogfeld | cuadro de diálogo |
+| find | 查找 | 尋找 | | 検索 | 찾기 | Suchen | buscar |
+| match (a search result) | 匹配项 | 相符項目 | | 一致 | 일치 항목 | Treffer | coincidencia |
+| match case | 区分大小写 | 大小寫須相符 | | 大文字と小文字を区別する | 대/소문자 구분 | Groß-/Kleinschreibung beachten | coincidir mayúsculas y minúsculas |
+| copy | 复制 | 複製 | | コピー | 복사 | Kopieren | copiar |
+| print | 打印 | 列印 | | 印刷 | 인쇄 | Drucken | imprimir |
+| zoom | 缩放 | 縮放 | | ズーム | 확대/축소 | Zoom | zoom |
+| fit width | 页宽 | 頁寬 | | ページ幅を基準 | 페이지 너비 | Seitenbreite | ancho de página |
+| reset | 重置 | 重設 | | リセット | 다시 설정 | Zurücksetzen | restablecer |
+| close | 关闭 | 關閉 | | 閉じる | 닫기 | Schließen | cerrar |
+| cancel | 取消 | 取消 | | キャンセル | 취소 | Abbrechen | cancelar |
+| apply | 应用 | 套用 | | 適用 | 적용 | Übernehmen | aplicar |
+| appearance | 外观 | 外觀 | | 外観 | 모양 | Darstellung | apariencia |
+| theme | 主题 | 佈景主題 | | テーマ | 테마 | Design | tema |
+| accent color | 主题色 | 輔色 | | アクセント カラー | 강조 색 | Akzentfarbe | color de énfasis |
+| macro | 宏 | 巨集 | | マクロ | 매크로 | Makro | macro |
+| module | 模块 | 模組 | | モジュール | 모듈 | Modul | módulo |
+| watermark | 水印 | 浮水印 | | 透かし | 워터마크 | Wasserzeichen | marca de agua |
+| equation | 公式 | 方程式 | | 数式 | 수식 | Formel | ecuación |
+| comment | 批注 | 註解 | | コメント | 메모 | Kommentar | comentario |
+| compatibility mode | 兼容模式 | 相容模式 | | 互換モード | 호환 모드 | Kompatibilitätsmodus | modo de compatibilidad |
+| password protected | 受密码保护 | 受密碼保護 | | パスワードで保護 | 암호로 보호 | kennwortgeschützt | protegido con contraseña |
+| damaged | 已损坏 | 已損毀 | | 破損 | 손상됨 | beschädigt | dañado |
+
+## Sheets
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| workbook | 工作簿 | 活頁簿 | | ブック | 통합 문서 | Arbeitsmappe | libro |
+| spreadsheet | 电子表格 | 試算表 | | スプレッドシート | 스프레드시트 | Tabelle | hoja de cálculo |
+| sheet | 工作表 | 工作表 | | シート | 시트 | Blatt | hoja |
+| cell | 单元格 | 儲存格 | | セル | 셀 | Zelle | celda |
+| row | 行 | 列 | | 行 | 행 | Zeile | fila |
+| column | 列 | 欄 | | 列 | 열 | Spalte | columna |
+| range | 区域 | 範圍 | | 範囲 | 범위 | Bereich | rango |
+| selection | 所选内容 | 選取範圍 | | 選択範囲 | 선택 영역 | Auswahl | selección |
+| formula | 公式 | 公式 | | 数式 | 수식 | Formel | fórmula |
+| saved value | 保存的值 | 儲存的值 | | 保存された値 | 저장된 값 | gespeicherter Wert | valor guardado |
+| sort | 排序 | 排序 | | 並べ替え | 정렬 | Sortieren | ordenar |
+| ascending | 升序 | 遞增 | | 昇順 | 오름차순 | aufsteigend | ascendente |
+| descending | 降序 | 遞減 | | 降順 | 내림차순 | absteigend | descendente |
+| filter | 筛选 | 篩選 | | フィルター | 필터 | Filter | filtro |
+| conditional formatting | 条件格式 | 設定格式化的條件 | | 条件付き書式 | 조건부 서식 | bedingte Formatierung | formato condicional |
+| color scale | 色阶 | 色階 | | カラー スケール | 색조 | Farbskala | escala de colores |
+| data bar | 数据条 | 資料橫條 | | データ バー | 데이터 막대 | Datenbalken | barra de datos |
+| icon set | 图标集 | 圖示集 | | アイコン セット | 아이콘 집합 | Symbolsatz | conjunto de iconos |
+| chart | 图表 | 圖表 | | グラフ | 차트 | Diagramm | gráfico |
+| sparkline | 迷你图 | 走勢圖 | | スパークライン | 스파크라인 | Sparkline | minigráfico |
+| table | 表格 | 表格 | | テーブル | 표 | Tabelle | tabla |
+| freeze panes | 冻结窗格 | 凍結窗格 | | ウィンドウ枠の固定 | 틀 고정 | Fenster fixieren | inmovilizar paneles |
+| hyperlink | 超链接 | 超連結 | | ハイパーリンク | 하이퍼링크 | Link | hipervínculo |
+
+## Pivots
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| PivotTable | 数据透视表 | 樞紐分析表 | | ピボットテーブル | 피벗 테이블 | PivotTable | tabla dinámica |
+| field | 字段 | 欄位 | | フィールド | 필드 | Feld | campo |
+| field list | 字段列表 | 欄位清單 | | フィールド リスト | 필드 목록 | Feldliste | lista de campos |
+| row area | 行区域 | 列區域 | | 行エリア | 행 영역 | Zeilenbereich | área de filas |
+| value area | 值区域 | 值區域 | | 値エリア | 값 영역 | Wertebereich | área de valores |
+| group | 组合 | 組成群組 | | グループ化 | 그룹 | Gruppieren | agrupar |
+| ungroup | 取消组合 | 取消群組 | | グループ解除 | 그룹 해제 | Gruppierung aufheben | desagrupar |
+| subtotal | 分类汇总 | 小計 | | 小計 | 부분합 | Teilergebnis | subtotal |
+| grand total | 总计 | 總計 | | 総計 | 총합계 | Gesamtergebnis | total general |
+| refresh | 刷新 | 重新整理 | | 更新 | 새로 고침 | Aktualisieren | actualizar |
+| slicer | 切片器 | 交叉分析篩選器 | | スライサー | 슬라이서 | Datenschnitt | segmentación de datos |
+| timeline | 日程表 | 時間表 | | タイムライン | 시간 표시 막대 | Zeitachse | escala de tiempo |
+
+## Slideshow
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| slide | 幻灯片 | 投影片 | | スライド | 슬라이드 | Folie | diapositiva |
+| slideshow | 幻灯片放映 | 投影片放映 | | スライド ショー | 슬라이드 쇼 | Bildschirmpräsentation | presentación |
+| Presenter View | 演示者视图 | 簡報者檢視畫面 | | 発表者ツール | 발표자 보기 | Referentenansicht | vista Moderador |
+| speaker notes | 演讲者备注 | 演講者備忘稿 | | ノート | 슬라이드 노트 | Notizen | notas del orador |
+| audience | 观众 | 觀眾 | | 聞き手 | 청중 | Publikum | audiencia |
+| pointer | 指针 | 指標 | | ポインター | 포인터 | Zeiger | puntero |
+| next | 下一张 | 下一張 | | 次へ | 다음 | Weiter | siguiente |
+| previous | 上一张 | 上一張 | | 前へ | 이전 | Zurück | anterior |
+| end show | 结束放映 | 結束放映 | | スライド ショーの終了 | 쇼 마침 | Präsentation beenden | finalizar presentación |
