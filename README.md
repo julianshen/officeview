@@ -1887,6 +1887,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
+| `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
 | `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
