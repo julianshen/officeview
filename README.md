@@ -1260,6 +1260,8 @@ In reviewed formula chains, a final ungrouped addition or subtraction can cancel
 
 Ordinary workbook recalculation also keeps intermediate binary64 values. The public formula result and displayed cell model retain 15 significant digits. Both calculation paths shorten typed decimal constants to 15 significant digits, apply worksheet rounding rules and compare numeric criteria at 15 digits. Exact lookups still compare the underlying numbers. For example, when A1 contains `0.1+0.2`, `COUNTIF(A1,0.3)` counts one match while `MATCH(0.3,A1:A1,0)` finds none. See the [Excel controls](validation/vba-native/2026-12-27/V4.md).
 
+Run `bun run test:excel:precision` to compare the ordinary formula evaluator with 8,027 recorded numeric results from Excel for Mac and replay 24 earlier controls. The default check runs offline. The [precision report](validation/vba-native/2026-12-27/V5.md) describes the separate opt-in Excel capture and its limits.
+
 **Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
 
 ```vb

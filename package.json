@@ -68,6 +68,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:macros": "node scripts/test-macro-worker.mjs && node scripts/test-macro-viewer.mjs",
+    "test:excel:precision": "bun scripts/test-excel-precision.ts",
     "test:macros:native": "bun scripts/vba-native.ts",
     "test:browser": "playwright test --config playwright.viewer.config.ts",
     "test:browser:stream": "playwright test --config playwright.viewer.config.ts --project stream --project stream-4b --project stream-4c",
