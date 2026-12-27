@@ -88,7 +88,7 @@ describe('VBA parser', () => {
     }
     expect(fault('Function F(x As Object) As Long\nEnd Function').name).toBe('MacroUnsupportedError')
     expect(fault('Sub X()').fault).toBe('Syntax')
-    expect(fault(sub('On Error Resume Next')).name).toBe('MacroUnsupportedError')
+    expect(fault(sub('On Error Resume Later')).name).toMatch(/^Macro(Syntax|Unsupported)Error$/)
   })
 
   it('rejects invalid encoding, NUL and over-budget input before publication', () => {

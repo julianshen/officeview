@@ -1307,7 +1307,7 @@ Sub MinimumPaid()
 End Sub
 ```
 
-A matching zero counts toward an average. If no rows match, an average cancels the entire run with a division-by-zero error. Sums, counts, minimums and maximums return zero for an empty match. Formula calls to these eight functions use the built-ins even if a workbook has a VBA function with the same name.
+A matching zero counts toward an average. If no rows match, an average fails. A procedure can handle that worksheet failure as error 1004. Sums, counts, minimums and maximums return zero for an empty match. Formula calls to these eight functions use the built-ins even if a workbook has a VBA function with the same name.
 
 Use up to eight conditions with equally shaped ranges of up to 1,024 cells each. Values to sum, average or compare for a minimum or maximum must be numeric. Each criteria range must contain either all numbers or all plain text. Numeric comparisons support `=`, `<>`, `<`, `>`, `<=` and `>=`. A criterion like `"007"` means the number 7. For identifier lookups that preserve leading zeros, use exact `MATCH` or `VLOOKUP`. Text equality and inequality ignore ASCII case and preserve spaces. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Blanks, errors, dates, Booleans, mixed ranges and ambiguous criteria such as `"1/2"` stop the calculation. Deploy the viewer and worker together.
 
@@ -1323,7 +1323,7 @@ End Sub
 ```
 
 - For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
-- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
+- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key fails the lookup unless `XLOOKUP` has a numeric fallback.
 - For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
 - Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, rounding, range statistics, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
 
@@ -1384,6 +1384,24 @@ End Function
 Use a single-sheet A1 rectangle, fixed name or table column with up to 1,024 numeric cells. Each cell counts toward the chain’s 2,048 operations. Blank, text, Boolean and date-formatted inputs are unsupported in these rectangles. The function receives a snapshot in row order and can read `.Count`, `.Rows.Count`, `.Columns.Count` and `.Cells(row, column).Value2` using one-based Long indices. A single cell also supports `.Value` and `.Value2`. Both properties read the raw number, including in currency-formatted cells. Use `CCur(cell.Value2)` to round an amount to four decimal places. Whole numbers within the signed 32-bit range are Longs, so Long arithmetic can overflow. Other values are Doubles.
 
 The range cannot be modified, passed to another procedure or used to access the rest of the workbook. Deploy the viewer and worker together.
+
+**Handling a failed calculation.** A procedure can recover from selected runtime errors. This example stores the error number if the division fails. No sheet write happens until the procedure handles the failure or computes the result.
+
+```vb
+Sub UnitPrice()
+    Dim price As Double
+    On Error GoTo Failed
+    price = Range("A2").Value2 / Range("B2").Value2
+    Range("C2").Value2 = price
+    Exit Sub
+Failed:
+    Range("C2").Value2 = Err.Number
+End Sub
+```
+
+Use `On Error Resume Next` for an assignment or call, then check `Err.Number` immediately. `Err.Clear` clears the error and `On Error GoTo 0` disables the local handler. A handler can use `Resume`, `Resume Next` or `Resume label`. Labels must stand alone outside nested blocks. The names `Err` and `Resume` are reserved.
+
+The [recovery rules](validation/vba-native/2026-12-28/V12.md) cover overflow (6), array access (9), division by zero (11) and selected worksheet failures (1004). Recovery keeps earlier completed edits within the current run. A failed run discards all its edits and messages. Protection, limits and unsupported operations always stop execution.
 
 **Integer arithmetic and conversions.** You can declare local variables, array elements, parameters and function results `As Integer` (−32768 to 32767). Small whole-number literals, Integer variables and `CInt` results retain their 16-bit limit through unary signs, `Abs`, `Int`, `Fix`, addition, subtraction and multiplication. Each intermediate result must fit. For example, [Microsoft’s overflow example](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/overflow-error-6) fails at `2000 * 365` even when assigned to a Long. Use `CLng(2000) * 365` to compute 730000. The `&` Long suffix remains unsupported.
 
@@ -1486,7 +1504,7 @@ End Function
 
 Plain `ReDim` resets the elements and can change between one and two dimensions. `ReDim Preserve` can allocate the array initially. After that, it can change only the final upper bound. Growing adds default values. Shrinking discards the removed elements. `Erase` releases a dynamic array or restores a fixed array’s default values without changing its bounds.
 
-Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. Arrays can hold Integer, Long, Double, Currency, Date, String, Boolean or Variant values. Use Long indices and dimension numbers. A reversed bound, bad subscript or access before allocation cancels the action. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
+Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. Arrays can hold Integer, Long, Double, Currency, Date, String, Boolean or Variant values. Use Long indices and dimension numbers. A reversed bound cancels the action. A bad subscript or access before allocation can raise error 9. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
 
 Use `For Each` with a local `Variant` to visit an allocated array in a confirmed procedure or formula function. For two dimensions the first index advances fastest. The loop copies each element. You can change the copy. Writing, resizing or erasing the array during traversal is unsupported.
 

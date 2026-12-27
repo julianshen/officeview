@@ -1,9 +1,10 @@
 import { lex } from './lexer'
+import { OnError, ResumeAt } from './errors'
 import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['integer', 'long', 'double', 'string', 'boolean', 'currency', 'variant', 'date'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
-const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop new next not nothing on option optional paramarray preserve private public redim select set static step sub then to true until while with and or').split(' '))
+const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop new next not nothing on option optional paramarray preserve private public redim resume select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
     case 'or': return 1
@@ -225,6 +226,7 @@ export class Parser {
         push(s.node(Tag.Member, this.memberName(), base), s.depth[base] + 1)
         continue
       } else {
+        if (w === ':=') s.fail('Unsupported', 'named argument', t)
         const rank = precedence(w)
         if (!rank || w === 'not' || (stopAtAssignment && w === '=' && !top)) break
         while (top && priority[top] >= rank) reduce()
@@ -405,11 +407,65 @@ export class Parser {
     return true
   }
 
+  private labelName() {
+    if (this.s.type[this.t] === Token.Number || this.word() === '-') this.s.fail('Unsupported', 'line number', this.t)
+    return this.name()
+  }
+  // Labels may follow the statements that name them, so link them at the end.
+  private linkLabels(end: number) {
+    const s = this.s, first = s.next[this.proc]
+    const find = (name: number, from: number) => {
+      const word = s.word(name)
+      for (let i = from; i !== end; i = s.next[i]) {
+        s.spend(name)
+        if (s.tag[i] === Tag.Label && s.word(s.a[i]) === word) return i
+      }
+      return 0
+    }
+    for (let i = first; i !== end; i = s.next[i]) {
+      s.spend(s.token[i])
+      if (s.tag[i] === Tag.Label && find(s.a[i], s.next[i])) s.fail('Syntax', 'duplicate label', s.a[i])
+      if ((s.tag[i] === Tag.OnError || s.tag[i] === Tag.Resume) && s.a[i]) {
+        s.jump[i] = find(s.a[i], first)
+        if (!s.jump[i]) s.fail('Syntax', 'undefined label', s.a[i])
+      }
+    }
+  }
+
   private line() {
     const t = this.t, s = this.s
     const current = this.block[this.level]
     if (s.tag[current] === Tag.Select && this.word() !== 'case') s.fail('Syntax', 'missing Case', t)
-    if (this.eat('select')) {
+    if (s.word(t + 1) === ':') {
+      if (reserved.has(this.word())) s.fail('Unsupported', 'statement separator', t + 1)
+      // A jump can then leave blocks but never enter one.
+      if (this.level) s.fail('Unsupported', 'label in block', t)
+      this.statement(Tag.Label, t, this.name())
+      this.t++
+    } else if (this.eat('on')) {
+      if (!this.eat('error')) s.fail('Unsupported', 'statement', t)
+      let mode = OnError.Off, name = 0
+      if (this.eat('resume')) {
+        this.need('next')
+        mode = OnError.Next
+      } else {
+        this.need('goto')
+        if (s.type[this.t] === Token.Number && s.raw(this.t) === '0') this.t++
+        else {
+          mode = OnError.Label
+          name = this.labelName()
+        }
+      }
+      s.flags[this.statement(Tag.OnError, t, name)] = mode
+    } else if (this.eat('resume')) {
+      let mode = ResumeAt.Retry, name = 0
+      if (this.eat('next')) mode = ResumeAt.Next
+      else if (s.type[this.t] !== Token.Line) {
+        mode = ResumeAt.Label
+        name = this.labelName()
+      }
+      s.flags[this.statement(Tag.Resume, t, name)] = mode
+    } else if (this.eat('select')) {
       this.need('case')
       const id = this.statement(Tag.Select, t, this.expression())
       this.push(id)
@@ -505,7 +561,8 @@ export class Parser {
       } else {
         if (this.level) s.fail('Syntax', 'unclosed block', t)
         this.need(s.c[this.proc] ? 'function' : 'sub')
-        s.jump[this.proc] = this.statement(Tag.End, t, this.proc)
+        const end = s.jump[this.proc] = this.statement(Tag.End, t, this.proc)
+        this.linkLabels(end)
         this.proc = 0
       }
     } else if (this.eat('msgbox')) {
@@ -518,7 +575,7 @@ export class Parser {
       if (!this.eat(fresh ? 'collection' : 'nothing')) s.fail('Unsupported', 'statement', t)
       s.flags[this.statement(Tag.CollectionSet, t, name)] = Number(fresh)
     } else if (!this.change(t)) {
-      if (['on', 'goto', 'static', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
+      if (['goto', 'static', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
       if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)

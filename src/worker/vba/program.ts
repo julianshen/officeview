@@ -1,5 +1,6 @@
 import { currencyLiteral, fromNumber } from './currency'
 import { LIMIT, ParamMode, Syntax, Tag } from './syntax'
+import { ErrOp } from './errors'
 import { InputOp, type RangeInputs } from './rangeInputs'
 import { Kind, numberKind, scalar } from './scalars'
 
@@ -44,6 +45,8 @@ export class Program {
   readonly input: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
+  // ErrOp of a bound member of Err.
+  readonly err: Int32Array
   readonly begin: Int32Array
   readonly after: Int32Array
   readonly params: Int32Array
@@ -77,6 +80,7 @@ export class Program {
     this.input = table()
     this.callee = table()
     this.member = table()
+    this.err = table()
     this.begin = table()
     this.after = table()
     this.params = table()
@@ -104,7 +108,7 @@ export class Program {
     return 0
   }
   private reserved(name: string) {
-    return builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox'].includes(name) || this.adapter?.reserves(name)
+    return builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox', 'err'].includes(name) || this.adapter?.reserves(name)
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
@@ -441,6 +445,16 @@ export class Program {
     }
     return false
   }
+  private errOp(id: number, write: boolean, invoke: boolean): ErrOp | 0 {
+    const s = this.s
+    const member = invoke && s.tag[id] === Tag.Call && !s.b[id] ? s.a[id] : id, base = s.a[member]
+    if (s.tag[member] !== Tag.Member || s.tag[base] !== Tag.Name || s.flags[base] || s.word(s.token[base]) !== 'err') return 0
+    const name = s.word(s.token[member])
+    if (invoke && name === 'clear') return ErrOp.Clear
+    if (!invoke && !write && name === 'number') return ErrOp.Number
+    if (!invoke && !write && name === 'description') return ErrOp.Description
+    return s.fail('Unsupported', 'Err member', s.token[member])
+  }
   isInteger(id: number) {
     return this.locals[id] === Kind.Integer
   }
@@ -495,6 +509,8 @@ export class Program {
         const op = this.pure ? 0 : this.adapter?.bind(id, false, false, argument, stmt, node => this.reference(node)) ?? 0
         if (op <= 0) s.fail('Unsupported', s.tag[stmt] === Tag.With ? 'With receiver' : 'For Each source', t)
         this.member[id] = op
+      } else if ((this.err[id] = this.errOp(id, write && id === root, invoke))) {
+        s.spend(t)
       } else if (tag === Tag.Binary || tag === Tag.Unary) {
         argument(s.a[id])
         if (tag === Tag.Binary) argument(s.b[id])
