@@ -12,7 +12,7 @@ import { PAGE_BREAK, type DocxBlock, type DocxDocument, type DocxFloating, type 
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
-import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianText } from './east-asian'
+import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianBreakable, isEastAsianText, scriptStretches } from './east-asian'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -406,6 +406,16 @@ const refusedTextless = new WeakMap<DocxMathContext, WeakSet<DocxTextRun>>()
 /** The paragraph behind a line's `paragraph` token, kept only for paragraphs holding a text-less equation. */
 const textlessParagraphs = new WeakMap<object, DocxParagraph>()
 
+/**
+ * Word sets each character of a run in the font of its script (`w:rFonts`). For a run set in its East Asian font: the
+ * style its Latin characters take, when the run names another font for them.
+ */
+function latinStyleBeside(run: DocxTextRun, style: RunStyle): RunStyle | undefined {
+  const latin = run.runFonts?.ascii ?? run.runFonts?.hAnsi
+  if (!latin || run.runFonts?.eastAsia !== style.fontFamily || latin === style.fontFamily) return undefined
+  return { ...style, fontFamily: latin }
+}
+
 function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizePt: number }, math?: DocxMathContext, displayWidth?: number): Token[] {
   const tokens: Token[] = []
   let sourceAt = 0
@@ -471,7 +481,11 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
       // The body flow splits a paragraph at its manual page breaks (splitAtPageBreaks); anywhere else (a table cell,
       // header, footer or note) Word ignores one, not even breaking the line (measured in a cell, Word 16.115).
       else if (chunk === PAGE_BREAK) continue
-      else if (chunk.length > 0) push({ kind: 'text', text: chunk, run, style })
+      else if (chunk.length > 0) {
+        const latin = latinStyleBeside(run, style)
+        if (!latin) push({ kind: 'text', text: chunk, run, style })
+        else for (const stretch of scriptStretches(chunk)) push({ kind: 'text', text: stretch.text, run, style: stretch.eastAsian ? style : latin })
+      }
     }
   }
   return tokens
@@ -688,7 +702,7 @@ function layoutParagraph(
   const kinsoku = para.kinsoku !== false, overflowPunct = para.overflowPunct !== false
   const autoSpaceDE = para.autoSpaceDE !== false, autoSpaceDN = para.autoSpaceDN !== false
   /** The last character of the text that ends the current line so far, with its size; none after a space, a tab, a picture or an equation. */
-  let lineEnd: { cp: number; sizePt: number } | undefined
+  let lineEnd: { cp: number; sizePt: number; note?: true } | undefined
   /** The pieces made of East Asian text alone: the next such character joins one instead of starting a piece. */
   const eastAsianPieces = new WeakSet<Segment>()
   let inlineImages: Array<{
@@ -805,7 +819,9 @@ function layoutParagraph(
     // A closing mark standing past the margin (`w:overflowPunct`) is outside what is aligned and justified: the text
     // before it is set to the margin, and the mark follows it.
     const ending = segs[segs.length - 1]
-    const hang = overflowPunct && ending && !ending.math && width > lineUsable && endsWithHangingMark(ending.text)
+    // a mark in a piece of its own is told by the character before it, in the piece before
+    const endingText = ending && (ending.text.length === 1 ? (segs[segs.length - 2]?.text ?? '') : '') + ending.text
+    const hang = overflowPunct && ending && !ending.math && width > lineUsable && endsWithHangingMark(endingText)
       ? Math.min(width - lineUsable, measure(ending.text.slice(-1), ending.style)) : 0
     const set = width - hang
     const alignOffset =
@@ -896,6 +912,8 @@ function layoutParagraph(
     lineUsable = fullUsable
   }
 
+  const isNoteNumber = (run: DocxTextRun): boolean => !!(run.footnoteReference || run.endnoteReference)
+
   /** The range of `length` source characters from the token offset `at`, on the line being filled. */
   const rangeOf = (at: number, length: number): LogicalTextRange => ({ source, start: sourceBase + at, end: sourceBase + at + length, line: lines.length })
 
@@ -904,7 +922,7 @@ function layoutParagraph(
     sizedSegs++
     width += w
     const last = extra?.math ? undefined : text.codePointAt(text.length - (text.length > 1 && text.charCodeAt(text.length - 1) >= 0xdc00 && text.charCodeAt(text.length - 1) <= 0xdfff ? 2 : 1))
-    lineEnd = last === undefined ? undefined : { cp: last, sizePt: style.fontSizePt }
+    lineEnd = last === undefined ? undefined : { cp: last, sizePt: style.fontSizePt, ...(isNoteNumber(run) ? { note: true as const } : {}) }
   }
 
   /**
@@ -1029,11 +1047,11 @@ function layoutParagraph(
     const style = leveled(base, at, cleanWord.length)
     const w = widthOf(cleanWord, style)
     // One closing mark may stand past the right margin (`w:overflowPunct`): the word fits when the rest of it does.
-    const hang = overflowPunct && endsWithHangingMark(cleanWord) ? measure(cleanWord.slice(-1), style) : 0
+    const hang = overflowPunct && endsWithHangingMark(cleanWord.length === 1 && lineEnd ? String.fromCodePoint(lineEnd.cp) + cleanWord : cleanWord) ? measure(cleanWord.slice(-1), style) : 0
     // A quarter-em gap separates East Asian text from a Latin letter or a digit beside it (`w:autoSpaceDE`, `DN`),
-    // never at the start of a line.
+    // never at the start of a line, nor beside a note's number (not measured).
     const first = cleanWord.codePointAt(0)
-    const gap = lineEnd && first !== undefined && width > 0 && (autoSpaceDE || autoSpaceDN) && autoSpaceBetween(lineEnd.cp, first, autoSpaceDE, autoSpaceDN)
+    const gap = lineEnd && !lineEnd.note && !isNoteNumber(run) && first !== undefined && width > 0 && (autoSpaceDE || autoSpaceDN) && autoSpaceBetween(lineEnd.cp, first, autoSpaceDE, autoSpaceDN)
       ? (isEastAsianText(String.fromCodePoint(first)) ? style.fontSizePt : lineEnd.sizePt) * (96 / 72) * AUTO_SPACE_EM : 0
     // a word with soft hyphens can start a line where its first part and a hyphen fit
     refreshBand(word.includes('\u00AD') ? widthOf(`${word.split('\u00AD')[0]}-`, leveled(base, at, word.split('\u00AD')[0].length, true)) : w - hang)
@@ -1104,6 +1122,51 @@ function layoutParagraph(
     if (gap > 0 && segs[placedFrom]) segs[placedFrom].gapBeforePx = gap
     if (eastAsian && segs.length === placedFrom + 1 && style.levels === undefined) eastAsianPieces.add(segs[placedFrom])
     return true
+  }
+
+  /**
+   * What the full line gives up to the next one when text starting with `next` begins it: the characters back to the
+   * last place where a line may end. The rules hold across pieces too (another run, or a run's other font). Nothing when
+   * no East Asian text is there, or when the whole line would go: it then ends where it is full.
+   */
+  const takeBack = (next: number): Segment[] => {
+    const kept = segs.slice(), taken: Segment[] = []
+    let after = next
+    for (;;) {
+      const last = kept[kept.length - 1]
+      if (!last?.text || last.math || last.softHyphen || last.text === ' ' || last.style.levels || !last.logical) break
+      if (inlineImages.some(image => image.offset >= (last.penOffset ?? 0) + last.widthPx - 0.01)) break
+      const units = eastAsianUnits(last.text), ending = units[units.length - 1], before = [...last.text].pop()!.codePointAt(0)!
+      if (!(isEastAsianBreakable(ending.codePointAt(0)!) || isEastAsianBreakable(after)) || breaksBetween(before, after, kinsoku)) break
+      kept.pop()
+      if (units.length > 1 && isEastAsianText(last.text)) {
+        const w = measure(ending, last.style), cut = last.logical.end - ending.length
+        const rest: Segment = { ...last, text: last.text.slice(0, -ending.length), widthPx: last.widthPx - w, logical: { ...last.logical, end: cut } }
+        if (eastAsianPieces.has(last)) eastAsianPieces.add(rest)
+        kept.push(rest)
+        taken.unshift({ ...last, text: ending, widthPx: w, logical: { ...last.logical, start: cut } })
+      } else taken.unshift(last)
+      after = taken[0].text.codePointAt(0)!
+    }
+    if (!taken.length || !kept.some(seg => seg.text !== ' ')) return []
+    segs = kept
+    sizedSegs -= taken.length
+    const last = segs[segs.length - 1]
+    width = (last.penOffset ?? 0) + last.widthPx
+    return taken
+  }
+
+  /** Places `word` on the line, or on a new one when it does not fit, with what the line may not end with. */
+  const placeWord = (word: string, run: DocxTextRun, style: RunStyle, at: number): void => {
+    if (pushWord(word, run, style, at)) return
+    const taken = takeBack(word.codePointAt(0)!)
+    flush(false)
+    firstLine = false
+    for (const seg of taken) placeWord(seg.text, seg.run, seg.style, seg.logical!.start - sourceBase)
+    if (pushWord(word, run, style, at)) return
+    flush(false)
+    firstLine = false
+    pushWord(word, run, style, at)
   }
 
   const tokens = tokenize(para, defaults, opts.math, fullUsable)
@@ -1228,11 +1291,7 @@ function layoutParagraph(
       }
       if (ch === ' ') {
         if (word) {
-          if (!pushWord(word, token.run, token.style, wordAt)) {
-            flush(false)
-            firstLine = false
-            pushWord(word, token.run, token.style, wordAt)
-          }
+          placeWord(word, token.run, token.style, wordAt)
           word = ''
         }
         // spaces collapse at line start; measured inside line. A space not painted leaves its offset unused.
@@ -1253,11 +1312,7 @@ function layoutParagraph(
         // (two characters below the dashes never have a break between them: most of a Latin text)
         if (word && !low && (cp >= 0x2014 || wordEnd >= 0x2014)) {
           if (breaksBetween(wordEnd, cp, kinsoku)) {
-            if (!pushWord(word, token.run, token.style, wordAt)) {
-              flush(false)
-              firstLine = false
-              pushWord(word, token.run, token.style, wordAt)
-            }
+            placeWord(word, token.run, token.style, wordAt)
             word = ''
           }
         }
@@ -1267,13 +1322,7 @@ function layoutParagraph(
         if (ch === '\u00AD') softHyphens++
       }
     }
-    if (word) {
-      if (!pushWord(word, token.run, token.style, wordAt)) {
-        flush(false)
-        firstLine = false
-        pushWord(word, token.run, token.style, wordAt)
-      }
-    }
+    if (word) placeWord(word, token.run, token.style, wordAt)
   }
   flush(true)
 

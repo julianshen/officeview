@@ -9,7 +9,7 @@ import { layoutDocx, type LineBox, type MeasureFn, type PageLayout } from '../sr
 import { parseDocx } from '../src/docx/parse'
 import { parseRtf } from '../src/rtf/parse'
 import type { DocxDocument } from '../src/docx/types'
-import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark } from '../src/docx/east-asian'
+import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, scriptStretches } from '../src/docx/east-asian'
 import { lineMetrics, singleLineHeightPx } from '../src/docx/line-metrics'
 
 const measure = ((text: string, style: { fontSizePt: number }) =>
@@ -155,7 +155,7 @@ describe('4. w:autoSpaceDE and w:autoSpaceDN: a quarter em between Chinese and L
   })
 
   it('none beside a space or a mark, and none at the start of a line', async () => {
-    expect(await pens('共有 Apple，和（12）個')).toEqual([[['共有', 0], [' ', 24], ['Apple，', 30], ['和', 72], ['（12）', 84], ['個', 120]]])
+    expect(await pens('共有 Apple，和（12）個')).toEqual([[['共有', 0], [' ', 24], ['Apple', 30], ['，和（', 60], ['12', 96], ['）個', 108]]])
     // "Apple" does not fit after 共有 with its gap (24 + 3 + 30 > 54), and starts the next line at the margin
     expect(await pens('共有Apple和', '', 4.5)).toEqual([[['共有', 0]], [['Apple', 0], ['和', 33]]])
     expect([autoSpaceBetween(0x6709, 0x41, true, true), autoSpaceBetween(0x32, 0x500b, true, true), autoSpaceBetween(0x6709, 0x28, true, true), autoSpaceBetween(0x41, 0x42, true, true), autoSpaceBetween(0x6709, 0x41, false, true), autoSpaceBetween(0x6709, 0x31, true, false)]).toEqual([true, true, false, false, false, false])
@@ -337,5 +337,34 @@ describe('review of #260', () => {
   it('RTF: \\nowidctlpar turns widow control off, \\widctlpar on', () => {
     const paras = parseRtf('{\\rtf1\\ansi \\pard\\nowidctlpar one\\par \\pard\\widctlpar two\\par \\pard three\\par}').sections[0].paragraphs
     expect(paras.map(para => para.widowControl)).toEqual([false, true, undefined])
+  })
+})
+
+describe('a run that names a font for each script (w:rFonts)', () => {
+  it('sets Latin letters and digits in the Latin font, and marks with the text around them', async () => {
+    expect((await lay(p('共12項……ABC'), 20))[0].lines[0].segs.map(s => [s.text, s.style.fontFamily])).toEqual([['共', 'PMingLiU'], ['12', 'Times New Roman'], ['項……', 'PMingLiU'], ['ABC', 'Times New Roman']])
+    expect(scriptStretches('“你好”A葛\u{e0100}“')).toEqual([{ text: '“你好”', eastAsian: true }, { text: 'A', eastAsian: false }, { text: '葛\u{e0100}“', eastAsian: true }])
+  })
+
+  it('leaves a run of one font, or without an East Asian one, in one piece', async () => {
+    const body = '<w:p><w:r><w:rPr><w:rFonts w:ascii="PMingLiU" w:hAnsi="PMingLiU" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>共A，項</w:t></w:r></w:p>'
+    expect((await lay(body, 20))[0].lines[0].segs.every(s => s.style.fontFamily === 'PMingLiU')).toBe(true)
+  })
+
+  it('w:kinsoku holds between two runs, and between two fonts of one run', async () => {
+    const no = off('overflowPunct') + off('autoSpaceDE')
+    const bold = (text: string) => `<w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r>`
+    const two = `<w:p><w:pPr>${no}</w:pPr>${bold('一二三')}<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>四</w:t></w:r>${bold('，五')}</w:p>`
+    const pages = await lay(two, 4)
+    expect(lines(pages)).toEqual(['一二三|36', '四，五|36'])
+    expect(pages[0].lines[1].segs.map(s => [s.text, s.run.bold, s.logical!.start, s.logical!.end, s.logical!.line])).toEqual([['四', undefined, 3, 4, 1], ['，五', true, 4, 6, 1]])
+    expect(lines(await lay(p('一二三ABC，四', no), 5))).toEqual(['一二三|36', 'ABC，四|42'])
+    expect(lines(await lay(p('一二三「ABC', no), 5))).toEqual(['一二三|36', '「ABC|30'])
+  })
+
+  it('no gap stands beside the number of a note', async () => {
+    const edit = (doc: DocxDocument) => { doc.sections[0].paragraphs[0].runs[1].footnoteReference = { id: 1 } as never }
+    const run = (text: string) => `<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r>`
+    expect((await lay(`<w:p>${run('中')}${run('1')}${run('文')}</w:p>`, 20, 600, undefined, edit))[0].lines[0].segs.map(s => pt(s.penOffset ?? 0))).toEqual([0, 12, 18])
   })
 })
