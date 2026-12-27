@@ -6,8 +6,9 @@ import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
-import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { applyOrder, BLANK_KEY, FILTER_MAX_CELLS, filterText, keyBefore, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
+import { Tables, TABLES_MAX } from './tableRanges'
+import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, sheetCellCount, SORT_UNSAFE, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -28,6 +29,10 @@ const AGGREGATE = SHEET_OP | LOOKUP, ARGC_BITS = 5
 const INDEX = AGGREGATE | CELLS, XLOOKUP = AGGREGATE | QUALIFIED
 const PRODUCT = AGGREGATE | CELLS | QUALIFIED
 const ROUNDING = AGGREGATE | ROWS, SUMMARY = AGGREGATE | COLUMNS
+// Statements that rearrange or hide whole rows. dest holds the Sort options.
+const SORT = AGGREGATE | ROWS | COLUMNS, FILTER = AGGREGATE | CLEAR
+const DESCENDING = 1, HAS_HEADER = 2
+const MOVING = DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -71,6 +76,14 @@ export class Excel implements Adapter {
   private materialized = 0
   private changes = 0
   private revision = 0 // cell writes so far
+  private readonly unsafe: Int32Array
+  // Row positions while sorting: the order, a merge buffer and each key cell.
+  private readonly order: Int32Array
+  private readonly merged: Int32Array
+  private readonly sortKeys: Int32Array
+  // The one filter of this run: one plus its sheet, its rectangle, how many
+  // rows it hides and then those rows.
+  private readonly filter: Int32Array
   constructor(private readonly s: Syntax, private readonly v: Scalars, input: Wire) {
     this.target = s.words(5 * TARGET_SLOTS)
     this.receiver = s.words(LIMIT.nodes + 1)
@@ -85,6 +98,11 @@ export class Excel implements Adapter {
     this.cells = s.words(HASH)
     this.extents = s.words(SHEETS_MAX * 4)
     this.rect = s.words(4)
+    this.unsafe = s.words(SHEETS_MAX)
+    this.order = s.words(SORT_MAX_CELLS)
+    this.merged = s.words(SORT_MAX_CELLS)
+    this.sortKeys = s.words(SORT_MAX_CELLS)
+    this.filter = s.words(6 + FILTER_MAX_CELLS)
     this.spans = s.words(8)
     const storage = s.words(HASH * 2 + 1)
     this.keys = new Float64Array(s.memory, storage.byteOffset + storage.byteOffset % 8, HASH)
@@ -99,7 +117,9 @@ export class Excel implements Adapter {
     for (let i = 0; i < this.sheets; i++) {
       this.names[i] = SHEET_NAME + i
       v.string(this.names[i], input.text(128), 0)
-      const count = input.uint()
+      // The high bit means that moving or hiding rows there is unsafe.
+      const counted = input.uint(), count = sheetCellCount(counted)
+      this.unsafe[i] = counted === count ? 0 : 1
       total += count
       if (total > 10000) s.fail('Limit', 'snapshot')
       for (let n = 0; n < count; n++) {
@@ -107,8 +127,8 @@ export class Excel implements Adapter {
         if (!row || row > ROWS_MAX || !col || col > COLS_MAX) s.fail('Protection', 'coordinate')
         const id = this.locate(cellKey(i, row, col), 0)
         if (this.flags[id]) s.fail('Protection', 'duplicate cell')
-        const raw = input.uint(), state = (raw & ~(DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT)) >>> 0
-        this.formats[id] = raw & (DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT)
+        const raw = input.uint(), state = (raw & ~(DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT | SORT_UNSAFE)) >>> 0
+        this.formats[id] = raw & (DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT | SORT_UNSAFE)
         if (state > 2 || ((raw & CURRENCY_CELL) && (raw & DATE_CELL))) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
         this.cells[this.materialized++] = id
@@ -207,7 +227,8 @@ export class Excel implements Adapter {
   }
   reserves(name: string) {
     return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells' ||
-      name === 'rows' || name === 'columns' || name === 'application' || name === 'worksheetfunction' || constants.has(name)
+      name === 'rows' || name === 'columns' || name === 'application' || name === 'worksheetfunction' || constants.has(name) ||
+      name === 'xlascending' || name === 'xldescending' || name === 'xlyes' || name === 'xlno'
   }
   transfer(op: number) {
     return op & READ ? op | TRANSFER : 0
@@ -479,6 +500,24 @@ export class Excel implements Adapter {
         return flags && (LOOKUP | flags)
       }
     }
+    if (invoke && !write && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member && s.b[id]) {
+      const method = s.a[id], first = s.b[id], second = s.next[first], third = second && s.next[second]
+      const constant = (node: number, ...allowed: string[]) => ungroupedName(node) && allowed.includes(name(node))
+      // Require an explicit Header so no saved sort preference is needed.
+      if (name(method) === 'sort') {
+        if (!constant(second, 'xlascending', 'xldescending') || !third || s.next[third] || !constant(third, 'xlyes', 'xlno') ||
+            !rangeArgument(s.a[method]) || !rangeArgument(first)) return 0
+        this.dest[id] = (name(second) === 'xldescending' ? DESCENDING : 0) | (name(third) === 'xlyes' ? HAS_HEADER : 0)
+        return SORT
+      }
+      // Field and one criterion.
+      if (name(method) === 'autofilter') {
+        if (!second || third || !rangeArgument(s.a[method])) return 0
+        argument(first)
+        argument(second)
+        return FILTER
+      }
+    }
     // Call .ClearContents() and .ClearContents have the same receiver.
     const member = invoke && s.tag[id] === Tag.Call && !s.b[id] ? s.a[id] : id
     if (s.tag[member] !== Tag.Member) return 0
@@ -518,6 +557,8 @@ export class Excel implements Adapter {
     }
     if (op === AGGREGATE || op === PRODUCT || op === SUMMARY) return this.aggregate(id, slot, t, op)
     if (op === INDEX || op === XLOOKUP) return this.selectValue(op, this.dest[id], slot, t)
+    if (op === SORT) return this.sort(this.dest[id], slot, t)
+    if (op === FILTER) return this.hideRows(slot, t)
     if (op & SHEET_OP) {
       let sheet = this.active
       if (op & QUALIFIED) sheet = this.resolveSheet(slot, t)
@@ -589,6 +630,7 @@ export class Excel implements Adapter {
       }
     }
     if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
+    this.unfiltered(sheet, t)
     const check = () => {
       if (!Number.isInteger(r) || !Number.isInteger(c) || r < 1 || c < 1 || lastRow < r || lastCol < c ||
           lastRow > ROWS_MAX || lastCol > COLS_MAX) s.fail('Protection', 'range bounds', t)
@@ -817,11 +859,144 @@ export class Excel implements Adapter {
     s.spend(t, Math.ceil(text.length / 16))
     return matches(text, what, matchCase) ?? s.fail('Unsupported', 'search value', t)
   }
+  // Excel reads and writes a filtered range differently, so the filter is the
+  // last use of its sheet in a run.
+  private unfiltered(sheet: number, t: number) {
+    if (this.filter[0] === sheet + 1) this.s.fail('Unsupported', 'filtered sheet', t)
+  }
+  // The rectangle that a range operand left in its slot, on a sheet whose
+  // rows may move or hide. Tables keep fixed rectangles, so none may touch it.
+  private rows(slot: number, limit: number, t: number) {
+    const { s, v, target } = this, at = slot * 5
+    if (v.type[slot] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+    const sheet = target[at], r = target[at + 1], c = target[at + 2], lastRow = target[at + 3], lastCol = target[at + 4]
+    this.unfiltered(sheet, t)
+    if (this.unsafe[sheet]) s.fail('Unsupported', 'sheet layout', t)
+    if ((lastRow - r + 1) * (lastCol - c + 1) > limit) s.fail('Limit', 'range elements', t)
+    const { fields } = this.tables
+    for (let i = 0; i < TABLES_MAX * 6; i += 6) {
+      s.spend(t)
+      if (fields[i + 3] && fields[i] === sheet && r <= fields[i + 3] && lastRow >= fields[i + 1] &&
+          c <= fields[i + 4] && lastCol >= fields[i + 2]) s.fail('Unsupported', 'table rows', t)
+    }
+    return { sheet, r, c, lastRow, lastCol }
+  }
+  // The format a write to this cell keeps. A new cell takes the default.
+  private moving(id: number) {
+    return (this.flags[id] ? this.formats[id] : this.defaultFormat) & MOVING
+  }
+  // Check every cell before the first write, so a refusal changes nothing.
+  private sort(options: number, slot: number, t: number) {
+    const { s, v, order, sortKeys } = this
+    const { sheet, r, c, lastRow, lastCol } = this.rows(slot, SORT_MAX_CELLS, t)
+    const key = (slot + 1) * 5, keyCol = this.target[key + 2]
+    if (v.type[slot + 1] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+    if (this.target[key] !== sheet || this.target[key + 3] !== this.target[key + 1] || this.target[key + 4] !== keyCol ||
+        this.target[key + 1] < r || this.target[key + 1] > lastRow || keyCol < c || keyCol > lastCol) s.fail('Unsupported', 'sort key', t)
+    // Excel widens a single cell to the region around it.
+    if (lastRow === r && lastCol === c) s.fail('Unsupported', 'sort range', t)
+    const first = r + (options & HAS_HEADER ? 1 : 0), count = lastRow - first + 1
+    for (let i = 0; i < count; i++) {
+      for (let col = c; col <= lastCol; col++) {
+        s.spend(t)
+        const id = this.locate(cellKey(sheet, first + i, col), t)
+        if (this.flags[id] === 3) s.fail('Unsupported', 'unavailable cell', t)
+        if (this.flags[id] === 2) s.fail('Protection', 'read-only cell', t)
+        if (this.formats[id] & SORT_UNSAFE) s.fail('Unsupported', 'sort cell', t)
+        // A format moves with its row in Excel. A write here leaves it behind.
+        if (this.moving(id) !== this.moving(this.locate(cellKey(sheet, first, col), t))) s.fail('Unsupported', 'sort format', t)
+      }
+      const id = this.locate(cellKey(sheet, first + i, keyCol), t), cell = FIRST + id
+      if (v.type[cell] === Kind.String) {
+        // Excel may have read text entered by a macro as a number.
+        if (this.flags[id] === 4 || (this.formats[id] & WRITTEN_TEXT)) s.fail('Unsupported', 'sort key text', t)
+        if (!sortText(v.text(cell, t))) s.fail('Unsupported', 'sort key text', t)
+      } else if (v.type[cell] !== Kind.Empty && v.type[cell] !== Kind.Long && v.type[cell] !== Kind.Double)
+        s.fail('Unsupported', 'sort key type', t)
+      sortKeys[i] = cell
+      order[i] = i
+    }
+    const kind = (cell: number) => v.type[cell] === Kind.Empty ? BLANK_KEY : v.type[cell] === Kind.String ? TEXT_KEY : NUMBER_KEY
+    const text = (cell: number) => v.type[cell] === Kind.String ? v.text(cell, t) : ''
+    stableSort(order, this.merged, count, (b, a) => {
+      s.spend(t)
+      const x = sortKeys[b], y = sortKeys[a]
+      return keyBefore(!!(options & DESCENDING), kind(x), v.value[x], text(x), kind(y), v.value[y], text(y))
+    })
+    // A blank that replaces a blank is not a write.
+    const moves = (to: number, from: number, col: number) =>
+      v.type[FIRST + to] !== Kind.Empty || v.type[FIRST + this.locate(cellKey(sheet, first + from, col), t)] !== Kind.Empty
+    let writes = 0
+    for (let i = 0; i < count; i++) {
+      if (order[i] === i) continue
+      for (let col = c; col <= lastCol; col++) {
+        s.spend(t)
+        const to = this.locate(cellKey(sheet, first + i, col), t)
+        if (this.flags[to] !== 4 && moves(to, order[i], col)) writes++
+      }
+    }
+    if (this.changes + writes > this.dirty.length) s.fail('Limit', 'writes', t)
+    // Rows move one column at a time through the two operand slots, which
+    // hold nothing else now. Cells store worksheet values, so a copy is exact.
+    const scratch = slot, saved = slot + 1
+    const cell = (row: number, col: number) => FIRST + this.locate(cellKey(sheet, first + row, col), t)
+    const put = (to: number, col: number, from: number) => {
+      s.spend(t)
+      if (v.type[from] === Kind.Empty && v.type[cell(to, col)] === Kind.Empty) return
+      if (v.type[from] === Kind.Empty) return this.write(sheet, first + to, col, -1, t)
+      v.copy(scratch, from, t)
+      this.write(sheet, first + to, col, scratch, t)
+    }
+    for (let col = c; col <= lastCol; col++) {
+      // applyOrder leaves the identity, so each column starts from the merge buffer.
+      this.merged.set(order.subarray(0, count))
+      applyOrder(this.merged, count,
+        row => v.copy(saved, cell(row, col), t),
+        (to, from) => put(to, col, cell(from, col)),
+        to => put(to, col, saved))
+    }
+    v.put(slot, Kind.Missing, 0, t)
+    v.put(slot + 1, Kind.Missing, 0, t)
+  }
+  // The first row is the header and always stays. A data row stays when its
+  // field cell holds the criterion: the same number, or the same ASCII text
+  // in either case.
+  private hideRows(slot: number, t: number) {
+    const { s, v, filter } = this
+    if (filter[0]) s.fail('Unsupported', 'second filter', t)
+    const { sheet, r, c, lastRow, lastCol } = this.rows(slot, FILTER_MAX_CELLS, t)
+    if (lastRow === r) s.fail('Unsupported', 'filter range', t)
+    const field = v.type[slot + 1] === Kind.Long ? v.value[slot + 1] : 0
+    if (field < 1 || field > lastCol - c + 1) s.fail('Unsupported', 'filter field', t)
+    const wanted = slot + 2, numeric = v.type[wanted] === Kind.Long || v.type[wanted] === Kind.Double
+    const what = v.type[wanted] === Kind.String ? v.text(wanted, t) : ''
+    if (!numeric && !filterText(what)) s.fail('Unsupported', 'filter criterion', t)
+    let hidden = 0
+    for (let row = r + 1; row <= lastRow; row++) {
+      s.spend(t)
+      const id = this.locate(cellKey(sheet, row, c + field - 1), t), cell = FIRST + id, type = v.type[cell]
+      if (this.flags[id] === 3) s.fail('Unsupported', 'unavailable cell', t)
+      // Excel compares what a cell displays, which only a plain cell shows as stored.
+      if (this.formats[id] & (SORT_UNSAFE | MOVING)) s.fail('Unsupported', 'filter format', t)
+      let shown = false
+      if (type === Kind.String) {
+        const text = v.text(cell, t)
+        s.spend(t, Math.ceil(text.length / 16))
+        // Text that looks like a number can display the same as one.
+        if (numeric || !/^[ -~]*$/.test(text)) s.fail('Unsupported', 'filter value', t)
+        shown = text.toLowerCase() === what.toLowerCase()
+      } else if (type === Kind.Long || type === Kind.Double) shown = numeric && v.value[cell] === v.value[wanted]
+      else if (type !== Kind.Empty) s.fail('Unsupported', 'filter value', t)
+      if (!shown) filter[6 + hidden++] = row - 1
+    }
+    filter.set([sheet + 1, r - 1, c - 1, lastRow - 1, lastCol - 1, hidden])
+  }
   private setTarget(slot: number, sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number) {
     if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
     this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
   }
   private read(sheet: number, row: number, col: number, op: number, slot: number, t: number) {
+    this.unfiltered(sheet, t)
     const v = this.v, hit = this.locate(cellKey(sheet, row, col), t)
     if (this.flags[hit] === 3) this.s.fail('Unsupported', 'unavailable cell', t)
     // Match numeric entry arguments. Classify on read so saved cells and
@@ -859,6 +1034,7 @@ export class Excel implements Adapter {
   }
   // Converts the source slot in place. Transfers must pass a scratch copy.
   private write(sheet: number, row: number, col: number, slot: number, t: number) {
+    this.unfiltered(sheet, t)
     const id = this.locate(cellKey(sheet, row, col), t)
     if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
     // Store worksheet numbers so Value and Value2 can read the same write.
@@ -936,5 +1112,10 @@ export class Excel implements Adapter {
         this.v.type[slot] === Kind.Boolean ? !!this.v.value[slot] : this.v.value[slot]
       out.scalar(value)
     }
+    // Present only after an AutoFilter, so every other reply is unchanged.
+    if (!this.filter[0]) return
+    out.write(1)
+    out.write(this.filter[0] - 1)
+    for (let i = 1; i < 6 + this.filter[5]; i++) out.write(this.filter[i])
   }
 }

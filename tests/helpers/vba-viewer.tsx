@@ -48,8 +48,17 @@ if (observing.__ovVbaObserve) {
 }
 
 const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as const
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id)]
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase)]).then(async files => {
+// Separate from the recorded business cases. Sort two columns, then
+// filter without any writes so Reset must work even for a filter alone.
+const rows = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'Arrange', target: { button: 'Sort rows' },
+  input: { A1: 'Amount', B1: 'Code', A2: 9, B2: 'C', A3: 4, B3: 'A', A4: 7, B4: 'B' }, formulas: {},
+  source: ['Sub Arrange()', 'Range("A1:B4").Sort Key1:=Range("A2"), Order1:=xlAscending, Header:=xlYes',
+    'End Sub', 'Sub OnlySeven()', 'Call Range("A1:B4").AutoFilter(Field:=1, Criteria1:=7)', 'End Sub'].join('\r\n'),
+})
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'arrange']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), rows]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

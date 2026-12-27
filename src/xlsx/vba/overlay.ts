@@ -6,8 +6,8 @@ import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coo
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
+import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, ROW_OPERATIONS_DISABLED, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { allowsRowOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
@@ -55,6 +55,12 @@ const wholeDay = (style: XlsxCell['style']) => {
 // Constructed once per immutable document. A first release conservatively
 // refuses workbooks with any inaccessible sheets, merges or oversized inputs.
 export class WorkbookSnapshot {
+  private readonly filters = new WeakMap<Overlay, { sheet: number; hidden: readonly number[] }>()
+  filter(overlay: Overlay) { return this.filters.get(overlay) }
+  private canReorder(sheet: number) {
+    const fallback = this.doc.cellStyles?.[0]
+    return allowsRowOperations(this.doc.sheets[sheet]) && !fallback?.numFmtId && !fallback?.formatCode
+  }
   private readonly cells = new Map<string, XlsxCell>()
   private readonly dates = new Set<string>()
   private readonly ranges: ReturnType<typeof admittedRanges>
@@ -120,6 +126,7 @@ export class WorkbookSnapshot {
   // Match one direct function call only. This never invokes the formula
   // engine. Only literals or single local scalar cells may enter the worker.
   formula(cell: Address, overlay: Overlay): Invocation | undefined {
+    if (this.filter(overlay)) return
     const source = this.cells.get(key(cell))?.formula
     if (!source || source.length > 8192) return
     const match = /^=?([a-z][a-z0-9_]*)\((.*)\)$/i.exec(source)
@@ -157,7 +164,13 @@ export class WorkbookSnapshot {
 
   // Resolve input cells from the current view. Follow formula text even
   // when an older run left a numeric value or the saved cache was an error.
-  reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[]) {
+  reviewDependent(target: Address, overlay: Overlay) {
+    return this.reviewChain(target, overlay, [], true)
+  }
+
+  reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent = false) {
+    requireValid(!this.filter(overlay))
+    const edited: Address[] = []
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
     const names = admittedSheetNames(this.doc), tables = this.currentTables(overlay)
     // Match ASCII case without conflating different Unicode sheet names.
@@ -166,6 +179,7 @@ export class WorkbookSnapshot {
     const { cells, externalInputs = [], tableInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
+      if (dependent && change && source?.formula === undefined) edited.push(cell)
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
         throw new Error('MacroUnsupportedError (volatile formula)')
       return {
@@ -192,7 +206,8 @@ export class WorkbookSnapshot {
       if (index < 0) return
       const col = table.first.col + index
       return { first: { ...table.first, row: table.first.row + 1, col }, last: { ...table.last, col } }
-    })
+    }, dependent)
+    if (dependent && !edited.length) throw new Error('MacroUnsupportedError (no edited input)')
     const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
     const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
     const address = (cell: Address) => cross
@@ -200,9 +215,9 @@ export class WorkbookSnapshot {
       : local(cell)
     // Use the shorter exact list of horizontal or vertical spans. Never
     // include gaps or combine references from different sheets.
-    const spans = (axis: 'row' | 'col') => {
+    const spans = (items: Address[], axis: 'row' | 'col') => {
       const fixed = axis === 'row' ? 'col' : 'row'
-      const sorted = [...externalInputs].sort((a, b) => a.sheet - b.sheet || a[fixed] - b[fixed] || a[axis] - b[axis])
+      const sorted = [...items].sort((a, b) => a.sheet - b.sheet || a[fixed] - b[fixed] || a[axis] - b[axis])
       const result: string[] = []
       for (let i = 0; i < sorted.length; i++) {
         const first = sorted[i]
@@ -212,8 +227,11 @@ export class WorkbookSnapshot {
       }
       return result
     }
-    const vertical = spans('row'), horizontal = spans('col')
-    const references = vertical.length <= horizontal.length ? vertical : horizontal
+    const compact = (items: Address[]) => {
+      const vertical = spans(items, 'row'), horizontal = spans(items, 'col')
+      return vertical.length <= horizontal.length ? vertical : horizontal
+    }
+    const references = compact(externalInputs)
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
     const summaries = new Set<string>()
     const rounding = new Map<string, Set<string>>()
@@ -245,6 +263,7 @@ export class WorkbookSnapshot {
     }
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
+      dependent, edited: compact(edited),
       addresses: cells.map(({ cell }) => address(cell)),
       summaries: [...summaries],
       rounding: [...rounding].map(([fn, cells]) => ({ fn, cells: [...cells] })),
@@ -344,14 +363,14 @@ export class WorkbookSnapshot {
   }
 
   encode(w: Wire, overlay: Overlay, active: number) {
-    requireValid(this.doc.sheets[active])
+    requireValid(this.doc.sheets[active] && !this.filter(overlay))
     const { sheets, tables } = this.combine(overlay)
     w.write(sheets.length)
     const fallback = this.doc.cellStyles?.[0]
     w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0))
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
-      w.write(cells.size)
+      w.write(cells.size + (this.canReorder(index) ? 0 : ROW_OPERATIONS_DISABLED))
       for (const [id, change] of cells) {
         const source = this.cells.get(id)
         // A confirmed formula result supersedes a missing or erroneous cache.
@@ -366,7 +385,8 @@ export class WorkbookSnapshot {
         const format = this.dates.has(id) ? DATE_CELL :
           (textFormat(style) ? FORMATTED_TEXT : 0) | (currencyFormat(style) ? CURRENCY_CELL : 0)
         const written = !state && overlay.has(id) && typeof change.value === 'string'
-        w.write(state | format | (written ? WRITTEN_TEXT : 0))
+        const unsafe = source?.styleIndex || style?.numFmtId || style?.formatCode
+        w.write(state | format | (written ? WRITTEN_TEXT : 0) | (unsafe ? SORT_UNSAFE : 0))
         w.scalar(state === 2 ? null : change.value)
       }
     }
@@ -399,6 +419,7 @@ export class WorkbookSnapshot {
   // Stage everything privately until every record, including the last byte,
   // is validated. Never fold untrusted output into the parsed workbook.
   accept(w: Wire, overlay: Overlay, target?: Address) {
+    requireValid(!this.filter(overlay))
     const messages: string[] = []
     for (let field = w.uint(); field; field = w.uint()) {
       requireValid(!target && field === 1 && messages.length < 8)
@@ -419,15 +440,34 @@ export class WorkbookSnapshot {
         staged.set(id, patch)
       }
     }
+    // A filter is a final, view-only result. It cannot change the saved
+    // workbook or become an implicit input to another confirmed run.
+    let filter
+    if (w.remaining) {
+      requireValid(!target && w.uint() === 1)
+      const sheet = w.uint(), top = w.uint(), left = w.uint(), bottom = w.uint(), right = w.uint(), count = w.uint()
+      requireValid(this.doc.sheets[sheet] && this.canReorder(sheet) &&
+        isValidCoordinate(top, left) && isValidCoordinate(bottom, right) && top < bottom && left <= right &&
+        (bottom - top + 1) * (right - left + 1) <= 4096 && count <= bottom - top)
+      const hidden: number[] = []
+      for (let i = 0; i < count; i++) {
+        const row = w.uint()
+        requireValid(row > (hidden[i - 1] ?? top) && row <= bottom)
+        hidden.push(row)
+      }
+      filter = { sheet, hidden: Object.freeze(hidden) }
+    }
     w.done()
     const next = new Map(overlay)
     for (const [id, change] of staged) next.set(id, change)
     this.combine(next)
+    if (filter) this.filters.set(next, filter)
     return { overlay: next, messages }
   }
 
   view(overlay: Overlay): XlsxDocument {
-    if (!overlay.size) return this.doc
+    const filter = this.filter(overlay)
+    if (!overlay.size && !filter) return this.doc
     const sheets = this.doc.sheets.map(ws => ({ ...ws, rows: ws.rows.map(r => ({ ...r, cells: [...r.cells] })) }))
     const rows = sheets.map(ws => new Map<number, XlsxRow>(ws.rows.map(r => [r.index, r])))
     for (const patch of overlay.values()) {
@@ -443,6 +483,11 @@ export class WorkbookSnapshot {
       const cell = { ...old, value, hasCachedValue: true, valueIsError: false }
       if (index < 0) dest.cells.push(cell)
       else dest.cells[index] = cell
+    }
+    if (filter) for (const index of filter.hidden) {
+      const row = rows[filter.sheet].get(index)
+      if (row) row.hidden = true
+      else sheets[filter.sheet].rows.push({ index, hidden: true, cells: [] })
     }
     for (const sheet of sheets) {
       sheet.rows.sort((a, b) => a.index - b.index)

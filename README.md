@@ -1198,9 +1198,21 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 - Choose **Choose a macro** and select a public standard-module Sub without parameters, or click a supported bound shape or button. You can click any visible part of a bound shape, even across frozen panes or after resizing rows and columns. Check the workbook, sheet and procedure, then choose **Run once**.
 - For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
 - For a numeric output that depends on a custom formula, select the output, choose **Choose a macro**, then **Review formula chain**. Check the worksheet, cells, functions and limits before choosing **Calculate chain once**. If C2 is `A2*B2`, D2 is `AddFee(C2)` and E2 is `SUM(C2:D2)`, confirming E2 updates C2, D2 and E2 together. A failure keeps the previous view. Nothing else recalculates.
+- After a Sub edits an input, select a dependent numeric formula and choose **Review dependent formula**. Review the edited inputs and all formula cells to update, then choose **Recalculate once**. For example, after a Sub writes 254 to C2, a saved result of −99 for `D2=C2*2` stays visible until you confirm. The result then becomes 508. This action sends no VBA source. Use **Review formula chain** for formulas that call custom functions.
 - Changes are private to the current view. Applying or resetting results preserves the sheet, selection, zoom and scroll position, including at the edges of a small viewer. Other formulas and charts may be stale. **Reset to saved values**, closing the view or revoking opt-in discards changes. Printing is disabled while changes are visible. The original file is unchanged.
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
+
+**Sorting and filtering rows.** Include the whole record in the rectangle. Only columns inside the rectangle move. Give the key cell, sort direction and an explicit `Header:=xlYes` or `Header:=xlNo`. For example, to sort amounts in column B while keeping each amount with its status in column A, then show paid rows, use the following procedure.
+
+```vb
+Sub PaidOrders()
+    Range("A1:B20").Sort Key1:=Range("B2"), Order1:=xlDescending, Header:=xlYes
+    Range("A1:B20").AutoFilter Field:=1, Criteria1:="Paid"
+End Sub
+```
+
+Each rectangle can span up to 4,096 cells. Use plain, editable data for sorting. Numbers and short ASCII keys are supported. Ties preserve row order and blanks come last. Formula cells, styled data and tables can prevent sorting. A filter keeps the header and hides whole rows, including columns outside its rectangle. Use one field and one exact number or plain text criterion. Apply the filter last on that sheet. Choose **Reset to saved values** before running again. See [supported layouts and limits](validation/vba-native/2026-12-28/V13.md).
 
 **Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
 
@@ -1244,7 +1256,7 @@ For example, a range containing 0, a blank, the label `pending` and 10 has two n
 
 - Pass 1–30 ranges, each up to 1,024 cells. Shapes can differ. Repeated cells count each time. Scalar arguments and expressions in place of ranges are unsupported.
 - Date-formatted cells, unavailable values and errors stop the calculation, even for COUNT. Text entered by a Sub also stops it because Excel may convert the entry. This includes an empty string. Use `ClearContents` for a blank, or reset to the saved state.
-- All four worksheet methods return `Double`. Assigning a result to an Integer or Long rounds it to a whole number. Deploy the viewer and worker together for protocol v6.
+- All four worksheet methods return `Double`. Assigning a result to an Integer or Long rounds it to a whole number. Deploy the viewer and worker together for protocol v7.
 
 **Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
 

@@ -115,7 +115,7 @@ export function lex(s: Syntax, source: Uint8Array) {
       emit(Token.Date, from)
       continue
     }
-    if (ch === 60 && data[i] === 62 || (ch === 60 || ch === 62) && data[i] === 61) i++
+    if (ch === 60 && data[i] === 62 || (ch === 60 || ch === 62 || ch === 58) && data[i] === 61) i++
     else if (!'()+-*/&=<>.,'.includes(String.fromCharCode(ch))) reject(from, 'character', true)
     emit(Token.Symbol, from)
   }
