@@ -23,6 +23,9 @@ const ours = (path: string) => [
   'if p does not start with "/" then set p to POSIX path of p',
   `if p is not "${q(path)}" then error "the workbook path is not ours"`,
 ]
+// With no workbooks Excel can return "missing value" for the names list.
+// Require an explicit zero count instead of guessing whether Excel is busy.
+const empty = () => runScript(['return count of workbooks']) === '0'
 const alone = 'if (count of workbooks) is not 1 then error "another workbook is open"'
 
 export function calculateScript(path: string): string[] {
@@ -47,14 +50,14 @@ export async function recalculate(kind: 'baseline' | 'precision' | 'business' = 
   const excel = existsSync('/Applications/Microsoft Excel.app') ? '/Applications/Microsoft Excel.app' : 'Microsoft Excel'
   // Asking a closed Excel for its workbooks would start it.
   const running = osa(['application "' + excel + '" is running'])
-  if (running !== 'false' && workbookNames()?.length !== 0)
+  if (running !== 'false' && !empty())
     throw new Error('Excel has an open workbook or is busy; nothing was opened')
 
   const dir = mkdtempSync(join(ROOT, '.vba-native-'))
   const name = `vba-native-${randomUUID()}.xlsx`, path = join(dir, name)
   const close = () => {
     runScript([...ours(path), 'close wb saving no'])
-    waitFor(() => workbookNames()?.includes(name) === false, 'close ' + name)
+    waitFor(() => empty() || workbookNames()?.includes(name) === false, 'close ' + name)
   }
   let mayBeOpen = false
   try {

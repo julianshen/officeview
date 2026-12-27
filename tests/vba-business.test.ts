@@ -75,8 +75,21 @@ it('keeps worksheet observations separate from native VBA, even for exact contro
   set('B10-century-1900', 'D2', 1901)
   set('F16-ordinary', 'A2', -999)
   const changed = await compareBusiness(viewer, mock)
-  expect(changed.totals).toEqual({ exact: 510, 'date-system': 2, different: 2, pending: 0 })
+  expect(changed.totals).toEqual({ exact: 510, 'date-system': 1, different: 3, pending: 0 })
   expect(changed.results.find(r => r.sheet === 'Order Lines')?.status).toBe('different')
   for (const bad of [{ values: mock.values.slice(1) }, { manifestSha256: '' }, { inputSha256: '' }, { savedSha256: '' }])
     await expect(compareBusiness(viewer, { ...mock, ...bad })).rejects.toThrow('unexpected worksheet capture')
+})
+
+it('replays the Excel worksheet capture and limits the exception to the measured day count', async () => {
+  const capture = archivedBusiness(readFileSync('validation/vba-native/2026-12-28/business.json'))
+  const report = await compareBusiness(viewer, capture)
+  expect(report.excel).toBe('16.118.1')
+  expect(report.totals).toEqual({ exact: 513, 'date-system': 1, different: 0, pending: 0 })
+  expect(report.results.filter(r => r.status !== 'exact')).toEqual([
+    expect.objectContaining({ id: 'F10-century-span', address: 'G2', ref: 'G650', observed: 59, excel: 60 }),
+  ])
+  expect(report.results.find(r => r.id === 'B10-century-1900' && r.address === 'F2'))
+    .toMatchObject({ status: 'exact', observed: 28, excel: 28 })
+  expect(report.nativeVba.buttons.inputs.missing + report.nativeVba.functions.inputs.missing).toBe(198)
 })

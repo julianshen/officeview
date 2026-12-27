@@ -15,7 +15,7 @@ const viewerPath = args[0] === '--viewer' ? args.splice(0, 2)[1] : 'validation/v
 const viewer: unknown = JSON.parse(read(viewerPath).toString('utf8'))
 
 async function load() {
-  if (!args.length) return undefined
+  if (!args.length) return archivedBusiness(read('validation/vba-native/2026-12-28/business.json'))
   if (args.length === 3 && args[0] === '--replay') return archivedBusiness(read(args[1]), args[2])
   if (args.length !== 2 || args[0] !== '--excel' || !args[1])
     throw Error('Usage: [--viewer viewer.json] [--excel new.json | --replay saved.json sha256]')

@@ -6,17 +6,18 @@ type Capture = Awaited<ReturnType<typeof captureBusiness>>
 type Value = Capture['values'][number] | null
 type Viewer = { cases: { id: string; sheets: { name: string; values: Record<string, Value> }[] }[] }
 
-export function archivedBusiness(bytes: Uint8Array, expectedSha256: string) {
+const recordedSha256 = '7927607282550a06f7778b5f9e6a2985d0589cfb007e34ab580ea9ac15a78eb6'
+
+export function archivedBusiness(bytes: Uint8Array, expectedSha256 = recordedSha256) {
   if (digest(bytes) !== expectedSha256) throw Error('worksheet capture changed')
   return JSON.parse(new TextDecoder().decode(bytes)) as Capture
 }
 
-// Only these two specific worksheet values may differ for the fictitious
-// leap day. Other results, even in the same two cases, must compare exactly.
+// Only the observed day count spanning the fictitious leap day is exempt.
+// Excel also returned 28 for the month-end example, so that must match.
 function outcome(id: string, address: string, excel: Value, viewer: Value) {
   if (Object.is(excel, viewer)) return 'exact'
   if (id === 'F10-century-span' && address === 'G2' && excel === 60 && viewer === 59) return 'date-system'
-  if (id === 'B10-century-1900' && address === 'F2' && excel === 29 && viewer === 28) return 'date-system'
   return 'different'
 }
 
