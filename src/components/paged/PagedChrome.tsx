@@ -5,7 +5,8 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * below the pages), page tracking, the word count and the Find bar. Zoom
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
+import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { TextContext } from '../../i18n/react'
 import { createPortal } from 'react-dom'
 import type { Paintable } from '../../render/paint'
 import { stepMatch, type SearchMatch } from '../../core/search'
@@ -109,7 +110,12 @@ const honoured = new WeakMap<object, number>()
 
 const NO_MATCHES: readonly SearchMatch[] = []
 
-export default function PagedChrome(p: PagedChromeProps): ReactElement {
+/** The chrome, once its text is ready. Until then its place is kept; its code and its language load side by side. */
+export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { placeholder?: ReactNode }): ReactElement {
+  return useContext(TextContext) ? <Chrome {...p} /> : <>{placeholder}</>
+}
+
+function Chrome(p: PagedChromeProps): ReactElement {
   const { containerRef, search } = p
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.

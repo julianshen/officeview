@@ -15,7 +15,7 @@
  */
 import { Presentation } from 'lucide-react'
 import { flushSync } from 'react-dom'
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement, type RefObject } from 'react'
+import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import type { RemoteBridge, RemoteShow } from '../controller/remoteBridge'
 import type { SheetBridge } from '../controller/sheetBridge'
@@ -27,7 +27,10 @@ import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
 import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
-import { MACRO_NOTICE, MACROS_NOTICE_CODE } from '../../core/macros'
+import { MACROS_NOTICE_CODE } from '../../core/macros'
+import { core } from '../../i18n/en/core'
+import { TextContext } from '../../i18n/react'
+import { useText } from '../../i18n/useText'
 
 export interface RemoteDocViewProps {
   document: RemoteOfficeDoc
@@ -93,7 +96,9 @@ const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown
  * and print follows the server's `can.print`. A tiles-mode session
  * (`document.sheets`, fixed for the sid) opens in the sheet viewer; every other
  * prop, the viewer's @internal ones included, passes through to it. */
-export default function RemoteDocView(props: RemoteDocViewProps): ReactElement {
+export default function RemoteDocView(props: RemoteDocViewProps): ReactElement | null {
+  // Its code and its language load side by side; nothing shows until both are here.
+  if (!useContext(TextContext)) return null
   if (props.document.sheets) return <Suspense fallback={null}><RemoteSheetView {...props} /></Suspense>
   return <RemoteUnitsView {...props} />
 }
@@ -104,6 +109,7 @@ function RemoteUnitsView({
   presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
 }: RemoteDocViewProps): ReactElement {
   const { theme, accent, customAccent } = useAppearance(hostTheme, hostAccent, hostCustomAccent)
+  const coreText = useText(core), locale = useContext(TextContext)?.tag
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -202,7 +208,7 @@ function RemoteUnitsView({
     // print guard (officeview.css) matches as
     // [data-ov-theme-root][data-ov-instance][data-ov-print="false"]. Printing
     // is server-drawn print rasters only (RemotePrint.tsx).
-    <div ref={root} {...themeRootProps(theme, instance, accent)} data-ov-print="false" className={className} style={{ ...accentVars(accent, customAccent), ...style }}
+    <div ref={root} {...themeRootProps(theme, instance, accent)} data-ov-locale={locale} data-ov-print="false" className={className} style={{ ...accentVars(accent, customAccent), ...style }}
       onKeyDown={(e) => {
         // F5, Shift+F5 from the current slide, Alt+F5 Presenter View (as the local viewer);
         // Ctrl/Cmd+F5 stays the browser's hard reload.
@@ -225,7 +231,7 @@ function RemoteUnitsView({
         style={{ overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)' }}>
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. It comes first, so no floating control covers it. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? TEXT_UNAVAILABLE : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? MACRO_NOTICE : ''].filter(Boolean).join(' · ')}</div>
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? TEXT_UNAVAILABLE : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
         {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
             mid-print chip and Find, all placed under that row, then cover none of them. */}
         {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}

@@ -38,6 +38,8 @@ export function forbiddenEager(map: ModuleMap, rules: readonly RegExp[]): string
 export const EAGER_FORBIDDEN: readonly RegExp[] = [
   /src\/core\/vba\/(compound|compression|source)\.ts/,
   /src\/components\/MacroSource\.tsx/,
+  // Languages load on demand; the lookup, the formatter, the React layer and the main file's own English stay eager.
+  /src\/i18n\/(?!(?:say|fmt|react|en\/core)\.ts(?:$|\?))/,
   /src\/xlsx\/cf\//,
   /node_modules\/lucide-react\//,
   /node_modules\/motion\//,

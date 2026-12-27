@@ -93,6 +93,12 @@ describe('eager import graph', () => {
     for (const id of ['/r/src/pptx/parse.ts', '/r/src/pptx/render.ts', '/r/src/render/paint.ts']) expect(hit(id), id).toBe(false)
   })
 
+  it('keeps every language file and the on-demand half of the text out of the main file', () => {
+    const hit = (id: string) => forbiddenEager({ 'index.js': { modules: [id], imports: [], dynamicImports: [] } }, EAGER_FORBIDDEN).length > 0
+    for (const id of ['load.ts', 'resolve.ts', 'mainErrors.ts', 'useText.ts', 'en/errors.ts', 'locales/de.ts', 'say.tsx']) expect(hit(`/r/src/i18n/${id}`), id).toBe(true)
+    for (const id of ['say.ts', 'fmt.ts', 'react.ts', 'en/core.ts']) expect(hit(`/r/src/i18n/${id}`), id).toBe(false)
+  })
+
   it('rejects a statically imported sparkline painter while allowing the lazy module boundary', () => {
     const hit = (id: string) => forbiddenEager({ 'index.js': { modules: [id], imports: [], dynamicImports: [] } }, EAGER_FORBIDDEN).length > 0
     expect(hit('/repo/src/xlsx/sparklines/paint.ts')).toBe(true)
