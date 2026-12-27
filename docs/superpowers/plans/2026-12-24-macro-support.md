@@ -32,7 +32,10 @@ The synthetic corpus in `tests/helpers/vba-cases.ts` covers twenty-four button w
 and twenty-five formula workflows (103 inputs). Each workbook has a fixed hash.
 [V1](../../../validation/vba-native/2026-12-27/REPORT.md) compares the worker with Excel for Mac 16.118.1.
 Of 44 worksheet formulas, 40 matched exactly, three differed and one differed beyond 15 significant digits.
-Four date analogues are reported separately. Arithmetic follow-up, native VBA comparison and release review remain outstanding.
+Four date analogues are reported separately.
+[V2](../../../validation/vba-native/2026-12-27/V2.md) fixes all three arithmetic differences. Of 44 worksheet formulas,
+43 match exactly and one differs beyond 15 significant digits. Cross-cell precision, the ordinary workbook evaluator,
+native VBA comparison and release review remain open.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

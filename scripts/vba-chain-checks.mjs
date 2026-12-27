@@ -12,6 +12,37 @@ export async function chainChecks(check) {
   await test([[num(0.1), num(0.2), add], [ref(0), num(0.3), sub], [ref(1), call()]], [0.3, 0, 0])
   await test([[num(0.1), num(0.2), add, num(0.3), sub], [ref(0), call()]],
     [5.55111512312578e-17, 5.55111512312578e-18])
+  // V2. Only final, ungrouped operators cancel small residuals. Grouped
+  // subtraction above and intermediate arithmetic retain binary precision.
+  const finalAdd = [19], finalSub = [20]
+  const finish = async (left, right, op, expected) => {
+    await test([[num(left), num(right), op], [ref(0), call('Id')]], [expected, expected],
+      'Function Id(ByVal x As Double) As Double\nId = x\nEnd Function')
+  }
+  await test([[num(0.1), num(0.2), add, num(0.3), finalSub], [ref(0), call()]], [0, 0])
+  await test([[num(0.1), num(0.2), add, num(0.3), sub, num(0), finalAdd], [ref(0), call()]],
+    [5.55111512312578e-17, 5.55111512312578e-18])
+  const step = Number.EPSILON
+  for (const sign of [1, -1]) {
+    await finish(sign, sign * (1 + 7 * step), finalSub, 0)
+    await finish(sign, -sign * (1 + 7 * step), finalAdd, 0)
+    await finish(sign, sign * (1 + 8 * step), finalSub, -sign * 1.77635683940025e-15)
+    await finish(sign, -sign * (1 + 8 * step), finalAdd, -sign * 1.77635683940025e-15)
+    // Across a power of two the spacing of the operands differs.
+    await finish(sign, sign * (1 - 4 * step), finalSub, 0)
+    await finish(sign * (1 - 4 * step), sign, finalSub, -sign * 8.88178419700125e-16)
+  }
+  await finish(1e-18, 0, finalSub, 1e-18)
+  await finish(0, 1e-18, finalAdd, 1e-18)
+  await finish(7, 3, finalSub, 4)
+  await finish(-7, -3, finalAdd, -10)
+  for (const op of [finalAdd, finalSub]) {
+    await test([[num(1), call(), op]], 'MacroUnsupportedError (chain operands')
+    await test([[num(1), call(), [11, 'x'], op]], 'MacroUnsupportedError (range operand')
+    await test([[num(1), [8, 1, 1], num(1), call(), op]], 'MacroUnsupportedError (range operand')
+    await test([[num(1), num(0), div], [ref(0), num(2), op, call()]], 'MacroUnsupportedError (final operator')
+  }
+  await test([[num(1e308), num(1e308), finalAdd], [ref(0), call()]], 'MacroRuntimeError (chain overflow')
   await test([[num(1), call()]], 'MacroUnsupportedError (numeric precision',
     'Function Fee(ByVal n As Double) As Currency\nFee = 922337203685477.5@\nEnd Function')
   const dates = 'Function Fee(ByVal d As Date) As Date\nFee = DateAdd("d", 1, d)\nEnd Function'
@@ -67,7 +98,7 @@ End Function`
   for (const [chain, reason] of [
     [[[ref(0), call()]], 'chain reference'], [[[ref(1), call()], [num(1)]], 'chain reference'],
     [[[num(1)], [num(2), call()]], 'unused formula'], [[[num(1)]], 'chain function'],
-    [[[num(1), [19]]], 'chain operator'], [[[num(1), [4294967295]]], 'chain operator'],
+    [[[num(1), [21]]], 'chain operator'], [[[num(1), [4294967295]]], 'chain operator'],
     [[[num('text'), call()]], 'chain input'], [[[call()]], 'chain operands'],
     [[[num(1), add, call()]], 'chain operands'], [[[num(1), num(2), call()]], 'chain result'],
     [[[call('Fee', 0)]], 'argument count'], [[[num(1), [2, 'Fee', 1, 1]]], 'chain entry'],

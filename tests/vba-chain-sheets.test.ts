@@ -55,7 +55,7 @@ describe('planChain cross-sheet references', () => {
           { kind: 'number', value: 100 },
           { kind: '+' },
           { kind: 'number', value: 0.05 },
-          { kind: '+' },
+          { kind: '+', final: true },
         ],
       }],
       // Unique cross-sheet scalar reads only (Summary!$A$1 is same-sheet, Rates!A1 deduplicated).
@@ -121,7 +121,7 @@ describe('planChain cross-sheet references', () => {
           { kind: '+' },
           { kind: 'number', value: 10 },
           { kind: '+' },
-          { kind: '+' },
+          { kind: '+', final: true },
         ],
       }],
       externalInputs: [
@@ -176,7 +176,7 @@ describe('planChain cross-sheet references', () => {
       { kind: '+' },
       { kind: '+' },
       { kind: 'number', value: 10 },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
     expect(chain.cells[1]!.ops).toEqual([
       { kind: 'ref', index: 0 },
@@ -184,7 +184,7 @@ describe('planChain cross-sheet references', () => {
       { kind: 'number', value: 50 },
       { kind: '+' },
       { kind: 'ref', index: 0 },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
     expect(chain.externalInputs).toEqual([addr('A1', 1), addr('A2', 1), addr('C1', 1), addr('C2', 1), addr('A1', 2)])
   })

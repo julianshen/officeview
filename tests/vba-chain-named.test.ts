@@ -27,7 +27,7 @@ describe('planChain named references', () => {
           { kind: '*' },
           { kind: 'number', value: 1000 },
           { kind: 'neg' },
-          { kind: '-' },
+          { kind: '-', final: true },
         ],
       }],
     })
@@ -54,7 +54,7 @@ describe('planChain named references', () => {
       { kind: 'ref', index: 0 },
       { kind: 'number', value: 2 },
       { kind: '*' },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
   })
 
@@ -118,7 +118,7 @@ describe('planChain named references', () => {
       { kind: '+' },
       { kind: 'number', value: 7 },
       { kind: '+' },
-      { kind: '+' },
+      { kind: '+', final: true },
     ])
   })
 
