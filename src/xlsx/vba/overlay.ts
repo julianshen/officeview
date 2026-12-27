@@ -5,7 +5,7 @@ import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
-import { aggregateKinds, roundingKinds, ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -16,7 +16,8 @@ export interface Invocation { name: string; args: Value[]; cell?: Address }
 // Some built-ins supported by the reviewed chain are absent from the
 // general formula engine. Never offer those names as direct VBA calls.
 const builtin = (id: string) => id === 'SUMPRODUCT' || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
-  aggregateKinds.some(fn => fn.toUpperCase() === id) || roundingKinds.some(fn => fn.toUpperCase() === id)
+  aggregateKinds.some(fn => fn.toUpperCase() === id) || roundingKinds.some(fn => fn.toUpperCase() === id) ||
+  summaryKinds.some(fn => fn.toUpperCase() === id)
 const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
 const size = (value: Value) => typeof value === 'string' ? new TextEncoder().encode(value).length : 8
 function requireValid(valid: unknown): asserts valid {
@@ -165,7 +166,11 @@ export class WorkbookSnapshot {
       if (!source && !change) return
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
         throw new Error('MacroUnsupportedError (volatile formula)')
-      return { value: change ? change.value : source!.value, formula: source?.formula, error: source?.valueIsError, date: this.dates.has(id) }
+      return {
+        value: change ? change.value : source!.value, formula: source?.formula,
+        error: source?.valueIsError, date: this.dates.has(id),
+        writtenText: source?.formula === undefined && typeof change?.value === 'string',
+      }
     }, name => {
       const id = name.toUpperCase()
       if (name.length > 255 || builtin(id) ||
@@ -208,6 +213,7 @@ export class WorkbookSnapshot {
     const vertical = spans('row'), horizontal = spans('col')
     const references = vertical.length <= horizontal.length ? vertical : horizontal
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
+    const summaries = new Set<string>()
     const rounding = new Map<string, Set<string>>()
     const aggregates = new Set<string>(), products = new Set<string>()
     let hasTextLookup = false, hasIndex = false
@@ -223,6 +229,7 @@ export class WorkbookSnapshot {
         if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
+      if (op.kind === 'summary') summaries.add(op.fn.toUpperCase())
       if (op.kind === 'rounding') {
         const fn = op.fn.toUpperCase()
         if (!rounding.has(fn)) rounding.set(fn, new Set())
@@ -237,6 +244,7 @@ export class WorkbookSnapshot {
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
+      summaries: [...summaries],
       rounding: [...rounding].map(([fn, cells]) => ({ fn, cells: [...cells] })),
       inputs: [...inputs], references, products: [...products], aggregates: [...aggregates], lookups: [...lookups], hasIndex, xlookups, hasTextLookup, textKeys: [...textKeys],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
@@ -258,6 +266,8 @@ export class WorkbookSnapshot {
                 break
               case 'match': w.write(ChainOp.Match); break
               case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
+              case 'ignored': w.write(ChainOp.Ignored); break
+              case 'summary': w.write(ChainOp.Summary); w.write(summaryKinds.indexOf(op.fn)); w.write(op.argc); break
               case 'rounding': w.write(ChainOp.Rounding); w.write(roundingKinds.indexOf(op.fn)); break
               case 'sumproduct': w.write(ChainOp.SumProduct); w.write(op.argc); break
               case 'index': w.write(ChainOp.Index); w.write(op.argc); break
@@ -349,7 +359,8 @@ export class WorkbookSnapshot {
         w.write(change.col + 1)
         // Admitted dates have no text decoration (at most a plain ;@).
         const format = this.dates.has(id) ? DATE_CELL : textFormat(source?.style ?? fallback) ? FORMATTED_TEXT : 0
-        w.write(state | format)
+        const written = !state && overlay.has(id) && typeof change.value === 'string'
+        w.write(state | format | (written ? WRITTEN_TEXT : 0))
         w.scalar(state === 2 ? null : change.value)
       }
     }

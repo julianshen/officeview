@@ -1,5 +1,5 @@
 import type { Syntax } from './syntax'
-import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, MAX_PRODUCT_RANGES, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
+import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, type SummaryKind, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
 
 type Scalar = number | string
 type Criterion = NonNullable<ReturnType<typeof parseCriterion>>
@@ -105,4 +105,38 @@ export function sumProduct(s: Syntax, t: number, argc: number,
     if (!Number.isFinite(total)) s.fail('Runtime', 'overflow', t)
   }
   return total
+}
+
+// Range-only statistics. A skipped cell contributes neither a value nor a
+// divisor. Even COUNT visits the full input so a late error aborts the run.
+export function summarize(s: Syntax, t: number, kind: SummaryKind, argc: number,
+  rows: (arg: number) => number, cols: (arg: number) => number,
+  read: (arg: number, index: number) => number | undefined) {
+  if (!Number.isInteger(argc) || argc < 1 || argc > MAX_SUMMARY_RANGES)
+    s.fail('Unsupported', 'summary arguments', t)
+  let count = 0, result = 0
+  for (let i = 0; i < argc; i++) {
+    s.spend(t)
+    const h = rows(i), w = cols(i)
+    if (!Number.isInteger(h) || !Number.isInteger(w) || h < 1 || w < 1)
+      s.fail('Unsupported', 'range dimensions', t)
+    if (h > chainLimits.rangeCells || w > Math.floor(chainLimits.rangeCells / h))
+      s.fail('Limit', 'range elements', t)
+    for (let j = 0; j < h * w; j++) {
+      s.spend(t)
+      const value = read(i, j)
+      if (value === undefined) continue
+      if (!Number.isFinite(value)) s.fail('Unsupported', 'expected number', t)
+      if (kind === 'average') {
+        result += value
+        if (!Number.isFinite(result)) s.fail('Runtime', 'overflow', t)
+      } else if (kind === 'min' && (!count || value < result)) result = value
+      else if (kind === 'max' && (!count || value > result)) result = value
+      count++
+    }
+  }
+  if (kind === 'count') return count
+  if (kind !== 'average') return result
+  if (!count) s.fail('Runtime', 'division by zero', t)
+  return result / count
 }
