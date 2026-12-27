@@ -14,9 +14,14 @@ import { asVariant } from '../src/testdata/macro-fixtures'
 import { buildDocx, buildXlsx } from '../src/testdata/ooxml-builders'
 import { fixture } from './helpers/vba-fixture'
 
-const h = vi.hoisted(() => ({ chromeRequested: false }))
+const h = vi.hoisted(() => ({ chromeRequested: false, sheetCode: Promise.resolve() }))
 vi.mock('../src/components/paged/PagedChrome', async (importOriginal) => {
   h.chromeRequested = true
+  return importOriginal()
+})
+
+vi.mock('../src/components/xlsx/InteractiveSheetDoc', async (importOriginal) => {
+  await h.sheetCode
   return importOriginal()
 })
 
@@ -105,11 +110,14 @@ describe('opening in another language', () => {
   })
 
   it('shows a blank status for a sheet, then the sheet', async () => {
+    let arrive!: () => void
+    h.sheetCode = new Promise((ok) => { arrive = ok })
     const ui = render(<OfficeDoc document={await book()} interactiveSheets locale="de" />)
     expect(ui.getByRole('status').textContent).toBe('')
     await waitFor(() => expect(ui.getByRole('status').textContent).toBe(de['core.sheetLoading']))
     expect(ui.getByRole('status').getAttribute('lang')).toBe('de')
     expect(root(ui).getAttribute('data-ov-locale')).toBe('de')
+    arrive()
     await waitFor(() => expect(ui.container.querySelector('[data-officeview-sheet-instance]')).toBeTruthy(), { timeout: 15_000 })
     expect(root(ui).getAttribute('data-ov-locale')).toBe('de')
   }, 20_000)
