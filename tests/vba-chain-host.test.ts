@@ -54,10 +54,27 @@ describe('worksheet chain consent and output validation', () => {
     expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
   })
 
-  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup', 'SumProduct'])('never dispatches %s as a direct VBA call', async name => {
+  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup', 'SumProduct', 'Round', 'RoundUp', 'RoundDown'])('never dispatches %s as a direct VBA call', async name => {
     const doc = await workbook()
     doc.sheets[0].rows[1].cells[4].formula = name + '(A2,B2,10)'
     expect(new WorkbookSnapshot(doc).formula(target, previous)).toBeUndefined()
+  })
+
+  it('identifies rounding modes by cell and preserves nested call order on the wire', async () => {
+    const doc = await workbook()
+    doc.sheets[0].rows[1].cells[4].formula = 'AddFee(ROUND(ROUNDUP(A2,2),1)+ROUNDDOWN(B2,0))'
+    const plan = new WorkbookSnapshot(doc).reviewChain(target, new Map(), choices)
+    expect(plan.rounding).toEqual([
+      { fn: 'ROUNDUP', cells: ['E2'] }, { fn: 'ROUND', cells: ['E2'] }, { fn: 'ROUNDDOWN', cells: ['E2'] },
+    ])
+    const r = wire(plan.encode)
+    expect([r.uint(), r.uint()]).toEqual([1, 10])
+    for (const [inputs, mode] of [[[12, 2], 1], [[1], 0], [[10, 0], 2]] as const) {
+      for (const value of inputs) expect([r.uint(), r.value()]).toEqual([ChainOp.Number, value])
+      expect([r.uint(), r.uint()]).toEqual([ChainOp.Rounding, mode])
+    }
+    expect([r.uint(), r.uint(), r.uint(), r.text(), r.uint()]).toEqual([ChainOp.Add, ChainOp.Call, 0, 'AddFee', 1])
+    r.done()
   })
 
   it('keeps each XLOOKUP miss policy with its own call in the review and the wire', async () => {

@@ -1238,6 +1238,16 @@ End Sub
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 
+**Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
+
+| Worksheet function | Rule | 12.345 at 2 places | −12.341 at 2 places |
+| --- | --- | ---: | ---: |
+| `ROUND` | Nearest, ties away from zero | 12.35 | −12.34 |
+| `ROUNDUP` | Away from zero | 12.35 | −12.35 |
+| `ROUNDDOWN` | Toward zero | 12.34 | −12.34 |
+
+Use two numeric arguments. The number of places must be an integer from −15 to 15. Negative places round to the left of the decimal point. Worksheet functions return a Double. For example, `WorksheetFunction.Round(2.5, 0)` returns 3, while VBA `Round(2.5@, 0)` rounds the Currency tie to even and returns 2. Within a formula, small floating-point differences can affect directional rounding. Each completed formula cell is normalized to 15 significant digits.
+
 **Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
 
 ```vb
@@ -1289,7 +1299,7 @@ End Sub
 - For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
 - For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
 - For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
-- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
+- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, rounding, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
 
 **Selecting a price and discount.** Suppose column C holds product codes, B holds prices and A holds discounts. D2 contains the requested code. A reviewed formula chain can use `INDEX(B2:B5,MATCH(D2,C2:C5,0))` to find the price and `XLOOKUP(D2,C2:C4,A2:A4,0)` to look left for a discount. Only the first three products qualify for discounts. A missing discount returns zero. A missing product cancels the calculation. A button can do the same work.
 

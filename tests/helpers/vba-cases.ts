@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'B23' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23' | 'F24'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -964,6 +964,35 @@ const weightedChainInput = (prices: [number, number, number, number], qtys: [num
   C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
 })
 
+const roundingButton: Workflow = {
+  workflow: 'B23', entry: 'PostRounds', target: { button: 'Post rounds' }, formulas: { F2: 'C2*2' },
+  source: lines(
+    'Sub PostRounds()',
+    'Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)',
+    'Range("D2").Value2 = WorksheetFunction.RoundUp(Range("A2").Value2, Range("B2").Value2)',
+    'Range("E2").Value2 = WorksheetFunction.RoundDown(Range("A2").Value2, Range("B2").Value2)',
+    'End Sub',
+  ),
+}
+const roundingInput = (amount: number, digits: number): Cells => ({
+  A1: 'Amount', B1: 'Digits', C1: 'Round', D1: 'Round up', E1: 'Round down', F1: 'Double', G1: 'Batch',
+  A2: amount, B2: digits, C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const roundingChain: Workflow = {
+  workflow: 'F24', entry: 'Invoice', target: { cell: 'F2' },
+  formulas: { C2: 'ROUND(A2,B2)', D2: 'ROUNDUP(A2,B2)', E2: 'ROUNDDOWN(A2,B2)', F2: 'Invoice(C2,D2,E2)', G2: 'F2*2' },
+  source: lines(
+    'Function Invoice(ByVal rounded As Currency, ByVal up As Currency, ByVal down As Currency) As Currency',
+    'Invoice = rounded + up - down',
+    'End Function',
+  ),
+}
+const roundingChainInput = (amount: number, digits: number): Cells => ({
+  A1: 'Amount', B1: 'Digits', C1: 'Round', D1: 'Round up', E1: 'Round down', F1: 'Invoice', G1: 'Double', H1: 'Batch',
+  A2: amount, B2: digits, C2: -1, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -1227,6 +1256,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(weightedChain, 'fractional', weightedChainInput([12.25, 8.5, 3.75, 2], [2, 1, 4, 3]), { C2: 54, D2: 5.4, E2: 59.4 }),
   define(weightedChain, 'credits', weightedChainInput([10, -5, 30, 40], [2, 2, -1, 1]), { C2: 20, D2: 5, E2: 25 }),
   define(weightedChain, 'zero-weight', weightedChainInput([10, 99, 5, 20], [0, 2, 0, 2]), { C2: 238, D2: 59.5, E2: 297.5 }),
+
+  define(roundingButton, 'ordinary', roundingInput(12.345, 2), { C2: 12.35, D2: 12.35, E2: 12.34 }),
+  define(roundingButton, 'credit', roundingInput(-12.341, 2), { C2: -12.34, D2: -12.35, E2: -12.34 }),
+  define(roundingButton, 'tens', roundingInput(125, -1), { C2: 130, D2: 130, E2: 120 }),
+  define(roundingButton, 'zero', roundingInput(0, 2), { C2: 0, D2: 0, E2: 0 }),
+
+  define(roundingChain, 'ordinary', roundingChainInput(12.345, 2), { C2: 12.35, D2: 12.35, E2: 12.34, F2: 12.36 }),
+  define(roundingChain, 'credit', roundingChainInput(-12.341, 2), { C2: -12.34, D2: -12.35, E2: -12.34, F2: -12.35 }),
+  define(roundingChain, 'tens', roundingChainInput(125, -1), { C2: 130, D2: 130, E2: 120, F2: 140 }),
+  define(roundingChain, 'zero', roundingChainInput(0, 2), { C2: 0, D2: 0, E2: 0, F2: 0 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

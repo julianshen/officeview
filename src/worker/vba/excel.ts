@@ -1,12 +1,13 @@
 import { aggregate, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
+import { worksheetRound } from './rounding'
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
 import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, isRangeName, MAX_PRODUCT_RANGES, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, isRangeName, MAX_PRODUCT_RANGES, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -26,6 +27,7 @@ const LOOKUP = 1 << 30
 const AGGREGATE = SHEET_OP | LOOKUP, ARGC_BITS = 5
 const INDEX = AGGREGATE | CELLS, XLOOKUP = AGGREGATE | QUALIFIED
 const PRODUCT = AGGREGATE | CELLS | QUALIFIED
+const ROUNDING = AGGREGATE | ROWS
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -395,6 +397,15 @@ export class Excel implements Adapter {
     }
     if (!invoke && !write && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member) {
       const method = s.a[id], fn = name(method), root = s.a[method]
+      const rounding = roundingKinds.findIndex(each => each === fn)
+      if (rounding >= 0) {
+        const first = s.b[id], second = s.next[first]
+        if (!worksheetFunction(root) || !second || s.next[second]) return 0
+        argument(first)
+        argument(second)
+        this.dest[id] = rounding
+        return ROUNDING
+      }
       if (fn === 'sumproduct' || fn === 'sum') {
         if (!worksheetFunction(root)) return 0
         let argc = 0
@@ -495,6 +506,11 @@ export class Excel implements Adapter {
 
   member(id: number, op: number, slot: number, base: number) {
     const s = this.s, v = this.v, t = s.token[id]
+    if (op === ROUNDING) {
+      const value = v.type[slot] === Kind.Currency ? v.worksheetNumber(slot, t) : v.number(slot, t)
+      const result = worksheetRound(s, t, roundingKinds[this.dest[id]], value, v.number(slot + 1, t))
+      return v.put(slot, Kind.Double, result, t)
+    }
     if (op === AGGREGATE || op === PRODUCT) return this.aggregate(id, slot, t, op === PRODUCT)
     if (op === INDEX || op === XLOOKUP) return this.selectValue(op, this.dest[id], slot, t)
     if (op & SHEET_OP) {
