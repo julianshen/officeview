@@ -1491,6 +1491,8 @@ Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Rang
 
 OfficeView reads VBA source only. Desktop Office can behave differently. No OS or other application automation, external files or network, ActiveX, event handlers, Excel 4.0 macros or server execution. Word and PowerPoint support source inspection only. The Chrome checks in `bun run test:macros` use synthetic workbooks. Native Office parity has not been established.
 
+The [V8 sandbox review](validation/vba-native/2026-12-28/V8.md) covers Chrome, including cancellation after worker startup, malformed replies and the worker response policy. Verify the separate worker asset and its headers in each deployment.
+
 ## Charts
 
 Charts in Word, PowerPoint and Excel files are drawn by one chart engine, loaded lazily the first time a

@@ -1,4 +1,5 @@
 import { integerChecks } from './vba-integer-checks.mjs'
+import { sandboxChecks } from './vba-sandbox-checks.mjs'
 import { summaryChainChecks } from './vba-summary-chain-checks.mjs'
 import { summarySubChecks } from './vba-summary-sub-checks.mjs'
 import { roundingChainChecks } from './vba-rounding-chain-checks.mjs'
@@ -45,14 +46,15 @@ const bundle = await build({ configFile: false, publicDir: false, build: {
   write: false, lib: { entry: 'src/worker/vba/host.ts', formats: ['es'] },
 } })
 const host = bundle[0].output[0].code
-const html = `<!doctype html><meta charset="UTF-8"><textarea></textarea><button>Run once</button><output></output>
+const html = `<!doctype html><meta charset="UTF-8"><textarea></textarea><button>Run once</button><button hidden id="cancel">Cancel</button><output></output>
 <script type="module">
 import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, workbook, named, tables, chain, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
+  document.getElementById('cancel').onclick = () => controller.abort()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
       w.write(chain ? 2 : +pure); w.write(epoch)
@@ -101,6 +103,13 @@ document.querySelector('button').onclick = async event => {
         }
       }
     })
+    if (replay) {
+      const repeated = await dispatchOnce(event, enabled, {run, document: 7, overlay: 0}, controller.signal, () => {})
+        .then(() => 'accepted', error => error.message)
+      if (repeated !== 'MacroConsentError') throw new Error('replayed event: ' + repeated)
+    }
+    if (interrupt === 'pagehide') window.dispatchEvent(new Event('pagehide'))
+    if (interrupt === 'visibilitychange') document.dispatchEvent(new Event('visibilitychange'))
     if (cancel) controller.abort()
     const r = await result, messages = []
     if (chain) {
@@ -148,13 +157,16 @@ try {
   await page.goto(origin)
   const storage = () => page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])
   const before = await storage()
+  page.on('popup', () => unexpected.push('popup'))
+  page.on('download', () => unexpected.push('download'))
   const output = page.locator('output')
   let tests = 0
   async function check(source, expected, options = {}) {
     await page.locator('textarea').fill(JSON.stringify({ source, name: 'Main', pure: false, args: [], workbook: [['Data', []]], enabled: true, ...options }))
     await output.evaluate(el => { el.textContent = '' })
-    if (options.synthetic) await page.locator('button').evaluate(button => button.click())
-    else await page.getByRole('button').click()
+    const run = page.getByRole('button', { name: 'Run once', exact: true })
+    if (options.synthetic) await run.evaluate(button => button.click())
+    else await run.click()
     await page.waitForFunction(() => !!document.querySelector('output').textContent)
     const result = await output.textContent()
     if (typeof expected === 'string') assert.ok(result.startsWith(expected), expected + ' vs ' + result)
@@ -162,6 +174,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
   await integerChecks(check, sub)
   await summaryChainChecks(check)
   await summarySubChecks(check)
