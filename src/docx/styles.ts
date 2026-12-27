@@ -207,7 +207,7 @@ export function readRunProperties(rPr: XmlNode | undefined, theme?: DocxTheme, i
     out.color = color.val === 'auto' ? undefined : (color.val ?? theme?.colors.get(color.themeColor))
   }
   const highlight = attrs(getChildren(rPr, 'highlight')[0]).val
-  if (highlight) out.highlight = highlight
+  if (highlight) out.highlight = highlight === 'none' ? undefined : highlight
   const vertAlign = attrs(getChildren(rPr, 'vertAlign')[0]).val
   if (vertAlign === 'superscript' || vertAlign === 'subscript') {
     out.vertAlign = vertAlign
