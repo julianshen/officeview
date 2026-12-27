@@ -61,6 +61,8 @@ in git history.
 
 ### Fixed
 
+- **Excel macro chains** preserve the precision of calculated cells for later formulas, range arguments and view-only results. This corrects calculations that amplify small differences across cells.
+
 - **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together for protocol v5.
 
 - **Word documents: five layout rules of Chinese and Japanese text (#259).** Each follows its setting and is on when no paragraph or style sets it, as in Word.

@@ -45,7 +45,7 @@
     "id": "round-half-away-binary-tie",
     "inputs": { "A1": 1.005, "B1": 2.675 },
     "formula": "ROUND(A1,2)+ROUND(B1,2)",
-    "expected": 3.69
+    "expected": 3.6900000000000004
   },
   {
     "id": "round-negative-ties-away",

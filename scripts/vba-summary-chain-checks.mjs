@@ -16,7 +16,7 @@ export async function summaryChainChecks(check) {
   await run([...sparse, ...rect(3, 4, skip, 6), ...empty, [17, 0, 3]], 5)
   await run([...sparse, count, ...sparse, average, [3]], 7)
   await test([[n(6), id], [...rect(1, ref(0), skip, 4), average]], [6, 5])
-  await run([...rect(1, 1, 1, 0), average], 0.666666666666667)
+  await run([...rect(1, 1, 1, 0), average], 2 / 3)
   const big = rect(1, 1e308, 1e308)
   await run([...big, average], 'MacroRuntimeError (overflow')
   await run([...big, count], 2)

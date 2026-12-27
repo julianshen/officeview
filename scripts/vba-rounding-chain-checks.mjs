@@ -34,7 +34,7 @@ export async function roundingChainChecks(check) {
   await run([num(1), num(3), [6], num(15), up], 0.333333333333333)
   await run([num(2), num(3), [6], num(15), down], 0.666666666666667)
   await run([num(Number.MAX_VALUE), num(0), down], 'MacroRuntimeError (overflow')
-  await test([[num(0.1), num(0.2), [3]], [ref(0), num(1), up, id]], [0.3, 0.3])
+  await test([[num(0.1), num(0.2), [3]], [ref(0), num(1), up, id]], [0.30000000000000004, 0.3])
   await test([[num(5), num(3), [4]], [num(12.349), id, ref(0), down]], [2, 12.34])
   await run([num(124.99), num(0), round, num(-1), round], 130)
   await run([num(1.23), num(2), id, up, num(2.39), num(1), down, [3]], 3.53)

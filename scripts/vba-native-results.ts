@@ -117,10 +117,8 @@ function decemberCapture(input: string) {
   return native
 }
 
-// Acknowledge only the exact, independently observed J24 pair. Preserve the
-// precision-only status in output and reject any new discrepancy.
+// Only the worksheet DATE versus VBA DateSerial distinction is expected.
 export function unexpectedResult(row: Awaited<ReturnType<typeof report>>['results'][number]) {
-  if (row.status === 'precision-only') return !(row.id === 'round-half-away-binary-tie' &&
-    row.native === 3.6900000000000004 && row.viewer === 3.69)
-  return row.status !== 'match' && row.status !== 'api-difference'
+  return row.status !== 'match' && !(row.status === 'api-difference' &&
+    row.id === 'date-1900' && row.native === 60 && row.viewer === 61)
 }
