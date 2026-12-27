@@ -1,9 +1,10 @@
+import { aggregate } from './aggregate'
 import { exactLookup } from './lookup'
 import { interpret, type Effects } from './machine'
 import { Program } from './program'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { chainLimits, ChainOp, isLookupText, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, ChainOp, isLookupText, parseCriterion, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -22,7 +23,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
   }
   const literals = numbers(chainLimits.ops), stack = numbers(chainLimits.ops), results = numbers(count)
   // Operand tags: zero for a number, a positive Range opcode index for a
-  // packed rectangle, or -(index + 1) for a lookup-only text literal.
+  // packed rectangle, or -(index + 1) for lookup or comparison text.
   // Range inputs are contiguous in row-major order immediately before Range.
   const ranges = s.words(chainLimits.ops), rows = s.words(chainLimits.ops), cols = s.words(chainLimits.ops)
   let base = 0, actual = 0
@@ -51,7 +52,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.LookupText) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.Aggregate) s.fail('Unsupported', 'chain operator')
       code[n] = op
       if (op === ChainOp.LookupText) {
         const text = input.text(255)
@@ -77,7 +78,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         // or other ranges. Do not permit packing across cell boundaries.
         for (let i = n - area; i < n; i++) {
           s.spend(0)
-          if (code[i] === ChainOp.LookupText) arg[n] = 1 // never a numeric UDF range
+          if (code[i] === ChainOp.LookupText) arg[n]++ // count text cells, never a numeric UDF range
           else if (code[i] !== ChainOp.Number && code[i] !== ChainOp.Ref) s.fail('Unsupported', 'range input')
         }
         rows[n] = height
@@ -106,6 +107,36 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
             s.spend(0)
             const keyCell = op === ChainOp.Match || (i - start) % cols[end] === 0
             if ((code[i] === ChainOp.LookupText) !== (text && keyCell)) s.fail('Unsupported', 'lookup type')
+          }
+        }
+      } else if (op === ChainOp.Aggregate) {
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const fn = input.uint(), argc = input.uint()
+        if (fn >= aggregateKinds.length || !validAggregateArity(aggregateKinds[fn], argc))
+          s.fail('Unsupported', 'aggregate arguments')
+        if (depth < argc) s.fail('Unsupported', 'chain operands')
+        const kind = aggregateKinds[fn]
+        proc[n] = fn
+        arg[n] = argc
+        depth -= argc
+        const first = ranges[depth]
+        // Preflight all shapes and types before the first UDF. A packed
+        // range records its text count. No mixed column can pass this check.
+        for (let i = 0; i < argc; i++) {
+          s.spend(0)
+          const tag = ranges[depth + i]
+          if (aggregateRange(kind, i)) {
+            if (tag <= 0) s.fail('Unsupported', 'aggregate operands')
+            if (rows[tag] !== rows[first] || cols[tag] !== cols[first]) s.fail('Unsupported', 'aggregate shape')
+            if (arg[tag] && ((kind === 'sumifs' && i === 0) || (kind === 'sumif' && (i === 2 || argc === 2))))
+              s.fail('Unsupported', 'aggregate type')
+          } else {
+            if (tag > 0) s.fail('Unsupported', 'aggregate operands')
+            const end = ranges[depth + i - 1]
+            const test = tag < 0 ? parseCriterion(values.text(TEXT_BASE - tag - 1, 0)) : { value: 0 }
+            if (!test) return s.fail('Unsupported', 'aggregate criterion')
+            if (arg[end] !== (typeof test.value === 'string' ? rows[end] * cols[end] : 0))
+              s.fail('Unsupported', 'aggregate type')
           }
         }
       } else if (op === ChainOp.Call) {
@@ -143,6 +174,14 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
   for (let i = 0; i < count - 1; i++) if (!used[i]) s.fail('Unsupported', 'unused formula')
   const deny = (): never => s.fail('Unsupported', 'function effects')
   const effects: Effects = { message: deny, member: deny, advance: deny, assign: deny, load: deny, store: deny, copy: deny }
+  function element(end: number, offset: number) {
+    const index = end - rows[end] * cols[end] + offset
+    return code[index] === ChainOp.LookupText ? values.text(TEXT_BASE + index, 0) : literals[index]
+  }
+  function scalar(index: number) {
+    const tag = ranges[index]
+    return tag < 0 ? values.text(TEXT_BASE - tag - 1, 0) : stack[index]
+  }
   let pc = 0
   for (let cell = 0; cell < count; cell++) {
     let top = 0
@@ -161,13 +200,14 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       if (op === ChainOp.Ref) literals[pc] = results[arg[pc]]
       if (op === ChainOp.Number || op === ChainOp.Ref) stack[top++] = literals[pc]
       else if (op === ChainOp.Match || op === ChainOp.VLookup) {
-        const end = ranges[--top], tag = ranges[top - 1]
-        const key = tag < 0 ? values.text(TEXT_BASE - tag - 1, 0) : stack[top - 1]
-        const width = cols[end], area = rows[end] * width
-        stack[top - 1] = exactLookup(s, 0, key, area, width, arg[pc], i => {
-          const index = end - area + i
-          return code[index] === ChainOp.LookupText ? values.text(TEXT_BASE + index, 0) : literals[index]
-        })
+        const end = ranges[--top], width = cols[end]
+        stack[top - 1] = exactLookup(s, 0, scalar(top - 1), rows[end] * width, width, arg[pc], i => element(end, i))
+      } else if (op === ChainOp.Aggregate) {
+        const argc = arg[pc], first = top - argc
+        stack[first] = aggregate(s, 0, aggregateKinds[proc[pc]], argc,
+          i => rows[ranges[first + i]], i => cols[ranges[first + i]],
+          i => scalar(first + i), (i, j) => element(ranges[first + i], j))
+        top = first + 1
       } else if (op === ChainOp.Call) {
         const argc = arg[pc]
         top -= argc

@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -816,6 +816,47 @@ const rankedLookupInput = (...args: Parameters<typeof priceLookupInput>): Cells 
   ...priceLookupInput(...args), F1: 'Award', G1: 'Double', H1: 'Batch', F2: -1, G2: -99, H2: 7,
 })
 
+const aggregateButton: Workflow = {
+  workflow: 'B19', entry: 'PostTotals', target: { button: 'Post totals' }, formulas: { I2: 'E2*2' },
+  source: lines(
+    'Sub PostTotals()',
+    'Range("E2").Value2 = WorksheetFunction.SumIf(Range("A2:A5"), Range("D2").Value2, Range("B2:B5"))',
+    'Range("F2").Value2 = WorksheetFunction.CountIf(Range("A2:A5"), Range("D2").Value2)',
+    'Range("G2").Value2 = WorksheetFunction.SumIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")',
+    'Range("H2").Value2 = WorksheetFunction.CountIfs(Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")',
+    'End Sub',
+  ),
+}
+const aggregateInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  A1: 'Region', B1: 'Amount', C1: 'Status', D1: 'Region key', E1: 'Region sum', F1: 'Region count',
+  G1: 'Paid positive sum', H1: 'Paid positive count', I1: 'Double', J1: 'Batch',
+  A2: regions[0], A3: regions[1], A4: regions[2], A5: regions[3],
+  B2: amounts[0], B3: amounts[1], B4: amounts[2], B5: amounts[3],
+  C2: statuses[0], C3: statuses[1], C4: statuses[2], C5: statuses[3],
+  D2: key, E2: -1, F2: -1, G2: -1, H2: -1, I2: -99, J2: 7,
+})
+
+const aggregateChain: Workflow = {
+  workflow: 'F20', entry: 'NetOf', target: { cell: 'I2' },
+  formulas: {
+    E2: 'SUMIF(A2:A5,D2,B2:B5)', F2: 'COUNTIF(A2:A5,D2)',
+    G2: 'SUMIFS(B2:B5,A2:A5,D2,C2:C5,"Paid",B2:B5,">0")',
+    H2: 'COUNTIFS(A2:A5,D2,C2:C5,"Paid",B2:B5,">0")',
+    I2: 'NetOf(E2,F2,G2,H2)', J2: 'I2*2',
+  },
+  source: lines(
+    'Function NetOf(ByVal total As Currency, ByVal records As Long, ByVal paid As Currency, ByVal settled As Long) As Currency',
+    'NetOf = total - paid + (records - settled)',
+    'End Function',
+  ),
+}
+const aggregateChainInput = (regions: [string, string, string, string], amounts: [number, number, number, number],
+  statuses: [string, string, string, string], key: string): Cells => ({
+  ...aggregateInput(regions, amounts, statuses, key),
+  I1: 'Net', J1: 'Double', K1: 'Batch', I2: -1, J2: -99, K2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -1009,6 +1050,24 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(rankedLookup, 'duplicate', rankedLookupInput(['Apple', 'apple', 'APPLE', 'Banana'], [100, 200, 300, 400], 'APPLE'), { D2: 1, E2: 100, F2: 110 }),
   define(rankedLookup, 'leading-zero', rankedLookupInput(['007', '070', '700', '7'], [11, 22, 33, 44], '007'), { D2: 1, E2: 11, F2: 21 }),
   define(rankedLookup, 'credit', rankedLookupInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, -5, 30, 40], 'sku-2'), { D2: 2, E2: -5, F2: -5 }),
+
+  define(aggregateButton, 'ordinary', aggregateInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 125.5, F2: 2, G2: 125.5, H2: 2 }),
+  define(aggregateButton, 'case-insensitive', aggregateInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 60, F2: 3, G2: 30, H2: 2 }),
+  define(aggregateButton, 'credits', aggregateInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -25, F2: 2, G2: 25, H2: 1 }),
+  define(aggregateButton, 'no-match', aggregateInput(['North', 'South', 'East', 'West'], [100, 50, 25, 10], ['Paid', 'Paid', 'Paid', 'Paid'], 'Central'),
+    { E2: 0, F2: 0, G2: 0, H2: 0 }),
+
+  define(aggregateChain, 'ordinary', aggregateChainInput(['North', 'South', 'North', 'East'], [100, 50, 25.5, 10], ['Paid', 'Pending', 'Paid', 'Paid'], 'North'),
+    { E2: 125.5, F2: 2, G2: 125.5, H2: 2, I2: 0 }),
+  define(aggregateChain, 'case-insensitive', aggregateChainInput(['north', 'NORTH', 'North', 'south'], [10, 20, 30, 40], ['paid', 'Paid', 'PENDING', 'Paid'], 'NoRtH'),
+    { E2: 60, F2: 3, G2: 30, H2: 2, I2: 31 }),
+  define(aggregateChain, 'credits', aggregateChainInput(['West', 'West', 'East', 'East'], [-50, 25, -10, 0], ['Paid', 'Paid', 'Paid', 'Pending'], 'West'),
+    { E2: -25, F2: 2, G2: 25, H2: 1, I2: -49 }),
+  define(aggregateChain, 'no-match', aggregateChainInput(['North', 'South', 'East', 'West'], [100, 50, 25, 10], ['Paid', 'Paid', 'Paid', 'Paid'], 'Central'),
+    { E2: 0, F2: 0, G2: 0, H2: 0, I2: 0 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

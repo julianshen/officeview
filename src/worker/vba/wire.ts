@@ -28,12 +28,49 @@ export function isTableColumn(name: string) {
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText }
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate }
 
 // Exact identifier lookup only. Do not trim, parse numbers, or give wildcard
 // and escape characters any meaning. ASCII also bounds encoded bytes.
 export function isLookupText(value: string) {
   return /^[ -~]{1,255}$/.test(value) && !/[*?~]/.test(value)
+}
+
+// Source argument order is preserved on the wire. SUMIF's optional sum
+// range comes last, SUMIFS puts it first. Each pair is range, criterion.
+export const aggregateKinds = ['sumif', 'countif', 'sumifs', 'countifs'] as const
+export type AggregateKind = typeof aggregateKinds[number]
+export function validAggregateArity(kind: AggregateKind, argc: number) {
+  if (kind === 'sumif') return argc === 2 || argc === 3
+  if (kind === 'countif') return argc === 2
+  const pairs = (argc - (kind === 'sumifs' ? 1 : 0)) / 2
+  return Number.isInteger(pairs) && pairs >= 1 && pairs <= 8
+}
+export function aggregateRange(kind: AggregateKind, index: number) {
+  return index === 0 || index % 2 === (kind === 'sumifs' ? 1 : 0)
+}
+
+// A numeric-looking criterion is a comparison against numbers, unlike an
+// exact identifier in MATCH. Never treat malformed operators as literal text.
+export function parseCriterion(input: number | string) {
+  if (typeof input === 'number') return Number.isFinite(input) ? { op: '=', value: input } : undefined
+  if (!isLookupText(input)) return
+  const prefix = /^(<=|>=|<>|=|<|>)/.exec(input)?.[0] ?? ''
+  const op = prefix || '=', body = input.slice(prefix.length)
+  if (!body || /^[<>=]/.test(body)) return
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(body)) {
+    const value = Number(body)
+    const digits = body.split(/[eE]/)[0].replace(/[.+-]/g, '').replace(/^0+|0+$/g, '')
+    if (!Number.isFinite(value) || digits.length > 15 || (!value && digits.length)) return
+    return { op, value }
+  }
+  if ((op !== '=' && op !== '<>') || /^(?:true|false|#.*)$/i.test(body.trim())) return
+  // Do not guess locale-specific currency, percent, grouped numbers, dates
+  // or times. Ordinary identifiers such as SKU-31 are still text.
+  if (/\d/.test(body) && (!/[a-z]/i.test(body) || /^[\d eE.+-]+$/.test(body) ||
+      /(?:^|[^a-z])(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|am|pm)(?![a-z])/i.test(body) ||
+      /^\s*\d{1,2}(?::\d{1,2}){0,2}\s*[ap]$/i.test(body))) return
+  return { op, value: body.toLowerCase() }
 }
 
 // Days representable on both the sheet and the Gregorian calendar.
