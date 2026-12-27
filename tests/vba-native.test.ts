@@ -89,3 +89,26 @@ it('addresses only the generated workbook and verifies its path before calculati
     expect(lines.join('\n')).not.toMatch(/active workbook|run VB|execute excel/i)
   }
 })
+
+it('keeps the fresh Excel observations separate from archive gaps and date analogues', async () => {
+  const { default: capture } = await import('../validation/vba-native/2026-12-27/fresh.json')
+  expect(capture.source).toBe('fresh')
+  expect(capture.workerSha256).toBe(replay.workerSha256)
+  expect(capture.inputSha256).toBe(replay.inputSha256)
+  expect(capture.probeSourcesSha256).toBe(replay.probeSourcesSha256)
+  expect(capture.results).toHaveLength(replay.results.length)
+  for (const [i, { native, status, ...probe }] of capture.results.entries()) {
+    const { native: historical, status: previous, ...original } = replay.results[i]
+    expect(probe).toEqual(original)
+    expect(Number.isFinite(native)).toBe(true)
+    if (historical !== null) expect([native, status]).toEqual([historical, previous])
+  }
+  const formulas = capture.results.filter(r => !r.dateExpression)
+  expect(formulas).toHaveLength(44)
+  expect(formulas.filter(r => r.status !== 'match').map(r => [r.id, r.native, r.status])).toEqual([
+    ['within-cell', 0, 'mismatch'],
+    ['roundup-binary-addition', 0.3, 'mismatch'],
+    ['rounddown-binary-product', 435, 'mismatch'],
+    ['round-half-away-binary-tie', 3.6900000000000004, 'precision-only'],
+  ])
+})
