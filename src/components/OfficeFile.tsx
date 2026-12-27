@@ -10,6 +10,9 @@ import type { ByteSource, HttpSource, Progress, ProtectionListener, ProtectionPo
 import { mergeWatermark, type WatermarkOptions } from '../core/watermark'
 import type { PackageErrorCode } from '../core/package-error'
 import { documentNotices, loadOfficeSource, type AnyDoc } from './loadOfficeSource'
+import { requestText } from '../i18n/react'
+import type { Loaded } from '../i18n/load'
+import type { ViewerMessages } from '../i18n/types'
 import type { MacroInfo } from '../core/macros'
 import { ImportRefusal, type RefusalReason } from '../xlsx/storage/importSession'
 import { pagedWorkbookOf } from './pagedDocument'
@@ -28,10 +31,12 @@ export interface LoadProgress extends Progress {
 export type OfficeFileState =
   | { status: 'loading' }
   /** `code`/`reason` are set when a spreadsheet was refused by admission
-   * (`reason: 'limit'` names the applied limit; `'paged-not-yet'` is no longer produced). */
-  | { status: 'error'; message: string; code?: PackageErrorCode | StreamErrorCode; reason?: RefusalReason }
-  /** `notices`: user-visible load notices (e.g. saved values shown, data not shown). */
-  | { status: 'ready'; document: AnyDoc | RemoteOfficeDoc; notices?: readonly string[] }
+   * (`reason: 'limit'` names the applied limit; `'paged-not-yet'` is no longer produced).
+   * `lang`: the language of `message`, when a `locale` was set and its text was ready. */
+  | { status: 'error'; message: string; code?: PackageErrorCode | StreamErrorCode; reason?: RefusalReason; lang?: string }
+  /** `notices`: user-visible load notices (e.g. saved values shown, data not shown), in `lang` as above. With a
+   * `locale` they follow the document in a second state. */
+  | { status: 'ready'; document: AnyDoc | RemoteOfficeDoc; notices?: readonly string[]; lang?: string }
 
 /** A byte source, a stream source (§6.1), or a promise of either. */
 export type OfficeSource = ByteSource | StreamSource | Promise<ByteSource | StreamSource>
@@ -91,6 +96,10 @@ export function useOfficeFile(
     /** With `viewerWorker`, a large (paged) spreadsheet opens in that worker for the interactive viewer. */
     interactiveSheets?: boolean
     viewerWorker?: () => ViewerWorkerPort
+    /** Experimental. The language of error messages and notices, as `<OfficeDoc locale>`. Read when the file settles; a change does not open it again. */
+    locale?: string
+    /** Experimental. The host's own text for some messages, as `<OfficeDoc messages>`. */
+    messages?: Partial<ViewerMessages>
   } = {},
 ): OfficeFileState {
   const [state, setState] = useState<OfficeFileState>({ status: 'loading' })
@@ -131,6 +140,12 @@ export function useOfficeFile(
       signal: controller.signal, client: streamRef.current.streamClient, fonts: streamRef.current.streamFonts, streamSheets: streamRef.current.streamSheets,
       onNotice: (n) => { if (!cancelled) streamRef.current.onStreamNotice?.(n) },
     }))
+    // Shows a message at once, or, when the host set a language or its own text, once that text is ready.
+    const worded = (show: (text?: Loaded) => void) => {
+      const { locale, messages } = streamRef.current
+      if (locale || messages) requestText(locale, (x) => { if (!cancelled) show(x) })
+      else show()
+    }
     const load = (src: ByteSource | StreamSource): Promise<AnyDoc | RemoteOfficeDoc> => isStreamSource(src) ? openRemote(src) : loadLocal(src)
     // onProtection: protection events from a cancelled load are dropped: the ref
     // below always points at the latest render's callback, which would otherwise
@@ -163,15 +178,17 @@ export function useOfficeFile(
         // A worker-backed (or remote) document belongs to this load: released with it.
         if (cancelled) { release(document); return }
         loaded = document
-        if (isRemote(document)) { setState({ status: 'ready', document }); return }
+        setState({ status: 'ready', document })
+        if (isRemote(document)) return
         const notices = documentNotices(document)
-        setState(notices.length > 0 ? { status: 'ready', document, notices } : { status: 'ready', document })
+        if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, streamRef.current.messages) ?? notices, lang: x?.tag }))
       })
       .catch((e: unknown) => {
         if (cancelled) return
         const message = e instanceof Error ? e.message : String(e)
         const code = (e as { name?: string; code?: StreamErrorCode }).name === 'StreamSessionError' ? (e as { code: StreamErrorCode }).code : undefined
-        setState(e instanceof ImportRefusal ? { status: 'error', message, code: e.code, reason: e.reason } : code ? { status: 'error', message, code } : { status: 'error', message })
+        const kind = e instanceof ImportRefusal ? { code: e.code, reason: e.reason } : code && { code }
+        worded((x) => setState({ status: 'error', message: x?.error(e, streamRef.current.messages) ?? message, lang: x?.tag, ...kind }))
       })
     return () => {
       cancelled = true
@@ -266,6 +283,8 @@ export const OfficeFile = forwardRef(function OfficeFile({
     onHeaders: (h, url) => name({ url }, h.get('content-disposition')),
     interactiveSheets: rest.interactiveSheets,
     viewerWorker,
+    locale: rest.locale,
+    messages: rest.messages,
     ...(streamClient ? { streamClient } : {}),
     ...(streamFonts ? { streamFonts } : {}),
     ...(onStreamNotice ? { onStreamNotice } : {}),
@@ -318,8 +337,12 @@ export const OfficeFile = forwardRef(function OfficeFile({
     if (typeof loading === 'function') return loading(progress ?? { loaded: 0 })
     return <>{loading}</>
   }
-  if (state.status === 'error') return error ? error(state.message) : <div role="alert">{state.message}</div>
-  const doc = (
+  if (state.status === 'error') return error ? error(state.message) : <div role="alert" lang={state.lang}>{state.message}</div>
+  const { notices } = state
+  // One tree with fixed places: a notice that arrives after the document never mounts the viewer again.
+  return <>
+    {/* The interactive sheet view lists the notices itself. */}
+    {!!notices?.length && !((rest.interactiveSheets || pagedWorkbookOf(state.document)) && 'sheets' in state.document) && <div role="status" data-officeview-notice="" lang={state.lang}>{notices.join(' · ')}</div>}
     <OfficeDoc
       ref={inner}
       document={state.document}
@@ -332,15 +355,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
       macroNotice={macroNotice}
       {...(title ? { title } : {})}
     />
-  )
-  const notices = state.notices
-  if (!notices?.length || ((rest.interactiveSheets || pagedWorkbookOf(state.document)) && 'sheets' in state.document)) return doc
-  return (
-    <>
-      <div role="status" data-officeview-notice="">{notices.join(' · ')}</div>
-      {doc}
-    </>
-  )
+  </>
 })
 
 export default OfficeFile

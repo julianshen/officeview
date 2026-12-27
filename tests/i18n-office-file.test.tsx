@@ -1,0 +1,128 @@
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { OfficeFile } from '../src/components/OfficeFile'
+import de from '../src/i18n/locales/de'
+import ja from '../src/i18n/locales/ja'
+import { textLoader } from '../src/i18n/react'
+import { buildDocx } from '../src/testdata/ooxml-builders'
+import { xlsxEntries } from './helpers/xlsx-package'
+import { buildZip } from './helpers/zip-builder'
+
+const realLoad = textLoader.load
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); textLoader.load = realLoad })
+
+const junk = new Uint8Array([1, 2, 3, 4, 5])
+const JUNK_ENGLISH = /^Can't find end of central directory/
+const junkText = (table: typeof de) => (table['errors.notOffice'] as () => string)()
+/** Opens with the "may be damaged" notice: two content types parts. */
+const damaged = () => buildZip([{ name: '[Content_Types].xml', data: '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>' }, ...xlsxEntries({})]).bytes
+const DAMAGED = 'This file may be damaged; some content may be wrong'
+
+/** Holds the language code until the test lets it through. */
+function held(): () => Promise<void> {
+  let go!: () => void
+  const gate = new Promise<void>((ok) => { go = ok })
+  textLoader.load = async () => { await gate; return realLoad() }
+  return () => act(async () => { go(); await realLoad() })
+}
+const settled = () => act(async () => { await new Promise((ok) => setTimeout(ok, 50)) })
+
+describe('a file that does not open', () => {
+  it('says so in the language, marked with it, and hands the same text to the host', async () => {
+    const ui = render(<OfficeFile data={junk} locale="de" />)
+    const alert = await ui.findByRole('alert')
+    expect(alert.textContent).toBe(junkText(de))
+    expect(alert.getAttribute('lang')).toBe('de')
+    cleanup()
+    const error = vi.fn((message: string) => <p>{message}</p>)
+    const own = render(<OfficeFile data={junk} locale="de" error={error} />)
+    await own.findByText(junkText(de))
+    expect(error.mock.calls.every(([message]) => message === junkText(de))).toBe(true)
+  })
+
+  it('stays loading until the text is ready, and never shows English first', async () => {
+    const release = held()
+    const ui = render(<OfficeFile data={junk} locale="de" loading={<p>loading</p>} />)
+    await settled()
+    expect(ui.queryByRole('alert')).toBeNull()
+    expect(ui.getByText('loading')).toBeTruthy()
+    await release()
+    expect((await ui.findByRole('alert')).textContent).toBe(junkText(de))
+  })
+
+  it('says so in English after 3 seconds when the language file stalls, then in the language when it arrives', async () => {
+    const release = held()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const ui = render(<OfficeFile data={junk} locale="de" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+    const alert = await ui.findByRole('alert')
+    expect(alert.textContent).toMatch(JUNK_ENGLISH)
+    expect(alert.hasAttribute('lang')).toBe(false)
+    await release()
+    await waitFor(() => expect(ui.getByRole('alert').textContent).toBe(junkText(de)))
+  })
+
+  it('uses the language set while it was opening', async () => {
+    let fail!: (bytes: Uint8Array) => void
+    const data = new Promise<Uint8Array>((ok) => { fail = ok })
+    const ui = render(<OfficeFile data={data} locale="ja" />)
+    ui.rerender(<OfficeFile data={data} locale="de" />)
+    await act(async () => { fail(junk) })
+    expect((await ui.findByRole('alert')).textContent).toBe(junkText(de))
+    expect(junkText(de)).not.toBe(junkText(ja))
+  })
+
+  it('uses the host text, with or without a language', async () => {
+    const messages: ComponentProps<typeof OfficeFile>['messages'] = { 'errors.notOffice': () => 'Not one of ours' }
+    const ui = render(<OfficeFile data={junk} messages={messages} />)
+    expect((await ui.findByRole('alert')).textContent).toBe('Not one of ours')
+    cleanup()
+    const both = render(<OfficeFile data={junk} locale="de" messages={messages} />)
+    expect((await both.findByRole('alert')).textContent).toBe('Not one of ours')
+  })
+})
+
+describe('load notices', () => {
+  it('arrive in the language after the document, without mounting the viewer again', async () => {
+    const release = held()
+    const data = damaged()
+    const ui = render(<OfficeFile data={data} locale="de" />)
+    const canvas = await waitFor(() => { const c = ui.container.querySelector('canvas'); expect(c).toBeTruthy(); return c }, { timeout: 15_000 })
+    expect(ui.container.textContent).not.toContain(DAMAGED)
+    await release()
+    const notice = await ui.findByText(de['errors.maybeDamaged'])
+    expect(notice.getAttribute('lang')).toBe('de')
+    expect(ui.container.querySelector('canvas')).toBe(canvas)
+  }, 20_000)
+
+  it('are the same as before without a language', async () => {
+    const ui = render(<OfficeFile data={damaged()} />)
+    const notice = await ui.findByText(DAMAGED, undefined, { timeout: 15_000 })
+    expect(notice.hasAttribute('lang')).toBe(false)
+  }, 20_000)
+})
+
+it('changing the language does not open the file again', async () => {
+  const bytes = await buildDocx([{ runs: [{ text: 'x' }] }])
+  const read = vi.spyOn(Blob.prototype, 'arrayBuffer')
+  const data = new Blob([bytes as BlobPart])
+  const ui = render(<OfficeFile data={data} locale="ja" />)
+  const region = await ui.findByRole('region', { name: ja['core.viewer'] })
+  const reads = read.mock.calls.length
+  ui.rerender(<OfficeFile data={data} locale="de" />)
+  await waitFor(() => expect(region.getAttribute('aria-label')).toBe(de['core.viewer']))
+  expect(read.mock.calls.length).toBe(reads)
+  expect(ui.container.contains(region)).toBe(true)
+})
+
+it('without a locale or messages, the language code is never asked for', async () => {
+  const load = vi.fn(realLoad)
+  textLoader.load = load
+  const ui = render(<OfficeFile data={junk} />)
+  expect((await ui.findByRole('alert')).textContent).toMatch(JUNK_ENGLISH)
+  cleanup()
+  const ok = render(<OfficeFile data={damaged()} />)
+  await ok.findByText(DAMAGED, undefined, { timeout: 15_000 })
+  expect(load).not.toHaveBeenCalled()
+}, 20_000)
