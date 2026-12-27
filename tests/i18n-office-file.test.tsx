@@ -1,10 +1,10 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OfficeFile } from '../src/components/OfficeFile'
 import de from '../src/i18n/locales/de'
 import ja from '../src/i18n/locales/ja'
-import { textLoader } from '../src/i18n/react'
+import { textLoader, useLanguage } from '../src/i18n/react'
 import { buildDocx } from '../src/testdata/ooxml-builders'
 import { xlsxEntries } from './helpers/xlsx-package'
 import { buildZip } from './helpers/zip-builder'
@@ -25,6 +25,22 @@ function held(): () => Promise<void> {
   const gate = new Promise<void>((ok) => { go = ok })
   textLoader.load = async () => { await gate; return realLoad() }
   return () => act(async () => { go(); await realLoad() })
+}
+/** Languages that arrive one at a time, when the test says so. */
+function gated(): Record<string, () => Promise<void>> {
+  const arrive: Record<string, () => Promise<void>> = {}
+  textLoader.load = async () => ({
+    load: async (locale?: string) => {
+      const loaded = await (await realLoad()).load(locale)
+      await new Promise<void>((ok) => { arrive[locale!] = () => act(async () => { ok() }) })
+      return loaded
+    },
+  }) as Awaited<ReturnType<typeof realLoad>>
+  return arrive
+}
+/** Time passing with fake timers, in steps, so React renders in between as it does in a browser. */
+async function pass(ms: number): Promise<void> {
+  for (let i = 0; i < ms; i += 100) await act(async () => { await vi.advanceTimersByTimeAsync(100) })
 }
 const settled = () => act(async () => { await new Promise((ok) => setTimeout(ok, 50)) })
 
@@ -55,7 +71,7 @@ describe('a file that does not open', () => {
     const release = held()
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const ui = render(<OfficeFile data={junk} locale="de" />)
-    await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+    await pass(3500)
     const alert = await ui.findByRole('alert')
     expect(alert.textContent).toMatch(JUNK_ENGLISH)
     expect(alert.hasAttribute('lang')).toBe(false)
@@ -71,6 +87,65 @@ describe('a file that does not open', () => {
     await act(async () => { fail(junk) })
     expect((await ui.findByRole('alert')).textContent).toBe(junkText(de))
     expect(junkText(de)).not.toBe(junkText(ja))
+  })
+
+  it('uses the language set while its text was loading, and keeps it once shown', async () => {
+    const arrive = gated()
+    const ui = render(<OfficeFile data={junk} locale="ja" />)
+    await waitFor(() => expect(arrive.ja).toBeDefined())
+    await settled()
+    ui.rerender(<OfficeFile data={junk} locale="de" />)
+    await waitFor(() => expect(arrive.de).toBeDefined())
+    await arrive.ja!()
+    expect(ui.queryByRole('alert')).toBeNull()
+    await arrive.de!()
+    expect((await ui.findByRole('alert')).textContent).toBe(junkText(de))
+    ui.rerender(<OfficeFile data={junk} locale="es" />)
+    await settled()
+    expect(ui.getByRole('alert').textContent).toBe(junkText(de))
+  })
+
+  it('waits 3 seconds in all, however often the language changes', async () => {
+    textLoader.load = () => new Promise(() => {})
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const ui = render(<OfficeFile data={junk} locale="ja" />)
+    await pass(2000)
+    ui.rerender(<OfficeFile data={junk} locale="de" />)
+    await pass(1500)
+    expect(ui.getByRole('alert').textContent).toMatch(JUNK_ENGLISH)
+  })
+
+  it('gives the next file its own 3 seconds', async () => {
+    textLoader.load = () => new Promise(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const ui = render(<OfficeFile data={junk} locale="de" />)
+    await pass(1000)
+    ui.rerender(<OfficeFile data={Promise.reject(new Error('the next file'))} locale="de" />)
+    await pass(3500)
+    expect(ui.getByRole('alert').textContent).toBe('the next file')
+  })
+
+  // A host may reject with anything: a Response has a text() of its own.
+  it.each([
+    ['a Response', () => new Response('gone', { status: 404 }), '[object Response]'],
+    ['an unknown message', () => Object.assign(new Error('lost'), { text: { id: 'mine' } }), 'lost'],
+    ['a message without its values', () => Object.assign(new Error('lost'), { text: { id: 'errors.open' } }), 'lost'],
+  ])('says so when the failure is %s', async (_, thrown, detail) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ui = render(<OfficeFile data={Promise.reject(thrown())} locale="de" />)
+    expect((await ui.findByRole('alert')).textContent).toContain(detail)
+  })
+
+  it.each([[undefined], ['de']])('says so when the failure is nothing at all, with the language %s', async (locale) => {
+    const ui = render(<OfficeFile data={Promise.reject(undefined)} locale={locale} />)
+    expect((await ui.findByRole('alert')).textContent).toContain('undefined')
+  })
+
+  it('says so when the host text itself fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ui = render(<OfficeFile data={junk} locale="de" messages={{ 'errors.notOffice': () => { throw new Error('host') } }} />)
+    expect((await ui.findByRole('alert')).textContent).toMatch(JUNK_ENGLISH)
   })
 
   it('uses the host text, with or without a language', async () => {
@@ -96,11 +171,38 @@ describe('load notices', () => {
     expect(ui.container.querySelector('canvas')).toBe(canvas)
   }, 20_000)
 
+  it('arrive in the language set while their text was loading', async () => {
+    const arrive = gated()
+    const data = damaged()
+    const ui = render(<OfficeFile data={data} locale="ja" />)
+    await waitFor(() => expect(ui.container.querySelector('canvas')).toBeTruthy(), { timeout: 15_000 })
+    ui.rerender(<OfficeFile data={data} locale="de" />)
+    await waitFor(() => expect(arrive.de).toBeDefined())
+    await arrive.ja!()
+    await arrive.de!()
+    expect((await ui.findByText(de['errors.maybeDamaged'])).getAttribute('lang')).toBe('de')
+    expect(ui.queryByText(ja['errors.maybeDamaged'])).toBeNull()
+  }, 20_000)
+
   it('are the same as before without a language', async () => {
     const ui = render(<OfficeFile data={damaged()} />)
     const notice = await ui.findByText(DAMAGED, undefined, { timeout: 15_000 })
     expect(notice.hasAttribute('lang')).toBe(false)
   }, 20_000)
+})
+
+it('each thing waited for has its own 3 seconds', async () => {
+  textLoader.load = () => new Promise(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers()
+  const late: string[] = []
+  const hook = renderHook(({ item }) => useLanguage(item, item, 'de', () => late.push(item)), { initialProps: { item: 'first' } })
+  await pass(1000)
+  hook.rerender({ item: 'second' })
+  await pass(2500)
+  expect(late).toEqual([])
+  await pass(600)
+  expect(late).toEqual(['second'])
 })
 
 it('changing the language does not open the file again', async () => {

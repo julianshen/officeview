@@ -10,7 +10,7 @@ import type { ByteSource, HttpSource, Progress, ProtectionListener, ProtectionPo
 import { mergeWatermark, type WatermarkOptions } from '../core/watermark'
 import type { PackageErrorCode } from '../core/package-error'
 import { documentNotices, loadOfficeSource, type AnyDoc } from './loadOfficeSource'
-import { requestText } from '../i18n/react'
+import { useLanguage } from '../i18n/react'
 import type { Loaded } from '../i18n/load'
 import type { ViewerMessages } from '../i18n/types'
 import type { MacroInfo } from '../core/macros'
@@ -96,35 +96,26 @@ export function useOfficeFile(
     /** With `viewerWorker`, a large (paged) spreadsheet opens in that worker for the interactive viewer. */
     interactiveSheets?: boolean
     viewerWorker?: () => ViewerWorkerPort
-    /** Experimental. The language of error messages and notices, as `<OfficeDoc locale>`. Read when the file settles; a change does not open it again. */
+    /** Experimental. The language of error messages and notices, as `<OfficeDoc locale>`. A change does not open the file again, and a message already shown keeps its language. */
     locale?: string
     /** Experimental. The host's own text for some messages, as `<OfficeDoc messages>`. */
     messages?: Partial<ViewerMessages>
   } = {},
 ): OfficeFileState {
   const [state, setState] = useState<OfficeFileState>({ status: 'loading' })
-  const progressRef = useRef(options.onProgress)
-  progressRef.current = options.onProgress
-  const protectionRef = useRef(options.onProtection)
-  protectionRef.current = options.onProtection
-  const watermarkRef = useRef(options.onWatermark)
-  watermarkRef.current = options.onWatermark
-  const headersRef = useRef(options.onHeaders)
-  headersRef.current = options.onHeaders
-  const workerRef = useRef(options.viewerWorker)
-  workerRef.current = options.viewerWorker
   // Paged admissions route to the worker only with the flag AND a worker;
   // otherwise the load is exactly today's (compatibility mode for large files).
   const pagedRoute = Boolean(options.interactiveSheets && options.viewerWorker)
-  const routeRef = useRef(pagedRoute)
-  routeRef.current = pagedRoute
   // A one-shot source (Response, stream, Request, promise) is consumed by its
   // first load, so a later mode change keeps the loaded document (a worker-backed
   // one stays in the interactive viewer) instead of re-reading a drained body;
   // re-readable sources (bytes, Blob, URL) re-open under the new route.
-  const streamRef = useRef(options)
-  streamRef.current = options
+  const latest = useRef(options)
+  latest.current = options
   const routeKey = source && oneShot(source) ? null : pagedRoute
+  // An error or notices whose text is still loading.
+  const [show, hold] = useState<(text?: Loaded | null) => void>()
+  useLanguage(show, show, options.locale, (x) => { show?.(x); if (x !== undefined) hold(undefined) })
   useEffect(() => {
     let cancelled = false
     // No source: the previous cleanup released its document, so stop rendering it.
@@ -137,13 +128,12 @@ export function useOfficeFile(
     // §6.3: the mode is the branch. A stream source (or a promise of one) opens
     // a session through the lazy remote chunk and never reaches a byte reader.
     const openRemote = (src: StreamSource) => import('../stream/remote/open').then((m) => m.openRemoteDocument(src, {
-      signal: controller.signal, client: streamRef.current.streamClient, fonts: streamRef.current.streamFonts, streamSheets: streamRef.current.streamSheets,
-      onNotice: (n) => { if (!cancelled) streamRef.current.onStreamNotice?.(n) },
+      signal: controller.signal, client: latest.current.streamClient, fonts: latest.current.streamFonts, streamSheets: latest.current.streamSheets,
+      onNotice: (n) => { if (!cancelled) latest.current.onStreamNotice?.(n) },
     }))
     // Shows a message at once, or, when the host set a language or its own text, once that text is ready.
-    const worded = (show: (text?: Loaded) => void) => {
-      const { locale, messages } = streamRef.current
-      if (locale || messages) requestText(locale, (x) => { if (!cancelled) show(x) })
+    const worded = (show: (text?: Loaded | null) => void) => {
+      if (latest.current.locale || latest.current.messages) hold(() => (x?: Loaded | null) => { if (!cancelled) show(x) })
       else show()
     }
     const load = (src: ByteSource | StreamSource): Promise<AnyDoc | RemoteOfficeDoc> => isStreamSource(src) ? openRemote(src) : loadLocal(src)
@@ -153,13 +143,13 @@ export function useOfficeFile(
     // in <OfficeFile>) and let a stale download overwrite the live policy.
     const loadLocal = (src: ByteSource) => loadOfficeSource(src, {
       signal: controller.signal,
-      onProgress: (p) => progressRef.current?.(p),
-      onProtection: (p) => { if (!cancelled) protectionRef.current?.(p) },
-      onWatermark: (m) => { if (!cancelled) watermarkRef.current?.(m) },
-      onHeaders: (h, url) => { if (!cancelled) headersRef.current?.(h, url) },
-      ...(routeRef.current ? {
+      onProgress: (p) => latest.current.onProgress?.(p),
+      onProtection: (p) => { if (!cancelled) latest.current.onProtection?.(p) },
+      onWatermark: (m) => { if (!cancelled) latest.current.onWatermark?.(m) },
+      onHeaders: (h, url) => { if (!cancelled) latest.current.onHeaders?.(h, url) },
+      ...(latest.current.interactiveSheets && latest.current.viewerWorker ? {
         paged: async (blob, ctx, release) => {
-          const factory = workerRef.current
+          const factory = latest.current.viewerWorker
           if (!factory) return undefined
           // A factory that cannot construct a worker (no Worker global, CSP)
           // is the same outcome as a dead worker: keep compatibility mode.
@@ -181,17 +171,17 @@ export function useOfficeFile(
         setState({ status: 'ready', document })
         if (isRemote(document)) return
         const notices = documentNotices(document)
-        if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, streamRef.current.messages) ?? notices, lang: x?.tag }))
+        if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, latest.current.messages) ?? notices, lang: x?.tag }))
       })
       .catch((e: unknown) => {
         if (cancelled) return
         const message = e instanceof Error ? e.message : String(e)
-        const code = (e as { name?: string; code?: StreamErrorCode }).name === 'StreamSessionError' ? (e as { code: StreamErrorCode }).code : undefined
-        const kind = e instanceof ImportRefusal ? { code: e.code, reason: e.reason } : code && { code }
-        worded((x) => setState({ status: 'error', message: x?.error(e, streamRef.current.messages) ?? message, lang: x?.tag, ...kind }))
+        const kind = e instanceof ImportRefusal ? { code: e.code, reason: e.reason } : (e as Error | undefined)?.name === 'StreamSessionError' && { code: (e as { code: StreamErrorCode }).code }
+        worded((x) => setState({ status: 'error', message: x?.error(e, latest.current.messages) ?? message, lang: x?.tag, ...kind }))
       })
     return () => {
       cancelled = true
+      hold(undefined)
       controller.abort()
       release(loaded)
     }

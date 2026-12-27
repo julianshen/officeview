@@ -29,8 +29,7 @@ import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
 import { core } from '../../i18n/en/core'
-import { TextContext } from '../../i18n/react'
-import { useText } from '../../i18n/useText'
+import { TextContext, useText } from '../../i18n/react'
 
 export interface RemoteDocViewProps {
   document: RemoteOfficeDoc

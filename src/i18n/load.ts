@@ -40,9 +40,23 @@ function supported(tag: string): Locale {
   return found ?? 'en-US'
 }
 
-/** The text of a message named by id. The id comes from data, so the compiler cannot match it to its arguments. */
-function named(source: TextSource, { id, args }: TextRef): string {
-  return (say(source, errors) as unknown as (id: string, args?: Record<string, unknown>) => string)(id, args)
+/**
+ * The text of a message named by id. The id comes from data, so the compiler cannot match it to its arguments.
+ * A message that throws, the host's own or one named without its values, gives the English instead.
+ */
+function named(source: TextSource, { id, args }: TextRef, english: string): string {
+  try {
+    return (say(source, errors) as unknown as (id: string, args?: Record<string, unknown>) => string)(id, args)
+  } catch (e) {
+    console.warn(`[officeview] message "${id}" failed`, e)
+    return english
+  }
+}
+
+/** What an error says about its own text. Hosts reject with anything, and a Response has a `text` too. */
+function ownText(e: unknown): TextRef | undefined {
+  const ref = (e as { text?: Partial<TextRef> } | undefined)?.text
+  return typeof ref?.id === 'string' && Object.keys(errors).includes(ref.id) ? ref as TextRef : undefined
 }
 
 /** Loads one language. Without a locale it is English, with no tag. */
@@ -53,9 +67,9 @@ export async function load(locale?: string): Promise<Loaded> {
     ...source,
     error(e, over) {
       const message = e instanceof Error ? e.message : String(e)
-      const ref = (e as { text?: TextRef } | undefined)?.text ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
-      return named({ ...source, over }, ref)
+      const ref = ownText(e) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
+      return named({ ...source, over }, ref, message)
     },
-    notices: (doc, over) => documentNotices(doc, (d) => d.text ? named({ ...source, over }, d.text) : d.message),
+    notices: (doc, over) => documentNotices(doc, (d) => d.text ? named({ ...source, over }, d.text, d.message) : d.message),
   }
 }
