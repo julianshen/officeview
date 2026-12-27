@@ -1,6 +1,7 @@
 import { LocalCollections } from './collections'
 import { dateSerial } from './dates'
 import { currencyLiteral } from './currency'
+import { ErrOp, ErrState, errorNumber, OnError, ResumeAt } from './errors'
 import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LocalArrays } from './arrays'
@@ -28,6 +29,14 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
   const destinations = s.words(LIMIT.frames), loops = s.words(LIMIT.frames)
   const procedures = s.words(LIMIT.frames), returnPc = s.words(LIMIT.frames)
   let frame = -1, base = 0, pc = 0, expr = 0, sp = 0, branch = false
+  // Error handling, per frame. Handling holds the interrupted statement while
+  // a handler runs, and depths the number of loops that were open there.
+  const err = new ErrState(s)
+  const modes = s.words(LIMIT.frames), handlers = s.words(LIMIT.frames)
+  const handling = s.words(LIMIT.frames), depths = s.words(LIMIT.frames), captured = s.words(LIMIT.frames)
+  // An error is trappable only while an expression node is evaluated or one
+  // variable is stored. Neither leaves a partial effect.
+  let operation = 0, storing = false
   // Map each bound local to its storage slot. A forwarded reference points
   // straight to its owner, never to another mapping or to an expression slot.
   const locations = s.words(LIMIT.frames * LOCALS)
@@ -59,7 +68,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     arrays.enter(frame)
     procedures[frame] = proc
     destinations[frame] = args
-    loops[frame] = 0
+    loops[frame] = modes[frame] = handling[frame] = 0
     base = (frame + 1) * STRIDE
     if (s.c[proc]) initialize(proc)
     for (let a = s.b[proc]; a; a = s.next[a], actual = s.next[actual]) {
@@ -104,6 +113,76 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
       if (s.tag[i] === Tag.Local) initialize(i)
     }
     pc = s.next[proc]
+  }
+  function leave(t: number) {
+    const owner = frame * LOCALS
+    while (owned[owner]) {
+      const index = owner + owned[owner]--
+      collections.reset(owned[index], false, t)
+    }
+    arrays.leave(frame--)
+    base -= STRIDE
+  }
+  const resumable = (at: number) => s.tag[at] === Tag.Assign || s.tag[at] === Tag.Invoke
+  // Whether a statement lies inside a With, or a For Each over the array or
+  // collection decl (any For Each if zero). Statement IDs follow source order.
+  function inside(at: number, decl: number) {
+    for (let i = s.next[procedures[frame]]; i !== at; i = s.next[i]) {
+      s.spend(s.token[at])
+      if (s.jump[i] <= at) continue
+      if (s.tag[i] === Tag.Each ? !decl || program.array[i] === decl || program.collection[i] === decl : !decl && s.tag[i] === Tag.With)
+        return true
+    }
+    return false
+  }
+  // The binder refuses to change what an enclosing For Each traverses. A
+  // handler runs outside that loop but can still return to it.
+  function change(decl: number, t: number) {
+    if (handling[frame] && inside(handling[frame], decl)) s.fail('Unsupported', 'change during For Each', t)
+  }
+  function openLoop(t: number) {
+    if (loops[frame] >= LIMIT.depth) s.fail('Limit', 'loop depth', t)
+    return base + LOCALS + 2 * loops[frame]++
+  }
+  // Find the nearest frame that can handle the error before unwinding any.
+  // A frame whose own handler is running passes the error to its caller.
+  function recover(error: unknown) {
+    const zero = !!operation && s.tag[operation] === Tag.Binary && values.value[sp] === 0
+    const number = operation || storing ? errorNumber(error, !!program.member[operation], zero) : 0
+    if (!number) throw error
+    let owner = frame, at = pc
+    while (modes[owner] === OnError.Off || handling[owner]) {
+      if (!owner) throw error
+      at = returnPc[owner--]
+    }
+    const t = s.token[at]
+    s.spend(t, 16)
+    if (modes[owner] === OnError.Next && !resumable(at)) s.fail('Unsupported', 'Resume target', t)
+    while (frame > owner) leave(t)
+    savedSp[frame] = operation = 0
+    storing = branch = false
+    err.set(number)
+    if (modes[frame] === OnError.Next) pc = s.next[at]
+    else {
+      handling[frame] = at
+      depths[frame] = loops[frame]
+      captured[frame] = 0
+      pc = handlers[frame]
+    }
+  }
+  function resume(t: number) {
+    const at = handling[frame], mode = s.flags[pc]
+    if (!at) s.fail('Runtime', 'Resume without error', t)
+    if (mode !== ResumeAt.Label) {
+      if (!resumable(at)) s.fail('Unsupported', 'Resume target', t)
+      // Receivers are stored by block depth, so the handler's own replaced
+      // the ones that the interrupted blocks need.
+      if (captured[frame] && inside(at, 0)) s.fail('Unsupported', 'Resume into block', t)
+    }
+    err.set(0)
+    handling[frame] = 0
+    loops[frame] = mode === ResumeAt.Label ? 0 : depths[frame]
+    return mode === ResumeAt.Label ? s.jump[pc] : mode === ResumeAt.Next ? s.next[at] : at
   }
   // Whole numbers are Long, as in reads through the workbook adapter.
   function snapshot(id: number, slot: number, t: number) {
@@ -231,162 +310,190 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     return s.next[end]
   }
 
-  enter(entry, 0, argc, 0)
-  dispatch: while (pc) {
-    const t = s.token[pc], tag = s.tag[pc]
-    s.spend(t)
-    // A resumed ElseIf is already evaluating its condition. The callee has
-    // consumed the branch flag, but the caller still owns the saved stack.
-    if ((tag === Tag.ElseIf || tag === Tag.Else) && !branch && !savedSp[frame]) {
-      do { s.spend(t); pc = s.jump[pc] } while (s.tag[pc] !== Tag.EndIf)
-      pc = s.next[pc]
-      continue
-    }
-    branch = false
-    const first = base + STACK
-    sp = first
-    expr = program.begin[pc]
-    if (savedSp[frame]) {
-      expr = resumes[frame]
-      sp = savedSp[frame]
-      savedSp[frame] = 0
-    }
-    // An indexed target is always the last operation before assignment.
-    let target = 0
-    while (expr) {
-      const id = expr, token = s.token[id], kind = s.tag[id]
-      s.spend(token)
-      expr = program.after[id]
-      const n = program.count[id]
-      sp -= n
-      if (sp < first || sp >= base + STRIDE) s.fail('Limit', 'value stack', token)
-      if (program.callee[id]) {
-        resumes[frame] = expr
-        savedSp[frame] = sp + 1
-        const parent = pc
-        enter(program.callee[id], sp, n, s.b[id])
-        // Statement to resume is recorded separately from the stack pointer.
-        returnPc[frame] = parent
-        continue dispatch
+  function run() {
+    dispatch: while (pc) {
+      const t = s.token[pc], tag = s.tag[pc]
+      s.spend(t)
+      // A resumed ElseIf is already evaluating its condition. The callee has
+      // consumed the branch flag, but the caller still owns the saved stack.
+      if ((tag === Tag.ElseIf || tag === Tag.Else) && !branch && !savedSp[frame]) {
+        do { s.spend(t); pc = s.jump[pc] } while (s.tag[pc] !== Tag.EndIf)
+        pc = s.next[pc]
+        continue
       }
-      if (program.input[id]) snapshot(id, sp, token)
-      else if (program.collection[id]) {
-        const owner = collectionId(program.collection[id])
-        switch (s.flags[id]) {
-          case CollectionOp.Count: values.put(sp, Kind.Long, collections.count(owner, token), token); break
-          case CollectionOp.Item: collections.item(owner, sp, sp, token); break
-          case CollectionOp.Add: collections.add(owner, sp, n === 2 ? sp + 1 : -1, token); break
-          case CollectionOp.Remove: collections.remove(owner, sp, token); break
-          default: s.fail('Unsupported', 'collection operation', token)
+      branch = false
+      const first = base + STACK
+      sp = first
+      expr = program.begin[pc]
+      if (savedSp[frame]) {
+        expr = resumes[frame]
+        sp = savedSp[frame]
+        savedSp[frame] = 0
+      }
+      // An indexed target is always the last operation before assignment.
+      let target = 0
+      while (expr) {
+        const id = expr, token = s.token[id], kind = s.tag[id]
+        s.spend(token)
+        expr = program.after[id]
+        const n = program.count[id]
+        sp -= n
+        if (sp < first || sp >= base + STRIDE) s.fail('Limit', 'value stack', token)
+        operation = program.callee[id] ? 0 : id
+        if (program.callee[id]) {
+          resumes[frame] = expr
+          savedSp[frame] = sp + 1
+          const parent = pc
+          enter(program.callee[id], sp, n, s.b[id])
+          // Statement to resume is recorded separately from the stack pointer.
+          returnPc[frame] = parent
+          continue dispatch
         }
-      } else if (program.array[id]) target = arrays.operation(frame, id, sp, token)
-      else if (program.member[id]) effects.member(id, program.member[id], sp, base)
-      else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
-      else if (kind === Tag.Call && s.flags[id])
-        values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
-      else if (kind === Tag.Empty || kind === Tag.Date || kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
-        literal(id, sp)
-      else if (kind === Tag.Binary) values.binary(sp, token)
-      else {
-        const name = s.token[s.a[id]]
-        if (s.word(name) === 'msgbox') effects.message(values.text(sp, name), name)
-        else values.builtin(sp, name, n)
+        if (program.err[id]) {
+          if (program.err[id] === ErrOp.Description) values.string(sp, err.description(token), token)
+          else if (program.err[id] === ErrOp.Number) values.put(sp, Kind.Long, err.number(token), token)
+          else {
+            err.set(0)
+            values.put(sp, Kind.Empty, 0, token)
+          }
+        } else if (program.input[id]) snapshot(id, sp, token)
+        else if (program.collection[id]) {
+          const owner = collectionId(program.collection[id])
+          if (s.flags[id] === CollectionOp.Add || s.flags[id] === CollectionOp.Remove) change(program.collection[id], token)
+          switch (s.flags[id]) {
+            case CollectionOp.Count: values.put(sp, Kind.Long, collections.count(owner, token), token); break
+            case CollectionOp.Item: collections.item(owner, sp, sp, token); break
+            case CollectionOp.Add: collections.add(owner, sp, n === 2 ? sp + 1 : -1, token); break
+            case CollectionOp.Remove: collections.remove(owner, sp, token); break
+            default: s.fail('Unsupported', 'collection operation', token)
+          }
+        } else if (program.array[id]) target = arrays.operation(frame, id, sp, token)
+        else if (program.member[id]) effects.member(id, program.member[id], sp, base)
+        else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
+        else if (kind === Tag.Call && s.flags[id])
+          values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
+        else if (kind === Tag.Empty || kind === Tag.Date || kind === Tag.Currency || kind === Tag.Number || kind === Tag.Boolean || kind === Tag.Text || kind === Tag.Unary)
+          literal(id, sp)
+        else if (kind === Tag.Binary) values.binary(sp, token)
+        else {
+          const name = s.token[s.a[id]]
+          if (s.word(name) === 'msgbox') effects.message(values.text(sp, name), name)
+          else values.builtin(sp, name, n)
+        }
+        if (program.isInteger(id) && (values.value[sp] < -32768 || values.value[sp] > 32767)) s.fail('Runtime', 'overflow', token)
+        sp++
       }
-      if (program.isInteger(id) && (values.value[sp] < -32768 || values.value[sp] > 32767)) s.fail('Runtime', 'overflow', token)
-      sp++
-    }
-    let next = s.next[pc]
-    const slot = local(program.slot[pc])
-    switch (tag) {
-      case Tag.Select:
-        next = select(pc, first)
-        break
-      case Tag.Case:
-        // Fall-through from a matched body skips every remaining clause.
-        next = s.next[s.jump[s.b[pc]]]
-        break
-      case Tag.EndSelect: break
-      case Tag.Assign:
-        if (s.flags[pc] === Transfer.Load)
-          effects.load(first, program.member[s.b[pc]], t, (rows, cols) => arrays.allocate(frame, program.array[pc], rows, cols, t))
-        else if (s.flags[pc] === Transfer.Store)
-          // No value was pushed, so the range is at first. The next slot is free.
-          arrays.matrix(frame, program.array[pc], t, (start, rows, cols) => effects.store(first, start, rows, cols, first + 1, t))
-        else if (s.flags[pc] === Transfer.Copy) effects.copy(first + 1, first, program.member[s.b[pc]], t)
-        else if (program.slot[pc]) values.copy(slot, first, t, program.locals[pc])
-        else if (target) values.copy(target, first, t, program.locals[pc])
-        else effects.assign(first + 1, first, t)
-        break
-      case Tag.If: case Tag.ElseIf:
-        if (!values.bool(first, t)) { next = s.jump[pc]; branch = true }
-        break
-      case Tag.While:
-        if (!values.bool(first, t)) next = s.next[s.jump[pc]]
-        break
-      case Tag.Loop:
-        next = s.a[pc]
-        break
-      case Tag.With: case Tag.EndWith: break // receiver captured by the bound expression
-      case Tag.CollectionSet: {
-        const decl = program.collection[pc]
-        // As New recreates an empty collection at the next reference.
-        collections.reset(collectionId(decl), !!(s.flags[pc] || s.flags[decl]), t)
-        break
-      }
-      case Tag.ReDim: case Tag.Erase:
-        arrays.change(frame, pc, first)
-        break
-      case Tag.Each:
-        next = each(pc, base + LOCALS + 2 * loops[frame]++, 0, t)
-        break
-      case Tag.For: {
-        const loop = base + LOCALS + 2 * loops[frame]++
-        if (values.type[slot] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
-        for (let i = s.c[pc] ? 2 : 1; i >= 0; i--)
-          if (values.type[first + i] !== Kind.Long) s.fail('Unsupported', 'implicit conversion', t)
-        const kind = program.locals[pc]
-        values.copy(slot, first, t, kind)
-        values.copy(loop, first + 1, t, kind)
-        if (s.c[pc]) values.copy(loop + 1, first + 2, t, kind)
-        else values.put(loop + 1, Kind.Long, 1, t)
-        next = testFor(pc, slot, loop, t)
-        break
-      }
-      case Tag.Next: {
-        const start = s.a[pc], counter = local(program.slot[start])
-        const loop = base + LOCALS + 2 * (loops[frame] - 1)
-        if (s.tag[start] === Tag.Each) {
-          next = each(start, loop, program.collection[start] ? 1 : values.number(loop, t) + 1, t)
+      operation = 0
+      let next = s.next[pc]
+      const slot = local(program.slot[pc])
+      switch (tag) {
+        case Tag.Select:
+          next = select(pc, first)
+          break
+        case Tag.Case:
+          // Fall-through from a matched body skips every remaining clause.
+          next = s.next[s.jump[s.b[pc]]]
+          break
+        case Tag.EndSelect: break
+        case Tag.Assign:
+          if (s.flags[pc] === Transfer.Load) {
+            change(program.array[pc], t)
+            effects.load(first, program.member[s.b[pc]], t, (rows, cols) => arrays.allocate(frame, program.array[pc], rows, cols, t))
+          } else if (s.flags[pc] === Transfer.Store)
+            // No value was pushed, so the range is at first. The next slot is free.
+            arrays.matrix(frame, program.array[pc], t, (start, rows, cols) => effects.store(first, start, rows, cols, first + 1, t))
+          else if (s.flags[pc] === Transfer.Copy) effects.copy(first + 1, first, program.member[s.b[pc]], t)
+          else if (program.slot[pc] || target) {
+            storing = true
+            values.copy(program.slot[pc] ? slot : target, first, t, program.locals[pc])
+            storing = false
+          } else effects.assign(first + 1, first, t)
+          break
+        case Tag.If: case Tag.ElseIf:
+          if (!values.bool(first, t)) { next = s.jump[pc]; branch = true }
+          break
+        case Tag.While:
+          if (!values.bool(first, t)) next = s.next[s.jump[pc]]
+          break
+        case Tag.Loop:
+          next = s.a[pc]
+          break
+        case Tag.With: // receiver captured by the bound expression
+          captured[frame] = 1
+          break
+        case Tag.CollectionSet: {
+          const decl = program.collection[pc]
+          change(decl, t)
+          // As New recreates an empty collection at the next reference.
+          collections.reset(collectionId(decl), !!(s.flags[pc] || s.flags[decl]), t)
           break
         }
-        values.put(counter, program.locals[start], values.number(counter, t) + values.number(loop + 1, t), t)
-        next = testFor(start, counter, loop, t)
-        break
-      }
-      case Tag.Exit: case Tag.End: {
-        if (tag === Tag.Exit && s.tag[s.a[pc]] !== Tag.Procedure) {
-          loops[frame] -= s.b[pc]
-          next = s.next[s.jump[s.a[pc]]]
+        case Tag.ReDim: case Tag.Erase:
+          change(program.array[pc], t)
+          arrays.change(frame, pc, first)
+          break
+        case Tag.Each:
+          captured[frame] = 1
+          next = each(pc, openLoop(t), 0, t)
+          break
+        case Tag.For: {
+          const loop = openLoop(t)
+          if (values.type[slot] !== Kind.Long) s.fail('Unsupported', 'For counter type', t)
+          for (let i = s.c[pc] ? 2 : 1; i >= 0; i--)
+            if (values.type[first + i] !== Kind.Long) s.fail('Unsupported', 'implicit conversion', t)
+          const kind = program.locals[pc]
+          values.copy(slot, first, t, kind)
+          values.copy(loop, first + 1, t, kind)
+          if (s.c[pc]) values.copy(loop + 1, first + 2, t, kind)
+          else values.put(loop + 1, Kind.Long, 1, t)
+          next = testFor(pc, slot, loop, t)
           break
         }
-        const dest = destinations[frame]
-        if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
-        else values.put(dest, Kind.Empty, 0, t)
-        const owner = frame * LOCALS
-        while (owned[owner]) {
-          const index = owner + owned[owner]--
-          collections.reset(owned[index], false, t)
+        case Tag.Next: {
+          const start = s.a[pc], counter = local(program.slot[start])
+          const loop = base + LOCALS + 2 * (loops[frame] - 1)
+          if (s.tag[start] === Tag.Each) {
+            next = each(start, loop, program.collection[start] ? 1 : values.number(loop, t) + 1, t)
+            break
+          }
+          values.put(counter, program.locals[start], values.number(counter, t) + values.number(loop + 1, t), t)
+          next = testFor(start, counter, loop, t)
+          break
         }
-        if (!frame) return
-        arrays.leave(frame)
-        next = returnPc[frame--]
-        base -= STRIDE
-        break
+        case Tag.Exit: case Tag.End: {
+          if (tag === Tag.Exit && s.tag[s.a[pc]] !== Tag.Procedure) {
+            loops[frame] -= s.b[pc]
+            next = s.next[s.jump[s.a[pc]]]
+            break
+          }
+          const dest = destinations[frame]
+          if (s.c[procedures[frame]]) values.copy(dest, base + 1, t)
+          else values.put(dest, Kind.Empty, 0, t)
+          next = frame ? returnPc[frame] : 0
+          leave(t)
+          if (!next) return
+          err.returned()
+          break
+        }
+        case Tag.OnError:
+          modes[frame] = s.flags[pc]
+          handlers[frame] = s.jump[pc]
+          err.set(0)
+          break
+        case Tag.Resume:
+          next = resume(t)
+          break
+        case Tag.EndWith: case Tag.Label:
+        case Tag.Local: case Tag.Invoke: case Tag.Else: case Tag.EndIf: break
+        default: s.fail('Unsupported', 'instruction', t)
       }
-      case Tag.Local: case Tag.Invoke: case Tag.Else: case Tag.EndIf: break
-      default: s.fail('Unsupported', 'instruction', t)
+      pc = next
     }
-    pc = next
+    s.fail('Syntax', 'procedure end')
   }
-  s.fail('Syntax', 'procedure end')
+
+  enter(entry, 0, argc, 0)
+  while (true) {
+    try { return run() } catch (error) { recover(error) }
+  }
 }
