@@ -110,13 +110,9 @@ const honoured = new WeakMap<object, number>()
 
 const NO_MATCHES: readonly SearchMatch[] = []
 
-/** The chrome, once its text is ready. Until then its place is kept; its code and its language load side by side. */
+/** The chrome. What a reader sees of it waits for its text, with its place kept; the rest, such as the print guard, does not. */
 export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { placeholder?: ReactNode }): ReactElement {
-  return useContext(TextContext) ? <Chrome {...p} /> : <>{placeholder}</>
-}
-
-function Chrome(p: PagedChromeProps): ReactElement {
-  const { containerRef, search } = p
+  const { containerRef, search } = p, ready = !!useContext(TextContext)
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.
   useTooltips(containerRef)
@@ -195,8 +191,8 @@ function Chrome(p: PagedChromeProps): ReactElement {
 
   const kind = kindOf(p.document)
   return <>
-    {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
-    <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
+    {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
+    {ready && <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />}
     <div data-ov-print-notice="" data-officeview-chrome=""
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
       className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>

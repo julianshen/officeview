@@ -57,6 +57,28 @@ describe('text painted on a page', () => {
     expect(h.laidOut).toBe(1)
   })
 
+  it('is painted again when the host changes its own text', async () => {
+    const document = await tooLarge()
+    const view = (fix: string) => <OfficeDoc document={document} locale="de" messages={{ 'core.tooLargeFix': fix }} />
+    const ui = render(view('Eins.'))
+    await waitFor(() => expect(h.drawn[2]).toBe('Eins.'))
+    ui.rerender(view('Zwei.'))
+    await waitFor(() => expect(h.drawn[2]).toBe('Zwei.'))
+    expect(h.laidOut).toBe(1)
+  })
+
+  it('leaves the pages of a document as they are when the language changes', async () => {
+    const document = await open(await buildPptx([{ paragraphs: [] }]))
+    const ui = render(<OfficeDoc document={document} locale="de" />)
+    await ui.findByRole('region', { name: de['core.viewer'] })
+    await waitFor(() => expect(h.paints).toBeGreaterThan(0))
+    const paints = h.paints
+    ui.rerender(<OfficeDoc document={document} locale="ja" />)
+    await ui.findByRole('region', { name: ja['core.viewer'] })
+    await act(async () => {})
+    expect(h.paints).toBe(paints)
+  })
+
   it('is not painted again for messages written inline', async () => {
     const document = await tooLarge()
     const view = () => <OfficeDoc document={document} locale="de" messages={{ 'core.tooLargeFix': 'Drucken Sie Teile.' }} />

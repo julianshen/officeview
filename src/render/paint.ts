@@ -81,6 +81,8 @@ export interface Paintable {
    * static bitmap cannot hold the sheet, so `paint` draws a notice instead of a
    * partial grid that would look complete. */
   refusal?: readonly StaticExportLimit[]
+  /** @internal The interface text `paint` draws, as it is now. The page is painted again when it changes. */
+  words?: () => string[]
   /** The unit's charts in reading order: accessible descriptions with their placement in spec px (spec 6.6). A
    * notice entry ends a list that could not hold every chart (over the per-page limit, or refused memory). */
   charts?: readonly PaintableChart[]
@@ -189,11 +191,13 @@ function refusalPaintable(sheet: XlsxSheet, limits: readonly StaticExportLimit[]
       sheet.diagnostics.push({ kind: 'large-export-limit', feature: 'large-export-limit', message: limit.message })
     }
   }
+  const words = () => { const t = say(text(), core); return [t('core.tooLarge', { name: sheet.name }), t('core.tooLargeWhy'), t('core.tooLargeFix')] }
   return {
     spec: { ...REFUSAL_SPEC },
     refusal: limits,
+    words,
     paint: (ctx) => {
-      const t = say(text(), core)
+      const [what, why, fix] = words() as [string, string, string]
       ctx.save()
       try {
         ctx.fillStyle = '#ffffff'
@@ -202,10 +206,10 @@ function refusalPaintable(sheet: XlsxSheet, limits: readonly StaticExportLimit[]
         ctx.fillStyle = '#444444'
         ctx.textBaseline = 'alphabetic'
         ctx.font = 'bold 13px sans-serif'
-        ctx.fillText(t('core.tooLarge', { name: sheet.name }), 12, 28)
+        ctx.fillText(what, 12, 28)
         ctx.font = '12px sans-serif'
-        ctx.fillText(t('core.tooLargeWhy'), 12, 52)
-        ctx.fillText(t('core.tooLargeFix'), 12, 72)
+        ctx.fillText(why, 12, 52)
+        ctx.fillText(fix, 12, 72)
       } finally { ctx.restore() }
     },
   }

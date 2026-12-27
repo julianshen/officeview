@@ -247,6 +247,7 @@ function paintHighlights(ctx: CanvasRenderingContext2D, overlay: SearchOverlay, 
 function PageCanvas({
   spec,
   paint,
+  words,
   displayWidth,
   gap,
   baseScale,
@@ -257,6 +258,7 @@ function PageCanvas({
 }: {
   spec: PageSpec
   paint: (ctx: CanvasRenderingContext2D) => void
+  words?: () => string[]
   displayWidth: number
   gap: number
   /** device scale at fit (devicePixelRatio, capped). */
@@ -271,7 +273,7 @@ function PageCanvas({
   overlay?: SearchOverlay
 }): ReactElement {
   const ref = useRef<HTMLCanvasElement | null>(null)
-  const text = useContext(TextContext), t = say(text, core)
+  const t = say(useContext(TextContext), core), said = words?.().join()
   const [visible, setVisible] = useState(true)
 
   // Only pages the user can actually see get the high-resolution backing
@@ -318,8 +320,8 @@ function PageCanvas({
     ctx.setTransform(backingW / spec.widthPx, 0, 0, backingW / spec.widthPx, 0, 0)
     paint(ctx)
     if (overlay) paintHighlights(ctx, overlay, overlay.colors)
-    // overlay.key changes whenever the match set or active match changes; the table when the language does
-  }, [paint, backingW, backingH, spec.widthPx, overlay?.key, text?.table])
+    // overlay.key changes whenever the match set or active match changes
+  }, [paint, backingW, backingH, spec.widthPx, overlay?.key, said])
 
   return (
     <canvas
@@ -1057,6 +1059,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
               key={i}
               spec={p.spec}
               paint={p.paint}
+              words={p.words}
               displayWidth={displayWidth}
               gap={pageGapPx}
               baseScale={dpr * naturalWidth / displayWidth}

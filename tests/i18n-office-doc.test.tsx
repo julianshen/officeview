@@ -58,6 +58,22 @@ describe('opening in another language', () => {
     expect(ui.queryByRole('searchbox')).toBeNull()
   })
 
+  it('keeps a document that must not print out of print before the language arrives', async () => {
+    stall()
+    // A host without officeview.css: its print rules are missing, so the viewer adds one of its own.
+    const styled = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = styled(el, pseudo), read = style.getPropertyValue.bind(style)
+      style.getPropertyValue = (name) => name === '--ov-sentinel' ? '' : read(name)
+      return style
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ui = render(<OfficeDoc document={await docx()} locale="de" allowPrint={false} />)
+    await waitFor(() => expect(document.head.querySelector('[data-ov-print-guard]')).toBeTruthy())
+    expect(placeholder(ui)).toBeTruthy()
+    expect(ui.queryByRole('searchbox')).toBeNull()
+  })
+
   it('shows the placeholder, then the language, and never English', async () => {
     const ui = render(<OfficeDoc document={await docx()} locale="de" />)
     const seen = new Set([label(ui)])
@@ -200,6 +216,22 @@ describe('a language file that is late or missing', () => {
     await waitFor(() => expect(arrive.de).toBeDefined())
     await arrive.de!()
     expect(label(ui)).toBe(de['core.viewer'])
+  })
+
+  it('shows English after 3 seconds in all, however often the language changes, and warns once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    stall()
+    const doc = await docx()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const ui = render(<OfficeDoc document={doc} locale="ja" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    ui.rerender(<OfficeDoc document={doc} locale="de" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(800) })
+    expect(label(ui)).toBe('')
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(label(ui)).toBe('Document viewer')
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(warn.mock.calls.filter(([m]) => /chunk not loaded/.test(String(m)))).toHaveLength(1)
   })
 
   it('shows English and one warning when the file fails, and the viewer works', async () => {
