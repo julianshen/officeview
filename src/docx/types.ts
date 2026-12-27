@@ -266,6 +266,8 @@ export interface DocxDocument {
    * ignores the runs' ligature, number-form, stylistic-set and contextual-alternate settings. Unset otherwise.
    */
   openTypeFeatures?: false
+  /** False when settings.xml keeps a justified line that ends at a line break from stretching (`w:doNotExpandShiftReturn`). */
+  expandLineBreaks?: false
   /** The `m:mathPr` element of word/settings.xml, read so its nodes carry namespaces (see `ommlNode`). */
   mathPr?: XmlNode
 }
