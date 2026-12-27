@@ -54,6 +54,31 @@ describe('worksheet chain consent and output validation', () => {
     expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
   })
 
+  it('reads text keys from the reviewed overlay and still accepts only numeric results', async () => {
+    const item = VBA_CASES.find(c => c.id === 'F19-ordinary')!
+    const doc = await parseXlsx(await OfficePackage.load(await buildVbaCase(item)))
+    const snapshot = new WorkbookSnapshot(doc)
+    const key = { sheet: 0, row: 1, col: 2 }
+    const overlay = new Map([['0/1/2', { ...key, value: 'sKu-2' }]])
+    const review = () => snapshot.reviewChain({ ...target, col: 5 }, overlay, [{ index: 0, name: item.entry, fn: true }])
+    const plan = review()
+    expect(plan.hasTextLookup).toBe(true)
+    expect(plan.textKeys).toEqual(['C2'])
+    expect(plan.inputs).toEqual(['A2:A5', 'A2:B5'])
+    const r = wire(plan.encode)
+    expect([r.uint(), r.uint(), r.uint(), r.text()]).toEqual([3, 7, ChainOp.LookupText, 'sKu-2'])
+    for (const key of ['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'])
+      expect([r.uint(), r.text()]).toEqual([ChainOp.LookupText, key])
+    expect([r.uint(), r.uint(), r.uint(), r.uint()]).toEqual([ChainOp.Range, 4, 1, ChainOp.Match])
+    expect([r.uint(), r.uint(), r.text()]).toEqual([11, ChainOp.LookupText, 'sKu-2'])
+    expect(() => plan.accept(reply([2, 20, '20']))).toThrow('MacroProtectionError')
+    expect(overlay.size).toBe(1)
+    expect(plan.accept(reply([2, 20, 20])).overlay.size).toBe(4)
+    expect(overlay.size).toBe(1)
+    overlay.set('0/1/2', { ...key, value: 'sku-*' })
+    expect(review).toThrow('MacroUnsupportedError (lookup text)')
+  })
+
   it('rejects partial, oversized, nonnumeric or trailing results without disturbing earlier actions', async () => {
     const snapshot = new WorkbookSnapshot(await workbook())
     const plan = snapshot.reviewChain(target, previous, choices)

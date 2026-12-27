@@ -203,12 +203,17 @@ export class WorkbookSnapshot {
     }
     const vertical = spans('row'), horizontal = spans('col')
     const references = vertical.length <= horizontal.length ? vertical : horizontal
-    const inputs = new Set<string>(), lookups = new Set<string>()
+    const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
+    let hasTextLookup = false
     const functions = new Map<string, { module: number; name: string }>()
     for (const { ops } of cells) for (const op of ops) {
       if (op.kind === 'range') {
         const first = address(op.first)
         inputs.add(local(op.first) === local(op.last) ? first : first + ':' + local(op.last))
+      }
+      if (op.kind === 'lookupText') {
+        hasTextLookup = true
+        if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
@@ -216,7 +221,7 @@ export class WorkbookSnapshot {
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
-      inputs: [...inputs], references, lookups: [...lookups],
+      inputs: [...inputs], references, lookups: [...lookups], hasTextLookup, textKeys: [...textKeys],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
         name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
@@ -227,6 +232,7 @@ export class WorkbookSnapshot {
           for (const op of ops) {
             switch (op.kind) {
               case 'number': w.write(ChainOp.Number); w.scalar(op.value); break
+              case 'lookupText': w.write(ChainOp.LookupText); w.string(op.value, 255); break
               case 'ref': w.write(ChainOp.Ref); w.write(op.index); break
               case 'range':
                 w.write(ChainOp.Range)

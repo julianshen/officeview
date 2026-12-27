@@ -1,9 +1,10 @@
 import type { Address } from './overlay'
-import { chainLimits, isRangeName, isTableColumn, isTableName, type Value } from '../../worker/vba/wire'
+import { chainLimits, isLookupText, isRangeName, isTableColumn, isTableName, type Value } from '../../worker/vba/wire'
 import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
 
 export type Op =
   | { kind: 'number'; value: number }
+  | { kind: 'lookupText'; value: string; cell?: Address }
   | { kind: 'ref'; index: number }
   | { kind: 'range'; first: Address; last: Address }
   | { kind: 'match' }
@@ -197,13 +198,14 @@ export function planChain(
     ops: Op[],
     depth: number,
     containingSheet: number,
-    rejectDate = false,
+    use: 'scalar' | 'numericRange' | 'lookupKey' | 'textRange' = 'scalar',
   ): void {
     const k = cellKey(cell)
     if (visiting.has(k)) unsupported('formula cycle')
 
     const info = readCell(cell)
-    if (rejectDate && info?.date) unsupported('date cell')
+    if (use === 'textRange' && info?.formula !== undefined) unsupported('lookup text')
+    if (info?.date && (use === 'numericRange' || use === 'textRange')) unsupported('date cell')
 
     const existing = plannedIndex.get(k)
     if (existing !== undefined) {
@@ -219,10 +221,17 @@ export function planChain(
     }
     if (info.error) unsupported('error input')
     if (info.value === null) unsupported('blank input')
-    if (typeof info.value !== 'number' || !Number.isFinite(info.value)) {
-      unsupported('non-numeric input')
+    if (use === 'textRange' || (use === 'lookupKey' && typeof info.value === 'string')) {
+      if (info.date) unsupported('date cell')
+      if (typeof info.value !== 'string' || !isLookupText(info.value)) unsupported('lookup text')
+      // Range addresses are disclosed by the enclosing Range operation.
+      pushOp(ops, use === 'lookupKey'
+        ? { kind: 'lookupText', value: info.value, cell: { ...cell } }
+        : { kind: 'lookupText', value: info.value })
+    } else {
+      if (typeof info.value !== 'number' || !Number.isFinite(info.value)) unsupported('non-numeric input')
+      pushOp(ops, { kind: 'number', value: info.value })
     }
-    pushOp(ops, { kind: 'number', value: info.value })
     // A remote formula can also read local leaves on that remote sheet.
     if ((cell.sheet !== containingSheet || cell.sheet !== target.sheet) && !externalInputKeys.has(k)) {
       externalInputKeys.add(k)
@@ -270,9 +279,12 @@ export function planChain(
       return pos < len ? src[pos]! : ''
     }
 
-    function parseAdditive(depth: number): void {
+    // Only the first primary of a lookup key may be a text cell, and only
+    // when immediately followed by the argument separator. Nested expressions,
+    // operators and function arguments keep the ordinary numeric grammar.
+    function parseAdditive(depth: number, lookupKey = false): void {
       if (depth > MAX_DEPTH) limit('recursion depth')
-      parseMultiplicative(depth)
+      parseMultiplicative(depth, lookupKey)
       while (true) {
         const ch = peek()
         if (ch === '+' || ch === '-') {
@@ -285,8 +297,8 @@ export function planChain(
       }
     }
 
-    function parseMultiplicative(depth: number): void {
-      parseUnary(depth)
+    function parseMultiplicative(depth: number, lookupKey = false): void {
+      parseUnary(depth, lookupKey)
       while (true) {
         const ch = peek()
         if (ch === '*' || ch === '/') {
@@ -299,7 +311,7 @@ export function planChain(
       }
     }
 
-    function parseUnary(depth: number): void {
+    function parseUnary(depth: number, lookupKey = false): void {
       if (depth > MAX_DEPTH) limit('recursion depth')
       const ch = peek()
       if (ch === '-') {
@@ -309,7 +321,7 @@ export function planChain(
         return
       }
       if (ch === '+') unsupported('unary plus')
-      parsePrimary(depth)
+      parsePrimary(depth, lookupKey)
     }
 
     function parseNumber(): void {
@@ -512,18 +524,61 @@ export function planChain(
       }
     }
 
-    function parseRangeArg(depth: number, vectorOnly = false): { height: number; width: number } {
+    function parseQuotedLookupString(): string {
+      // Opening '"' is at src[pos].
+      pos++
+      let value = ''
+      while (pos < len) {
+        const c = src[pos]!
+        if (c === '"') {
+          if (pos + 1 < len && src[pos + 1] === '"') {
+            value += '"'
+            pos += 2
+            if (value.length > 255) unsupported('lookup text')
+            continue
+          }
+          pos++
+          if (!isLookupText(value)) unsupported('lookup text')
+          return value
+        }
+        value += c
+        pos++
+        if (value.length > 255) unsupported('lookup text')
+      }
+      unsupported('lookup text')
+    }
+
+    function parseLookupKey(depth: number): 'number' | 'text' {
+      const ch = peek()
+      if (ch === '"') {
+        const value = parseQuotedLookupString()
+        pushOp(ops, { kind: 'lookupText', value })
+        return 'text'
+      }
+
+      const start = ops.length
+      parseAdditive(depth, true)
+      return ops.length === start + 1 && ops[start].kind === 'lookupText' ? 'text' : 'number'
+    }
+
+    function parseRangeArg(
+      depth: number,
+      vectorOnly = false,
+      textMode?: 'all' | 'firstCol',
+    ): { height: number; width: number } {
       const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
       const height = r1 - r0 + 1
       const width = c1 - c0 + 1
       if (vectorOnly && height > 1 && width > 1) unsupported('MATCH vector')
+      if (textMode === 'firstCol' && width < 2) unsupported('VLOOKUP column')
       const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
       if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
 
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
-          emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet, true)
+          const text = textMode === 'all' || (textMode === 'firstCol' && c === c0)
+          emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet, text ? 'textRange' : 'numericRange')
         }
       }
       pushOp(ops, {
@@ -540,10 +595,10 @@ export function planChain(
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const ch = peek()
       if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
-      parseAdditive(depth)
+      const keyKind = parseLookupKey(depth)
       if (peek() !== ',') unsupported('MATCH arguments')
       pos++
-      parseRangeArg(depth, true)
+      parseRangeArg(depth, true, keyKind === 'text' ? 'all' : undefined)
       if (peek() !== ',') unsupported('MATCH arguments')
       pos++
       skipSpaces()
@@ -560,10 +615,10 @@ export function planChain(
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const ch = peek()
       if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
-      parseAdditive(depth)
+      const keyKind = parseLookupKey(depth)
       if (peek() !== ',') unsupported('VLOOKUP arguments')
       pos++
-      const { width } = parseRangeArg(depth)
+      const { width } = parseRangeArg(depth, false, keyKind === 'text' ? 'firstCol' : undefined)
       if (peek() !== ',') unsupported('VLOOKUP arguments')
       pos++
       skipSpaces()
@@ -575,7 +630,8 @@ export function planChain(
       }
       if (pos < len && !isSpace(src[pos]!) && src[pos] !== ',') unsupported('VLOOKUP column')
       const column = Number(src.slice(colStart, pos))
-      if (!Number.isSafeInteger(column) || column < 1 || column > width) unsupported('VLOOKUP column')
+      const minColumn = keyKind === 'text' ? 2 : 1
+      if (!Number.isSafeInteger(column) || column < minColumn || column > width) unsupported('VLOOKUP column')
       if (peek() !== ',') unsupported('VLOOKUP arguments')
       pos++
       skipSpaces()
@@ -677,7 +733,7 @@ export function planChain(
       pushOp(ops, { kind: 'call', name, module: mod, argc })
     }
 
-    function emitQualifiedCell(title: string, depth: number): void {
+    function emitQualifiedCell(title: string, depth: number, lookupKey: boolean): void {
       const targetSheet = resolveSheetIndex(title)
       const cellToken = parseImmediateToken()
       if (!cellToken) unsupported('external reference')
@@ -687,10 +743,10 @@ export function planChain(
       if (after === ':') unsupported('range outside SUM')
       const addr = parseA1OnSheet(cellToken, targetSheet)
       if (!addr) unsupported('sheet reference')
-      emitCellRef(addr, ops, depth, sheet)
+      emitCellRef(addr, ops, depth, sheet, lookupKey && after === ',' ? 'lookupKey' : 'scalar')
     }
 
-    function parsePrimary(depth: number): void {
+    function parsePrimary(depth: number, lookupKey: boolean): void {
       const ch = peek()
       if (!ch) unsupported('formula syntax')
 
@@ -716,7 +772,7 @@ export function planChain(
         const title = parseQuotedSheetTitle()
         if (pos >= len || src[pos] !== '!') unsupported('external reference')
         pos++
-        emitQualifiedCell(title, depth)
+        emitQualifiedCell(title, depth, lookupKey)
         return
       }
 
@@ -733,7 +789,7 @@ export function planChain(
         if (pos < len && src[pos] === '!') {
           if (!isUnquotedSheetToken(token)) unsupported('external reference')
           pos++
-          emitQualifiedCell(token, depth)
+          emitQualifiedCell(token, depth, lookupKey)
           return
         }
 
@@ -744,13 +800,13 @@ export function planChain(
 
         if (after === ':') unsupported('range outside SUM')
         const addr = parseA1OnSheet(token, sheet)
-        if (addr) return emitCellRef(addr, ops, depth, sheet)
+        if (addr) return emitCellRef(addr, ops, depth, sheet, lookupKey && after === ',' ? 'lookupKey' : 'scalar')
         const named = resolveNamedRange(token, sheet)
         if (!named) unsupported('identifier')
         if (named.first.row !== named.last.row || named.first.col !== named.last.col) {
           unsupported('named range outside SUM')
         }
-        emitCellRef({ sheet, row: named.first.row, col: named.first.col }, ops, depth, sheet)
+        emitCellRef(named.first, ops, depth, sheet, lookupKey && after === ',' ? 'lookupKey' : 'scalar')
         return
       }
 
