@@ -21,6 +21,9 @@ export default defineConfig({
     // vitest blanks CSS it is not told to process; run the real pipeline
     // for the officeview stylesheet.
     css: { include: [/src\/styles\/officeview\.css/] },
+    // The cache key covers a module's own text, but the compiled stylesheet also depends on the class names in
+    // every scanned source file, so a cached copy goes stale when only those change.
+    fsModuleCache: false,
     // Bound CPU-heavy canvas/jsdom workers while preserving test assertions.
     maxWorkers: Math.min(2, availableParallelism()),
   },
