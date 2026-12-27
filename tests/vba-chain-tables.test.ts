@@ -98,7 +98,7 @@ describe('planChain structured table references', () => {
           { kind: '+' },
           { kind: 'number', value: 5 },
           { kind: '+' },
-          { kind: '+' },
+          { kind: '+', final: true },
         ],
       }],
       tableInputs: [
@@ -141,7 +141,7 @@ describe('planChain structured table references', () => {
           { kind: 'number', value: 8 },
           { kind: 'number', value: 20 },
           { kind: '+' },
-          { kind: '+' },
+          { kind: '+', final: true },
         ],
       }],
       externalInputs: [addr('A2', 1), addr('A3', 1), addr('B2', 1), addr('B3', 1)],

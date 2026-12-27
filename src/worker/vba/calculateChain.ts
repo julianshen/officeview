@@ -14,6 +14,20 @@ const TEXT_BASE = 35000
 // Calculate only a host-approved formula closure. No addresses, workbook
 // adapter, messages or mutable sheet data cross this entry point.
 export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire) {
+  // Excel for Mac 16.118.1 cancels residuals strictly below eight
+  // binary64 steps at the left operand's exponent. Read the bits directly
+  // because log2 can round up just below a power of two. Only an ungrouped
+  // final + or - gets this treatment, never arithmetic inside a call.
+  const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
+  function finalSum(left: number, right: number) {
+    const sum = left + right
+    if (!left || !right || (left < 0) === (right < 0)) return sum
+    scratch.setFloat64(0, left)
+    const exponent = (scratch.getUint16(0) >>> 4) & 0x7ff
+    if (!exponent) return sum // no evidence for subnormal operands
+    return Math.abs(sum) < 2 ** (exponent - 1023 - 52 + 3) ? 0 : sum
+  }
+
   const count = input.uint()
   if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
   const ends = s.words(count), used = s.words(count)
@@ -53,7 +67,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.Ignored) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.FinalSubtract) s.fail('Unsupported', 'chain operator')
+      if ((op === ChainOp.FinalAdd || op === ChainOp.FinalSubtract) && n + 1 !== ends[cell])
+        s.fail('Unsupported', 'final operator')
       code[n] = op
       if (op === ChainOp.Ignored) {
         unclaimed++
@@ -326,9 +342,18 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       } else if (op === ChainOp.Negate) stack[top - 1] = -stack[top - 1]
       else {
         const right = stack[--top], left = stack[top - 1]
-        if (op === ChainOp.Divide && !right) s.fail('Runtime', 'division by zero')
-        stack[top - 1] = op === ChainOp.Add ? left + right : op === ChainOp.Subtract ? left - right :
-          op === ChainOp.Multiply ? left * right : left / right
+        switch (op) {
+          case ChainOp.FinalAdd: stack[top - 1] = finalSum(left, right); break
+          case ChainOp.FinalSubtract: stack[top - 1] = finalSum(left, -right); break
+          case ChainOp.Add: stack[top - 1] = left + right; break
+          case ChainOp.Subtract: stack[top - 1] = left - right; break
+          case ChainOp.Multiply: stack[top - 1] = left * right; break
+          case ChainOp.Divide:
+            if (!right) s.fail('Runtime', 'division by zero')
+            stack[top - 1] = left / right
+            break
+          default: s.fail('Unsupported', 'chain operator')
+        }
       }
       ranges[top - 1] = 0
       if (!Number.isFinite(stack[top - 1])) s.fail('Runtime', 'chain overflow')

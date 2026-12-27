@@ -54,7 +54,7 @@ it('uses current inputs and publishes a single complete overlay across both shee
     .toEqual([4, ChainOp.Ref, 0, ChainOp.Ref, 1, ChainOp.Range, 2, 1])
   expect([r.uint(), r.uint(), r.text(), r.uint()]).toEqual([ChainOp.Call, 0, 'LineTotal', 1])
   expect([r.uint(), r.uint(), r.uint(), r.uint(), r.value(), r.uint()])
-    .toEqual([3, ChainOp.Ref, 2, ChainOp.Number, 5, ChainOp.Add])
+    .toEqual([3, ChainOp.Ref, 2, ChainOp.Number, 5, ChainOp.FinalAdd])
   r.done()
   for (const broken of [reply(40, 30, 70), reply(40, 30, 70, 'bad'), reply(40, 30, 70, 75, 80)])
     expect(() => plan.accept(broken)).toThrow()

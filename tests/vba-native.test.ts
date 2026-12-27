@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto'
 import JSZip from 'jszip'
 import { expect, it } from 'vitest'
 import { probeBook, probes } from '../scripts/vba-native-probes'
-import { archived, report, savedResults } from '../scripts/vba-native-results'
+import { archived, report, savedResults, unexpectedResult } from '../scripts/vba-native-results'
 import { calculateScript, saveScript } from '../scripts/vba-native-excel'
 import { prepare } from './helpers/vba-native-host'
+import v2 from '../validation/vba-native/2026-12-27/v2.json'
 import replay from '../validation/vba-native/2026-12-27/replay.json'
 
 const path = 'xl/worksheets/sheet1.xml'
@@ -62,22 +63,40 @@ it('reads saved numeric caches and refuses missing, changed or erroneous evidenc
   ]) await expect(savedResults(await syntheticSave(xml => xml.replace(from, to)))).rejects.toThrow(error)
 })
 
-it('checks the archived formulas independently and never counts pending rows as Excel passes', async () => {
+it('replays every captured Excel value and rejects a new precision difference', async () => {
   expect(archived().size).toBe(11)
-  const evidence = { chromium: replay.chromium, worker: replay.workerSha256, probes: replay.probeSourcesSha256,
-    values: replay.results.map(r => [r.id, r.viewer]) }
+  const evidence = { chromium: v2.chromium, worker: v2.workerSha256, probes: v2.probeSourcesSha256,
+    values: v2.results.map(r => [r.id, r.viewer]) }
   const log = 'V1 ' + JSON.stringify(evidence)
-  const current = replay.workerSha256
+  const current = v2.workerSha256
   await expect(report(log, 'a'.repeat(64))).rejects.toThrow('different worker build')
   const result = await report(log, current)
-  expect(result).toEqual(replay)
-  expect(result.results.filter(r => !r.dateExpression && r.status === 'match')).toHaveLength(9)
-  expect(result.results.filter(r => r.status === 'pending-native')).toHaveLength(37)
+  expect(result).toEqual(v2)
+  expect(result.results.filter(r => !r.dateExpression && r.status === 'match')).toHaveLength(43)
+  expect(result.results.filter(unexpectedResult)).toEqual([])
+  const precision = result.results.find(r => r.status === 'precision-only')!
+  expect(precision).toMatchObject({ native: 3.6900000000000004, viewer: 3.69 })
+  expect(unexpectedResult({ ...precision, id: 'other' })).toBe(true)
+  expect(unexpectedResult({ ...precision, native: 3.6899999999999995 })).toBe(true)
+  expect(unexpectedResult({ ...precision, viewer: 3.6900000000000004 })).toBe(true)
+  const regressed = await report('V1 ' + JSON.stringify({ ...evidence, values: replay.results.map(r => [r.id, r.viewer]) }), current)
+  expect(regressed.results.filter(unexpectedResult).map(r => r.id)).toEqual([
+    'within-cell', 'roundup-binary-addition', 'rounddown-binary-product',
+  ])
   expect(result.results.find(r => r.id === 'date-1900')).toMatchObject({ native: 60, viewer: 61, status: 'api-difference' })
   await expect(report(log + '\n' + log, current)).rejects.toThrow('one browser run')
   await expect(report(log.replace(evidence.probes, 'wrong'), current)).rejects.toThrow('outdated')
   await expect(report('V1 ' + JSON.stringify({ ...evidence, values: evidence.values.slice(1) }), current)).rejects.toThrow('missing')
-  const fresh = await report(log, current, { version: 'synthetic', bytes: await syntheticSave() })
+  let launches = 0
+  const capture = async () => {
+    launches++
+    return { version: 'synthetic', bytes: await syntheticSave() }
+  }
+  const bad = evidence.values.map(([id, value], i) => [i === 0 ? 'unknown' : id, value])
+  await expect(report('V1 ' + JSON.stringify({ ...evidence, values: bad }), current, capture)).rejects.toThrow('invalid browser result')
+  expect(launches).toBe(0)
+  const fresh = await report(log, current, capture)
+  expect(launches).toBe(1)
   expect(fresh.results.every(r => r.status === 'mismatch')).toBe(true)
 })
 
@@ -93,6 +112,10 @@ it('addresses only the generated workbook and verifies its path before calculati
 it('keeps the fresh Excel observations separate from archive gaps and date analogues', async () => {
   const { default: capture } = await import('../validation/vba-native/2026-12-27/fresh.json')
   expect(capture.source).toBe('fresh')
+  expect(v2.inputSha256).toBe(capture.inputSha256)
+  expect(v2.recordedWorkbookSha256).toBe(capture.savedSha256)
+  expect(v2.results.map(r => r.native)).toEqual(capture.results.map(r => r.native))
+  const october = archived()
   expect(capture.workerSha256).toBe(replay.workerSha256)
   expect(capture.inputSha256).toBe(replay.inputSha256)
   expect(capture.probeSourcesSha256).toBe(replay.probeSourcesSha256)
@@ -101,6 +124,7 @@ it('keeps the fresh Excel observations separate from archive gaps and date analo
     const { native: historical, status: previous, ...original } = replay.results[i]
     expect(probe).toEqual(original)
     expect(Number.isFinite(native)).toBe(true)
+    expect(october.get(probe.id) ?? null).toBe(historical)
     if (historical !== null) expect([native, status]).toEqual([historical, previous])
   }
   const formulas = capture.results.filter(r => !r.dateExpression)

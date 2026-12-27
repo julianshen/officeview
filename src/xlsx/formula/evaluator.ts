@@ -531,10 +531,9 @@ function evaluateCellRef(node: Extract<AstNode, { type: 'cell' }>, ctx: Evaluati
   }
 }
 
-/** Combine one binary operation from already-computed child values. */
-/** Intermediate arithmetic keeps FULL native precision (chained formulas must
- * reproduce native float controls like (0.1+0.2)-0.3 = 5.55e-17); the 15-digit
- * Excel value normalization happens ONCE at the final public/cell boundary. */
+/** Keep intermediate binary precision until the public/cell boundary. This
+ * evaluator still retains the residual in (0.1+0.2)-0.3, which Excel for Mac
+ * 16.118.1 cancels for a final ungrouped subtraction (see V2 validation). */
 function finiteOrRaw(res: number): number | EvaluationError {
   if (!Number.isFinite(res) || Number.isNaN(res)) {
     return formulaError('#NUM!')

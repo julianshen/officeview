@@ -1,5 +1,7 @@
 # V1. Excel worksheet comparisons for the macro worker
 
+This is the historical V1 report. Its results and reproduction instructions apply to commit `5c842c86`. See [V2](V2.md) and [the current replay](v2.json) for the corrected arithmetic, December baseline and exit rules.
+
 **Excel for Mac 16.118.1 and OfficeView matched exactly on 40 of 44 worksheet formulas.** Three calculations differed and one saved value differed beyond 15 significant digits. Four additional probes compare different date APIs. All 48 OfficeView results reproduced the frozen worker expectations. No VBA ran in Excel.
 
 ## Fresh results

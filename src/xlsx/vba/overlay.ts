@@ -241,7 +241,7 @@ export class WorkbookSnapshot {
       if (op.kind === 'aggregate') aggregates.add(op.fn.toUpperCase())
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
-    const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
+    const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
       summaries: [...summaries],
@@ -283,6 +283,8 @@ export class WorkbookSnapshot {
                 w.string(op.name, 255)
                 w.write(op.argc)
                 break
+              case '+': w.write(op.final ? ChainOp.FinalAdd : ChainOp.Add); break
+              case '-': w.write(op.final ? ChainOp.FinalSubtract : ChainOp.Subtract); break
               default: w.write(binary[op.kind])
             }
           }

@@ -1244,7 +1244,7 @@ For example, a range containing 0, a blank, the label `pending` and 10 has two n
 
 - Pass 1–30 ranges, each up to 1,024 cells. Shapes can differ. Repeated cells count each time. Scalar arguments and expressions in place of ranges are unsupported.
 - Date-formatted cells, unavailable values and errors stop the calculation, even for COUNT. Text entered by a Sub also stops it because Excel may convert the entry. This includes an empty string. Use `ClearContents` for a blank, or reset to the saved state.
-- All four worksheet methods return `Double`. Use a Double variable for the result, including Count. Deploy the viewer and worker together for protocol v4.
+- All four worksheet methods return `Double`. Use a Double variable for the result, including Count. Deploy the viewer and worker together for protocol v5.
 
 **Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
 
@@ -1254,7 +1254,9 @@ For example, a range containing 0, a blank, the label `pending` and 10 has two n
 | `ROUNDUP` | Away from zero | 12.35 | −12.35 |
 | `ROUNDDOWN` | Toward zero | 12.34 | −12.34 |
 
-Use two numeric arguments. The number of places must be an integer from −15 to 15. Negative places round to the left of the decimal point. Worksheet functions return a Double. For example, `WorksheetFunction.Round(2.5, 0)` returns 3, while VBA `Round(2.5@, 0)` rounds the Currency tie to even and returns 2. Within a formula, small floating-point differences can affect directional rounding. Each completed formula cell is normalized to 15 significant digits.
+Use two numeric arguments. The number of places must be an integer from −15 to 15. Negative places round to the left of the decimal point. Worksheet functions return a Double. For example, `WorksheetFunction.Round(2.5, 0)` returns 3, while VBA `Round(2.5@, 0)` rounds the Currency tie to even and returns 2. The three worksheet functions first round the amount to 15 significant digits. For example, `ROUNDUP(0.1+0.2,1)` returns 0.3, `ROUNDDOWN(4.35*100,0)` returns 435 and `ROUND(4.35*100,-1)` returns 440.
+
+In reviewed formula chains, a final ungrouped addition or subtraction can cancel a tiny floating-point remainder. For example, `(0.1+0.2)-0.3` returns zero. Parentheses around the entire subtraction preserve the remainder. Each completed formula cell still rounds to 15 significant digits, so references to calculated cells can differ from Excel. See the [Excel comparison](validation/vba-native/2026-12-27/V2.md) for examples and limits.
 
 **Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
 

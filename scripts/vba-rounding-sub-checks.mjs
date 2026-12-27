@@ -43,6 +43,15 @@ export async function roundingSubChecks(check) {
     ['100', '-2', 100], ['-100', '-2', -100], ['101', '-2', 200], ['-101', '-2', -200],
   ]) await run(call(`RoundUp(${value}, ${digits})`), found(expected))
 
+  // The shared worksheet implementation also receives computed Doubles.
+  await run(call('Round(4.35 * 100, -1)'), found(440))
+  await run(call('Round(-4.35 * 100, -1)'), found(-440))
+  await run(call('RoundUp(0.1 + 0.2, 1)'), found(0.3))
+  await run(call('RoundDown(4.35 * 100, 0)'), found(435))
+  await run(call('RoundUp(-0.1 - 0.2, 1)'), found(-0.3))
+  await run(call('RoundDown(-4.35 * 100, 0)'), found(-435))
+  await run(dest + '(0.1 + 0.2) - 0.3', found(5.551115123125783e-17))
+
   // Excel RoundDown: toward zero.
   for (const [value, digits, expected] of [
     ['2.999', '0', 2], ['-2.999', '0', -2], ['2.5', '0', 2], ['-2.5', '0', -2],

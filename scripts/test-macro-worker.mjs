@@ -269,12 +269,12 @@ try {
   await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), { messages: [], value: null })
   await check(sub('Abs(1) = 2'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
-  // Reject a truncated reply, a previous run and a v3 reply with the correct stamp.
+  // Reject a truncated reply, a previous run and a v4 reply with the correct stamp.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
   await check('', 'MacroProtocolError')
-  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,4,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,5,1,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
-  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,3,run,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,4,run,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
   transportFixture = undefined
   await page.evaluate(() => { window.Worker = undefined })
