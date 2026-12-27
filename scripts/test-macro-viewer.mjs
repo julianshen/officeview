@@ -228,7 +228,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 182)
+  assert.equal(workflows.length, 190)
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
     for (const [address, value] of Object.entries(expected)) {
@@ -238,7 +238,7 @@ try {
     }
   }
   for (const { id, entry, target, input, expected, lines } of workflows) {
-    const chain = !!lines || /^F(?:1[345789]|2[0123])-/.test(id)
+    const chain = !!lines || /^F(?:1[345789]|2[01234])-/.test(id)
     await switchTo(id)
     await button('Choose a macro').waitFor()
     await cell(2).waitFor({ state: 'attached' })
@@ -259,6 +259,11 @@ try {
           assert.ok(review.includes("'Order Lines'!A2, 'Order Lines'!A3, 'Data'!C2, 'Data'!D2"))
           assert.ok(review.includes("Read-only inputs: 'Order Lines'!A2:A3"))
           assert.ok(review.includes("Cross-sheet references: 'Data'!A2:A3, 'Order Lines'!B2:B3"))
+        } else if (id.startsWith('F24-')) {
+          assert.ok(review.includes('ROUND in C2 rounds to the nearest value, with ties away from zero.'))
+          assert.ok(review.includes('ROUNDUP in D2 rounds away from zero.'))
+          assert.ok(review.includes('ROUNDDOWN in E2 rounds toward zero.'))
+          assert.ok(review.includes('C2, D2, E2, F2'))
         } else if (id.startsWith('F23-')) {
           assert.ok(review.includes('SUMPRODUCT in C2 multiplies corresponding values'))
           assert.ok(review.includes('Division by zero cancels the calculation'))
@@ -312,7 +317,7 @@ try {
         id === 'B16-ordinary' || id === 'F17-ordinary' || id === 'B17-ordinary' || id === 'F18-ordinary' ||
         id === 'B18-ordinary' || id === 'F19-ordinary' || id === 'B19-ordinary' || id === 'F20-ordinary' ||
         id === 'B20-ordinary' || id === 'F21-ordinary' || id === 'B21-ordinary' || id === 'F22-no-discount' ||
-        id === 'B22-ordinary' || id === 'F23-ordinary') {
+        id === 'B22-ordinary' || id === 'F23-ordinary' || id === 'B23-ordinary' || id === 'F24-ordinary') {
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await confirm.click()

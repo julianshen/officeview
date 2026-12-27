@@ -2,9 +2,10 @@ import { aggregate, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { interpret, type Effects } from './machine'
 import { Program } from './program'
+import { worksheetRound } from './rounding'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, chainLimits, ChainOp, isLookupText, MAX_PRODUCT_RANGES, parseCriterion, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, chainLimits, ChainOp, isLookupText, MAX_PRODUCT_RANGES, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -52,7 +53,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.SumProduct) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.Rounding) s.fail('Unsupported', 'chain operator')
       code[n] = op
       if (op === ChainOp.LookupText) {
         const text = input.text(255)
@@ -109,6 +110,14 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
             if ((code[i] === ChainOp.LookupText) !== (text && keyCell)) s.fail('Unsupported', 'lookup type')
           }
         }
+      } else if (op === ChainOp.Rounding) {
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const mode = input.uint()
+        if (mode >= roundingKinds.length) s.fail('Unsupported', 'rounding mode')
+        if (depth < 2) s.fail('Unsupported', 'chain operands')
+        depth -= 2
+        if (ranges[depth] || ranges[depth + 1]) s.fail('Unsupported', 'rounding operands')
+        arg[n] = mode
       } else if (op === ChainOp.SumProduct) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
         const argc = input.uint()
@@ -245,6 +254,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       else if (op === ChainOp.Match || op === ChainOp.VLookup) {
         const end = ranges[--top], width = cols[end]
         stack[top - 1] = exactLookup(s, 0, scalar(top - 1), rows[end] * width, width, arg[pc], i => element(end, i))
+      } else if (op === ChainOp.Rounding) {
+        const digits = stack[--top]
+        stack[top - 1] = worksheetRound(s, 0, roundingKinds[arg[pc]], stack[top - 1], digits)
       } else if (op === ChainOp.SumProduct) {
         const argc = arg[pc], first = top - argc
         stack[first] = sumProduct(s, 0, argc,

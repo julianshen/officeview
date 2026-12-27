@@ -11,8 +11,10 @@ import {
   isTableName,
   MAX_PRODUCT_RANGES,
   parseCriterion,
+  roundingKinds,
   validAggregateArity,
   type AggregateKind,
+  type RoundingKind,
   type Value,
 } from '../../worker/vba/wire'
 import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
@@ -28,6 +30,7 @@ export type Op =
   | { kind: 'xlookup'; fallback?: number }
   | { kind: 'sumproduct'; argc: number }
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
+  | { kind: 'rounding'; fn: RoundingKind }
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
 
@@ -828,6 +831,21 @@ export function planChain(
       pushOp(ops, { kind: 'sumproduct', argc })
     }
 
+    // The worker checks the digits, because they can depend on other results.
+    function parseRounding(fn: RoundingKind, depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      for (const end of [',', ')']) {
+        const ch = peek()
+        if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
+        parseAdditive(depth)
+        if (peek() !== end) unsupported(`${fn.toUpperCase()} arguments`)
+        pos++
+      }
+      pushOp(ops, { kind: 'rounding', fn })
+    }
+
     function parseSum(depth: number): void {
       // '(' already consumed.
       if (depth > MAX_DEPTH) limit('recursion depth')
@@ -886,6 +904,11 @@ export function planChain(
         return
       }
       const lower = name.toLowerCase()
+      const rounding = roundingKinds.find(fn => fn === lower)
+      if (rounding) {
+        parseRounding(rounding, depth)
+        return
+      }
       const plain = PREFIXED_FUNCTION_RE.exec(lower)?.[1] ?? lower
       if (plain === 'xlookup') {
         parseXlookup(depth)
