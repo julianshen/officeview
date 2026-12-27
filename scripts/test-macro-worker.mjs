@@ -1,3 +1,5 @@
+import { productChainChecks } from './vba-product-chain-checks.mjs'
+import { productSubChecks } from './vba-product-sub-checks.mjs'
 import { indexChainChecks } from './vba-index-chain-checks.mjs'
 import { indexSubChecks } from './vba-index-sub-checks.mjs'
 import { statisticsChainChecks } from './vba-statistics-chain-checks.mjs'
@@ -61,7 +63,7 @@ document.querySelector('button').onclick = async event => {
             if (kind === 1) w.write(arg)
             if (kind === 10) w.write(arg)
             if (kind === 11) w.string(arg)
-            if (kind === 13) w.write(arg)
+            if (kind === 13 || kind === 15) w.write(arg)
             if (kind === 14) w.scalar(arg ?? null)
             if (kind === 12) { w.write(arg); w.write(count) }
             if (kind === 8) { w.write(arg); w.write(count) }
@@ -155,6 +157,8 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await productChainChecks(check)
+  await productSubChecks(check)
   await indexChainChecks(check)
   await indexSubChecks(check)
   await aggregateChainChecks(check)

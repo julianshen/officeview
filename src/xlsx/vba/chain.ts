@@ -9,6 +9,7 @@ import {
   isRangeName,
   isTableColumn,
   isTableName,
+  MAX_PRODUCT_RANGES,
   parseCriterion,
   validAggregateArity,
   type AggregateKind,
@@ -25,6 +26,7 @@ export type Op =
   | { kind: 'vlookup'; column: number }
   | { kind: 'index'; argc: 2 | 3 }
   | { kind: 'xlookup'; fallback?: number }
+  | { kind: 'sumproduct'; argc: number }
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
@@ -586,6 +588,7 @@ export function planChain(
       vector?: 'MATCH' | 'XLOOKUP',
       textMode?: 'all' | 'firstCol' | 'auto',
       expectedShape?: { height: number; width: number },
+      owner: string = vector ?? 'aggregate',
     ): { height: number; width: number; kind: 'number' | 'text' } {
       const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
       const height = r1 - r0 + 1
@@ -593,7 +596,7 @@ export function planChain(
       if (vector && height > 1 && width > 1) unsupported(`${vector} vector`)
       if (textMode === 'firstCol' && width < 2) unsupported('VLOOKUP column')
       if (expectedShape && (height !== expectedShape.height || width !== expectedShape.width)) {
-        unsupported(`${vector ?? 'aggregate'} dimensions`)
+        unsupported(`${owner} dimensions`)
       }
       const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
@@ -806,6 +809,25 @@ export function planChain(
       pushOp(ops, op)
     }
 
+    function parseSumproduct(depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      if (peek() === ')') unsupported('SUMPRODUCT arguments')
+      let argc = 0
+      let shape: { height: number; width: number } | undefined
+      while (true) {
+        if (++argc > MAX_PRODUCT_RANGES) unsupported('SUMPRODUCT arguments')
+        const ch = peek()
+        if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
+        const range = parseRangeArg(depth, undefined, undefined, shape, 'SUMPRODUCT')
+        shape ??= range
+        // parseRangeArg stops only at ',' or ')'.
+        if (src[pos++] === ')') break
+      }
+      pushOp(ops, { kind: 'sumproduct', argc })
+    }
+
     function parseSum(depth: number): void {
       // '(' already consumed.
       if (depth > MAX_DEPTH) limit('recursion depth')
@@ -853,6 +875,10 @@ export function planChain(
       }
       if (upper === 'VLOOKUP') {
         parseVlookup(depth)
+        return
+      }
+      if (upper === 'SUMPRODUCT') {
+        parseSumproduct(depth)
         return
       }
       if (upper === 'INDEX') {

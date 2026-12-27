@@ -74,7 +74,7 @@ export async function lookupChecks(check) {
     'WorksheetFunction.VLookup(1, Range("A1:B4"), 2+0, False)', 'WorksheetFunction.VLookup(1, Range("A1:B4"), 0, False)',
     'WorksheetFunction.VLookup(1, Range("A1:B4"), 2, False, 0)', 'WorksheetFunction.Match(1, 42, 0)',
     'Other.WorksheetFunction.Match(1, Range("A1"), 0)', 'Application.Match(1, Range("A1"), 0)',
-    'Application.WorksheetFunction.Sum(Range("A1:B4"))',
+    'Application.WorksheetFunction.SumSq(Range("A1:B4"))',
   ]) await run('If False Then\n' + dest + expr + '\nEnd If', 'MacroUnsupportedError (member')
   for (const name of ['Application', 'WorksheetFunction'])
     await run('Dim ' + name + ' As Long', 'MacroUnsupportedError (ambiguous declaration')

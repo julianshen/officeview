@@ -1238,6 +1238,21 @@ End Sub
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 
+**Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
+
+```vb
+Sub PostAverages()
+    Range("C2").Value2 = WorksheetFunction.SumProduct(Range("A2:A5"), Range("B2:B5"))
+    Range("D2").Value2 = Range("C2").Value2 / WorksheetFunction.Sum(Range("B2:B5"))
+End Sub
+```
+
+For a reviewed formula chain, use `=SUMPRODUCT(A2:A5,B2:B5)` in C2 and `=C2/SUM(B2:B5)` in D2. Select an output that calls a local VBA function, for example `=Settle(C2,D2)` in E2. Review the input ranges and calculation cells before confirming. The built-in `SUMPRODUCT` takes precedence over a VBA function with that name.
+
+- Procedures accept 2–30 ranges for `SumProduct` and one for `Sum`. Both return `Double`. Formula chains accept 1–30 ranges for `SUMPRODUCT`.
+- Use equally shaped rectangles of up to 1,024 numeric cells each. Blank, text, Boolean, error and date-formatted cells in a product range cancel the calculation, even at zero weight. Array expressions and implicit conversions are unsupported.
+- The chain's 2,048 operations include packing each input range. A simple `=MyFunction(SUMPRODUCT(A1:A1022,B1:B1022))` uses the entire budget. Summing the weights and dividing takes additional operations.
+
 **Conditional calculations.** A confirmed procedure can use `WorksheetFunction.SumIf`, `CountIf`, `SumIfs` and `CountIfs`. In this example column A holds regions, B amounts, C payment status and D2 the selected region. The button totals positive paid amounts for that region.
 
 ```vb
@@ -1274,7 +1289,7 @@ End Sub
 - For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
 - For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
 - For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
-- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
+- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
 
 **Selecting a price and discount.** Suppose column C holds product codes, B holds prices and A holds discounts. D2 contains the requested code. A reviewed formula chain can use `INDEX(B2:B5,MATCH(D2,C2:C5,0))` to find the price and `XLOOKUP(D2,C2:C4,A2:A4,0)` to look left for a discount. Only the first three products qualify for discounts. A missing discount returns zero. A missing product cancels the calculation. A button can do the same work.
 

@@ -27,8 +27,9 @@ export function isTableColumn(name: string) {
 
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
+export const MAX_PRODUCT_RANGES = 30
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup }
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct }
 
 // Exact identifier lookup only. Do not trim, parse numbers, or give wildcard
 // and escape characters any meaning. ASCII also bounds encoded bytes.

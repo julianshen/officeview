@@ -1,4 +1,4 @@
-import { aggregate } from './aggregate'
+import { aggregate, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
@@ -6,7 +6,7 @@ import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, isRangeName, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, isRangeName, MAX_PRODUCT_RANGES, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -25,6 +25,7 @@ const LOOKUP = 1 << 30
 // The low bits of dest hold how many arguments there are, then the kind.
 const AGGREGATE = SHEET_OP | LOOKUP, ARGC_BITS = 5
 const INDEX = AGGREGATE | CELLS, XLOOKUP = AGGREGATE | QUALIFIED
+const PRODUCT = AGGREGATE | CELLS | QUALIFIED
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -394,6 +395,15 @@ export class Excel implements Adapter {
     }
     if (!invoke && !write && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member) {
       const method = s.a[id], fn = name(method), root = s.a[method]
+      if (fn === 'sumproduct' || fn === 'sum') {
+        if (!worksheetFunction(root)) return 0
+        let argc = 0
+        for (let a = s.b[id]; a; a = s.next[a]) argc++
+        if (fn === 'sum' ? argc !== 1 : argc < 2 || argc > MAX_PRODUCT_RANGES) return 0
+        for (let a = s.b[id]; a; a = s.next[a]) if (!rangeArgument(a)) return 0
+        this.dest[id] = argc
+        return PRODUCT
+      }
       const kind = aggregateKinds.findIndex(each => each === fn)
       if (kind >= 0) {
         let argc = 0
@@ -485,7 +495,7 @@ export class Excel implements Adapter {
 
   member(id: number, op: number, slot: number, base: number) {
     const s = this.s, v = this.v, t = s.token[id]
-    if (op === AGGREGATE) return this.aggregate(id, slot, t)
+    if (op === AGGREGATE || op === PRODUCT) return this.aggregate(id, slot, t, op === PRODUCT)
     if (op === INDEX || op === XLOOKUP) return this.selectValue(op, this.dest[id], slot, t)
     if (op & SHEET_OP) {
       let sheet = this.active
@@ -674,23 +684,23 @@ export class Excel implements Adapter {
 
   // Each operand has its own slot. A range left only its rectangle there, so
   // the cells are read now, after every argument has been evaluated.
-  private aggregate(id: number, slot: number, t: number) {
+  private aggregate(id: number, slot: number, t: number, product: boolean) {
     const { s, v, target } = this, packed = this.dest[id]
     const kind = aggregateKinds[packed >> ARGC_BITS], argc = packed & ((1 << ARGC_BITS) - 1)
     // A bound range has no scalar value, so anything else here has no target.
     for (let arg = 0; arg < argc; arg++)
-      if (aggregateRange(kind, arg) && v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+      if ((product || aggregateRange(kind, arg)) && v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
     const cols = (arg: number) => target[(slot + arg) * 5 + 4] - target[(slot + arg) * 5 + 2] + 1
-    const result = aggregate(s, t, kind, argc,
-      arg => target[(slot + arg) * 5 + 3] - target[(slot + arg) * 5 + 1] + 1, cols,
-      arg => this.plain(slot + arg, 'aggregate criterion', t),
-      (arg, index) => {
-        const at = (slot + arg) * 5, width = cols(arg)
-        const hit = this.locate(cellKey(target[at], target[at + 1] + Math.floor(index / width), target[at + 2] + index % width), t)
-        if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
-        if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', 'aggregate type', t)
-        return this.plain(FIRST + hit, 'aggregate type', t)
-      })
+    const rows = (arg: number) => target[(slot + arg) * 5 + 3] - target[(slot + arg) * 5 + 1] + 1
+    const read = (arg: number, index: number) => {
+      const at = (slot + arg) * 5, width = cols(arg)
+      const hit = this.locate(cellKey(target[at], target[at + 1] + Math.floor(index / width), target[at + 2] + index % width), t)
+      if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
+      if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', product ? 'product date' : 'aggregate type', t)
+      return product ? v.number(FIRST + hit, t) : this.plain(FIRST + hit, 'aggregate type', t)
+    }
+    if (product) return v.put(slot, Kind.Double, sumProduct(s, t, argc, rows, cols, read), t)
+    const result = aggregate(s, t, kind, argc, rows, cols, arg => this.plain(slot + arg, 'aggregate criterion', t), read)
     v.put(slot, (result | 0) === result ? Kind.Long : Kind.Double, result, t)
   }
   // Text or an ordinary number. Blank, Boolean, Date and Currency are neither.
