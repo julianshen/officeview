@@ -2,6 +2,8 @@ import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadOfficeFile } from '../src/components/OfficeFile'
 import { documentNotices, loadOfficeSource } from '../src/components/loadOfficeSource'
+import { COMPAT_NOTICE, DAMAGED_NOTICE } from '../src/components/largeSource'
+import { errors } from '../src/i18n/en/errors'
 import { load } from '../src/i18n/load'
 import de from '../src/i18n/locales/de'
 import { mainErrorText } from '../src/i18n/mainErrors'
@@ -105,4 +107,8 @@ describe('choosing the language', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0]![0]).toContain('"fr"')
   })
+})
+
+it('the notices written where a file is opened are the English of their messages', () => {
+  expect([COMPAT_NOTICE, DAMAGED_NOTICE]).toEqual([errors['errors.compatibility'], errors['errors.maybeDamaged']])
 })

@@ -20,7 +20,6 @@ import { admitSpreadsheet, evaluationHitCap, inventoryLimits, type Compatibility
 import { ImportRefusal } from '../xlsx/storage/importSession'
 import { compatibilityFallbackAllowed, firstPageOrOutcome, openImportSession, type PagedImportSession } from '../xlsx/storage/pagedImport'
 import type { PageStorageEnv } from '../xlsx/storage/sourcePages'
-import { errors } from '../i18n/en/errors'
 import type { TextRef } from '../i18n/types'
 import { NOTICE_ALTERNATE_CONTENT, NOTICE_CACHED_VALUES, NOTICE_COMPATIBILITY, NOTICE_DAMAGED, NOTICE_STRICT_FALLBACK, type AnyDoc, type LoadCtx } from './loadOfficeSource'
 
@@ -37,6 +36,10 @@ function addDiagnostic(doc: XlsxDocument, feature: string, message: string, text
 function refusalFrom(admission: Extract<SpreadsheetAdmission, { mode: 'refuse' }>): ImportRefusal {
   return new ImportRefusal(admission.failure.code as PackageErrorCode, 'limit', admission.failure.message)
 }
+
+// The English of `errors.compatibility` and `errors.maybeDamaged`, whose file loads only with a language.
+export const COMPAT_NOTICE = 'Large file — opened in compatibility mode'
+export const DAMAGED_NOTICE = 'This file may be damaged; some content may be wrong'
 
 /** Only a refusal is settled before the legacy package exists; every other route loads the bytes. */
 function settledEarly(admission: SpreadsheetAdmission): admission is Extract<SpreadsheetAdmission, { mode: 'refuse' }> {
@@ -83,10 +86,10 @@ async function compatibilityParse(pkg: OfficePackage, kind: CompatibilityKind, r
   const evaluation = { maxArrayCells: ev.maxArrayCells, maxArraySide: ev.maxArrayCells, maxMaterializedCells: Math.floor((o.budgetBytes - o.envelope.constantBytes) / ev.perMaterializedCellBytes) }
   const doc = await parseWithCaps(pkg, evaluation, 'engine', undefined, ctx)
   if (kind === 'large') {
-    addDiagnostic(doc, NOTICE_COMPATIBILITY, errors['errors.compatibility'], { id: 'errors.compatibility' })
+    addDiagnostic(doc, NOTICE_COMPATIBILITY, COMPAT_NOTICE, { id: 'errors.compatibility' })
     addDiagnostic(doc, 'compatibility-reason', reason)
   } else if (kind === 'damaged') {
-    addDiagnostic(doc, NOTICE_DAMAGED, errors['errors.maybeDamaged'], { id: 'errors.maybeDamaged' })
+    addDiagnostic(doc, NOTICE_DAMAGED, DAMAGED_NOTICE, { id: 'errors.maybeDamaged' })
     addDiagnostic(doc, 'damage-reason', reason)
   } else {
     addDiagnostic(doc, NOTICE_STRICT_FALLBACK, `strict reader refused (${reason}); parsed by the legacy reader`)
