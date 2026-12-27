@@ -36,6 +36,8 @@ Four date analogues are reported separately.
 [V2](../../../validation/vba-native/2026-12-27/V2.md) fixes all three arithmetic differences. Of 44 worksheet formulas,
 43 match exactly and one differs beyond 15 significant digits. [V3](../../../validation/vba-native/2026-12-27/V3.md) preserves binary64 results across formula cells and matches all 44 worksheet probes. [V4](../../../validation/vba-native/2026-12-27/V4.md) brings ordinary worksheet recalculation into line with the measured arithmetic rules, including raw references, criteria and exact lookups. [V5](../../../validation/vba-native/2026-12-27/V5.md) replays 8,027 numeric grid results and 24 controls offline. Native VBA comparison and release review remain open.
 [V6](../../../validation/vba-native/2026-12-28/V6.md) records OfficeView outcomes for 198 inputs. All 49 workflows await independent native VBA results.
+[V7](../../../validation/vba-native/2026-12-28/V7.md) checks overflow in literal Integer arithmetic against Microsoft's documented example.
+
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

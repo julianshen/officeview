@@ -292,6 +292,7 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         if (s.word(name) === 'msgbox') effects.message(values.text(sp, name), name)
         else values.builtin(sp, name, n)
       }
+      if (program.isInteger(id) && (values.value[sp] < -32768 || values.value[sp] > 32767)) s.fail('Runtime', 'overflow', token)
       sp++
     }
     let next = s.next[pc]

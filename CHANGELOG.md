@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Added runtime overflow checks for VBA integer literal arithmetic. A failed run discards its pending changes and messages.
+
 - Added optional typed viewer recordings and an offline comparison with owner-supplied Excel VBA results. Missing observations are reported by input and workflow.
 
 - Added `bun run test:excel:precision` for offline comparison with a recorded Excel precision grid. An explicit `--excel` option recalculates the generated macro-free workbook on a Mac.
