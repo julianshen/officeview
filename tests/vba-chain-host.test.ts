@@ -54,10 +54,31 @@ describe('worksheet chain consent and output validation', () => {
     expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
   })
 
-  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs'])('never dispatches %s as a direct VBA call', async name => {
+  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup'])('never dispatches %s as a direct VBA call', async name => {
     const doc = await workbook()
     doc.sheets[0].rows[1].cells[4].formula = name + '(A2,B2,10)'
     expect(new WorkbookSnapshot(doc).formula(target, previous)).toBeUndefined()
+  })
+
+  it('keeps each XLOOKUP miss policy with its own call in the review and the wire', async () => {
+    const doc = await workbook()
+    doc.sheets[0].rows[1].cells[4].formula =
+      'AddFee(XLOOKUP(12,A2:A2,B2:B2)+_xlfn.XLOOKUP(13,A2:A2,B2:B2,0)+XLOOKUP(14,A2:A2,B2:B2,-1.25))'
+    const plan = new WorkbookSnapshot(doc).reviewChain(target, new Map(), choices)
+    expect(plan.xlookups).toEqual([{ cell: 'E2' }, { cell: 'E2', fallback: 0 }, { cell: 'E2', fallback: -1.25 }])
+    expect(plan.inputs).toEqual(['A2', 'B2'])
+    const r = wire(plan.encode)
+    expect([r.uint(), r.uint()]).toEqual([1, 21])
+    for (const [i, fallback] of [null, 0, -1.25].entries()) {
+      expect([r.uint(), r.value()]).toEqual([ChainOp.Number, 12 + i])
+      for (const input of [12, 10]) {
+        expect([r.uint(), r.value(), r.uint(), r.uint(), r.uint()]).toEqual([ChainOp.Number, input, ChainOp.Range, 1, 1])
+      }
+      expect([r.uint(), r.value()]).toEqual([ChainOp.XLookup, fallback])
+      if (i) expect(r.uint()).toBe(ChainOp.Add)
+    }
+    expect([r.uint(), r.uint(), r.text(), r.uint()]).toEqual([ChainOp.Call, 0, 'AddFee', 1])
+    r.done()
   })
 
   it('reads text keys from the reviewed overlay and still accepts only numeric results', async () => {

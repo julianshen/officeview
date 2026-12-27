@@ -246,6 +246,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
           {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
           {!!chain.lookups.length && <p>{chain.lookups.join(' and ')} use{chain.lookups.length === 1 ? 's' : ''} the first exact match. A missing key cancels the calculation.</p>}
+          {chain.hasIndex && <p>INDEX selects one numeric cell by position. An invalid position cancels the calculation.</p>}
+          {chain.xlookups.map(({ cell, fallback }, i) => <p key={i}>XLOOKUP in {addressList([cell])} uses the first exact match.
+            {fallback === undefined ? ' A missing key cancels the calculation.' : ' A missing key returns ' + fallback + '.'}</p>)}
           {!!chain.aggregates.length && <p>Conditional calculations use {chain.aggregates.join(', ')}.
             All conditions must match. {chain.aggregates.some(fn => fn.startsWith('AVERAGE'))
               ? 'An average with no matches cancels the calculation. Other conditional functions return zero for no matches.'
