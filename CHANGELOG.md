@@ -12,7 +12,8 @@ in git history.
 
 ### Added
 
-- Added runtime overflow checks for VBA integer literal arithmetic. A failed run discards its pending changes and messages.
+- Added VBA `Integer` declarations, checked arithmetic, `CInt` and `CLng`. Numeric assignments and `ByVal` arguments to Integer and Long now round ties to even and check for overflow. The conversion names are reserved.
+- Excel procedures now read recognized currency cells through `.Value` at four decimal places. Use `.Value2` to keep the stored number. Deploy the viewer and worker together for protocol v6.
 
 - Added optional typed viewer recordings and an offline comparison with owner-supplied Excel VBA results. Missing observations are reported by input and workflow.
 
@@ -73,7 +74,7 @@ in git history.
 
 - **Excel macro chains** preserve the precision of calculated cells for later formulas, range arguments and view-only results. This corrects calculations that amplify small differences across cells.
 
-- **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together for protocol v5.
+- **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together.
 
 - **Word documents: five layout rules of Chinese and Japanese text (#259).** Each follows its setting and is on when no paragraph or style sets it, as in Word.
   - A line of Chinese or Japanese text ends between characters, not only at spaces, and not before a closing mark (`，。」）`) or after an opening one (`「（`) (`w:kinsoku`). Such lines used to run past the right margin.

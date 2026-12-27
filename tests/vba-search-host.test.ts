@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
-import { DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, Wire } from '../src/worker/vba/wire'
+import { CURRENCY_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, Wire } from '../src/worker/vba/wire'
 import { VBA_CASES, buildVbaCase } from './helpers/vba-cases'
 
 const bytes = buildVbaCase(VBA_CASES.find(item => item.id === 'B17-ordinary')!)
@@ -35,7 +35,8 @@ async function pack(code: string | number, asDefault = false) {
 it.each([41, 42, 43, 44, ';;;', '&quot;x&quot;@', '0;0;0;&quot;x&quot;@'])('flags custom text display %s independently of write protection', async code => {
   const { active, cells } = await pack(code)
   expect(active).toBe(0)
-  expect(cells).toContainEqual([2, 1, FORMATTED_TEXT, 'AX'])
+  const format = code === 42 || code === 44 ? FORMATTED_TEXT | CURRENCY_CELL : FORMATTED_TEXT
+  expect(cells).toContainEqual([2, 1, format, 'AX'])
   expect(cells).toContainEqual([3, 1, 0, 'BY'])
 })
 
@@ -48,4 +49,11 @@ it('communicates the default style for cells first written during a run', async 
   expect(active).toBe(DEFAULT_FORMATTED_TEXT)
   expect(cells).toContainEqual([2, 1, 0, 'AX'])
   expect(cells).toContainEqual([3, 1, FORMATTED_TEXT, 'BY'])
+})
+
+it('distinguishes an accounting default from an explicitly numeric style', async () => {
+  const { active, cells } = await pack(44, true)
+  expect(active).toBe(DEFAULT_FORMATTED_TEXT | DEFAULT_CURRENCY)
+  expect(cells).toContainEqual([2, 1, 0, 'AX'])
+  expect(cells).toContainEqual([3, 1, FORMATTED_TEXT | CURRENCY_CELL, 'BY'])
 })

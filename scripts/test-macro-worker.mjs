@@ -1,3 +1,6 @@
+import { integerTypeChecks } from './vba-integer-type-checks.mjs'
+import { conversionChecks } from './vba-conversion-checks.mjs'
+import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
 import { integerChecks } from './vba-integer-checks.mjs'
 import { sandboxChecks } from './vba-sandbox-checks.mjs'
 import { summaryChainChecks } from './vba-summary-chain-checks.mjs'
@@ -176,6 +179,9 @@ try {
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
   await integerChecks(check, sub)
+  await currencyCellChecks(check, sub)
+  await integerTypeChecks(check, sub)
+  await conversionChecks(check, sub)
   await summaryChainChecks(check)
   await summarySubChecks(check)
   await roundingChainChecks(check)
@@ -237,8 +243,10 @@ try {
     { messages: [], value: null, changes: [[0,0,1,17]] }, { workbook })
   await check(sub('Cells(1,1).Value = 6 / 2\nDim n As Long\nn = Cells(1,1).Value\nCells(1,2).Value = n'),
     { messages: [], value: null, changes: [[0,0,0,3],[0,0,1,3]] })
-  for (const value of [1.5, 2147483648, -2147483649]) {
-    await check(sub('Dim n As Long\nn = Cells(1,1).Value'), 'MacroUnsupportedError (implicit conversion', { workbook: [['Data', [[1,1,0,value]]]] })
+  await check(sub('Dim n As Long\nn = Cells(1,1).Value\nCells(1,2).Value = n'),
+    { messages: [], value: null, changes: [[0, 0, 1, 2]] }, { workbook: [['Data', [[1, 1, 0, 1.5]]]] })
+  for (const value of [2147483648, -2147483649]) {
+    await check(sub('Dim n As Long\nn = Cells(1,1).Value'), 'MacroRuntimeError (overflow', { workbook: [['Data', [[1,1,0,value]]]] })
   }
   await check(sub('Worksheets("Totals").Cells(2, 1).Value2 = Range("A1").Value + 2\nRange("A1").ClearContents'),
     { messages: [], value: null, changes: [[1,1,0,13],[0,0,0,null]] }, { workbook })
@@ -284,12 +292,12 @@ try {
   await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), { messages: [], value: null })
   await check(sub('Abs(1) = 2'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
-  // Reject a truncated reply, a previous run and a v4 reply with the correct stamp.
+  // Reject a truncated reply, a previous run and a v5 reply with the correct stamp.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
   await check('', 'MacroProtocolError')
-  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,5,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,6,1,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
-  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,4,run,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,5,run,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
   transportFixture = undefined
   await page.evaluate(() => { window.Worker = undefined })

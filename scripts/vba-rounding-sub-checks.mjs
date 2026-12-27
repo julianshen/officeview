@@ -100,7 +100,7 @@ export async function roundingSubChecks(check) {
   await run(call('Round(150, -4 / 2)'), found(200))
   await run('Dim d As Double\nd = 2\n' + call('Round(2.675, d)'), found(2.68))
   await run('Dim d As Double\nd = WorksheetFunction.Round(2.5, 0) + WorksheetFunction.RoundUp(2.1, 0) + WorksheetFunction.RoundDown(2.9, 0)\n' + dest + 'd', found(8))
-  await run('Dim r As Long\nr = WorksheetFunction.Round(2.5, 0)', 'MacroUnsupportedError (implicit conversion')
+  await run('Dim r As Long\nr = WorksheetFunction.Round(2.5, 0)\n' + dest + 'r', found(3))
   await run(call('Round(Range("A3").Value, 0)'), found(4000000001))
   await run(call('RoundDown(Range("A3").Value, 0)'), found(4000000000))
 
