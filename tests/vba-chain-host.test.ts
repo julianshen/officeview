@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
-import { ChainOp, Wire, type Value } from '../src/worker/vba/wire'
+import { ChainOp, Wire, WRITTEN_TEXT, type Value } from '../src/worker/vba/wire'
 import { buildVbaCase, VBA_CASES } from './helpers/vba-cases'
 
 const fee = VBA_CASES.find(c => c.id === 'F13-ordinary')!
@@ -54,10 +54,50 @@ describe('worksheet chain consent and output validation', () => {
     expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
   })
 
-  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup', 'SumProduct', 'Round', 'RoundUp', 'RoundDown'])('never dispatches %s as a direct VBA call', async name => {
+  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup', 'SumProduct', 'Round', 'RoundUp', 'RoundDown', 'Average', 'Min', 'Max', 'Count'])('never dispatches %s as a direct VBA call', async name => {
     const doc = await workbook()
     doc.sheets[0].rows[1].cells[4].formula = name + '(A2,B2,10)'
     expect(new WorkbookSnapshot(doc).formula(target, previous)).toBeUndefined()
+  })
+
+  it('keeps saved text out of summary payloads and refuses ambiguous text from a Sub until reset', async () => {
+    const item = VBA_CASES.find(c => c.id === 'F25-sparse')!
+    const snapshot = new WorkbookSnapshot(await parseXlsx(await OfficePackage.load(await buildVbaCase(item))))
+    const review = (overlay: Overlay) => snapshot.reviewChain({ ...target, col: 5 }, overlay, [{ ...choices[0], name: item.entry }])
+    const write = (previous: Overlay, value: Value) => snapshot.accept(wire(w => {
+      w.write(0); w.scalar(null); w.write(1)
+      w.write(0); w.write(1); w.write(0); w.scalar(value)
+    }), previous).overlay
+    function records(overlay: Overlay) {
+      const sub = wire(w => snapshot.encode(w, overlay, 0))
+      expect([sub.uint(), sub.uint(), sub.text()]).toEqual([1, 0, 'Data'])
+      const cells = Array.from({ length: sub.uint() }, () => [sub.uint(), sub.uint(), sub.uint(), sub.value()])
+      sub.done()
+      return cells
+    }
+    const overlay = write(new Map(), '7')
+    expect(() => review(overlay)).toThrow('summary text')
+    expect(records(overlay)).toContainEqual([2, 1, WRITTEN_TEXT, '7'])
+    expect(records(overlay)).toContainEqual([4, 1, 0, 'pending'])
+    for (const v of [7, null]) {
+      const updated = write(overlay, v)
+      expect(records(updated)).toContainEqual([2, 1, 0, v])
+      expect(review(updated).inputs).toEqual(['A2:A5'])
+    }
+    const plan = review(new Map())
+    expect(plan.inputs).toEqual(['A2:A5'])
+    const r = wire(plan.encode)
+    expect(r.uint()).toBe(5)
+    for (let mode = 0; mode < 4; mode++) {
+      expect([r.uint(), r.uint(), r.value()]).toEqual([6, ChainOp.Number, 0])
+      expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([ChainOp.Ignored, ChainOp.Ignored, ChainOp.Number, 10])
+      expect([r.uint(), r.uint(), r.uint()]).toEqual([ChainOp.Range, 4, 1])
+      expect([r.uint(), r.uint(), r.uint()]).toEqual([ChainOp.Summary, mode, 1])
+    }
+    expect(r.uint()).toBe(5)
+    for (let i = 0; i < 4; i++) expect([r.uint(), r.uint()]).toEqual([ChainOp.Ref, i])
+    expect([r.uint(), r.uint(), r.text(), r.uint()]).toEqual([ChainOp.Call, 0, 'Report', 4])
+    r.done()
   })
 
   it('identifies rounding modes by cell and preserves nested call order on the wire', async () => {

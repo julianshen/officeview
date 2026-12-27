@@ -1,3 +1,5 @@
+import { summaryChainChecks } from './vba-summary-chain-checks.mjs'
+import { summarySubChecks } from './vba-summary-sub-checks.mjs'
 import { roundingChainChecks } from './vba-rounding-chain-checks.mjs'
 import { roundingSubChecks } from './vba-rounding-sub-checks.mjs'
 import { productChainChecks } from './vba-product-chain-checks.mjs'
@@ -67,7 +69,7 @@ document.querySelector('button').onclick = async event => {
             if (kind === 11) w.string(arg)
             if (kind === 13 || kind === 15 || kind === 16) w.write(arg)
             if (kind === 14) w.scalar(arg ?? null)
-            if (kind === 12) { w.write(arg); w.write(count) }
+            if (kind === 12 || kind === 17) { w.write(arg); w.write(count) }
             if (kind === 8) { w.write(arg); w.write(count) }
             if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
           }
@@ -159,6 +161,8 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await summaryChainChecks(check)
+  await summarySubChecks(check)
   await roundingChainChecks(check)
   await roundingSubChecks(check)
   await productChainChecks(check)
@@ -265,10 +269,12 @@ try {
   await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), { messages: [], value: null })
   await check(sub('Abs(1) = 2'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
-  // Both a truncated reply and a valid-size previous run must be rejected.
+  // Reject a truncated reply, a previous run and a v3 reply with the correct stamp.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
   await check('', 'MacroProtocolError')
-  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,1,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,4,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  await check('', 'MacroStaleError')
+  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,3,run,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
   transportFixture = undefined
   await page.evaluate(() => { window.Worker = undefined })

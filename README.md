@@ -1238,6 +1238,14 @@ End Sub
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 
+**Summarizing a range.** A confirmed procedure can write `Range("B2").Value2 = WorksheetFunction.Average(Range("A2:A5"))`. A reviewed formula chain can pass `AVERAGE(A2:A5)`, `MIN(A2:A5)`, `MAX(A2:A5)` and `COUNT(A2:A5)` to a local function. The review lists the statistics and input ranges.
+
+For example, a range containing 0, a blank, the label `pending` and 10 has two numbers. Its average is 5, minimum is 0 and maximum is 10. Saved text (including numeric strings), blanks and Booleans are skipped. With no numbers, MIN, MAX and COUNT return zero. AVERAGE cancels the entire run.
+
+- Pass 1–30 ranges, each up to 1,024 cells. Shapes can differ. Repeated cells count each time. Scalar arguments and expressions in place of ranges are unsupported.
+- Date-formatted cells, unavailable values and errors stop the calculation, even for COUNT. Text entered by a Sub also stops it because Excel may convert the entry. This includes an empty string. Use `ClearContents` for a blank, or reset to the saved state.
+- All four worksheet methods return `Double`. Use a Double variable for the result, including Count. Deploy the viewer and worker together for protocol v4.
+
 **Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
 
 | Worksheet function | Rule | 12.345 at 2 places | −12.341 at 2 places |
@@ -1299,7 +1307,7 @@ End Sub
 - For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
 - For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
 - For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
-- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, rounding, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
+- Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, rounding, range statistics, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
 
 **Selecting a price and discount.** Suppose column C holds product codes, B holds prices and A holds discounts. D2 contains the requested code. A reviewed formula chain can use `INDEX(B2:B5,MATCH(D2,C2:C5,0))` to find the price and `XLOOKUP(D2,C2:C4,A2:A4,0)` to look left for a discount. Only the first three products qualify for discounts. A missing discount returns zero. A missing product cancels the calculation. A button can do the same work.
 

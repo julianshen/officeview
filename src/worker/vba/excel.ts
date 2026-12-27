@@ -1,4 +1,4 @@
-import { aggregate, sumProduct } from './aggregate'
+import { aggregate, summarize, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { worksheetRound } from './rounding'
 import { Kind, Scalars } from './scalars'
@@ -7,7 +7,7 @@ import { STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, isRangeName, MAX_PRODUCT_RANGES, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -27,7 +27,7 @@ const LOOKUP = 1 << 30
 const AGGREGATE = SHEET_OP | LOOKUP, ARGC_BITS = 5
 const INDEX = AGGREGATE | CELLS, XLOOKUP = AGGREGATE | QUALIFIED
 const PRODUCT = AGGREGATE | CELLS | QUALIFIED
-const ROUNDING = AGGREGATE | ROWS
+const ROUNDING = AGGREGATE | ROWS, SUMMARY = AGGREGATE | COLUMNS
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2
 // The target table is independent of scalar storage. Use two 64-slot
 // bands below the expression stack, private to the current call frame.
@@ -106,13 +106,14 @@ export class Excel implements Adapter {
         if (!row || row > ROWS_MAX || !col || col > COLS_MAX) s.fail('Protection', 'coordinate')
         const id = this.locate(cellKey(i, row, col), 0)
         if (this.flags[id]) s.fail('Protection', 'duplicate cell')
-        const raw = input.uint(), state = (raw & ~(DATE_CELL | FORMATTED_TEXT)) >>> 0
-        this.formats[id] = raw & (DATE_CELL | FORMATTED_TEXT)
+        const raw = input.uint(), state = (raw & ~(DATE_CELL | FORMATTED_TEXT | WRITTEN_TEXT)) >>> 0
+        this.formats[id] = raw & (DATE_CELL | FORMATTED_TEXT | WRITTEN_TEXT)
         if (state > 2) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
         this.cells[this.materialized++] = id
         this.extend(i, row, col)
         const value = input.value()
+        if ((raw & WRITTEN_TEXT) && (state !== 0 || typeof value !== 'string')) s.fail('Protection', 'cell state')
         if ((this.formats[id] & DATE_CELL) && typeof value === 'number') v.worksheetDate(value, 0)
         if (typeof value === 'string') v.string(FIRST + id, value, 0)
         else if (typeof value === 'boolean') v.put(FIRST + id, Kind.Boolean, Number(value), 0)
@@ -406,14 +407,17 @@ export class Excel implements Adapter {
         this.dest[id] = rounding
         return ROUNDING
       }
-      if (fn === 'sumproduct' || fn === 'sum') {
+      const summary = summaryKinds.findIndex(each => each === fn)
+      if (summary >= 0 || fn === 'sumproduct' || fn === 'sum') {
         if (!worksheetFunction(root)) return 0
         let argc = 0
         for (let a = s.b[id]; a; a = s.next[a]) argc++
-        if (fn === 'sum' ? argc !== 1 : argc < 2 || argc > MAX_PRODUCT_RANGES) return 0
+        if (summary >= 0) {
+          if (!argc || argc > MAX_SUMMARY_RANGES) return 0
+        } else if (fn === 'sum' ? argc !== 1 : argc < 2 || argc > MAX_PRODUCT_RANGES) return 0
         for (let a = s.b[id]; a; a = s.next[a]) if (!rangeArgument(a)) return 0
-        this.dest[id] = argc
-        return PRODUCT
+        this.dest[id] = summary >= 0 ? (summary << ARGC_BITS) | argc : argc
+        return summary >= 0 ? SUMMARY : PRODUCT
       }
       const kind = aggregateKinds.findIndex(each => each === fn)
       if (kind >= 0) {
@@ -511,7 +515,7 @@ export class Excel implements Adapter {
       const result = worksheetRound(s, t, roundingKinds[this.dest[id]], value, v.number(slot + 1, t))
       return v.put(slot, Kind.Double, result, t)
     }
-    if (op === AGGREGATE || op === PRODUCT) return this.aggregate(id, slot, t, op === PRODUCT)
+    if (op === AGGREGATE || op === PRODUCT || op === SUMMARY) return this.aggregate(id, slot, t, op)
     if (op === INDEX || op === XLOOKUP) return this.selectValue(op, this.dest[id], slot, t)
     if (op & SHEET_OP) {
       let sheet = this.active
@@ -700,22 +704,37 @@ export class Excel implements Adapter {
 
   // Each operand has its own slot. A range left only its rectangle there, so
   // the cells are read now, after every argument has been evaluated.
-  private aggregate(id: number, slot: number, t: number, product: boolean) {
+  private aggregate(id: number, slot: number, t: number, op: number) {
     const { s, v, target } = this, packed = this.dest[id]
     const kind = aggregateKinds[packed >> ARGC_BITS], argc = packed & ((1 << ARGC_BITS) - 1)
     // A bound range has no scalar value, so anything else here has no target.
     for (let arg = 0; arg < argc; arg++)
-      if ((product || aggregateRange(kind, arg)) && v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+      if ((op !== AGGREGATE || aggregateRange(kind, arg)) && v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
     const cols = (arg: number) => target[(slot + arg) * 5 + 4] - target[(slot + arg) * 5 + 2] + 1
     const rows = (arg: number) => target[(slot + arg) * 5 + 3] - target[(slot + arg) * 5 + 1] + 1
-    const read = (arg: number, index: number) => {
+    const cell = (arg: number, index: number) => {
       const at = (slot + arg) * 5, width = cols(arg)
       const hit = this.locate(cellKey(target[at], target[at + 1] + Math.floor(index / width), target[at + 2] + index % width), t)
       if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
-      if (this.formats[hit] & DATE_CELL) s.fail('Unsupported', product ? 'product date' : 'aggregate type', t)
-      return product ? v.number(FIRST + hit, t) : this.plain(FIRST + hit, 'aggregate type', t)
+      if (this.formats[hit] & DATE_CELL)
+        s.fail('Unsupported', op === SUMMARY ? 'summary date' : op === PRODUCT ? 'product date' : 'aggregate type', t)
+      return FIRST + hit
     }
-    if (product) return v.put(slot, Kind.Double, sumProduct(s, t, argc, rows, cols, read), t)
+    if (op === SUMMARY) {
+      const result = summarize(s, t, summaryKinds[packed >> ARGC_BITS], argc, rows, cols, (i, j) => {
+        const at = cell(i, j), type = v.type[at]
+        // Excel may coerce a newly entered string to a number or formula.
+        // Only already-saved text is unambiguously safe to skip.
+        if (type === Kind.String && (this.flags[at - FIRST] === 4 || (this.formats[at - FIRST] & WRITTEN_TEXT)))
+          s.fail('Unsupported', 'summary text', t)
+        if (type === Kind.Empty || type === Kind.String || type === Kind.Boolean) return undefined
+        return v.number(at, t)
+      })
+      return v.put(slot, Kind.Double, result, t)
+    }
+    if (op === PRODUCT)
+      return v.put(slot, Kind.Double, sumProduct(s, t, argc, rows, cols, (i, j) => v.number(cell(i, j), t)), t)
+    const read = (i: number, j: number) => this.plain(cell(i, j), 'aggregate type', t)
     const result = aggregate(s, t, kind, argc, rows, cols, arg => this.plain(slot + arg, 'aggregate criterion', t), read)
     v.put(slot, (result | 0) === result ? Kind.Long : Kind.Double, result, t)
   }

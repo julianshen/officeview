@@ -10,17 +10,21 @@ import {
   isTableColumn,
   isTableName,
   MAX_PRODUCT_RANGES,
+  MAX_SUMMARY_RANGES,
   parseCriterion,
   roundingKinds,
+  summaryKinds,
   validAggregateArity,
   type AggregateKind,
   type RoundingKind,
+  type SummaryKind,
   type Value,
 } from '../../worker/vba/wire'
 import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
 
 export type Op =
   | { kind: 'number'; value: number }
+  | { kind: 'ignored' }
   | { kind: 'lookupText'; value: string; cell?: Address }
   | { kind: 'ref'; index: number }
   | { kind: 'range'; first: Address; last: Address }
@@ -29,6 +33,7 @@ export type Op =
   | { kind: 'index'; argc: 2 | 3 }
   | { kind: 'xlookup'; fallback?: number }
   | { kind: 'sumproduct'; argc: number }
+  | { kind: 'summary'; fn: SummaryKind; argc: number }
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
   | { kind: 'rounding'; fn: RoundingKind }
   | { kind: 'call'; name: string; module: number; argc: number }
@@ -47,7 +52,7 @@ export interface Chain {
   tableInputs?: TableInput[]
 }
 
-export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean }
+export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean; writtenText?: boolean }
 export type NamedRange = { first: Address; last: Address }
 
 const MAX_DEPTH = 32
@@ -223,7 +228,7 @@ export function planChain(
     ops: Op[],
     depth: number,
     containingSheet: number,
-    use: KeyUse | 'numericRange' | 'textRange' = 'scalar',
+    use: KeyUse | 'numericRange' | 'textRange' | 'summaryRange' = 'scalar',
   ): void {
     const k = cellKey(cell)
     if (visiting.has(k)) unsupported('formula cycle')
@@ -237,26 +242,32 @@ export function planChain(
       pushOp(ops, { kind: 'ref', index: existing })
       return
     }
-    if (!info) unsupported('missing input')
+    if (!info && use !== 'summaryRange') unsupported('missing input')
     // Formula precedents ignore stale cached errors because they are recomputed.
-    if (info.formula !== undefined) {
+    if (info?.formula !== undefined) {
       const index = planFormulaCell(cell, info.formula, depth + 1)
       pushOp(ops, { kind: 'ref', index })
       return
     }
-    if (info.error) unsupported('error input')
-    if (info.value === null) unsupported('blank input')
+    if (info?.error) unsupported('error input')
+    if (use === 'summaryRange' && info?.writtenText) unsupported('summary text')
+    const value = info ? info.value : null
+    const ignored = use === 'summaryRange' && (value === null || typeof value === 'string' || typeof value === 'boolean')
+    if (value === null && !ignored) unsupported('blank input')
     const key = use === 'lookupKey' || use === 'criterion'
-    if (use === 'textRange' || (key && typeof info.value === 'string')) {
-      if (info.date) unsupported('date cell')
-      if (typeof info.value !== 'string' || !isLookupText(info.value)) unsupported('lookup text')
+    if (ignored) {
+      // Position only. The contents never leave the planner.
+      pushOp(ops, { kind: 'ignored' })
+    } else if (use === 'textRange' || (key && typeof value === 'string')) {
+      if (info?.date) unsupported('date cell')
+      if (typeof value !== 'string' || !isLookupText(value)) unsupported('lookup text')
       // Range addresses are disclosed by the enclosing Range operation.
       pushOp(ops, key
-        ? { kind: 'lookupText', value: info.value, cell: { ...cell } }
-        : { kind: 'lookupText', value: info.value })
+        ? { kind: 'lookupText', value, cell: { ...cell } }
+        : { kind: 'lookupText', value })
     } else {
-      if (typeof info.value !== 'number' || !Number.isFinite(info.value)) unsupported('non-numeric input')
-      pushOp(ops, { kind: 'number', value: info.value })
+      if (typeof value !== 'number' || !Number.isFinite(value)) unsupported('non-numeric input')
+      pushOp(ops, { kind: 'number', value })
     }
     // A remote formula can also read local leaves on that remote sheet.
     if ((cell.sheet !== containingSheet || cell.sheet !== target.sheet) && !externalInputKeys.has(k)) {
@@ -589,7 +600,7 @@ export function planChain(
     function parseRangeArg(
       depth: number,
       vector?: 'MATCH' | 'XLOOKUP',
-      textMode?: 'all' | 'firstCol' | 'auto',
+      mode?: 'all' | 'firstCol' | 'auto' | 'summary',
       expectedShape?: { height: number; width: number },
       owner: string = vector ?? 'aggregate',
     ): { height: number; width: number; kind: 'number' | 'text' } {
@@ -597,7 +608,7 @@ export function planChain(
       const height = r1 - r0 + 1
       const width = c1 - c0 + 1
       if (vector && height > 1 && width > 1) unsupported(`${vector} vector`)
-      if (textMode === 'firstCol' && width < 2) unsupported('VLOOKUP column')
+      if (mode === 'firstCol' && width < 2) unsupported('VLOOKUP column')
       if (expectedShape && (height !== expectedShape.height || width !== expectedShape.width)) {
         unsupported(`${owner} dimensions`)
       }
@@ -605,8 +616,8 @@ export function planChain(
       if (area > chainLimits.rangeCells) limit('range cells')
       if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
 
-      let resolvedMode = textMode
-      if (textMode === 'auto') {
+      let resolvedMode = mode
+      if (mode === 'auto') {
         const firstCell = { sheet: targetSheet, row: r0, col: c0 }
         const firstInfo = readCell(firstCell)
         const isPlainText = !visiting.has(cellKey(firstCell)) &&
@@ -620,7 +631,8 @@ export function planChain(
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const text = resolvedMode === 'all' || (resolvedMode === 'firstCol' && c === c0)
-          emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet, text ? 'textRange' : 'numericRange')
+          emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet,
+            text ? 'textRange' : resolvedMode === 'summary' ? 'summaryRange' : 'numericRange')
         }
       }
       pushOp(ops, {
@@ -812,23 +824,30 @@ export function planChain(
       pushOp(ops, op)
     }
 
-    function parseSumproduct(depth: number): void {
+    // One or more plain ranges. SUMPRODUCT needs them all to have one shape.
+    function parseRangeList(fn: 'sumproduct' | SummaryKind, depth: number): void {
       // '(' already consumed.
       if (depth > MAX_DEPTH) limit('recursion depth')
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
-      if (peek() === ')') unsupported('SUMPRODUCT arguments')
+      const owner = fn.toUpperCase()
+      if (peek() === ')') unsupported(`${owner} arguments`)
+      const max = fn === 'sumproduct' ? MAX_PRODUCT_RANGES : MAX_SUMMARY_RANGES
       let argc = 0
       let shape: { height: number; width: number } | undefined
       while (true) {
-        if (++argc > MAX_PRODUCT_RANGES) unsupported('SUMPRODUCT arguments')
+        if (++argc > max) unsupported(`${owner} arguments`)
         const ch = peek()
         if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
-        const range = parseRangeArg(depth, undefined, undefined, shape, 'SUMPRODUCT')
-        shape ??= range
+        if (fn === 'sumproduct') {
+          const range = parseRangeArg(depth, undefined, undefined, shape, owner)
+          shape ??= range
+        } else {
+          parseRangeArg(depth, undefined, 'summary')
+        }
         // parseRangeArg stops only at ',' or ')'.
         if (src[pos++] === ')') break
       }
-      pushOp(ops, { kind: 'sumproduct', argc })
+      pushOp(ops, fn === 'sumproduct' ? { kind: fn, argc } : { kind: 'summary', fn, argc })
     }
 
     // The worker checks the digits, because they can depend on other results.
@@ -896,7 +915,7 @@ export function planChain(
         return
       }
       if (upper === 'SUMPRODUCT') {
-        parseSumproduct(depth)
+        parseRangeList('sumproduct', depth)
         return
       }
       if (upper === 'INDEX') {
@@ -907,6 +926,11 @@ export function planChain(
       const rounding = roundingKinds.find(fn => fn === lower)
       if (rounding) {
         parseRounding(rounding, depth)
+        return
+      }
+      const summary = summaryKinds.find(fn => fn === lower)
+      if (summary) {
+        parseRangeList(summary, depth)
         return
       }
       const plain = PREFIXED_FUNCTION_RE.exec(lower)?.[1] ?? lower

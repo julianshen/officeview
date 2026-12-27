@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'B23' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23' | 'F24'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'B23' | 'B24' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23' | 'F24' | 'F25'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -993,6 +993,40 @@ const roundingChainInput = (amount: number, digits: number): Cells => ({
   A2: amount, B2: digits, C2: -1, D2: -1, E2: -1, F2: -1, G2: -99, H2: 7,
 })
 
+const summaryButton: Workflow = {
+  workflow: 'B24', entry: 'PostStats', target: { button: 'Post stats' }, formulas: { F2: 'B2*2' },
+  source: lines(
+    'Sub PostStats()',
+    'Range("B2").Value2 = WorksheetFunction.Average(Range("A2:A5"))',
+    'Range("C2").Value2 = WorksheetFunction.Min(Range("A2:A5"))',
+    'Range("D2").Value2 = WorksheetFunction.Max(Range("A2:A5"))',
+    'Range("E2").Value2 = WorksheetFunction.Count(Range("A2:A5"))',
+    'End Sub',
+  ),
+}
+const summaryInput = (amounts: readonly (number | string | undefined)[]): Cells => ({
+  A1: 'Amount', B1: 'Average', C1: 'Minimum', D1: 'Maximum', E1: 'Count', F1: 'Double', G1: 'Batch',
+  ...Object.fromEntries(amounts.flatMap((value, index) => value === undefined ? [] : [['A' + (index + 2), value]])),
+  B2: -1, C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
+const summaryChain: Workflow = {
+  workflow: 'F25', entry: 'Report', target: { cell: 'F2' },
+  formulas: {
+    B2: 'AVERAGE(A2:A5)', C2: 'MIN(A2:A5)', D2: 'MAX(A2:A5)', E2: 'COUNT(A2:A5)',
+    F2: 'Report(B2,C2,D2,E2)', G2: 'F2*2',
+  },
+  source: lines(
+    'Function Report(ByVal mean As Double, ByVal low As Double, ByVal high As Double, ByVal qty As Double) As Double',
+    'Report = mean + high - low + qty',
+    'End Function',
+  ),
+}
+const summaryChainInput = (amounts: readonly (number | string | undefined)[]): Cells => ({
+  ...summaryInput(amounts),
+  F1: 'Report', G1: 'Double', H1: 'Batch', F2: -1, G2: -99, H2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -1266,6 +1300,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(roundingChain, 'credit', roundingChainInput(-12.341, 2), { C2: -12.34, D2: -12.35, E2: -12.34, F2: -12.35 }),
   define(roundingChain, 'tens', roundingChainInput(125, -1), { C2: 130, D2: 130, E2: 120, F2: 140 }),
   define(roundingChain, 'zero', roundingChainInput(0, 2), { C2: 0, D2: 0, E2: 0, F2: 0 }),
+
+  define(summaryButton, 'ordinary', summaryInput([10, 20, 30, 40]), { B2: 25, C2: 10, D2: 40, E2: 4 }),
+  define(summaryButton, 'credits', summaryInput([-10, -20, -30, -40]), { B2: -25, C2: -40, D2: -10, E2: 4 }),
+  define(summaryButton, 'sparse', summaryInput([0, undefined, 'pending', 10]), { B2: 5, C2: 0, D2: 10, E2: 2 }),
+  define(summaryButton, 'fractional', summaryInput([1.25, 2.75, 0, 2]), { B2: 1.5, C2: 0, D2: 2.75, E2: 4 }),
+
+  define(summaryChain, 'ordinary', summaryChainInput([10, 20, 30, 40]), { B2: 25, C2: 10, D2: 40, E2: 4, F2: 59 }),
+  define(summaryChain, 'credits', summaryChainInput([-10, -20, -30, -40]), { B2: -25, C2: -40, D2: -10, E2: 4, F2: 9 }),
+  define(summaryChain, 'sparse', summaryChainInput([0, undefined, 'pending', 10]), { B2: 5, C2: 0, D2: 10, E2: 2, F2: 17 }),
+  define(summaryChain, 'fractional', summaryChainInput([1.25, 2.75, 0, 2]), { B2: 1.5, C2: 0, D2: 2.75, E2: 4, F2: 8.25 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

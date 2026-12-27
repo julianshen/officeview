@@ -4,10 +4,11 @@
 export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
-// v3 requires text-format evidence for Find, including newly written cells.
-export const VERSION = 3
+// v4 requires explicit evidence of text written by Subs in earlier runs.
+export const VERSION = 4
 export const DATE_CELL = 4
 export const FORMATTED_TEXT = 8
+export const WRITTEN_TEXT = 16 // text from an earlier Sub, without Excel entry coercion
 export const DEFAULT_FORMATTED_TEXT = 1 << 16 // active-sheet word, outside the sheet index
 
 // Shared spelling rules for static Excel names. Never reinterpret a cell
@@ -27,11 +28,14 @@ export function isTableColumn(name: string) {
 
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
+export const summaryKinds = ['average', 'min', 'max', 'count'] as const
+export type SummaryKind = typeof summaryKinds[number]
+export const MAX_SUMMARY_RANGES = 30
 export const roundingKinds = ['round', 'roundup', 'rounddown'] as const
 export type RoundingKind = typeof roundingKinds[number]
 export const MAX_PRODUCT_RANGES = 30
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding }
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding, Summary, Ignored }
 
 // Exact identifier lookup only. Do not trim, parse numbers, or give wildcard
 // and escape characters any meaning. ASCII also bounds encoded bytes.
