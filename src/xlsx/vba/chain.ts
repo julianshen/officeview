@@ -1,3 +1,4 @@
+import { worksheetLiteral } from '../../core/worksheetMath'
 import type { Address } from './overlay'
 import {
   aggregateKinds,
@@ -394,7 +395,8 @@ export function planChain(
       if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER || (value === 0 && NONZERO_DIGIT_RE.test(raw))) {
         unsupported('numeric precision')
       }
-      return value
+      // Check the supplied magnitude before truncating the significand.
+      return worksheetLiteral(raw)
     }
 
     function parseImmediateToken(): string {

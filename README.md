@@ -1258,6 +1258,8 @@ Use two numeric arguments. The number of places must be an integer from −15 to
 
 In reviewed formula chains, a final ungrouped addition or subtraction can cancel a tiny floating-point remainder. For example, `(0.1+0.2)-0.3` returns zero. Parentheses around the entire subtraction preserve the remainder. Calculated cells retain full binary64 precision for later references and for view-only results. A cell displaying 0.3 can hold 0.30000000000000004. See the [Excel comparison](validation/vba-native/2026-12-27/V3.md) for examples and limits.
 
+Ordinary workbook recalculation also keeps intermediate binary64 values. The public formula result and displayed cell model retain 15 significant digits. Both calculation paths shorten typed decimal constants to 15 significant digits, apply worksheet rounding rules and compare numeric criteria at 15 digits. Exact lookups still compare the underlying numbers. For example, when A1 contains `0.1+0.2`, `COUNTIF(A1,0.3)` counts one match while `MATCH(0.3,A1:A1,0)` finds none. See the [Excel controls](validation/vba-native/2026-12-27/V4.md).
+
 **Weighted averages.** With prices in A2:A5 and quantities in B2:B5, this button calculates the order total and the average price per unit. A zero quantity contributes nothing. If quantities sum to zero, the division cancels both writes.
 
 ```vb

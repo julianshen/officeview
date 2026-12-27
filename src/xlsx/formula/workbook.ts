@@ -174,6 +174,52 @@ interface DocSpillState {
   }
 }
 const docSpillStates = new WeakMap<XlsxDocument, DocSpillState>()
+/** The binary64 result a cell handed to its readers, beside the 15-significant-digit value it published.
+ * A partial recompute does not recalculate every formula cell, so a reader it does recalculate needs the raw result
+ * of a cell an earlier pass computed; without it the two passes would disagree. The record answers only for the cell
+ * as that pass left it: same document, same formula, same published value. Anything else (an edit, a formula
+ * replaced or removed, another document sharing the cell object) reads the cell as it stands. A snapshot of the
+ * cell carries the record that was current when it was taken, and restoring the snapshot reinstates exactly that. */
+// Keeping a single cell alive must not retain its entire workbook.
+const documentTokens = new WeakMap<XlsxDocument, symbol>()
+function documentToken(doc: XlsxDocument): symbol {
+  let token = documentTokens.get(doc)
+  if (!token) {
+    token = Symbol()
+    documentTokens.set(doc, token)
+  }
+  return token
+}
+interface RawFormulaResult { owner: symbol; raw: number; published: number; formula: string | undefined; shared: XlsxCell['sharedFormula'] }
+const rawFormulaResults = new WeakMap<XlsxCell, RawFormulaResult>()
+const snapshotRawResults = new WeakMap<CellContent, RawFormulaResult>()
+
+function recordRawFormulaResult(doc: XlsxDocument, cell: XlsxCell, raw: EvaluationValue): void {
+  const published = cell.value
+  if (typeof raw === 'number' && typeof published === 'number' && !Object.is(raw, published)) {
+    rawFormulaResults.set(cell, { owner: documentToken(doc), raw, published, formula: cell.formula, shared: cell.sharedFormula })
+  } else rawFormulaResults.delete(cell)
+}
+
+/** The record that still describes the cell as it stands, whichever document asks. */
+function currentRawRecord(cell: XlsxCell): RawFormulaResult | undefined {
+  const entry = rawFormulaResults.get(cell)
+  if (!entry) return undefined
+  const current = Object.is(cell.value, entry.published) && cell.valueIsError !== true &&
+    cell.formula === entry.formula && cell.sharedFormula === entry.shared
+  return current ? entry : undefined
+}
+
+function rawFormulaResult(doc: XlsxDocument, cell: XlsxCell): number | undefined {
+  const entry = currentRawRecord(cell)
+  return entry && entry.owner === documentTokens.get(doc) ? entry.raw : undefined
+}
+
+function reinstateRawRecord(cell: XlsxCell, entry: RawFormulaResult | undefined): void {
+  if (entry) rawFormulaResults.set(cell, entry)
+  else rawFormulaResults.delete(cell)
+}
+
 const liveFormulaSnapshots = new WeakMap<XlsxDocument, Map<string, { cell: XlsxCell; content: CellContent }>>()
 /** The saved state of one worksheet position a dependent recompute's spill work wrote or cleared (Ruling S3-AL): the
  * row and cell objects there before it first touched the position (absent: there was none), the cell's content, and
@@ -248,6 +294,8 @@ function snapshotCell(cell: XlsxCell): CellContent {
   void _ref
   void _col
   void _row
+  const raw = currentRawRecord(cell)
+  if (raw) snapshotRawResults.set(rest, raw)
   return rest
 }
 
@@ -256,6 +304,7 @@ function restoreCell(cell: XlsxCell, snap: CellContent): void {
     if (key !== 'ref' && key !== 'col' && key !== 'row') delete (cell as unknown as Record<string, unknown>)[key]
   }
   Object.assign(cell, snap)
+  reinstateRawRecord(cell, snapshotRawResults.get(snap))
 }
 
 /** True when the cell still holds EXACTLY the content we wrote (no user edit). */
@@ -1394,7 +1443,7 @@ function evaluateWorkbookFormulasInternal(
    * carrying heightPt/customHeight are never removed. */
   const createdRows: CreatedRowRecord[] = []
   /** Pre-recalculation cache of each owner anchor, for arbitration rollback. */
-  const prePublishCache = new Map<string, { value: string | number | boolean | null; valueIsError: boolean | undefined }>()
+  const prePublishCache = new Map<string, { value: string | number | boolean | null; valueIsError: boolean | undefined; raw: RawFormulaResult | undefined }>()
   const eligibleSaved = new Map<XlsxCell, ReturnType<typeof savedSpillFollowers>[number]>()
   const savedByAnchor = new Map<XlsxCell, Array<ReturnType<typeof savedSpillFollowers>[number]>>()
   for(const record of savedSpillFollowers(doc)){
@@ -1538,8 +1587,9 @@ function evaluateWorkbookFormulasInternal(
     // later cleanup restores it instead of destroying its formatting.
     const original = existingCell ? (eligibleSaved.has(existingCell) ? blankSavedContent(existingCell) : snapshotCell(existingCell)) : undefined
     const cell = ensureCell(sheet, address.col, address.row)
-    const normalized = typeof value === 'number' ? round15(value) : value
-    const primitive = isEvaluationError(normalized) ? normalized.code : normalized
+    // A follower publishes 15 significant digits and hands its readers the matrix element itself, as its anchor does.
+    const published = typeof value === 'number' ? round15(value) : value
+    const primitive = isEvaluationError(published) ? published.code : published
     cell.value = primitive
     cell.valueIsError = valueIsError
     cell.hasCachedValue = true
@@ -1548,7 +1598,8 @@ function evaluateWorkbookFormulasInternal(
     const key = makeCellKey(name, address.col, address.row)
     cellMap.set(key, cell)
     cellSheets.set(key, name)
-    memo.set(key, normalized)
+    recordRawFormulaResult(doc, cell, value)
+    memo.set(key, value === 0 ? published : value)
     generatedList.push({ key, sheet, cell, ownerKey, written: snapshotCell(cell), ...(original ? { original } : {}) })
   }
 
@@ -1583,7 +1634,8 @@ function evaluateWorkbookFormulasInternal(
     if (cell && cache) {
       cell.value = cache.value
       cell.valueIsError = cache.valueIsError
-      memo.set(anchorKey, isFormulaError(cache.value) && cache.valueIsError !== false ? formulaError(cache.value) : cache.value)
+      reinstateRawRecord(cell, cache.raw)
+      memo.set(anchorKey, isFormulaError(cache.value) && cache.valueIsError !== false ? formulaError(cache.value) : rawFormulaResult(doc, cell) ?? cache.value)
       return
     }
     if (cell) {
@@ -1663,11 +1715,11 @@ function evaluateWorkbookFormulasInternal(
   }
   // Phase 2: snapshot every recalculated cell's shipped cache so a cohort with
   // an untrusted seed can be left byte-for-byte as it arrived (never a guessed 0).
-  const iterationSnapshot = new Map<string, { value: XlsxCell['value']; valueIsError: boolean | undefined; hasCachedValue: boolean | undefined }>()
+  const iterationSnapshot = new Map<string, { value: XlsxCell['value']; valueIsError: boolean | undefined; hasCachedValue: boolean | undefined; raw: RawFormulaResult | undefined }>()
   if (policy.iterate) {
     for (const key of formulas.keys()) {
       const snapshot = cellMap.get(key)!
-      iterationSnapshot.set(key, { value: snapshot.value, valueIsError: snapshot.valueIsError, hasCachedValue: snapshot.hasCachedValue })
+      iterationSnapshot.set(key, { value: snapshot.value, valueIsError: snapshot.valueIsError, hasCachedValue: snapshot.hasCachedValue, raw: currentRawRecord(snapshot) })
     }
   }
   for (const [key, ast] of formulas) {
@@ -1737,6 +1789,7 @@ function evaluateWorkbookFormulasInternal(
   let currentFrame: Frame | undefined
   /** Phase 2 iteration state: true while a bounded in-place pass is in flight. */
   let iterating = false
+  let cyclicKeys: ReadonlySet<string> | undefined
   /** Current in-pass value of every cohort cell (seed → updated in place). */
   const iterValues = new Map<string, EvaluationValue>()
   /** Actual dependency edges of the cell currently being iterated (per pass). */
@@ -1829,7 +1882,7 @@ function evaluateWorkbookFormulasInternal(
       // Parsed cells explicitly distinguish errors and strings. Legacy hand-built
       // models retain their previous canonical-error-string convention for all cells.
       const error = cell.valueIsError ?? isFormulaError(cell.value)
-      const value = error && isFormulaError(cell.value) ? formulaError(cell.value) : cell.value
+      const value = error && isFormulaError(cell.value) ? formulaError(cell.value) : rawFormulaResult(doc, cell) ?? cell.value
       memo.set(key, value)
       recordDependency(key)
       return value
@@ -2004,7 +2057,7 @@ function evaluateWorkbookFormulasInternal(
       frame.unsupportedFeatures.add(preGate)
       return formulaError('#NAME?')
     }
-    if (cell.hasCachedValue) prePublishCache.set(ownerKey, { value: cell.value, valueIsError: cell.valueIsError })
+    if (cell.hasCachedValue) prePublishCache.set(ownerKey, { value: cell.value, valueIsError: cell.valueIsError, raw: currentRawRecord(cell) })
     ctx.mode = 'array'
     ctx.nodeValues = frame.modeStores.array.nodeValues
     ctx.flatArgs = frame.modeStores.array.flatArgs
@@ -2201,7 +2254,7 @@ function evaluateWorkbookFormulasInternal(
         const retainedForDependents = typeof prevValue === 'string' &&
           legacyErrorFlag && isFormulaError(prevValue)
           ? formulaError(prevValue)
-          : (prevValue as EvaluationValue)
+          : rawFormulaResult(doc, cell) ?? (prevValue as EvaluationValue)
         memo.set(frame.key, retainedForDependents)
         frames.pop()
         activeStack.pop()
@@ -2237,15 +2290,19 @@ function evaluateWorkbookFormulasInternal(
         ctx.unsupportedFeatures = parentFrame ? parentFrame.unsupportedFeatures : frame.unsupportedFeatures
         continue
       }
-      // Scalar formula results return 0 for blank/empty results (native) and
-      // normalize BEFORE memoization so dependents and the model agree; truly
-      // absent INPUT cells keep null. Stored cell values carry Excel's
-      // 15-significant-digit precision (single normalization at this boundary).
+      // A blank/empty scalar formula result is 0 (native); truly absent INPUT
+      // cells keep null. The stored cell value carries Excel's
+      // 15-significant-digit precision; formulas that read this cell get the
+      // binary64 result itself, as Excel hands it on (V4 precision probes).
+      // Only cycle members iterate at convergence precision. Downstream
+      // readers must agree with a partial pass that excludes the cycle.
       if (value === null || value === undefined) value = 0
-      const finalValue = typeof value === 'number' ? round15(value) : value
-      cell.value = finalValue === 0 ? 0 : publicFormulaValue(finalValue)
-      cell.valueIsError = isEvaluationError(finalValue)
+      const published = typeof value === 'number' ? round15(value) : value
+      const finalValue = typeof value === 'number' && value !== 0 && !cyclicKeys?.has(frame.key) ? value : published
+      cell.value = published === 0 ? 0 : publicFormulaValue(published)
+      cell.valueIsError = isEvaluationError(published)
       cell.hasCachedValue = true
+      recordRawFormulaResult(doc, cell, finalValue)
       memo.set(frame.key, finalValue)
       frames.pop()
       activeStack.pop()
@@ -2309,6 +2366,7 @@ function evaluateWorkbookFormulasInternal(
   function iterationSnapshotMemo(key: string): EvaluationValue {
     const snap = iterationSnapshot.get(key)
     if (!snap) return null
+    if (snap.raw && snap.raw.owner === documentTokens.get(doc)) return snap.raw.raw
     return isFormulaError(snap.value) && snap.valueIsError !== false ? formulaError(snap.value) : snap.value
   }
 
@@ -2319,6 +2377,7 @@ function evaluateWorkbookFormulasInternal(
     cell.value = snap.value
     cell.valueIsError = snap.valueIsError
     cell.hasCachedValue = snap.hasCachedValue
+    reinstateRawRecord(cell, snap.raw)
     // Keep reads consistent for any cohort cell that still references it without
     // scheduling the retained cell for re-evaluation.
     memo.set(key, iterationSnapshotMemo(key))
@@ -2469,9 +2528,12 @@ function evaluateWorkbookFormulasInternal(
       lastDeps.set(key, new Set(deps ? [...deps] : []))
     }
 
+    cyclicKeys = cyclic
     iterating = true
     for (const key of order) {
-      const seed = iterationSeed(key)!
+      // Retain raw seeds for downstream references without changing the
+      // precision used to decide convergence of a cycle.
+      const seed = cyclic.has(key) ? iterationSeed(key)! : iterationSnapshotMemo(key)
       iterValues.set(key, seed)
       memo.set(key, seed)
     }
@@ -2497,6 +2559,7 @@ function evaluateWorkbookFormulasInternal(
       return maxChange
     }, () => dependencyChanged)
     iterating = false
+    cyclicKeys = undefined
     iterValues.clear()
 
     if (dependencyChanged) {

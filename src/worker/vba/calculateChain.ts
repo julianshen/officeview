@@ -1,3 +1,4 @@
+import { finalSum } from '../../core/worksheetMath'
 import { aggregate, summarize, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { interpret, type Effects } from './machine'
@@ -14,20 +15,7 @@ const TEXT_BASE = 35000
 // Calculate only a host-approved formula closure. No addresses, workbook
 // adapter, messages or mutable sheet data cross this entry point.
 export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire) {
-  // Excel for Mac 16.118.1 cancels residuals strictly below eight
-  // binary64 steps at the left operand's exponent. Read the bits directly
-  // because log2 can round up just below a power of two. Only an ungrouped
-  // final + or - gets this treatment, never arithmetic inside a call.
   const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
-  function finalSum(left: number, right: number) {
-    const sum = left + right
-    if (!left || !right || (left < 0) === (right < 0)) return sum
-    scratch.setFloat64(0, left)
-    const exponent = (scratch.getUint16(0) >>> 4) & 0x7ff
-    if (!exponent) return sum // no evidence for subnormal operands
-    return Math.abs(sum) < 2 ** (exponent - 1023 - 52 + 3) ? 0 : sum
-  }
-
   const count = input.uint()
   if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
   const ends = s.words(count), used = s.words(count)
@@ -343,8 +331,8 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       else {
         const right = stack[--top], left = stack[top - 1]
         switch (op) {
-          case ChainOp.FinalAdd: stack[top - 1] = finalSum(left, right); break
-          case ChainOp.FinalSubtract: stack[top - 1] = finalSum(left, -right); break
+          case ChainOp.FinalAdd: stack[top - 1] = finalSum(left, right, scratch); break
+          case ChainOp.FinalSubtract: stack[top - 1] = finalSum(left, -right, scratch); break
           case ChainOp.Add: stack[top - 1] = left + right; break
           case ChainOp.Subtract: stack[top - 1] = left - right; break
           case ChainOp.Multiply: stack[top - 1] = left * right; break

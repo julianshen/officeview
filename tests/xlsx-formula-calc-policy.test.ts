@@ -468,6 +468,18 @@ describe('C4 phase 2 shipping RED — cache7 cap and cross-row order', () => {
     return doc.sheets[0]!.rows.flatMap(r => r.cells).find(c => c.ref === ref)!
   }
 
+  it('preserves raw references downstream of an iterative cell', () => {
+    const doc = docOf([
+      cachedFormula('A1', 0, 0, 'A1+1', 7),
+      cachedFormula('B1', 1, 0, 'A1*0.01+0.2', 0),
+      cachedFormula('C1', 2, 0, '(B1-0.3)*100000000000000000', 0),
+    ], { calc: calc('auto', { iterate: true, iterateCount: 3, iterateDelta: 0 }) })
+    evaluateWorkbookFormulas(doc, { forceRecalc: true })
+    expect(cellOf(doc, 'A1').value).toBe(10)
+    expect(cellOf(doc, 'B1').value).toBe(0.3)
+    expect(cellOf(doc, 'C1').value).toBe(5.55111512312578)
+  })
+
   it('cache7 cap3: A1=A1+1 seed7 / B1=A1*2 → 10/20, next force recalculates from the prior result → 13/26', () => {
     const doc = docOf([
       cachedFormula('A1', 0, 0, 'A1+1', 7),

@@ -1,9 +1,12 @@
+import { comparisonNumber } from '../../core/worksheetMath'
 import type { Syntax } from './syntax'
 import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, type SummaryKind, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
 
 type Scalar = number | string
 type Criterion = NonNullable<ReturnType<typeof parseCriterion>>
 
+// Conditions compare 15 significant digits of the input and the criterion, as
+// Excel does. The caller normalizes a numeric criterion once. Results stay raw.
 function matches(s: Syntax, t: number, input: Scalar, { op, value }: Criterion) {
   if (typeof input === 'string') {
     s.spend(t, Math.ceil(input.length / 16))
@@ -11,6 +14,7 @@ function matches(s: Syntax, t: number, input: Scalar, { op, value }: Criterion) 
     return (input.toLowerCase() === value) === (op === '=')
   }
   if (typeof value !== 'number' || !Number.isFinite(input)) return s.fail('Unsupported', 'aggregate type', t)
+  input = comparisonNumber(input)
   switch (op) {
     case '=': return input === value
     case '<>': return input !== value
@@ -48,6 +52,7 @@ export function aggregate(s: Syntax, t: number, kind: AggregateKind, argc: numbe
       const raw = criterion(i)
       s.spend(t, typeof raw === 'string' ? 1 + Math.ceil(raw.length / 16) : 1)
       const test = parseCriterion(raw) ?? s.fail('Unsupported', 'aggregate criterion', t)
+      if (typeof test.value === 'number') test.value = comparisonNumber(test.value)
       for (let j = 0; j < size; j++) {
         s.spend(t)
         if (!matches(s, t, read(i - 1, j), test)) excluded[j] = 1

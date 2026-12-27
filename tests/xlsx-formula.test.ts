@@ -1271,7 +1271,7 @@ describe('xlsx formula evaluator', () => {
     expect(evaluateFormula('TRIM("a\u00A0b")')).toBe('a\u00A0b')
 
     // 6. INT precision guard
-    expect(evaluateFormula('INT(1.999999999999999)')).toBe(1) // native: INT truncates the actual value
+    expect(evaluateFormula('INT(1.999999999999999)')).toBe(1) // Excel stores the literal as 1.99999999999999
     expect(evaluateFormula('INT(2.1)')).toBe(2)
 
     // 7. Explicit omitted arguments participate as 0 in aggregates (native

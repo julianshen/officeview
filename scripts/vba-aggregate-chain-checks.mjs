@@ -25,6 +25,28 @@ export async function aggregateChainChecks(check) {
   await run([...amounts, n(5), [12, 3, 2]], 1)
   // Numeric formula precedents in both criterion and sum positions.
   await test([[n(2), id], [...rect(1, 2, 4), ref(0), ...rect(1, ref(0), 8), sumIf]], [2, 2])
+  // Conditions compare 15 significant digits on both sides. Excel 16.118.1
+  // counts 0.1+0.2 as 0.3 and 4.35*100 as 435, but returns raw amounts.
+  const third = [n(0.1), n(0.2), [3]], product = [n(4.35), n(100), [5]]
+  const a1 = 0.30000000000000004, a2 = 434.99999999999994
+  for (const [criterion, count] of [[n(0.3), 1], [n(a1), 1], [text('0.3'), 1], [text('<>0.3'), 0],
+    [text('>0.3'), 0], [text('<=0.3'), 1]])
+    await test([third, [...rect(1, ref(0)), criterion, countIf, id]], [a1, count])
+  for (const [criterion, count] of [[n(435), 1], [text('=435'), 1], [text('<435'), 0], [text('>=435'), 1]])
+    await test([product, [...rect(1, ref(0)), criterion, countIf, id]], [a2, count])
+  await test([third, [...rect(1, 0.3, 0.4), ref(0), countIf, id]], [a1, 1])
+  await test([third, product, [...rect(1, ref(0)), n(0.3), ...rect(1, ref(1)), sumIf, id]], [a1, a2, a2])
+  for (const kind of [2, 5, 6, 7])
+    await test([third, product, [...rect(1, ref(1)), ...rect(1, ref(0)), n(0.3), [12, kind, 3], id]], [a1, a2, a2])
+  for (const kind of [0, 4])
+    await test([product, [...rect(1, ref(0)), n(435), [12, kind, 2], id]], [a2, a2])
+  // Extrema compare returned values raw, even when both match one criterion.
+  for (const [kind, value] of [[6, a2], [7, 435]])
+    await run([...rect(1, 435, a2), ...rect(1, 435, a2), n(435), [12, kind, 3]], value)
+  await run([...rect(1, 2 - 1e-15, 1.99999999999999), n(2), countIf], 1)
+  await run([...rect(1, Number.MAX_VALUE), text('>0'), countIf], 1)
+  // An exact lookup of the same cell stays raw.
+  await test([third, [n(0.3), ...rect(1, ref(0)), [9], id]], 'MacroRuntimeError (lookup not found')
   // The second aggregate must not inherit the first one's exclusion mask.
   await run([...positive, countIf, ...amounts, text('<=0'), countIf, [3]], 4)
   const pairs = count => Array.from({ length: count }, () => north).flat()

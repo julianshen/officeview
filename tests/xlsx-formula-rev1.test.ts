@@ -174,7 +174,7 @@ describe('REV1-5: canonical-error shared masters translate/evaluate as real erro
   }
 })
 
-describe('REV1-6: INT over nested aggregates keeps native 1 (no intermediate pre-rounding)', () => {
+describe('REV1-6: INT over nested aggregates keeps native 1 for the shortened literal', () => {
   for (const chain of [
     'INT(1.999999999999999/1)',
     'INT(SUM(1.999999999999999))',

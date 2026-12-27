@@ -200,7 +200,8 @@ export function formatFormula(node: AstNode): string {
           ? `(${formatFormula(node.right)})`
           : formatFormula(node.right)
 
-      return `${leftStr}${node.op}${rightStr}`
+      const text = `${leftStr}${node.op}${rightStr}`
+      return node.grouped ? `(${text})` : text
     }
     case 'call': {
       const argsStr = node.args.map(formatFormula).join(',')
@@ -361,8 +362,7 @@ export function translateAst(node: AstNode, dCol: number, dRow: number): AstNode
       }
     case 'binary':
       return {
-        type: 'binary',
-        op: node.op,
+        ...node,
         left: translateAst(node.left, dCol, dRow),
         right: translateAst(node.right, dCol, dRow),
       }
