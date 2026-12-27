@@ -17,12 +17,14 @@
 - **No visible change without `locale` or `messages`:** same text, same DOM attributes, same loading order. Existing tests change only where this plan names them.
 - **Main file:** `dist/index.js` stays at or below **42,800 B** by `bun scripts/eager-budget.ts`. A trial of this exact design measured **42,715 B**. If the real change does not fit, stop and ask the owner.
 - **All growth of `dist/index.js` happens in this stage.** Later stages may not add to it.
+- **`say.ts`, `fmt.ts` and `en/core.ts` stay imported by `src/render/paint.ts`.** That places them in the up-front file the page shares with the worker. Without that import they move into `index.js`, which then measures 43,147 B. This is why Task 2 changes painting first.
 - **React-free:** `say.ts`, `fmt.ts`, `types.ts`, `en/*`, `locales/*` and `load.ts` never import React. `src/render/paint.ts` reaches the first three, and the worker and server use it.
 - **`lang`** goes on interface elements only: never on the theme root, never above a `<canvas>`.
 - `Error.message`, console text and diagnostics callbacks stay in English, unchanged.
 - In English, a reader sees exactly today's message, with no general line added.
 - A sentence is always one message. Never join translated pieces.
 - No comment explains away a shortcut; fix the cause.
+- Commit messages end with the attribution line of whoever writes the commit, as elsewhere in this repository.
 - Commit by path: `git commit -F <msgfile> -- <paths>`. Never `-a`, amend or force-push. Push only when the owner says so.
 
 ## Review Focus
@@ -88,14 +90,14 @@ Work on a new branch from `origin/main` in its own worktree, with this plan and 
 - [ ] **Step 1:** Set `env: { OV_MODULE_MAP: '1' }` on that step only. After it add the steps "Main bundle size" (`bun scripts/eager-budget.ts`) and "Main bundle contents" (`bun scripts/check-eager.ts`). The limit stays 42,300.
 - [ ] **Step 2:** Confirm that no release workflow sets `OV_MODULE_MAP`: `grep -rn OV_MODULE_MAP .github`. Expected: only `ci.yml`. The flag writes `dist/.module-map.json` (281 KB), which must not be published.
 - [ ] **Step 3:** Run `OV_MODULE_MAP=1 bun run build && bun scripts/eager-budget.ts && bun scripts/check-eager.ts`. Expected: `42292`, then `eager graph ok`.
-- [ ] **Step 4:** Commit: `ci: check the main bundle's size and contents`.
+- [ ] **Step 4:** Commit: `ci: check the main bundle's size and contents`. With the owner's go-ahead, send this task as its own small pull request, since CI's number decides whether the margin below is real.
 
 The compressed size depends on the compressor: Node gives 41,942 for the same file. Read the number CI prints on the
 first push. If it is above 42,292, tell the owner before relying on the 85 B left under 42,800.
 
-### Task 2: Messages, lookup and formatting, without React
+### Task 2: Messages, lookup and formatting, used first by painting
 
-**Files:** Create `src/i18n/types.ts`, `fmt.ts`, `say.ts`, `en/core.ts`, `en/errors.ts`. Test `tests/i18n-say.test.ts`.
+**Files:** Create `src/i18n/types.ts`, `fmt.ts`, `say.ts`, `en/core.ts`, `en/errors.ts`. Modify `src/render/paint.ts:165-210,237,539`. Test `tests/i18n-say.test.ts`.
 
 **Interfaces, produced:**
 
@@ -123,6 +125,9 @@ export function fmt(locale: string): Fmt
 // say.ts
 export const EN: TextSource                                    // { table: {}, f: fmt('en-US') }, no tag
 export function say<A extends Area>(s: TextSource | undefined, area: A): T<A>   // undefined = still loading → ''
+// paint.ts
+interface PaintOptions { text?: () => TextSource | undefined }   // read at each paint; absent = English, undefined = blank
+export function sheetPaintable(sheet, assets, watermark?, text?: PaintOptions['text']): Paintable
 ```
 
 `core` and `errors` hold the keys and English in the table above. `core.macros` is the exported constant `MACRO_NOTICE`,
@@ -154,12 +159,15 @@ it('formats for the language', () => {
 it('nothing here imports React', () => {
   for (const f of ['say', 'fmt', 'en/core', 'en/errors']) expect(readFileSync(`src/i18n/${f}.ts`, 'utf8')).not.toMatch(/from ['"]react/)
 })
+// A sheet over the export limits, painted on a context that records fillText:
+'paints the refusal in English without text'      // today's three lines exactly; this is the server's path
+'paints the refusal from text(), read each time'  // undefined → three blanks; then a source with a table → that table's lines
 ```
 
 - [ ] **Step 2:** `bunx vitest run tests/i18n-say.test.ts`. Expected: FAIL, modules missing.
 - [ ] **Step 3:** Implement. `Intl.ListFormat` is not in the project's ES2020 `lib`; give it a local type in `fmt.ts` rather than changing `tsconfig.json`.
-- [ ] **Step 4:** The test and `bunx tsc --noEmit` pass.
-- [ ] **Step 5:** Commit: `feat(i18n): message lookup and formatting`.
+- [ ] **Step 4:** The test, `bunx tsc --noEmit`, `bun run typecheck:server` and `cd server && bun test sheet-open` (it covers the refusal page) pass. Build and run both bundle checks. Expected: about 42,287, still under today's 42,300.
+- [ ] **Step 5:** Commit: `feat(i18n): message lookup, formatting and the painted notice`.
 
 ### Task 3: Glossary, tag mapping and the eight tables
 
@@ -188,7 +196,7 @@ it.each([
 ])('%s is %s', (tag, want) => { expect(resolveLocale(tag)).toBe(want) })
 
 // One sample per message with arguments; the mapped type makes a missing one a type error. Values stay under 1,000,
-// so no separator hides them.
+// so no separator hides them. FnKeys = the keys of ViewerMessages whose value is a function.
 const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
   'core.page': { w: 816, h: 999 }, 'core.tooLarge': { name: 'Data' }, 'errors.open': { detail: 'DETAIL' },
   'errors.notOffice': { raw: 'RAW' }, 'errors.damaged': { raw: 'RAW' }, 'errors.openDocument': { kind: 'spreadsheet' },
@@ -243,11 +251,17 @@ Errors raised inside the main file are recognised by their wording, not by an id
 - [ ] **Step 1: Write the failing tests.** Each case makes `loadOfficeFile` really fail, so changing an English message breaks the test instead of silently losing the translation.
 
 ```ts
-const cases = { /* name → [source, id]; build zips with JSZip */
+// Local helpers: zip(files) builds one with JSZip; half(b) is its first half; cfbHeader(n) is n zero bytes after
+// d0 cf 11 e0 a1 b1 1a e1; contentTypesOnly(type) is a zip holding only [Content_Types].xml, naming that main part;
+// oversizedContentTypes() is a zip whose [Content_Types].xml inflates past 4 MiB. DAMAGED is the notice's English text;
+// `de` is the default export of locales/de.ts.
+const cases = { // name → [source, id]
   'random bytes': [new Uint8Array([1, 2, 3, 4, 5]), 'errors.notOffice'],
+  'the same as a Blob': [new Blob([new Uint8Array([1, 2, 3, 4, 5])]), 'errors.notOffice'],
+  'the same as a download': [new Response(new Uint8Array([1, 2, 3, 4, 5])), 'errors.notOffice'],
   'empty file': [new Uint8Array(), 'errors.notOffice'],
   'half a docx': [half(await buildDocx([{ runs: [{ text: 'x' }] }])), 'errors.notOffice'],
-  'password or old .doc': [cfbHeader(1024), 'errors.notOffice'],                 // d0 cf 11 e0 a1 b1 1a e1
+  'password or old .doc': [cfbHeader(1024), 'errors.notOffice'],
   'docx without its main part': [contentTypesOnly('wordprocessingml.document'), 'errors.damaged'],
   'broken XML': [zip({ '[Content_Types].xml': '<Types' }), 'errors.damaged'],
   'a zip that is not Office': [zip({ 'a.txt': 'a' }), 'errors.unknownFile'],
@@ -354,8 +368,8 @@ there is nothing yet. `over` is read at lookup and never triggers a load.
 - [ ] **Step 2:** Run it. Expected: FAIL. `locale` is unknown and nothing is translated.
 - [ ] **Step 3:** Implement. In `tests/macro-source.test.tsx` lines 64 and 72, `getByRole('button', { name: 'Macros' })` becomes `await ui.findByRole(…)`, since the button now loads on demand.
 - [ ] **Step 4:** Add `/src\/i18n\/(?!(?:say|fmt|react|en\/core)\.ts(?:$|\?))/` to `EAGER_FORBIDDEN`. In `ui-eager-graph.test.ts` pin that `load.ts`, `useText.ts`, `en/errors.ts` and `locales/de.ts` are forbidden, and the four named files are not.
-- [ ] **Step 5:** Set `EAGER_BUDGET = 42800`. Replace the comment's paragraph on the current size with what this stage added and why it cannot load on demand, and correct "Node-zlib": the script runs under Bun, whose result differs.
-- [ ] **Step 6:** Run `bunx tsc --noEmit`, the new test, `tests/macro-*.test.tsx`, `tests/ui-*.test.ts*`, `tests/paged-toolbar.test.tsx` and `tests/sheet-chunk-load-failure.test.tsx`; then the build and both bundle checks. Expected: all pass, at or below 42,715.
+- [ ] **Step 5:** Set `EAGER_BUDGET = 42800`. Replace the comment's paragraph on the current size with what this stage added, why it cannot load on demand, and that `say.ts`, `fmt.ts` and `en/core.ts` count here if `paint.ts` stops importing them. Correct "Node-zlib": the script runs under Bun, whose result differs.
+- [ ] **Step 6:** Run `bunx tsc --noEmit`, the new test, `tests/macro-*.test.tsx`, `tests/ui-*.test.ts*`, `tests/paged-toolbar.test.tsx` and `tests/sheet-chunk-load-failure.test.tsx`; then the build and both bundle checks. Expected: all pass, at or below 42,800.
 - [ ] **Step 7:** Commit: `feat(i18n): locale and messages on OfficeDoc`.
 
 ### Task 6: `<OfficeFile>` and `useOfficeFile`
@@ -388,14 +402,15 @@ there is nothing yet. `over` is read at lookup and never triggers a load.
 
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the new test, `tests/office-file-stream.test.tsx`, `tests/officefile-handle.test.tsx` and `tests/macro-notice*.test.tsx`, then the build and both bundle checks. Expected: pass, at or below 42,800 (the trial's 42,715 included this).
+- [ ] **Step 4:** Run the new test, `tests/office-file-stream.test.tsx`, `tests/officefile-handle.test.tsx` and `tests/macro-notice*.test.tsx`, then the build and both bundle checks. Expected: pass, at or below 42,800.
 - [ ] **Step 5:** Commit: `feat(i18n): file errors and load notices in the reader's language`.
 
-### Task 7: The painted "too large" page, and the slideshow start
+### Task 7: Hand the text to painting and to the slideshow
 
-**Files:** Modify `src/render/paint.ts:165-210,237,539`, `src/components/present.ts:167`, `src/components/OfficeDoc.tsx` (`PageCanvas`, `present`, both `getPaintables` calls). Test `tests/i18n-paint.test.tsx`.
+**Files:** Modify `src/components/OfficeDoc.tsx` (`PageCanvas`, `present`, both `getPaintables` calls), `src/components/present.ts:167`. Test `tests/i18n-paint.test.tsx`.
 
-**Interfaces, produced:** `PaintOptions.text?: () => TextSource | undefined`, read at each paint (absent = English, `undefined` = blank while loading); `sheetPaintable(sheet, assets, watermark?, text?)`; `PresentRequest.text?: TextSource`, which `startPresent` already hands on with the rest of the request. Stage 4 reads it.
+**Interfaces, consumed:** `PaintOptions.text` (Task 2).
+**Produced:** `PresentRequest.text?: TextSource`, which `startPresent` already hands on with the rest of the request. Stage 4 reads it.
 
 - `OfficeDoc` passes a function over a ref, so a language change never lays the document out again.
 - `PageCanvas` repaints when `useContext(TextContext)?.table` changes. It must not depend on the whole source: that is new on every render with inline `messages`.
@@ -404,8 +419,7 @@ there is nothing yet. `over` is read at lookup and never triggers a load.
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-'paints the refusal in English without text'            // a recording context gets today's three lines exactly (the server's path)
-'paints the refusal in German, and again when the language arrives'   // blank, then German; getPaintables called once
+'repaints the refusal when the language arrives'        // blank, then German; getPaintables called once
 'inline messages do not repaint pages'                  // 5 rerenders with a fresh literal: the paint count is unchanged
 'a show that cannot load says so in German'             // showLoader rejects; the notice is German, the rejection's message is English
 'the show receives the text it started with'            // showLoader's runShow mock gets text.tag 'de'
@@ -413,8 +427,8 @@ there is nothing yet. `over` is read at lookup and never triggers a load.
 
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the new test, `tests/slideshow-present.test.tsx` and `tests/paged-present-button.test.tsx`; `bun run typecheck:server`; and the server tests that render sheets (`cd server && bun test sheet-fit sheet-corpus sheet-see`). Then the build and both bundle checks. Expected: pass, at or below 42,800.
-- [ ] **Step 5:** Commit: `feat(i18n): painted notice and slideshow start take the interface text`.
+- [ ] **Step 4:** Run the new test, `tests/slideshow-present.test.tsx` and `tests/paged-present-button.test.tsx`, then the build and both bundle checks. Expected: pass, about 42,715.
+- [ ] **Step 5:** Commit: `feat(i18n): pages and slideshows take the interface text`.
 
 ### Task 8: Interface fonts, and documents that never change
 
