@@ -25,8 +25,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [E10](2026-12-27-vba-conditional-aggregates.md) adds conditional totals and counts to procedures and reviewed chains.
 [E11](2026-12-27-vba-conditional-statistics.md) adds conditional averages, minimums and maximums to both workflows.
 [E12](2026-12-27-vba-index-xlookup.md) adds numeric INDEX and exact XLOOKUP to buttons and formula chains.
-The synthetic corpus in `tests/helpers/vba-cases.ts` covers twenty-one button workflows (83 inputs)
-and twenty-two formula workflows (91 inputs). Each workbook has a fixed hash.
+[E13](2026-12-27-vba-sumproduct.md) adds SUMPRODUCT and weighted averages to both workflows.
+The synthetic corpus in `tests/helpers/vba-cases.ts` covers twenty-two button workflows (87 inputs)
+and twenty-three formula workflows (95 inputs). Each workbook has a fixed hash.
 Native Office comparison and release review are outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

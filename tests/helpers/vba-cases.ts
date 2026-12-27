@@ -13,7 +13,7 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22'
+  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23'
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
@@ -932,6 +932,38 @@ const finalPriceInput = (skus: [string, string, string, string], prices: [number
   G1: 'Final price', H1: 'Double', I1: 'Batch', G2: -1, H2: -99, I2: 7,
 })
 
+const weightedButton: Workflow = {
+  workflow: 'B22', entry: 'PostAverages', target: { button: 'Post averages' }, formulas: { E2: 'C2*2' },
+  source: lines(
+    'Sub PostAverages()',
+    'Range("C2").Value2 = WorksheetFunction.SumProduct(Range("A2:A5"), Range("B2:B5"))',
+    'Range("D2").Value2 = Range("C2").Value2 / WorksheetFunction.Sum(Range("B2:B5"))',
+    'End Sub',
+  ),
+}
+const weightedInput = (prices: [number, number, number, number], qtys: [number, number, number, number]): Cells => ({
+  A1: 'Price', B1: 'Qty', C1: 'Total', D1: 'Weighted average', E1: 'Double', F1: 'Batch',
+  A2: prices[0], A3: prices[1], A4: prices[2], A5: prices[3],
+  B2: qtys[0], B3: qtys[1], B4: qtys[2], B5: qtys[3],
+  C2: -1, D2: -1, E2: -99, F2: 7,
+})
+
+const weightedChain: Workflow = {
+  workflow: 'F23', entry: 'Settle', target: { cell: 'E2' },
+  formulas: { C2: 'SUMPRODUCT(A2:A5,B2:B5)', D2: 'C2/SUM(B2:B5)', E2: 'Settle(C2,D2)', F2: 'E2*2' },
+  source: lines(
+    'Function Settle(ByVal total As Currency, ByVal average As Currency) As Currency',
+    'Settle = total + average',
+    'End Function',
+  ),
+}
+const weightedChainInput = (prices: [number, number, number, number], qtys: [number, number, number, number]): Cells => ({
+  A1: 'Price', B1: 'Qty', C1: 'Total', D1: 'Weighted average', E1: 'Settled', F1: 'Double', G1: 'Batch',
+  A2: prices[0], A3: prices[1], A4: prices[2], A5: prices[3],
+  B2: qtys[0], B3: qtys[1], B4: qtys[2], B5: qtys[3],
+  C2: -1, D2: -1, E2: -1, F2: -99, G2: 7,
+})
+
 export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(shipping, 'code-a', order('A'), { B2: 'Ground' }),
   define(shipping, 'code-b', order('B'), { B2: 'Ground' }),
@@ -1185,6 +1217,16 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
     { E2: -5, F2: -1, G2: -4 }),
   define(finalPrice, 'no-discount', finalPriceInput(['SKU-1', 'SKU-2', 'SKU-3', 'SKU-4'], [10, 20, 30, 40], [1, 2, 3, 4], 'SKU-4'),
     { E2: 40, F2: 0, G2: 40 }),
+
+  define(weightedButton, 'ordinary', weightedInput([100, 50, 20, 10], [2, 3, 4, 1]), { C2: 440, D2: 44 }),
+  define(weightedButton, 'fractional', weightedInput([12.25, 8.5, 3.75, 2], [2, 1, 4, 3]), { C2: 54, D2: 5.4 }),
+  define(weightedButton, 'credits', weightedInput([10, -5, 30, 40], [2, 2, -1, 1]), { C2: 20, D2: 5 }),
+  define(weightedButton, 'zero-weight', weightedInput([10, 99, 5, 20], [0, 2, 0, 2]), { C2: 238, D2: 59.5 }),
+
+  define(weightedChain, 'ordinary', weightedChainInput([100, 50, 20, 10], [2, 3, 4, 1]), { C2: 440, D2: 44, E2: 484 }),
+  define(weightedChain, 'fractional', weightedChainInput([12.25, 8.5, 3.75, 2], [2, 1, 4, 3]), { C2: 54, D2: 5.4, E2: 59.4 }),
+  define(weightedChain, 'credits', weightedChainInput([10, -5, 30, 40], [2, 2, -1, 1]), { C2: 20, D2: 5, E2: 25 }),
+  define(weightedChain, 'zero-weight', weightedChainInput([10, 99, 5, 20], [0, 2, 0, 2]), { C2: 238, D2: 59.5, E2: 297.5 }),
 ])
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

@@ -15,7 +15,7 @@ export interface ProcedureChoice { index: number; name: string; fn: boolean; ran
 export interface Invocation { name: string; args: Value[]; cell?: Address }
 // Some built-ins supported by the reviewed chain are absent from the
 // general formula engine. Never offer those names as direct VBA calls.
-const builtin = (id: string) => Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
+const builtin = (id: string) => id === 'SUMPRODUCT' || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
   aggregateKinds.some(fn => fn.toUpperCase() === id)
 const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
 const size = (value: Value) => typeof value === 'string' ? new TextEncoder().encode(value).length : 8
@@ -208,7 +208,7 @@ export class WorkbookSnapshot {
     const vertical = spans('row'), horizontal = spans('col')
     const references = vertical.length <= horizontal.length ? vertical : horizontal
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
-    const aggregates = new Set<string>()
+    const aggregates = new Set<string>(), products = new Set<string>()
     let hasTextLookup = false, hasIndex = false
     const xlookups: { cell: string; fallback?: number }[] = []
     const functions = new Map<string, { module: number; name: string }>()
@@ -222,6 +222,7 @@ export class WorkbookSnapshot {
         if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
+      if (op.kind === 'sumproduct') products.add(address(cell))
       if (op.kind === 'index') hasIndex = true
       if (op.kind === 'xlookup') xlookups.push({ cell: address(cell), fallback: op.fallback })
       if (op.kind === 'aggregate') aggregates.add(op.fn.toUpperCase())
@@ -230,7 +231,7 @@ export class WorkbookSnapshot {
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
-      inputs: [...inputs], references, aggregates: [...aggregates], lookups: [...lookups], hasIndex, xlookups, hasTextLookup, textKeys: [...textKeys],
+      inputs: [...inputs], references, products: [...products], aggregates: [...aggregates], lookups: [...lookups], hasIndex, xlookups, hasTextLookup, textKeys: [...textKeys],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
         name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
@@ -250,6 +251,7 @@ export class WorkbookSnapshot {
                 break
               case 'match': w.write(ChainOp.Match); break
               case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
+              case 'sumproduct': w.write(ChainOp.SumProduct); w.write(op.argc); break
               case 'index': w.write(ChainOp.Index); w.write(op.argc); break
               case 'xlookup': w.write(ChainOp.XLookup); w.scalar(op.fallback ?? null); break
               case 'aggregate':

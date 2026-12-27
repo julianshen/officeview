@@ -249,6 +249,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {chain.hasIndex && <p>INDEX selects one numeric cell by position. An invalid position cancels the calculation.</p>}
           {chain.xlookups.map(({ cell, fallback }, i) => <p key={i}>XLOOKUP in {addressList([cell])} uses the first exact match.
             {fallback === undefined ? ' A missing key cancels the calculation.' : ' A missing key returns ' + fallback + '.'}</p>)}
+          {!!chain.products.length && <p>SUMPRODUCT in {addressList(chain.products)} multiplies corresponding values and adds the products.
+            Division by zero cancels the calculation.</p>}
           {!!chain.aggregates.length && <p>Conditional calculations use {chain.aggregates.join(', ')}.
             All conditions must match. {chain.aggregates.some(fn => fn.startsWith('AVERAGE'))
               ? 'An average with no matches cancels the calculation. Other conditional functions return zero for no matches.'

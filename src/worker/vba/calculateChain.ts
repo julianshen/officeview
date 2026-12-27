@@ -1,10 +1,10 @@
-import { aggregate } from './aggregate'
+import { aggregate, sumProduct } from './aggregate'
 import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { interpret, type Effects } from './machine'
 import { Program } from './program'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, chainLimits, ChainOp, isLookupText, parseCriterion, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, chainLimits, ChainOp, isLookupText, MAX_PRODUCT_RANGES, parseCriterion, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -52,7 +52,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.XLookup) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.SumProduct) s.fail('Unsupported', 'chain operator')
       code[n] = op
       if (op === ChainOp.LookupText) {
         const text = input.text(255)
@@ -109,6 +109,21 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
             if ((code[i] === ChainOp.LookupText) !== (text && keyCell)) s.fail('Unsupported', 'lookup type')
           }
         }
+      } else if (op === ChainOp.SumProduct) {
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const argc = input.uint()
+        if (!argc || argc > MAX_PRODUCT_RANGES) s.fail('Unsupported', 'product arguments')
+        if (depth < argc) s.fail('Unsupported', 'chain operands')
+        depth -= argc
+        const first = ranges[depth]
+        for (let i = 0; i < argc; i++) {
+          s.spend(0)
+          const tag = ranges[depth + i]
+          if (tag <= 0) s.fail('Unsupported', 'product operands')
+          if (arg[tag]) s.fail('Unsupported', 'expected number')
+          if (rows[tag] !== rows[first] || cols[tag] !== cols[first]) s.fail('Unsupported', 'product shape')
+        }
+        arg[n] = argc
       } else if (op === ChainOp.Index) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
         const argc = input.uint()
@@ -230,6 +245,12 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       else if (op === ChainOp.Match || op === ChainOp.VLookup) {
         const end = ranges[--top], width = cols[end]
         stack[top - 1] = exactLookup(s, 0, scalar(top - 1), rows[end] * width, width, arg[pc], i => element(end, i))
+      } else if (op === ChainOp.SumProduct) {
+        const argc = arg[pc], first = top - argc
+        stack[first] = sumProduct(s, 0, argc,
+          i => rows[ranges[first + i]], i => cols[ranges[first + i]],
+          (i, j) => element(ranges[first + i], j))
+        top = first + 1
       } else if (op === ChainOp.Index) {
         const first = top - arg[pc], end = ranges[first]
         stack[first] = indexValue(s, 0, rows[end], cols[end], stack[first + 1],

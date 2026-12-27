@@ -54,7 +54,7 @@ describe('worksheet chain consent and output validation', () => {
     expect(snapshot.reviewChain(target, result.overlay, choices).addresses).toEqual(plan.addresses)
   })
 
-  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup'])('never dispatches %s as a direct VBA call', async name => {
+  it.each(['MinIfs', 'MAXIFS', 'AverageIf', 'AverageIfs', 'Index', 'XLookup', 'SumProduct'])('never dispatches %s as a direct VBA call', async name => {
     const doc = await workbook()
     doc.sheets[0].rows[1].cells[4].formula = name + '(A2,B2,10)'
     expect(new WorkbookSnapshot(doc).formula(target, previous)).toBeUndefined()

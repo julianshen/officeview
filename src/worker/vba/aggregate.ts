@@ -1,5 +1,5 @@
 import type { Syntax } from './syntax'
-import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
+import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, MAX_PRODUCT_RANGES, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
 
 type Scalar = number | string
 type Criterion = NonNullable<ReturnType<typeof parseCriterion>>
@@ -71,4 +71,38 @@ export function aggregate(s: Syntax, t: number, kind: AggregateKind, argc: numbe
     return result / matchesFound
   }
   return result
+}
+
+// SUM over one rectangle is the one-factor case. Read in row-major order,
+// including factors after zero. Never materialize an intermediate array.
+export function sumProduct(s: Syntax, t: number, argc: number,
+  rows: (arg: number) => number, cols: (arg: number) => number,
+  read: (arg: number, index: number) => Scalar) {
+  if (!Number.isInteger(argc) || argc < 1 || argc > MAX_PRODUCT_RANGES)
+    s.fail('Unsupported', 'product arguments', t)
+  const height = rows(0), width = cols(0)
+  for (let i = 0; i < argc; i++) {
+    s.spend(t)
+    const h = rows(i), w = cols(i)
+    if (!Number.isInteger(h) || !Number.isInteger(w) || h < 1 || w < 1)
+      s.fail('Unsupported', 'product shape', t)
+    if (h > chainLimits.rangeCells || w > Math.floor(chainLimits.rangeCells / h))
+      s.fail('Limit', 'range elements', t)
+    if (h !== height || w !== width) s.fail('Unsupported', 'product shape', t)
+  }
+  let total = 0
+  for (let j = 0; j < height * width; j++) {
+    let product = 1
+    for (let i = 0; i < argc; i++) {
+      s.spend(t)
+      const value = read(i, j)
+      if (typeof value !== 'number' || !Number.isFinite(value)) return s.fail('Unsupported', 'expected number', t)
+      product *= value
+      if (!Number.isFinite(product)) s.fail('Runtime', 'overflow', t)
+    }
+    s.spend(t)
+    total += product
+    if (!Number.isFinite(total)) s.fail('Runtime', 'overflow', t)
+  }
+  return total
 }
