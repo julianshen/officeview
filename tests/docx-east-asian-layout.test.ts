@@ -377,3 +377,43 @@ it('the space a line-spacing multiple adds below a line may pass the bottom of t
   expect(await onPages(79)).toEqual([3, 1])
   expect(await onPages(77)).toEqual([2, 2])
 })
+
+describe('w:jc both: a line of Chinese text stretches between its characters', () => {
+  const both = '<w:jc w:val="both"/>'
+  const placed = (line: LineBox) => line.segs.map(s => [s.text, pt(s.penOffset ?? 0)])
+  const end = (line: LineBox) => { const last = line.segs[line.segs.length - 1]; return pt(last.penOffset! + last.widthPx) }
+
+  it('to the margin, but not on the last line', async () => {
+    const [first, last] = (await lay(p('一二三四，五六', both + off('overflowPunct')), 4))[0].lines
+    expect([placed(first), placed(last)]).toEqual([[['一', 0], ['二', 18], ['三', 36]], [['四，五六', 0]]])
+    expect(first.segs.map(s => [s.logical!.start, s.logical!.end])).toEqual([[0, 1], [1, 2], [2, 3]])
+  })
+
+  it('the gap beside Latin text is kept, and Latin words stay whole', async () => {
+    const [line] = (await lay(p('一二AB三四五六七', both), 6))[0].lines
+    expect(line.segs.map(s => s.text)).toEqual(['一', '二', 'AB', '三', '四'])
+    expect(end(line)).toBe(72)
+    const extra = pt(line.segs[1].gapBeforePx!)
+    expect(line.segs.slice(2).map(s => pt(s.gapBeforePx!))).toEqual([extra + 3, extra + 3, extra])
+    line.segs.slice(1).forEach((s, i) => expect(s.penOffset! - s.gapBeforePx!).toBeCloseTo(line.segs[i].penOffset! + line.segs[i].widthPx, 6))
+  })
+
+  it('with a mark past the margin the text before it ends there, also where the paragraph ends', async () => {
+    for (const sample of ['一二三四，五六', '一二三四，']) {
+      const [line] = (await lay(p(sample, both), 4.5))[0].lines
+      expect(placed(line)).toEqual([['一', 0], ['二', 14], ['三', 28], ['四', 42], ['，', 54]])
+    }
+  })
+
+  it('stretches at a space too, and leaves out the space the line ends with', async () => {
+    const [line] = (await lay(p('一 二三 四五六七', both), 4.5))[0].lines
+    expect(line.segs[line.segs.length - 1].text).not.toBe(' ')
+    expect(end(line)).toBe(54)
+  })
+
+  it('a line of Latin text stretches at its spaces, as before', async () => {
+    const [line] = (await lay(p('ab cd ef gh', both), 4.5))[0].lines
+    expect(line.segs.map(s => s.text)).toEqual(['ab', ' ', 'cd', ' ', 'ef', ' '])
+    expect(line.segs.some(s => s.gapBeforePx !== undefined)).toBe(false)
+  })
+})

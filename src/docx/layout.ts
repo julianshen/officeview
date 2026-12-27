@@ -55,7 +55,10 @@ export type MeasureFn = ((text: string, style: RunStyle) => number) & {
 }
 
 export interface Segment {
-  /** The gap set before this piece between East Asian text and a Latin letter or digit (`w:autoSpaceDE`, `DN`), px: already in `penOffset`. */
+  /**
+   * The space before this piece that no character makes, px, already in `penOffset`: the gap between East Asian text and
+   * a Latin letter or digit (`w:autoSpaceDE`, `DN`), and what a justified line of East Asian text adds.
+   */
   gapBeforePx?: number
   text: string
   run: DocxTextRun
@@ -722,6 +725,41 @@ function layoutParagraph(
     bottom: number
   }> = []
 
+  /**
+   * Readies the line for justification between its East Asian characters: cuts its pieces where one stands, drops the
+   * space the line ends with, and returns the pieces the line may stretch before. Undefined on a line without such
+   * text, which stretches at its spaces.
+   */
+  const splitForJustify = (): Set<Segment> | undefined => {
+    const isEastAsian = (unit: string | undefined): boolean => !!unit && isEastAsianBreakable(unit.codePointAt(0)!)
+    if (!segs.some(seg => !seg.math && eastAsianUnits(seg.text).some(isEastAsian))) return undefined
+    while (segs.length > 1 && segs[segs.length - 1].text === ' ' && !segs[segs.length - 1].math) width = segs.pop()!.penOffset ?? width
+    const split: Segment[] = [], stretched = new Set<Segment>()
+    let previous: string | undefined
+    for (const seg of segs) {
+      const units = seg.math ? [seg.text] : eastAsianUnits(seg.text)
+      const texts: string[] = []
+      units.forEach((unit, i) => {
+        if (i && !isEastAsian(unit) && !isEastAsian(units[i - 1])) texts[texts.length - 1] += unit
+        else texts.push(unit)
+      })
+      let pen = seg.penOffset ?? 0, start = seg.logical?.start ?? 0
+      texts.forEach((text, i) => {
+        const w = texts.length === 1 ? seg.widthPx : measure(text, seg.style)
+        const piece: Segment = texts.length === 1 ? seg : { ...seg, text, widthPx: w, penOffset: pen, gapBeforePx: i ? undefined : seg.gapBeforePx, ...(seg.logical ? { logical: { ...seg.logical, start, end: start + text.length } } : {}) }
+        const first = seg.math ? undefined : eastAsianUnits(text)[0]
+        // at a space, and between two characters when one of them is East Asian
+        if (previous === ' ' || (previous !== undefined && first !== ' ' && (isEastAsian(previous) || isEastAsian(first)))) stretched.add(piece)
+        previous = seg.math ? '' : eastAsianUnits(text).pop() ?? ''
+        split.push(piece)
+        pen += w
+        start += text.length
+      })
+    }
+    segs = split
+    return stretched
+  }
+
   const flush = (isParagraphEnd: boolean) => {
     // a line that holds nothing (an empty paragraph's) still keeps clear of floats
     refreshBand()
@@ -834,17 +872,23 @@ function layoutParagraph(
     // a mark in a piece of its own is told by the character before it, in the piece before
     const endingText = ending && (ending.text.length === 1 ? (segs[segs.length - 2]?.text ?? '') : '') + ending.text
     const hang = overflowPunct && ending && !ending.math && width > lineUsable && endsWithHangingMark(endingText)
-      ? Math.min(width - lineUsable, measure(ending.text.slice(-1), ending.style)) : 0
+      ? measure(ending.text.slice(-1), ending.style) : 0
+    // A line that a mark hangs from is full, so it stretches even where the paragraph ends (seen in a Word for Mac PDF).
+    const stretches = para.align === 'justify' && (!isParagraphEnd || hang > 0)
+    const stretched = stretches && !para.bidi && !paraLevels ? splitForJustify() : undefined
+    // the text before a hanging mark ends at the margin, and the mark follows it
+    if (hang > 0) stretched?.delete(segs[segs.length - 1])
     const set = width - hang
     const alignOffset =
       para.align === 'center' ? (lineUsable - set) / 2 : para.align === 'right' ? lineUsable - set : 0
     // Non-final justified lines expand EVERY gap. Images and text must resolve to
     // the SAME expanded pen, so neither can overlap the other.
-    const gaps = segs.reduce((n, s) => n + (s.text === ' ' ? 1 : 0), 0)
-    const extra = para.align === 'justify' && !isParagraphEnd && gaps > 0 ? (lineUsable - set) / gaps : 0
+    // A line of East Asian text also stretches between its characters.
+    const gaps = stretched ? stretched.size : segs.reduce((n, s) => n + (s.text === ' ' ? 1 : 0), 0)
+    const extra = stretches && gaps > 0 ? (lineUsable - set) / gaps : 0
     const gapsBefore = (offset: number): number => {
       let n = 0
-      for (const s of segs) if (s.text === ' ' && (s.penOffset ?? 0) < offset) n++
+      for (const s of segs) if (stretched ? stretched.has(s) && (s.penOffset ?? 0) <= offset : s.text === ' ' && (s.penOffset ?? 0) < offset) n++
       return n
     }
     const boxes = inlineImages.map((i) => ({
@@ -857,8 +901,12 @@ function layoutParagraph(
     if (extra !== 0) {
       let gapsSoFar = 0
       for (const seg of segs) {
+        if (stretched?.has(seg)) {
+          gapsSoFar++
+          seg.gapBeforePx = (seg.gapBeforePx ?? 0) + extra
+        }
         if (seg.penOffset !== undefined) seg.penOffset += extra * gapsSoFar
-        if (seg.text === ' ') {
+        if (!stretched && seg.text === ' ') {
           gapsSoFar++
           // a right-to-left line re-packs its pens below without the stretch: only a stretched gap records it
           if (extra > 0 && (!para.bidi || displayPlaced)) seg.justifyPx = extra
