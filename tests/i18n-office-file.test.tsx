@@ -1,5 +1,6 @@
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
+import { flushSync } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OfficeFile } from '../src/components/OfficeFile'
 import de from '../src/i18n/locales/de'
@@ -26,13 +27,13 @@ function held(): () => Promise<void> {
   textLoader.load = async () => { await gate; return realLoad() }
   return () => act(async () => { go(); await realLoad() })
 }
-/** Languages that arrive one at a time, when the test says so. */
-function gated(): Record<string, () => Promise<void>> {
-  const arrive: Record<string, () => Promise<void>> = {}
+/** Languages that arrive one at a time, when the test says so; `now` leaves the rendering to React. */
+function gated(): Record<string, (() => Promise<void>) & { now: () => void }> {
+  const arrive: ReturnType<typeof gated> = {}
   textLoader.load = async () => ({
     load: async (locale?: string) => {
       const loaded = await (await realLoad()).load(locale)
-      await new Promise<void>((ok) => { arrive[locale!] = () => act(async () => { ok() }) })
+      await new Promise<void>((ok) => { arrive[locale!] = Object.assign(() => act(async () => { ok() }), { now: ok }) })
       return loaded
     },
   }) as Awaited<ReturnType<typeof realLoad>>
@@ -140,6 +141,32 @@ describe('a file that does not open', () => {
   it.each([[undefined], ['de']])('says so when the failure is nothing at all, with the language %s', async (locale) => {
     const ui = render(<OfficeFile data={Promise.reject(undefined)} locale={locale} />)
     expect((await ui.findByRole('alert')).textContent).toContain('undefined')
+  })
+
+  it('says so when it fails just as the language arrives for the file before it', async () => {
+    const arrive = gated()
+    let open!: (data: ComponentProps<typeof OfficeFile>['data']) => void
+    function Host() {
+      const [data, set] = useState<ComponentProps<typeof OfficeFile>['data']>(junk)
+      open = set
+      return <OfficeFile data={data} locale="de" />
+    }
+    const ui = render(<Host />)
+    await waitFor(() => expect(arrive.de).toBeDefined())
+    const next = Promise.reject(new Error('gone'))
+    next.catch(() => {})
+    // Outside act, React leaves an effect's updates to the next task, as in a browser. Everything here happens before it.
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false)
+    try {
+      flushSync(() => open(next))
+      for (let i = 0; i < 20; i++) await null
+      const answer = arrive.de
+      delete arrive.de
+      answer.now()
+      await vi.waitFor(() => expect(arrive.de).toBeDefined())
+      arrive.de.now()
+      expect((await ui.findByRole('alert')).textContent).toBe((de['errors.open'] as (args: { detail: string }) => string)({ detail: 'gone' }))
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('says so when the host text itself fails', async () => {

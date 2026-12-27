@@ -113,9 +113,9 @@ export function useOfficeFile(
   const latest = useRef(options)
   latest.current = options
   const routeKey = source && oneShot(source) ? null : pagedRoute
-  // An error or notices whose text is still loading.
+  // An error or notices whose text is still loading. The next file's may be here before this one's text arrives.
   const [show, hold] = useState<(text?: Loaded | null) => void>()
-  useLanguage(show, show, options.locale, (x) => { show?.(x); if (x !== undefined) hold(undefined) })
+  useLanguage(show, show, options.locale, (x) => { show?.(x); if (x !== undefined) hold((now: typeof show) => now === show ? undefined : now) })
   useEffect(() => {
     let cancelled = false
     // No source: the previous cleanup released its document, so stop rendering it.
