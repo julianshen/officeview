@@ -5,7 +5,8 @@ import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
-import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { recognizesCurrency } from './currencyFormat'
+import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -33,6 +34,7 @@ const dated = (style: XlsxCell['style']) => !!style && (isDateNumberStyle({ numF
   isDateFormat(style.formatCode, 'all'))
 // Find compares displayed text. Withhold custom formats that can hide or
 // decorate text, even if a particular section might leave it unchanged.
+const currencyFormat = (style: XlsxCell['style']) => !!style && recognizesCurrency(style.numFmtId, style.formatCode)
 function textFormat(style: XlsxCell['style']) {
   if (!style) return false
   const code = style.formatCode
@@ -346,7 +348,7 @@ export class WorkbookSnapshot {
     const { sheets, tables } = this.combine(overlay)
     w.write(sheets.length)
     const fallback = this.doc.cellStyles?.[0]
-    w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0))
+    w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0))
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
       w.write(cells.size)
@@ -360,7 +362,9 @@ export class WorkbookSnapshot {
         w.write(change.row + 1)
         w.write(change.col + 1)
         // Admitted dates have no text decoration (at most a plain ;@).
-        const format = this.dates.has(id) ? DATE_CELL : textFormat(source?.style ?? fallback) ? FORMATTED_TEXT : 0
+        const style = source?.style ?? fallback
+        const format = this.dates.has(id) ? DATE_CELL :
+          (textFormat(style) ? FORMATTED_TEXT : 0) | (currencyFormat(style) ? CURRENCY_CELL : 0)
         const written = !state && overlay.has(id) && typeof change.value === 'string'
         w.write(state | format | (written ? WRITTEN_TEXT : 0))
         w.scalar(state === 2 ? null : change.value)
