@@ -1,11 +1,18 @@
 // Synthetic workbook. Only the dedicated worker receives a confirmed run.
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { chromium } from '@playwright/test'
 import { build } from 'vite'
 import './build-macro-worker.mjs'
+
+// Optional record of what the viewer displayed after each confirmed run. The
+// file must not exist yet and is written only when every check has passed.
+const observationsPath = process.env.OV_VBA_OBSERVATIONS
+if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
+const observations = []
 
 const worker = readFileSync('dist/officeview-vba.js')
 const [bundle] = await build({
@@ -18,7 +25,8 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div><script type="module" src="/app.js"></script>')
+    const observe = observationsPath ? '<script>window.__ovVbaObserve = true</script>' : ''
+    return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
   if (req.url === '/officeview-vba.js') {
@@ -229,16 +237,41 @@ try {
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
   assert.equal(workflows.length, 198)
+  // What the fixture page saw WorkbookSnapshot.view build, never the expectations.
+  const observedView = () => page.evaluate(() => window.__ovVbaView)
+  const seenSnapshots = new Set()
+  async function typedSheets(id, before) {
+    await page.waitForFunction(seq => window.__ovVbaView?.seq > seq && window.__ovVbaView.changed.length > 0, before)
+    const view = await observedView()
+    assert.equal(view.shown, id, id + ' observed while ' + view.shown + ' was shown')
+    assert.ok(!seenSnapshots.has(view.snapshot), id + ' reuses the workbook snapshot of an earlier case')
+    seenSnapshots.add(view.snapshot)
+    for (const { sheet, address } of view.changed) {
+      const values = view.sheets.find(s => s.name === sheet)?.values
+      assert.ok(values && Object.hasOwn(values, address), id + ' changed ' + sheet + '!' + address + ' is not in the built view')
+    }
+    for (const { name, values } of view.sheets) for (const [address, value] of Object.entries(values)) {
+      assert.ok(typeof value !== 'number' || (Number.isFinite(value) && !Object.is(value, -0)), id + ' ' + name + '!' + address + ' has no JSON form: ' + String(value))
+    }
+    return { changed: view.changed, sheets: view.sheets }
+  }
   async function checkCells(id, expected) {
     const cells = await grid.getByRole('gridcell').allTextContents()
+    const shown = {}
     for (const [address, value] of Object.entries(expected)) {
       const text = cells.find(s => s.startsWith(address + ', value '))
       const display = typeof value === 'boolean' ? String(value).toUpperCase() : String(value)
-      assert.equal(text?.split(', value ')[1]?.split(', ')[0], display, id + ' ' + address + ' ' + text)
+      const actual = text?.split(', value ')[1]?.split(', ')[0]
+      assert.equal(actual, display, id + ' ' + address + ' ' + text)
+      // The cell text is "<address>, value <text>", then "; original <address>"
+      // for a moved row. A value that itself holds ", " must not be recorded cut.
+      const whole = text.slice((address + ', value ').length).replace(/; original [A-Z]+[0-9]+$/, '')
+      if (observationsPath) assert.equal(whole, actual, id + ' ' + address + ' shows more than was compared: ' + text)
+      shown[address] = whole
     }
+    return shown
   }
-  for (const { id, entry, target, input, expected, lines } of workflows) {
-    const chain = !!lines || /^F(?:1[345789]|2[012345])-/.test(id)
+  for (const { id, inputSha256, entry, target, input, expected, lines, chain } of workflows) {
     await switchTo(id)
     await button('Choose a macro').waitFor()
     await cell(2).waitFor({ state: 'attached' })
@@ -340,6 +373,7 @@ try {
       else await menu.selectOption({ label: 'Book.' + entry })
       count++
     }
+    const viewsBefore = observationsPath ? (await observedView())?.seq ?? 0 : 0
     await confirm.click()
     try {
       await button('Reset to saved values').waitFor()
@@ -348,7 +382,8 @@ try {
       throw new Error(id + ' failed to apply: ' + status, { cause: error })
     }
     assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
-    await checkCells(id, expected)
+    const observation = { id, inputSha256, data: await checkCells(id, expected) }
+    if (observationsPath) Object.assign(observation, await typedSheets(id, viewsBefore))
     if (id === 'F17-ordinary') {
       // Recalculating C2, beside the table, must leave it available.
       await button('Review formula chain').click()
@@ -363,7 +398,7 @@ try {
     if (lines) {
       await page.getByRole('tab', { name: lines.name, exact: true }).click()
       await grid.getByRole('gridcell').filter({ hasText: 'B2, value 2' }).waitFor({ state: 'attached' })
-      await checkCells(id, lines.expected)
+      observation.lines = await checkCells(id, lines.expected)
     }
     await button('Reset to saved values').click()
     if (lines) {
@@ -373,10 +408,15 @@ try {
       await grid.getByRole('gridcell').filter({ hasText: 'C2, value -1' }).waitFor({ state: 'attached' })
     }
     await checkCells(id, input)
+    observations.push(observation)
     console.log('Verified', id)
   }
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
+  assert.equal(observations.length, workflows.length)
+  if (observationsPath) writeFileSync(observationsPath, JSON.stringify({
+    schema: 1, browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), cases: observations,
+  }) + '\n', { flag: 'wx' })
   console.log('Passed button, UDF, shape, Sub, reset, preflight cancellation, source change, opt-out, copy restrictions, signed, locked, automatic and original bytes')
 } catch (error) {
   console.error('macro status', await page?.getByLabel('Manual Excel macros').getByRole('status').allTextContents())
