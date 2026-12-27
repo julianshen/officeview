@@ -340,6 +340,14 @@ function tokenSourceText(token: Omit<Token, 'sourceStart'>): string {
   }
 }
 
+/**
+ * The part of a line's height that a multiple of single spacing adds below its text, px. Word lets it pass the bottom
+ * of the page: a line stands on the page where its text fits (seen in a Word for Mac PDF, issue #259).
+ */
+const spacingBelow = new WeakMap<LineBox, number>()
+/** Where a line's text ends: what must fit on the page. */
+const textBottomOf = (line: LineBox): number => line.yPx + line.heightPx - (spacingBelow.get(line) ?? 0)
+
 /** For a line ended by a line break: the source offset just after that break. */
 const lineBreakEnds = new WeakMap<LineBox, number>()
 
@@ -753,6 +761,7 @@ function layoutParagraph(
     const naturalAbove = Math.max(textTop, pictureHeight)
     const natural = naturalAbove + Math.max(textDescent, pictureDescent)
     let h: number
+    let below = 0
     // the baseline's depth below the line's top
     let above: number
     if (exact) {
@@ -771,7 +780,10 @@ function layoutParagraph(
       if (estimated) {
         // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
         h = Math.max(sizedSegs || inlineImages.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
-      } else h = Math.max(natural, (textTop + textDescent) * mult)
+      } else {
+        h = Math.max(natural, (textTop + textDescent) * mult)
+        below = (h - natural) * (1 - AUTO_EXTRA_ABOVE)
+      }
       above = naturalAbove + (h - natural) * AUTO_EXTRA_ABOVE
     }
     // A line holding an equation sits on one baseline shared with its text. The line keeps its text height (leading
@@ -884,6 +896,7 @@ function layoutParagraph(
       ...(boxes.length ? { inlineImages: boxes } : {}),
       baselinePx: y + above,
     })
+    if (below > 0) spacingBelow.set(lines[lines.length - 1], below)
     y += h
     // the original rule again: the paragraph as a whole is never shorter than the minimum
     if (rule === 'atLeast' && estimated) y = Math.max(y, startY + twipsToPx(para.lineSpacing!.value))
@@ -1722,9 +1735,12 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           /** Whether the row does not fit on the page when moved by `by`: below the body's bottom, or without room for its footnotes. */
           const rowOverflows = (row: number, by: number): boolean => {
             const end = rowStarts[row + 1] ?? laid.lines.length
-            let bottom = 0
-            for (let k = rowStarts[row]; k < end; k++) bottom = Math.max(bottom, laid.lines[k].yPx + laid.lines[k].heightPx)
-            if (bottom + by > bodyBottom()) return true
+            let bottom = 0, textBottom = 0
+            for (let k = rowStarts[row]; k < end; k++) {
+              bottom = Math.max(bottom, laid.lines[k].yPx + laid.lines[k].heightPx)
+              textBottom = Math.max(textBottom, textBottomOf(laid.lines[k]))
+            }
+            if (textBottom + by > bodyBottom()) return true
             const ids = flow ? footnoteIds(laid.lines.slice(rowStarts[row], end)) : []
             return ids.length > 0 && !flow!.fits(ids, bottom + by)
           }
@@ -1762,6 +1778,7 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
           let rowIds: number[] = []
           let rowEnd = 0
           let rowBottom = 0
+          let rowTextBottom = 0
           for (let i = 0; i < lines.length; i++) {
             const line = lines[i]
             // the pieces of one row beside a float (lines at the same top) roll onto the next page together
@@ -1772,13 +1789,17 @@ function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: 
                 shift = contentTop - line.yPx
               }
               rowBottom = line.yPx + line.heightPx
+              rowTextBottom = textBottomOf(line)
               rowEnd = i + 1
-              for (; rowEnd < lines.length && lines[rowEnd].yPx === line.yPx; rowEnd++) rowBottom = Math.max(rowBottom, lines[rowEnd].yPx + lines[rowEnd].heightPx)
+              for (; rowEnd < lines.length && lines[rowEnd].yPx === line.yPx; rowEnd++) {
+                rowBottom = Math.max(rowBottom, lines[rowEnd].yPx + lines[rowEnd].heightPx)
+                rowTextBottom = Math.max(rowTextBottom, textBottomOf(lines[rowEnd]))
+              }
               rowIds = flow ? footnoteIds(lines.slice(i, rowEnd)) : []
               // A line with references stays only with room for its notes (rules 3 and 5). The new page may start with
               // continued notes, so the row is checked again there; a page without footnote units takes it.
               // (the paragraph's own floating pictures are not content before it: its first line stays on a page it starts)
-              while (!(settled && i === 0) && (i === 0 ? hadAny : pageHasAny()) && (rowBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
+              while (!(settled && i === 0) && (i === 0 ? hadAny : pageHasAny()) && (rowTextBottom + shift > bodyBottom() || (rowIds.length > 0 && !flow!.fits(rowIds, rowBottom + shift)) || leavesLineAlone(i, shift))) {
                 commitPage()
                 shift = contentTop - line.yPx
                 if (!flow?.hasUnits()) break

@@ -368,3 +368,12 @@ describe('a run that names a font for each script (w:rFonts)', () => {
     expect((await lay(`<w:p>${run('中')}${run('1')}${run('文')}</w:p>`, 20, 600, undefined, edit))[0].lines[0].segs.map(s => pt(s.penOffset ?? 0))).toEqual([0, 12, 18])
   })
 })
+
+it('the space a line-spacing multiple adds below a line may pass the bottom of the page', async () => {
+  const body = Array.from({ length: 4 }, () => p('春天', '<w:spacing w:line="480" w:lineRule="auto"/>')).join('')
+  // PMingLiU 12 pt at two lines is 31.2 pt, half of it below the text: the text of three lines ends at 78 pt
+  const onPages = async (heightPt: number) => (await lay(body, 10, heightPt)).map(page => page.lines.length)
+  expect(await onPages(94)).toEqual([3, 1])
+  expect(await onPages(79)).toEqual([3, 1])
+  expect(await onPages(77)).toEqual([2, 2])
+})
