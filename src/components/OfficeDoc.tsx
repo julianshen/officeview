@@ -1133,14 +1133,14 @@ export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...pr
     controller: () => link.c ??= (remote ? import('./controller/remote').then((m) => m.createRemoteController(link.ref, host)) : import('./controller/sheet').then((m) => m.createSheetController(link.ref as RefObject<SheetBridge | null>, host))).catch((e) => { link.c = null; throw e }),
   }), [sheet, remote, link])
   const macros = !remote && macroNotice && !!document.macros?.length
-  const read = (macros || sheet && macroNotice) && projectReader(document)
+  const read = !remote && macroNotice && projectReader(document)
   const loading = <SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} say="core.sheetLoading" />
   // One tree with fixed places, so nothing below is mounted again when the text or the macro line changes.
   return <TextContext.Provider value={text}>
     {/* The page views' macro line (the sheet and remote views show their own): here, not in <OfficeFile>, so a
-        host that renders an already parsed document sees it too. */}
-    {macros && !sheet && <div role="status" data-officeview-notice="" data-officeview-macro-notice="" lang={text?.tag}>{say(text, core)('core.macros')}</div>}
-    {read && <Suspense><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
+        host that renders an already parsed document sees it too. It and the button keep their place while they load. */}
+    {macros && !sheet && <div role="status" data-officeview-notice="" data-officeview-macro-notice="" lang={text?.tag}>{say(text, core)('core.macros') || '\xa0'}</div>}
+    {read && <Suspense fallback={<button type="button" style={{ visibility: 'hidden' }}>M</button>}><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
     {remote ? <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
       : sheet ? <Suspense fallback={loading}>
         <InteractiveSheetDoc placeholder={loading} doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />

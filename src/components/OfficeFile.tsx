@@ -277,14 +277,12 @@ export const OfficeFile = forwardRef(function OfficeFile({
     void import('./fileName').then(({ fileNameFrom }) => current.current === source && setNamed((n) => keep && n?.source === source ? n : { source, name: fileNameFrom(from, disposition) }), () => {})
   }
   const state = useOfficeFile(data, {
+    ...rest,
     onProgress: (p) => setProgress(p),
     onProtection: (policy) => setHeaderPolicy({ source: data, policy }),
     onWatermark: (mark) => setHeaderMark({ source: data, mark }),
     onHeaders: (h, url) => name({ url }, h.get('content-disposition')),
-    interactiveSheets: rest.interactiveSheets,
     viewerWorker,
-    locale: rest.locale,
-    messages: rest.messages,
     ...(streamClient ? { streamClient } : {}),
     ...(streamFonts ? { streamFonts } : {}),
     ...(onStreamNotice ? { onStreamNotice } : {}),
