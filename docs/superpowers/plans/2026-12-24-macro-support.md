@@ -30,7 +30,9 @@ review build. [D1](https://github.com/julianshen/officeview/pull/222) adds block
 [E15](2026-12-27-vba-range-statistics.md) adds range averages, minima, maxima and numeric counts to both workflows.
 The synthetic corpus in `tests/helpers/vba-cases.ts` covers twenty-four button workflows (95 inputs)
 and twenty-five formula workflows (103 inputs). Each workbook has a fixed hash.
-Native Office comparison and release review are outstanding.
+[V1](../../../validation/vba-native/2026-12-27/REPORT.md) compares the worker with Excel for Mac 16.118.1.
+Of 44 worksheet formulas, 40 matched exactly, three differed and one differed beyond 15 significant digits.
+Four date analogues are reported separately. Arithmetic follow-up, native VBA comparison and release review remain outstanding.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**
