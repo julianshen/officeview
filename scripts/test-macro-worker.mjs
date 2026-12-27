@@ -1,3 +1,4 @@
+import { integerChecks } from './vba-integer-checks.mjs'
 import { summaryChainChecks } from './vba-summary-chain-checks.mjs'
 import { summarySubChecks } from './vba-summary-sub-checks.mjs'
 import { roundingChainChecks } from './vba-rounding-chain-checks.mjs'
@@ -161,6 +162,7 @@ try {
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
+  await integerChecks(check, sub)
   await summaryChainChecks(check)
   await summarySubChecks(check)
   await roundingChainChecks(check)

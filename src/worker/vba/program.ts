@@ -435,6 +435,26 @@ export class Program {
     }
     return false
   }
+  // Flags of a Number, Unary or Binary node hold 1 for an Integer. On other
+  // nodes they mean something else.
+  isInteger(id: number) {
+    const tag = this.s.tag[id]
+    return (tag === Tag.Number || tag === Tag.Unary || tag === Tag.Binary) && this.s.flags[id] === 1
+  }
+  // An unsuffixed literal up to 32767 is an Integer, and so is + - * of two
+  // Integers. Operands precede their operator in postorder. A larger literal
+  // is a Long, which makes every enclosing operation a Long.
+  private markInteger(id: number) {
+    const s = this.s, tag = s.tag[id]
+    if (tag === Tag.Number) {
+      const raw = s.raw(s.token[id])
+      s.flags[id] = Number(numberKind(raw) === Kind.Long && Number(raw) <= 32767)
+    } else if (tag === Tag.Unary || tag === Tag.Binary) {
+      const op = s.word(s.token[id])
+      if (op === '+' || op === '-' || op === '*')
+        s.flags[id] = Number(this.isInteger(s.a[id]) && (tag === Tag.Unary || this.isInteger(s.b[id])))
+    }
+  }
   private expression(stmt: number, root: number, write = false) {
     const { s, todo, args } = this
     let pending = 1
@@ -446,6 +466,7 @@ export class Program {
         if (this.last) this.after[this.last] = -id
         else this.begin[stmt] = -id
         this.last = -id
+        this.markInteger(-id)
         continue
       }
       const tag = s.tag[id], t = s.token[id], invoke = id === root && s.tag[stmt] === Tag.Invoke
