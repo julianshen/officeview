@@ -30,6 +30,9 @@ import type { PptxDocument } from '../pptx/types'
 import type { DrawingCoverageEntry } from '../drawing/coverage'
 import type { ImageSelection } from '../core/svg'
 import { installedCanvasBackend } from '../core/canvas-backend'
+import { core } from '../i18n/en/core'
+import { EN, say } from '../i18n/say'
+import type { TextSource } from '../i18n/types'
 
 export interface PageSpec {
   widthPx: number
@@ -162,9 +165,9 @@ const sceneSource = (units: ReadonlyArray<readonly ChartShape[]>, scale: (unit: 
 /** @internal One static sheet unit (S2.3 budgeted path): the whole-sheet raster,
  * or a typed `large-export-limit` refusal unit. Shared by getPaintables and the
  * sheet viewer's print preparation, which supplies admitted image assets. */
-export function sheetPaintable(sheet: XlsxSheet, assets: RenderSheetAssets, watermark?: ResolvedWatermark): Paintable {
+export function sheetPaintable(sheet: XlsxSheet, assets: RenderSheetAssets, watermark?: ResolvedWatermark, text?: PaintOptions['text']): Paintable {
   const m = computeMetrics(sheet)
-  if (m.exportLimits?.length) return refusalPaintable(sheet, m.exportLimits, watermark)
+  if (m.exportLimits?.length) return refusalPaintable(sheet, m.exportLimits, watermark, text)
   return {
     spec: staticSpecOf(m),
     paint: (ctx) => renderSheet(sheet, ctx, m, watermark, assets),
@@ -178,7 +181,7 @@ const staticSpecOf = (m: ReturnType<typeof computeMetrics>): PageSpec => m.expor
 export function staticSheetSpec(sheet: XlsxSheet): PageSpec { return staticSpecOf(computeMetrics(sheet)) }
 export const LARGE_EXPORT_MESSAGE = 'This sheet is too large to export as one image. Choose a range or print selected pages.'
 /** A static unit that explains the refusal instead of painting a truncated grid. */
-function refusalPaintable(sheet: XlsxSheet, limits: readonly StaticExportLimit[], watermark?: ResolvedWatermark): Paintable {
+function refusalPaintable(sheet: XlsxSheet, limits: readonly StaticExportLimit[], watermark?: ResolvedWatermark, text: PaintOptions['text'] = () => EN): Paintable {
   // Same deduped diagnostics channel the renderer uses for unsupported formats.
   sheet.diagnostics ??= []
   for (const limit of limits) {
@@ -190,6 +193,7 @@ function refusalPaintable(sheet: XlsxSheet, limits: readonly StaticExportLimit[]
     spec: { ...REFUSAL_SPEC },
     refusal: limits,
     paint: (ctx) => {
+      const t = say(text(), core)
       ctx.save()
       try {
         ctx.fillStyle = '#ffffff'
@@ -198,10 +202,10 @@ function refusalPaintable(sheet: XlsxSheet, limits: readonly StaticExportLimit[]
         ctx.fillStyle = '#444444'
         ctx.textBaseline = 'alphabetic'
         ctx.font = 'bold 13px sans-serif'
-        ctx.fillText(`Sheet "${sheet.name}" is too large for a static image.`, 12, 28)
+        ctx.fillText(t('core.tooLarge', { name: sheet.name }), 12, 28)
         ctx.font = '12px sans-serif'
-        ctx.fillText('This sheet is too large to export as one image.', 12, 52)
-        ctx.fillText('Choose a range or print selected pages.', 12, 72)
+        ctx.fillText(t('core.tooLargeWhy'), 12, 52)
+        ctx.fillText(t('core.tooLargeFix'), 12, 72)
       } finally { ctx.restore() }
     },
   }
@@ -242,6 +246,8 @@ export interface PaintOptions {
    * canvas, so a bad watermark is rejected before any painting happens.
    */
   watermark?: WatermarkOptions | ResolvedWatermark
+  /** @internal The interface text for the page that stands in for a sheet too large to export, read at each paint. Absent = English. */
+  text?: () => TextSource | undefined
   /** Optional image decoder override (tests count decodes). Defaults to decodeImage. */
   decodeImage?: ImageDecodeFn
   /**
@@ -536,7 +542,7 @@ export function getPaintables(
         metadata = await chartMetadata(charts, sceneSource(doc.sheets.map(sheet => sheet.drawings ?? []), () => 1 / 9525), options, false)
         metadata?.release()
         return withLease(doc.sheets.map((sheet, index): Paintable =>
-          sheetPaintable(sheet, { conditionalFormatting: cfBatches[index], images: decoded, imageFor: image => decodedByObject.get(image), resolveFont, ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }, watermark),
+          sheetPaintable(sheet, { conditionalFormatting: cfBatches[index], images: decoded, imageFor: image => decodedByObject.get(image), resolveFont, ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }, watermark, options?.text),
         ), () => { for (const b of cfBatches) b?.dispose(); if (cf) for (const sheet of doc.sheets) cf.disposeSheetCfStatistics(sheet); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, charts || !hasXlsxCharts(drawings) ? metadata : { diagnostics: [CHART_ENGINE_UNAVAILABLE] }, mathPictures.list, shaping?.diagnostics)
       } catch (error) { for (const cf of cfBatches) cf?.dispose(); releaseDecoded(decoded); metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose(); throw error }
     })
