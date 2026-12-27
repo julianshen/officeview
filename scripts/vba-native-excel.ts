@@ -1,0 +1,86 @@
+/**
+ * Recalculates one generated, macro-free workbook in Excel for Mac and returns the saved file.
+ *
+ * Data!Z1 must hold =37+5 without a saved value. The caller validates the package before and the saved values after.
+ * Refuses to run while any workbook is open. Changes no Excel setting and never brings Excel to the front.
+ */
+import { probeBook } from './vba-native-probes'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { osa, q, runScript, waitFor, workbookNames } from './xlsx-refs/excel'
+
+const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
+
+/** Resolves the workbook by its unique name and raises an error unless its full path is ours too. */
+const ours = (path: string) => [
+  `set wb to workbook "${q(basename(path))}"`,
+  'set p to (full name of wb as string)',
+  'if p does not start with "/" then set p to POSIX path of p',
+  `if p is not "${q(path)}" then error "the workbook path is not ours"`,
+]
+const alone = 'if (count of workbooks) is not 1 then error "another workbook is open"'
+
+export function calculateScript(path: string): string[] {
+  return [
+    alone,
+    ...ours(path),
+    'if read only of wb then error "Excel opened the file read-only"',
+    'set z to range "Z1" of worksheet "Data" of wb',
+    'if (formula of z as string) is not "=37+5" then error "Data!Z1 is not the sentinel formula"',
+    'calculate full',
+    'if value of z is not 42 then error "the sentinel is not 42"',
+    'return version as string',
+  ]
+}
+export function saveScript(path: string): string[] {
+  return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
+}
+
+export async function recalculate(): Promise<{ bytes: Uint8Array; version: string }> {
+  const bytes = await probeBook('excel')
+  const excel = existsSync('/Applications/Microsoft Excel.app') ? '/Applications/Microsoft Excel.app' : 'Microsoft Excel'
+  // Asking a closed Excel for its workbooks would start it.
+  const running = osa(['application "' + excel + '" is running'])
+  if (running !== 'false' && workbookNames()?.length !== 0)
+    throw new Error('Excel has an open workbook or is busy; nothing was opened')
+
+  const dir = mkdtempSync(join(ROOT, '.vba-native-'))
+  const name = `vba-native-${randomUUID()}.xlsx`, path = join(dir, name)
+  const close = () => {
+    runScript([...ours(path), 'close wb saving no'])
+    waitFor(() => workbookNames()?.includes(name) === false, 'close ' + name)
+  }
+  let mayBeOpen = false
+  try {
+    writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 })
+    // Launch Services gives Excel's sandbox access to the file; -g keeps Excel behind. A failed request opens nothing.
+    execFileSync('open', ['-g', '-a', excel, path])
+    mayBeOpen = true
+    waitFor(() => {
+      const names = workbookNames()
+      if (names?.some(each => each !== name)) throw new Error('another workbook was opened during the run')
+      return names?.length === 1
+    }, `open ${name}`)
+    const version = runScript(calculateScript(path))
+    runScript(saveScript(path))
+    close()
+    mayBeOpen = false
+    const saved = new Uint8Array(readFileSync(path))
+    if (Buffer.from(saved).equals(bytes)) throw new Error('Excel did not save the workbook')
+    return { bytes: saved, version }
+  } catch (error) {
+    if (!mayBeOpen) throw error
+    try {
+      close()
+      mayBeOpen = false
+    } catch (cleanup) {
+      throw new Error(`${error}; cleanup failed: ${cleanup}; Excel may still have our file open, so it was kept: ${path}`)
+    }
+    throw error
+  } finally {
+    if (!mayBeOpen) rmSync(dir, { recursive: true, force: true })
+  }
+}

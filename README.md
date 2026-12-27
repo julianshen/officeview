@@ -1870,6 +1870,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run build` | Type-check + lib build to `dist/` (ESM) |
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
+| `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
 | `bun run test:server` | The stream server's tests (`server/`) |

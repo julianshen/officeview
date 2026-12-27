@@ -1,0 +1,194 @@
+[
+  {
+    "id": "sparse-average-mixed",
+    "inputs": { "A1": 10, "C1": -4, "D1": 0, "E1": "10", "F1": true },
+    "formula": "AVERAGE(A1:F1)",
+    "expected": 2
+  },
+  {
+    "id": "sparse-min-positive",
+    "inputs": { "A1": 20, "C1": "note", "D1": 4, "E1": false, "F1": 12 },
+    "formula": "MIN(A1:F1)",
+    "expected": 4
+  },
+  {
+    "id": "sparse-max-credits",
+    "inputs": { "A1": -12, "C1": -4.5, "D1": "credit", "E1": false, "F1": -19.5 },
+    "formula": "MAX(A1:F1)",
+    "expected": -4.5
+  },
+  {
+    "id": "sparse-count-zeros-overlap",
+    "inputs": { "A1": 0, "C1": "0", "D1": -5, "E1": true, "F1": 0 },
+    "formula": "COUNT(A1:D1,D1:F1)",
+    "expected": 4
+  },
+  {
+    "id": "summary-empty-max-zero",
+    "inputs": { "A1": "pending", "C1": true, "D1": "99" },
+    "formula": "MAX(A1:D1)+MIN(A1:D1)+COUNT(A1:D1)",
+    "expected": 0
+  },
+  {
+    "id": "roundup-binary-addition",
+    "inputs": {},
+    "formula": "ROUNDUP(0.1+0.2,1)",
+    "expected": 0.4
+  },
+  {
+    "id": "rounddown-binary-product",
+    "inputs": {},
+    "formula": "ROUNDDOWN(4.35*100,0)",
+    "expected": 434
+  },
+  {
+    "id": "round-half-away-binary-tie",
+    "inputs": { "A1": 1.005, "B1": 2.675 },
+    "formula": "ROUND(A1,2)+ROUND(B1,2)",
+    "expected": 3.69
+  },
+  {
+    "id": "round-negative-ties-away",
+    "inputs": { "A1": -2.5, "B1": -1.005, "C1": -125 },
+    "formula": "ROUND(A1,0)+ROUND(B1,2)+ROUND(C1,-1)",
+    "expected": -134.01
+  },
+  {
+    "id": "roundup-rounddown-credits",
+    "inputs": { "A1": -12.01, "B1": -12.99, "C1": 10.01 },
+    "formula": "ROUNDUP(A1,1)+ROUNDDOWN(B1,1)+ROUNDUP(C1,-1)",
+    "expected": -5
+  },
+  {
+    "id": "round-negative-zero-normalization",
+    "inputs": { "A1": -0.4, "B1": -0.99 },
+    "formula": "ROUND(A1,0)+ROUNDDOWN(B1,0)",
+    "expected": 0
+  },
+  {
+    "id": "match-text-case-duplicate",
+    "inputs": { "A1": "SKU-31", "B1": "ab-10", "C1": "AB-10", "D1": " x ", "E1": "Ab-10" },
+    "formula": "MATCH(E1,A1:D1,0)",
+    "expected": 2
+  },
+  {
+    "id": "match-text-spaces-preserved",
+    "inputs": { "A1": "x", "B1": " x", "C1": " x ", "D1": "x " },
+    "formula": "MATCH(\" X \",A1:D1,0)",
+    "expected": 3
+  },
+  {
+    "id": "match-numeric-duplicate-credit",
+    "inputs": { "A1": 31, "B1": -2.5, "C1": -2.5, "D1": 0 },
+    "formula": "MATCH(-2.5,A1:D1,0)",
+    "expected": 2
+  },
+  {
+    "id": "vlookup-text-exact-single-row",
+    "inputs": { "A1": "SKU-31", "B1": 100, "C1": -5.5, "D1": 7 },
+    "formula": "VLOOKUP(\"sku-31\",A1:D1,3,FALSE)",
+    "expected": -5.5
+  },
+  {
+    "id": "vlookup-numeric-exact-single-row",
+    "inputs": { "A1": -10, "B1": 42.5, "C1": 99 },
+    "formula": "VLOOKUP(-10,A1:C1,2,0)",
+    "expected": 42.5
+  },
+  {
+    "id": "xlookup-text-duplicate-first",
+    "inputs": { "A1": "SKU-1", "B1": "ab-10", "C1": "AB-10", "D1": " x ", "E1": 100, "F1": 25, "G1": 500, "H1": -5.5 },
+    "formula": "XLOOKUP(\"Ab-10\",A1:D1,E1:H1,0,0,1)",
+    "expected": 25
+  },
+  {
+    "id": "xlookup-text-miss-negative-fallback",
+    "inputs": { "A1": "SKU-1", "B1": "SKU-2", "C1": " x ", "D1": "10", "E1": 100, "F1": 200, "G1": 300, "H1": 400 },
+    "formula": "XLOOKUP(\"x\",A1:D1,E1:H1,-9.5,0,1)",
+    "expected": -9.5
+  },
+  {
+    "id": "xlookup-numeric-credit-match",
+    "inputs": { "A1": 31, "B1": -2, "C1": -2, "D1": 0, "E1": 100, "F1": -5.5, "G1": 500, "H1": 11 },
+    "formula": "XLOOKUP(-2,A1:D1,E1:H1)",
+    "expected": -5.5
+  },
+  {
+    "id": "index-match-horizontal-credit",
+    "inputs": { "A1": "East", "B1": "west", "C1": "WEST", "D1": "North", "E1": 10, "F1": -4.5, "G1": 50, "H1": 0 },
+    "formula": "INDEX(E1:H1,1,MATCH(\"West\",A1:D1,0))",
+    "expected": -4.5
+  },
+  {
+    "id": "index-single-cell-two-arg",
+    "inputs": { "A1": -17.25 },
+    "formula": "INDEX(A1,1)",
+    "expected": -17.25
+  },
+  {
+    "id": "sumproduct-weighted-average-credits",
+    "inputs": { "A1": 10, "B1": -5, "C1": 30, "D1": 40, "E1": 2, "F1": 2, "G1": -1, "H1": 1 },
+    "formula": "SUMPRODUCT(A1:D1,E1:H1)/SUM(E1:H1)",
+    "expected": 5
+  },
+  {
+    "id": "sumproduct-zero-weights-fractional",
+    "inputs": { "A1": 10, "B1": 99, "C1": 5, "D1": 20, "E1": 0, "F1": 2, "G1": 0, "H1": 2 },
+    "formula": "SUMPRODUCT(A1:D1,E1:H1)/SUM(E1:H1)",
+    "expected": 59.5
+  },
+  {
+    "id": "sumproduct-three-ranges",
+    "inputs": { "A1": 2, "B1": 3, "C1": 10, "D1": -4, "E1": 0.5, "F1": 2 },
+    "formula": "SUMPRODUCT(A1:B1,C1:D1,E1:F1)",
+    "expected": -14
+  },
+  {
+    "id": "sumif-text-credits",
+    "inputs": { "A1": "East", "B1": "west", "C1": "EAST", "D1": "North", "E1": 10, "F1": 20, "G1": -5.5, "H1": 0 },
+    "formula": "SUMIF(A1:D1,\"east\",E1:H1)",
+    "expected": 4.5
+  },
+  {
+    "id": "sumif-numeric-two-arg-positive",
+    "inputs": { "A1": 10, "B1": -5.5, "C1": 0, "D1": 25.5 },
+    "formula": "SUMIF(A1:D1,\">0\")",
+    "expected": 35.5
+  },
+  {
+    "id": "countif-text-inequality-spaces",
+    "inputs": { "A1": "East", "B1": "east ", "C1": "EAST", "D1": "West" },
+    "formula": "COUNTIF(A1:D1,\"<>east\")",
+    "expected": 2
+  },
+  {
+    "id": "sumifs-multi-criteria-mixed",
+    "inputs": { "A1": 10, "B1": -4, "C1": "East", "D1": "east", "E1": 1, "F1": 3 },
+    "formula": "SUMIFS(A1:B1,C1:D1,\"east\",E1:F1,\">1\")",
+    "expected": -4
+  },
+  {
+    "id": "countifs-numeric-bounds",
+    "inputs": { "A1": "west", "B1": "WEST", "C1": "East", "D1": 1, "E1": 3, "F1": 2 },
+    "formula": "COUNTIFS(A1:C1,\"<>east\",D1:F1,\"<=3\")",
+    "expected": 2
+  },
+  {
+    "id": "averageif-text-credits",
+    "inputs": { "A1": "East", "B1": "west", "C1": "EAST", "D1": "North", "E1": 10, "F1": 20, "G1": -5.5, "H1": 0 },
+    "formula": "AVERAGEIF(A1:D1,\"east\",E1:H1)",
+    "expected": 2.25
+  },
+  {
+    "id": "maxifs-negative-only-credits",
+    "inputs": { "A1": "East", "B1": "west", "C1": "EAST", "D1": "West", "E1": -12, "F1": -4.5, "G1": -20, "H1": -8 },
+    "formula": "MAXIFS(E1:H1,A1:D1,\"east\")",
+    "expected": -12
+  },
+  {
+    "id": "minifs-positive-and-nomatch-zero",
+    "inputs": { "A1": "East", "B1": "west", "C1": "EAST", "D1": "West", "E1": 10, "F1": 20, "G1": 30, "H1": 40 },
+    "formula": "MINIFS(E1:H1,A1:D1,\"west\")+MAXIFS(E1:H1,A1:D1,\"none\")",
+    "expected": 20
+  }
+]
