@@ -4,6 +4,7 @@
  * Data!Z1 must hold =37+5 without a saved value. The caller validates the package before and the saved values after.
  * Refuses to run while any workbook is open. Changes no Excel setting and never brings Excel to the front.
  */
+import { businessBook, readBusinessBook } from './vba-business-grid'
 import { precisionBook } from './excel-precision-grid'
 import { probeBook } from './vba-native-probes'
 import { execFileSync } from 'node:child_process'
@@ -40,8 +41,9 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
-  const bytes = kind === 'precision' ? await precisionBook() : await probeBook('excel')
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
+  const bytes = kind === 'business' ? await businessBook() : kind === 'precision' ? await precisionBook() : await probeBook('excel')
+  if (kind === 'business') await readBusinessBook(bytes, false)
   const excel = existsSync('/Applications/Microsoft Excel.app') ? '/Applications/Microsoft Excel.app' : 'Microsoft Excel'
   // Asking a closed Excel for its workbooks would start it.
   const running = osa(['application "' + excel + '" is running'])

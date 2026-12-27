@@ -38,6 +38,7 @@ Four date analogues are reported separately.
 [V6](../../../validation/vba-native/2026-12-28/V6.md) records OfficeView outcomes for 198 inputs. All 49 workflows await independent native VBA results.
 [V7](../../../validation/vba-native/2026-12-28/V7.md) checks overflow in literal Integer arithmetic against Microsoft's documented example.
 [V8](../../../validation/vba-native/2026-12-28/V8.md) extends the Chrome sandbox checks and removes two legacy worker filesystem globals. Browser coverage and native comparisons remain partial.
+[V9](../../../validation/vba-native/2026-12-28/V9.md) compares selected business results with a macro-free worksheet. Native VBA results remain pending.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
