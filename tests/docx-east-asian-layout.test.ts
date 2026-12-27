@@ -347,6 +347,12 @@ describe('a run that names a font for each script (w:rFonts)', () => {
     expect(scriptStretches('“你好”A葛\u{e0100}“')).toEqual([{ text: '“你好”', eastAsian: true }, { text: 'A', eastAsian: false }, { text: '葛\u{e0100}“', eastAsian: true }])
   })
 
+  it('Korean takes the East Asian font too, and a word of both scripts still ends no line inside', async () => {
+    expect(scriptStretches('한글ABC')).toEqual([{ text: '한글', eastAsian: true }, { text: 'ABC', eastAsian: false }])
+    const pages = await lay(p('우리 한글ABC', '', 'Batang'), 4)
+    expect(pages[0].lines.map(l => l.segs.filter(s => s.text.trim()).map(s => [s.text, s.style.fontFamily]))).toEqual([[['우리', 'Batang']], [['한글', 'Batang'], ['ABC', 'Times New Roman']]])
+  })
+
   it('leaves a run of one font, or without an East Asian one, in one piece', async () => {
     const body = '<w:p><w:r><w:rPr><w:rFonts w:ascii="PMingLiU" w:hAnsi="PMingLiU" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>共A，項</w:t></w:r></w:p>'
     expect((await lay(body, 20))[0].lines[0].segs.every(s => s.style.fontFamily === 'PMingLiU')).toBe(true)

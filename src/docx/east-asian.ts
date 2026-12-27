@@ -51,6 +51,9 @@ const LATIN_LETTERS: readonly (readonly [number, number])[] = [
 ]
 
 export const isEastAsianBreakable = (cp: number): boolean => cp >= 0x2e80 && (isCommonIdeograph(cp) || inRanges(cp, BREAKABLE))
+/** Text set in a run's East Asian font: the same with Korean, which breaks at its spaces instead. */
+export const isEastAsianScript = (cp: number): boolean =>
+  isEastAsianBreakable(cp) || (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x3130 && cp <= 0x318f) || (cp >= 0xa960 && cp <= 0xa97f) || (cp >= 0xac00 && cp <= 0xd7ff)
 export const isEastAsianLetter = (cp: number): boolean => cp >= 0x3005 && (isCommonIdeograph(cp) || inRanges(cp, LETTERS))
 /** Combining marks (kana voicing marks included), variation selectors and the zero-width joiner: never apart from the character before. */
 export const isAttachedMark = (cp: number): boolean =>
@@ -127,7 +130,7 @@ const NEUTRAL = new Set([...'‘’“”—…‥·–'])
  */
 export function scriptStretches(text: string): { text: string; eastAsian: boolean }[] {
   const out: { text: string; eastAsian: boolean }[] = []
-  const units = eastAsianUnits(text), of = (unit: string) => isEastAsianBreakable(unit.codePointAt(0)!)
+  const units = eastAsianUnits(text), of = (unit: string) => isEastAsianScript(unit.codePointAt(0)!)
   for (let i = 0; i < units.length; i++) {
     const last = out[out.length - 1]
     let eastAsian = of(units[i])
