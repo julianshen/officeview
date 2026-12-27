@@ -2804,6 +2804,9 @@ const HIGHLIGHT_CSS: Record<string, string> = {
   black: '#000000', white: '#ffffff',
 }
 
+/** Where a run's lines go, from the baseline: under the text, through it, or both. */
+const decorationLines = (run: DocxTextRun, size: number): number[] => [...(run.underline ? [size * 0.15] : []), ...(run.strike ? [-size * 0.3] : [])]
+
 /** Paint laid pages onto a 2D context already scaled so 1 unit = 1 px. */
 export interface RenderPagesOptions {
   /** Registered family aliases, shared by text measurement and painting. */
@@ -2942,9 +2945,10 @@ export function renderPages(
                   ctx.strokeStyle = ctx.fillStyle
                   ctx.lineWidth = Math.max(1, size * 0.06)
                   ctx.beginPath()
-                  const yy = seg.run.underline ? size * 0.15 : -size * 0.3
-                  ctx.moveTo(0, yy)
-                  ctx.lineTo(seg.widthPx, yy)
+                  for (const yy of decorationLines(seg.run, size)) {
+                    ctx.moveTo(0, yy)
+                    ctx.lineTo(seg.widthPx, yy)
+                  }
                   ctx.stroke()
                 }
               } finally {
@@ -2992,9 +2996,10 @@ export function renderPages(
               ctx.strokeStyle = ctx.fillStyle
               ctx.lineWidth = Math.max(1, seg.style.fontSizePt * 0.06)
               ctx.beginPath()
-              const yy = seg.run.underline ? baseline + vertDy + seg.style.fontSizePt * 0.15 : baseline + vertDy - seg.style.fontSizePt * 0.3
-              ctx.moveTo(segX - lineGap, yy)
-              ctx.lineTo(segX + seg.widthPx, yy)
+              for (const yy of decorationLines(seg.run, seg.style.fontSizePt)) {
+                ctx.moveTo(segX - lineGap, baseline + vertDy + yy)
+                ctx.lineTo(segX + seg.widthPx, baseline + vertDy + yy)
+              }
               ctx.stroke()
             }
             x = segX + seg.widthPx
