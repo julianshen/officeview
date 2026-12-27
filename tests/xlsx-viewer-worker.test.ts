@@ -485,15 +485,17 @@ describe('S4.1 review findings (codex)', () => {
     completed(await run(kernel, { kind: 'open', requestId: rid(), docId: 'doc', source: { kind: 'object', document: doc }, profile: 'D' }))
     const prefix = [{ rows: { kind: 'list' as const, r0: 0, r1: 0, rows: Uint32Array.of(0) }, cols: [{ c0: 0, c1: 0 }] }]
     const selection = { active: { row: 4, col: 0 }, anchor: { row: 4, col: 0 }, ranges: [{ rows: { kind: 'list' as const, r0: 0, r1: 4, rows: Uint32Array.of(0, 4) }, cols: [{ c0: 0, c1: 0 }] }], gesture: { kind: 'cells' as const, anchor: { row: 4, col: 0 }, prefix } }
+    // The session receives the selection through structuredClone, so the expected gesture takes the same route.
+    const expected = structuredClone(selection.gesture)
     const session = kernel.session('doc')!
     const committed = await session.commitView('A', { ...draftOf(session, 'A'), selection: structuredClone(selection) })
-    expect(committed.selection).toHaveProperty('gesture', selection.gesture)
+    expect(committed.selection).toHaveProperty('gesture', expected)
     const delta = deltaOf(await run(kernel, { kind: 'sort', requestId: rid(), owner: committed.identity, spec: sortSpec(2, 0) }))
-    expect(structuredClone(delta.selection)).toHaveProperty('gesture', selection.gesture)
+    expect(structuredClone(delta.selection)).toHaveProperty('gesture', expected)
     // All gesture lanes are transferable copies; transferring cannot detach resident history.
     const transferred = structuredClone(delta.selection, { transfer: transferablesOf(delta.selection) })
-    expect(transferred).toHaveProperty('gesture', selection.gesture)
-    expect(session.view('A').selection).toHaveProperty('gesture', selection.gesture)
+    expect(transferred).toHaveProperty('gesture', expected)
+    expect(session.view('A').selection).toHaveProperty('gesture', expected)
     expect(prefix[0].rows.rows.length).toBe(1)
   })
 
