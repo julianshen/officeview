@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Added optional typed viewer recordings and an offline comparison with owner-supplied Excel VBA results. Missing observations are reported by input and workflow.
+
 - Added `bun run test:excel:precision` for offline comparison with a recorded Excel precision grid. An explicit `--excel` option recalculates the generated macro-free workbook on a Mac.
 
 - **Accent themes (`accent`, `customAccent`).** The chrome takes one accent colour for primary actions, selected states, selection and Find on the page, and focus rings. Seven are built in (`red`, the default, `blue`, `silver`, `forest`, `amber`, `violet`, `teal`), each for light and dark; `accent="custom"` with `customAccent="#RRGGBB"` derives the hover, signal and pale tiers from one colour. The theme root carries `data-ov-accent`, and the four new custom properties `--ov-accent`, `--ov-accent-hover`, `--ov-accent-signal` and `--ov-accent-pale` are the contract a host overrides to brand the viewer. Switching accent or theme does not reload the document, move the layout or change the page's pixels.

@@ -3,21 +3,64 @@ import { useState } from 'react'
 import { OfficeFile } from '../../src/components/OfficeFile'
 import { businessWorkbook } from './vba-workbook'
 
-import { buildVbaCase, VBA_CASES } from './vba-cases'
+import { buildVbaCase, caseAction, VBA_CASES } from './vba-cases'
 import hashes from './vba-case-hashes.json'
+import { WorkbookSnapshot } from '../../src/xlsx/vba/overlay'
+import { columnToLetters } from '../../src/xlsx/view/coordinates'
+
+// Evidence for the browser script, on request only: every document the macro
+// viewer builds from an overlay is described here, from the overlay and the
+// built cells themselves. The shipped classes are wrapped, never edited.
+type Typed = number | string | boolean | null
+interface ObservedView {
+  seq: number
+  snapshot: number
+  shown: string
+  changed: { sheet: string; address: string }[]
+  sheets: { name: string; values: Record<string, Typed> }[]
+}
+const observing = window as unknown as { __ovVbaObserve?: boolean; __ovVbaView?: ObservedView }
+let shown = ''
+if (observing.__ovVbaObserve) {
+  const view = WorkbookSnapshot.prototype.view
+  const snapshots = new WeakMap<WorkbookSnapshot, number>()
+  let made = 0, seq = 0
+  WorkbookSnapshot.prototype.view = function (overlay) {
+    const doc = view.call(this, overlay)
+    if (!snapshots.has(this)) snapshots.set(this, ++made)
+    const patched = new Set([...overlay.values()].map(c => [c.sheet, c.row, c.col].join('/')))
+    observing.__ovVbaView = {
+      seq: ++seq,
+      snapshot: snapshots.get(this)!,
+      shown,
+      changed: [...overlay.values()].map(c => ({ sheet: doc.sheets[c.sheet].name, address: columnToLetters(c.col) + String(c.row + 1) })),
+      sheets: doc.sheets.map((ws, sheet) => {
+        const values: Record<string, Typed> = {}
+        for (const row of ws.rows) for (const cell of row.cells) {
+          const value = cell.value ?? null
+          if (value !== null || patched.has([sheet, cell.row, cell.col].join('/'))) values[columnToLetters(cell.col) + String(cell.row + 1)] = value
+        }
+        return { name: ws.name, values }
+      }),
+    }
+    return doc
+  }
+}
 
 const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as const
 const cases = [...ordinary, ...VBA_CASES.map(item => item.id)]
 void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase)]).then(async files => {
+  const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())
     const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+    digests.set(item.id, hex)
     if (hex !== hashes[item.id as keyof typeof hashes]) throw new Error('Workbook changed ' + item.id)
   }
   // B11/F11 have the same displayed dates in both systems. Their raw
   // serials are pinned separately, including the General cell in B11.
-  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected, lines, dateCells }) => ({
-    id, entry, target, lines,
+  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected, lines, dateCells }, i) => ({
+    id, entry, target, lines, inputSha256: digests.get(id), chain: caseAction(VBA_CASES[i]) === 'chain',
     input: dateCells ? { ...input, A2: '2/29/2024', B2: '2/28/2024' } : input,
     expected: dateCells ? { ...expected, A2: '2/29/2024', B2: '3/1/2024' } : expected,
   })))
@@ -27,6 +70,7 @@ void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCa
     const [copy, allow] = useState(true)
     const [notice, show] = useState(true)
     const [enabled, set] = useState(false)
+    shown = cases[index]
     return <>
       <label>Workbook <select value={index} onChange={e => choose(Number(e.target.value))}>
         {cases.map((name,i) => <option key={name} value={i}>{name}</option>)}
