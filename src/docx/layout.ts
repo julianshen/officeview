@@ -1110,8 +1110,8 @@ function layoutParagraph(
       softHyphen && i === pieces.length - 1 ? { softHyphen: true } : undefined))
   }
 
-  /** Places `word`, whose first source character is at token offset `at`. */
-  const pushWord = (word: string, run: DocxTextRun, base: RunStyle, at: number): boolean => {
+  /** Places `word`, whose first source character is at token offset `at`; `whole` keeps it on this line though it passes the margin. */
+  const pushWord = (word: string, run: DocxTextRun, base: RunStyle, at: number, whole = false): boolean => {
     const cleanWord = word.replace(/\u00AD/g, '')
     const style = leveled(base, at, cleanWord.length)
     const w = widthOf(cleanWord, style)
@@ -1170,7 +1170,7 @@ function layoutParagraph(
           return pushWord(cleanWord.slice(taken.length), run, base, at + taken.length)
         }
       }
-      if (width > 0) return false // needs new line
+      if (width > 0 && !whole) return false // needs new line
     }
     // East Asian text is broken a character at a time but painted in pieces: a character joins the piece before it.
     const before = segs[segs.length - 1]
@@ -1229,14 +1229,25 @@ function layoutParagraph(
     return taken
   }
 
+  /** Whether `word` goes on, in another font, the word the line ends with: next to it in one run, with no place between them where a line may end. */
+  const continuesWord = (word: string, run: DocxTextRun, at: number): boolean => {
+    const last = segs[segs.length - 1]
+    if (!last?.text || last.text === ' ' || last.run !== run || last.logical?.end !== sourceBase + at) return false
+    const before = [...last.text].pop()!.codePointAt(0)!, after = word.codePointAt(0)!
+    return !isEastAsianBreakable(before) && !isEastAsianBreakable(after) && !breaksBetween(before, after, kinsoku)
+  }
+
   /** Places `word` on the line, or on a new one when it does not fit, with what the line may not end with. */
   const placeWord = (word: string, run: DocxTextRun, style: RunStyle, at: number): void => {
     if (pushWord(word, run, style, at)) return
+    const sameWord = continuesWord(word, run, at)
     const taken = takeBack(word.codePointAt(0)!, run, at)
+    // a word in two fonts that no line holds stays whole and passes the margin, as a word in one font does
+    if (sameWord && !taken.length) return void pushWord(word, run, style, at, true)
     flush(false)
     firstLine = false
     for (const seg of taken) placeWord(seg.text, seg.run, seg.style, seg.logical!.start - sourceBase)
-    if (pushWord(word, run, style, at)) return
+    if (pushWord(word, run, style, at, sameWord)) return
     flush(false)
     firstLine = false
     pushWord(word, run, style, at)

@@ -353,6 +353,14 @@ describe('a run that names a font for each script (w:rFonts)', () => {
     expect(pages[0].lines.map(l => l.segs.filter(s => s.text.trim()).map(s => [s.text, s.style.fontFamily]))).toEqual([[['우리', 'Batang']], [['한글', 'Batang'], ['ABC', 'Times New Roman']]])
   })
 
+  it('a word of both scripts wider than its column stays whole and passes the margin, as a word of one font does', async () => {
+    const shown = async (body: string) => (await lay(p(body, '', 'Batang'), 4)).flatMap(page => page.lines.map(l => text(l).trim()))
+    expect(await shown('한글ABCDEFG')).toEqual(['한글ABCDEFG'])
+    expect(await shown('한글\u00a0ABCDEFG')).toEqual(['한글\u00a0ABCDEFG'])
+    expect(await shown('우리 한글ABCDEFG')).toEqual(['우리', '한글ABCDEFG'])
+    expect(await shown('ABCDEFG한글')).toEqual(['ABCDEFG한글'])
+  })
+
   it('leaves a run of one font, or without an East Asian one, in one piece', async () => {
     const body = '<w:p><w:r><w:rPr><w:rFonts w:ascii="PMingLiU" w:hAnsi="PMingLiU" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>共A，項</w:t></w:r></w:p>'
     expect((await lay(body, 20))[0].lines[0].segs.every(s => s.style.fontFamily === 'PMingLiU')).toBe(true)
