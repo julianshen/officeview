@@ -1238,6 +1238,18 @@ End Sub
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 
+**Conditional totals and counts.** A confirmed procedure can use `WorksheetFunction.SumIf`, `CountIf`, `SumIfs` and `CountIfs`. In this example column A holds regions, B amounts, C payment status and D2 the selected region. The button totals positive paid amounts for that region.
+
+```vb
+Sub PostPaid()
+    Range("G2").Value2 = WorksheetFunction.SumIfs(Range("B2:B5"), Range("A2:A5"), Range("D2").Value2, Range("C2:C5"), "Paid", Range("B2:B5"), ">0")
+End Sub
+```
+
+A reviewed formula chain can use `SUMIFS(B2:B5,A2:A5,D2,C2:C5,"Paid",B2:B5,">0")` alongside a local VBA function. The review lists the functions, input ranges and cells supplying text criteria. All conditions must match at the same position. No matches return zero.
+
+Use up to eight conditions with equally shaped ranges of up to 1,024 cells each. Sum ranges must contain numbers. Each criteria range must contain either all numbers or all plain text. Numeric comparisons support `=`, `<>`, `<`, `>`, `<=` and `>=`. A criterion like `"007"` means the number 7. For identifier lookups that preserve leading zeros, use exact `MATCH` or `VLOOKUP`. Text equality and inequality ignore ASCII case and preserve spaces. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Blanks, errors, dates, Booleans, mixed ranges and ambiguous criteria such as `"1/2"` stop the calculation. Deploy the viewer and worker together.
+
 **Exact lookups by number or text.** A reviewed formula chain can use `MATCH(C2,A2:A5,0)` to get a one-based position and `VLOOKUP(C2,A2:B5,2,FALSE)` to get the price alongside the first matching key. The review lists the lookup functions, ranges and cells supplying text keys. The chain must contain a local VBA function. A confirmed procedure can use the same operations through `WorksheetFunction`, optionally prefixed by `Application.`.
 
 ```vb

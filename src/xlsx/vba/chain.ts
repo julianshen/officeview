@@ -1,5 +1,17 @@
 import type { Address } from './overlay'
-import { chainLimits, isLookupText, isRangeName, isTableColumn, isTableName, type Value } from '../../worker/vba/wire'
+import {
+  aggregateKinds,
+  aggregateRange,
+  chainLimits,
+  isLookupText,
+  isRangeName,
+  isTableColumn,
+  isTableName,
+  parseCriterion,
+  validAggregateArity,
+  type AggregateKind,
+  type Value,
+} from '../../worker/vba/wire'
 import { isValidCoordinate, lettersToColumn } from '../view/coordinates'
 
 export type Op =
@@ -9,6 +21,7 @@ export type Op =
   | { kind: 'range'; first: Address; last: Address }
   | { kind: 'match' }
   | { kind: 'vlookup'; column: number }
+  | { kind: 'aggregate'; fn: AggregateKind; argc: number }
   | { kind: 'call'; name: string; module: number; argc: number }
   | { kind: '+' | '-' | '*' | '/' | 'neg' }
 
@@ -193,19 +206,20 @@ export function planChain(
     }
   }
 
+  type KeyUse = 'scalar' | 'lookupKey' | 'criterion'
   function emitCellRef(
     cell: Address,
     ops: Op[],
     depth: number,
     containingSheet: number,
-    use: 'scalar' | 'numericRange' | 'lookupKey' | 'textRange' = 'scalar',
+    use: KeyUse | 'numericRange' | 'textRange' = 'scalar',
   ): void {
     const k = cellKey(cell)
     if (visiting.has(k)) unsupported('formula cycle')
 
     const info = readCell(cell)
     if (use === 'textRange' && info?.formula !== undefined) unsupported('lookup text')
-    if (info?.date && (use === 'numericRange' || use === 'textRange')) unsupported('date cell')
+    if (info?.date && use !== 'scalar' && use !== 'lookupKey') unsupported('date cell')
 
     const existing = plannedIndex.get(k)
     if (existing !== undefined) {
@@ -221,11 +235,12 @@ export function planChain(
     }
     if (info.error) unsupported('error input')
     if (info.value === null) unsupported('blank input')
-    if (use === 'textRange' || (use === 'lookupKey' && typeof info.value === 'string')) {
+    const key = use === 'lookupKey' || use === 'criterion'
+    if (use === 'textRange' || (key && typeof info.value === 'string')) {
       if (info.date) unsupported('date cell')
       if (typeof info.value !== 'string' || !isLookupText(info.value)) unsupported('lookup text')
       // Range addresses are disclosed by the enclosing Range operation.
-      pushOp(ops, use === 'lookupKey'
+      pushOp(ops, key
         ? { kind: 'lookupText', value: info.value, cell: { ...cell } }
         : { kind: 'lookupText', value: info.value })
     } else {
@@ -279,12 +294,11 @@ export function planChain(
       return pos < len ? src[pos]! : ''
     }
 
-    // Only the first primary of a lookup key may be a text cell, and only
-    // when immediately followed by the argument separator. Nested expressions,
-    // operators and function arguments keep the ordinary numeric grammar.
-    function parseAdditive(depth: number, lookupKey = false): void {
+    // A plain cell can supply text as a key or criterion. Nested expressions
+    // and arithmetic keep the ordinary numeric grammar.
+    function parseAdditive(depth: number, use: KeyUse = 'scalar'): void {
       if (depth > MAX_DEPTH) limit('recursion depth')
-      parseMultiplicative(depth, lookupKey)
+      parseMultiplicative(depth, use)
       while (true) {
         const ch = peek()
         if (ch === '+' || ch === '-') {
@@ -297,8 +311,8 @@ export function planChain(
       }
     }
 
-    function parseMultiplicative(depth: number, lookupKey = false): void {
-      parseUnary(depth, lookupKey)
+    function parseMultiplicative(depth: number, use: KeyUse = 'scalar'): void {
+      parseUnary(depth, use)
       while (true) {
         const ch = peek()
         if (ch === '*' || ch === '/') {
@@ -311,7 +325,7 @@ export function planChain(
       }
     }
 
-    function parseUnary(depth: number, lookupKey = false): void {
+    function parseUnary(depth: number, use: KeyUse = 'scalar'): void {
       if (depth > MAX_DEPTH) limit('recursion depth')
       const ch = peek()
       if (ch === '-') {
@@ -321,7 +335,7 @@ export function planChain(
         return
       }
       if (ch === '+') unsupported('unary plus')
-      parsePrimary(depth, lookupKey)
+      parsePrimary(depth, use)
     }
 
     function parseNumber(): void {
@@ -548,7 +562,7 @@ export function planChain(
       unsupported('lookup text')
     }
 
-    function parseLookupKey(depth: number): 'number' | 'text' {
+    function parseLookupKey(depth: number, use: KeyUse = 'lookupKey'): 'number' | 'text' {
       const ch = peek()
       if (ch === '"') {
         const value = parseQuotedLookupString()
@@ -557,27 +571,43 @@ export function planChain(
       }
 
       const start = ops.length
-      parseAdditive(depth, true)
+      parseAdditive(depth, use)
       return ops.length === start + 1 && ops[start].kind === 'lookupText' ? 'text' : 'number'
     }
 
     function parseRangeArg(
       depth: number,
       vectorOnly = false,
-      textMode?: 'all' | 'firstCol',
-    ): { height: number; width: number } {
+      textMode?: 'all' | 'firstCol' | 'auto',
+      expectedShape?: { height: number; width: number },
+    ): { height: number; width: number; kind: 'number' | 'text' } {
       const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
       const height = r1 - r0 + 1
       const width = c1 - c0 + 1
       if (vectorOnly && height > 1 && width > 1) unsupported('MATCH vector')
       if (textMode === 'firstCol' && width < 2) unsupported('VLOOKUP column')
+      if (expectedShape && (height !== expectedShape.height || width !== expectedShape.width)) {
+        unsupported('aggregate dimensions')
+      }
       const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
       if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
 
+      let resolvedMode = textMode
+      if (textMode === 'auto') {
+        const firstCell = { sheet: targetSheet, row: r0, col: c0 }
+        const firstInfo = readCell(firstCell)
+        const isPlainText = !visiting.has(cellKey(firstCell)) &&
+          firstInfo !== undefined &&
+          firstInfo.formula === undefined &&
+          !firstInfo.error &&
+          typeof firstInfo.value === 'string'
+        resolvedMode = isPlainText ? 'all' : undefined
+      }
+
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
-          const text = textMode === 'all' || (textMode === 'firstCol' && c === c0)
+          const text = resolvedMode === 'all' || (resolvedMode === 'firstCol' && c === c0)
           emitCellRef({ sheet: targetSheet, row: r, col: c }, ops, depth, sheet, text ? 'textRange' : 'numericRange')
         }
       }
@@ -586,7 +616,57 @@ export function planChain(
         first: { sheet: targetSheet, row: r0, col: c0 },
         last: { sheet: targetSheet, row: r1, col: c1 },
       })
-      return { height, width }
+      return { height, width, kind: resolvedMode === 'all' ? 'text' : 'number' }
+    }
+
+    function parseAggregate(kind: AggregateKind, depth: number): void {
+      // '(' already consumed.
+      if (depth > MAX_DEPTH) limit('recursion depth')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      if (peek() === ')') unsupported('aggregate arguments')
+
+      const maxArgs = kind === 'countif' ? 2 : kind === 'sumif' ? 3 : kind === 'countifs' ? 16 : 17
+      let argc = 0
+      let expectedShape: { height: number; width: number } | undefined
+      let lastCriteriaKind: 'number' | 'text' | undefined
+
+      while (true) {
+        const argIndex = argc
+        if (++argc > maxArgs) unsupported('aggregate arguments')
+        const ch = peek()
+        if (ch === ',' || ch === ')' || ch === '') unsupported('missing argument')
+
+        if (aggregateRange(kind, argIndex)) {
+          const isSumRange = (kind === 'sumifs' && argIndex === 0) || (kind === 'sumif' && argIndex === 2)
+          const res = parseRangeArg(depth, false, isSumRange ? undefined : 'auto', expectedShape)
+          expectedShape ??= res
+          if (!isSumRange) lastCriteriaKind = res.kind
+        } else {
+          const start = ops.length
+          let critKind = parseLookupKey(depth, 'criterion')
+          if (critKind === 'text') {
+            const op = ops[start]
+            if (op.kind !== 'lookupText') unsupported('aggregate criterion')
+            const parsed = parseCriterion(op.value)
+            if (!parsed) unsupported('aggregate criterion')
+            critKind = typeof parsed.value === 'string' ? 'text' : 'number'
+          }
+          if (critKind !== lastCriteriaKind) unsupported('aggregate type')
+        }
+
+        const sep = peek()
+        if (sep === ',') {
+          pos++
+          if (peek() === ')') unsupported('missing argument')
+          continue
+        }
+        if (sep === ')') break
+        unsupported('aggregate arguments')
+      }
+      pos++ // consume ')'
+      if (!validAggregateArity(kind, argc)) unsupported('aggregate arguments')
+      if (kind === 'sumif' && argc === 2 && lastCriteriaKind !== 'number') unsupported('aggregate type')
+      pushOp(ops, { kind: 'aggregate', fn: kind, argc })
     }
 
     function parseMatch(depth: number): void {
@@ -699,6 +779,12 @@ export function planChain(
         parseVlookup(depth)
         return
       }
+      const lower = name.toLowerCase()
+      const aggregate = aggregateKinds.find(fn => fn === lower)
+      if (aggregate) {
+        parseAggregate(aggregate, depth)
+        return
+      }
 
       const mod = resolve(name)
       if (mod === undefined || !Number.isInteger(mod) || mod < 0) {
@@ -733,7 +819,7 @@ export function planChain(
       pushOp(ops, { kind: 'call', name, module: mod, argc })
     }
 
-    function emitQualifiedCell(title: string, depth: number, lookupKey: boolean): void {
+    function emitQualifiedCell(title: string, depth: number, use: KeyUse): void {
       const targetSheet = resolveSheetIndex(title)
       const cellToken = parseImmediateToken()
       if (!cellToken) unsupported('external reference')
@@ -743,10 +829,10 @@ export function planChain(
       if (after === ':') unsupported('range outside SUM')
       const addr = parseA1OnSheet(cellToken, targetSheet)
       if (!addr) unsupported('sheet reference')
-      emitCellRef(addr, ops, depth, sheet, lookupKey && after === ',' ? 'lookupKey' : 'scalar')
+      emitCellRef(addr, ops, depth, sheet, after === ',' || after === ')' ? use : 'scalar')
     }
 
-    function parsePrimary(depth: number, lookupKey: boolean): void {
+    function parsePrimary(depth: number, use: KeyUse): void {
       const ch = peek()
       if (!ch) unsupported('formula syntax')
 
@@ -772,7 +858,7 @@ export function planChain(
         const title = parseQuotedSheetTitle()
         if (pos >= len || src[pos] !== '!') unsupported('external reference')
         pos++
-        emitQualifiedCell(title, depth, lookupKey)
+        emitQualifiedCell(title, depth, use)
         return
       }
 
@@ -789,7 +875,7 @@ export function planChain(
         if (pos < len && src[pos] === '!') {
           if (!isUnquotedSheetToken(token)) unsupported('external reference')
           pos++
-          emitQualifiedCell(token, depth, lookupKey)
+          emitQualifiedCell(token, depth, use)
           return
         }
 
@@ -800,13 +886,13 @@ export function planChain(
 
         if (after === ':') unsupported('range outside SUM')
         const addr = parseA1OnSheet(token, sheet)
-        if (addr) return emitCellRef(addr, ops, depth, sheet, lookupKey && after === ',' ? 'lookupKey' : 'scalar')
+        if (addr) return emitCellRef(addr, ops, depth, sheet, after === ',' || after === ')' ? use : 'scalar')
         const named = resolveNamedRange(token, sheet)
         if (!named) unsupported('identifier')
         if (named.first.row !== named.last.row || named.first.col !== named.last.col) {
           unsupported('named range outside SUM')
         }
-        emitCellRef(named.first, ops, depth, sheet, lookupKey && after === ',' ? 'lookupKey' : 'scalar')
+        emitCellRef(named.first, ops, depth, sheet, after === ',' || after === ')' ? use : 'scalar')
         return
       }
 

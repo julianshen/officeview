@@ -5,7 +5,7 @@ import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { planChain } from './chain'
-import { ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { aggregateKinds, ChainOp, TABLES, DATE_CELL, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -204,6 +204,7 @@ export class WorkbookSnapshot {
     const vertical = spans('row'), horizontal = spans('col')
     const references = vertical.length <= horizontal.length ? vertical : horizontal
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
+    const aggregates = new Set<string>()
     let hasTextLookup = false
     const functions = new Map<string, { module: number; name: string }>()
     for (const { ops } of cells) for (const op of ops) {
@@ -216,12 +217,13 @@ export class WorkbookSnapshot {
         if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
+      if (op.kind === 'aggregate') aggregates.add(op.fn.toUpperCase())
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
     const binary = { '+': ChainOp.Add, '-': ChainOp.Subtract, '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       addresses: cells.map(({ cell }) => address(cell)),
-      inputs: [...inputs], references, lookups: [...lookups], hasTextLookup, textKeys: [...textKeys],
+      inputs: [...inputs], references, aggregates: [...aggregates], lookups: [...lookups], hasTextLookup, textKeys: [...textKeys],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
         name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
@@ -241,6 +243,11 @@ export class WorkbookSnapshot {
                 break
               case 'match': w.write(ChainOp.Match); break
               case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
+              case 'aggregate':
+                w.write(ChainOp.Aggregate)
+                w.write(aggregateKinds.indexOf(op.fn))
+                w.write(op.argc)
+                break
               case 'call':
                 w.write(ChainOp.Call)
                 w.write(op.module)
