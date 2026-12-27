@@ -23,7 +23,7 @@ const p = (text: string, pPr = '', font = 'PMingLiU') =>
   `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${font}"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
 
 /** Room for `em` characters of 12 pt across and `heightPt` down, inside margins of an inch. */
-async function lay(body: string, em: number, heightPt = 600, styles?: string, edit?: (doc: DocxDocument) => void): Promise<PageLayout[]> {
+async function lay(body: string, em: number, heightPt = 600, styles?: string, edit?: (doc: DocxDocument) => void, settings?: string): Promise<PageLayout[]> {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`)
   zip.file('_rels/.rels', `<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`)
@@ -31,6 +31,7 @@ async function lay(body: string, em: number, heightPt = 600, styles?: string, ed
     zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE}/styles" Target="styles.xml"/></Relationships>`)
     zip.file('word/styles.xml', `<w:styles ${NS}>${styles}</w:styles>`)
   }
+  if (settings) zip.file('word/settings.xml', `<w:settings ${NS}>${settings}</w:settings>`)
   zip.file('word/document.xml', `<w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="${em * 240 + 2880}" w:h="${heightPt * 20 + 2880}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`)
   const doc = await parseDocx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
   edit?.(doc)
@@ -415,5 +416,51 @@ describe('w:jc both: a line of Chinese text stretches between its characters', (
     const [line] = (await lay(p('ab cd ef gh', both), 4.5))[0].lines
     expect(line.segs.map(s => s.text)).toEqual(['ab', ' ', 'cd', ' ', 'ef', ' '])
     expect(line.segs.some(s => s.gapBeforePx !== undefined)).toBe(false)
+  })
+})
+
+describe('what a line of mixed text keeps together, and how far it stretches', () => {
+  const both = '<w:jc w:val="both"/>'
+  const ends = (page: PageLayout) => page.lines.map(l => pt(l.segs.at(-1)!.penOffset! + l.segs.at(-1)!.widthPx))
+
+  it('a quote stays with the Latin word inside it, though they are set in two fonts', async () => {
+    const texts = async (body: string, em: number) => (await lay(p(body), em)).flatMap(page => page.lines.map(text))
+    expect(await texts('一二三“ABC”四五', 4.5)).toEqual(['一二三', '“ABC”四五'])
+    expect(await texts('一二“ABC”四五', 4)).toEqual(['一二', '“ABC”四', '五'])
+  })
+
+  it('a word wider than the line is not pulled back over what stands before it', async () => {
+    for (const body of ['（Supercalifragilistic 中文', 'https://example.com/a/long/address」，中文']) {
+      for (const line of (await lay(p(body, both, 'Times New Roman'), 5))[0].lines) {
+        const pens = line.segs.map(s => s.penOffset!)
+        expect(pens[0]).toBe(0)
+        line.segs.slice(1).forEach((s, i) => expect(s.penOffset!).toBeGreaterThanOrEqual(line.segs[i].penOffset! + line.segs[i].widthPx - 0.01))
+      }
+    }
+  })
+
+  it('a picture after a space stays inside the margin', async () => {
+    const picture = (doc: DocxDocument) => {
+      const para = doc.sections[0].paragraphs[0], image = { data: new Uint8Array(), widthEmu: 12700 * 48, heightEmu: 12700 * 12 }
+      para.images.push(image)
+      para.inline = [{ kind: 'text', run: para.runs[0] }, { kind: 'image', image }, { kind: 'text', run: { ...para.runs[0], text: '六七八九十六七八九十' } }]
+    }
+    const [page] = await lay(p('一二三四五 ', both), 10, 600, undefined, picture)
+    expect(pt(page.images[0].xPx + page.images[0].widthPx)).toBeCloseTo(72 + 120, 1)
+  })
+
+  it('a tab that ends the line stays, with its place in the text', async () => {
+    const tab = '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>姓名</w:t><w:tab/><w:br/><w:t>地址</w:t></w:r></w:p>'
+    const [first] = (await lay(tab, 10))[0].lines
+    expect(text(first)).toBe('姓名 ')
+    expect(first.segs.at(-1)!.logical).toMatchObject({ start: 2, end: 3 })
+  })
+
+  it('a line ended by a line break stretches, unless the document says not to (w:doNotExpandShiftReturn)', async () => {
+    const broken = '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>地址</w:t><w:br/><w:t>電話</w:t></w:r></w:p>'
+    const shown = async (settings?: string) => ends((await lay(broken, 10, 600, undefined, undefined, settings))[0])
+    expect(await shown()).toEqual([120, 24])
+    expect(await shown('<w:compat><w:doNotExpandShiftReturn/></w:compat>')).toEqual([24, 24])
+    expect(await shown('<w:compat><w:doNotExpandShiftReturn w:val="0"/></w:compat>')).toEqual([120, 24])
   })
 })

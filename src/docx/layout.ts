@@ -287,7 +287,7 @@ function defaultRunStyle(defaults: { fontFamily: string; fontSizePt: number }): 
 }
 
 /** The document's default run style; `openType` false when its settings turn OpenType features off. */
-type LayoutDefaults = { fontFamily: string; fontSizePt: number; openType?: boolean }
+type LayoutDefaults = { fontFamily: string; fontSizePt: number; openType?: boolean; expandLineBreaks?: boolean }
 
 function runStyleOf(run: DocxTextRun, defaults: LayoutDefaults): RunStyle {
   const baseSize = run.fontSizePt ?? defaults.fontSizePt
@@ -540,7 +540,7 @@ function layoutParagraph(
     contentX: number
     contentWidth: number
     startY: number
-    defaults: { fontFamily: string; fontSizePt: number }
+    defaults: LayoutDefaults
     /**
      * Free horizontal bands at a given y range, after subtracting floating
      * objects. Undefined/empty means "no float here, use the full column".
@@ -733,7 +733,12 @@ function layoutParagraph(
   const splitForJustify = (): Set<Segment> | undefined => {
     const isEastAsian = (unit: string | undefined): boolean => !!unit && isEastAsianBreakable(unit.codePointAt(0)!)
     if (!segs.some(seg => !seg.math && eastAsianUnits(seg.text).some(isEastAsian))) return undefined
-    while (segs.length > 1 && segs[segs.length - 1].text === ' ' && !segs[segs.length - 1].math) width = segs.pop()!.penOffset ?? width
+    // a tab is no such space, nor is a space with a picture after it
+    const endsWithSpace = (): boolean => {
+      const last = segs[segs.length - 1]
+      return last.text === ' ' && !last.math && ownText[(last.logical?.start ?? sourceBase) - sourceBase] !== '\t' && !inlineImages.some(image => image.offset > (last.penOffset ?? 0))
+    }
+    while (segs.length > 1 && endsWithSpace()) width = segs.pop()!.penOffset ?? width
     const split: Segment[] = [], stretched = new Set<Segment>()
     let previous: string | undefined
     for (const seg of segs) {
@@ -760,7 +765,7 @@ function layoutParagraph(
     return stretched
   }
 
-  const flush = (isParagraphEnd: boolean) => {
+  const flush = (isParagraphEnd: boolean, atLineBreak = false) => {
     // a line that holds nothing (an empty paragraph's) still keeps clear of floats
     refreshBand()
     const rule = para.lineSpacing?.rule
@@ -874,7 +879,7 @@ function layoutParagraph(
     const hang = overflowPunct && ending && !ending.math && width > lineUsable && endsWithHangingMark(endingText)
       ? measure(ending.text.slice(-1), ending.style) : 0
     // A line that a mark hangs from is full, so it stretches even where the paragraph ends (seen in a Word for Mac PDF).
-    const stretches = para.align === 'justify' && (!isParagraphEnd || hang > 0)
+    const stretches = para.align === 'justify' && (!(isParagraphEnd || (atLineBreak && defaults.expandLineBreaks === false)) || hang > 0)
     const stretched = stretches && !para.bidi && !paraLevels ? splitForJustify() : undefined
     // the text before a hanging mark ends at the margin, and the mark follows it
     if (hang > 0) stretched?.delete(segs[segs.length - 1])
@@ -885,7 +890,8 @@ function layoutParagraph(
     // the SAME expanded pen, so neither can overlap the other.
     // A line of East Asian text also stretches between its characters.
     const gaps = stretched ? stretched.size : segs.reduce((n, s) => n + (s.text === ' ' ? 1 : 0), 0)
-    const extra = stretches && gaps > 0 ? (lineUsable - set) / gaps : 0
+    const room = stretched ? Math.max(0, lineUsable - set) : lineUsable - set
+    const extra = stretches && gaps > 0 ? room / gaps : 0
     const gapsBefore = (offset: number): number => {
       let n = 0
       for (const s of segs) if (stretched ? stretched.has(s) && (s.penOffset ?? 0) <= offset : s.text === ' ' && (s.penOffset ?? 0) < offset) n++
@@ -1190,15 +1196,17 @@ function layoutParagraph(
    * last place where a line may end. The rules hold across pieces too (another run, or a run's other font). Nothing when
    * no East Asian text is there, or when the whole line would go: it then ends where it is full.
    */
-  const takeBack = (next: number): Segment[] => {
+  const takeBack = (next: number, nextRun: DocxTextRun, nextAt: number): Segment[] => {
     const kept = segs.slice(), taken: Segment[] = []
-    let after = next
+    let after = next, afterRun = nextRun, afterAt = sourceBase + nextAt
     for (;;) {
       const last = kept[kept.length - 1]
       if (!last?.text || last.math || last.softHyphen || last.text === ' ' || last.style.levels || !last.logical) break
       if (inlineImages.some(image => image.offset >= (last.penOffset ?? 0) + last.widthPx - 0.01)) break
       const units = eastAsianUnits(last.text), ending = units[units.length - 1], before = [...last.text].pop()!.codePointAt(0)!
-      if (!(isEastAsianBreakable(ending.codePointAt(0)!) || isEastAsianBreakable(after)) || breaksBetween(before, after, kinsoku)) break
+      // two pieces of one run, side by side in its text, are one word set in two fonts
+      const oneWord = last.run === afterRun && last.logical.end === afterAt
+      if (!(oneWord || isEastAsianBreakable(ending.codePointAt(0)!) || isEastAsianBreakable(after)) || breaksBetween(before, after, kinsoku)) break
       kept.pop()
       if (units.length > 1 && isEastAsianText(last.text)) {
         const w = measure(ending, last.style), cut = last.logical.end - ending.length
@@ -1208,6 +1216,8 @@ function layoutParagraph(
         taken.unshift({ ...last, text: ending, widthPx: w, logical: { ...last.logical, start: cut } })
       } else taken.unshift(last)
       after = taken[0].text.codePointAt(0)!
+      afterRun = last.run
+      afterAt = taken[0].logical!.start
     }
     if (!taken.length || !kept.some(seg => seg.text !== ' ')) return []
     segs = kept
@@ -1220,7 +1230,7 @@ function layoutParagraph(
   /** Places `word` on the line, or on a new one when it does not fit, with what the line may not end with. */
   const placeWord = (word: string, run: DocxTextRun, style: RunStyle, at: number): void => {
     if (pushWord(word, run, style, at)) return
-    const taken = takeBack(word.codePointAt(0)!)
+    const taken = takeBack(word.codePointAt(0)!, run, at)
     flush(false)
     firstLine = false
     for (const seg of taken) placeWord(seg.text, seg.run, seg.style, seg.logical!.start - sourceBase)
@@ -1316,7 +1326,7 @@ function layoutParagraph(
     if (token.kind === 'break') {
       // a line the break leaves without text is set in the break's own run style
       breakStyle = token.style
-      flush(false)
+      flush(false, true)
       firstLine = false
       // the line consumed the break: the rest of the paragraph starts after it
       if (!token.sourceless) lineBreakEnds.set(lines[lines.length - 1], sourceBase + token.sourceStart + 1)
@@ -1593,7 +1603,7 @@ function isEmptyParagraph(para: DocxParagraph): boolean {
 function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>, math: DocxMathContext | undefined): PageLayout[] {
   const pages: PageLayout[] = []
   // `openType` rides the defaults to wherever a run's style is built; only shaped text reads it.
-  const defaults: LayoutDefaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt, ...(document.openTypeFeatures === false ? { openType: false } : {}) }
+  const defaults: LayoutDefaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt, ...(document.openTypeFeatures === false ? { openType: false } : {}), ...(document.expandLineBreaks === false ? { expandLineBreaks: false } : {}) }
   const docImages = collectDocImages(document)
   const imageIndex = new Map(docImages.map((img, i) => [img, i]))
   let previousEndY = 0
