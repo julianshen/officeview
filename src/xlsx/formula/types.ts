@@ -219,7 +219,7 @@ export type AstNode =
   | { type: 'spill'; anchor: CellRef }
   | { type: 'implicitIntersect'; expr: AstNode }
   | { type: 'unary'; op: '+' | '-' | '%'; expr: AstNode }
-  | { type: 'binary'; op: BinaryOp; left: AstNode; right: AstNode }
+  | { type: 'binary'; op: BinaryOp; left: AstNode; right: AstNode; grouped?: true }
   | { type: 'call'; name: string; args: AstNode[] }
   | { type: 'arrayConst'; rows: readonly (readonly ArrayLiteralElement[])[] }
   | { type: 'empty' }

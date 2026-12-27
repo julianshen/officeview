@@ -17,6 +17,7 @@ import {
   coerceToNumber,
   coerceToString,
   decimalRound,
+  round15,
   finiteOrNum,
   isEvaluationError,
   isMatrixValue,
@@ -505,6 +506,23 @@ function selectElementwise(
   return matrixOf(mask.rows, mask.cols, values)
 }
 
+function rounding(mode: 'round' | 'roundup' | 'rounddown'): FunctionHandler {
+  return (args, ctx, evalNode) => {
+    if (args.length !== 2) return formulaError('#VALUE!')
+    const val = evalNode(args[0], ctx)
+    if (isEvaluationError(val)) return val
+    const num = coerceToNumber(val)
+    if (isEvaluationError(num)) return num
+
+    const digitsVal = evalNode(args[1], ctx)
+    if (isEvaluationError(digitsVal)) return digitsVal
+    const digitsNum = coerceToNumber(digitsVal)
+    if (isEvaluationError(digitsNum)) return digitsNum
+
+    return decimalRound(num, digitsNum, mode)
+  }
+}
+
 export const FUNCTIONS: Record<string, FunctionHandler> = {
   ...CONDITIONAL_FUNCTIONS,
   ...LOOKUP_FUNCTIONS,
@@ -670,23 +688,9 @@ export const FUNCTIONS: Record<string, FunctionHandler> = {
     return finiteOrNum(Math.abs(num))
   },
 
-  ROUND: (args, ctx, evalNode) => {
-    if (args.length !== 2) return formulaError('#VALUE!')
-    const val = evalNode(args[0], ctx)
-    if (isEvaluationError(val)) return val
-    const num = coerceToNumber(val)
-    if (isEvaluationError(num)) return num
-
-    const digitsVal = evalNode(args[1], ctx)
-    if (isEvaluationError(digitsVal)) return digitsVal
-    const digitsNum = coerceToNumber(digitsVal)
-    if (isEvaluationError(digitsNum)) return digitsNum
-
-    if (!Number.isFinite(num) || !Number.isFinite(digitsNum)) return formulaError('#NUM!')
-
-    const digits = Math.trunc(digitsNum)
-    return decimalRound(num, digits)
-  },
+  ROUND: rounding('round'),
+  ROUNDUP: rounding('roundup'),
+  ROUNDDOWN: rounding('rounddown'),
 
   INT: (args, ctx, evalNode) => {
     if (args.length !== 1) return formulaError('#VALUE!')
@@ -694,8 +698,8 @@ export const FUNCTIONS: Record<string, FunctionHandler> = {
     if (isEvaluationError(val)) return val
     const num = coerceToNumber(val)
     if (isEvaluationError(num)) return num
-    // Native INT truncates the ACTUAL value (no 15-digit pre-rounding).
-    return finiteOrNum(Math.floor(num))
+    // Excel INT(4.35*100) is 435 even though the binary product is lower.
+    return finiteOrNum(Math.floor(round15(num)))
   },
 
   MOD: (args, ctx, evalNode) => {

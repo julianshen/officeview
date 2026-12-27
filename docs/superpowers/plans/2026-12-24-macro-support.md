@@ -34,7 +34,7 @@ and twenty-five formula workflows (103 inputs). Each workbook has a fixed hash.
 Of 44 worksheet formulas, 40 matched exactly, three differed and one differed beyond 15 significant digits.
 Four date analogues are reported separately.
 [V2](../../../validation/vba-native/2026-12-27/V2.md) fixes all three arithmetic differences. Of 44 worksheet formulas,
-43 match exactly and one differs beyond 15 significant digits. [V3](../../../validation/vba-native/2026-12-27/V3.md) preserves binary64 results across formula cells and matches all 44 worksheet probes. Native VBA comparison and release review remain open.
+43 match exactly and one differs beyond 15 significant digits. [V3](../../../validation/vba-native/2026-12-27/V3.md) preserves binary64 results across formula cells and matches all 44 worksheet probes. [V4](../../../validation/vba-native/2026-12-27/V4.md) brings ordinary worksheet recalculation into line with the measured arithmetic rules, including raw references, criteria and exact lookups. Native VBA comparison and release review remain open.
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
 **What shipped differs from the stages below in four places:**

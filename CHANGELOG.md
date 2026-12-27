@@ -61,6 +61,8 @@ in git history.
 
 ### Fixed
 
+- Workbook recalculation retains intermediate precision across cells, edits and restores. Worksheet `ROUNDUP`, `ROUNDDOWN`, `ROUND`, `INT` and final additions and subtractions now follow observed Excel behavior. Formula literals and conditional comparisons use 15 significant digits. Reviewed chains share the arithmetic and criteria rules. Date formatting agrees with DAY near midnight, and DAYS drops each fractional day before subtracting.
+
 - **Excel macro chains** preserve the precision of calculated cells for later formulas, range arguments and view-only results. This corrects calculations that amplify small differences across cells.
 
 - **Excel macro calculations** now match Excel for Mac on three previously differing worksheet formulas. Reviewed chains cancel small residuals in final ungrouped additions and subtractions. ROUND, ROUNDUP and ROUNDDOWN apply 15-digit input precision in chains and WorksheetFunction calls. Deploy the viewer and worker together for protocol v5.

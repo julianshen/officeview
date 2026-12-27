@@ -14,7 +14,7 @@
  * DIAGNOSED ({kind:'unsupported'}) — never invented.
  */
 import type { ElementValue, FormatResult, ResolvedSemantics } from './types'
-import { isEvaluationError } from './evaluator'
+import { isEvaluationError, round15 } from './evaluator'
 import { decodeSerial, timeOfDayParts, weekdayIndex } from './serial'
 
 /** Internal, synchronous preallocation observer used by guarded copy. */
@@ -402,9 +402,10 @@ function renderDateTime(
   serial: number, tokens: Tok[], semantics: ResolvedSemantics, allocation?: FormatAllocation,
 ): FormatResult {
   const system = semantics.dateSystem
-  const abs = Math.abs(serial)
+  // The date part of TEXT agrees with DAY at a near-midnight boundary.
+  const abs = Math.abs(round15(serial))
   const dayPart = Math.trunc(abs)
-  const frac = abs - Math.trunc(abs) // raw fraction retained for time rendering
+  const frac = abs - dayPart
   const dec = decodeSerial(dayPart, system)
   if (isEvaluationError(dec)) return dec
   const civil = dec.civil

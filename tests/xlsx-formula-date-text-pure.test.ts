@@ -148,9 +148,9 @@ describe('F2 — DATEVALUE text years keep literal identity (1900..9999; DATE re
   })
 })
 
-describe('F3 — DAYS keeps raw numeric subtraction and applies numeric date guards', () => {
-  it('[PROBE #7] DAYS(61.75, 59.25) = 2.5 raw [DOC-DERIVED primary numeric subtraction]', () => {
-    expect(daysOf(61.75, 59.25, SY1900)).toBeCloseTo(2.5, 12)
+describe('F3 — DAYS subtracts whole serial days and applies numeric date guards', () => {
+  it('[PROBE #7] DAYS(61.75, 59.25) = 2 [Excel 16.118.1, calendar.json]', () => {
+    expect(daysOf(61.75, 59.25, SY1900)).toBe(2)
   })
   it('[PROBE #8] DAYS(2958466, 1) = tagged #NUM! (numeric out-of-range) [DOC-DERIVED primary range guard]', () => {
     expectTagged(daysOf(2958466, 1, SY1900), '#NUM!')

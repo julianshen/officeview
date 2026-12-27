@@ -18,6 +18,8 @@ class Parser {
   private tokens: Token[]
   private pos = 0
   private depth = 0
+  // Parentheses around the whole sum suppress Excel's final cancellation.
+  private outerGroup?: AstNode
   /** Filtered token indices immediately preceded by whitespace trivia. */
   private spaceBefore = new Set<number>()
 
@@ -75,6 +77,8 @@ class Parser {
       }
     }
 
+    if (node === this.outerGroup && node.type === 'binary' && (node.op === '+' || node.op === '-'))
+      node.grouped = true
     return node
   }
 
@@ -769,6 +773,7 @@ private startsReferenceOperand(): boolean {
           error: `#NAME? Missing closing parenthesis for "(" at position ${lpTok.start}`,
         }
       }
+      if (this.depth === 1) this.outerGroup = expr
       return expr
     }
 

@@ -12,7 +12,7 @@
  *      (serial.ts; parallel Feb-1900 length included: DATE(1900,3,0)=60).
  *  F2  DATEVALUE text years keep literal identity 1900..9999 — DATE's
  *      0..1899 -> +1900 remap must NOT apply to literal text years.
- *  F3  DAYS numeric subtraction keeps raw fractions; numeric inputs are
+ *  F3  DAYS subtracts whole serial days; numeric inputs are
  *      guarded (finite + serial range) -> #NUM!.
  *  F4  tagged EvaluationError inputs pass through all helpers untouched.
  *  F9  unsupported text-date locale is a distinguishable CAPABILITY gate
@@ -43,7 +43,7 @@ import type {
   FormatResult,
   ResolvedSemantics,
 } from '../types'
-import { coerceToNumber, formulaError, isEvaluationError, isMatrixValue, markUnsupported } from '../evaluator'
+import { coerceToNumber, formulaError, isEvaluationError, isMatrixValue, markUnsupported, round15 } from '../evaluator'
 import {
   MAX_SERIAL_1900,
   MAX_SERIAL_1904,
@@ -256,7 +256,7 @@ export function dateValueOf(
 }
 
 /**
- * DAYS(end, start): numeric dates subtract RAW values (fractions preserved);
+ * DAYS(end, start): Excel for Mac 16.118.1 drops each fractional day before subtraction.
  * numeric inputs are guarded (finite + serial range 0..max) -> #NUM! outside;
  * text dates parse to INTEGER date serials via dateTextParse rules (ISO
  * always, en-US slash documented order); unsupported locales surface the
@@ -276,7 +276,7 @@ export function daysOf(
     const n = numeric(v)
     if (isEvaluationError(n)) return n
     if (n < 0 || n > max) return NUM_ERR // primary DAYS numeric range guard
-    return n // raw (fractions preserved)
+    return Math.trunc(n)
   }
   const e = partOf(end)
   if (isEvaluationError(e)) return e
@@ -449,7 +449,7 @@ export const yearHandler: FunctionHandler = (args, ctx, evalNode) => {
   if (arity) return arity
   const s = numericArg(args[0], ctx, evalNode)
   if (isEvaluationError(s)) return s
-  return yearOf(s, resolveSemantics(ctx).dateSystem)
+  return yearOf(round15(s), resolveSemantics(ctx).dateSystem)
 }
 
 export const monthHandler: FunctionHandler = (args, ctx, evalNode) => {
@@ -457,7 +457,7 @@ export const monthHandler: FunctionHandler = (args, ctx, evalNode) => {
   if (arity) return arity
   const s = numericArg(args[0], ctx, evalNode)
   if (isEvaluationError(s)) return s
-  return monthOf(s, resolveSemantics(ctx).dateSystem)
+  return monthOf(round15(s), resolveSemantics(ctx).dateSystem)
 }
 
 export const dayHandler: FunctionHandler = (args, ctx, evalNode) => {
@@ -465,7 +465,7 @@ export const dayHandler: FunctionHandler = (args, ctx, evalNode) => {
   if (arity) return arity
   const s = numericArg(args[0], ctx, evalNode)
   if (isEvaluationError(s)) return s
-  return dayOf(s, resolveSemantics(ctx).dateSystem)
+  return dayOf(round15(s), resolveSemantics(ctx).dateSystem)
 }
 
 export const timeHandler: FunctionHandler = (args, ctx, evalNode) => {
@@ -531,7 +531,7 @@ export const weekdayHandler: FunctionHandler = (args, ctx, evalNode) => {
     if (isEvaluationError(t)) return t
     type = Math.trunc(t)
   }
-  return weekdayFn(s, type, resolveSemantics(ctx).dateSystem)
+  return weekdayFn(round15(s), type, resolveSemantics(ctx).dateSystem)
 }
 
 export const datevalueHandler: FunctionHandler = (args, ctx, evalNode) => {

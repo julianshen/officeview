@@ -283,10 +283,10 @@ describe('planChain', () => {
       expect((err as Error).message).not.toContain('SecretIdentifierToken')
     })
 
-    it('rejects non-safe large numeric literals and underflow to zero while accepting exact safe numbers and zero', () => {
+    it('checks safety and underflow before shortening formula literals to 15 significant digits', () => {
       const ok = makeSheet({ A1: { formula: '=F(9007199254740991, 0, 0.000)', value: 0 } })
       expect(planChain(addr('A1'), ok, udfs({ F: 0 })).cells[0]!.ops).toEqual([
-        { kind: 'number', value: 9007199254740991 },
+        { kind: 'number', value: 9007199254740990 },
         { kind: 'number', value: 0 },
         { kind: 'number', value: 0 },
         { kind: 'call', name: 'F', module: 0, argc: 3 },

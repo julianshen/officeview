@@ -1,3 +1,4 @@
+import { comparisonNumber } from '../../../core/worksheetMath'
 /** Finite B2 conditional handlers; no public ownership/array ABI additions. */
 import type { FunctionHandler, EvaluatorFn } from '../functions'
 import type { AstNode, ElementValue, EvaluationContext, EvaluationValue, EvaluationError, MatrixValue, ResolvedRef, RefArea, RefCursor, RefEntry } from '../types'
@@ -196,6 +197,8 @@ function criterionOf(arg: AstNode, family: AggregateName, ctx: EvaluationContext
   return { kind: 'text', pattern: body, op }
 }
 function relation(left: number, right: number, op: Relation): boolean {
+  left = comparisonNumber(left)
+  right = comparisonNumber(right)
   switch (op) { case '=': return left === right; case '<>': return left !== right; case '<': return left < right; case '>': return left > right; case '<=': return left <= right; case '>=': return left >= right }
 }
 function matches(value: ElementValue, criterion: Criterion, family: AggregateName, ctx: EvaluationContext): boolean | EvaluationError {
