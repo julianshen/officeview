@@ -469,4 +469,12 @@ describe('what a line of mixed text keeps together, and how far it stretches', (
     expect(await shown('<w:compat><w:doNotExpandShiftReturn/></w:compat>')).toEqual([24, 24])
     expect(await shown('<w:compat><w:doNotExpandShiftReturn w:val="0"/></w:compat>')).toEqual([120, 24])
   })
+
+  it('a line ended by a line break is not stretched under w:doNotExpandShiftReturn, also with a mark past the margin', async () => {
+    const hung = '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="PMingLiU"/><w:sz w:val="24"/></w:rPr><w:t>一二三四，</w:t><w:br/><w:t>五六</w:t></w:r></w:p>'
+    const shown = async (settings?: string) => ends((await lay(hung, 4.5, 600, undefined, undefined, settings))[0])
+    // stretched, the text ends at the margin (54 pt) and the mark follows it; unstretched, the mark follows the text where it ends
+    expect(await shown()).toEqual([66, 24])
+    expect(await shown('<w:compat><w:doNotExpandShiftReturn/></w:compat>')).toEqual([60, 24])
+  })
 })

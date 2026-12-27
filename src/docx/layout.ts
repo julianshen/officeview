@@ -879,7 +879,9 @@ function layoutParagraph(
     const hang = overflowPunct && ending && !ending.math && width > lineUsable && endsWithHangingMark(endingText)
       ? measure(ending.text.slice(-1), ending.style) : 0
     // A line that a mark hangs from is full, so it stretches even where the paragraph ends (seen in a Word for Mac PDF).
-    const stretches = para.align === 'justify' && (!(isParagraphEnd || (atLineBreak && defaults.expandLineBreaks === false)) || hang > 0)
+    // A line the document says not to stretch at its line break (`w:doNotExpandShiftReturn`) is left as set, mark or not.
+    const keptAtBreak = atLineBreak && defaults.expandLineBreaks === false
+    const stretches = para.align === 'justify' && !keptAtBreak && (!isParagraphEnd || hang > 0)
     const stretched = stretches && !para.bidi && !paraLevels ? splitForJustify() : undefined
     // the text before a hanging mark ends at the margin, and the mark follows it
     if (hang > 0) stretched?.delete(segs[segs.length - 1])
