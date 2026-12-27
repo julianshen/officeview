@@ -118,6 +118,7 @@ describe('what a list marker looks like', () => {
   it('sets each character in the font of its script', async () => {
     const { lines } = await open(item('字'), level(HANGING, 'decimal', '第%1條'))
     expect(fonts(lines[0])).toEqual([['第', 'Kai'], ['1', 'Latin'], ['條', 'Kai']])
+    expect(fonts((await open(item('字'), level(HANGING, 'decimal', '제%1조'))).lines[0])).toEqual([['제', 'Kai'], ['1', 'Latin'], ['조', 'Kai']])
     const hinted = await open(item('字'), level(`${HANGING}<w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr>`))
     expect(fonts(hinted.lines[0])).toEqual([['•', 'Kai']])
   })

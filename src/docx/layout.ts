@@ -12,7 +12,7 @@ import { PAGE_BREAK, firstLineWithoutMarker, type DocxBlock, type DocxDocument, 
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss } from './styles'
-import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianBreakable, isEastAsianText } from './east-asian'
+import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianScript, isEastAsianText } from './east-asian'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -485,7 +485,7 @@ function markerPieces(text: string, format: DocxListMarkerFormat, measure: Measu
   const fonts = format.run.runFonts, style = runStyleOf({ text, ...format.run }, defaults)
   const pieces: { text: string; style: RunStyle; widthPx: number }[] = []
   for (const ch of text) {
-    const family = (isEastAsianBreakable(ch.codePointAt(0)!) || (format.eastAsianMarks && ch > '\u00ff') ? fonts?.eastAsia : ch < '\u0080' ? fonts?.ascii ?? fonts?.hAnsi : fonts?.hAnsi ?? fonts?.ascii) ?? style.fontFamily
+    const family = (isEastAsianScript(ch.codePointAt(0)!) || (format.eastAsianMarks && ch > '\u00ff') ? fonts?.eastAsia : ch < '\u0080' ? fonts?.ascii ?? fonts?.hAnsi : fonts?.hAnsi ?? fonts?.ascii) ?? style.fontFamily
     const last = pieces[pieces.length - 1]
     if (last?.style.fontFamily === family) last.text += ch
     else pieces.push({ text: ch, style: { ...style, fontFamily: family }, widthPx: 0 })
