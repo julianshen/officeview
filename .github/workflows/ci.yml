@@ -121,8 +121,17 @@ jobs:
             !corpus/corpus.lock.json
           key: ${{ steps.corpus-cache.outputs.cache-primary-key }}
 
+      # OV_MODULE_MAP makes the build list which modules went into which file, for the contents check below.
       - name: Build the library
         run: bun run build
+        env:
+          OV_MODULE_MAP: '1'
+
+      - name: Main bundle size
+        run: bun scripts/eager-budget.ts
+
+      - name: Main bundle contents
+        run: bun scripts/check-eager.ts
 
       - name: Corpus report (fails on degraded or unexpected failures)
         run: bun scripts/corpus-report.ts
