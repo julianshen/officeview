@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- **Interface languages (`locale`, `messages`), experimental and only begun.** `<OfficeDoc>`, `<OfficeFile>` and `useOfficeFile` take a `locale`: `en-US` (the default), `en-GB`, `zh-CN`, `zh-TW`, `zh-HK`, `ja`, `ko`, `de` or `es`. So far only file errors, load notices and loading text are translated; toolbars, menus, dialogs and the slideshow are still in English. The translations are drafts that no native speaker has reviewed. `messages` replaces single texts with the host's own; its ids may change in any release. A language loads on demand, and without these props nothing changes. The document's content, and the numbers and dates in cells, are never affected.
+
 - Added runtime overflow checks for VBA integer literal arithmetic. A failed run discards its pending changes and messages.
 
 - Added optional typed viewer recordings and an offline comparison with owner-supplied Excel VBA results. Missing observations are reported by input and workflow.
