@@ -8,7 +8,7 @@ import type { ChartDocumentContext } from '../charts/context'
 import { loadDocxEmbeddedFonts } from '../core/fonts/docx'
 import { sniffImageMime } from '../core/images'
 import { attrs, elementChildren, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
-import { applyParagraphDefaults, authoredCategories, issueCategory, paragraphRunDefaults, readRunProperties, readTheme, styleChain, styleContext, type DocxStyleContext, type ParagraphStyleLayers } from './styles'
+import { applyParagraphDefaults, authoredCategories, hasComplexScript, issueCategory, paragraphRunDefaults, readRunProperties, readTheme, styleChain, styleContext, type DocxStyleContext, type ParagraphStyleLayers } from './styles'
 import { choiceCards, loadDrawingParts, wordDrawingSelections } from './drawing'
 import { findSvgBlip, looksLikeSvg, scanSelfContainedSvg, svgCandidate, svgStateCandidate, type ImageSelection, type SvgCandidate, type SvgVerdict } from '../core/svg'
 import { attemptedMalformedRelationshipIssue, isExhausted, malformedRelationshipAttempt, markExhausted, reserveDrawingContent } from '../drawing/content'
@@ -226,7 +226,7 @@ function parseRun(r: XmlNode, inherited?: Partial<DocxTextRun>, context?: Paragr
     const hAnsiFont = fonts.hAnsi ?? inherited?.runFonts?.hAnsi ?? theme?.fonts.get(fonts.hAnsiTheme)
     const isRtl = getChildren(rPr, 'rtl').length > 0 || getChildren(rPr, 'cs').length > 0
     const hasEaText = /(?:[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\uff00-\uffef\u4e00-\u9faf\u3400-\u4dbf\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]|[\uD840-\uD869][\uDC00-\uDFFF])/u.test(run.text)
-    const hasCsText = /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff\u0900-\u097f\u0e00-\u0e7f]/u.test(run.text)
+    const hasCsText = hasComplexScript(run.text)
 
     if (fonts.hint === 'eastAsia' && eaFont) {
       run.fontFamily = eaFont

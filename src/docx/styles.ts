@@ -14,6 +14,11 @@ export interface DocxStyleContext {
   runDefaults?: XmlNode
 }
 
+/** Whether `text` has a character Word sets in a run's complex-script font (`w:rFonts w:cs`): Hebrew, Arabic, Syriac, Thaana, Devanagari, Thai. */
+export function hasComplexScript(text: string): boolean {
+  return /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff\u0900-\u097f\u0e00-\u0e7f]/u.test(text)
+}
+
 /** Preserve the font's generic family when Office fonts are not installed. */
 export function fontFamilyCss(family: string): string {
   const serif =

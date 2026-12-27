@@ -123,6 +123,15 @@ describe('what a list marker looks like', () => {
     expect(fonts(hinted.lines[0])).toEqual([['•', 'Kai']])
   })
 
+  it('sets complex-script characters in the complex-script font, and the number beside them in the Latin one', async () => {
+    const { lines } = await open(item('字'), level(`${HANGING}<w:rPr><w:rFonts w:cs="Mangal"/></w:rPr>`, 'decimal', 'अनुच्छेद %1'))
+    expect(fonts(lines[0])).toEqual([['अनुच्छेद', 'Mangal'], [' 1', 'Latin']])
+    const hebrew = await open(item('字'), level(`${HANGING}<w:rPr><w:rFonts w:cs="David"/></w:rPr>`, 'decimal', 'סעיף %1'))
+    expect(fonts(hebrew.lines[0])).toEqual([['סעיף', 'David'], [' 1', 'Latin']])
+    // without a complex-script font the marker is set as before
+    expect(fonts((await open(item('字'), level(HANGING, 'decimal', 'अनुच्छेद %1'))).lines[0])).toEqual([['अनुच्छेद', 'LatinHigh'], [' 1', 'Latin']])
+  })
+
   it("shows Word's symbol font bullets as the characters they look like", async () => {
     const bullet = async (font: string, code: string) => (await open(item('字'), level(`${HANGING}<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:hint="default"/></w:rPr>`, 'bullet', code))).lines[0]
     expect(fonts(await bullet('Symbol', '\uf0b7'))).toEqual([['•', 'LatinHigh']])
