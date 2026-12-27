@@ -5,6 +5,7 @@ import { probeBook, probes } from '../scripts/vba-native-probes'
 import { archived, report, savedResults, unexpectedResult } from '../scripts/vba-native-results'
 import { calculateScript, saveScript } from '../scripts/vba-native-excel'
 import { prepare } from './helpers/vba-native-host'
+import v3 from '../validation/vba-native/2026-12-27/v3.json'
 import v2 from '../validation/vba-native/2026-12-27/v2.json'
 import replay from '../validation/vba-native/2026-12-27/replay.json'
 
@@ -65,23 +66,24 @@ it('reads saved numeric caches and refuses missing, changed or erroneous evidenc
 
 it('replays every captured Excel value and rejects a new precision difference', async () => {
   expect(archived().size).toBe(11)
-  const evidence = { chromium: v2.chromium, worker: v2.workerSha256, probes: v2.probeSourcesSha256,
-    values: v2.results.map(r => [r.id, r.viewer]) }
+  const evidence = { chromium: v3.chromium, worker: v3.workerSha256, probes: v3.probeSourcesSha256,
+    values: v3.results.map(r => [r.id, r.viewer]) }
   const log = 'V1 ' + JSON.stringify(evidence)
-  const current = v2.workerSha256
+  const current = v3.workerSha256
   await expect(report(log, 'a'.repeat(64))).rejects.toThrow('different worker build')
   const result = await report(log, current)
-  expect(result).toEqual(v2)
-  expect(result.results.filter(r => !r.dateExpression && r.status === 'match')).toHaveLength(43)
+  expect(result).toEqual(v3)
+  expect(result.results.filter(r => !r.dateExpression && r.status === 'match')).toHaveLength(44)
   expect(result.results.filter(unexpectedResult)).toEqual([])
-  const precision = result.results.find(r => r.status === 'precision-only')!
-  expect(precision).toMatchObject({ native: 3.6900000000000004, viewer: 3.69 })
-  expect(unexpectedResult({ ...precision, id: 'other' })).toBe(true)
-  expect(unexpectedResult({ ...precision, native: 3.6899999999999995 })).toBe(true)
-  expect(unexpectedResult({ ...precision, viewer: 3.6900000000000004 })).toBe(true)
+  const tie = result.results.find(r => r.id === 'round-half-away-binary-tie')!
+  expect(tie).toMatchObject({ native: 3.6900000000000004, viewer: 3.6900000000000004, status: 'match' })
+  expect(unexpectedResult({ ...tie, status: 'precision-only', viewer: 3.69 })).toBe(true)
+  expect(unexpectedResult({ ...tie, status: 'api-difference' })).toBe(true)
+  expect(v2.results.filter((r,i) => r.viewer !== v3.results[i].viewer).map(r => r.id)).toEqual([tie.id])
+  expect(v2.results.map(r => r.native)).toEqual(v3.results.map(r => r.native))
   const regressed = await report('V1 ' + JSON.stringify({ ...evidence, values: replay.results.map(r => [r.id, r.viewer]) }), current)
   expect(regressed.results.filter(unexpectedResult).map(r => r.id)).toEqual([
-    'within-cell', 'roundup-binary-addition', 'rounddown-binary-product',
+    'within-cell', 'roundup-binary-addition', 'rounddown-binary-product', 'round-half-away-binary-tie',
   ])
   expect(result.results.find(r => r.id === 'date-1900')).toMatchObject({ native: 60, viewer: 61, status: 'api-difference' })
   await expect(report(log + '\n' + log, current)).rejects.toThrow('one browser run')
@@ -97,6 +99,9 @@ it('replays every captured Excel value and rejects a new precision difference', 
   expect(launches).toBe(0)
   const fresh = await report(log, current, capture)
   expect(launches).toBe(1)
+  expect(fresh).toMatchObject({ source: 'fresh', excel: 'synthetic', savedSha256: expect.any(String) })
+  expect(fresh.replaySha256).toBeUndefined()
+  expect(fresh.recordedWorkbookSha256).toBeUndefined()
   expect(fresh.results.every(r => r.status === 'mismatch')).toBe(true)
 })
 

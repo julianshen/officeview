@@ -358,13 +358,13 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       ranges[top - 1] = 0
       if (!Number.isFinite(stack[top - 1])) s.fail('Runtime', 'chain overflow')
     }
-    // Match formula/workbook.ts: normalize at a formula cell boundary,
-    // never between arithmetic operators or nested calls in the same cell.
+    // Excel stores the raw binary64 result of a cell. References and output
+    // both read it unrounded. The 15-digit value only decides refusals.
     const rounded = Number(stack[0].toPrecision(15))
     if (!Number.isFinite(rounded)) s.fail('Runtime', 'chain overflow')
     if (code[pc - 1] === ChainOp.Call && values.type[0] === Kind.Currency && rounded !== stack[0])
       s.fail('Unsupported', 'numeric precision')
-    results[cell] = rounded === 0 ? 0 : rounded
+    results[cell] = stack[0] === 0 ? 0 : stack[0]
   }
   output.write(0)
   output.write(count)
