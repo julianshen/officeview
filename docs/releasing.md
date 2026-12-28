@@ -43,7 +43,7 @@ directory that `bun run build:omml` generates, `packages/omml/pack`.
 5. Watch the `publish-omml` workflow. It typechecks and tests the package, builds `packages/omml/pack`, checks the
    tag, skips the publish if that version is already on npm, then smoke-tests the packed package
    (`bun run smoke:omml packages/omml/pack`) and only then runs
-   `npm publish packages/omml/pack --provenance --access public`.
+   `npm publish packages/omml/pack --provenance --access public --ignore-scripts --loglevel verbose`.
 6. Check the result: `npm view @officeview/omml version`.
 
 Guards in `publish-omml`, all checked before anything is published:
@@ -60,8 +60,8 @@ Guards in `publish-omml`, all checked before anything is published:
 `@officeview/omml` publishes through npm trusted publishing: npmjs.com trusts `julianshen/officeview`'s
 `publish-omml.yml`, and the job (with `id-token: write` and npm 11.5.1 or later) trades its GitHub OIDC token for the
 publish credential. No long-lived token is needed, and the workflow passes none. If a publish fails for
-authentication, check the Trusted Publisher settings on the package's npm page (repository and workflow file name
-must match exactly) and re-run the workflow.
+authentication, the publish log prints npm's OIDC exchange and why npmjs.com refused it. Check the Trusted Publisher
+settings on the package's npm page (repository and workflow file name must match exactly) and re-run the workflow.
 
 To tell which credential a publish used, look at the version's publisher on npm: a trusted publish is listed as
 "GitHub Actions", a token publish as the token owner's npm account. `0.1.0` to `0.2.0` are listed under the owner's
@@ -81,7 +81,7 @@ The workspace folder `packages/assistant` stays `private: true`. What is publish
    It checks the release is a full release whose commit is on `main`, typechecks and tests the package, builds it,
    skips the publish if that version is already on npm, smoke-tests the packed build
    (`bun run smoke:assistant packages/assistant/dist`) and only then runs
-   `npm publish packages/assistant/dist --provenance --access public --ignore-scripts`.
+   `npm publish packages/assistant/dist --provenance --access public --ignore-scripts --loglevel verbose`.
 4. Check the result: `npm view @officeview/assistant version`.
 
 `0.1.0` (2026-12-20) was published with the `NPM_ORG_TOKEN` repository secret, before a trusted publisher was set up
