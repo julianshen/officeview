@@ -24,6 +24,7 @@ export enum Tag {
   Dynamic, ReDim, Bounds, Erase,
   Date,
   CollectionSet,
+  Label, OnError, Resume,
 }
 // Stored in a parameter's flags.
 export enum ParamMode { ByVal, Optional, ByRef }
@@ -49,6 +50,8 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // Bounds: a, b = lower and upper expressions, next = second Bounds.
 // Collection Local: b = Collection token, c = 0, flags = 1 for As New.
 // CollectionSet: a = name token, flags = 1 for New Collection, 0 for Nothing.
+// Label: a = name token. OnError, Resume: flags = OnError or ResumeAt mode,
+// a = label name token and jump = its Label when the mode names one.
 // Date: a = year, b = month, c = day, as values of a valid Gregorian date.
 // Parameter: c = default literal, flags = ParamMode. Name: flags = 1 if grouped,
 // which makes an argument a value rather than a variable reference.
