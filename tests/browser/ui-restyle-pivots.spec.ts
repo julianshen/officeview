@@ -148,7 +148,7 @@ async function focusClearOfHeading(page: Page, list: Locator): Promise<void> {
   expect(at.hit, 'Search fields is not covered').toBe(true)
 }
 
-/** However little a browser scrolls to show a control, the control ends up clear of the sheet's heading row and footer. */
+/** However little a browser scrolls to show a control, it ends up, with its 4 px focus ring, clear of the heading row and footer. */
 async function scrolledClearOfEdges(list: Locator): Promise<void> {
   const covered = await list.evaluate(node => {
     const header = node.querySelector('header')!, footer = node.querySelector('footer')!, names: string[] = []
@@ -157,7 +157,7 @@ async function scrolledClearOfEdges(list: Locator): Promise<void> {
       node.scrollTop = from
       control.scrollIntoView({ block: 'nearest' })
       const box = control.getBoundingClientRect()
-      if (box.top < header.getBoundingClientRect().bottom - 0.5 || box.bottom > footer.getBoundingClientRect().top + 0.5) names.push(`${control.getAttribute('aria-label') ?? control.textContent} from ${from ? 'below' : 'above'}`)
+      if (box.top - 4 < header.getBoundingClientRect().bottom - 0.5 || box.bottom + 4 > footer.getBoundingClientRect().top + 0.5) names.push(`${control.getAttribute('aria-label') ?? control.textContent} from ${from ? 'below' : 'above'}`)
     }
     return { controls: controls.length, names }
   })
@@ -690,9 +690,10 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
   })
 
   /**
-   * The controls are drawn on a coarse pointer as on a fine one: the hit area is invisible. A fine page gives the size
-   * and the subpixel offset. The pixels are compared on the coarse page itself, with and without its coarse-pointer
-   * rules: its grid headers are taller, and Chromium on Linux antialiases the same control differently on another page.
+   * The controls are drawn on a coarse pointer as on a fine one: the hit area is invisible. The pixels are compared on
+   * the coarse page itself, with and without its coarse-pointer rules, because its grid headers are taller and Chromium
+   * on Linux antialiases the same control differently on another page. Without those rules, every computed style of the
+   * controls must be the fine page's, along with their size and subpixel offset.
    */
   async function sameDrawing(page: Page, file: string, layer: string, names: string[]): Promise<void> {
     const clips = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, [labels, drawnSrc]) => {
@@ -702,12 +703,26 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
         return { x: Math.floor(r.x) - 4, y: Math.floor(r.y) - 4, width: Math.ceil(r.width) + 8, height: Math.ceil(r.height) + 8, fraction: [r.x % 1, r.y % 1] }
       })
     }, [names, drawnBox.toString()] as const)
+    /** Every computed style of the controls, their pseudo-elements and the box drawn behind them, but for the distance
+     * to the pane's bottom edge: the pane is shorter on a coarse pointer. */
+    const looks = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, labels) => labels.map(label => {
+      const control = root.querySelector(`[aria-label="${label}"]`)!, behind = control.previousElementSibling
+      const parts = [control, ...control.querySelectorAll('*'), ...(behind?.matches('[data-ov-paper-box]') ? [behind] : [])]
+      return parts.map(part => ['', '::before', '::after'].map(pseudo => {
+        const computed = getComputedStyle(part, pseudo)
+        return Object.fromEntries([...computed].filter(property => property !== 'bottom' && property !== 'inset-block-end').map(property => [property, computed.getPropertyValue(property)]))
+      }))
+    }), names)
     const coarseClips = await clips(page)
+    let fineLooks: Awaited<ReturnType<typeof looks>>
     // hasTouch: false explicitly: a context opened beside a touch one otherwise matches pointer: coarse in Chromium.
     const fine = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, baseURL: test.info().project.use.baseURL })
     try {
       const other = await fine.newPage()
       await openOn(other, file, layer, 'fine')
+      // A control the test enabled by hand is enabled here too.
+      for (const name of names) if (await page.getByLabel(name, { exact: true }).isEnabled()) await other.getByLabel(name, { exact: true }).evaluate(node => node.removeAttribute('disabled'))
+      fineLooks = await looks(other)
       const fineClips = await clips(other)
       for (const [i, name] of names.entries()) {
         const { fraction: a, ...coarseClip } = coarseClips[i]!, { fraction: b, ...fineClip } = fineClips[i]!
@@ -721,6 +736,7 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     const coarseShots = await shoot()
     expect(await dropCoarseRules(page.locator(`[data-officeview-ui=${layer}]`)), 'the coarse-pointer rules of the layer').toBeGreaterThan(0)
     expect(await clips(page), 'the fine-pointer rules draw the controls in the same place').toEqual(coarseClips)
+    expect(await looks(page), 'without the coarse-pointer rules, the controls are styled as on a fine pointer').toEqual(fineLooks)
     const fineShots = await shoot()
     for (const [i, name] of names.entries()) {
       const same = coarseShots[i]!.equals(fineShots[i]!)
