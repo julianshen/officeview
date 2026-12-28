@@ -87,6 +87,67 @@ describe('ovCssScope (spec §6.8)', () => {
     expect(selectorsOf(scopeOvCss(base))).toEqual(['[data-ov-theme-root] :is(button, input)'])
   })
 
+  // tailwindcss 4.3.4 moved the utility inside the group/peer wrapper.
+  it('scopes group and peer utilities that Tailwind wraps in :is()', () => {
+    const group = ':is(:where(.ov\\:group):hover .ov\\:group-hover\\:flex)'
+    const peer = ':is(:where(.ov\\:peer):checked ~ .ov\\:peer-checked\\:flex)'
+    const nested = `:is(:where(.ov\\:group):hover ${peer})`
+    const table: [input: string, expected: string][] = [
+      [group, `${group}${SCOPE}`],
+      [peer, `${peer}${SCOPE}`],
+      [nested, `${nested}${SCOPE}`],
+      [`${group}:focus`, `${group}${SCOPE}:focus`],
+      [`${group}::before`, `${group}${SCOPE}::before`],
+    ]
+    for (const [input, expected] of table) {
+      const out = scopeOvCss(`@media (hover: hover) { ${input} { display: flex; } }`)
+      expect(selectorsOf(out), input).toEqual([expected])
+      expect(unscopedSelectors(out), input).toEqual([])
+      expect(selectorsOf(scopeOvCss(out)), input).toEqual([expected])
+    }
+  })
+
+  it('a wrapped group utility matches only inside the theme root', () => {
+    const utility = 'ov:group-focus-within:flex'
+    const markup = `<div class="ov:group"><input><span class="${utility}"></span></div>`
+    const page = document.createElement('div')
+    page.innerHTML = `<section>${markup}</section><section data-ov-theme-root>${markup}</section>`
+    document.body.appendChild(page)
+    try {
+      const [selector] = selectorsOf(scopeOvCss(':is(:where(.ov\\:group):focus-within .ov\\:group-focus-within\\:flex) { display: flex; }'))
+      const [host, themed] = [...page.querySelectorAll('section')].map((section) => ({
+        input: section.querySelector('input')!, span: section.querySelector('span')!,
+      }))
+      themed.input.focus()
+      expect(themed.span.matches(selector)).toBe(true)
+      host.input.focus()
+      expect(host.span.matches(selector)).toBe(false)
+    } finally {
+      page.remove()
+    }
+  })
+
+  it('refuses an :is() rule whose target is not an officeview utility', () => {
+    for (const selector of [
+      ':is(button, input)',
+      ':is(.ov\\:group button)',
+      ':is(.ov\\:flex, button)',
+      ':is(:where(.ov\\:group):hover .ov\\:flex) ~ div',
+    ]) expect(() => scopeOvCss(`${selector} { color: red }`), selector).toThrow(/unscoped/)
+  })
+
+  it('places the --tw-* fallback before a wrapped utility', () => {
+    const wrapped = ':is(:where(.ov\\:group):hover .ov\\:group-hover\\:border)'
+    const out = scopeOvCss(PROPERTIES_OUTPUT.replace('.ov\\:border {', `${wrapped} {`))
+    expect(selectorsOf(out)).toEqual([
+      '[data-ov-theme-root]',
+      '[data-ov-theme-root] *',
+      '[data-ov-theme-root] ::before',
+      '[data-ov-theme-root] ::after',
+      `${wrapped}${SCOPE}`,
+    ])
+  })
+
   it('unscopedSelectors reports any rule without [data-ov-theme-root] (mutation)', () => {
     expect(unscopedSelectors('.x{}')).toEqual(['.x'])
     expect(unscopedSelectors(':root{}')).toEqual([':root'])
