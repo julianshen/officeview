@@ -21,6 +21,7 @@ describe('reading a source file for interface text', () => {
     ['a sentence that starts with one letter or an abbreviation', 'say("A chart", "VBA source")', ['A chart', 'VBA source']],
     ['a word after a value', 'say(`${n} selected${more}`)', ['${n} selected${more}']],
     ['a word between values', 'say(`${i} of ${n}`)', ['${i} of ${n}']],
+    ['what a class that is no error hands on', 'class Grid extends Base { constructor() { super("The sheet changed") } }', ['The sheet changed']],
     ['a message without a reason', 'const a = { message: "Sorting view" }', ['Sorting view']],
     ['a result chosen by a comparison', 'say(kind === "page" ? "Next page" : "Next slide")', ['Next page', 'Next slide']],
     ['a replacement for part of a text', 'keys.replace("+", "Copied")', ['Copied']],
@@ -41,6 +42,9 @@ describe('reading a source file for interface text', () => {
     ['the message of a refusal', 'throw new ImportRefusal(code, "limit", `This file was not opened: ${message}`)'],
     ['the message of a diagnostic', 'addDiagnostic(doc, "x", "Large file opened"); debugDiagnostic(doc, "y", `Strict reader refused ${part}`)'],
     ['the message of a refusal beside its reason', 'const a = { kind: "refused", refusal: { reason: "invalid-rule", message: "Invalid sort command." } }'],
+    ['the message of a refusal made by a helper', 'return localRefusal("invalid-rule", "The list has changed")'],
+    ['the message of a diagnostic beside its code', 'fail(key, [{ code: "stale-source", message: late ? "Request was superseded" : "Request was cleared" }])'],
+    ['the message of an error class', 'class NoCells extends Error { constructor(m) { super(`no-cells: ${m} has no cells here`) } }'],
     ['types', 'type A = "Enter now please"; let b: "Escape"'],
     ['classes and styles', 'const a = <p className="ov:flex ov:gap-2 ov:p-1" style={{ font: "12px Some Family", border: "1px solid red" }} />'],
     ['selectors and tags', 'el.closest("[data-ov-theme-root] .a > b"); el.tagName === "BUTTON"'],
@@ -76,7 +80,7 @@ describe('the interface', () => {
   })
   it('waits only for pivot text in the sheet viewer', () => {
     const texts = WAITING_TEXT['src/components/xlsx/InteractiveSheetDoc.tsx']!
-    expect(texts.filter((text) => !/pivot|slicer|timeline|date field|saved values|Value field|Its columns|Already (?:expanded|collapsed)/i.test(text))).toEqual(['Loading…'])
+    expect(texts.filter((text) => !/pivot|slicer|timeline|date field|saved values|Value field|Its columns|Already (?:expanded|collapsed)/i.test(text))).toEqual([])
   })
   it('has some in every file still waiting', () => {
     expect(WAITING.filter((f) => !hits.get(f)?.length)).toEqual([])

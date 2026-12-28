@@ -539,5 +539,8 @@ const messages: ViewerMessages = {
   'sheet.cfIcon': ({ n, total }, f) => `Icono ${f.num(n)} de ${f.num(total)}`,
   'sheet.cfBarIcon': ({ share, n, total }, f) => `Barra de datos: ${f.percent(share / 100)} del rango, icono ${f.num(n)} de ${f.num(total)}`,
   'sheet.cfScale': ({ share }, f) => `Escala de colores: ${f.percent(share / 100)} del rango`,
+  'sheet.paintZoomIn': 'Acerque o seleccione una celda para ver los detalles',
+  'sheet.paintNoLayout': 'No se puede mostrar esta hoja',
+  'sheet.paintFailed': 'No se pudieron cargar las celdas',
 }
 export default messages

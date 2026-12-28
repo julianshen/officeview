@@ -338,4 +338,7 @@ export const sheet = {
   'sheet.cfIcon': ({ n, total }: { n: number; total: number }) => `Icon ${n} of ${total}`,
   'sheet.cfBarIcon': ({ share, n, total }: { share: number; n: number; total: number }) => `Data bar, ${share}% of range, Icon ${n} of ${total}`,
   'sheet.cfScale': ({ share }: { share: number }) => `Color scale, ${share}% of range`,
+  'sheet.paintZoomIn': 'Zoom in or inspect a cell for detail',
+  'sheet.paintNoLayout': 'This sheet cannot be laid out',
+  'sheet.paintFailed': 'Cells could not be loaded',
 }

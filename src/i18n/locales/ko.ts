@@ -539,5 +539,8 @@ const messages: ViewerMessages = {
   'sheet.cfIcon': ({ n, total }, f) => `아이콘 ${f.num(n)}/${f.num(total)}`,
   'sheet.cfBarIcon': ({ share, n, total }, f) => `데이터 막대: 범위의 ${f.percent(share / 100)}, 아이콘 ${f.num(n)}/${f.num(total)}`,
   'sheet.cfScale': ({ share }, f) => `색조: 범위의 ${f.percent(share / 100)}`,
+  'sheet.paintZoomIn': '확대하거나 셀을 선택하여 자세히 확인하세요',
+  'sheet.paintNoLayout': '이 시트를 표시할 수 없습니다',
+  'sheet.paintFailed': '셀을 로드할 수 없습니다',
 }
 export default messages

@@ -40,6 +40,11 @@ export function interfaceLiterals(file: string, source: string): { line: number;
   const isKey = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && node.name.text === 'key'
   const isString = (node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
 
+  const isErrorClass = (node: ts.Node) => {
+    const owner = ts.findAncestor(node, ts.isClassLike)
+    return Boolean(owner?.heritageClauses?.some((clause) => clause.types.some((type) => /Error$/.test(type.expression.getText(tree)))))
+  }
+
   /** `spoken`: inside something a reader sees or hears, where any word counts. */
   const visit = (node: ts.Node, spoken: boolean): void => {
     const inside = (child: ts.Node | undefined, now = spoken) => { if (child) visit(child, now) }
@@ -47,15 +52,16 @@ export function interfaceLiterals(file: string, source: string): { line: number;
     if (ts.isJsxText(node)) { const text = node.text.replace(/\s+/g, ' ').trim(); if (WORD.test(text)) add(node, text); return }
     if (ts.isJsxAttribute(node)) { if (!STYLED.has(nameOf(node.name))) inside(node.initializer, SPOKEN.has(nameOf(node.name))); return }
     if (ts.isPropertyAssignment(node)) { inside(node.initializer, SPOKEN.has(nameOf(node.name))); return }
-    // A refusal's message is an answer in English, like `Error.message`; `sheetWords.ts` words it for a reader.
-    if (ts.isObjectLiteralExpression(node) && node.properties.some((p) => nameOf(p.name) === 'reason')) { node.properties.forEach((p) => { if (nameOf(p.name) !== 'message') inside(p) }); return }
+    // A refusal's message, and a diagnostic's beside its code, are in English like `Error.message`; `sheetWords.ts` words them for a reader.
+    if (ts.isObjectLiteralExpression(node) && node.properties.some((p) => /^(?:reason|code)$/.test(nameOf(p.name)))) { node.properties.forEach((p) => { if (nameOf(p.name) !== 'message') inside(p) }); return }
     // `Error.message` and diagnostics stay in English; `src/i18n/load.ts` words an error for a reader.
     if (ts.isThrowStatement(node)) return
     if (ts.isNewExpression(node) && /(?:Error|^ImportRefusal)$/.test(node.expression.getText(tree))) return
     if (ts.isCallExpression(node)) {
       const callee = node.expression, args = node.arguments
       if (callee.kind === ts.SyntaxKind.ImportKeyword || /^console\./.test(callee.getText(tree))) return
-      if (/^(?:add|debug)Diagnostic$/.test(callee.getText(tree))) return
+      if (/^(?:(?:add|debug)Diagnostic|localRefusal)$/.test(callee.getText(tree))) return
+      if (callee.kind === ts.SyntaxKind.SuperKeyword && isErrorClass(node)) return
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : callee.getText(tree)
       if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'setAttribute' && args[0] && ts.isStringLiteral(args[0])) { inside(args[1], SPOKEN.has(args[0].text)); return }
       const takesKeys = args.some(isKey) || method === 'replace' || method === 'replaceAll'
@@ -105,9 +111,6 @@ export const WAITING: readonly string[] = [
   'src/components/xlsx/pivot/SlicerLayer.tsx',
   'src/components/xlsx/pivot/TimelineLayer.tsx',
   'src/components/xlsx/pivot/pivotClient.ts',
-  'src/components/xlsx/sheetTiles.ts',
-  'src/components/xlsx/streamWorkbook.ts',
-  'src/components/xlsx/workerViewport.ts',
   'src/slideshow/player/a11y.tsx',
   'src/slideshow/player/corner-menu.ts',
   'src/slideshow/player/links.ts',
@@ -127,9 +130,6 @@ export const WAITING: readonly string[] = [
 /** Single sentences not yet translated, in files that are otherwise done. Each stage takes its own out. */
 export const WAITING_TEXT: Readonly<Record<string, readonly string[]>> = {
   'src/components/xlsx/InteractiveSheetDoc.tsx': [
-    // Painted on the sheet.
-    'Loading…',
-    // Pivot tables, slicers and timelines.
     'Shows its saved value: it reads a changed pivot table in a way the viewer cannot recalculate.',
     'May be out of date: it reads a changed pivot table, and recalculating it would take too long.',
     'The pivot table\'s fitted column widths were kept: not enough memory to lay the sheet out again (main memory budget).',

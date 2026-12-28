@@ -539,5 +539,8 @@ const messages: ViewerMessages = {
   'sheet.cfIcon': ({ n, total }, f) => `圖示 ${f.num(n)}/${f.num(total)}`,
   'sheet.cfBarIcon': ({ share, n, total }, f) => `資料橫條 ${f.percent(share / 100)}、圖示 ${f.num(n)}/${f.num(total)}`,
   'sheet.cfScale': ({ share }, f) => `色階 ${f.percent(share / 100)}`,
+  'sheet.paintZoomIn': '放大或檢視儲存格以了解詳細資料',
+  'sheet.paintNoLayout': '無法顯示此工作表',
+  'sheet.paintFailed': '無法載入儲存格',
 }
 export default messages

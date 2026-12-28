@@ -5,6 +5,7 @@ import { EN, say } from '../../i18n/say'
 import type { T, TextRef, TextSource } from '../../i18n/types'
 import type { CfFacts } from '../../xlsx/cf/describe'
 import { CF_LIMITS } from '../../xlsx/cf/limits'
+import type { ViewportWords } from '../../xlsx/view/viewportWords'
 import type { OperationRefusal, TypedCondition } from '../../xlsx/view/contracts'
 import { boundedSelectionText, type CellPlace, type SelectionNews } from '../../xlsx/view/selection'
 import type { ControlProgress, ControlResult, ControlSnapshot } from './controlsClient'
@@ -105,6 +106,14 @@ export function cfText(t: T<typeof sheet>, facts: CfFacts): string {
   }
   return candidates.find((text) => text.length <= CF_LIMITS.descriptorUnits) ?? t('sheet.cfApplied')
 }
+
+/** A sentence of the engine about memory that ran out. */
+export const memoryNotice = (message: string): SheetNotice => messageNotice(message, 'resource-limit')
+/** What is painted on the sheet in place of cells. */
+export const paintWords = (t: T<typeof sheet>): ViewportWords => ({
+  loading: t('sheet.loadingCells'), coarse: t('sheet.paintZoomIn'), noLayout: t('sheet.paintNoLayout'), failed: t('sheet.paintFailed'),
+  memory: (message) => memoryNotice(message).line(t),
+})
 
 /** One column or row, by the name its header shows. */
 export interface AxisLine { column: boolean; name: string }

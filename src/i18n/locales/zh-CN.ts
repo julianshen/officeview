@@ -539,5 +539,8 @@ const messages: ViewerMessages = {
   'sheet.cfIcon': ({ n, total }, f) => `图标 ${f.num(n)}/${f.num(total)}`,
   'sheet.cfBarIcon': ({ share, n, total }, f) => `数据条 ${f.percent(share / 100)}、图标 ${f.num(n)}/${f.num(total)}`,
   'sheet.cfScale': ({ share }, f) => `色阶 ${f.percent(share / 100)}`,
+  'sheet.paintZoomIn': '放大或查看单元格以了解详细信息',
+  'sheet.paintNoLayout': '无法显示此工作表',
+  'sheet.paintFailed': '无法加载单元格',
 }
 export default messages

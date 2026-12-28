@@ -99,7 +99,7 @@ import { SortDialog } from './SortDialog'
 import { createViewerControlResources, viewerControls, type ViewerControlResources, type ViewerControls } from './viewerControlsClient'
 import { streamControls, streamFilterPlaceholder } from './streamControls'
 import type { ControlSnapshot } from './controlsClient'
-import { cfText as cfWords, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, messageNotice, noticeText, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
+import { cfText as cfWords, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, memoryNotice, messageNotice, noticeText, paintWords, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
 import { copySelection, copySessionBudget } from '../../xlsx/view/copy'
 import { controls as controlWords } from '../../i18n/en/controls'
 import { core } from '../../i18n/en/core'
@@ -113,6 +113,7 @@ import { coarseSelectionRecords, overlayRecords, paintFindOverlay, selectionCont
 import { SheetNavigator } from './SheetNavigator'
 import { SheetTabs } from './SheetTabs'
 import type { HiddenCellInspection } from './ViewerStatus'
+import { paintNoticeText } from '../../xlsx/view/viewportWords'
 import { SheetTileRenderer, TILE_BYTES, admitDeviceScale, createCanvasTile, paneSurfaceBytes, type CanvasTile, type SheetFrame } from './sheetTiles'
 import { createStreamTileSource, type StreamTileSource } from './streamTiles'
 import { FIND_MAX_HITS, type TilePalette } from '../../stream/sheet-wire'
@@ -1844,6 +1845,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const [overflowNotice, setOverflowNotice] = useState('')
   const overflowNoticeRef = useRef('')
   const [findOverflowNotice, setFindOverflowNotice] = useState('')
+  // Without a language or texts from the host, the painted notices stay as the engine writes them.
+  const words = textSource === EN ? undefined : paintWords(t)
+  const wordsKey = words && [words.loading, words.coarse, words.noLayout, words.failed].join('\n')
   const frameOf = (): SheetFrame | null => {
     // Not redundant with entryFor(): a sibling viewer unmounting or a workbook
     // reset may have closed the shared cache between this render and its layout
@@ -1886,7 +1890,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       }
     }
     return {
-      sheet: entry.sheet, geometry: entry.geometry, ...(sparklineViews ? { sparklineViews } : {}), identity, colors: palette.colors, paletteKey: palette.key, origin: scroll.logicalOrigin, viewport, zoom: scroll.zoom, dpr,
+      sheet: entry.sheet, geometry: entry.geometry, ...(sparklineViews ? { sparklineViews } : {}), identity, colors: palette.colors, ...(words ? { words } : {}), paletteKey: palette.key, origin: scroll.logicalOrigin, viewport, zoom: scroll.zoom, dpr,
       extent: { width: entry.metrics.cols.totalCss(), height: entry.metrics.rows.totalCss() },
       assets: frameAssets, ...(activeShaper ? { shaper: activeShaper } : {}), ...((cfRules && !residentBatch) || (hasRemoteCf && !currentRemotePaint?.scope && !currentRemotePaint?.empty) ? {cfPending:true} : {}), ...(hasRemoteCf ? {cfCoverage:currentRemotePaint?.coverage?.contains ?? (()=>false)} : scopedCf ? {cfCoverage:(box:LogicalCellBox)=>(residentCoverage??[]).some(b=>box.x>=b.x-1e-7&&box.y>=b.y-1e-7&&box.x+box.width<=b.x+b.width+1e-7&&box.y+box.height<=b.y+b.height+1e-7)} : {}), layoutCache: entry.layoutCache, layoutAdmission, layoutHost: layoutHost(entry.sheet), merges: entry.merges, ...(mark ? { watermark: mark } : {}),
       structureGen: entry.structureGen,
@@ -1970,7 +1974,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.fillStyle = palette.colors['pending-text'] ?? '#666666'
       ctx.font = '12px sans-serif'
-      ctx.fillText('Loading…', 8, 20)
+      paintNoticeText(ctx, t('sheet.loadingCells'), 8, 20, viewport.width, words !== undefined)
       return
     }
     // The pool (and its admission) exists before the pane surface is sized.
@@ -2044,7 +2048,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     timer = setTimeout(step, 0)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identityKey, ownerKey, sparklineViewKey, activeSparklines?.gen, scroll, viewport, dpr, assets, viewportCf, cfViewportKey, cfTextKey, liveCfScope, remotePaintState, cfLiveKey, surfaceBytes, profile, mark, palette.key, loadTick, entry?.structureGen, entry?.resizeGen, streamTick, tilePalette])
+  }, [identityKey, ownerKey, sparklineViewKey, activeSparklines?.gen, scroll, viewport, dpr, assets, viewportCf, cfViewportKey, cfTextKey, liveCfScope, remotePaintState, cfLiveKey, surfaceBytes, profile, mark, palette.key, loadTick, entry?.structureGen, entry?.resizeGen, streamTick, tilePalette, wordsKey])
   // A restored 2D context starts blank, and the cached tile canvases may have
   // been lost with it: drop the tiles and repaint both layers at once.
   const surfacesMounted = Boolean(entry && scroll)
@@ -4104,7 +4108,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 const anchor = rootRef.current?.querySelector<HTMLElement>(`[data-pivot-key="${target.pivot}:${at.row}:${at.col}"]`) ?? undefined
                 void pivotController.activate(activeIndex, target.pivot, target.button, grid, anchor)
                 return true
-              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? t('sheet.streamFindLimit', { n: FIND_MAX_HITS }) : '', resourceNotice, overflowNotice && messageNotice(overflowNotice).line(t), findOverflowNotice && findOverflowNotice !== overflowNotice ? messageNotice(findOverflowNotice).line(t) : '', assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? t('sheet.pictures', { n: assets.lease.refusedImages }) : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? t('sheet.chartsOff') : '', selectionIncomplete ? t('sheet.selectionPartial') : '', ...queried.warnings.map(notice => notice.line(t))].filter(Boolean)}
+              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? t('sheet.streamFindLimit', { n: FIND_MAX_HITS }) : '', resourceNotice, overflowNotice && memoryNotice(overflowNotice).line(t), findOverflowNotice && findOverflowNotice !== overflowNotice ? memoryNotice(findOverflowNotice).line(t) : '', assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? t('sheet.pictures', { n: assets.lease.refusedImages }) : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? t('sheet.chartsOff') : '', selectionIncomplete ? t('sheet.selectionPartial') : '', ...queried.warnings.map(notice => notice.line(t))].filter(Boolean)}
                 announcement={[sortPending ? t('sheet.sorting', { col: columnToLetters(sortPending.col) }) : '', assets?.sheetId !== activeSheetId ? t('sheet.loading') : '', noticeText(queried.announcement, t), noticeText(announcement, t)].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={t('sheet.gridNamed', { name: entry.sheet.name })}
               cellPresentation={stream ? streamCells ? at => {
                 // P10: the server's text, cached under the sheet's viewGen; 'Loading…' while it is asked (the paged string).

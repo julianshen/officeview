@@ -16,6 +16,7 @@ import type { RenderSheetAssets } from '../../xlsx/render'
 import type { TextShaper } from '../../core/shaping/types'
 import type { SparklineViewState } from '../../xlsx/view/renderViewport'
 import { renderSheetViewport } from '../../xlsx/view/renderViewport'
+import { paintNoticeText, VIEWPORT_WORDS, type ViewportWords } from '../../xlsx/view/viewportWords'
 import { paintWatermark, type ResolvedWatermark } from '../../core/watermark'
 import type { StreamTileSource } from './streamTiles'
 import { LayoutAdmissionError, type CellLayoutHost, type LayoutAdmission, type LayoutCache } from '../../xlsx/view/textLayout'
@@ -31,10 +32,14 @@ export interface CanvasTile extends TileSurface {
   close(): void
   /** Detail work the tile embodies, charged whenever it is presented. */
   cost?: { records: number; gridlines: number; resourceNotice?: string }
+  /** The "zoom in" notice painted on it: a tile that shows an older one is painted again. */
+  coarseNotice?: string
 }
 export interface SheetFrame {
   paletteKey: string
   colors?: Pick<CanvasColors, 'pending' | 'pending-text' | 'freeze'>
+  /** Painted notices in the reader's language; absent, they are in English. A server's tiles carry none. */
+  words?: ViewportWords
   /** A prepared (worker) plan for a tile; undefined plans it on the main thread. */
   plan?: (window: LogicalViewport, visible: boolean) => ViewportPlan | undefined
   sheet: XlsxSheet
@@ -319,10 +324,10 @@ export class SheetTileRenderer {
     const key = this.key(frame, col, row)
     if (frame.stream) return this.streamTile(frame.stream, key, visible)
     const cached = this.cache.get(key) as CanvasTile | undefined
-    const cost = cached?.cost
+    const cost = cached?.cost, coarseNotice = (frame.words ?? VIEWPORT_WORDS).coarse
     // A cached tile counts its detail work against this frame; one that no longer
     // fits is repainted against what is left (coarse past the budget).
-    if (cached && cost && cost.records <= budget.records && cost.gridlines <= budget.gridlines) {
+    if (cached && cost && (cached.coarseNotice === undefined || cached.coarseNotice === coarseNotice) && cost.records <= budget.records && cost.gridlines <= budget.gridlines) {
       budget.records -= cost.records
       budget.gridlines -= cost.gridlines
       if (visible) this.stats.tileHits++
@@ -352,7 +357,7 @@ export class SheetTileRenderer {
     const viewport: LogicalViewport = { box, zoom: frame.zoom, deviceScale: frame.dpr }
     if (visible) this.stats.lastRequests.push(viewport)
     const full = budget.records >= frameBudgetFor(this.profile).records && budget.gridlines >= frameBudgetFor(this.profile).gridlines
-    let kind: string = 'pending'
+    let kind: string = 'pending', coarsePainted = false
     let work: NonNullable<CanvasTile['cost']> = { records: 0, gridlines: 0 }
     // Distinct texts this tile's context shapes: the browser keeps each one
     // (per font) while the canvas lives, outside the bitmap.
@@ -378,27 +383,29 @@ export class SheetTileRenderer {
       try {
         result = renderSheetViewport(frame.sheet, ctx, frame.geometry, viewport, frame.assets, {
           sparklineViews: frame.sparklineViews,
-          colors: frame.colors, preparedPlan: plan, profile: this.profile, owner: frame.identity, cache: frame.layoutCache, merges: frame.merges, frameBudget: budget,
+          colors: frame.colors, ...(frame.words ? { words: frame.words } : {}), preparedPlan: plan, profile: this.profile, owner: frame.identity, cache: frame.layoutCache, merges: frame.merges, frameBudget: budget,
           ...(admission ? { layoutAdmission: admission } : {}), ...(frame.layoutHost ? { layoutHost: frame.layoutHost } : {}), ...(frame.shaper ? { shaper: frame.shaper } : {}),
         })
       } catch (error) {
         // Text shaping on this tile's context was not admitted: the declared
         // coarse resource outcome (no further text is shaped for it).
         if (!(error instanceof LayoutAdmissionError) || !shaped) throw error
-        shaped.paintNotice(error.message, box)
+        shaped.paintNotice(error.message, frame.words)
         result = { kind: 'coarse', diagnostics: [{ code: 'layout-memory', message: error.message }], records: [], coarse: [], work: emptyWork() }
       }
       kind = result.pending ? 'pending' : result.kind
+      coarsePainted = result.coarse.length > 0
       const resource = result.diagnostics.find(d => d.code === 'overflow-memory' || d.code === 'layout-memory')
       if (resource) work.resourceNotice = resource.message
       if (result.kind === 'detail') work = { ...work, records: result.work.records, gridlines: result.work.gridlines }
       this.stats.maxTileRecords = Math.max(this.stats.maxTileRecords, work.records)
     }
     surface.cost = work
+    if (coarsePainted) surface.coarseNotice = coarseNotice
     if (kind === 'pending' || kind === 'diagnostic') { if (visible) this.stats.pendingTiles++; return { surface, retained: false } }
     if (pending.length) {
       if (visible) this.stats.pendingTiles++
-      if (ctx) { try { paintPending(ctx, box, pending, frame.colors) } catch (error) { if (!(error instanceof LayoutAdmissionError)) throw error } }
+      if (ctx) { try { paintPending(ctx, box, pending, frame.colors, frame.words) } catch (error) { if (!(error instanceof LayoutAdmissionError)) throw error } }
       return { surface, retained: false }
     }
     if (work.resourceNotice || frame.cfPending || (frame.cfCoverage && !frame.cfCoverage(box))) return { surface, retained: false }
@@ -441,7 +448,7 @@ export class SheetTileRenderer {
 /** Counts, per font, the distinct (direction, text) entries a context draws or
  * measures from now on (the browser keeps one shaping cache per font a context
  * used, keyed by text and direction), as estimated shaping bytes. */
-function countShapedTexts(ctx: CanvasRenderingContext2D, admit?: (bytes: number) => void, colors?: CanvasColors): { readonly bytes: number; paintNotice(text: string, box: LogicalCellBox): void } {
+function countShapedTexts(ctx: CanvasRenderingContext2D, admit?: (bytes: number) => void, colors?: CanvasColors): { readonly bytes: number; paintNotice(message: string, words?: ViewportWords): void } {
   const fonts = new Map<string, { seen: Set<string>; units: number }>()
   const out = { bytes: 0 }
   // Each new (font, direction, text) is admitted BEFORE the browser shapes it
@@ -464,7 +471,8 @@ function countShapedTexts(ctx: CanvasRenderingContext2D, admit?: (bytes: number)
     /** The coarse resource outcome: the pending tone, plus the notice label
      * only if its own shaping is admitted (the viewer status always carries the
      * notice, so a tone-only tile is still a declared state). */
-    paintNotice(text: string, box: LogicalCellBox) {
+    paintNotice(message: string, words?: ViewportWords) {
+      const text = (words ?? VIEWPORT_WORDS).memory(message)
       ctx.save()
       try {
         ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -474,9 +482,8 @@ function countShapedTexts(ctx: CanvasRenderingContext2D, admit?: (bytes: number)
         ctx.font = '12px sans-serif'
         let admitted = true
         try { note(text) } catch (error) { if (!(error instanceof LayoutAdmissionError)) throw error; admitted = false }
-        if (admitted) fillText(text, 8, 20)
+        if (admitted) { if (words) fillText(text, 8, 20, ctx.canvas.width - 16); else fillText(text, 8, 20) }
       } finally { ctx.restore() }
-      void box
     },
   })
 }
@@ -485,7 +492,7 @@ function countShapedTexts(ctx: CanvasRenderingContext2D, admit?: (bytes: number)
  * and one notice. ctx carries the tile's logical scale; boxes are logical. */
 const PENDING_FILL = '#eceff3'
 const TILE_REFUSED = 'Not enough memory to lay out this text; zoom in or close other views.'
-function paintPending(ctx: CanvasRenderingContext2D, box: LogicalCellBox, pending: readonly LogicalCellBox[], colors?: CanvasColors): void {
+function paintPending(ctx: CanvasRenderingContext2D, box: LogicalCellBox, pending: readonly LogicalCellBox[], colors?: CanvasColors, words?: ViewportWords): void {
   ctx.save()
   try {
     ctx.fillStyle = colors?.pending ?? PENDING_FILL
@@ -497,7 +504,7 @@ function paintPending(ctx: CanvasRenderingContext2D, box: LogicalCellBox, pendin
     ctx.fillStyle = colors?.['pending-text'] ?? '#666666'
     ctx.font = '12px sans-serif'
     ctx.textBaseline = 'alphabetic'
-    ctx.fillText('Loading…', 8, Math.max(0, first.y - box.y) + 16)
+    paintNoticeText(ctx, (words ?? VIEWPORT_WORDS).loading, 8, Math.max(0, first.y - box.y) + 16, box.width, words !== undefined)
   } finally { ctx.restore() }
 }
 

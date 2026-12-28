@@ -539,5 +539,8 @@ const messages: ViewerMessages = {
   'sheet.cfIcon': ({ n, total }, f) => `アイコン ${f.num(n)}/${f.num(total)}`,
   'sheet.cfBarIcon': ({ share, n, total }, f) => `データ バー: 範囲の ${f.percent(share / 100)}、アイコン ${f.num(n)}/${f.num(total)}`,
   'sheet.cfScale': ({ share }, f) => `カラー スケール: 範囲の ${f.percent(share / 100)}`,
+  'sheet.paintZoomIn': '拡大するか、セルを選択して詳細を確認してください',
+  'sheet.paintNoLayout': 'このシートを表示できません',
+  'sheet.paintFailed': 'セルを読み込めませんでした',
 }
 export default messages

@@ -10,7 +10,8 @@ import type { XlsxCell, XlsxSheet } from '../types'
 import type { TextShaper } from '../../core/shaping/types'
 import type { CacheIdentity, LogicalViewport, WorkerDiagnostic } from './contracts'
 import type { SourceCell } from './coordinates'
-import { COARSE_NOTICE, admitRegionSurfaces, emptyWork, planViewport, type CoarseGroup, type FrameBudget, type MergeQueryCache, type SheetGeometry, type SheetGeometryResult, type ViewportPlan, type ViewportProfile, type ViewportWork } from './viewport'
+import { VIEWPORT_WORDS, paintNoticeText, type ViewportWords } from './viewportWords'
+import { admitRegionSurfaces, emptyWork, planViewport, type CoarseGroup, type FrameBudget, type MergeQueryCache, type SheetGeometry, type SheetGeometryResult, type ViewportPlan, type ViewportProfile, type ViewportWork } from './viewport'
 import { buildCellRecords, cellTextWidth, LayoutAdmissionError, LayoutCache, withTextInset, type CellLayout, type CellLayoutHost, type LayoutAdmission, type Rect } from './textLayout'
 import { cellDisplayText, layoutCellBody, paintCellLayout, paintCoveredLines, paintSheetDrawings, spillSpan, spreadsheetColor, textMeasurer, type RenderSheetAssets } from '../render'
 import { shapedCellText } from '../cellFont'
@@ -89,6 +90,8 @@ export interface ViewportPaintOptions {
   /** The shaper the records were laid out with (`createCellLayoutHost`'s third argument): shaped cell text is painted by it. */
   shaper?: TextShaper
   colors?: Pick<CanvasColors, 'pending' | 'pending-text'>
+  /** Painted notices; absent, they are in English. */
+  words?: ViewportWords
   /** Worker-planned records; canonical layout and paint remain on this host. */
   preparedPlan?: ViewportPlan
   profile?: ViewportProfile
@@ -173,11 +176,6 @@ export function viewportSparklineCandidates(
   return candidates
 }
 const LAYOUT_MEMORY = 'layout-memory'
-const VIEWPORT_NOTICE: Record<Exclude<ViewportPlan['kind'], 'detail'>, string> = {
-  pending: 'Loading…',
-  coarse: COARSE_NOTICE,
-  diagnostic: 'This sheet cannot be laid out',
-}
 /** Coarse summaries without a resolved aggregate paint a neutral "pending" tone,
  * never a white (asserted blank) region. */
 const COARSE_FILL = '#eceff3'
@@ -207,11 +205,12 @@ export function renderSheetViewport(
   const paintable = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
   const owner = options.owner ?? { docId: '', sheetId: sheet.sheetId ?? sheet.name, valueGen: 0, fontGen: 0, viewGen: 0 }
   const cache = options.cache ?? new LayoutCache()
+  const words = options.words ?? VIEWPORT_WORDS, translated = options.words !== undefined
   const notice = (text: string) => {
     ctx.fillStyle = options.colors?.['pending-text'] ?? '#666666'
     ctx.font = '12px sans-serif'
     ctx.textBaseline = 'alphabetic'
-    ctx.fillText(text, 8, 20)
+    paintNoticeText(ctx, text, 8, 20, width, translated)
   }
   ctx.save()
   try {
@@ -221,7 +220,7 @@ export function renderSheetViewport(
       if (options.watermark) paintWatermark(ctx, { widthPx: width, heightPx: height }, options.watermark)
     }
     if (planned.kind === 'pending' || planned.kind === 'diagnostic') {
-      if (paintable) notice(VIEWPORT_NOTICE[planned.kind])
+      if (paintable) notice(planned.kind === 'pending' ? words.loading : words.noLayout)
       return { kind: planned.kind, diagnostics: planned.diagnostics, records: [], coarse: [], work: emptyWork() }
     }
     // The host lays a cell out in a box at the origin: records are box-relative.
@@ -282,7 +281,7 @@ export function renderSheetViewport(
       if (paintable) {
         ctx.fillStyle = options.colors?.pending ?? COARSE_FILL
         ctx.fillRect(0, 0, width, height)
-        notice(error.message)
+        notice(words.memory(error.message))
       }
       return { kind: 'coarse', diagnostics: [...plan.diagnostics, { code: LAYOUT_MEMORY, message: error.message }], records: [], coarse: [{ groupId: LAYOUT_MEMORY, bounds: { ...viewport.box }, slots: { start: 0, end: 0 }, cols: { c0: 0, c1: 0 } }], work: emptyWork() }
     }
@@ -461,13 +460,16 @@ export function renderSheetViewport(
         ctx.fillStyle = options.colors?.['pending-text'] ?? '#666666'
         ctx.font = '12px sans-serif'
         ctx.textBaseline = 'alphabetic'
-        ctx.fillText(region.error ? 'Cells could not be loaded' : 'Loading…', Math.max(8, box.x - vx + 8), Math.max(16, box.y - vy + 16))
+        paintNoticeText(ctx, region.error ? words.failed : words.loading, Math.max(8, box.x - vx + 8), Math.max(16, box.y - vy + 16), Math.min(width, box.x - vx + box.width), translated)
         pendingNotice = true
       }
     }
     // A coarse frame draws no gridlines; the active record's border still paints.
     if (plan.kind !== 'detail') for (const paint of paintBorders) paint()
-    if (paintable && coarse.length) notice(plan.diagnostics.find(d => d.code === 'overflow-memory')?.message ?? COARSE_NOTICE)
+    if (paintable && coarse.length) {
+      const memory = plan.diagnostics.find(d => d.code === 'overflow-memory')
+      notice(memory ? words.memory(memory.message) : words.coarse)
+    }
     return { kind: plan.kind, ...(plan.kind === 'detail' && plan.pending?.length ? { pending: true } : {}), diagnostics: plan.diagnostics, records, coarse, ...(active ? { active } : {}), work }
   } finally {
     // The batch's uncached bodies are released once the tile is painted.
