@@ -77,10 +77,10 @@ test('ODT body text advances match the painted glyph widths', async ({ page }) =
 })
 
 // pydocx-test.docx is the review's NEW-3 file (theme heading font). The
-// corpus is fetched on demand (bun scripts/fetch-corpus.ts), so skip without it.
+// corpus is fetched on demand (bun scripts/fetch-corpus.ts), so a local run skips without it.
 const PYDOCX = 'corpus/pydocx-test.docx'
 test('DOCX heading text advances match the painted glyph widths', async ({ page }) => {
-  test.skip(!existsSync(PYDOCX), 'corpus/ not fetched')
+  test.skip(!process.env.CI && !existsSync(PYDOCX), 'corpus/ not fetched')
   const painted = await openDocument(page, 'pydocx-test.docx', readFileSync(PYDOCX))
   expect(painted.map(p => p.text)).toContain('python-docx')
   const worst = worstAdvanceError(painted)
