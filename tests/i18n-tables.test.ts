@@ -59,6 +59,7 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
 const SAME: Record<string, string[]> = {
   de: ['controls.zoom', 'controls.system'],
   es: ['controls.zoom', 'controls.kindDocument', 'macros.button'],
+  ko: ['controls.chartValues'],
 }
 it('a complete table translates every message', () => {
   for (const [tag, table] of Object.entries({ 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, de, es }))

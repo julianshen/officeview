@@ -540,7 +540,7 @@ let copySerial = 0
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigation?: MacroNavigation }): ReactElement {
   // The host's props where given, else the reader's stored choice.
   const look = useAppearance(props.theme, props.accent, props.customAccent)
-  const coreText = useText(core), interfaceLocale = useContext(TextContext)?.tag
+  const coreText = useText(core), textSource = useContext(TextContext), interfaceLocale = textSource?.tag
   const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
@@ -4046,7 +4046,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         <div ref={paneRef} data-testid="officeview-sheet-pane" style={{ position: 'relative', flex: `1 1 ${FALLBACK_PANE.height}px`, minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
           {entry && scroll && (
             <GridSemantics fill statusSlot={statusSlot} gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
-              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...(shaperState?.notice ? [shaperState.notice] : []), ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(activeCharts)], ...(loadState?.failure ? { errors: [loadFailureNotice(loadState.failure, loadState.code)] } : {}) } }}
+              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...(shaperState?.notice ? [shaperState.notice] : []), ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(textSource, activeCharts)], ...(loadState?.failure ? { errors: [loadFailureNotice(loadState.failure, loadState.code)] } : {}) } }}
               {...(stream ? streamText ? { positionsOnly: !streamCells, onResize: resizeLine, ...(stream.sortOps ? sortFilterMenus : {}) } : { positionsOnly: true, selectable: false } : {
                 onResize: resizeLine, ...sortFilterMenus,
               })} pendingSortColumn={sortPending?.col ?? null} onNotice={setAnnouncement}

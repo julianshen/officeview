@@ -43,10 +43,11 @@ const VALUES = {
   'controls.matchOf': { n: 2, total: 14 },
   'errors.open': { detail: 'technical message' },
   'sheet.refused': { detail: 'technical message' },
+  'controls.chartWhyOther': { detail: 'technical message' },
   'sheet.failed': { detail: 'technical message' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'controls.chartWhyOther'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
@@ -60,6 +61,21 @@ const MEANING: Record<Technical, string> = {
   'errors.accessRefused': 'You do not have access to this document.',
   'errors.serverBusy': 'The document server is busy. Try again shortly.',
   'errors.streamFormat': 'The document server cannot show this kind of file.',
+  'controls.chartWhyOther': 'This chart cannot be drawn (technical message)',
+  'controls.chartWhyType': 'This type of chart is not supported',
+  'controls.chartWhySurface': '3-D surface charts are not supported',
+  'controls.chartWhyMap': 'Map charts are not supported',
+  'controls.chartWhyCombined': 'This combination of chart types is not supported',
+  'controls.chartWhySeveral': 'Funnel and waterfall charts with several series are not supported',
+  'controls.chartWhyBins': 'Automatic overflow and underflow bins of a histogram are not supported',
+  'controls.chartWhyEmpty': 'This chart has no data',
+  'controls.chartWhyData': 'The data of this chart is not available',
+  'controls.chartWhyRange': 'The values of this chart are out of range',
+  'controls.chartWhyAxes': 'The axes of this chart cannot be placed',
+  'controls.chartWhyRead': 'This chart could not be read',
+  'controls.chartWhyLarge': 'This chart is too large',
+  'controls.chartWhyMemory': 'There is not enough memory for this chart',
+  'controls.chartWhyStopped': 'Reading the data of the chart was canceled',
   'sheet.failed': 'The operation could not be completed. (technical message)',
   'sheet.hasMerged': 'This range contains merged cells.',
   'sheet.hasArray': 'This range contains an array formula.',

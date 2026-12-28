@@ -114,7 +114,6 @@ export const WAITING: readonly string[] = [
   'src/components/xlsx/pivot/SlicerLayer.tsx',
   'src/components/xlsx/pivot/TimelineLayer.tsx',
   'src/components/xlsx/pivot/pivotClient.ts',
-  'src/components/xlsx/sheetCharts.tsx',
   'src/components/xlsx/sheetResize.tsx',
   'src/components/xlsx/sheetTiles.ts',
   'src/components/xlsx/streamControls.ts',

@@ -103,7 +103,7 @@ async function chartMetadata(lease: ChartReceiverLease | undefined, source: Char
   if (!any) return undefined
   try {
     return await (await loadChartModule()).prepareChartPaintables(lease.context, source, {
-      describe, ...(options?.signal ? { signal: options.signal } : {}), ...(options?.chartClock ? { clock: options.chartClock } : {}), ...(options?.chartDeadlineMs !== undefined ? { deadlineMs: options.chartDeadlineMs } : {}),
+      describe, facts: options?.text && options.text() !== EN, ...(options?.signal ? { signal: options.signal } : {}), ...(options?.chartClock ? { clock: options.chartClock } : {}), ...(options?.chartDeadlineMs !== undefined ? { deadlineMs: options.chartDeadlineMs } : {}),
     })
   } catch { return undefined }
 }
@@ -250,7 +250,8 @@ export interface PaintOptions {
    * canvas, so a bad watermark is rejected before any painting happens.
    */
   watermark?: WatermarkOptions | ResolvedWatermark
-  /** @internal The interface text for the page that stands in for a sheet too large to export, read at each paint. Absent = English. */
+  /** @internal The interface text for the page that stands in for a sheet too large to export, read at each paint. Absent = English.
+   * With any other text, chart descriptions also keep what they say, so that the viewer can word them. */
   text?: () => TextSource | undefined
   /** Optional image decoder override (tests count decodes). Defaults to decodeImage. */
   decodeImage?: ImageDecodeFn

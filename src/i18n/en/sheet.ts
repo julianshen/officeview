@@ -36,4 +36,6 @@ export const sheet = {
   'sheet.stale': 'Source or view changed; reopen and retry.',
   'sheet.canceled': 'Operation canceled.',
   'sheet.unavailable': 'Operation unavailable; retry.',
+  'sheet.charts': ({ n }: { n: number }) => `Charts on this sheet (${n})`,
+  'sheet.chartNotice': ({ title, reason }: { title?: string; reason: string }) => `${title ? `Chart “${title}”` : 'A chart'} is shown as a placeholder: ${reason}.`,
 }
