@@ -106,6 +106,6 @@ License 1.1; its licence text is in `fonts/OFL.txt` and its source and checksum 
 
 | | Bytes |
 | --- | --- |
-| Package, unpacked (82 files) | 1,066,623 |
+| Package, unpacked (82 files) | 1,069,654 |
 | STIX Two Math font | 838,652 |
-| Everything else (code, types, docs) | 227,971 |
+| Everything else (code, types, docs) | 231,002 |

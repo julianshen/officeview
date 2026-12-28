@@ -7,8 +7,8 @@ import { LOCALS, STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterText, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
-import { Tables, TABLES_MAX } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, sheetCellCount, SORT_UNSAFE, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { Tables } from './tableRanges'
+import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -77,7 +77,9 @@ export class Excel implements Adapter {
   private materialized = 0
   private changes = 0
   private revision = 0 // cell writes so far
-  private readonly unsafe: Int32Array
+  // Per sheet: -1 disables row operations, 0 allows plain ranges, and a
+  // positive value is one plus the field offset of the only eligible table.
+  private readonly rowScope: Int32Array
   // Row positions while sorting: the order, a merge buffer and each key cell.
   private readonly order: Int32Array
   private readonly merged: Int32Array
@@ -104,7 +106,7 @@ export class Excel implements Adapter {
     this.cells = s.words(HASH)
     this.extents = s.words(SHEETS_MAX * 4)
     this.rect = s.words(4)
-    this.unsafe = s.words(SHEETS_MAX)
+    this.rowScope = s.words(SHEETS_MAX)
     this.order = s.words(SORT_MAX_CELLS)
     this.merged = s.words(SORT_MAX_CELLS)
     this.sortKeys = s.words(SORT_MAX_CELLS)
@@ -125,9 +127,10 @@ export class Excel implements Adapter {
     for (let i = 0; i < this.sheets; i++) {
       this.names[i] = SHEET_NAME + i
       v.string(this.names[i], input.text(128), 0)
-      // The high bit means that moving or hiding rows there is unsafe.
       const counted = input.uint(), count = sheetCellCount(counted)
-      this.unsafe[i] = counted === count ? 0 : 1
+      const disabled = counted & ROW_OPERATIONS_DISABLED, tableOnly = counted & TABLE_ROWS_ONLY
+      if (disabled && tableOnly) s.fail('Protection', 'table layout')
+      this.rowScope[i] = disabled ? -1 : tableOnly
       total += count
       if (total > 10000) s.fail('Limit', 'snapshot')
       for (let n = 0; n < count; n++) {
@@ -150,17 +153,18 @@ export class Excel implements Adapter {
       }
     }
     // Tables come before names. Their marker is too large for a name count.
-    if (!input.remaining) return
-    let count = input.uint()
+    let count = input.remaining ? input.uint() : undefined
     if (count === TABLES) {
       this.tables.read(input, this.sheets, ROWS_MAX, COLS_MAX, (sheet, row, col) => {
         const id = this.locate(cellKey(sheet, row, col), 0)
         return this.flags[id] === 2 ? FIRST + id : 0
       })
-      if (!input.remaining) return
-      count = input.uint()
+      count = input.remaining ? input.uint() : undefined
     }
-    this.readNames(input, count)
+    for (let i = 0; i < this.sheets; i++) {
+      if (this.rowScope[i] === TABLE_ROWS_ONLY) this.rowScope[i] = 1 + this.tables.onlyOn(i)
+    }
+    if (count !== undefined) this.readNames(input, count)
   }
 
   // The host resolves scope and shadowing. Each entry is one fixed
@@ -404,8 +408,10 @@ export class Excel implements Adapter {
       if (!isEach && !isWith && capture >= 0) return 0
       if (isEach && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member && name(s.a[id]) === 'specialcells') {
         const source = s.a[s.a[id]], arg = s.b[id]
-        if (((s.tag[source] !== Tag.Call || name(s.a[source]) !== 'range') && reference(source) >= 0) ||
-            !ungroupedName(arg) || name(arg) !== 'xlcelltypevisible' || s.next[arg]) return 0
+        // No navigation or general expression evaluation on a filtered sheet.
+        const column = s.tag[source] === Tag.Member && name(source) === 'databodyrange' && literalCall(s.a[source], 'listcolumns')
+        if (!column && !(s.tag[source] === Tag.Call && name(s.a[source]) === 'range') && reference(source) >= 0) return 0
+        if (!ungroupedName(arg) || name(arg) !== 'xlcelltypevisible' || s.next[arg]) return 0
         const flags = bindRange(id, source)
         if (!flags) return 0
         this.receiver[capture] = RECEIVER_VISIBLE
@@ -777,6 +783,12 @@ export class Excel implements Adapter {
         // In a single-column cursor the last column is implicit. Keep the
         // filter version there so a suspended traversal cannot change rows.
         if (this.filter[0] !== sheet + 1 || c !== lastCol || r === lastRow) s.fail('Unsupported', 'visible range', t)
+        // The table filter covers exactly its full rectangle. Even a saved
+        // Range must address one whole body column, never an adjacent cell.
+        if (this.rowScope[sheet] > 0) {
+          if (r !== this.filter[1] + 2 || lastRow !== this.filter[3] + 1 || c < this.filter[2] + 1 || c > this.filter[4] + 1)
+            s.fail('Unsupported', 'visible range', t)
+        } else if (op & TABLE) s.fail('Unsupported', 'visible range', t)
         lastCol = this.filterRevision
       }
       const dest = this.slotOf(base, op & EACH ? EACH_OFFSET : CAPTURE_OFFSET, stmt, t)
@@ -968,22 +980,23 @@ export class Excel implements Adapter {
     if (!visible) return this.unfiltered(sheet, t)
     if (this.filter[0] !== sheet + 1 || this.hidden(row)) this.s.fail('Unsupported', 'filtered sheet', t)
   }
-  // The rectangle that a range operand left in its slot, on a sheet whose
-  // rows may move or hide. Tables keep fixed rectangles, so none may touch it.
-  private rows(slot: number, limit: number, t: number, filtering = false) {
+  // Validate the resolved rectangle after every argument has run. A saved
+  // range may have lost its table origin, or a helper may have grown it.
+  private rows(slot: number, t: number, mode: 'filter' | 'sortWithHeader' | 'sortBody') {
     const { s, v, target } = this, at = slot * 5
     if (v.type[slot] !== Kind.Missing) s.fail('Protection', 'range argument', t)
     const sheet = target[at], r = target[at + 1], c = target[at + 2], lastRow = target[at + 3], lastCol = target[at + 4]
-    if (!filtering) this.unfiltered(sheet, t)
-    if (this.unsafe[sheet]) s.fail('Unsupported', 'sheet layout', t)
+    if (mode !== 'filter') this.unfiltered(sheet, t)
+    const scope = this.rowScope[sheet], limit = mode === 'filter' ? FILTER_MAX_CELLS : SORT_MAX_CELLS
+    if (scope < 0) s.fail('Unsupported', 'sheet layout', t)
     if ((lastRow - r + 1) * (lastCol - c + 1) > limit) s.fail('Limit', 'range elements', t)
-    const { fields } = this.tables
-    for (let i = 0; i < TABLES_MAX * 6; i += 6) {
-      s.spend(t)
-      if (fields[i + 3] && fields[i] === sheet && r <= fields[i + 3] && lastRow >= fields[i + 1] &&
-          c <= fields[i + 4] && lastCol >= fields[i + 2]) s.fail('Unsupported', 'table rows', t)
-    }
-    return { sheet, r, c, lastRow, lastCol }
+    if (scope > 0) {
+      const { fields } = this.tables, table = scope - 1
+      this.checkEdges(table, t)
+      if (r !== fields[table + 1] + (mode === 'sortBody' ? 1 : 0) || c !== fields[table + 2] ||
+          lastRow !== fields[table + 3] || lastCol !== fields[table + 4]) s.fail('Unsupported', 'table rows', t)
+    } else this.tables.checkPlain(sheet, r, c, lastRow, lastCol, t)
+    return { sheet, r, c, lastRow, lastCol, table: scope > 0 }
   }
   // The format a write to this cell keeps. A new cell takes the default.
   private moving(id: number) {
@@ -992,19 +1005,21 @@ export class Excel implements Adapter {
   // Check every cell before the first write, so a refusal changes nothing.
   private sort(options: number, slot: number, t: number) {
     const { s, v, order, sortKeys } = this
-    const { sheet, r, c, lastRow, lastCol } = this.rows(slot, SORT_MAX_CELLS, t)
+    const { sheet, r, c, lastRow, lastCol, table } = this.rows(slot, t, options & HAS_HEADER ? 'sortWithHeader' : 'sortBody')
+    const first = r + (options & HAS_HEADER ? 1 : 0), count = lastRow - first + 1
     const keys = options >> KEY_COUNT_SHIFT
     const keyCol = (k: number) => this.target[(slot + 1 + k) * 5 + 2]
     for (let k = 0; k < keys; k++) {
       const key = (slot + 1 + k) * 5, col = keyCol(k)
       if (v.type[slot + 1 + k] !== Kind.Missing) s.fail('Protection', 'range argument', t)
-      if (this.target[key] !== sheet || this.target[key + 3] !== this.target[key + 1] || this.target[key + 4] !== col ||
-          this.target[key + 1] < r || this.target[key + 1] > lastRow || col < c || col > lastCol) s.fail('Unsupported', 'sort key', t)
+      const row = this.target[key + 1], endRow = this.target[key + 3]
+      const bodyColumn = table && row === first && endRow === lastRow
+      if (this.target[key] !== sheet || (endRow !== row && !bodyColumn) || this.target[key + 4] !== col ||
+          row < r || row > lastRow || col < c || col > lastCol) s.fail('Unsupported', 'sort key', t)
       for (let j = 0; j < k; j++) if (keyCol(j) === col) s.fail('Unsupported', 'sort key', t)
     }
     // Excel widens a single cell to the region around it.
     if (lastRow === r && lastCol === c) s.fail('Unsupported', 'sort range', t)
-    const first = r + (options & HAS_HEADER ? 1 : 0), count = lastRow - first + 1
     for (let i = 0; i < count; i++) {
       for (let col = c; col <= lastCol; col++) {
         s.spend(t)
@@ -1078,7 +1093,7 @@ export class Excel implements Adapter {
   // result of its last evaluation, even if a visible cell is later edited.
   private hideRows(operator: number, slot: number, t: number) {
     const { s, v, filter } = this
-    const { sheet, r, c, lastRow, lastCol } = this.rows(slot, FILTER_MAX_CELLS, t, true)
+    const { sheet, r, c, lastRow, lastCol } = this.rows(slot, t, 'filter')
     if (filter[0] && (filter[0] !== sheet + 1 || filter[1] !== r - 1 || filter[2] !== c - 1 ||
         filter[3] !== lastRow - 1 || filter[4] !== lastCol - 1)) s.fail('Unsupported', 'second filter', t)
     if (lastRow === r) s.fail('Unsupported', 'filter range', t)

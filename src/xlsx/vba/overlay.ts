@@ -6,8 +6,8 @@ import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coo
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, ROW_OPERATIONS_DISABLED, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
-import { allowsRowOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
+import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
 interface Change extends Address { value: Value }
@@ -62,9 +62,14 @@ export class WorkbookSnapshot {
   clearFilter(overlay: Overlay): Overlay {
     return this.filter(overlay) ? new Map(overlay) : overlay
   }
-  private canReorder(sheet: number) {
-    const fallback = this.doc.cellStyles?.[0]
-    return allowsRowOperations(this.doc.sheets[sheet]) && !fallback?.numFmtId && !fallback?.formatCode
+  // Tie permission to the original sheet inventory and a still-current,
+  // privately verified table. Never infer permission from a client's table name.
+  private rowPolicy(sheet: number, current: ReturnType<typeof admittedTables>) {
+    const fallback = this.doc.cellStyles?.[0], ws = this.doc.sheets[sheet]
+    if (!ws || fallback?.numFmtId || fallback?.formatCode) return ROW_OPERATIONS_DISABLED
+    if (allowsRowOperations(ws)) return 0
+    if (allowsTableOperations(ws) && current.some(table => table.first.sheet === sheet)) return TABLE_ROWS_ONLY
+    return ROW_OPERATIONS_DISABLED
   }
   private readonly cells = new Map<string, XlsxCell>()
   private readonly dates = new Set<string>()
@@ -387,7 +392,7 @@ export class WorkbookSnapshot {
     w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0))
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
-      w.write(cells.size + (this.canReorder(index) ? 0 : ROW_OPERATIONS_DISABLED))
+      w.write(cells.size + this.rowPolicy(index, tables))
       for (const [id, change] of cells) {
         const source = this.cells.get(id)
         // A confirmed formula result supersedes a missing or erroneous cache.
@@ -463,7 +468,7 @@ export class WorkbookSnapshot {
     if (w.remaining) {
       requireValid(!target && w.uint() === 1)
       const sheet = w.uint(), top = w.uint(), left = w.uint(), bottom = w.uint(), right = w.uint(), count = w.uint()
-      requireValid(this.doc.sheets[sheet] && this.canReorder(sheet) &&
+      requireValid(this.doc.sheets[sheet] &&
         isValidCoordinate(top, left) && isValidCoordinate(bottom, right) && top < bottom && left <= right &&
         (bottom - top + 1) * (right - left + 1) <= 4096 && count <= bottom - top)
       const hidden: number[] = []
@@ -472,13 +477,21 @@ export class WorkbookSnapshot {
         requireValid(row > (hidden[i - 1] ?? top) && row <= bottom)
         hidden.push(row)
       }
-      filter = { sheet, hidden: Object.freeze(hidden) }
+      filter = { sheet, top, left, bottom, right, hidden: Object.freeze(hidden) }
     }
     w.done()
     const next = new Map(overlay)
     for (const [id, change] of staged) next.set(id, change)
-    this.combine(next)
-    if (filter) this.filters.set(next, filter)
+    const { tables } = this.combine(next)
+    if (filter) {
+      // Check the post-write table set so an edge edit cannot authorize a
+      // filter using stale dimensions from before the procedure ran.
+      const { sheet, top, left, bottom, right, hidden } = filter
+      const policy = this.rowPolicy(sheet, tables)
+      requireValid(policy === 0 || (policy === TABLE_ROWS_ONLY && tables.some(({ first, last }) =>
+        first.sheet === sheet && first.row === top && first.col === left && last.row === bottom && last.col === right)))
+      this.filters.set(next, { sheet, hidden })
+    }
     return { overlay: next, messages }
   }
 

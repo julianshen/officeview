@@ -4,6 +4,7 @@ import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
 import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
+import { edgeChecks, recordEdges } from './vba-edge-checks.mjs'
 import { integerChecks } from './vba-integer-checks.mjs'
 import { sortFilterChecks } from './vba-sort-filter-checks.mjs'
 import { sandboxChecks } from './vba-sandbox-checks.mjs'
@@ -24,6 +25,7 @@ import { textSubChecks } from './vba-text-sub-checks.mjs'
 import { lookupChecks } from './vba-lookup-checks.mjs'
 import { searchChecks } from './vba-search-checks.mjs'
 import { rangeChecks } from './vba-range-checks.mjs'
+import { tableRowChecks } from './vba-table-row-checks.mjs'
 import { tableChecks } from './vba-table-checks.mjs'
 import { navigationChecks } from './vba-navigation-checks.mjs'
 import { namedChecks } from './vba-named-checks.mjs'
@@ -59,7 +61,7 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, dependent, batch, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, tableRows = [], chain, dependent, batch, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   document.getElementById('cancel').onclick = () => controller.abort()
   try {
@@ -94,8 +96,8 @@ document.querySelector('button').onclick = async event => {
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
         w.write(workbook.length); w.write(active)
-        for (const [name, cells, unsafe] of workbook) {
-          w.string(name); w.write(cells.length + (unsafe ? 0x80000000 : 0))
+        for (const [sheet, [name, cells, unsafe]] of workbook.entries()) {
+          w.string(name); w.write(cells.length + (unsafe ? 0x80000000 : 0) + (tableRows.includes(sheet) ? 0x40000000 : 0))
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
         }
         if (tables) {
@@ -188,11 +190,13 @@ try {
     await page.waitForFunction(() => !!document.querySelector('output').textContent)
     const result = await output.textContent()
     if (typeof expected === 'string') assert.ok(result.startsWith(expected), expected + ' vs ' + result)
+    else if (typeof expected === 'function') expected(JSON.parse(result))
     else assert.deepEqual(JSON.parse(result), expected)
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
+  const edges = await edgeChecks(check, sub)
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
   await errorChecks(check, sub)
@@ -218,6 +222,7 @@ try {
   await searchChecks(check)
   await rangeChecks(check)
   await tableChecks(check)
+  await tableRowChecks(check, sub)
   await namedChecks(check)
   await navigationChecks(check)
   await chainChecks(check)
@@ -357,6 +362,7 @@ try {
   assert.equal(page.url(), origin + '/')
   assert.deepEqual(await storage(), before)
   assert.deepEqual(unexpected, [])
+  recordEdges(edges, worker, browser.version())
   console.log(tests, 'isolated worker checks passed')
 } finally {
   await browser?.close()

@@ -52,7 +52,7 @@ theme root, so it never restyles the host page. When the stylesheet is missing,
 the viewer logs `[officeview] style.css not loaded` once per page.
 
 **Dependencies.** The chrome uses `lucide-react` for icons and
-`motion` (pinned to `14.4.0`) for animation, both loaded only in lazy chunks.
+`motion` (pinned to `15.0.3`) for animation, both loaded only in lazy chunks.
 Because the pin is exact, a host that also depends on a different `motion`
 version will ship two copies of it.
 
@@ -1393,7 +1393,7 @@ Sub PostOrders()
 End Sub
 ```
 
-Use a literal table name on `ActiveSheet` or `Worksheets(...)`. Read `ListRows.Count`, `ListColumns.Count`, `HeaderRowRange`, `Range` or `DataBodyRange`. For a single column, use `ListColumns("Amount")` or `ListColumns(1)` before `Range` or `DataBodyRange`. Admitted headers stay read-only even through a cell address. Edits immediately below or to the right make the affected table unavailable for further lookups until reset. The viewer never resizes, sorts or filters a table.
+Use a literal table name on `ActiveSheet` or `Worksheets(...)`. Read `ListRows.Count`, `ListColumns.Count`, `HeaderRowRange`, `Range` or `DataBodyRange`. For a single column, use `ListColumns("Amount")` or `ListColumns(1)` before `Range` or `DataBodyRange`. Admitted headers stay read-only even through a cell address. Edits immediately below or to the right make the affected table unavailable for further lookups until reset. The viewer keeps the table size fixed. On a simple sheet with a single verified table, [sort or filter the table and edit its visible rows](validation/vba-native/2026-12-28/V17.md).
 
 In **Review formula chain**, check the table column and its resolved cells before confirming. Both `SUM(Orders[Amount])` and a function such as `NetDeposits(Orders[Amount],B2)` can use a single data column. Row selectors, totals, escaped headers and multi-column references are unsupported.
 
@@ -1961,6 +1961,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
 | `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
+| `bun run test:macros:edges` | [Compare 37 worker cases with recorded Excel worksheet controls](validation/vba-native/2026-12-28/V18.md) for sorting, filtering, lookup, rounding and conversion. |
 | `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
