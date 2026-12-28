@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { useRef, type ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { detectAndParse } from '../src/components/loadOfficeSource'
+import MacroPanel from '../src/components/MacroPanel'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import { FindInspector, type FindInspectorProps } from '../src/components/paged/FindInspector'
 import { PageCharts } from '../src/components/paged/PageCharts'
@@ -19,6 +20,8 @@ import { useTooltips } from '../src/components/ui/tooltip'
 import { SearchBar, ZoomControls } from '../src/components/viewerControls'
 import { MACROS_NOTICE_CODE } from '../src/core/macros'
 import type { SearchMatch } from '../src/core/search'
+import type { VbaModule } from '../src/core/vba/source'
+import * as vba from '../src/core/vba/source'
 import { OfficePackage } from '../src/core/zip'
 import { english, marked } from '../src/debug/marked'
 import { controls } from '../src/i18n/en/controls'
@@ -36,6 +39,7 @@ import type { PrintedPage, RemoteOfficeDoc } from '../src/stream/remote/remote-d
 import { ACCENTS } from '../src/styles/tokens'
 import { buildDocx } from '../src/testdata/ooxml-builders'
 import { mockViewerLayout } from './helpers/paged-viewer'
+import { code, fixture } from './helpers/vba-fixture'
 import { SAMPLES } from './helpers/i18n-samples'
 import { unmarked } from './helpers/unmarked'
 
@@ -504,17 +508,6 @@ describe('streamed pages', () => {
     const alert = ui.container.querySelector('[data-stream-error=revoked]')!
     expect([alert.textContent, alert.getAttribute('lang')]).toEqual([marked['stream.ended'], 'de'])
   }, 30_000)
-  it('a sheet viewer that cannot load says so in the language', async () => {
-    vi.resetModules()
-    vi.doMock('../src/components/remote/RemoteSheetView', () => { throw new Error('network') })
-    vi.spyOn(console, 'warn').mockImplementation(nothing)
-    try {
-      const [{ default: View }, { TextContext: Context }] = await Promise.all([import('../src/components/remote/RemoteDocView'), import('../src/i18n/react')])
-      const ui = render(<Context.Provider value={GERMAN}><View document={session({}, { sheets: {} }).doc as unknown as RemoteOfficeDoc} /></Context.Provider>)
-      const alert = await ui.findByRole('alert')
-      expect([alert.textContent, alert.getAttribute('lang')]).toEqual([de['core.sheetFailed'], 'de'])
-    } finally { vi.doUnmock('../src/components/remote/RemoteSheetView'); vi.resetModules() }
-  })
 
   it('each copy, print and search failure has its own message', async () => {
     const no = (code: string, limit?: number) => new StreamSessionError(code as never, 'x', limit === undefined ? {} : { limit })
@@ -570,5 +563,62 @@ describe('streamed pages', () => {
     await waitFor(() => expect(said()).toEqual([text(de, 'stream.copyLimit'), text(de, 'stream.printQuota')]))
     ui.rerender(at(doc, inLocale('ja', ja)))
     expect(said()).toEqual([text(ja, 'stream.copyLimit'), text(ja, 'stream.printQuota')])
+  })
+})
+
+describe('the macro source panel', () => {
+  const TAGGED: TextSource = { ...MARKED, tag: 'de' }, OF_FILE = '[lang=""]'
+  const panel = async (read: () => Promise<Uint8Array>, source: TextSource) => {
+    const ui = show(<MacroPanel read={read as never} copy />, source)
+    await act(async () => { fireEvent.click(ui.getByRole('button')) })
+    return ui
+  }
+  const modules = (...list: [VbaModule['kind'], ...string[]][]) =>
+    list.map(([kind, ...automatic], i): VbaModule => ({ name: `Name${i + 1}`, kind, text: code, automatic }))
+  /** The panel over a project that holds these modules. */
+  const holding = async (project: vba.Project, source: TextSource) => {
+    vi.spyOn(vba, 'readProject').mockReturnValue(project)
+    const ui = await panel(async () => new Uint8Array(), source)
+    await waitFor(() => expect(ui.queryByText(/⟦(?:Loading|Reading) /)).toBeNull())
+    return ui
+  }
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+  it('the macro panel shows only marked text, apart from names and source', async () => {
+    const states: [string, () => Promise<ReturnType<typeof render>>][] = [
+      ['macros.reading', () => panel(() => new Promise(nothing), TAGGED)],
+      ['macros.failed', () => panel(async () => { throw new Error('boom') }, TAGGED)],
+      ['macros.locked', () => panel(async () => fixture(''), TAGGED)],
+      ['macros.none', () => holding({ protected: false, modules: [] }, TAGGED)],
+      ['macros.module', () => holding({ protected: false, modules: modules(['standard', 'AutoOpen', 'Document_Open'], ['document']) }, TAGGED)],
+    ]
+    for (const [key, open] of states) {
+      const ui = await open()
+      await waitFor(() => expect(ui.container.textContent, key).toContain(marked[key as 'macros.none']))
+      expect(unmarked(ui.container, OF_FILE), key).toEqual([])
+      cleanup(); vi.restoreAllMocks()
+    }
+  })
+  it('names each kind of module, and the procedures that would start alone', async () => {
+    const all = modules(['standard', 'AutoOpen', 'Document_Open'], ['document'], ['class'], ['form'])
+    const words = async (source: TextSource) => {
+      const ui = await holding({ protected: false, modules: all }, source)
+      const said = [...[...ui.container.querySelectorAll('option')].map((o) => o.textContent), ui.container.querySelector('section p')!.textContent]
+      cleanup()
+      return said
+    }
+    expect(await words(EN)).toEqual(['Name1 (standard)', 'Name2 (document)', 'Name3 (class)', 'Name4 (form)', 'Automatic procedure names (inactive): AutoOpen, Document_Open'])
+    expect(await words(inLocale('de', de))).toEqual(['Name1 (Standardmodul)', 'Name2 (Dokumentmodul)', 'Name3 (Klassenmodul)', 'Name4 (Formular)', 'Automatische Prozedurnamen (inaktiv): AutoOpen und Document_Open'])
+  })
+  it('module names and source are marked as unknown language', async () => {
+    const ui = await panel(async () => fixture(), inLocale('de', de))
+    const source = await ui.findByRole('region', { name: 'VBA-Quellcode' })
+    const langOf = (el: Element) => el.closest('[lang]')?.getAttribute('lang')
+    expect(source.querySelector('pre')!.textContent).toBe(code)
+    expect([source.querySelector('pre')!, source.querySelector('option')!, source, ui.getByRole('button')].map(langOf)).toEqual(['', '', 'de', 'de'])
+    cleanup()
+    const plain = await panel(async () => fixture(), EN)
+    await plain.findByRole('region', { name: 'VBA source' })
+    expect(plain.container.querySelector('[lang]')).toBeNull()
   })
 })

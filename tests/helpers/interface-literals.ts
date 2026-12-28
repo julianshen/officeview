@@ -92,8 +92,6 @@ export const WAITING: readonly string[] = [
   'packages/assistant/src/ui/StepLine.tsx',
   'packages/assistant/src/ui/session.ts',
   'packages/assistant/src/ui/steps.ts',
-  'src/components/MacroPanel.tsx',
-  'src/components/MacroSource.tsx',
   'src/components/largeSource.ts',
   'src/components/xlsx/ConditionEditor.tsx',
   'src/components/xlsx/FilterDropdown.tsx',

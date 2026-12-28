@@ -49,7 +49,7 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
     for (const key of Object.keys(table).filter((k) => k in SAMPLES)) {
       const { raw, ...values } = SAMPLES[key as FnKeys] as Record<string, unknown>
       const s = text(table, tag, key)
-      for (const v of Object.values(values)) expect(s, key).toContain(String(v))
+      for (const v of Object.values(values).flat()) expect(s, key).toContain(String(v))
       if (raw && tag !== 'en-US') expect(s, key).not.toContain(raw)
     }
   })
@@ -58,7 +58,7 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
 /** Words that a language writes as English does. */
 const SAME: Record<string, string[]> = {
   de: ['controls.zoom', 'controls.system'],
-  es: ['controls.zoom', 'controls.kindDocument'],
+  es: ['controls.zoom', 'controls.kindDocument', 'macros.button'],
 }
 it('a complete table translates every message', () => {
   for (const [tag, table] of Object.entries({ 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, de, es }))

@@ -58,6 +58,12 @@ column has one.
 | zoom out | 缩小 | 縮小 | | 縮小 | 축소 | Verkleinern | alejar |
 | macro | 宏 | 巨集 | | マクロ | 매크로 | Makro | macro |
 | module | 模块 | 模組 | | モジュール | 모듈 | Modul | módulo |
+| standard module | 标准模块 | 標準模組 | | 標準モジュール | 표준 모듈 | Standardmodul | módulo estándar |
+| class module | 类模块 | 類別模組 | | クラス モジュール | 클래스 모듈 | Klassenmodul | módulo de clase |
+| form (of a macro project) | 窗体 | 表單 | | フォーム | 폼 | Formular | formulario |
+| project (of macros) | 工程 | 專案 | | プロジェクト | 프로젝트 | Projekt | proyecto |
+| procedure | 过程 | 程序 | | プロシージャ | 프로시저 | Prozedur | procedimiento |
+| source (of a program) | 源代码 | 原始程式碼 | | ソース コード | 소스 코드 | Quellcode | código fuente |
 | watermark | 水印 | 浮水印 | | 透かし | 워터마크 | Wasserzeichen | marca de agua |
 | equation | 公式 | 方程式 | | 数式 | 수식 | Formel | ecuación |
 | comment | 批注 | 註解 | | コメント | 메모 | Kommentar | comentario |
