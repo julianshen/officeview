@@ -75,6 +75,7 @@ in git history.
 
 ### Fixed
 
+- **Streamed documents:** the line "Text unavailable." now goes away once a paragraph that could not be read has been read.
 - `<OfficeFile>` and `useOfficeFile` report an error when a `data` promise rejects with `undefined` or `null`. They stayed on loading for ever.
 - The isolated VBA worker now disables two additional legacy synchronous filesystem APIs before accepting input.
 

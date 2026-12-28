@@ -371,6 +371,8 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     ).finally(settle)
   }
 
+  /** Text that could not be read has now been read: its notice goes, any other stays. */
+  const textArrived = () => setMessage((m: Line | undefined) => (m === TEXT_FAILED ? undefined : m))
   const a11yRequest = (p: A11yPeriod, i: number) => {
     if (p.mode === 'off' || p.signal.aborted || p.asked.has(i)) return
     p.asked.add(i)
@@ -378,7 +380,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       (ps) => {
         if (p.signal.aborted) return
         setA11yState((s) => (s.mode !== p.mode ? s : { ...s, units: new Map(s.units).set(i, ps.map((x) => (p.mode === 'unit' ? x.text ?? '' : undefined))) }))
-        setMessage((m: Line | undefined) => (m === TEXT_FAILED ? undefined : m))
+        textArrived()
       },
       (e) => {
         if (p.signal.aborted) return
@@ -431,6 +433,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       if (text === undefined) return failed(undefined)
       if (typeof document !== 'undefined' && document.activeElement === button) focusAfter.current = key
       setA11yState((s) => (s.mode !== p.mode ? s : { ...s, texts: new Map(s.texts).set(key, text) }))
+      textArrived()
     }, failed)
   }
   const layer = (i: number): ReactElement | null => {

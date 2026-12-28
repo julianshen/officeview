@@ -556,6 +556,23 @@ describe('remote view: a11y text layer (Task 8)', () => {
     await waitFor(() => expect(doc.a11y.mock.calls.filter((c) => c[1] === 1).length).toBe(2))
   })
 
+  it("'focused': 'Text unavailable.' goes once the paragraph is read; another notice stays", async () => {
+    const doc = focusedDoc(), answers: Array<() => P[]> = []
+    doc.a11y.mockImplementation(async (_u: number, k?: number) => (k === undefined ? [{ rect: r0 }, { rect: r0 }] as P[] : answers.shift()!()))
+    const read = (k: number) => (): P[] => Object.assign([] as P[], { [k]: { rect: r0, text: `text ${k}` } })
+    const refuse = (e: Error) => (): P[] => { throw e }
+    const v = view(doc)
+    await waitFor(() => expect(layer(v, 0)?.querySelectorAll('button').length).toBe(2))
+    const press = async (answer: () => P[]) => { answers.push(answer); fireEvent.click(layer(v, 0)!.querySelector('button')!); await act(async () => {}) }
+    await press(refuse(new StreamSessionError('policy-refused')))
+    expect(status(v).textContent).toBe('Text unavailable.')
+    await press(read(0))
+    expect([layer(v, 0)!.querySelector('p')!.textContent, status(v).textContent]).toEqual(['text 0', ''])
+    await press(refuse(new StreamSessionError('copy-quota-exhausted', 'x', { limit: 5, requested: 1 })))
+    await press(read(1))
+    expect([layer(v, 0)!.querySelectorAll('p').length, status(v).textContent]).toEqual([2, 'Copy limit for this session reached (5 paragraphs).'])
+  })
+
   it('a resume that turns a11y off removes the layer and its text at once; a late answer is dropped', async () => {
     const doc = unitDoc()
     let late!: (p: P[]) => void
