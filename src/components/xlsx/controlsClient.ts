@@ -14,7 +14,9 @@ export interface ControlSnapshot {
 }
 export type ControlFailure = { kind: 'refused'; refusal: OperationRefusal } | { kind: 'incomplete' } | { kind: 'stale' } | { kind: 'cancelled' }
 export type ControlResult = ControlFailure | { kind: 'committed' | 'unchanged'; snapshot: ControlSnapshot }
-export interface ControlProgress { completed: number; total: number; message: string }
+export interface ControlProgress { completed: number; total: number; step: 'loading-values' | 'preparing' | 'searching' | 'sorting' | 'filtering' | 'applying' }
+/** P16: a number or date condition in a viewing mode that serves none. */
+export const TYPED_CONDITIONS_UNAVAILABLE = { reason: 'unsupported', message: "This filter isn't available in this viewing mode." } as const
 export interface DraftQuery { text: string; wildcards?: boolean; offset: number }
 export interface DraftPage {
   entries: readonly (ValueEntryView & { selected: ValueSelectionState })[]
@@ -181,14 +183,14 @@ export function createControlsClient(options: ControlsClientOptions): ControlsCl
       /** Builds the index, prepares the draft and runs `query`'s search, as every read does before its page. */
       const ensure = async (query: DraftQuery, input: AbortSignal, progress?: (value: ControlProgress) => void): Promise<void> => {
         check(input)
-        await index.build({ signal: input, onProgress: p => progress?.({ ...p, message: 'Loading all values' }) })
+        await index.build({ signal: input, onProgress: p => progress?.({ ...p, step: 'loading-values' }) })
         check(input)
-        await draft.prepare({ signal: input, onProgress: p => progress?.({ completed: p.searched, total: p.total, message: 'Preparing selection' }) })
+        await draft.prepare({ signal: input, onProgress: p => progress?.({ completed: p.searched, total: p.total, step: 'preparing' }) })
         check(input)
         const key = JSON.stringify([query.text, query.wildcards])
         if (index.completeness !== 'loading' && (key !== queryKey || search?.searchedEntries !== index.size)) {
           const replaced = search
-          search = await draft.search({ text: query.text, wildcards: query.wildcards, locale: options.context().locale }, { signal: input, label: domain.label, ...(options.allocation ? { allocation: options.allocation } : {}), onProgress: p => progress?.({ completed: p.searched, total: p.total, message: 'Searching all values' }) })
+          search = await draft.search({ text: query.text, wildcards: query.wildcards, locale: options.context().locale }, { signal: input, label: domain.label, ...(options.allocation ? { allocation: options.allocation } : {}), onProgress: p => progress?.({ completed: p.searched, total: p.total, step: 'searching' }) })
           queryKey = key
           if (replaced && replaced !== search) dropSearch(replaced)
         }

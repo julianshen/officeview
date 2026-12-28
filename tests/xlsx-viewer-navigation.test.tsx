@@ -5,7 +5,8 @@ import { SheetTabs } from '../src/components/xlsx/SheetTabs'
 import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
 import { gridSelectionOverlay, paintGridSelectionOverlay } from '../src/core/overlay'
-import { SourceSelection, activeAnnouncement } from '../src/xlsx/view/selection'
+import { cellInEnglish, inEnglish } from './helpers/sheet-words'
+import { SourceSelection } from '../src/xlsx/view/selection'
 import { createSheetMetrics } from '../src/xlsx/view/projection'
 import { createAxisMetrics } from '../src/xlsx/view/axes'
 import type { CellRead, SourceStamp, ReadOptions } from '../src/xlsx/view/contracts'
@@ -16,7 +17,7 @@ const sheets = [{ id: 'a', name: 'Data <img src=x>' }, { id: 'b', name: 'Second'
 describe('controlled S6.1 navigator/status shell', () => {
   it('does not split surrogate pairs in announcements, values or formulas (review 7)', async () => {
     const text = 'a'.repeat(255) + '😀', p = createSheetMetrics({ rows: createAxisMetrics({ logicalCount: 4, defaultSizeCss: 24 }), cols: createAxisMetrics({ logicalCount: 4, defaultSizeCss: 80 }) })
-    expect(activeAnnouncement(p, { row: 0, col: 0 }, text)).toBe('A1, value ' + 'a'.repeat(255))
+    expect(cellInEnglish(p, { row: 0, col: 0 }, text)).toBe('A1, value ' + 'a'.repeat(255))
     const source = { stamp: { docId: 'doc', sheetId: 'a', valueGen: 1 }, async readCell(): Promise<CellRead> { return { kind: 'cell', cell: { id: 0, row: 0, col: 0, styleIndex: 0, value: text, formula: text } } } }
     const ui = render(<ViewerStatus records={{ visible: 1, total: 1 }} inspection={{ target: { row: 0, col: 0 }, hiddenReason: 'authored-hidden', source }} />)
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('formula'))
@@ -28,7 +29,7 @@ describe('controlled S6.1 navigator/status shell', () => {
   })
   it('does not reread the same inspection when a parent recreates its source wrapper (review 12)', async () => {
     const stamp = { docId: 'doc', sheetId: 'a', valueGen: 1 }, readCell = vi.fn(async (): Promise<CellRead> => ({ kind: 'blank' }))
-    const inspection = () => ({ target: { row: 0, col: 0 }, hiddenReason: 'authored-hidden', source: { stamp, readCell } })
+    const inspection = () => ({ target: { row: 0, col: 0 }, hiddenReason: 'authored-hidden' as const, source: { stamp, readCell } })
     const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={inspection()} />)
     await waitFor(() => expect(readCell).toHaveBeenCalledOnce())
     ui.rerender(<ViewerStatus records={{ visible: 2, total: 2 }} inspection={inspection()} />)
@@ -74,7 +75,7 @@ describe('controlled S6.1 navigator/status shell', () => {
     fireEvent.change(input, { target: { value: 'XFE1048577' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
     expect(navigate).not.toHaveBeenCalled()
-    expect(notice).toHaveBeenCalledWith('Enter a valid cell address through XFD1048576.')
+    expect(inEnglish(notice.mock.lastCall![0])).toBe('Enter a valid cell address through XFD1048576.')
     expect(input.getAttribute('aria-invalid')).toBe('true')
     fireEvent.pointerDown(input)
     fireEvent.doubleClick(input)
@@ -98,14 +99,14 @@ describe('controlled S6.1 navigator/status shell', () => {
     const ui = render(<SheetNavigator documentId="doc" activeSheetId="a" activeCell="" space="display" onNavigate={() => { throw new Error('Navigation is loading; retry.') }} onNotice={notice} />)
     fireEvent.change(ui.getByLabelText('Go To cell'), { target: { value: 'A1' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
-    expect(notice).toHaveBeenCalledWith('Navigation is loading; retry.')
+    expect(inEnglish(notice.mock.lastCall![0])).toBe('Navigation is loading; retry.')
     expect(ui.getByLabelText('Go To cell').getAttribute('aria-invalid')).toBe('false')
   })
   it('reads an exact hidden source cell and keeps cell/formula strings as safe text', async () => {
     const stamp: SourceStamp = { docId: 'doc', sheetId: 'a', valueGen: 1 }
     const readCell = vi.fn(async (): Promise<CellRead> => ({ kind: 'cell', cell: { id: 32768, row: 2, col: 0, styleIndex: 0, value: '<img src=x>', formula: 'SUM(A1:A2)' } }))
     const source = { stamp, readCell }
-    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'Hidden row', source }} />)
+    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'filter-hidden', source }} />)
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('<img src=x>'))
     expect(readCell).toHaveBeenCalledWith({ row: 2, col: 0 }, expect.objectContaining({ stamp, signal: expect.any(AbortSignal) }))
     expect(ui.getByRole('status').textContent).toContain('Original cell A3')
@@ -115,7 +116,7 @@ describe('controlled S6.1 navigator/status shell', () => {
   it('cancels a hidden inspection on sheet changes and drops late replies', async () => {
     let resolve!: (read: CellRead) => void
     const stamp = { docId: 'doc', sheetId: 'a', valueGen: 1 }, readCell = vi.fn((_at: SourceCell, _options: ReadOptions) => new Promise<CellRead>(r => { resolve = r }))
-    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'Hidden row', source: { stamp, readCell } }} />)
+    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'filter-hidden', source: { stamp, readCell } }} />)
     await waitFor(() => expect(readCell).toHaveBeenCalledOnce())
     const signal = readCell.mock.calls[0]?.[1]?.signal
     ui.rerender(<ViewerStatus records={{ visible: 0, total: 0 }} announcement="Second sheet" />)
@@ -126,19 +127,19 @@ describe('controlled S6.1 navigator/status shell', () => {
   })
   it('diagnoses a synchronous source read failure instead of crashing the shell', async () => {
     const source = { stamp: { docId: 'doc', sheetId: 'a', valueGen: 1 }, readCell(): Promise<CellRead> { throw new Error('Page unavailable') } }
-    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'Hidden row', source }} />)
+    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'filter-hidden', source }} />)
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('page-error'))
   })
   it('rejects a hidden-cell payload with another source identity', async () => {
     const source = { stamp: { docId: 'doc', sheetId: 'a', valueGen: 1 }, async readCell(): Promise<CellRead> { return { kind: 'cell', cell: { id: 49152, row: 3, col: 0, styleIndex: 0, value: 'wrong cell' } } } }
-    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'Hidden row', source }} />)
+    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'filter-hidden', source }} />)
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('page-error'))
     expect(ui.getByRole('status').textContent).not.toContain('wrong cell')
   })
   it('drops a stale value owner and rereads the hidden target under the new owner', async () => {
     let resolveOld!: (read: CellRead) => void
     const source = { stamp: { docId: 'doc', sheetId: 'a', valueGen: 1 }, readCell: vi.fn((_at: SourceCell, options: ReadOptions): Promise<CellRead> => options.stamp.valueGen === 1 ? new Promise(r => { resolveOld = r }) : Promise.resolve({ kind: 'cell', cell: { id: 32768, row: 2, col: 0, styleIndex: 0, value: 'fresh value' } })) }
-    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'Hidden row', source }} />)
+    const ui = render(<ViewerStatus records={{ visible: 1, total: 2 }} inspection={{ target: { row: 2, col: 0 }, hiddenReason: 'filter-hidden', source }} />)
     await waitFor(() => expect(source.readCell).toHaveBeenCalledOnce())
     source.stamp = { ...source.stamp, valueGen: 2 }
     resolveOld({ kind: 'cell', cell: { id: 32768, row: 2, col: 0, styleIndex: 0, value: 'old secret' } })

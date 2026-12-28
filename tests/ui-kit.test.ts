@@ -196,7 +196,7 @@ describe('ui kit', () => {
   })
 
   it('controlUi keeps only the control lifetime: the old class constants are gone (restyle stage 5)', async () => {
-    expect(Object.keys(await import('../src/components/xlsx/controlUi')).sort()).toEqual(['failureText', 'useControlLifetime'])
+    expect(Object.keys(await import('../src/components/xlsx/controlUi')).sort()).toEqual(['useControlLifetime'])
   })
 
   it('a disabled primary drops the accent fill instead of only fading it', () => {

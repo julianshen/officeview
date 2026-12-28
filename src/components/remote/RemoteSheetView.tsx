@@ -72,6 +72,8 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
   const { document: doc, theme, accent, customAccent, className, style, background, allowPrint = true, title, showToolbar, showAppearance, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true } = props
   const t = useText(WORDS), tag = useContext(TextContext)?.tag
+  // A copy's failure is worded each time it is shown, so it follows the language.
+  const words = useRef(t); words.current = t
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
@@ -96,7 +98,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(accent !== undefined ? { accent } : {})} {...(customAccent !== undefined ? { customAccent } : {})} {...(title !== undefined ? { title } : {})} {...(showToolbar !== undefined ? { showToolbar } : {})} {...(showAppearance !== undefined ? { showAppearance } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
-        remoteChrome={{ textUnavailable: t('stream.textOff'), macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy)(t), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
+        remoteChrome={{ textUnavailable: t('stream.textOff'), macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => { const line = copyFailure(e, doc.manifest.caps.copy); return () => line(words.current) }, a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>
   )
 }

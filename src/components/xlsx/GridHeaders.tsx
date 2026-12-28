@@ -1,11 +1,15 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
 import type { GridSelection, ScrollWindow, SortSpec, FilterSpec, ColumnRule } from '../../xlsx/view/contracts'
 import type { ProjectedSheetMetrics } from '../../xlsx/view/projection'
 import { columnToLetters } from '../../xlsx/view/coordinates'
 import { logicalToViewport, type ViewportSize } from '../../xlsx/view/scrollWindow'
 import { frozenViewportSize } from '../../xlsx/view/frozenPanes'
 import { rowContains, boundedSelectionText } from '../../xlsx/view/selection'
+import { sheet } from '../../i18n/en/sheet'
+import { TextContext, useText } from '../../i18n/react'
+import type { T } from '../../i18n/types'
 import { useControlMedia } from './controlMedia'
+import { OPERATORS, PRESETS, type Announce, type SheetLine, type SheetNotice } from './sheetWords'
 
 import { ArrowUpDown, ArrowUp, ArrowDown, Loader2, Filter, Ellipsis, ArrowUpLeft } from 'lucide-react'
 import { Icon } from '../Icon'
@@ -51,7 +55,7 @@ export interface GridHeadersProps {
   pendingSortColumn?: number | null
   onFilter?: (col: number, invoker: HTMLButtonElement) => void
   onSortDialog?: (col: number, invoker: HTMLButtonElement) => void
-  onNotice?: (message: string) => void
+  onNotice?: Announce
   /** Row-header gutter width (CSS px); default GRID_HEADER_SIZE. */
   gutter?: number
 }
@@ -97,14 +101,33 @@ export function cellSelected(ranges: readonly SelectionPart[], at: { row: number
   }
   return unknown ? undefined : false
 }
-export function columnRuleDescription(rule: ColumnRule): string {
-  if (rule.kind === 'compound') return boundedSelectionText(`${columnRuleDescription(rule.first)} ${rule.connective.toUpperCase()} ${columnRuleDescription(rule.second)}`)
-  if (rule.kind === 'values') return rule.selection.mode === 'allExcept' ? `All except ${rule.selection.excluded.count} values` : rule.selection.mode === 'include' ? `${rule.selection.keys.count} included values` : 'Complete value-query selection'
-  if (rule.kind === 'datePreset') return `Date period: ${rule.preset}`
-  const op: Record<string, string> = { gt: 'Greater than', gte: 'Greater than or equal', lt: 'Less than', lte: 'Less than or equal', eq: 'Equals', neq: 'Does not equal', between: 'Between', contains: 'Contains', 'not-contains': 'Does not contain', begins: 'Begins with', ends: 'Ends with', before: 'Before', after: 'After' }
-  const value = (input: typeof rule.first) => typeof input === 'object'
+export function columnRuleDescription(rule: ColumnRule, t: T<typeof sheet>): string {
+  if (rule.kind === 'compound') return boundedSelectionText(t(rule.connective === 'and' ? 'sheet.ruleBoth' : 'sheet.ruleEither', { first: columnRuleDescription(rule.first, t), second: columnRuleDescription(rule.second, t) }))
+  if (rule.kind === 'values') return rule.selection.mode === 'allExcept' ? t('sheet.ruleExcept', { n: rule.selection.excluded.count }) : rule.selection.mode === 'include' ? t('sheet.ruleIncluded', { n: rule.selection.keys.count }) : t('sheet.ruleAll')
+  if (rule.kind === 'datePreset') return t('sheet.rulePeriod', { period: t(PRESETS[rule.preset]) })
+  const text = (input: typeof rule.first) => typeof input === 'object'
     ? `${String(input.year).padStart(4, '0')}-${String(input.month).padStart(2, '0')}-${String(input.day).padStart(2, '0')}` : String(input)
-  return boundedSelectionText(`${op[rule.op]} ${value(rule.first)}${'second' in rule && rule.second !== undefined ? ` through ${value(rule.second)}` : ''}`)
+  const value = text(rule.first)
+  return boundedSelectionText(rule.op === 'between' ? t('sheet.ruleRange', { value, through: text(rule.second!) }) : t('sheet.ruleOne', { op: t(OPERATORS[rule.op]), value }))
+}
+const SORTED = { ascending: 'sheet.sortedAsc', descending: 'sheet.sortedDesc' } as const
+const COLUMN = { none: 'sheet.column', ascending: 'sheet.columnAsc', descending: 'sheet.columnDesc' } as const
+const SELECT_COLUMN = { none: 'sheet.selectColumn', ascending: 'sheet.selectColumnAsc', descending: 'sheet.selectColumnDesc' } as const
+function columnName(t: T<typeof sheet>, keys: typeof COLUMN | typeof SELECT_COLUMN, name: string, priority: number, direction: 'ascending' | 'descending' | undefined): string {
+  return direction ? t(keys[direction], { name, n: priority + 1 }) : t(keys.none, { name })
+}
+/** How one column is sorted and filtered, and the lines that say so. */
+function columnLines(props: GridHeadersProps, col: number) {
+  const priority = props.sort?.keys.findIndex(key => key.col === col) ?? -1
+  const direction = priority < 0 ? undefined : props.sort!.keys[priority].order === 'asc' ? 'ascending' as const : 'descending' as const
+  const rule = props.filter?.columns.get(col)
+  const label: SheetLine = t => columnName(t, COLUMN, columnToLetters(col), priority, direction)
+  const description: SheetLine = t => rule ? columnRuleDescription(rule, t) : t('sheet.noFilter')
+  return { priority, direction, rule, label, description }
+}
+function columnNotice(props: GridHeadersProps, col: number): SheetNotice {
+  const { label, description } = columnLines(props, col)
+  return { id: `sheet.column:${col}`, line: t => `${label(t)}; ${description(t)}` }
 }
 function selectedColumn(props: GridHeadersProps, col: number): boolean | undefined {
   const parts = props.selection.ranges.filter(part => part.cols.some(c => col >= c.c0 && col <= c.c1))
@@ -144,6 +167,7 @@ function selectedRow(props: GridHeadersProps, row: number): boolean | undefined 
 // A mouse press must not move focus onto a header control outside control mode.
 const keepGridFocus = (event: MouseEvent<HTMLButtonElement>) => { if (event.currentTarget.tabIndex < 0) event.preventDefault() }
 export function GridHeaders(props: GridHeadersProps): ReactElement {
+  const t = useText(sheet), tag = useContext(TextContext)?.tag
   const coarsePointer = useControlMedia('(pointer: coarse)'), touch = props.touchControls ?? coarsePointer
   const actions = Boolean(props.onSortCycle || props.onFilter || props.onSortDialog)
   const height = columnHeaderHeight(touch, actions, Boolean(props.onSortDialog))
@@ -217,36 +241,34 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
   // Enter only: the header's overflow clips the group the moment it closes.
   const laneMotion = useMotionProps(popover, true, laneGroup), colMotion = useMotionProps(popover, true, colGroup)
   const laneTarget = (index: number): CSSProperties => ({ ...target, position: 'absolute', left: 0, top: GRID_HEADER_SIZE * index, width: GRID_HEADER_SIZE, height: GRID_HEADER_SIZE })
-  return <div role="row" aria-rowindex={1} data-officeview-ui="grid-headers" onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} style={{ position: 'absolute', top: 0, left: 0, height, width: '100%', zIndex: 2, background: 'var(--ov-color-header)', boxShadow: 'inset 0 -1px var(--ov-color-gridline)' }}>
-    <div role="columnheader" aria-colindex={1} aria-label="Worksheet corner" style={{ position: 'absolute', left: 0, width: gutter, height: laneCol === undefined ? GRID_HEADER_SIZE : height, zIndex: 1 }}>
-      <button type="button" aria-label="Select worksheet" className="ov:bg-header ov:text-header-text ov:border-0 ov:px-1 ov:py-1 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover" tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus} onClick={props.onSelectAll} style={{ width: gutter, height: GRID_HEADER_SIZE }}><Icon icon={ArrowUpLeft} name="corner" size={14} /></button>
+  return <div role="row" aria-rowindex={1} data-officeview-ui="grid-headers" lang={tag} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} style={{ position: 'absolute', top: 0, left: 0, height, width: '100%', zIndex: 2, background: 'var(--ov-color-header)', boxShadow: 'inset 0 -1px var(--ov-color-gridline)' }}>
+    <div role="columnheader" aria-colindex={1} aria-label={t('sheet.corner')} style={{ position: 'absolute', left: 0, width: gutter, height: laneCol === undefined ? GRID_HEADER_SIZE : height, zIndex: 1 }}>
+      <button type="button" aria-label={t('sheet.selectAll')} className="ov:bg-header ov:text-header-text ov:border-0 ov:px-1 ov:py-1 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover" tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus} onClick={props.onSelectAll} style={{ width: gutter, height: GRID_HEADER_SIZE }}><Icon icon={ArrowUpLeft} name="corner" size={14} /></button>
       {laneCol !== undefined && <>
         <button ref={laneButton} type="button" data-header-lane={laneCol} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
-          aria-label={`Actions for column ${columnToLetters(laneCol)}`} aria-expanded={laneOpen} aria-controls={laneId}
+          aria-label={t('sheet.actionsFor', { name: columnToLetters(laneCol) })} aria-expanded={laneOpen} aria-controls={laneId}
           onClick={() => setOpenLane(laneOpen ? null : laneCol)} onKeyDown={event => { if (event.key === 'Escape' && laneOpen) { event.preventDefault(); event.stopPropagation(); closeLane(true) } }}
           className="ov:bg-header ov:text-header-text ov:border-0 ov:px-1 ov:py-1 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover"
           style={{ ...target, position: 'absolute', left: 0, top: GRID_HEADER_SIZE, width: GRID_HEADER_SIZE, height: GRID_HEADER_SIZE }}>
           <span className="ov:mr-0.5">{columnToLetters(laneCol)}</span><Icon icon={Ellipsis} name="ellipsis" size={14} />
         </button>
-        {laneOpen && <m.div {...laneMotion} id={laneId} role="group" aria-label={`Column ${columnToLetters(laneCol)} actions`} data-officeview-ui="header-lane"
+        {laneOpen && <m.div {...laneMotion} id={laneId} role="group" aria-label={t('sheet.columnActions', { name: columnToLetters(laneCol) })} data-officeview-ui="header-lane"
           className={panelCls('popover')}
           onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeLane(true) } }}
           onClick={() => { setOpenLane(null) }}
           style={{ ...PANEL_LANE, top: GRID_HEADER_SIZE * 2, width: GRID_HEADER_SIZE }}>
           {props.onSelect && <button type="button" data-header-column={laneCol} data-header-lane={laneCol} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
-            aria-label={`Select whole column ${columnToLetters(laneCol)}`} style={laneTarget(0)}
+            aria-label={t('sheet.selectWhole', { name: columnToLetters(laneCol) })} style={laneTarget(0)}
             className={PANEL_ITEM}
             onClick={event => props.onSelect?.('column', laneCol, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey }, event)}>{columnToLetters(laneCol)}</button>}
-          {actions && columnActions(props, laneCol, index => laneTarget(index + (props.onSelect ? 1 : 0)), undefined, false, true)}
+          {actions && columnActions(props, t, laneCol, index => laneTarget(index + (props.onSelect ? 1 : 0)), undefined, false, true)}
         </m.div>}
       </>}
     </div>
     {props.columns.map(col => {
-      const box = viewportHeaderBox(props.projection, props.window, props.viewport, 'column', col), priority = props.sort?.keys.findIndex(key => key.col === col) ?? -1
-      const direction = priority < 0 ? undefined : props.sort!.keys[priority].order === 'asc' ? 'ascending' : 'descending'
+      const box = viewportHeaderBox(props.projection, props.window, props.viewport, 'column', col), { priority, direction, label: labelLine, description: ruleLine } = columnLines(props, col)
       if (props.coarse) box.width = Math.min(GRID_HEADER_SIZE, props.viewport.width - box.x)
-      const selected = selectedColumn(props, col), label = `Column ${columnToLetters(col)}${direction ? `; sort priority ${priority + 1}, ${direction}` : ''}`
-      const rule = props.filter?.columns.get(col), description = rule ? columnRuleDescription(rule) : 'No viewer filter'
+      const selected = selectedColumn(props, col), label = labelLine(t), description = ruleLine(t)
       const actions = Boolean(props.onSortCycle || props.onFilter || props.onSortDialog)
       // A touch target keeps its 44px floor only while the column is that wide;
       // narrower, it is clamped (and the header clips) so a neighbour's control
@@ -269,26 +291,26 @@ export function GridHeaders(props: GridHeadersProps): ReactElement {
       return <div key={col} role="columnheader" className={quiet ? 'ov:group' : undefined} aria-colindex={col + 2} aria-label={label} aria-selected={selected} aria-sort={priority === 0 ? direction : undefined}
         onFocus={() => setFocusCol(col)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusCol(current => current === col ? null : current) }}
         style={{ position: 'absolute', left: 0, transform: `translateX(${gutter + box.x}px)`, width, height, overflow: open ? 'visible' : 'hidden', display: 'flex', flexDirection: touch ? 'column' : 'row', alignItems: 'stretch', boxSizing: 'border-box', boxShadow: 'inset -1px 0 var(--ov-color-gridline)', ...(revealed || open ? { zIndex: 3, background: 'var(--ov-color-header)' } : {}) }}>
-        <button type="button" aria-label={`Select ${label}`} data-header-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
+        <button type="button" aria-label={columnName(t, SELECT_COLUMN, letters, priority, direction)} data-header-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
           aria-description={actions ? description : undefined} title={`${label}; ${description}`}
-          onClick={event => { props.onNotice?.(`${label}; ${description}`); props.onSelect?.('column', col, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey }, event) }}
+          onClick={event => { props.onNotice?.(columnNotice(props, col)); props.onSelect?.('column', col, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey }, event) }}
           className={HEADER_LABEL}
           style={cellTarget}><span style={{ ...iconClip, whiteSpace: 'nowrap', fontSize: labelFont }}>{letters}</span></button>
-        {actions && !narrowTouch(col) && (!touch ? columnActions(props, col, () => actionTarget, iconClip, quiet)
+        {actions && !narrowTouch(col) && (!touch ? columnActions(props, t, col, () => actionTarget, iconClip, quiet)
           : <div style={{ display: 'flex', width: box.width, height: GRID_HEADER_SIZE, flex: 'none' }}>{inline
-            ? columnActions(props, col, () => ({ ...target, flex: 'none', width: box.width / count, minWidth: GRID_HEADER_SIZE }))
+            ? columnActions(props, t, col, () => ({ ...target, flex: 'none', width: box.width / count, minWidth: GRID_HEADER_SIZE }))
             : <>
               <button ref={open ? colButton : undefined} type="button" data-header-disclosure={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
-                aria-label={`Actions for column ${letters}`} aria-expanded={open} aria-controls={open ? colGroupId : undefined}
+                aria-label={t('sheet.actionsFor', { name: letters })} aria-expanded={open} aria-controls={open ? colGroupId : undefined}
                 onClick={() => setOpenCol(open ? null : col)} onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); closeCol(true) } }}
                 className="ov:bg-transparent ov:text-icon ov:border-0 ov:px-1 ov:py-0 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover"
                 style={cellTarget}><span style={iconClip}><Icon icon={Ellipsis} name="ellipsis" size={14} /></span></button>
-              {open && <m.div {...colMotion} id={colGroupId} role="group" aria-label={`Column ${letters} actions`} data-officeview-ui="header-actions"
+              {open && <m.div {...colMotion} id={colGroupId} role="group" aria-label={t('sheet.columnActions', { name: letters })} data-officeview-ui="header-actions"
                 className={panelCls('popover')}
                 onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeCol(true) } }}
                 onClick={() => { setOpenCol(null) }}
                 style={{ ...PANEL_LANE, top: height, width: GRID_HEADER_SIZE, height: count * GRID_HEADER_SIZE }}>
-                {columnActions(props, col, index => laneTarget(index), undefined, false, true)}
+                {columnActions(props, t, col, index => laneTarget(index), undefined, false, true)}
               </m.div>}
             </>}</div>)}
       </div>
@@ -320,18 +342,16 @@ const AppliedMark = () => <span data-applied-mark="" aria-hidden="true" classNam
 const popupInvoker = (button: HTMLButtonElement, menu: boolean): HTMLButtonElement =>
   menu ? button.closest('[role=columnheader]')?.querySelector<HTMLButtonElement>('button[data-header-disclosure]') ?? button : button
 /** Sort / filter / more-sort buttons of one column; `style(i)` places the i-th. `menu`: inside a disclosure panel. */
-function columnActions(props: GridHeadersProps, col: number, style: (index: number) => CSSProperties, iconClip: CSSProperties = { display: 'block', overflow: 'hidden', textAlign: 'center' }, quiet = false, menu = false): ReactElement {
-  const priority = props.sort?.keys.findIndex(key => key.col === col) ?? -1
-  const direction = priority < 0 ? undefined : props.sort!.keys[priority].order === 'asc' ? 'ascending' : 'descending'
-  const label = `Column ${columnToLetters(col)}${direction ? `; sort priority ${priority + 1}, ${direction}` : ''}`
-  const rule = props.filter?.columns.get(col), description = rule ? columnRuleDescription(rule) : 'No viewer filter'
+function columnActions(props: GridHeadersProps, t: T<typeof sheet>, col: number, style: (index: number) => CSSProperties, iconClip: CSSProperties = { display: 'block', overflow: 'hidden', textAlign: 'center' }, quiet = false, menu = false): ReactElement {
+  const { rule, direction, label, description: ruleLine } = columnLines(props, col), description = ruleLine(t), name = columnToLetters(col)
+  const sorted = t(props.pendingSortColumn === col ? 'sheet.isSorting' : direction ? SORTED[direction] : 'sheet.unsorted')
   const base = menu ? PANEL_ITEM : `${HEADER_BUTTON} ov:relative`
   return <>
     <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
-      style={style(0)} disabled={!props.onSortCycle} aria-label={`Cycle sort column ${columnToLetters(col)}`}
+      style={style(0)} disabled={!props.onSortCycle} aria-label={t('sheet.cycleSort', { name })}
       aria-busy={props.pendingSortColumn === col ? true : undefined}
-      aria-description={props.pendingSortColumn === col ? 'sorting' : direction ?? 'unsorted'}
-      aria-pressed={Boolean(direction)} title={`${label}; ${props.pendingSortColumn === col ? 'sorting' : direction ?? 'unsorted'}`}
+      aria-description={sorted}
+      aria-pressed={Boolean(direction)} title={`${label(t)}; ${sorted}`}
       className={`${base} ${direction ? '' : IDLE} ${quiet && !direction && props.pendingSortColumn !== col ? QUIET : ''}`}
       onClick={event => props.onSortCycle?.(col, event.shiftKey, event.currentTarget)}>
       <span style={iconClip}>
@@ -343,17 +363,17 @@ function columnActions(props: GridHeadersProps, col: number, style: (index: numb
       {direction && <AppliedMark />}
     </button>
     <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
-      style={style(1)} disabled={!props.onFilter} aria-label={`Filter column ${columnToLetters(col)} — ${description}`}
+      style={style(1)} disabled={!props.onFilter} aria-label={t('sheet.filterColumn', { name, rule: description })}
       aria-pressed={Boolean(rule)} title={description}
       className={`${base} ${rule ? '' : IDLE} ${quiet && !rule ? QUIET : ''}`}
-      onClick={event => { props.onNotice?.(`${label}; ${description}`); props.onFilter?.(col, popupInvoker(event.currentTarget, menu)) }}>
+      onClick={event => { props.onNotice?.(columnNotice(props, col)); props.onFilter?.(col, popupInvoker(event.currentTarget, menu)) }}>
       <span style={iconClip}>
         <Icon icon={Filter} name="filter" size={14} fill={rule ? 'currentColor' : 'none'} />
       </span>
       {rule && <AppliedMark />}
     </button>
     {props.onSortDialog && <button type="button" data-action-column={col} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
-      style={style(2)} aria-label={`More sort options for ${columnToLetters(col)}`}
+      style={style(2)} aria-label={t('sheet.moreSort', { name })}
       className={`${base} ${IDLE} ${quiet ? QUIET : ''}`}
       onClick={event => props.onSortDialog?.(col, popupInvoker(event.currentTarget, menu))}>
       <span style={iconClip}><Icon icon={Ellipsis} name="ellipsis" size={14} /></span>
@@ -367,6 +387,7 @@ export function columnHeaderHeight(touch: boolean, actions: boolean, more: boole
 }
 /** `cancelX`: the row's horizontal transform, undone so the header stays in the gutter. */
 export function GridRowHeader({ props, slot, cancelX = 0 }: { props: GridHeadersProps; slot: number; cancelX?: number }): ReactElement {
+  const t = useText(sheet), tag = useContext(TextContext)?.tag
   const row = props.projection.order.displayToSource(slot), box = viewportHeaderBox(props.projection, props.window, props.viewport, 'row', slot)
   const gutter = props.gutter ?? GRID_HEADER_SIZE
   // A row cut by the pane edge keeps its label where the whole row would put it
@@ -374,10 +395,10 @@ export function GridRowHeader({ props, slot, cancelX = 0 }: { props: GridHeaders
   // than the pane centres in its visible part.
   const full = gridHeaderBox(props.projection, props.window, 'row', slot)
   const label = full.height <= props.viewport.height ? { top: full.y - box.y, height: full.height } : { top: 0, height: box.height }
-  return <div role="rowheader" aria-colindex={1} aria-label={`Row ${slot + 1}`} aria-selected={selectedRow(props, row)}
+  return <div role="rowheader" aria-colindex={1} lang={tag} aria-label={t('sheet.row', { name: String(slot + 1) })} aria-selected={selectedRow(props, row)}
     data-officeview-ui="row-header" onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     style={{ position: 'absolute', width: gutter, height: '100%', pointerEvents: 'auto', background: 'var(--ov-color-header)', boxShadow: 'inset -1px 0 var(--ov-color-gridline)', ...(cancelX ? { transform: `translateX(${-cancelX}px)` } : {}) }}>
-    <button type="button" aria-label={`Select row ${slot + 1}`} data-header-row={slot} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
+    <button type="button" aria-label={t('sheet.selectRow', { name: String(slot + 1) })} data-header-row={slot} tabIndex={props.controlMode ? 0 : -1} onMouseDown={keepGridFocus}
       onClick={event => props.onSelect?.('row', row, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey }, event)}
       className="ov:bg-transparent ov:text-header-text ov:border-0 ov:px-1 ov:py-0 ov:flex ov:items-center ov:justify-center ov:hover:bg-hover"
       style={{ position: 'absolute', top: label.top + label.height / 2, transform: 'translateY(-50%)', minWidth: GRID_HEADER_SIZE, minHeight: GRID_HEADER_SIZE, width: gutter }}><span style={{ display: 'block', height: label.height, overflow: 'hidden', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', fontSize: Math.min(ROW_FONT_PX, label.height), lineHeight: `${label.height}px` }}>{slot + 1}</span></button>

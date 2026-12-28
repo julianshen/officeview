@@ -64,11 +64,14 @@ import { FilterDropdown } from '../src/components/xlsx/FilterDropdown'
 import { sheetScrimCls } from '../src/components/ui/kit'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
 import type { ControlsClient, ControlSnapshot } from '../src/components/xlsx/controlsClient'
+import type { Announce } from '../src/components/xlsx/sheetWords'
+import { EN } from '../src/i18n/say'
+import { inEnglish, spoken } from './helpers/sheet-words'
 
 function FilterHarness({ fixture, client = fixture.client }: { fixture: ReturnType<typeof controlsFixture>; client?: ControlsClient }) {
-  const [open, setOpen] = useState(true), [snapshot, setSnapshot] = useState<ControlSnapshot>(fixture.snapshot), [notice, setNotice] = useState('')
+  const [open, setOpen] = useState(true), [snapshot, setSnapshot] = useState<ControlSnapshot>(fixture.snapshot), [notice, setNotice] = useState<Parameters<Announce>[0]>(null)
   return <><button onClick={() => setOpen(true)}>Open filter</button><FilterDropdown open={open} owner={snapshot.owner} client={client} col={0} applied={snapshot.filter}
-    onClose={() => setOpen(false)} onNotice={setNotice} onApplied={setSnapshot} /><ViewerStatus records={snapshot.records} announcement={notice} /></>
+    onClose={() => setOpen(false)} onNotice={setNotice} onApplied={setSnapshot} /><ViewerStatus records={snapshot.records} announcement={spoken(EN, notice)} /></>
 }
 
 describe('S9 filter dropdown draft UI', () => {
@@ -175,7 +178,7 @@ describe('S9 typed builders and guarded transactions', () => {
     await act(async () => { await Promise.resolve() })
     expect(applied).not.toHaveBeenCalled()
     expect(f.publications).toBe(0)
-    expect(notice.mock.calls.at(-1)?.[0]).toBe('Source or view changed; reopen and retry.')
+    expect(inEnglish(notice.mock.calls.at(-1)?.[0])).toBe('Source or view changed; reopen and retry.')
     expect(f.runs.refCount).toBe(0)
   })
 })
@@ -226,7 +229,7 @@ it('Clear removes the final column rule, restores authoritative counts and notes
   await waitFor(() => expect(applied).toHaveBeenCalledOnce())
   expect(f.snapshot.filter).toBeNull()
   expect(f.snapshot.records).toEqual({ visible: 6, total: 6, completeness: 'complete' })
-  expect(notice).toHaveBeenCalledWith("Filter cleared. File's saved hidden rows remain hidden.")
+  expect(inEnglish(notice.mock.lastCall![0])).toBe("Filter cleared. File's saved hidden rows remain hidden.")
 })
 
 it('shows incomplete progress, disables Apply, permits cancel and releases a refused candidate', async () => {
@@ -483,7 +486,7 @@ it('drops a delayed values page after valueGen changes and retains the retry not
   expect(ui.queryByText('OLD-PAGE')).toBeNull()
   expect(close).toHaveBeenCalledOnce()
   expect(applied).not.toHaveBeenCalled()
-  expect(notice.mock.calls.at(-1)?.[0]).toBe('Source or view changed; reopen and retry.')
+  expect(inEnglish(notice.mock.calls.at(-1)?.[0])).toBe('Source or view changed; reopen and retry.')
   expect(f.publications).toBe(0)
 })
 

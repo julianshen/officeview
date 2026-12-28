@@ -96,7 +96,7 @@ async function localCopy(doc: XlsxDocument, sheetIndex: number, selection: WireS
       const base = sheet.regionStyles?.styleAt(cell.row, cell.col, styled?.style, 'screen') ?? styled?.style
       return cellDisplayText(sheet, { value: cell.value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base }, allocation)
     },
-    ...(hasCf ? { prepareScope: (rects: Parameters<typeof prepareCfTextScope>[1]['rects'], signal: AbortSignal) => prepareCfTextScope(sheet, { rects, signal, locale: 'en-US', budget: freeBudget }) } : {}),
+    ...(hasCf ? { prepareScope: (rects: Parameters<typeof prepareCfTextScope>[1]['rects'], signal: AbortSignal) => prepareCfTextScope(sheet, { rects, signal, budget: freeBudget }) } : {}),
   })
 }
 async function localText(doc: XlsxDocument, sheetIndex: number, selection: WireSelection, o: { scope?: boolean } = {}): Promise<string> {

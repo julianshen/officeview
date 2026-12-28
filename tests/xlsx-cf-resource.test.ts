@@ -90,7 +90,6 @@ describe('pressure functions observe real work (no literals)', () => {
     const scope = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 9, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
     expect(scope).toBeDefined()

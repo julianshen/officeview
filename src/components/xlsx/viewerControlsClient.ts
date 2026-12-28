@@ -295,7 +295,7 @@ export async function viewerControls(options: ViewerControlsOptions, signal: Abo
     return out
   }
   const stageRemote = async (remote: RemoteViewPort, kind: 'filter' | 'sort', spec: FilterSpec | SortSpec | null, owner: CacheIdentity, abort: AbortSignal, progress?: (value: ControlProgress) => void): Promise<StagedControl> => {
-    const report = (completed: number, total: number) => progress?.({ completed, total, message: kind === 'sort' ? 'Sorting view' : 'Filtering view' })
+    const report = (completed: number, total: number) => progress?.({ completed, total, step: kind === 'sort' ? 'sorting' : 'filtering' })
     const commit = kind === 'sort' ? await remote.sort(spec as SortSpec | null, abort, report)
       : await remote.filter(spec as FilterSpec | null, spec ? await shipKeys(owner, spec as FilterSpec, abort) : [], abort, report)
     switch (commit.kind) {
@@ -397,7 +397,7 @@ export async function viewerControls(options: ViewerControlsOptions, signal: Abo
         } finally { converted.release() }
       }
       engine.commitDraft(engine.identity(sheetId), { ...before, visibility, matches: row => before.visibility.visible(before.order.sourceToDisplay(row)) })
-      const hooks = { progress: (completed: number, total: number) => progress?.({ completed, total, message: kind === 'sort' ? 'Sorting view' : 'Filtering view' }) }
+      const hooks = { progress: (completed: number, total: number) => progress?.({ completed, total, step: kind === 'sort' ? 'sorting' : 'filtering' }) }
       // Cancel the local reply promptly, as the worker kernel does. The session
       // operation and evaluator keep their own charges until the producer drains.
       const work = kind === 'sort' ? engine.sort(engine.identity(sheetId), spec as Parameters<ControlsClient['sort']>[1], abort, hooks)

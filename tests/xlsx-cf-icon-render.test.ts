@@ -8,6 +8,7 @@
  * render model and a stub glyph table. Each "withholds" test carries a painted control under the same stubs, so it
  * cannot pass vacuously.
  */
+import { heard } from './helpers/cf-words'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createCanvas } from 'canvas'
@@ -46,7 +47,7 @@ const LEFT: XlsxCellStyle = { numFmtId: 0, horizontal: 'left' }
 const isIcon = (o: { op: string; style: string }) => o.op === 'icon' && (ICON_COLOURS as readonly string[]).includes(o.style)
 
 /** The paged main thread's batch, built as InteractiveSheetDoc does (wire → structured clone → wire scope). */
-async function pagedScope(sheet: XlsxSheet, rows: number, cols = 1, hosts?: CfFrameHostSource, locale = 'en-US'): Promise<EffectiveFormatScope> {
+async function pagedScope(sheet: XlsxSheet, rows: number, cols = 1, hosts?: CfFrameHostSource): Promise<EffectiveFormatScope> {
   const rules = sheet.conditionalFormatting!, sheetId = sheet.sheetId ?? sheet.name
   const st: CfStamp = { owner: 'paged', sheetId, workbookValueGen: 1, cfGen: cfRulesVersion(rules), viewGen: 1, structureGen: 1, clockGen: 1 }
   const memory = createCfMemory({})
@@ -59,7 +60,7 @@ async function pagedScope(sheet: XlsxSheet, rows: number, cols = 1, hosts?: CfFr
   const rowPtOf = cfRowPtOfOverrides(geometry.rowOverrides, geometry.defaultRowPt)
   // S4-ROW-UNIFORM: the rows' font uniformity travels with the layout, as the row heights do.
   const rowUniformOf = cfRowUniformOfLayout(geometry.nonUniformFontRows)
-  return (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, locale, rowPtOf, rowUniformOf, ...(hosts ? { hosts } : {}) }))!
+  return (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, rowPtOf, rowUniformOf, ...(hosts ? { hosts } : {}) }))!
 }
 const asBatch = (scope: EffectiveFormatScope): CfPaintBatch => ({
   stamp: { owner: 'paged', sheetId: 'x', workbookValueGen: 1, cfGen: scope.gen, viewGen: 1, structureGen: 1, clockGen: 1 }, key: 'paged', layer: scope.paintLayer!,
@@ -353,7 +354,7 @@ describe('inset overflow decides identically on every leg', () => {
         expect(got.icons.length > 0, `${name}: worker frame paints`).toBe(want)
         expect(Boolean(semantic.iconAt?.(0, 0)), `${name}: forced-paged semantic`).toBe(want)
         expect(blind.iconAt?.(0, 0), `${name}: a source without textWidth withholds`).toBeUndefined()
-        const label = (s: EffectiveFormatScope | undefined) => s?.describe(0, 0)?.text
+        const label = (s: EffectiveFormatScope | undefined) => heard(s?.describe(0, 0))?.text
         expect(label(semantic), name).toBe(label(text))
         for (const s of [text, semantic, blind]) s.dispose()
         resident.dispose(); worker.dispose()

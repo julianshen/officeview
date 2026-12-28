@@ -6,11 +6,14 @@ import type { SourceCell } from '../../xlsx/view/coordinates'
 import { visibleSpans } from '../../xlsx/view/frozenPanes'
 import type { AxisWindow } from '../../xlsx/view/contracts'
 import { navigateKey, scrollIntoView, hitTestViewport, type NavigationKey, type ViewportSize } from '../../xlsx/view/scrollWindow'
-import { MAX_ROWS, MAX_COLS, cellId, columnToLetters, formatA1 } from '../../xlsx/view/coordinates'
-import { activeAnnouncement, boundedSelectionText, reconcileSelection, recordCounts, emptyGridSelection, selectCell, selectHeader } from '../../xlsx/view/selection'
+import { MAX_ROWS, MAX_COLS, cellId, columnToLetters } from '../../xlsx/view/coordinates'
+import { cellPlace, reconcileSelection, recordCounts, emptyGridSelection, selectCell, selectHeader } from '../../xlsx/view/selection'
 import { belowDetail } from '../../xlsx/view/viewport'
 import { GridHeaders, GridRowHeader, GRID_HEADER_SIZE, cellSelected, gridHeaderBox, viewportHeaderBox, columnHeaderHeight } from './GridHeaders'
 import { ViewerStatus, type ViewerStatusProps, type HiddenCellInspection } from './ViewerStatus'
+import { sheet } from '../../i18n/en/sheet'
+import { useText } from '../../i18n/react'
+import { cellText, errorNotice, extendedNotice, mayWrap, noticeText, plain, selectionNotice, type Announce, type CellWords, type SheetLine, type SheetNotice } from './sheetWords'
 import { useControlMedia } from './controlMedia'
 import { ResizeHandles, type ResizeRequest } from './sheetResize'
 import { RESIZE_KEY_STEP } from '../../xlsx/view/axisSizes'
@@ -27,10 +30,12 @@ const GRID_FOCUS_RING = "ov:focus-visible:outline-none ov:focus-visible:after:co
  * cell's control and its key, announced in the cell's description (a pivot button, Ruling S3-J). `stale`: the cell's
  * value may be out of date (a formula reading a changed pivot, Ruling S3-AM): a subtle corner mark with this text as
  * its tooltip, and the same text in the cell's description for assistive technology. */
-export interface GridCellPresentation { text: string; state?: 'loading' | 'error' | 'unavailable'; expanded?: boolean; control?: string; stale?: string }
+export interface GridCellPresentation { text: string; state?: 'loading' | 'error' | 'unavailable'; expanded?: boolean; control?: string; stale?: string; /** The same text in any language, when it holds words of the interface. */ words?: SheetLine }
+const spoken = (cell: GridCellPresentation | undefined) => cell?.words ?? cell?.text
+const CELL_STATE = { loading: 'sheet.isLoading', error: 'sheet.isError', unavailable: 'sheet.isUnavailable' } as const
 /** The stale-value corner mark's size, CSS px (Excel's own cell indicators are about this size). */
 const STALE_MARK_PX = 7
-export interface GridTransition { selection: GridSelection; window: ScrollWindow; announcement: string }
+export interface GridTransition { selection: GridSelection; window: ScrollWindow; announcement: SheetNotice }
 export interface GridPopup {
   content: ReactNode; invoker: HTMLElement | null; close: () => void; /** Accessible name of the popup (default "Column filter"). */ label?: string
   /** Where it opens: under the invoking column header (default), or under the invoker itself (a pivot button over a cell). */
@@ -49,6 +54,8 @@ export interface GridSemanticsProps {
   onChange: (transition: GridTransition) => void
   cellPresentation?: (at: SourceCell) => GridCellPresentation
   announcement?: string
+  /** The announcement is shown whole (`mayWrap`). */
+  wrap?: boolean
   /** Status warnings, typed at their source; they lead the status line (ViewerStatus `warnings`). */
   warnings?: readonly string[]
   popup?: GridPopup
@@ -59,7 +66,7 @@ export interface GridSemanticsProps {
   /** Column whose header sort is pending: the grid is busy and its control shows it. */
   pendingSortColumn?: number | null
   onSortDialog?: (col: number, invoker: HTMLElement) => void
-  onNotice?: (message: string) => void
+  onNotice?: Announce
   status?: Pick<ViewerStatusProps, 'records' | 'countMode' | 'loadReport' | 'inspection'>
   profile?: ProfileId
   renderMode?: 'detail' | 'coarse'
@@ -106,32 +113,30 @@ const navigationKeys = new Set<string>(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Ar
 export function gridNavigationTransition(props: GridSemanticsProps, key: NavigationKey, options: { ctrl?: boolean; extend?: boolean } = {}): GridTransition {
   const selection = reconcileSelection(props.selection, props.projection, props.view).selection
   const result = navigateKey(props.window, { metrics: props.projection, viewport: props.viewport, view: { ...props.view, selection } }, key, selection.active, options)
-  if (result.kind !== 'visible') return { window: result.window, selection, announcement: 'No visible records.' }
+  if (result.kind !== 'visible') return { window: result.window, selection, announcement: plain('sheet.noRecords') }
   const next = selectCell(selection, props.projection, result.target, { extend: options.extend })
-  return { window: result.window, selection: next, announcement: targetAnnouncement(props.projection, next, result.target, props.cellPresentation?.(result.target).text, options.extend) }
+  return { window: result.window, selection: next, announcement: targetAnnouncement(props.projection, next, result.target, spoken(props.cellPresentation?.(result.target)), options.extend) }
 }
 /** The active-cell announcement; an extension also names what is selected
  * (spec §9.2: the live region reports selection truthfully), from the gesture
  * kind: "selected B2:C3" for cells, "selected columns A:C" for a column-header
  * extension, "selected rows 3:5" for rows, plus any additional (Ctrl) ranges. */
-function targetAnnouncement(projection: ProjectedSheetMetrics, selection: GridSelection, target: SourceCell, text: string | undefined, extend?: boolean): string {
-  const base = activeAnnouncement(projection, target, text)
+function targetAnnouncement(projection: ProjectedSheetMetrics, selection: GridSelection, target: SourceCell, text: CellWords | undefined, extend?: boolean): SheetNotice {
+  const at = cellPlace(projection, target), base = selectionNotice({ kind: 'active', at }, text)
   const anchor = selection.gesture?.anchor ?? selection.anchor
   if (!extend || !anchor) return base
   const kind = selection.gesture?.kind ?? 'cells'
   const span = (a: number, b: number, label: (n: number) => string) => a === b ? label(a) : `${label(Math.min(a, b))}:${label(Math.max(a, b))}`
-  const extra = selection.ranges.length > 1 ? ` and ${selection.ranges.length - 1} more range${selection.ranges.length > 2 ? 's' : ''}` : ''
+  const more = selection.ranges.length - 1
   if (kind === 'column') {
-    const one = anchor.col === target.col
-    return `${base}; selected column${one ? '' : 's'} ${span(anchor.col, target.col, columnToLetters)}${extra}`
+    return extendedNotice(at, text, { kind: anchor.col === target.col ? 'column' : 'columns', range: span(anchor.col, target.col, columnToLetters), more })
   }
   if (kind === 'row') {
     const a = projection.order.sourceToDisplay(anchor.row) + 1, b = projection.order.sourceToDisplay(target.row) + 1
-    return `${base}; selected row${a === b ? '' : 's'} ${span(a, b, String)}${extra}`
+    return extendedNotice(at, text, { kind: a === b ? 'row' : 'rows', range: span(a, b, String), more })
   }
   if (anchor.row === target.row && anchor.col === target.col) return base
-  const display = (at: SourceCell) => formatA1({ row: projection.order.sourceToDisplay(at.row), col: at.col })
-  return `${base}; selected ${display(anchor)}:${display(target)}${extra}`
+  return extendedNotice(at, text, { kind: 'cells', range: `${cellPlace(projection, anchor).cell}:${at.cell}`, more })
 }
 /** More than one cell selected: the cells then describe themselves as selected
  * (a lone active cell is always aria-selected, so saying it would be noise). */
@@ -187,7 +192,8 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
   const ownerKey = JSON.stringify([docId, sheetId, valueGen, fontGen, viewGen])
   const wrapperRef = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null), popupRef = useRef<HTMLDivElement>(null), previousPopup = useRef<{ popup: GridPopup; owner: string } | null>(null)
   const previousOwner = useRef(ownerKey)
-  const [controlMode, setControlModeState] = useState(false), [notice, setNotice] = useState('')
+  const t = useText(sheet)
+  const [controlMode, setControlModeState] = useState(false), [notice, setNotice] = useState<SheetNotice | null>(null)
   // Focus handlers run before React re-renders, so they read the mode from a ref.
   const controlModeRef = useRef(false)
   const setControlMode = (on: boolean) => { controlModeRef.current = on; setControlModeState(on) }
@@ -196,7 +202,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
       if (gridRef.current?.contains(document.activeElement) || popupRef.current?.contains(document.activeElement)) gridRef.current?.focus()
       props.popup?.close()
       setControlMode(false)
-      setNotice('')
+      setNotice(null)
       previousOwner.current = ownerKey
     }
     // A removed popup leaves focus on body; focus the user already moved
@@ -267,8 +273,8 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
   if (transient) slots.push(activeSlot!)
   slots.sort((a, b) => a - b)
   const publish = (action: () => GridTransition) => {
-    try { props.onChange(action()); setNotice('') }
-    catch (error) { setNotice(error instanceof Error ? boundedSelectionText(error.message) : 'Navigation unavailable. Please retry.') }
+    try { props.onChange(action()); setNotice(null) }
+    catch (error) { setNotice(errorNotice(error, 'sheet.navigationFailed')) }
   }
   // A resize can replace the focused header control (a column crossing the
   // 44px touch threshold swaps its buttons for the actions lane and back):
@@ -340,7 +346,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
     if (event.key === 'Escape') {
       if (!selection.ranges.length && !selection.active && !selection.anchor) return
       event.preventDefault(); event.stopPropagation()
-      publish(() => ({ selection: emptyGridSelection(), window: scroll, announcement: 'Selection cleared.' }))
+      publish(() => ({ selection: emptyGridSelection(), window: scroll, announcement: plain('sheet.cleared') }))
     } else if (event.key === 'F2') {
       const buttons = [...grid.querySelectorAll<HTMLButtonElement>('[data-header-column]')]
       const button = buttons.find(button => Number(button.dataset.headerColumn) === active?.col) ?? buttons[0]
@@ -385,20 +391,20 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
         const selected = selectHeader(selection, projection, kind, index, options.toggle, options.extend)
         // Header selection scrolls minimally, frozen or not (no Go To top-left jump).
         const moved = selected.active ? scrollIntoView(scroll, { metrics: projection, viewport, view: { ...view, selection: selected } }, selected.active) : scroll
-        return { selection: selected, window: moved, announcement: selected.active ? activeAnnouncement(projection, selected.active) : 'No visible records.' }
+        return { selection: selected, window: moved, announcement: selectionNotice(selected.active ? { kind: 'active', at: cellPlace(projection, selected.active) } : { kind: 'noRecords' }) }
       })
     },
-    onSelectAll: () => !selectable ? undefined : publish(() => ({ selection: { active, anchor: active, ranges: [{ rows: { kind: 'intervals', intervals: [{ r0: 0, r1: projection.rows.logicalCount - 1 }] }, cols: [{ c0: 0, c1: projection.cols.logicalCount - 1 }] }] }, window: scroll, announcement: 'Worksheet selected.' })),
+    onSelectAll: () => !selectable ? undefined : publish(() => ({ selection: { active, anchor: active, ranges: [{ rows: { kind: 'intervals', intervals: [{ r0: 0, r1: projection.rows.logicalCount - 1 }] }, cols: [{ c0: 0, c1: projection.cols.logicalCount - 1 }] }] }, window: scroll, announcement: plain('sheet.allSelected') })),
   }
   const rowShift = rowFrameShift(-scroll.logicalOrigin.x * scroll.zoom)
   // Stale-value marks of the rendered cells (Ruling S3-AM), collected while the rows render and drawn above them.
   const staleMarks: ReactNode[] = []
-  const status = [props.announcement, current.announcement, notice, coarse || subDetail ? 'Zoom in or inspect a cell for detail.' : ''].filter(Boolean).join(' ')
-  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, warnings: props.warnings, inspection: props.inspection ?? props.status?.inspection }
+  const status = [props.announcement, current.announcement && selectionNotice(current.announcement).line(t), noticeText(notice, t), coarse || subDetail ? t('sheet.zoomForDetail') : ''].filter(Boolean).join(' ')
+  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, warnings: props.warnings, wrap: props.wrap || mayWrap(notice), inspection: props.inspection ?? props.status?.inspection }
   return <div ref={wrapperRef} onKeyDown={keyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setControlMode(false) }} style={props.fill ? { position: 'absolute', inset: 0 } : { position: 'relative', width: viewport.width + gutter, height: viewport.height + headerHeight + (props.statusSlot === undefined ? STATUS_BAR_HEIGHT : 0) }}>
-    <div ref={gridRef} role="grid" aria-label={props.label ?? 'Worksheet'} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
+    <div ref={gridRef} role="grid" aria-label={props.label ?? t('sheet.grid')} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
       aria-multiselectable={selectable ? 'true' : undefined} aria-activedescendant={active ? `${prefix}-cell-${cellId(active.row, active.col)}` : undefined}
-      aria-description={`Worksheet capacity ${MAX_ROWS} rows by ${MAX_COLS} columns.${coarse ? ' Coarse view. Zoom in or inspect a cell for detail.' : ''}`}
+      aria-description={t(coarse ? 'sheet.capacityCoarse' : 'sheet.capacity', { rows: String(MAX_ROWS), cols: String(MAX_COLS) })}
       tabIndex={controlMode ? -1 : 0} data-officeview-grid="" className={GRID_FOCUS_RING}
       onFocusCapture={event => {
         // Only F2 or a restored header invoker enters control mode; incidental
@@ -416,7 +422,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
         event.currentTarget.focus()
         publish(() => {
           const next = selectCell(selection, projection, target, { extend: event.shiftKey, toggle: event.ctrlKey || event.metaKey })
-          return { selection: next, window: scroll, announcement: targetAnnouncement(projection, next, target, props.cellPresentation?.(target).text, event.shiftKey) }
+          return { selection: next, window: scroll, announcement: targetAnnouncement(projection, next, target, spoken(props.cellPresentation?.(target)), event.shiftKey) }
         })
       }} style={{ position: 'relative', width: '100%', height: viewport.height + headerHeight, overflow: 'hidden' }}>
       <div aria-hidden="true" style={{ position: 'absolute', left: gutter, top: headerHeight, width: viewport.width, height: viewport.height }}>{props.children}</div>
@@ -464,8 +470,8 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
             // Name from contents: the visually hidden text IS the name, so VoiceOver
             // reads the value once (no label + contents) and never "blank" (S13 V1/V5).
             return <div key={col} role="gridcell" id={`${prefix}-cell-${cellId(row, col)}`} aria-colindex={col + 2}
-              aria-selected={isSelected} aria-expanded={value.expanded} aria-description={[value.state, multiSelected && isSelected ? 'selected' : '', value.control, value.stale].filter(Boolean).join(', ') || undefined}
-              style={offscreen ? { ...hiddenText, top: 0, left: 0 } : { position: 'absolute', top: 0, left: column.x, width: column.width, height: box.height, transform: pinned ? `translateX(${-rowShift}px)` : undefined }}><span style={hiddenText}>{activeAnnouncement(projection, at, value.text)}</span></div>
+              aria-selected={isSelected} aria-expanded={value.expanded} aria-description={[value.state && t(CELL_STATE[value.state]), multiSelected && isSelected ? t('sheet.cellSelected') : '', value.control, value.stale].filter(Boolean).join(', ') || undefined}
+              style={offscreen ? { ...hiddenText, top: 0, left: 0 } : { position: 'absolute', top: 0, left: column.x, width: column.width, height: box.height, transform: pinned ? `translateX(${-rowShift}px)` : undefined }}><span style={hiddenText}>{cellText(t, cellPlace(projection, at), value.text)}</span></div>
           })}
         </div>
       })}
@@ -477,7 +483,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
         (a loading value list) grows the popup downward, never moving what is already shown. */}
     {/* Opacity only: a transform here would capture the position: fixed mobile filter sheet inside. One
         key per opening, so switching filter ↔ sort in place swaps the content without a second dialog. */}
-    <Presence>{props.popup && <Pop key={popupSeq.current} v={fade} ref={keepPopupRef} role="dialog" aria-label={props.popup.label ?? 'Column filter'} data-officeview-ui="grid-popup"
+    <Presence>{props.popup && <Pop key={popupSeq.current} v={fade} ref={keepPopupRef} role="dialog" aria-label={props.popup.label ?? t('sheet.columnFilter')} data-officeview-ui="grid-popup"
       className="ov:rounded-panel ov:shadow-popover ov:bg-surface ov:border ov:border-border"
       onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
       style={{ position: 'absolute', zIndex: 7, top: popupTop ?? headerHeight, left: popupLeft, maxWidth: '100%', maxHeight: viewport.height + headerHeight - (popupTop ?? headerHeight), overflowY: 'auto', boxSizing: 'border-box', paddingBottom: 'env(safe-area-inset-bottom)' }}>{props.popup.content}</Pop>}</Presence>

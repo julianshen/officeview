@@ -1,6 +1,6 @@
 import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { interfaceLiterals, WAITING } from './helpers/interface-literals'
+import { interfaceLiterals, WAITING, WAITING_TEXT } from './helpers/interface-literals'
 
 const found = (source: string) => interfaceLiterals('src/components/x.tsx', source).map((hit) => hit.text)
 
@@ -21,6 +21,8 @@ describe('reading a source file for interface text', () => {
     ['a sentence that starts with one letter or an abbreviation', 'say("A chart", "VBA source")', ['A chart', 'VBA source']],
     ['a word after a value', 'say(`${n} selected${more}`)', ['${n} selected${more}']],
     ['a word between values', 'say(`${i} of ${n}`)', ['${i} of ${n}']],
+    ['what a class that is no error hands on', 'class Grid extends Base { constructor() { super("The sheet changed") } }', ['The sheet changed']],
+    ['a message without a reason', 'const a = { message: "Sorting view" }', ['Sorting view']],
     ['a result chosen by a comparison', 'say(kind === "page" ? "Next page" : "Next slide")', ['Next page', 'Next slide']],
     ['a replacement for part of a text', 'keys.replace("+", "Copied")', ['Copied']],
     ['a sentence passed beside a key', 'log(e.key, "Copied to the clipboard")', ['Copied to the clipboard']],
@@ -33,11 +35,16 @@ describe('reading a source file for interface text', () => {
     ['imports', 'import { MACRO_NOTICE } from "A module name"; export * from "Another module name"; import("Some other module")'],
     ['console output', 'console.warn("Something went wrong", `Really ${x} wrong`)'],
     ['the message of an error', 'throw new SlideShowError("load-failed", "Slideshow could not load")'],
+    ['what is thrown', 'throw refuse("not-ready", "The sheet changed; try again"); throw { message: "The sheet changed" }'],
     ['keys', 'if (e.key === "Enter" || "Escape" == e.key) go(); switch (e.key) { case "Tab": go() } ["Home"].includes(e.key)'],
     ['a key name passed beside a key', 'is(e.key, "Enter")'],
     ['a lone key name in a replacement', 'keys.replace("Control", "Ctrl").replaceAll("Meta", "Cmd")'],
     ['the message of a refusal', 'throw new ImportRefusal(code, "limit", `This file was not opened: ${message}`)'],
     ['the message of a diagnostic', 'addDiagnostic(doc, "x", "Large file opened"); debugDiagnostic(doc, "y", `Strict reader refused ${part}`)'],
+    ['the message of a refusal beside its reason', 'const a = { kind: "refused", refusal: { reason: "invalid-rule", message: "Invalid sort command." } }'],
+    ['the message of a refusal made by a helper', 'return localRefusal("invalid-rule", "The list has changed")'],
+    ['the message of a diagnostic beside its code', 'fail(key, [{ code: "stale-source", message: late ? "Request was superseded" : "Request was cleared" }])'],
+    ['the message of an error class', 'class NoCells extends Error { constructor(m) { super(`no-cells: ${m} has no cells here`) } }'],
     ['types', 'type A = "Enter now please"; let b: "Escape"'],
     ['classes and styles', 'const a = <p className="ov:flex ov:gap-2 ov:p-1" style={{ font: "12px Some Family", border: "1px solid red" }} />'],
     ['selectors and tags', 'el.closest("[data-ov-theme-root] .a > b"); el.tagName === "BUTTON"'],
@@ -64,8 +71,16 @@ describe('the interface', () => {
   it('is read in full', () => {
     for (const dir of ['src/components/', 'src/slideshow/player/', 'src/slideshow/presenter/', 'packages/assistant/src/ui/']) expect(files.some((f) => f.startsWith(dir)), dir).toBe(true)
   })
-  it('has no untranslated text outside the files still waiting', () => {
-    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
+  it('has no untranslated text outside the files and sentences still waiting', () => {
+    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.filter((hit) => !WAITING_TEXT[f]?.includes(hit.text)).map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
+  })
+  it('has every sentence still waiting, in a file that is otherwise done', () => {
+    expect(Object.keys(WAITING_TEXT).filter((f) => WAITING.includes(f))).toEqual([])
+    expect(Object.entries(WAITING_TEXT).flatMap(([f, texts]) => texts.filter((text) => !hits.get(f)?.some((hit) => hit.text === text)).map((text) => `${f}  ${text}`))).toEqual([])
+  })
+  it('waits only for pivot text in the sheet viewer', () => {
+    const texts = WAITING_TEXT['src/components/xlsx/InteractiveSheetDoc.tsx']!
+    expect(texts.filter((text) => !/pivot|slicer|timeline|date field|saved values|Value field|Its columns|Already (?:expanded|collapsed)/i.test(text))).toEqual([])
   })
   it('has some in every file still waiting', () => {
     expect(WAITING.filter((f) => !hits.get(f)?.length)).toEqual([])

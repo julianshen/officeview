@@ -11,8 +11,10 @@ import de from '../../src/i18n/locales/de'
 export function layoutFaults(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const CONTROL = 'button, a[href], input, select, textarea, [role=button], [role^=menuitem], [role=option], [role=tab], [role=slider], [role=radio]'
+    /** The grid's letters and numbers: no words, and the grid cuts them where it ends. The menus of a column are not part of them. */
+    const inHeader = (el: Element): boolean => Boolean(el.closest('[data-officeview-ui=row-header], [data-officeview-ui=grid-headers], [data-officeview-ui=resize-handle]') && !el.closest('[data-officeview-ui=header-actions], [data-officeview-ui=header-lane]'))
     /** What opens over the rest, on purpose. */
-    const LAYER = '[role=menu], [role=dialog], [role=listbox], [role=tooltip]'
+    const LAYER = '[role=menu], [role=dialog], [role=listbox], [role=tooltip], [data-officeview-ui=sheet-navigator] [role=alert]'
     type Box = { left: number; top: number; right: number; bottom: number }
     interface Item { el: Element; box: Box; name: string; layer: Element | null; scroller: Element | null }
     const SLACK = 1
@@ -46,6 +48,12 @@ export function layoutFaults(page: Page): Promise<string[]> {
         if (scrolls(a, 'x') || scrolls(a, 'y') || s.position === 'fixed') return
       }
     }
+    /** The paragraph that text runs in: its sentences wrap around one another. */
+    const paragraphOf = (el: Element): Element | null => {
+      let a: Element | null = el
+      while (a && getComputedStyle(a).display === 'inline') a = a.parentElement
+      return a
+    }
     /** The element that moves this one when it scrolls. */
     const scrollerOf = (el: Element, root: Element): Element | null => {
       for (let a: Element | null = el; a && a !== root; a = a.parentElement) {
@@ -72,12 +80,20 @@ export function layoutFaults(page: Page): Promise<string[]> {
         const b = seen(el, box, root)
         if (b) items.push({ el, box: b, name, layer: el.closest(LAYER), scroller: scrollerOf(el, root) })
       }
-      for (const el of root.querySelectorAll(CONTROL)) if (!unseen(el)) add(el, plain(el.getBoundingClientRect()), label(el))
+      for (const el of root.querySelectorAll(CONTROL)) if (!inHeader(el) && !unseen(el)) add(el, plain(el.getBoundingClientRect()), label(el))
+      // A closed list shows only the choice made: too narrow, and two choices can look the same.
+      const ruler = document.createElement('canvas').getContext('2d')!
+      for (const el of root.querySelectorAll('select')) {
+        if (unseen(el)) continue
+        const css = getComputedStyle(el), room = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+        ruler.font = css.font
+        for (const { text } of el.options) if (ruler.measureText(text).width > room + SLACK) faults.add(`cut off: "${text}" in ${label(el)}`)
+      }
 
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let node = walk.nextNode(); node; node = walk.nextNode()) {
         const parent = node.parentElement!, text = (node.nodeValue ?? '').replace(/\s+/g, ' ').trim()
-        if (!text || parent.closest('style, script, option') || unseen(parent)) continue
+        if (!text || parent.closest('style, script, option') || inHeader(parent) || unseen(parent)) continue
         const range = document.createRange()
         range.selectNodeContents(node)
         const r = range.getBoundingClientRect(), size = parseFloat(getComputedStyle(parent).fontSize)
@@ -107,6 +123,7 @@ export function layoutFaults(page: Page): Promise<string[]> {
         if (box.left < limit.left - SLACK || box.top < limit.top - SLACK || box.right > limit.right + SLACK || box.bottom > limit.bottom + SLACK) faults.add(`leaves the viewer: ${name}`)
       items.forEach((a, i) => {
         for (const b of items.slice(i + 1)) {
+          if (!a.el.matches(CONTROL) && !b.el.matches(CONTROL) && paragraphOf(a.el) === paragraphOf(b.el)) continue
           if (a.layer !== b.layer || a.scroller !== b.scroller || a.el.contains(b.el) || b.el.contains(a.el)) continue
           const w = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left), h = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top)
           if (w > SLACK && h > SLACK) faults.add(`overlap: ${a.name} and ${b.name}`)
@@ -117,10 +134,27 @@ export function layoutFaults(page: Page): Promise<string[]> {
   })
 }
 
+/** What a reader needs in full: the names on buttons, refusals, and the line that says nothing was found. */
+const WHOLE = 'button:not([role=tab]), [role=alert], [data-testid=officeview-search-status]'
+/** Text that ends in "…" because it does not fit. `whole`: it is something a reader needs in full. */
+export function shortened(page: Page): Promise<{ text: string; whole: boolean }[]> {
+  return page.evaluate((WHOLE) => {
+    const found: { text: string; whole: boolean }[] = []
+    for (const el of document.querySelectorAll<HTMLElement>('[data-ov-theme-root] *')) {
+      const s = getComputedStyle(el), clamped = s.webkitLineClamp !== 'none' && s.webkitLineClamp !== ''
+      if (s.textOverflow !== 'ellipsis' && !clamped || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+      const r = el.getBoundingClientRect()
+      if (r.width <= 1 || r.height <= 1 || el.scrollWidth <= el.clientWidth && !(clamped && el.scrollHeight > el.clientHeight + 1)) continue
+      found.push({ text: (el.textContent ?? '').replace(/\s+/g, ' ').trim(), whole: Boolean(el.closest(WHOLE)) || Boolean(el.querySelector(WHOLE)) })
+    }
+    return found
+  }, WHOLE)
+}
+
 /** The languages a layout is tried in: English, a real long language, and a test language 40% longer than English. */
 /** How the test page is asked for a language, and what it then says: a layout is measured only once those words show. */
-const language = (query: string, table: typeof english) => ({
-  query,
+export const language = (query: string, table: typeof english) => ({
+  query, table,
   toolbar: table['paged.toolbar'], print: table['controls.print'], noMatches: table['controls.noMatches']({}, fmt('en-US')),
 })
 export const LANGUAGES = { English: language('', english), German: language('locale=de', de), marked: language('marked=1', marked) }

@@ -179,7 +179,7 @@ describe('every route forwards the policy and takes one clock snapshot per prepa
     const sheet = residentSheet(rules)
     const now = vi.fn().mockReturnValue(4242)
     const run = (evaluation?: CfDocumentEvaluation) => textModule.prepareCfTextScope(sheet, {
-      rects: [{ r0: 0, r1: 2, c0: 0, c1: 2 }], signal: new AbortController().signal, locale: 'en-US', budget: budget(), ...(evaluation ? { evaluation, now } : {}),
+      rects: [{ r0: 0, r1: 2, c0: 0, c1: 2 }], signal: new AbortController().signal, budget: budget(), ...(evaluation ? { evaluation, now } : {}),
     })
     await run(TAIPEI)
     expect(now).toHaveBeenCalledTimes(1)

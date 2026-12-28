@@ -615,7 +615,6 @@ export async function compareInteractiveViewport(c: CfOracleCase, rootDir: strin
     scope = await prepareCfTextScope(sheet as never, {
       rects: [{ r0: rect.minRow, r1: rect.maxRow, c0: rect.minCol, c1: rect.maxCol }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
       dateContext,
       ...(evaluated ? { evaluation: documentEvaluation, now: anchorNow, documentSheets: doc.sheets } : {}),
@@ -638,7 +637,7 @@ export async function compareInteractiveViewport(c: CfOracleCase, rootDir: strin
   if (scope) {
     for (let row = rect.minRow; row <= rect.maxRow; row++) {
       for (let col = rect.minCol; col <= rect.maxCol; col++) {
-        const desc = scope.describe(row, col)?.text ?? ''
+        const described = scope.describe(row, col), desc = described ? `${described.key}|${JSON.stringify(described.facts)}` : ''
         const applied = scope.effectiveStyle(row, col, base as never) !== base
         if (desc || applied) lines.push(`scope:${row},${col}:${desc}|${applied ? '1' : '0'}`)
       }

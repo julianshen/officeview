@@ -47,7 +47,7 @@ import type {
 import { MAX_COLS, MAX_ROWS, cellId, type SourceCell, type SourceRect, coverCellsToRects } from './coordinates'
 import { CooperativeSlice, createHostYield, type CooperativeOptions, type HostYield } from './scheduler'
 import { buildCellRecords, LayoutAdmissionError, rawTextOf, type CellLayout, type CellLayoutHost, type LayoutAdmission, type LayoutCache, type Rect } from './textLayout'
-import { navigateSelection, type SheetNavigationSession } from './selection'
+import { navigateSelection, type SelectionNews, type SheetNavigationSession } from './selection'
 import { createScrollWindow, navigateTo, type HiddenTargetReason, type ViewportSize } from './scrollWindow'
 import type { FormatAllocation } from '../formula/format'
 import { withFormatWorkspace, type EffectiveFormatScope, type FormatBudget } from './formatWorkspace'
@@ -766,8 +766,8 @@ export interface FindNavigation {
   frozen?: (sheetId: string) => { rows: number; cols: number } | undefined
 }
 export type NavigateHitResult =
-  | { kind: 'visible'; sheetId: string; window: ScrollWindow; announcement: string }
-  | { kind: 'hidden'; sheetId: string; window: ScrollWindow; hiddenReason: HiddenTargetReason; announcement: string }
+  | { kind: 'visible'; sheetId: string; window: ScrollWindow; announcement: SelectionNews }
+  | { kind: 'hidden'; sheetId: string; window: ScrollWindow; hiddenReason: HiddenTargetReason; announcement: SelectionNews }
   /** The sheet's projection was evicted (S4.3): S5.2 rebuilds it, then retries. */
   | { kind: 'needs-projection'; sheetId: string }
 

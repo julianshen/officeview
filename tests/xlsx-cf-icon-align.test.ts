@@ -173,7 +173,7 @@ async function pagedScope(sheet: XlsxSheet, rows: number, hosts?: CfFrameHostSou
     merges: (sheet.mergeRanges ?? []).map(m => ({ firstRow: m.minRow, lastRow: m.maxRow, firstCol: m.minCol, lastCol: m.maxCol })),
   })
   expect(wire.kind, JSON.stringify(wire.reason)).toBe('ready')
-  return (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, locale: 'en-US', ...(hosts ? { hosts } : {}) }))!
+  return (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, ...(hosts ? { hosts } : {}) }))!
 }
 const asBatch = (scope: EffectiveFormatScope): CfPaintBatch => ({
   stamp: { owner: 'paged', sheetId: 'x', workbookValueGen: 1, cfGen: scope.gen, viewGen: 1, structureGen: 1, clockGen: 1 }, key: 'paged', layer: scope.paintLayer!,

@@ -13,7 +13,7 @@ import { createIntervalSet, visibilityFromHidden } from '../src/xlsx/view/visibi
 import { MAX_COLS, MAX_ROWS } from '../src/xlsx/view/coordinates'
 
 vi.mock('../src/xlsx/view/renderViewport', () => ({
-  renderSheetViewport: () => ({ kind: 'detail', diagnostics: [], work: { records: 1, gridlines: 0 } }),
+  renderSheetViewport: () => ({ kind: 'detail', diagnostics: [], coarse: [], work: { records: 1, gridlines: 0 } }),
 }))
 const { SheetTileRenderer, TILE_BYTES } = await import('../src/components/xlsx/sheetTiles')
 

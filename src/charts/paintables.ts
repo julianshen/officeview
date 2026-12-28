@@ -16,13 +16,22 @@
  */
 import type { ChartDocumentContext } from './context'
 import type { ChartDiagnostic, ChartModel } from './model'
-import { chartDescription, CHART_DESCRIPTION_LIMIT } from './describe'
+import { chartFacts, chartFactsBytes, CHART_DESCRIPTION_LIMIT, CHART_FACTS_BYTES, describeFacts, type ChartFacts } from './describe'
 import { chartUserShapesReady } from './userShapes'
 
 /** A chart as placed on one page or slide, in page px. */
 export interface PlacedChart { chart: ChartModel; x: number; y: number; width: number; height: number }
 /** A chart's accessible description with its placement on the page (page px); a notice entry has no chart box. */
-export interface PaintableChart { description: string; x: number; y: number; width: number; height: number; notice?: true }
+export interface PaintableChart {
+  /** In English. */
+  description: string
+  x: number; y: number; width: number; height: number
+  notice?: true
+  /** What the description says, for an interface in another language. Only when asked for. */
+  facts?: ChartFacts
+  /** On a notice: how many charts are not listed. */
+  more?: number
+}
 /** One page's chart metadata: the listed entries and the page's true chart count. */
 export interface PageChartMetadata { charts: PaintableChart[]; total: number }
 /** The document's pages, as the engine reads them: an upper bound per page (no allocation), then the placements. */
@@ -43,6 +52,8 @@ export interface ChartPaintablesOptions {
   deadlineMs?: number
   /** False: decode pictures only (no descriptions are built or retained). */
   describe?: boolean
+  /** True: also keep the facts of each description, so that it can be worded in another language. */
+  facts?: boolean
 }
 /**
  * The job's result. Only pages with a charged record are stored (sparsely, by index); an empty page and a refused
@@ -104,9 +115,9 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
   const signals = [options.signal, context.signal].filter((s): s is AbortSignal => !!s)
   const id = ++serial, retained = `chart-descriptions#${id}`, waiting = `${retained}:wait`
   let work = `${retained}:page`
-  const describe = options.describe !== false
+  const describe = options.describe !== false, keepFacts = describe && !!options.facts
   const diagnostics: ChartPaintables['diagnostics'] = []
-  const described = new Map<ChartModel, string>()
+  const described = new Map<ChartModel, Pick<PaintableChart, 'description' | 'facts'>>()
   const stored = new Map<number, PageChartMetadata>()
   /** Pages refused without a charged record: answered by the static notice (bound > 0 at lookup). */
   let unrecordedRefusals = false
@@ -127,13 +138,18 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
       // (the page record, its entries and strings, the summary note and its diagnostic).
       const ask = PAGE_BYTES + RECORD_BYTES + bound * PLACED_BYTES
         + (describe ? DESCRIPTION_WORK_BYTES + listed * (ENTRY_BYTES + MAP_BYTES + 2 * CHART_DESCRIPTION_LIMIT) + NOTICE_BYTES + DIAGNOSTIC_BYTES + 2 * 160 : 0)
-      if (!workspace.reserve(ask, work)) {
-        if (!describe) continue
+      const factsAsk = keepFacts ? listed * CHART_FACTS_BYTES : 0
+      const refuse = () => {
         const reason = `Chart descriptions for this ${source.pages > 1 ? 'page' : 'document'} could not be kept in memory (${bound} ${bound === 1 ? 'chart' : 'charts'}).`
         // A charged record keeps the true total; otherwise the static notice still makes the omission readable.
         if (workspace.reserve(RECORD_BYTES, retained)) stored.set(page, { charts: REFUSED_LIST, total: bound })
         else unrecordedRefusals = true
         diagnose(page, 'chart-description-refused', reason)
+      }
+      // Without room for the facts the page lists no chart, but its pictures are still prepared.
+      const listing = workspace.reserve(ask + factsAsk, work)
+      if (!listing && !(factsAsk && workspace.reserve(ask, work))) {
+        if (describe) refuse()
         continue
       }
       const placed = source.collect(page).slice(0, bound)
@@ -145,19 +161,28 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
         pending.push(Promise.all(placed.filter(p => p.chart.userShapes?.images.length).map(p => chartUserShapesReady(p.chart, workspace).catch(() => {}))).then(() => true))
         pendingPages.push(page)
       }
+      if (!listing) {
+        workspace.release(work)
+        if (total) refuse()
+        continue
+      }
       const charts: PaintableChart[] = []
       let exact = RECORD_BYTES
       if (describe) {
         for (const p of placed.slice(0, CHART_DESCRIPTIONS_PER_PAGE)) {
-          let description = described.get(p.chart)
-          if (description === undefined) { description = chartDescription(p.chart); described.set(p.chart, description); exact += stringBytes(description) + MAP_BYTES }
+          let words = described.get(p.chart)
+          if (!words) {
+            const facts = chartFacts(p.chart), description = describeFacts(facts)
+            described.set(p.chart, words = keepFacts ? { description, facts } : { description })
+            exact += stringBytes(description) + MAP_BYTES + (keepFacts ? chartFactsBytes(facts) : 0)
+          }
           exact += ENTRY_BYTES
-          charts.push({ description, x: p.x, y: p.y, width: p.width, height: p.height })
+          charts.push({ ...words, x: p.x, y: p.y, width: p.width, height: p.height })
         }
         if (total > CHART_DESCRIPTIONS_PER_PAGE) {
           const more = total - CHART_DESCRIPTIONS_PER_PAGE
           const note = `${more} more ${more === 1 ? 'chart' : 'charts'} not listed.`
-          charts.push({ description: note, x: 0, y: 0, width: 0, height: 0, notice: true })
+          charts.push({ description: note, x: 0, y: 0, width: 0, height: 0, notice: true, more })
           const reason = `${total} charts on the page; the first ${CHART_DESCRIPTIONS_PER_PAGE} are described`
           exact += ENTRY_BYTES + stringBytes(note) + diagnosticBytes(reason)
           diagnostics.push({ page, code: 'chart-description-limit', reason })
@@ -166,7 +191,7 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
       // Reconcile: keep the exact retained bytes (record, entries, strings, diagnostic), refund the transient rest.
       // A page that turned out to hold no chart stores no record.
       if (!total) exact -= RECORD_BYTES
-      if (exact > 0) workspace.transfer(work, retained, Math.min(exact, ask))
+      if (exact > 0) workspace.transfer(work, retained, Math.min(exact, ask + factsAsk))
       workspace.release(work)
       if (total) stored.set(page, { charts, total })
     }

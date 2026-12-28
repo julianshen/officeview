@@ -12,6 +12,7 @@
  *   readout, a wrong night or an unsound instant 3 register nothing;
  * - the capture run (dry, injected clock, Excel, ioreg and screenshots): the order of its steps, its refusals and aborts.
  */
+import { heard } from './helpers/cf-words'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { deflateSync } from 'node:zlib'
 import { resolve } from 'node:path'
@@ -107,7 +108,7 @@ async function production(iso: string, instant: number): Promise<Record<string, 
   try {
     return Object.fromEntries(MIDNIGHT_CELLS.map(c => {
       const m = /^([A-Z])(\d+)$/.exec(c.ref)!, row = Number(m[2]) - 1, col = m[1]!.charCodeAt(0) - 65
-      if (scope!.describe(row, col)?.key === 'cf-unavailable') return [c.ref, 'withheld']
+      if (heard(scope!.describe(row, col))?.key === 'cf-unavailable') return [c.ref, 'withheld']
       const fill = scope!.effectiveStyle(row, col, undefined)?.fillColor?.replace('#', '').toUpperCase()
       return [c.ref, fill ? TOKEN_OF[fill.length === 6 ? `FF${fill}` : fill] ?? 'none' : 'none']
     }))
@@ -422,7 +423,7 @@ describe('production on Excel\'s saved workbook: shared ca="1" followers are tai
       try {
         return Object.fromEntries(MIDNIGHT_CELLS.map(m => {
           const mm = /^([A-Z])(\d+)$/.exec(m.ref)!, row = Number(mm[2]) - 1, col = mm[1]!.charCodeAt(0) - 65
-          if (scope!.describe(row, col)?.key === 'cf-unavailable') return [m.ref, 'withheld']
+          if (heard(scope!.describe(row, col))?.key === 'cf-unavailable') return [m.ref, 'withheld']
           const fill = scope!.effectiveStyle(row, col, undefined)?.fillColor?.replace('#', '').toUpperCase()
           return [m.ref, fill ? TOKEN_OF[fill.length === 6 ? `FF${fill}` : fill] ?? 'none' : 'none']
         }))

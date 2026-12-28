@@ -9,6 +9,7 @@
  * percentage (the value has no position in a zero-width range), so the descriptor carries no `valueFraction`. Owner
  * ruling Q2: every other all-equal shape stays withheld (`cf-degenerate-scope`), as on main.
  */
+import { heard } from './helpers/cf-words'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -120,8 +121,8 @@ describe('2a: bar:degenerate-equal-values paints its verified half length on the
     expect(barPaintable(bar, undefined, () => true)).toBe(true)
     // A present but invalid valueFraction still refuses (fail closed).
     expect(barPaintable({ ...bar, valueFraction: Number.NaN }, undefined, () => true)).toBe(false)
-    expect(describeCfWin({}, undefined, undefined, 'en', undefined, {}, undefined)).toBeUndefined()
-    expect(describeCfWin({}, undefined, undefined, 'en', undefined, { fraction: 0.5 }, undefined)?.text).toBe('Data bar, 50% of range')
+    expect(heard(describeCfWin({}, undefined, undefined, undefined, {}, undefined))).toBeUndefined()
+    expect(heard(describeCfWin({}, undefined, undefined, undefined, { fraction: 0.5 }, undefined))?.text).toBe('Data bar, 50% of range')
     const wire = { ruleId: 1, axisFraction: 0, startFraction: 0, endFraction: 0.5, fillColor: BLUE, isGradient: false, isNegative: false, showValue: true, rtl: false }
     expect(measureCfCellBytes({ properties: {}, bar: { ...wire, valueFraction: 0.5 } }) - measureCfCellBytes({ properties: {}, bar: wire })).toBe(16 + 8)
   })

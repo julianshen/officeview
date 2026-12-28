@@ -1,3 +1,4 @@
+import { cellInEnglish, inEnglish } from './helpers/sheet-words'
 import { gridNavigationTransition } from '../src/components/xlsx/GridSemantics'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 import { describe, expect, it, vi } from 'vitest'
@@ -6,7 +7,7 @@ import { createAxisMetrics } from '../src/xlsx/view/axes'
 import { MAX_COLS, MAX_ROWS } from '../src/xlsx/view/coordinates'
 import { createRowOrder, pinRowPermutation, hiddenSlotPins } from '../src/xlsx/view/order'
 import { createSheetMetrics, type ProjectedSheetMetrics } from '../src/xlsx/view/projection'
-import { emptyGridSelection, extendDisplayRange, selectCell, selectHeader, SourceSelection, selectionOperationRange, guardSelectionSort, guardSelectionFilter, reconcileSelection, moveActive, navigateTo, activeAnnouncement, recordBody, recordCounts, SheetNavigationSession, rowContains, selectionBytes, MAX_SELECTION_BYTES, MAX_SELECTION_PARTS } from '../src/xlsx/view/selection'
+import { emptyGridSelection, extendDisplayRange, selectCell, selectHeader, SourceSelection, selectionOperationRange, guardSelectionSort, guardSelectionFilter, reconcileSelection, moveActive, navigateTo, recordBody, recordCounts, SheetNavigationSession, rowContains, selectionBytes, MAX_SELECTION_BYTES, MAX_SELECTION_PARTS } from '../src/xlsx/view/selection'
 import { StructuralIndex } from '../src/xlsx/view/structure'
 import { createIntervalSet, visibilityFromHidden } from '../src/xlsx/view/visibility'
 
@@ -168,7 +169,7 @@ describe('selection boundary regressions', () => {
     expect(result.selection.active).toBeNull()
     expect(result.selection.anchor).toBeNull()
     expect(result.selection.ranges).toBe(state.ranges)
-    expect(result.announcement).toBe('No visible records.')
+    expect(inEnglish(result.announcement)).toBe('No visible records.')
   })
   it('traverses a genuine hidden-pinned permutation and compares membership to a display oracle (review 6)', () => {
     const visibility = visibilityFromHidden(createIntervalSet([{ r0: 1, r1: 1 }, { r0: 4, r1: 4 }]))
@@ -453,7 +454,7 @@ describe('focus, navigation and retained sheet state (AC-SEL-02, AC-CAP-02)', ()
     expect(result.selection.active).toEqual({ row: 3, col: 0 })
     expect(result.selection.anchor).toEqual({ row: 3, col: 0 })
     expect(result.selection.ranges).toBe(state.ranges)
-    expect(result.announcement).toContain('A4')
+    expect(inEnglish(result.announcement)).toContain('A4')
   })
   it('uses null active/anchor when every body record is hidden, and never resurrects on Clear', () => {
     const before = fixtureProjection([0, 3, 1, 2]), filtered = filteredFixture([0, 3, 1, 2], [1, 2, 3]), hidden = filtered.projection
@@ -462,7 +463,7 @@ describe('focus, navigation and retained sheet state (AC-SEL-02, AC-CAP-02)', ()
     expect(result.selection.active).toBeNull()
     expect(result.selection.anchor).toBeNull()
     expect(result.selection.ranges).toBe(state.ranges)
-    expect(result.announcement).toBe('No visible records.')
+    expect(inEnglish(result.announcement)).toBe('No visible records.')
     expect(reconcileSelection(result.selection, before, authoredView(before)).selection.active).toBeNull()
     expect(moveActive(result.selection, before, 'down', body, authoredView(before)).active).toEqual({ row: 3, col: 0 })
   })
@@ -471,9 +472,9 @@ describe('focus, navigation and retained sheet state (AC-SEL-02, AC-CAP-02)', ()
     const displayed = navigateTo(emptyGridSelection(), projection, { addressSpace: 'display', at: { rowSlot: 1, col: 0 } }, authoredView(projection))
     expect(displayed.target).toEqual({ row: 2, col: 0 })
     expect(displayed.selection.active).toEqual({ row: 2, col: 0 })
-    expect(activeAnnouncement(projection, displayed.target, '10')).toBe('A2, value 10; original A3')
+    expect(cellInEnglish(projection, displayed.target, '10')).toBe('A2, value 10; original A3')
     const original = navigateTo(displayed.selection, projection, { addressSpace: 'source', at: { row: 1, col: 0 } }, authoredView(projection))
-    expect(original.announcement).toBe('A3; original A2')
+    expect(inEnglish(original.announcement)).toBe('A3; original A2')
   })
   it('returns an exact hidden inspection target without unhiding or inventing active ownership', () => {
     const projection = fixtureProjection([0, 2, 1], [2])
@@ -491,7 +492,7 @@ describe('focus, navigation and retained sheet state (AC-SEL-02, AC-CAP-02)', ()
     const result = navigateTo(emptyGridSelection(), projection, { addressSpace: 'display', at: { rowSlot: target.row, col: target.col } }, authoredView(projection))
     expect(result.kind).toBe('visible')
     expect(result.target).toEqual(target)
-    expect(result.announcement).toBe('XFD1048576')
+    expect(inEnglish(result.announcement)).toBe('XFD1048576')
     expect(moveActive(result.selection, projection, 'home', body, authoredView(projection)).active).toEqual({ row: 0, col: 0 })
     expect(moveActive(result.selection, projection, 'end', body, authoredView(projection)).active).toEqual(target)
   })
@@ -587,9 +588,9 @@ describe('S6.2 keyboard adapter source membership', () => {
     expect(selected.contains({ row: 3, col: 0 })).toBe(true)
     expect(selected.contains({ row: 1, col: 0 })).toBe(false)
     expect(selected.contains({ row: 2, col: 0 })).toBe(true)
-    const end = gridNavigationTransition({ ...props, ...result }, 'End')
+    const end = gridNavigationTransition({ ...props, selection: result.selection, window: result.window }, 'End')
     expect(end.selection.active).toEqual({ row: 2, col: MAX_COLS - 1 })
-    const home = gridNavigationTransition({ ...props, ...end }, 'Home')
+    const home = gridNavigationTransition({ ...props, selection: end.selection, window: end.window }, 'Home')
     expect(home.selection.active).toEqual({ row: 2, col: 0 })
   })
 })

@@ -5,6 +5,7 @@
  * show per cell: the fill, strikethrough and number format the cell resolves to, and the accessible descriptor. Nothing here
  * decides an expectation: the tests compare legs with each other and with a stated literal twin.
  */
+import { heard } from './cf-words'
 import { createCanvas } from 'canvas'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -153,7 +154,7 @@ export async function textLeg(l: Loaded, refs: readonly string[], o: LegOptions 
     ...(o.valuePolicy ? { valuePolicy: o.valuePolicy } : {}), ...(policyOf(l, o) ? { evaluation: policyOf(l, o)! } : {}), now: now(o), ...(o.dateContext ? { dateContext: o.dateContext } : {}), ...(o.hosts ? { hosts: o.hosts, layoutContext: () => createCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D } : {}),
   } as never)
   const out = new Map<string, Obs>()
-  try { for (const r of refs) { const { row, col } = rcOf(r); out.set(r, scope ? obsOfStyle(scope.effectiveStyle(row, col, undefined), scope.describe(row, col)) : {}) } } finally { scope?.dispose(); await source?.release() }
+  try { for (const r of refs) { const { row, col } = rcOf(r); out.set(r, scope ? obsOfStyle(scope.effectiveStyle(row, col, undefined), heard(scope.describe(row, col))) : {}) } } finally { scope?.dispose(); await source?.release() }
   return out
 }
 /** The worker route over the same bytes: the wire states and the forced-paged scope that reads them. */
@@ -171,7 +172,7 @@ export async function workerLeg(l: Loaded, refs: readonly string[], o: LegOption
     if (wire.kind === 'ready') for (const s of wire.states) { states.set(refOfRc(s.row, s.col), { properties: s.properties, ...(s.unresolvedReason ? { unresolvedReason: s.unresolvedReason } : {}), ...(s.unresolvedWrites ? { unresolvedWrites: s.unresolvedWrites } : {}) }) }
     const scope = await prepareCfWireScope(async rs => ({ result: structuredClone(await read(rs as never)), release() {} }), rects, { budget: BUDGET, ...(o.hosts ? { hosts: o.hosts, rowPtOf: () => 15, rowUniformOf: () => true } : {}) } as never)
     const out = new Map<string, Obs>()
-    try { for (const r of refs) { const { row, col } = rcOf(r); out.set(r, scope ? obsOfStyle(scope.effectiveStyle(row, col, undefined), scope.describe(row, col)) : {}) } } finally { scope?.dispose() }
+    try { for (const r of refs) { const { row, col } = rcOf(r); out.set(r, scope ? obsOfStyle(scope.effectiveStyle(row, col, undefined), heard(scope.describe(row, col))) : {}) } } finally { scope?.dispose() }
     return { wire, states, scope: out }
   } finally { await source.release() }
 }

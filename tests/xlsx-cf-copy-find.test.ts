@@ -109,7 +109,7 @@ function residentSheets(docId: string, source: { sheets: readonly { sheetId: str
 const residentPrepare = (sheet: XlsxSheet, budget: FormatBudget) =>
   (sheetId: string, rects: readonly SourceRect[], signal: AbortSignal) => {
     if (sheetId !== sheet.sheetId) return Promise.resolve(undefined)
-    return prepareCfTextScope(sheet, { rects, signal, locale: 'en-US', budget })
+    return prepareCfTextScope(sheet, { rects, signal, budget })
   }
 
 const residentTextOf = (sheet: XlsxSheet) =>
@@ -191,7 +191,7 @@ describe('resident copy/find follow the CF number format outside the viewport', 
     const textOf = residentTextOf(sheet)
     const prepare = residentPrepare(sheet, budget)
     // The boundary is real: a single cell prepares fine under this budget.
-    const single = await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: 0, c0: 0, c1: 0 }], signal: new AbortController().signal, locale: 'en-US', budget })
+    const single = await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: 0, c0: 0, c1: 0 }], signal: new AbortController().signal, budget })
     expect(single).toBeDefined()
     single!.dispose()
     expect(net()).toBe(0)
@@ -306,7 +306,6 @@ describe('resident copy/find follow the CF number format outside the viewport', 
     const scope = await prepareCfTextScope(sheet, {
       rects: [{ r0: 4999, r1: 4999, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
     expect(scope).toBeDefined()
@@ -344,7 +343,6 @@ describe('resident copy/find follow the CF number format outside the viewport', 
     const resident = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 0, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
     const residentText = cellDisplayText(sheet, { value: 1.25, style: resident!.effectiveStyle(0, 0, base) })
@@ -709,7 +707,7 @@ describe('showValue=0 value still copies and finds (S4-N)', () => {
         selection: { active: null, anchor: null, ranges: [{ rows: { kind: 'intervals', intervals: [{ r0, r1: r0 }] }, cols: [{ c0: 0, c1: 0 }] }] },
         order: createIdentityOrder(), visibility: visibilityFromHidden(createIntervalSet([])), columns: visibilityFromHidden(createIntervalSet([]), MAX_COLS),
         allowed: () => true, signal: new AbortController().signal, format: fmt,
-        prepareScope: (rects, signal) => prepareCfTextScope(sheet, { rects, signal, locale: 'en-US', budget, layoutContext: context }),
+        prepareScope: (rects, signal) => prepareCfTextScope(sheet, { rects, signal, budget, layoutContext: context }),
       })
       for (const [row, want, value] of [[0, '1.3', 1.25], [500, '3.8', 3.75]] as const) {
         const copied = await serializeSelection(input(row))

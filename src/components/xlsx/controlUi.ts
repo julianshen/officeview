@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CacheIdentity } from '../../xlsx/view/contracts'
-import { boundedSelectionText } from '../../xlsx/view/selection'
 import { sameControlOwner, type ControlResult, type ControlsClient, type ControlSnapshot } from './controlsClient'
+import { errorNotice, failureNotice, plain, type Announce, type SheetNotice } from './sheetWords'
 
 export interface ControlProps {
   owner: CacheIdentity
@@ -11,15 +11,8 @@ export interface ControlProps {
   embedded?: boolean
   fallbackFocus?: () => void
   onClose: () => void
-  onNotice: (message: string) => void
+  onNotice: Announce
   onApplied: (snapshot: ControlSnapshot) => void
-}
-export function failureText(result: Exclude<ControlResult, { snapshot: ControlSnapshot }>): string {
-  if (result.kind === 'refused') {
-    const detail = 'message' in result.refusal ? result.refusal.message : result.refusal.reason
-    return `Operation refused: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}`
-  }
-  return result.kind === 'incomplete' ? 'Source data is incomplete; wait and retry.' : result.kind === 'stale' ? 'Source or view changed; reopen and retry.' : 'Operation cancelled.'
 }
 export function useControlLifetime(props: ControlProps) {
   const latest = useRef(props); latest.current = props
@@ -29,7 +22,7 @@ export function useControlLifetime(props: ControlProps) {
   useEffect(() => {
     if (previous.current !== ownerKey && props.open !== false && active.current) {
       active.current = false; controller.current?.abort(); dispose.current(); setInvalid(true)
-      latest.current.onNotice('Source or view changed; reopen and retry.'); latest.current.onClose()
+      latest.current.onNotice(plain('sheet.stale')); latest.current.onClose()
     } else { active.current = props.open !== false; setInvalid(false) }
     previous.current = ownerKey
     return () => { controller.current?.abort(); dispose.current() }
@@ -53,13 +46,13 @@ export function useControlLifetime(props: ControlProps) {
       else p.fallbackFocus?.()
     }
   }
-  const error = (message: unknown) => boundedSelectionText(message instanceof Error ? message.message : 'Operation unavailable; retry.')
-  const result = (outcome: ControlResult, message: string) => {
-    if (!('snapshot' in outcome)) { latest.current.onNotice(failureText(outcome)); return false }
+  const error = (message: unknown) => errorNotice(message, 'sheet.unavailable')
+  const result = (outcome: ControlResult, notice: SheetNotice) => {
+    if (!('snapshot' in outcome)) { latest.current.onNotice(failureNotice(outcome)); return false }
     active.current = false; dispose.current()
     const p = latest.current
     p.onApplied(outcome.snapshot)
-    if (sameControlOwner(outcome.snapshot.owner, p.client.owner())) p.onNotice(message)
+    if (sameControlOwner(outcome.snapshot.owner, p.client.owner())) p.onNotice(notice)
     p.onClose()
     if (!p.embedded) {
       if (p.invoker?.isConnected && p.owner.docId === outcome.snapshot.owner.docId && p.owner.sheetId === outcome.snapshot.owner.sheetId) p.invoker.focus()
