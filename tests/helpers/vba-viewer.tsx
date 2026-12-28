@@ -64,6 +64,20 @@ const labels = buildVbaCase({
     'End Sub',
   ].join('\r\n'),
 })
+// A missing second key must clear the first hit without losing its edit.
+const orders = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'Ship', target: { button: 'Check orders' },
+  input: { A2: 'RED', A3: 'BLUE', B2: 'open', B3: 'open', C2: 'pending' }, formulas: {},
+  source: [
+    'Sub Ship()', 'Dim keys As Range', 'Dim hit As Range',
+    'Set keys = Range("A2:A3")',
+    'Set hit = keys.Find("blue", Range("A3"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)',
+    'If Not hit Is Nothing Then', 'hit.Offset(0, 1).Value = "sent"', 'End If',
+    'Set hit = keys.Find("green", Range("A3"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)',
+    'If hit Is Nothing Then', 'Range("C2").Value = "missing"', 'End If', 'End Sub',
+  ].join('\r\n'),
+})
 // Separate from the recorded business cases. Keep tied regions together,
 // then exercise filter-only reset and clearing a filter after visible edits.
 const rows = buildVbaCase({
@@ -92,8 +106,8 @@ const batch = buildVbaCase({
   formulas: { B2: 'A2*10', C2: 'B2+5', D2: 'B2-5', E2: 'A2/0', F2: '10+1' },
   source: 'Sub SetUnits()\r\nRange("A2").Value2 = 7\r\nEnd Sub',
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'arrange', 'labels', 'batch']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), rows, labels, batch]).then(async files => {
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

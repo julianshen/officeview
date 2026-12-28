@@ -1270,7 +1270,26 @@ Sub DispatchOrder()
 End Sub
 ```
 
-`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run.
+`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run unless you assign the result directly to a Range variable with `Set`.
+
+**Handle a missing order.** A local Range starts as `Nothing`. Save a search result and test it before using the cell. This version records a missing order in E2 instead of stopping.
+
+```vb
+Sub CheckOrder()
+    Dim codes As Range
+    Dim hit As Range
+    Set codes = Range("A2:A5")
+    Set hit = codes.Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)
+    If hit Is Nothing Then
+        Range("E2").Value2 = "Missing"
+    Else
+        hit.Offset(0, 1).Value2 = "Sent"
+    End If
+    Set hit = Nothing
+End Sub
+```
+
+`Set other = hit` copies the reference. Both variables see later edits to those cells. Clearing or reassigning one variable leaves the other intact. Test `Is Nothing` or `Not … Is Nothing` as the entire condition of an `If` or `ElseIf`. Using an unset Range stops the run even under `On Error Resume Next`. Keep a separate variable for each loop cursor. See [Range locals](validation/vba-native/2026-12-28/V15.md).
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 

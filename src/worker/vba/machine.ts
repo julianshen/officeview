@@ -11,6 +11,8 @@ import { ArrayOp, CollectionOp, LOCALS, Program, STACK, STRIDE, Transfer } from 
 export interface Effects {
   message(text: string, t: number): void
   member(id: number, op: number, slot: number, base: number): void
+  clearRange(slot: number): void
+  isNothing(slot: number): boolean
   advance(start: number, base: number, index: number): boolean
   assign(target: number, source: number, t: number): void
   // Rectangle transfers. A target or source names a slot whose bounds the
@@ -59,6 +61,9 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     } else if (program.array[id]) arrays.declare(frame, id)
     else {
       locations[frame * LOCALS + offset] = slot
+      // Reused call frames, including ones unwound by an error, must
+      // never lend their previous Range targets to a new invocation.
+      if (!program.pure && !program.locals[id]) effects.clearRange(slot)
       values.put(slot, program.locals[id], 0, s.token[id])
     }
   }
@@ -125,7 +130,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     arrays.leave(frame--)
     base -= STRIDE
   }
-  const resumable = (at: number) => s.tag[at] === Tag.Assign || s.tag[at] === Tag.Invoke
+  const resumable = (at: number) => s.tag[at] === Tag.Assign || s.tag[at] === Tag.Invoke ||
+    (s.tag[at] === Tag.Set && !!s.b[at])
   // Whether a statement lies inside a With, or a For Each over the array or
   // collection decl (any For Each if zero). Statement IDs follow source order.
   function inside(at: number, decl: number) {
@@ -373,6 +379,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
           if (s.flags[id] === ArrayOp.Write) change(program.array[id], token)
           target = arrays.operation(frame, id, sp, token)
         } else if (program.member[id]) effects.member(id, program.member[id], sp, base)
+        else if (kind === Tag.IsNothing)
+          values.put(sp, Kind.Boolean, Number(effects.isNothing(local(program.slot[id])) !== !!s.flags[id]), token)
         else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
         else if (kind === Tag.Call && s.flags[id])
           values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
@@ -428,8 +436,13 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
         case Tag.With: // receiver captured by the bound expression
           captured[frame] = 1
           break
-        case Tag.CollectionSet: {
+        case Tag.Set: {
           const decl = program.collection[pc]
+          if (!decl) {
+            // A nonempty RHS captured its validated target as its final op.
+            if (!s.b[pc]) effects.clearRange(slot)
+            break
+          }
           change(decl, t)
           // As New recreates an empty collection at the next reference.
           collections.reset(collectionId(decl), !!(s.flags[pc] || s.flags[decl]), t)

@@ -322,6 +322,18 @@ try {
   await button('Reset to saved values').click()
   await grid.getByRole('gridcell').filter({ hasText: 'B2, value pending' }).waitFor({ state: 'attached' })
   await checkCells('restored labels', { B2: 'pending', C2: -1 })
+  await switchTo('orders')
+  await button('Review macro for Check orders').click()
+  const savedOrders = { B2: 'open', B3: 'open', C2: 'pending' }
+  await checkCells('saved orders', savedOrders)
+  const orderRequests = requests.length
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await checkCells('order hit and miss', { B2: 'open', B3: 'sent', C2: 'missing' })
+  assert.deepEqual(requests.slice(orderRequests), ['HEAD', 'GET'])
+  await button('Reset to saved values').click()
+  await grid.getByRole('gridcell').filter({ hasText: 'B3, value open' }).waitFor({ state: 'attached' })
+  await checkCells('restored orders', savedOrders)
   await switchTo('arrange')
   await button('Review macro for Sort rows').click()
   await button('Run once').click()

@@ -1,3 +1,4 @@
+import { rangeLocalChecks } from './vba-range-local-checks.mjs'
 import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
@@ -195,6 +196,7 @@ try {
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
   await errorChecks(check, sub)
+  await rangeLocalChecks(check, sub)
   await stringChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)

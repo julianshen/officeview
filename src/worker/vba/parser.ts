@@ -257,6 +257,19 @@ export class Parser {
     return values[0]
   }
 
+  // A single test on a named Range local. Nothing is never a scalar literal
+  // or an argument, and general object identity comparisons remain closed.
+  private condition() {
+    const s = this.s, negated = this.word() === 'not'
+    const at = this.t + Number(negated)
+    if (s.word(at + 1) !== 'is' || s.word(at + 2) !== 'nothing') return this.expression()
+    this.t = at
+    const name = this.name(), id = s.node(Tag.IsNothing, this.t, name)
+    s.flags[id] = Number(negated)
+    this.t += 2
+    return id
+  }
+
   private declaration() {
     const t = this.t, s = this.s
     const hidden = this.eat('private')
@@ -497,14 +510,14 @@ export class Parser {
       this.statement(Tag.Erase, t, this.name())
       if (this.word() === ',') s.fail('Unsupported', 'multiple arrays', this.t)
     } else if (this.eat('if')) {
-      this.push(this.statement(Tag.If, t, this.expression()))
+      this.push(this.statement(Tag.If, t, this.condition()))
       this.need('then')
     } else if (this.word() === 'else' || this.word() === 'elseif') {
       const conditional = this.eat('elseif')
       if (!conditional) this.need('else')
       if (s.tag[current] === Tag.Else) s.fail('Syntax', 'duplicate Else', t)
       const prev = this.pop(Tag.If, t)
-      const id = this.statement(conditional ? Tag.ElseIf : Tag.Else, t, conditional ? this.expression() : 0)
+      const id = this.statement(conditional ? Tag.ElseIf : Tag.Else, t, conditional ? this.condition() : 0)
       if (conditional) this.need('then')
       s.jump[prev] = id
       this.push(id)
@@ -585,8 +598,13 @@ export class Parser {
       const name = this.name()
       this.need('=')
       const fresh = this.eat('new')
-      if (!this.eat(fresh ? 'collection' : 'nothing')) s.fail('Unsupported', 'statement', t)
-      s.flags[this.statement(Tag.CollectionSet, t, name)] = Number(fresh)
+      let source = 0
+      if (!this.eat(fresh ? 'collection' : 'nothing')) {
+        if (fresh || (s.type[this.t] !== Token.Word && this.word() !== '.') || this.word() === 'empty')
+          s.fail('Unsupported', 'statement', t)
+        source = this.expression()
+      }
+      s.flags[this.statement(Tag.Set, t, name, source)] = Number(fresh)
     } else if (!this.change(t)) {
       if (['goto', 'static', 'let'].includes(this.word())) s.fail('Unsupported', 'statement', t)
       const call = this.eat('call')
