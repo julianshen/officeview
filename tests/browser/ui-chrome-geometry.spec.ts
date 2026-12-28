@@ -15,7 +15,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const MAIN_SIZES = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/chrome-sizes.main.json', import.meta.url)), 'utf8')) as Record<string, { width: number; height: number }>
+const MAIN_SIZES = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/chrome-sizes.main.json', import.meta.url)), 'utf8')) as Record<string, { width?: number; height: number }>
 const LABELS = ['Search document', 'Previous match', 'Next match', 'Zoom in', 'Zoom out', 'Reset zoom']
 /** The paged toolbar's controls in its compact (coarse pointer) layout. */
 const PAGED_COMPACT = ['Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options']
@@ -118,10 +118,20 @@ test.describe('shared viewer controls: geometry (spec §513, AC-A11Y-02)', () =>
     for (const name of LABELS) {
       for (const axis of ['width', 'height'] as const) {
         const want = MAIN_SIZES[name][axis], got = sheet[name][axis]
-        if (Math.abs(got - want) > 0.5) diffs.push(`sheet ${name} ${axis}: main ${want}, now ${got}`)
+        if (want !== undefined && Math.abs(got - want) > 0.5) diffs.push(`sheet ${name} ${axis}: main ${want}, now ${got}`)
       }
     }
     expect(diffs).toEqual([])
+    // The sheet's field is as wide as the browser makes a text field in the installed font, up to 180 px.
+    const field = await page.locator('[data-viewer=sheet]').getByRole('searchbox', { name: 'Search document' }).evaluate((input) => {
+      const plain = input.cloneNode() as HTMLInputElement
+      plain.style.cssText = 'position: absolute; width: auto'
+      input.after(plain)
+      const widths = { now: input.getBoundingClientRect().width, plain: plain.getBoundingClientRect().width }
+      plain.remove()
+      return widths
+    })
+    expect(Math.abs(field.now - Math.min(180, field.plain)), `field ${field.now}, a plain field ${field.plain}`).toBeLessThanOrEqual(0.5)
     // the paged viewer's Find row is the same SearchBar, inline in its toolbar
     const paged = await boxes(page, 'paged', ['Search document', 'Previous match', 'Next match'])
     for (const name of ['Search document', 'Previous match', 'Next match']) expect(paged[name].height, `paged ${name}`).toBeCloseTo(MAIN_SIZES[name].height, 0)

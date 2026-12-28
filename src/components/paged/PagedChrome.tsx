@@ -162,8 +162,11 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
     return () => style.remove()
   }, [containerRef, p.allowPrint, p.owner])
   const printing = useRef<AbortController | null>(null)
+  // The document whose Print was clicked before its pages arrived.
+  const early = useRef<unknown>(null)
   const beginPrint = () => {
     printing.current?.abort()
+    early.current = p.allowPrint && !p.pages.length ? p.owner : null
     if (!p.allowPrint || !p.pages.length) return
     const root = containerRef.current?.closest<HTMLElement>('[data-ov-theme-root]')
     if (!root) return
@@ -183,9 +186,10 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
     setProblem(undefined)
     return () => { printing.current?.abort() }
   }, [p.owner, p.pages, p.allowPrint])
+  useEffect(() => () => { early.current = null }, [p.owner, p.allowPrint])
   useEffect(() => {
-    if (p.print?.owner === p.owner) beginPrint()
-    // Pages may arrive after a shortcut. Restoring permission must never
+    if (p.print?.owner === p.owner || early.current === p.owner) beginPrint()
+    // Pages may arrive after a shortcut or a click. Restoring permission must never
     // replay a cancelled request; the separate owner effect aborts it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.print, p.owner, p.pages])

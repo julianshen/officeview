@@ -126,7 +126,8 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
     {/* The section scrolls; the column is an inner box, so a tall list scrolls instead of shrinking its rows. */}
     {/* Docked, the column fills the panel and the footer sits at its bottom, below the sheet's floating zoom controls. */}
     {/* On the sheet the column has no bottom padding: the footer ends it and bleeds through the sheet's own padding. */}
-    <div className={`ov:flex ov:flex-col ov:gap-3 ${mobile ? 'ov:px-1.5 ov:pt-1.5' : 'ov:p-3 ov:min-h-full'}`}>
+    {/* A control scrolled into view (by focus) stops clear of the sticky heading row and footer, each under 64 px tall. */}
+    <div className={`ov:flex ov:flex-col ov:gap-3 ov:[&>:not(header,footer)_:is(button,input,select)]:scroll-mt-16 ov:[&>:not(header,footer)_:is(button,input,select)]:scroll-mb-[calc(64px+env(safe-area-inset-bottom,0px))] ${mobile ? 'ov:px-1.5 ov:pt-1.5' : 'ov:p-3 ov:min-h-full'}`}>
     {/* The heading row stays at the top while the list scrolls. Like the footer (S3-R6) it covers its scroller's padding
         (--ov-footer-bleed, 6 px on the sheet, none docked) and the column's 12 px inset (6 + 6 on the sheet) with
         negative margins, so it meets the scroller's top and side edges (a control scrolled under it, focus ring
