@@ -830,7 +830,12 @@ function layoutParagraph(
       textDescent = Math.max(textDescent, m.below)
       maxSize = Math.max(maxSize, seg.style.fontSizePt)
     }
-    for (const style of segs.length ? segs.filter(seg => !drawnInMathFont(seg)).map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]) {
+    // a list marker counts as text of its own size on the line it stands on; exact spacing keeps the text's baseline
+    const markerStyles = firstLine && !exact ? placedMarker?.pieces?.map(piece => piece.style) ?? [] : []
+    const textStyles = segs.length ? segs.filter(seg => !drawnInMathFont(seg)).map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]
+    // where no font has metrics, a line without text is sized by a marker only when the marker is the larger
+    const markerSizes = markerStyles.some(style => style.fontSizePt > estimatedParagraphSizePt())
+    for (const style of [...textStyles, ...markerStyles]) {
       const m = lineMetrics(style, measure)
       if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
@@ -852,7 +857,7 @@ function layoutParagraph(
       above = inlineImages.length ? h : maxSize * EXACT_BASELINE_EM
     } else if (rule === 'atLeast' && estimated) {
       // the original rule: the 0.9 share of the minimum, on the text's own baseline
-      h = Math.max(sizedSegs || inlineImages.length ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
+      h = Math.max(sizedSegs || inlineImages.length || markerSizes ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
       above = naturalAbove
     } else if (rule === 'atLeast') {
       h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
@@ -861,7 +866,7 @@ function layoutParagraph(
       const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
       if (estimated) {
         // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
-        h = Math.max(sizedSegs || inlineImages.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+        h = Math.max(sizedSegs || inlineImages.length || markerSizes ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
       } else {
         h = Math.max(natural, (textTop + textDescent) * mult)
         below = (h - natural) * (1 - AUTO_EXTRA_ABOVE)
