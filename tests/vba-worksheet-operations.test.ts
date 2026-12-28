@@ -14,6 +14,10 @@ describe('statement-only worksheet arguments', () => {
     'Call Range("A1:B4").Sort(Range("A2"), xlAscending, Header:=xlYes)',
     'Range("A1:B4").Sort Key1:=Range("A2"), Order1:=xlDescending, Header:=xlNo',
     'Call Range("A1:B4").AutoFilter(Field:=2, Criteria1:="Paid")',
+    'Range("A1:C5").Sort Key1:=Range("A2"), Order1:=xlAscending, Key2:=Range("B2"), Order2:=xlDescending, Header:=xlYes',
+    'Call Range("A1:C5").Sort(Range("A2"), xlAscending, Key2:=Range("B2"), Order2:=xlDescending, Key3:=Range("C2"), Order3:=xlAscending, Header:=xlNo)',
+    'Range("A1:B4").AutoFilter Field:=1, Criteria1:="Paid", Operator:=xlOr, Criteria2:="Due"',
+    'ActiveSheet.ShowAllData',
     'With Range("A1:B4")\n.AutoFilter 1, "Paid"\nEnd With',
   ])('accepts %s', source => expect(() => parse(source)).not.toThrow())
   it.each([
@@ -22,7 +26,10 @@ describe('statement-only worksheet arguments', () => {
     'Call Range("A1:B4").Sort(Key1:=Range("A2"), xlAscending)',
     'Call Range("A1:B4").AutoFilter(Field:=2, Field:=1)',
     'Call Range("A1:B4").AutoFilter(1, Criteria1:=)', 'Call Range("A1:B4").AutoFilter(1, F(arg:=1))',
-    'Range("A1:B4").AutoFilter Criteria1:="Paid", Field:=1', 'Range("A1:B4").AutoFilter 1, "Paid", 2',
+    'Range("A1:B4").AutoFilter Criteria1:="Paid", Field:=1',
+    'Range("A1:B4").AutoFilter Field:=1, Criteria1:="Paid", Criteria2:="Due"',
+    'Range("A1:B4").Sort Key1:=Range("A1"), Order1:=xlAscending, Order2:=xlDescending, Header:=xlYes',
+    'Range("A1:B4").Sort Range("A1"), xlAscending, Key2:=Range("B1"), Order2:=xlAscending, Key2:=Range("B1"), Order2:=xlDescending, Header:=xlNo',
   ])('refuses %s', source => expect(() => parse(source)).toThrow())
 })
 
@@ -63,6 +70,14 @@ describe('filter overlays', () => {
     expect(() => wire(w => snap.encode(w, overlay, 0))).toThrow('MacroProtectionError')
     expect(() => snap.reviewDependent(target, overlay)).toThrow('MacroProtectionError')
     expect(() => snap.accept(patch(), overlay)).toThrow('MacroProtectionError')
+    // Clearing the filter keeps edits, and cannot change an already published view.
+    const cleared = snap.clearFilter(overlay)
+    expect(snap.filter(cleared)).toBeUndefined()
+    expect(snap.filter(overlay)?.hidden).toEqual([1, 2])
+    expect(snap.view(cleared).sheets[0].rows.some(row => row.hidden)).toBe(false)
+    expect(snap.view(cleared).sheets[0].rows[1].cells[0].value).toBe(write ? 12 : 8)
+    expect(() => wire(w => snap.encode(w, cleared, 0))).not.toThrow()
+    expect(snap.clearFilter(cleared)).toBe(cleared)
     expect(snap.view(new Map())).toBe(snap.doc)
   })
   it('rejects malformed or oversized filters without committing a preceding edit', async () => {

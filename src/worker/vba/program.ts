@@ -8,16 +8,23 @@ export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
 export enum CollectionOp { Count, Item, Add, Remove }
-export enum ArrayOp { Read, Write, Lower, Upper }
-// Flags of an Assign that moves a rectangle instead of one scalar.
-export enum Transfer { None, Load, Store, Copy }
+export enum ArrayOp { Read, Write, Lower, Upper, Join }
+// Flags of an Assign that moves an array instead of one scalar.
+export enum Transfer { None, Load, Store, Copy, Split }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
   ['lbound', 1], ['ubound', 1],
   ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['cint', 1], ['clng', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
+  ['ucase', 1], ['lcase', 1], ['instr', 2], ['replace', 3], ['split', 1], ['join', 1],
 ])
+function signature(name: string, count: number) {
+  const min = builtins.get(name)
+  if (!min || count < min) return false
+  const optional = name === 'replace' || name === 'split' ? 2 : ['mid', 'round', 'instr', 'join'].includes(name) ? 1 : 0
+  return count <= min + optional
+}
 export interface Adapter {
   // A declared identifier must never silently acquire a host capability.
   reserves(name: string): boolean
@@ -325,6 +332,23 @@ export class Program {
       this.expression(i, s.a[i])
     } else if (tag === Tag.Assign) {
       const lhs = s.a[i], rhs = s.b[i]
+      // Split has no scalar representation. Evaluate just its arguments
+      // before replacing the destination, which they may themselves read.
+      if (s.tag[rhs] === Tag.Call && s.tag[s.a[rhs]] === Tag.Name && s.word(s.token[s.a[rhs]]) === 'split') {
+        const slot = this.bare(lhs), decl = this.array[this.declarations[slot]]
+        if (!decl || this.locals[decl] !== Kind.String || s.tag[s.c[decl]] !== Tag.Dynamic)
+          s.fail('Unsupported', 'Split target', t)
+        if (this.traversals[slot]) s.fail('Unsupported', 'array in use', t)
+        for (let a = s.b[rhs]; a; a = s.next[a]) {
+          s.spend(s.token[a])
+          this.count[rhs]++
+        }
+        if (!signature('split', this.count[rhs])) s.fail('Unsupported', 'built-in signature', s.token[s.a[rhs]])
+        for (let a = s.b[rhs]; a; a = s.next[a]) this.expression(i, a)
+        this.array[i] = decl
+        s.flags[i] = Transfer.Split
+        return
+      }
       if (s.tag[lhs] === Tag.Member) {
         const source = this.matrix(rhs)
         if (source) {
@@ -561,6 +585,16 @@ export class Program {
             count = this.bindArguments(proc, count)
             this.enqueue(proc)
             this.callee[id] = proc
+          } else if (name === 'split') s.fail('Unsupported', 'Split target', nt)
+          else if (name === 'join') {
+            if (invoke || !signature(name, count)) s.fail('Unsupported', 'built-in signature', nt)
+            const decl = this.array[this.declarations[this.bare(args[0])]]
+            if (!decl || this.locals[decl] !== Kind.String || s.next[s.c[decl]])
+              s.fail('Unsupported', 'Join source', nt)
+            this.array[id] = decl
+            s.flags[id] = ArrayOp.Join
+            // Only the separator is a scalar operand.
+            if (--count) args[0] = args[1]
           } else if (name === 'lbound' || name === 'ubound') {
             const arg = s.b[id]
             const slot = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(s.token[arg]) : 0
@@ -583,7 +617,7 @@ export class Program {
             count = 0
           } else if (name === 'msgbox') {
             if (!invoke || this.pure || s.c[this.proc] || count !== 1) s.fail('Forbidden', 'MsgBox context', nt)
-          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3) && !(name === 'round' && count === 2)))
+          } else if (invoke || !signature(name, count))
             s.fail('Unsupported', 'built-in signature', nt)
         } else {
           if (!this.adapter || this.pure) s.fail('Unsupported', 'unbound member', nt)

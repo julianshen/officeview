@@ -2,6 +2,7 @@ import { checked, fromNumber, integerValue, product, rounded, toNumber } from '.
 import { checkedDate, dateAdd, dateDiff, datePart, dateSerial } from './dates'
 import { validDateSerial } from './wire'
 import { LIMIT, Syntax } from './syntax'
+import { instr, replace } from './strings'
 
 // Variant is a declaration only. Missing is a private, unreadable slot
 // state, observable only through a bound IsMissing(parameter) call. Integer
@@ -120,6 +121,36 @@ export class Scalars {
     this.put(slot, Kind.String, this.used, t)
     this.pool[this.used++] = text.length
     for (let i = 0; i < text.length; i++) this.pool[this.used++] = text.charCodeAt(i)
+  }
+  // Append directly into the arena for expanding operations. Charge and
+  // check each piece before copying, publishing the handle only on success.
+  buildString(slot: number, t: number, produce: (append: (text: string, start?: number, end?: number) => void) => void) {
+    const first = this.used + 1
+    if (first > this.pool.length) this.s.fail('Limit', 'string pool', t)
+    let next = first, bytes = 0
+    produce((text, start = 0, end = text.length) => {
+      const size = end - start
+      if (size > LIMIT.string - bytes) this.s.fail('Limit', 'string bytes', t)
+      if (size > this.pool.length - next) this.s.fail('Limit', 'string pool', t)
+      this.s.spend(t, Math.ceil(size / 16))
+      for (let i = start; i < end; i++) {
+        const code = text.codePointAt(i)!
+        if (code >= 0xd800 && code <= 0xdfff) this.s.fail('Limit', 'string bytes', t)
+        bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4
+        if (bytes > LIMIT.string || (code >= 65536 && i + 1 >= end)) this.s.fail('Limit', 'string bytes', t)
+        this.pool[next++] = text.charCodeAt(i)
+        if (code >= 65536) this.pool[next++] = text.charCodeAt(++i)
+      }
+    })
+    this.pool[this.used] = next - first
+    this.put(slot, Kind.String, this.used, t)
+    this.used = next
+  }
+  stringIndex(slot: number, t: number, minimum: number) {
+    if (this.type[slot] !== Kind.Long) this.s.fail('Unsupported', 'string index type', t)
+    const n = this.value[slot]
+    if (n < minimum) this.s.fail('Runtime', 'string argument', t)
+    return n
   }
   text(slot: number, t: number) {
     if (this.type[slot] !== Kind.String) this.s.fail('Unsupported', 'expected string', t)
@@ -249,6 +280,14 @@ export class Scalars {
       case 'int': return this.put(slot, this.type[slot], Math.floor(this.number(slot, t)), t)
       case 'fix': return this.put(slot, this.type[slot], Math.trunc(this.number(slot, t)), t)
       case 'len': return this.put(slot, Kind.Long, this.text(slot, t).length, t)
+      case 'ucase': case 'lcase': {
+        const str = this.text(slot, t)
+        this.s.spend(t, 1 + Math.ceil(str.length / 16))
+        if (/[^\x00-\x7f]/.test(str)) this.s.fail('Unsupported', 'case mapping', t)
+        return this.string(slot, name === 'ucase' ? str.toUpperCase() : str.toLowerCase(), t)
+      }
+      case 'instr': return this.put(slot, Kind.Long, instr(this, slot, t, count), t)
+      case 'replace': return replace(this, slot, t, count)
       case 'trim': {
         const str = this.text(slot, t)
         let a = 0, b = str.length

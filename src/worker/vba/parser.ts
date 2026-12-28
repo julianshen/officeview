@@ -4,6 +4,9 @@ import { LIMIT, ParamMode, Syntax, Tag, Token } from './syntax'
 
 const scalar = new Set(['integer', 'long', 'double', 'string', 'boolean', 'currency', 'variant', 'date'])
 const events = /^(?:auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/
+const sortArgs = ['key1', 'order1', 'key2', 'order2', 'key3', 'order3', 'header']
+const filterArgs = ['field', 'criteria1', 'operator', 'criteria2']
+interface SheetArguments { fields: string[]; index: number; named: boolean }
 const reserved = new Set(('as byref byval call case const dim do each else elseif empty end erase exit explicit false for function goto if in is let loop new next not nothing on option optional paramarray preserve private public redim resume select set static step sub then to true until while with and or').split(' '))
 function precedence(op: string) {
   switch (op) {
@@ -105,25 +108,31 @@ export class Parser {
     return s.node(Tag.Date, t, year, month, day)
   }
 
-  // Only these two statement methods admit named arguments, in signature
-  // order. Header is the eighth Sort parameter, never a positional third key.
-  private sheetArgument(method: string, index: number, named: boolean) {
+  // Only these two statement methods admit named arguments. Require names
+  // beyond the first pair: Excel has a Type parameter before Order2.
+  private sheetArgument(args: SheetArguments) {
     const s = this.s
-    const field = method === 'sort' ? ['key1', 'order1', 'header'][index] : ['field', 'criteria1'][index]
+    const { fields, index, named } = args
+    const field = fields[index]
     if (!field) s.fail('Unsupported', 'worksheet arguments', this.t)
+    args.index++
     if (s.word(this.t + 1) === ':=') {
-      if (this.word() !== field) s.fail('Unsupported', 'named argument', this.t)
+      // Header ends the list after any complete key/order pair.
+      if (fields === sortArgs && this.word() === 'header' && index >= 2 && index % 2 === 0) args.index = fields.length
+      else if (this.word() !== field) s.fail('Unsupported', 'named argument', this.t)
+      args.named = true
       this.t += 2
-      return true
-    }
-    if (named || field === 'header') s.fail('Unsupported', 'named argument', this.t)
-    return false
+    } else if (named || index >= 2) s.fail('Unsupported', 'named argument', this.t)
+  }
+  private finishSheetArguments({ fields, index }: SheetArguments) {
+    if (index > 2 && index !== fields.length)
+      this.s.fail('Unsupported', 'worksheet arguments', this.t)
   }
 
   private expression(stopAtAssignment = false, delimited = false) {
     const { s, ops, values, priority, arity, heads, tails } = this
     let top = 0, size = 0, expecting = true
-    let method = '', named = false, index = 0
+    let method: SheetArguments | undefined
     const push = (id: number, depth: number) => {
       if (depth > LIMIT.depth || size >= values.length) s.fail('Limit', 'expression depth', this.t)
       s.depth[id] = depth
@@ -158,13 +167,14 @@ export class Parser {
         if (target && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'indirect call', t)
         if (stopAtAssignment && !top && s.tag[target] === Tag.Member) {
           const member = s.word(s.token[target])
-          if (member === 'sort' || member === 'autofilter') method = member
+          if (member === 'sort' || member === 'autofilter')
+            method = { fields: member === 'sort' ? sortArgs : filterArgs, index: 0, named: false }
         }
         operator(t, 0, target)
         expecting = true
         if (method && top === 1) {
           this.t++
-          named = this.sheetArgument(method, index++, named)
+          this.sheetArgument(method)
           continue
         }
       } else if (w === ')' || w === ',') {
@@ -186,11 +196,14 @@ export class Parser {
             let depth = s.depth[target]
             for (let a = heads[top]; a; a = s.next[a]) depth = Math.max(depth, s.depth[a])
             push(s.node(Tag.Call, ops[top], target, heads[top]), depth + 1)
-            if (top === 1) method = ''
+            if (top === 1 && method) {
+              this.finishSheetArguments(method)
+              method = undefined
+            }
             top--
           } else if (method && top === 1) {
             this.t++
-            named = this.sheetArgument(method, index++, named)
+            this.sheetArgument(method)
             expecting = true
             continue
           }
@@ -582,14 +595,16 @@ export class Parser {
       const member = s.tag[target] === Tag.Member && s.word(s.token[target])
       if (!call && (member === 'sort' || member === 'autofilter') && this.word() !== '=') {
         if (s.start[this.t] === s.end[this.t - 1]) s.fail('Syntax', 'worksheet arguments', this.t)
-        let head = 0, tail = 0, named = false, index = 0
+        const args = { fields: member === 'sort' ? sortArgs : filterArgs, index: 0, named: false }
+        let head = 0, tail = 0
         do {
-          named = this.sheetArgument(member, index++, named)
+          this.sheetArgument(args)
           const arg = this.expression(false, true)
           if (tail) s.next[tail] = arg
           else head = arg
           tail = arg
         } while (this.eat(','))
+        this.finishSheetArguments(args)
         this.statement(Tag.Invoke, t, s.node(Tag.Call, s.token[target], target, head))
       } else if (!call && this.eat('=')) {
         // An indexed target needs a bare name and at least one subscript. The
