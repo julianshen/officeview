@@ -57,6 +57,8 @@ in git history.
 - **Search highlights and selection follow the shaped glyphs.** With `shaping` on, a find highlight, a selection edge and a click land where each letter was drawn, not at an even share of the text's width: narrow and wide letters, ligatures, letter spacing and right-to-left runs are all placed by the shaper's own cluster positions. Covers Word text, shape and slide text, Excel cells on sheet pages, and the find highlight of a plain cell in the interactive sheet viewer. `TextShaper` gains an optional `carets(shaped)`; text the browser draws is placed as before.
 - **`shaping` now covers the interactive sheet viewer (`interactiveSheets`).** Cell text, shapes and text boxes in the interactive viewer, resident and worker-backed, are measured and drawn by HarfBuzz in the fonts given, as on the sheet pages: the grid, double-click auto-fit of a column or row, and the viewer's print pages all use the same shaper, so a width that was measured is the width that is drawn. The viewer loads one shaper per workbook, with smaller caches than a painted page uses, and charges its fonts and caches to the viewer's main-thread memory budget; a shaper that does not fit is not used, the browser draws the text as before, and the viewer's load notices say so. Streamed workbooks, whose tiles are painted by the server, are not shaped.
 
+- **Interface languages (`locale`, `messages`), experimental and only begun.** `<OfficeDoc>`, `<OfficeFile>` and `useOfficeFile` take a `locale`: `en-US` (the default), `en-GB`, `zh-CN`, `zh-TW`, `zh-HK`, `ja`, `ko`, `de` or `es`. So far only file errors, load notices and loading text are translated; toolbars, menus, dialogs and the slideshow are still in English. The translations are drafts that no native speaker has reviewed. `messages` replaces single texts with the host's own; its ids may change in any release. A language loads on demand, and without these props nothing changes. The document's content, and the numbers and dates in cells, are never affected.
+
 ### Changed
 
 - **Review fixes for the new chrome.** Below 820 px the dock sits at the left of the band, where a centred one ran under the zoom pill (a deck's Present controls were covered from 600 to about 700 px). A streamed spreadsheet now takes `title`, `showToolbar` and `showAppearance` for its identity bar, as a local one does. When `localStorage` refuses the write (denied or full), a mode or accent picked in the Appearance popover still applies, for this page only.
@@ -72,6 +74,7 @@ in git history.
 
 ### Fixed
 
+- `<OfficeFile>` and `useOfficeFile` report an error when a `data` promise rejects with `undefined` or `null`. They stayed on loading for ever.
 - The isolated VBA worker now disables two additional legacy synchronous filesystem APIs before accepting input.
 
 - Workbook recalculation retains intermediate precision across cells, edits and restores. Worksheet `ROUNDUP`, `ROUNDDOWN`, `ROUND`, `INT` and final additions and subtractions now follow observed Excel behavior. Formula literals and conditional comparisons use 15 significant digits. Reviewed chains share the arithmetic and criteria rules. Date formatting agrees with DAY near midnight, and DAYS drops each fractional day before subtracting.

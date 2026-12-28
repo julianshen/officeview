@@ -1,4 +1,3 @@
-import { MACRO_NOTICE } from '../../core/macros'
 import { collectCfCoverage } from './cfCoverage'
 import { useCanvasColors } from '../canvasColors'
 /**
@@ -27,7 +26,7 @@ import { useCanvasColors } from '../canvasColors'
 import { tilePlanSource, WorkerViewportPlans } from './workerViewport'
 import { projectReader } from '../../core/vba/access'
 import { eligible } from '../../xlsx/vba/admission'
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { Copy, Ellipsis, Printer, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Icon } from '../Icon'
 import { buttonCls } from '../ui/kit'
@@ -102,6 +101,8 @@ import type { ControlSnapshot } from './controlsClient'
 import { failureText } from './controlUi'
 import { copySelection, copySessionBudget } from '../../xlsx/view/copy'
 import { LARGE_EXPORT_MESSAGE } from '../../render/paint'
+import { core } from '../../i18n/en/core'
+import { TextContext, useText } from '../../i18n/react'
 import { SAVED_VALUES_DIAGNOSTIC, SAVED_VALUES_STATUS } from '../../xlsx/view/values'
 import type { WorkbookSource } from '../../worker/viewerSession'
 import { coarseSelectionRecords, overlayRecords, paintFindOverlay, selectionContains } from './selectionOverlay'
@@ -426,7 +427,13 @@ interface MacroNavigation {
   sheets: Map<string, { selection: GridSelection; zoom: number; gutter: number; offset: ScrollWindow['logicalOrigin'] }>
 }
 
-export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): ReactElement {
+/** The sheet viewer, once its text is ready; its code and its language load side by side. */
+export default function InteractiveSheetDoc({ placeholder, ...props }: InteractiveSheetDocProps & { placeholder?: ReactNode }): ReactElement {
+  return useContext(TextContext) ? <SheetDoc {...props} /> : <>{placeholder}</>
+}
+
+function SheetDoc(props: InteractiveSheetDocProps): ReactElement {
+  const coreText = useText(core)
   const docId = props.source?.store(props.source.sheets[0].sheetId).stamp.docId ?? documentIdOf(props.doc)
   // Stage 4a (S4 §6.11, R6): a stream has no cell data, so no copy and no find; its screen never prints (print is
   // the server's static units, through `remoteChrome.print`), so the local print path stays off. Stage 4b (a stream
@@ -435,7 +442,7 @@ export default function InteractiveSheetDoc(props: InteractiveSheetDocProps): Re
   const read = props.allowMacroExecution === true && !props.source && props.allowCopy !== false &&
     eligible(props.doc) && projectReader(props.doc)
   const navigation = useMemo<MacroNavigation>(() => ({ sheets: new Map() }), [props.doc, read])
-  if (read) return <Suspense fallback={<p role="status">Loading spreadsheet viewer…</p>}>
+  if (read) return <Suspense fallback={<p role="status">{coreText('core.sheetLoading')}</p>}>
     <MacroSheet key={docId} doc={props.doc} read={read} title={props.title}>
       {(view, cursor, layer) => <SheetViewer key={documentIdOf(view)} {...props} macroNotice={false} doc={view}
         docId={documentIdOf(view)} navigation={navigation} macroCursor={cursor} macroLayer={layer} allowPrint={view === props.doc && props.allowPrint !== false} />}
@@ -533,6 +540,7 @@ let copySerial = 0
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigation?: MacroNavigation }): ReactElement {
   // The host's props where given, else the reader's stored choice.
   const look = useAppearance(props.theme, props.accent, props.customAccent)
+  const coreText = useText(core), interfaceLocale = useContext(TextContext)?.tag
   const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
@@ -3008,7 +3016,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     const timer = setInterval(() => { if (!refresh()) clearInterval(timer) }, 100)
     return () => clearInterval(timer)
   }, [source, live])
-  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.message), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => d.message), ...(valueNotice ? [valueNotice] : []), ...(props.macroNotice !== false && doc.macros?.length ? [MACRO_NOTICE] : [])])]
+  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.message), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => d.message), ...(valueNotice ? [valueNotice] : []), ...(props.macroNotice !== false && doc.macros?.length ? [coreText('core.macros')] : [])])]
   // A worker-backed sheet is complete only once its import finished (LIFE-03).
   const loadState = shared?.loadState(activeSheetId)
   // Retained font diagnostics (§9.1): bounded and deduplicated by family.
@@ -3674,7 +3682,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const streamNotices: string[] = stream ? [
     props.remoteChrome && (!streamText || !allowCopy || streamA11yMode === 'off') ? props.remoteChrome.textUnavailable : '',
     streamText && activeSheetId && streamText.wireLayout(activeSheetId).authorHidden ? STREAM_AUTHOR_HIDDEN : '',
-    props.remoteChrome?.macros ? MACRO_NOTICE : '',
+    props.remoteChrome?.macros ? coreText('core.macros') : '',
   ].filter(Boolean) : []
 
   const onSheetChange = (sheetId: string) => {
@@ -3931,7 +3939,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     // The outer wrapper is the host's flex item: it fills a sized flex-column host;
     // an unsized host gets the default 400px pane. Chrome motion only (spec §6.4).
     <MotionRoot>
-    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(look.theme, instance, look.accent)} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', ...accentVars(look.accent, look.customAccent) }}>
+    <div ref={wrapperRef} data-officeview-sheet-instance={instance} {...themeRootProps(look.theme, instance, look.accent)} data-ov-locale={interfaceLocale} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', ...accentVars(look.accent, look.customAccent) }}>
       <div
         ref={rootRef}
         className={props.className}

@@ -5,7 +5,8 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * below the pages), page tracking, the word count and the Find bar. Zoom
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type RefObject } from 'react'
+import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { TextContext } from '../../i18n/react'
 import { createPortal } from 'react-dom'
 import type { Paintable } from '../../render/paint'
 import { stepMatch, type SearchMatch } from '../../core/search'
@@ -109,8 +110,9 @@ const honoured = new WeakMap<object, number>()
 
 const NO_MATCHES: readonly SearchMatch[] = []
 
-export default function PagedChrome(p: PagedChromeProps): ReactElement {
-  const { containerRef, search } = p
+/** The chrome. What a reader sees of it waits for its text, with its place kept; the rest, such as the print guard, does not. */
+export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { placeholder?: ReactNode }): ReactElement {
+  const { containerRef, search } = p, ready = !!useContext(TextContext)
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.
   useTooltips(containerRef)
@@ -183,14 +185,14 @@ export default function PagedChrome(p: PagedChromeProps): ReactElement {
     // replay a cancelled request; the separate owner effect aborts it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.print, p.owner, p.pages])
-  // A request made while search was off is dropped, not replayed later.
+  // A request made while search was off is dropped, not replayed later. One made before the text is ready waits for it.
   const request = search && p.focusSearchRequest > (honoured.get(containerRef) ?? 0) ? p.focusSearchRequest : 0
-  useEffect(() => { honoured.set(containerRef, Math.max(honoured.get(containerRef) ?? 0, p.focusSearchRequest)) }, [p.focusSearchRequest, containerRef])
+  useEffect(() => { if (ready) honoured.set(containerRef, Math.max(honoured.get(containerRef) ?? 0, p.focusSearchRequest)) }, [p.focusSearchRequest, containerRef, ready])
 
   const kind = kindOf(p.document)
   return <>
-    {p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
-    <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />
+    {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
+    {ready && <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />}
     <div data-ov-print-notice="" data-officeview-chrome=""
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
       className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>

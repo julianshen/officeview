@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { eagerModules, forbiddenEager, pagedWorkerViolations, EAGER_FORBIDDEN, type ModuleMap } from './helpers/eager-graph'
+import { eagerModules, extraTextChunks, forbiddenEager, pagedWorkerViolations, EAGER_FORBIDDEN, type ModuleMap } from './helpers/eager-graph'
 
 const MOTION = '/node_modules/motion/dist/es/index.mjs'
 
@@ -91,6 +91,25 @@ describe('eager import graph', () => {
     ]) expect(hit(id), id).toBe(true)
     // The eager PPTX parser and painter stay allowed.
     for (const id of ['/r/src/pptx/parse.ts', '/r/src/pptx/render.ts', '/r/src/render/paint.ts']) expect(hit(id), id).toBe(false)
+  })
+
+  it('keeps every language file and the on-demand half of the text out of the main file', () => {
+    const hit = (id: string) => forbiddenEager({ 'index.js': { modules: [id], imports: [], dynamicImports: [] } }, EAGER_FORBIDDEN).length > 0
+    for (const id of ['load.ts', 'resolve.ts', 'mainErrors.ts', 'en/errors.ts', 'locales/de.ts', 'say.tsx']) expect(hit(`/r/src/i18n/${id}`), id).toBe(true)
+    for (const id of ['say.ts', 'fmt.ts', 'react.ts', 'en/core.ts']) expect(hit(`/r/src/i18n/${id}`), id).toBe(false)
+  })
+
+  it('names interface text that a viewer loads as a file of its own', () => {
+    const chunk = (modules: string[], imports: string[] = [], dynamicImports: string[] = []) => ({ modules, imports, dynamicImports })
+    const map: ModuleMap = {
+      'index.js': chunk(['/r/src/index.ts', '/r/src/i18n/say.ts'], [], ['sheet.js', 'load.js']),
+      'sheet.js': chunk(['/r/src/components/xlsx/InteractiveSheetDoc.tsx', '/r/src/i18n/en/sheet.ts'], ['index.js', 'text.js']),
+      'text.js': chunk(['C:\\r\\src\\i18n\\en\\names.ts'], ['index.js']),
+      'load.js': chunk(['/r/src/i18n/load.ts'], ['index.js', 'errors.js'], ['de.js']),
+      'errors.js': chunk(['/r/src/i18n/en/errors.ts']),
+      'de.js': chunk(['/r/src/i18n/locales/de.ts']),
+    }
+    expect(extraTextChunks(map)).toEqual([['sheet.js', 'text.js']])
   })
 
   it('rejects a statically imported sparkline painter while allowing the lazy module boundary', () => {

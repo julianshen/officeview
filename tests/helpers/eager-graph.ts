@@ -38,6 +38,8 @@ export function forbiddenEager(map: ModuleMap, rules: readonly RegExp[]): string
 export const EAGER_FORBIDDEN: readonly RegExp[] = [
   /src\/core\/vba\/(compound|compression|source)\.ts/,
   /src\/components\/MacroSource\.tsx/,
+  // Languages load on demand; the lookup, the formatter, the React layer and the main file's own English stay eager.
+  /src\/i18n\/(?!(?:say|fmt|react|en\/core)\.ts(?:$|\?))/,
   /src\/xlsx\/cf\//,
   /node_modules\/lucide-react\//,
   /node_modules\/motion\//,
@@ -67,6 +69,13 @@ export const EAGER_FORBIDDEN: readonly RegExp[] = [
   /node_modules\/harfbuzzjs\//,
   /node_modules\/bidi-js\//,
 ]
+
+/** Files of interface text alone that a viewer loads with its own code: `[viewer chunk, text chunk]`. Each is one more
+ * request for every host, with or without a `locale`. */
+export function extraTextChunks(map: ModuleMap): Array<[chunk: string, text: string]> {
+  const isText = (file: string) => !!map[file]?.modules.length && map[file]!.modules.every((id) => /\/src\/i18n\//.test(id.replace(/\\/g, '/')))
+  return Object.keys(map).filter((file) => !isText(file)).flatMap((file) => map[file]!.imports.filter(isText).map((text): [string, string] => [file, text]))
+}
 
 // The paged worker's chunks (spec §1.5, §6.2): a large workbook loads the table-style
 // built-ins and the styles-extras parser only for a styled table, pivot, slicer or timeline,
