@@ -148,6 +148,23 @@ async function focusClearOfHeading(page: Page, list: Locator): Promise<void> {
   expect(at.hit, 'Search fields is not covered').toBe(true)
 }
 
+/** However little a browser scrolls to show a control, it ends up, with its 4 px focus ring, clear of the heading row and footer. */
+async function scrolledClearOfEdges(list: Locator): Promise<void> {
+  const covered = await list.evaluate(node => {
+    const header = node.querySelector('header')!, footer = node.querySelector('footer')!, names: string[] = []
+    const controls = [...node.querySelectorAll('button, input, select')].filter(control => !header.contains(control) && !footer.contains(control))
+    for (const from of [node.scrollHeight, 0]) for (const control of controls) {
+      node.scrollTop = from
+      control.scrollIntoView({ block: 'nearest' })
+      const box = control.getBoundingClientRect()
+      if (box.top - 4 < header.getBoundingClientRect().bottom - 0.5 || box.bottom + 4 > footer.getBoundingClientRect().top + 0.5) names.push(`${control.getAttribute('aria-label') ?? control.textContent} from ${from ? 'below' : 'above'}`)
+    }
+    return { controls: controls.length, names }
+  })
+  expect(covered.controls).toBeGreaterThanOrEqual(10)
+  expect(covered.names, 'controls left under the heading row or the footer').toEqual([])
+}
+
 const nameOf = async (control: Locator) => (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? ''
 
 test.describe('restyled PivotTable Fields list', () => {
@@ -199,6 +216,7 @@ test.describe('restyled PivotTable Fields list', () => {
       expect([await style(header, 'border-bottom-style'), await style(header, 'border-bottom-width'), await style(header, 'border-bottom-color')]).toEqual(['solid', '1px', await tokenColour(page, '--ov-color-border')])
       await headerFlushMidScroll(list)
       await focusClearOfHeading(page, list)
+      await scrolledClearOfEdges(list)
     })
 
     test('the floating zoom controls sit inside the grid pane and clear of the docked list (S3-R5)', async ({ page }) => {
@@ -294,6 +312,7 @@ test.describe('restyled PivotTable Fields list', () => {
       test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'this engine does not emulate a coarse pointer')
       await headerFlushMidScroll(list)
       await focusClearOfHeading(page, list)
+      await scrolledClearOfEdges(list)
     })
 
     test('the field menu sheet: scrolled to the middle, the footer meets the sheet bottom and Cancel and OK are in view', async ({ page }) => {
@@ -652,11 +671,49 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     return true
   }))
 
+  /** The largest difference in one colour channel of one pixel between two screenshots of the same size. */
+  const largestGap = (page: Page, a: Buffer, b: Buffer) => page.evaluate(async sources => {
+    const [p, q] = await Promise.all(sources.map(async source => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${source}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      return context.getImageData(0, 0, image.width, image.height)
+    }))
+    if (p!.width !== q!.width || p!.height !== q!.height) return 255
+    return p!.data.reduce((most, value, i) => Math.max(most, Math.abs(value - q!.data[i]!)), 0)
+  }, [a.toString('base64'), b.toString('base64')])
+
+  /** Deletes the stylesheet rules that only a coarse pointer gives the layer's elements, and returns how many there were. */
+  const dropCoarseRules = (layer: Locator) => layer.evaluate(root => {
+    const elements = [...root.querySelectorAll('*')]
+    const styles = (selector: string) => elements.some(element => element.matches(selector.replace(/::[\w-]+/g, '')))
+    let dropped = 0
+    const walk = (parent: CSSStyleSheet | CSSGroupingRule | CSSStyleRule, coarse: boolean, applies: boolean) => {
+      for (let i = parent.cssRules.length - 1; i >= 0; i--) {
+        const rule = parent.cssRules[i]!
+        const inCoarse = coarse || (rule instanceof CSSMediaRule && /pointer:\s*coarse/.test(rule.conditionText))
+        const matches = rule instanceof CSSStyleRule ? styles(rule.selectorText.replace(/&/g, '*')) : applies
+        if (inCoarse && matches) { parent.deleteRule(i); dropped++ }
+        else if ('cssRules' in rule) walk(rule as CSSGroupingRule, inCoarse, matches)
+      }
+    }
+    for (const sheet of document.styleSheets) walk(sheet, false, false)
+    return dropped
+  })
+
   /**
-   * The controls' drawn pixels on a coarse pointer equal a fine pointer's: the hit area is invisible. The grid's
-   * headers are taller on a coarse pointer, so each page is clipped around its own drawn box.
+   * The controls are drawn on a coarse pointer as on a fine one: the hit area is invisible. The pixels are compared on
+   * the coarse page itself, with and without its coarse-pointer rules, because its grid headers are taller and Chromium
+   * on Linux antialiases the same control differently on another page. Without those rules, every computed style of the
+   * controls must be the fine page's, along with their text, size and subpixel offset and what their ancestors do to them.
+   * `levels` is how far one colour channel of a pixel may differ, of 255.
    */
-  async function sameDrawing(page: Page, file: string, layer: string, names: string[]): Promise<void> {
+  async function sameDrawing(page: Page, file: string, layer: string, names: string[], { enabledByHand = [], levels = 0 }: { enabledByHand?: string[]; levels?: number } = {}): Promise<void> {
     const clips = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, [labels, drawnSrc]) => {
       const drawn = new Function(`return ${drawnSrc}`)() as (control: Element) => Box
       return labels.map(label => {
@@ -664,20 +721,51 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
         return { x: Math.floor(r.x) - 4, y: Math.floor(r.y) - 4, width: Math.ceil(r.width) + 8, height: Math.ceil(r.height) + 8, fraction: [r.x % 1, r.y % 1] }
       })
     }, [names, drawnBox.toString()] as const)
+    /** Every computed style of the controls, their pseudo-elements and the box drawn behind them, but for the distance
+     * to the pane's bottom edge: the pane is shorter on a coarse pointer. Then their text, and the ancestors' effects. */
+    const looks = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, labels) => {
+      const effects: string[] = []
+      for (let node: Element | null = root; node; node = node.parentElement) {
+        const { opacity, filter, transform, mixBlendMode, visibility } = getComputedStyle(node)
+        effects.push([opacity, filter, transform, mixBlendMode, visibility].join(' '))
+      }
+      return { effects, controls: labels.map(label => {
+        const control = root.querySelector(`[aria-label="${label}"]`)!, behind = control.previousElementSibling
+        const parts = [control, ...control.querySelectorAll('*'), ...(behind?.matches('[data-ov-paper-box]') ? [behind] : [])]
+        return { text: control.textContent, styles: parts.map(part => ['', '::before', '::after'].map(pseudo => {
+          const computed = getComputedStyle(part, pseudo)
+          return Object.fromEntries([...computed].filter(property => property !== 'bottom' && property !== 'inset-block-end').map(property => [property, computed.getPropertyValue(property)]))
+        })) }
+      }) }
+    }, names)
+    const coarseClips = await clips(page)
+    let fineLooks: Awaited<ReturnType<typeof looks>>
     // hasTouch: false explicitly: a context opened beside a touch one otherwise matches pointer: coarse in Chromium.
     const fine = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, baseURL: test.info().project.use.baseURL })
     try {
       const other = await fine.newPage()
       await openOn(other, file, layer, 'fine')
-      const [coarseClips, fineClips] = [await clips(page), await clips(other)]
+      for (const name of enabledByHand) await other.getByLabel(name, { exact: true }).evaluate(node => node.removeAttribute('disabled'))
+      fineLooks = await looks(other)
+      const fineClips = await clips(other)
       for (const [i, name] of names.entries()) {
         const { fraction: a, ...coarseClip } = coarseClips[i]!, { fraction: b, ...fineClip } = fineClips[i]!
         expect(b.map(v => v.toFixed(2)), `${name} sits at the same subpixel offset on both pointers`).toEqual(a.map(v => v.toFixed(2)))
         expect([fineClip.width, fineClip.height], `${name} is drawn at the same size`).toEqual([coarseClip.width, coarseClip.height])
-        expect(Buffer.compare(await page.screenshot({ clip: coarseClip }), await other.screenshot({ clip: fineClip })), `${name} draws the same on a coarse and a fine pointer`).toBe(0)
       }
     } finally {
       await fine.close()
+    }
+    const shoot = async () => { const shots: Buffer[] = []; for (const { fraction: _, ...clip } of coarseClips) shots.push(await page.screenshot({ clip })); return shots }
+    const coarseShots = await shoot()
+    expect(await dropCoarseRules(page.locator(`[data-officeview-ui=${layer}]`)), 'the coarse-pointer rules of the layer').toBeGreaterThan(0)
+    expect(await clips(page), 'the fine-pointer rules draw the controls in the same place').toEqual(coarseClips)
+    expect(await looks(page), 'without the coarse-pointer rules, the controls are styled as on a fine pointer').toEqual(fineLooks)
+    const fineShots = await shoot()
+    for (const [i, name] of names.entries()) {
+      const gap = await largestGap(page, coarseShots[i]!, fineShots[i]!)
+      if (gap > levels) for (const [pointer, body] of [['coarse', coarseShots[i]!], ['fine', fineShots[i]!]] as const) await test.info().attach(`${name}, ${pointer} pointer`, { body, contentType: 'image/png' })
+      expect(gap, `${name} draws the same on a coarse and a fine pointer`).toBeLessThanOrEqual(levels)
     }
   }
 
@@ -739,7 +827,6 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     })
     expect(edges.afterRight, `Clear's hit area right ${edges.afterRight} vs the select's left ${edges.levelLeft}`).toBeLessThanOrEqual(edges.levelLeft + 0.5)
     expect(await ownBoxes(layer.locator('[data-timeline-index]')), 'every period keeps its whole box').toBe(true)
-    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'])
     // The keyboard ring is drawn around the drawn box, not the grown hit area, in the paper's ring colour.
     const level = layer.getByRole('combobox', { name: 'Timeline level' }), box = layer.locator('[data-ov-paper-box]')
     await page.keyboard.press('Shift')
@@ -748,6 +835,9 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     expect([await style(box, 'outline-style'), await style(box, 'outline-width'), await style(box, 'outline-offset'), await style(box, 'outline-color')]).toEqual(['solid', '2px', '2px', 'rgb(113, 113, 122)'])
     await level.blur()
     expect(await style(box, 'outline-style'), 'no ring once focus leaves').toBe('none')
+    // Last: it takes the coarse-pointer rules off the page.
+    // One level: Chromium on Linux redraws Clear's rounded corner one level apart even when no style has changed.
+    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'], { enabledByHand: ['Clear timeline selection'], levels: 1 })
   })
 
   test('zoomed far out, the timeline\'s header hit areas stop above the periods (PR #134 review)', async ({ page }) => {

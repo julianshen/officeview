@@ -9,7 +9,9 @@
  */
 import { expect, test } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -167,7 +169,18 @@ interface ManualServer {
   stop(): Promise<void>
 }
 
-async function startManualServer(port: number): Promise<ManualServer> {
+/** A port no other server holds: the stream harnesses take 4181 to 4203 by default. */
+async function freePort(): Promise<number> {
+  const probe = createServer().listen(0)
+  await once(probe, 'listening')
+  const { port } = probe.address() as AddressInfo
+  probe.close()
+  await once(probe, 'close')
+  return port
+}
+
+async function startManualServer(): Promise<ManualServer> {
+  const port = await freePort()
   const output = mkdtempSync(join(tmpdir(), 'viewer-manual-'))
   const child: ChildProcess = spawn('bun', ['scripts/bench-interactive-viewer.ts', '--browser', 'safari-manual', '--serve', '--port', String(port), '--output', output, '--device-model', 'e2e-device'], {
     cwd: ROOT,
@@ -204,8 +217,8 @@ async function startManualServer(port: number): Promise<ManualServer> {
 }
 
 test.describe('manual-device collector over HTTP on the LAN address', () => {
-  test('exports with no crypto.subtle on an insecure origin and lands a verified artifact', async ({ page, browserName }) => {
-    const server = await startManualServer(browserName === 'chromium' ? 4181 : 4182)
+  test('exports with no crypto.subtle on an insecure origin and lands a verified artifact', async ({ page }) => {
+    const server = await startManualServer()
     try {
       test.skip(new URL(server.url).hostname === '127.0.0.1', 'no LAN interface: cannot exercise an insecure (non-loopback) origin')
       // A human-operated device has navigator.webdriver === false; the collector
@@ -249,8 +262,8 @@ test.describe('manual-device collector over HTTP on the LAN address', () => {
     }
   })
 
-  test('rejects automated pages, forged tokens and traversal payloads; nothing escapes --output', async ({ page, request, browserName }) => {
-    const server = await startManualServer(browserName === 'chromium' ? 4183 : 4184)
+  test('rejects automated pages, forged tokens and traversal payloads; nothing escapes --output', async ({ page, request }) => {
+    const server = await startManualServer()
     try {
       await page.goto(server.url)
       await page.waitForFunction(() => window.__viewerHarness?.booted === true, null, { timeout: 30_000 })

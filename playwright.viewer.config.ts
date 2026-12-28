@@ -57,7 +57,7 @@ function slideshowOnly(): boolean {
   return only
 }
 
-const SLIDESHOW_SPECS = /slideshow-.*\.spec\.ts/
+const SLIDESHOW_SPECS = /(^|[\\/])slideshow-[^\\/]*\.spec\.ts$/
 // Stage 1d stream specs need server/test/app.ts (the second webServer below).
 const STREAM_SPECS = /(^|[\\/])stream-[^\\/]*\.spec\.ts$/
 const STREAM_PORT = Number(process.env.OV_STREAM_PORT ?? 4181)

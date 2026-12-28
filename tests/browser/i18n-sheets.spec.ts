@@ -88,6 +88,15 @@ for (const locale of ['en-US', ...LOCALES] as const) test(`a failed copy is show
   expect(await shown()).toEqual({ right: 0, below: 0, inView: true })
 })
 
+test('the sort direction is shown whole on a phone in a wide font', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await open(page, LANGUAGES.marked)
+  await page.addStyleTag({ content: '[role=dialog] select { font-family: monospace !important }' })
+  await sortDialog(page, 'B', LANGUAGES.marked.table)
+  await settled(page)
+  expect(await layoutFaults(page)).toEqual([])
+})
+
 test('a button outside the viewer, and one whose name is shortened, are reported', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await open(page, LANGUAGES.English)

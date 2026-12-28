@@ -201,10 +201,6 @@ describe('mounted print lifecycle', () => {
     const doc = docxModel(['one'])
     const view = render(<OfficeDoc document={doc} />, {container:root})
     const button = await view.findByRole('button', {name:'Print'})
-    // Print starts only once the pages exist (beginPrint returns early with none). The toolbar can render before
-    // the (mocked, async) paintables arrive; on a loaded CI runner a click in that window was a no-op and
-    // "load" was never called. Wait for the pages' readout instead of racing it (C1 flake hardening).
-    await waitFor(() => expect(view.getByRole('toolbar').textContent).toContain('/ 3'))
     fireEvent.click(button)
     await waitFor(() => expect(printLoader.load).toHaveBeenCalled())
     if (reason === 'permission') view.rerender(<OfficeDoc document={doc} allowPrint={false} />)
@@ -212,6 +208,46 @@ describe('mounted print lifecycle', () => {
     else view.unmount()
     await act(async () => release(await import('../src/components/paged/printDocument')))
     expect(root.querySelector('iframe')).toBeNull(); expect(urls).not.toHaveBeenCalled()
+  })
+  describe('Print clicked before the pages have arrived', () => {
+    /** Mounts the viewer with its pages held back, and clicks Print. */
+    const early = async () => {
+      let arrive!: () => void
+      const held = new Promise<void>(resolve => { arrive = resolve })
+      vi.spyOn(paint, 'getPaintables').mockImplementation(async () => { await held; return fakePaintables(Array(3).fill({w: 816, h: 1056})) })
+      const doc = docxModel(['one'])
+      const view = render(<OfficeDoc document={doc} />, {container:root})
+      fireEvent.click(await view.findByRole('button', {name:'Print'}))
+      return { view, doc, arrive }
+    }
+    const settle = () => act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    it('prints once, when they arrive', async () => {
+      const { view, arrive } = await early()
+      fireEvent.click(view.getByRole('button', {name:'Print'}))
+      await settle()
+      expect(framePrint).not.toHaveBeenCalled()
+      arrive()
+      await waitFor(() => expect(framePrint).toHaveBeenCalledTimes(1))
+      await settle()
+      expect(framePrint).toHaveBeenCalledTimes(1)
+    })
+    it('prints nothing once permission was withdrawn, even when it is restored', async () => {
+      const { view, doc, arrive } = await early()
+      view.rerender(<OfficeDoc document={doc} allowPrint={false} />)
+      view.rerender(<OfficeDoc document={doc} />)
+      arrive()
+      await waitFor(() => expect(view.getByRole('toolbar').textContent).toContain('/ 3'))
+      await settle()
+      expect(framePrint).not.toHaveBeenCalled()
+    })
+    it('does not print a document opened in its place', async () => {
+      const { view, arrive } = await early()
+      view.rerender(<OfficeDoc document={docxModel(['other'])} />)
+      arrive()
+      await waitFor(() => expect(view.getByRole('toolbar').textContent).toContain('/ 3'))
+      await settle()
+      expect(framePrint).not.toHaveBeenCalled()
+    })
   })
   it('permission restoration does not replay a cancelled keyboard print', async () => {
     const doc = docxModel(['one'])
