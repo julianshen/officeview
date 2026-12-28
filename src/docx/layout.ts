@@ -830,17 +830,22 @@ function layoutParagraph(
       textDescent = Math.max(textDescent, m.below)
       maxSize = Math.max(maxSize, seg.style.fontSizePt)
     }
-    // a list marker counts as text of its own size on the line it stands on; exact spacing keeps the text's baseline
-    const markerStyles = firstLine && !exact ? placedMarker?.pieces?.map(piece => piece.style) ?? [] : []
     const textStyles = segs.length ? segs.filter(seg => !drawnInMathFont(seg)).map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]
-    // where no font has metrics, a line without text is sized by a marker only when the marker is the larger
-    const markerSizes = markerStyles.some(style => style.fontSizePt > estimatedParagraphSizePt())
-    for (const style of [...textStyles, ...markerStyles]) {
+    for (const style of textStyles) {
       const m = lineMetrics(style, measure)
       if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
       textDescent = Math.max(textDescent, m.descent)
       maxSize = Math.max(maxSize, style.fontSizePt)
+    }
+    // A list marker larger than the text of its line counts as text of its size there, so it stays inside the line.
+    // One no larger sizes nothing, whatever its font, and exact spacing keeps the text's baseline.
+    const textSize = maxSize || markStyle.fontSizePt
+    const tallMarker = firstLine && !exact ? placedMarker?.pieces?.filter(piece => piece.style.fontSizePt > textSize) ?? [] : []
+    for (const { style } of tallMarker) {
+      const m = lineMetrics(style, measure)
+      textTop = Math.max(textTop, m.gap + m.ascent)
+      textDescent = Math.max(textDescent, m.descent)
     }
     // An inline picture sits on the text baseline, with the text's descent kept below it (as in Word) so descenders
     // and the next line never collide with it.
@@ -857,7 +862,7 @@ function layoutParagraph(
       above = inlineImages.length ? h : maxSize * EXACT_BASELINE_EM
     } else if (rule === 'atLeast' && estimated) {
       // the original rule: the 0.9 share of the minimum, on the text's own baseline
-      h = Math.max(sizedSegs || inlineImages.length || markerSizes ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
+      h = Math.max(sizedSegs || inlineImages.length || tallMarker.length ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
       above = naturalAbove
     } else if (rule === 'atLeast') {
       h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
@@ -866,7 +871,7 @@ function layoutParagraph(
       const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
       if (estimated) {
         // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
-        h = Math.max(sizedSegs || inlineImages.length || markerSizes ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+        h = Math.max(sizedSegs || inlineImages.length || tallMarker.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
       } else {
         h = Math.max(natural, (textTop + textDescent) * mult)
         below = (h - natural) * (1 - AUTO_EXTRA_ABOVE)

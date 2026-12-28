@@ -168,6 +168,14 @@ describe('the line a list marker stands on', () => {
     expect((await open(item(''), level(HANGING, 'decimal', '%1.'))).lines[0].heightPx).toBe((await open('<w:p/>', level(HANGING))).lines[0].heightPx)
   })
 
+  it('is not changed by a marker of the text’s size in another font', async () => {
+    const calibri = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>', other = `${HANGING}<w:rPr><w:rFonts w:ascii="Mono" w:hAnsi="Mono"/></w:rPr>`
+    const known = (await open(item(words, { rPr: calibri }), level(other, 'decimal', '%1.'))).lines[0]
+    expect(shape(known)).toEqual(shape((await open(item(words, { rPr: calibri }), level(HANGING, 'decimal', '%1.'))).lines[0]))
+    const unknown = (await open(item(words), level(`${HANGING}<w:rPr>${calibri}</w:rPr>`, 'decimal', '%1.'))).lines[0]
+    expect(shape(unknown)).toEqual(shape((await open(item(words), level(HANGING, 'decimal', '%1.'))).lines[0]))
+  })
+
   it('keeps its height and baseline under exact line spacing', async () => {
     const exact = { pPr: '<w:spacing w:line="240" w:lineRule="exact"/>' }
     const big = (await open(item(words, exact), level(BIG, 'decimal', '%1.'))).lines[0]
