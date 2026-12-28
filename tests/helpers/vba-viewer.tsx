@@ -117,6 +117,10 @@ const tableRows = buildVbaCase({
     'data.AutoFilter 1, 5',
     'For Each cell In ActiveSheet.ListObjects("Orders").ListColumns("Posted").DataBodyRange.SpecialCells(xlCellTypeVisible)',
     'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
+    'Sub TotalOrders()', 'Dim n As Double',
+    'ActiveSheet.ListObjects("Orders").Range.AutoFilter 1, 5',
+    'n = WorksheetFunction.Subtotal(109, ActiveSheet.ListObjects("Orders").ListColumns("Posted").DataBodyRange)',
+    'ActiveSheet.ShowAllData', 'Range("D2").Value2 = n', 'End Sub',
   ].join('\r\n'),
 })
 const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops']

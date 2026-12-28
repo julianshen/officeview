@@ -1,3 +1,4 @@
+import { subtotalChecks, recordSubtotals } from './vba-subtotal-checks.mjs'
 import { rangeLocalChecks } from './vba-range-local-checks.mjs'
 import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
@@ -223,6 +224,7 @@ try {
   await rangeChecks(check)
   await tableChecks(check)
   await tableRowChecks(check, sub)
+  const subtotals = await subtotalChecks(check, sub)
   await namedChecks(check)
   await navigationChecks(check)
   await chainChecks(check)
@@ -363,6 +365,7 @@ try {
   assert.deepEqual(await storage(), before)
   assert.deepEqual(unexpected, [])
   recordEdges(edges, worker, browser.version())
+  recordSubtotals(subtotals, worker, browser.version())
   console.log(tests, 'isolated worker checks passed')
 } finally {
   await browser?.close()
