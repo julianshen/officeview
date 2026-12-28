@@ -224,6 +224,13 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       }
     }
   }
+  function clearFilter() {
+    if (!source || !filter || busy || state.current.current) return
+    stop()
+    select(undefined)
+    publish(source.snapshot.clearFilter(overlay))
+    setStatus('Filter cleared.')
+  }
   function reset() {
     stop()
     publish(empty)
@@ -286,7 +293,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         </div>}
       </>}
       {busy && <button type="button" onClick={() => { stop(); setBusy(false); setStatus('Cancelled.') }}>Cancel</button>}
-      {filter && <p>Filtered <bdi>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Reset before running again.</p>}
+      {filter && <>
+        <p>Filtered <bdi>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Clear the filter to show all rows and keep edits.</p>
+        <button type="button" disabled={busy} onClick={clearFilter}>Clear filter</button>
+      </>}
       {(overlay.size > 0 || filter) && <>
         <p>Unsaved view only. Dependent formulas and charts may show stale values. Printing is disabled until reset.</p>
         <button type="button" onClick={reset}>Reset to saved values</button>

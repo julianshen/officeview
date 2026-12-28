@@ -1219,16 +1219,23 @@ End Sub
 
 Case conversion accepts ASCII. Searches are case-sensitive. `Split` requires a nonempty input and a dynamic String array. `Join` accepts a one-dimensional String array. See [string functions and limits](validation/vba-native/2026-12-28/V11.md).
 
-**Sorting and filtering rows.** Include the whole record in the rectangle. Only columns inside the rectangle move. Give the key cell, sort direction and an explicit `Header:=xlYes` or `Header:=xlNo`. For example, to sort amounts in column B while keeping each amount with its status in column A, then show paid rows, use the following procedure.
+**Sorting and filtering rows.** Include every column of a record in the sort rectangle. Specify one to three keys, their sort directions and an explicit header choice. This example sorts orders by region and then amount, selects paid or pending orders in the East region and adds one to each visible quantity.
 
 ```vb
-Sub PaidOrders()
-    Range("A1:B20").Sort Key1:=Range("B2"), Order1:=xlDescending, Header:=xlYes
-    Range("A1:B20").AutoFilter Field:=1, Criteria1:="Paid"
+Sub AdjustOrders()
+    Dim cell As Range
+    Range("A1:D20").Sort Key1:=Range("A2"), Order1:=xlAscending, Key2:=Range("B2"), Order2:=xlDescending, Header:=xlYes
+    Range("A1:D20").AutoFilter Field:=1, Criteria1:="East"
+    Range("A1:D20").AutoFilter Field:=3, Criteria1:="Paid", Operator:=xlOr, Criteria2:="Pending"
+    For Each cell In Range("D2:D20").SpecialCells(xlCellTypeVisible)
+        cell.Value2 = cell.Value2 + 1
+    Next cell
 End Sub
 ```
 
-Each rectangle can span up to 4,096 cells. Use plain, editable data for sorting. Numbers and short ASCII keys are supported. Ties preserve row order and blanks come last. Formula cells, styled data and tables can prevent sorting. A filter keeps the header and hides whole rows, including columns outside its rectangle. Use one field and one exact number or plain text criterion. Apply the filter last on that sheet. Choose **Reset to saved values** before running again. See [supported layouts and limits](validation/vba-native/2026-12-28/V13.md).
+Each rectangle can span up to 4,096 cells. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
+
+Use `ActiveSheet.ShowAllData` in the procedure to restore ordinary range access. After a run, choose **Clear filter** to keep your edits or **Reset to saved values** to discard them. See [supported layouts and limits](validation/vba-native/2026-12-28/V14.md).
 
 **Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
 

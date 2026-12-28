@@ -47,6 +47,29 @@ export async function sortFilterChecks(check, sub) {
   await check(sub('Call Range("A1:B4").Sort(Range("B1"), xlDescending, Header:=xlNo)'), sorted(grid, [0, 2, 1, 3]), book(grid))
   await check(sub('Call Range("A1:B4").Sort(Range("A1"), xlAscending, Header:=xlNo)'), sorted(grid, [1, 2, 0, 3]), book(grid))
   await check(sub('Call Range("A1:B4").Sort(Range("A1"), xlDescending, Header:=xlNo)'), sorted(grid, [3, 0, 2, 1]), book(grid))
+  // Secondary order is descending. Rows tied on every specified key
+  // keep their input order, even when separated by other records.
+  const items = [[2, 1, 2, 'a'], [1, 2, 1, 'b'], [1, 2, 0, 'c'], [1, 1, 3, 'd'], [2, 2, 0, 'e'], [1, 2, 1, 'f']]
+  const keys = 'Key1:=Range("A1"), Order1:=xlAscending, Key2:=Range("B1"), Order2:=xlDescending'
+  const third = ', Key3:=Range("C1"), Order3:=xlAscending'
+  await check(sub('Range("A1:D6").Sort ' + keys + ', Header:=xlNo'), sorted(items, [1, 2, 5, 3, 4, 0]), book(items))
+  await check(sub('Call Range("A1:D6").Sort(' + keys + third + ', Header:=xlNo)'),
+    sorted(items, [2, 1, 5, 3, 4, 0]), book(items))
+  const listed = [['Category', 'Qty'], ['z', 3], ['A', 1], ['a', null], ['a', 5], ['Z', 8]]
+  await check(sub('With Range("A1:B6")\n.Sort Range("A1"), xlAscending, Key2:=Range("B2"), Order2:=xlDescending, Header:=xlYes\nEnd With'),
+    sorted(listed.slice(1), [3, 1, 2, 4, 0], 1), book(listed))
+  // The first pass swaps rows 1 and 3. The second uses the moved
+  // secondary column and must start from a fresh permutation.
+  await check(sub('Range("A1:B3").Sort Range("A1"), xlAscending, Header:=xlNo\n' +
+    'Range("A1:B3").Sort Range("B1"), xlAscending, Header:=xlNo'), done({
+    changes: [[0, 0, 0, 2], [0, 2, 0, 1], [0, 0, 1, 1], [0, 2, 1, 3], [0, 1, 0, 3], [0, 1, 1, 2]],
+  }), book([[3, 2], [2, 1], [1, 3]]))
+  for (const key of ['A2', 'D7', 'B1:B2', 'E1'])
+    await check(sub('Range("A1:D6").Sort ' + keys.replace('B1', key) + ', Header:=xlNo'), unsupported('sort key'), book(items))
+  await check(sub('Range("A1:D6").Sort ' + keys + third.replace('C1', 'A1') + ', Header:=xlNo'), unsupported('sort key'), book(items))
+  for (const args of [keys, keys + ', Order3:=xlAscending, Header:=xlNo', keys.replace('xlDescending', 'xlGuess') + ', Header:=xlNo',
+    keys + third + ', Key4:=Range("D1"), Order4:=xlAscending, Header:=xlNo'])
+    await check(sub('Range("A1:D6").Sort ' + args), unsupported(''), book(items))
   // A named header choice keeps the first row. Omitting the choice is refused.
   await check(sub('Range("A1:B4").Sort Key1:=Range("B1"), Order1:=xlAscending, Header:=xlYes'),
     sorted(grid.slice(1), [0, 2, 1], 1), book(grid))
@@ -134,6 +157,71 @@ export async function sortFilterChecks(check, sub) {
     { workbook: [['Data', [[1, 1, 0, 'N'], [2, 1, 1, 7], [3, 1, 1, 8]]]] })
   // The rectangle sets the header row and the first field.
   await check(sub('Range("B2:B6").AutoFilter 1, 2'), done({ filter: [0, 1, 1, 5, 1, 3] }), book(sales))
+  // Apply new fields cumulatively, replace a field's previous predicate,
+  // and drop all predicates on ShowAllData. Hidden indices are zero-based.
+  const east = 'Range("A1:B6").AutoFilter 1, "East"\n'
+  const two = 'Range("A1:B6").AutoFilter Field:=2, Criteria1:=2\n'
+  const regions = 'Call Range("A1:B6").AutoFilter(Field:=1, Criteria1:="East", Operator:=xlOr, Criteria2:="WEST")\n'
+  const quantities = 'Range("A1:B6").AutoFilter 2, 1, Operator:=xlOr, Criteria2:=3\n'
+  await check(sub(regions), shown(4, 5), book(sales))
+  await check(sub(east + two), shown(1, 2, 3, 4, 5), book(sales))
+  await check(sub(two + regions), shown(1, 3, 4, 5), book(sales))
+  await check(sub(two + east + regions), shown(1, 3, 4, 5), book(sales))
+  await check(sub(regions + two + quantities), shown(2, 4, 5), book(sales))
+  await check(sub(regions.replace('xlOr', 'xlAnd')), shown(1, 2, 3, 4, 5), book(sales))
+  await check(sub(quantities.replace('xlOr', 'xlAnd').replace(':=3', ':=1')), shown(2, 3, 4, 5), book(sales))
+  await check(sub(east + 'ActiveSheet.ShowAllData'), done(), book(sales))
+  await check(sub(east + 'Call Worksheets("Data").ShowAllData()\nRange("D2").Value2 = Range("B3").Value2'),
+    done({ changes: [[0, 1, 3, 2]] }), book(sales))
+  await check(sub(two + 'ActiveSheet.ShowAllData\n' + regions), shown(4, 5), book(sales))
+  await check(sub('ActiveSheet.ShowAllData'), unsupported('filter sheet'), book(sales))
+  await check(sub(east + 'Worksheets("Other").ShowAllData'), unsupported('filter sheet'),
+    { workbook: [['Data', cells(sales)], ['Other', []]] })
+  await check(sub(east + 'Range("A1:B5").AutoFilter 2, 2'), unsupported('second filter'), book(sales))
+  for (const test of [quantities.replace('xlOr', 'xlGuess'), regions.replace('WEST', '*'), regions.replace('WEST', '1,000')])
+    await check(sub('On Error Resume Next\nMsgBox "discard"\n' + test), unsupported(''), book(sales))
+
+  const visible = (filter, body, range = 'B2:B6') => sub('Dim cell As Range\nDim total As Long\n' + filter +
+    'For Each cell In Range("' + range + '").SpecialCells(xlCellTypeVisible)\n' + body + '\nNext cell')
+  const double = 'cell.Value2 = cell.Value2 * 2'
+  await check(visible(east, double), done({ changes: [[0, 1, 1, 2], [0, 3, 1, 6]], filter: [0, 0, 0, 5, 1, 2, 4, 5] }), book(sales))
+  await check(visible(regions + two, 'cell.Value = cell.Value + 1'), done({ changes: [[0, 2, 1, 3]], filter: [0, 0, 0, 5, 1, 1, 3, 4, 5] }), book(sales))
+  await check(sub('Dim cell As Range\nDim total As Long\n' + east +
+    'For Each cell In Range("B2:B6").SpecialCells(xlCellTypeVisible)\ntotal = total + cell.Value2\nNext cell\n' +
+    'ActiveSheet.ShowAllData\nRange("C2").Value2 = total'), done({ changes: [[0, 1, 2, 4]] }), book(sales))
+  await check(visible(east, double + '\nExit For'), done({ changes: [[0, 1, 1, 2]], filter: [0, 0, 0, 5, 1, 2, 4, 5] }), book(sales))
+  await check(visible('', double), unsupported('visible range'), book(sales))
+  await check(visible(east, double, 'A2:B6'), unsupported('visible range'), book(sales))
+  await check(visible(east, double, 'B2'), unsupported('visible range'), book(sales))
+  await check(visible(east + two, double), unsupported('no visible cells'), book(sales))
+  await check(visible(east, double, 'B2:B4098'), 'MacroLimitError (range elements', book(sales))
+  await check(visible(east, 'On Error Resume Next\nMsgBox "discard"\n' + double), 'MacroProtectionError (read-only cell',
+    book(sales.map((row, i) => i === 3 ? [row[0], null] : row), [[4, 2, 1, 3]]))
+  for (const body of ['ActiveSheet.ShowAllData', east, 'ActiveSheet.ShowAllData\n' + east + double])
+    await check(visible(east, body), unsupported('filter changed'), book(sales))
+  for (const body of ['Range("B3").Value = 1', 'cell.Offset(1, 0).Value2 = 1', 'MsgBox Range("A3").Value2'])
+    await check(visible(east, body), unsupported(''), book(sales))
+  // A non-default header and a different target column still use
+  // sheet-wide row visibility. Include the rows just above and below.
+  const offset = 'Worksheets("Data").Range("B3:C6").AutoFilter 1, "Open"\n'
+  const shifted = { workbook: [['Data', [[3, 2, 0, 'Status'], [4, 2, 0, 'Open'], [5, 2, 0, 'Closed'], [6, 2, 0, 'open']]]] }
+  await check(visible(offset, 'cell.Value2 = 7', 'D2:D7').replace('In Range', 'In Worksheets("Data").Range'),
+    done({ changes: [1, 2, 3, 5, 6].map(row => [0, row, 3, 7]), filter: [0, 2, 1, 5, 2, 4] }), shifted)
+  // Reapplying a criterion rechecks the cells edited by the visible loop.
+  const adjust = visible(two, double)
+  await check(adjust.replace('End Sub', two + 'End Sub'), done({
+    changes: [[0, 2, 1, 4], [0, 4, 1, 4], [0, 5, 1, 4]], filter: [0, 0, 0, 5, 1, 1, 2, 3, 4, 5],
+  }), book(sales))
+  await check(visible(east, 'cell.Value2 = cell.Value2'), done({ changes: [[0, 1, 1, 1], [0, 3, 1, 3]],
+    filter: [0, 0, 0, 5, 1, 2, 4, 5] }), book(sales))
+  await check(visible(east, 'cell.Value2 = Helper()') +
+    '\nFunction Helper() As Long\nActiveSheet.ShowAllData\nHelper = 4\nEnd Function', unsupported('filter changed'), book(sales))
+  // Nested visible cursors retain their own current row across Next.
+  await check(sub('Dim outerCell As Range\nDim innerCell As Range\n' + east +
+    'For Each outerCell In Range("B2:B6").SpecialCells(xlCellTypeVisible)\n' +
+    'For Each innerCell In Range("A2:A6").SpecialCells(xlCellTypeVisible)\n' +
+    'outerCell.Value2 = outerCell.Value2 + 1\nNext innerCell\nNext outerCell'),
+    done({ changes: [[0, 1, 1, 3], [0, 3, 1, 5]], filter: [0, 0, 0, 5, 1, 2, 4, 5] }), book(sales))
   // A filter sees the rows where an earlier sort left them.
   await check(sub('Call Range("A1:B4").Sort(Range("A1"), xlAscending, Header:=xlNo)\nRange("A1:B4").AutoFilter 1, "c"'),
     done({ changes: moved(grid, [1, 2, 0, 3]), filter: [0, 0, 0, 3, 1, 1, 3] }), book(grid))
@@ -185,7 +273,6 @@ export async function sortFilterChecks(check, sub) {
     ['Range("A1:B6").AutoFilter 2, 2', 'unavailable cell', { workbook: [['Data', [...cells(sales.slice(0, 5)), [6, 2, 2, null]]]] }],
     ['Range("A1:B1").AutoFilter 1, "East"', 'filter range'],
     ['Range("A1:B6").AutoFilter 1, "East"', 'sheet layout', { workbook: [['Data', cells(sales), true]] }],
-    ['Range("A1:B6").AutoFilter 1, "East"\nRange("A1:B6").AutoFilter 2, 2', 'filtered sheet'],
     ['Range("A1:B6").AutoFilter 1, "East"\nWorksheets("Other").Range("A1:A2").AutoFilter 1, 2', 'second filter',
       { workbook: [['Data', cells(sales)], ['Other', cells([['N'], [2]])]] }],
     ['Range("A1:B6").AutoFilter 1, "East"\nRange("D1").Value = 1', 'filtered sheet'],

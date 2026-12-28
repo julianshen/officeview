@@ -43,6 +43,7 @@ Four date analogues are reported separately.
 [V11](../../../validation/vba-native/2026-12-28/V11.md) adds ASCII case conversion, binary search and replacement, and splitting and joining String arrays.
 [V12](../../../validation/vba-native/2026-12-28/V12.md) adds bounded error handlers for selected calculations in the isolated worker.
 [V13](../../../validation/vba-native/2026-12-28/V13.md) supports single-key sorts, one exact row filter and separately confirmed recalculation of a selected dependent formula.
+[V14](../../../validation/vba-native/2026-12-28/V14.md) extends sorting to three keys and adds compound filters, visible-cell loops and clearing filters without losing edits.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

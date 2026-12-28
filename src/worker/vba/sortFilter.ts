@@ -15,19 +15,18 @@ function foldedOrder(a: string, b: string) {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
-// Whether key b belongs strictly before key a. Ascending puts numbers before
-// text. Descending reverses both, and a blank is last either way. Equal keys
-// are never before each other, which keeps their rows in their first order.
-export function keyBefore(descending: boolean,
+// A negative result puts b before a. Blanks stay last in either direction.
+// Zero lets the caller continue to the next key, including for two blanks.
+export function compareKey(descending: boolean,
   bClass: number, bNumber: number, bText: string,
   aClass: number, aNumber: number, aText: string) {
   if (bClass !== aClass) {
-    if (bClass === BLANK_KEY || aClass === BLANK_KEY) return aClass === BLANK_KEY
-    return descending ? bClass === TEXT_KEY : bClass === NUMBER_KEY
+    if (bClass === BLANK_KEY || aClass === BLANK_KEY) return bClass - aClass
+    return descending ? aClass - bClass : bClass - aClass
   }
-  if (bClass === BLANK_KEY) return false
+  if (bClass === BLANK_KEY) return 0
   const order = bClass === NUMBER_KEY ? bNumber - aNumber : foldedOrder(bText, aText)
-  return descending ? order > 0 : order < 0
+  return descending ? -order : order
 }
 
 // Sort the first count entries of order. Merging takes from the right run

@@ -57,6 +57,11 @@ const wholeDay = (style: XlsxCell['style']) => {
 export class WorkbookSnapshot {
   private readonly filters = new WeakMap<Overlay, { sheet: number; hidden: readonly number[] }>()
   filter(overlay: Overlay) { return this.filters.get(overlay) }
+  // Filter metadata belongs to one published map. Leave it intact for
+  // existing readers and publish the same cell edits without hidden rows.
+  clearFilter(overlay: Overlay): Overlay {
+    return this.filter(overlay) ? new Map(overlay) : overlay
+  }
   private canReorder(sheet: number) {
     const fallback = this.doc.cellStyles?.[0]
     return allowsRowOperations(this.doc.sheets[sheet]) && !fallback?.numFmtId && !fallback?.formatCode
