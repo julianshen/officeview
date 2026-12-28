@@ -157,5 +157,6 @@ jobs:
             exit 1
           fi
 
+      # --loglevel verbose prints npm's OIDC exchange, including why npmjs.com refused it.
       - name: Publish
-        run: npm publish packages/assistant/dist --provenance --access public --ignore-scripts
+        run: npm publish packages/assistant/dist --provenance --access public --ignore-scripts --loglevel verbose
