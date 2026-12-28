@@ -85,7 +85,7 @@ test('the choice is kept in localStorage and is what the next load shows first; 
   const card = page.getByRole('dialog', { name: 'Appearance' })
   await card.getByRole('radio', { name: 'Dark' }).click()
   await card.getByRole('radio', { name: 'Custom' }).click()
-  await card.getByLabel('Custom accent colour').fill('#ffd400')
+  await card.getByLabel('Custom accent color').fill('#ffd400')
   await expect(card.getByTestId('officeview-accent-adjusted')).toContainText('Darkened to #')
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('officeview:appearance')!))).toEqual({ mode: 'dark', accent: 'custom', customAccent: '#ffd400' })
   const applied = await page.locator(ROOT).first().evaluate((el: HTMLElement) => el.style.getPropertyValue('--ov-accent'))

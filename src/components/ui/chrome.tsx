@@ -4,7 +4,9 @@
  * and controls, and the pill surface of the status and zoom readouts.
  * Lazy-only, like the rest of the kit.
  */
-import type { ReactElement } from 'react'
+import { useContext, type ReactElement } from 'react'
+import { controls } from '../../i18n/en/controls'
+import { TextContext, useText } from '../../i18n/react'
 import { buttonCls, iconButtonCls } from './kit'
 
 /** The identity bar: one row on the chrome colour, ruled off from the desk below. */
@@ -22,7 +24,7 @@ export function Mark(): ReactElement {
 
 export type DocumentKind = 'document' | 'slides' | 'sheet-pages' | 'sheet'
 
-const KIND_TAG: Record<DocumentKind, string> = { document: 'DOC', slides: 'SLIDES', 'sheet-pages': 'SHEET', sheet: 'SHEET' }
+const KIND_TAG = { document: 'controls.kindDocument', slides: 'controls.kindSlides', 'sheet-pages': 'controls.kindSheet', sheet: 'controls.kindSheet' } as const satisfies Record<DocumentKind, keyof typeof controls>
 
 /** `.docx` from `Report.docx`; a name without an extension gives nothing. */
 export function extensionOf(name: string | undefined): string | null {
@@ -35,19 +37,21 @@ export function extensionOf(name: string | undefined): string | null {
  * or the document kind when the name has none. No app colours or letter tiles.
  */
 export function ExtensionTag({ name, kind }: { name?: string; kind: DocumentKind }): ReactElement {
+  const t = useText(controls), tag = useContext(TextContext)?.tag, extension = extensionOf(name)
   return (
-    <span data-testid="officeview-extension" className="ov:shrink-0 ov:rounded-item ov:border ov:border-border ov:bg-surface ov:px-1.5 ov:py-0.5 ov:text-xs ov:text-muted ov:font-(family-name:--ov-font-mono) ov:whitespace-nowrap ov:select-none">
-      {extensionOf(name) ?? KIND_TAG[kind]}
+    <span data-testid="officeview-extension" lang={extension ? tag && '' : tag} className="ov:shrink-0 ov:rounded-item ov:border ov:border-border ov:bg-surface ov:px-1.5 ov:py-0.5 ov:text-xs ov:text-muted ov:font-(family-name:--ov-font-mono) ov:whitespace-nowrap ov:select-none">
+      {extension ?? t(KIND_TAG[kind])}
     </span>
   )
 }
 
 /** The viewer is read-only, and says so. */
 export function ViewOnly(): ReactElement {
+  const t = useText(controls), tag = useContext(TextContext)?.tag
   return (
-    <span data-testid="officeview-view-only" title="This viewer is read-only: the file is never changed." className="ov:shrink-0 ov:inline-flex ov:items-center ov:gap-1.5 ov:rounded-item ov:bg-accent-pale ov:px-2 ov:py-0.5 ov:text-xs ov:font-medium ov:text-text ov:whitespace-nowrap ov:select-none">
+    <span data-testid="officeview-view-only" lang={tag} title={t('controls.viewOnlyWhy')} className="ov:shrink-0 ov:inline-flex ov:items-center ov:gap-1.5 ov:rounded-item ov:bg-accent-pale ov:px-2 ov:py-0.5 ov:text-xs ov:font-medium ov:text-text ov:whitespace-nowrap ov:select-none">
       <span aria-hidden="true" className="ov:size-1.5 ov:rounded-full ov:bg-ring" />
-      View only
+      {t('controls.viewOnly')}
     </span>
   )
 }

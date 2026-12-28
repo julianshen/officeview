@@ -22,7 +22,8 @@ export interface FindState<H> {
   owner: FindOwner
   hits: ReadonlyArray<H>
   done: { total: number; truncated: boolean } | undefined
-  failure: { code: string; message: string } | undefined
+  /** The session's code, or the view's own; the search bar words it. */
+  failure: { code: string } | undefined
   active: number
   /** The revision whose search has its final answer (or failed), in this visit. */
   settled: number | undefined

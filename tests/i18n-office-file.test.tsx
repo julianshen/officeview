@@ -169,6 +169,16 @@ describe('a file that does not open', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
+  it('says that the document server cannot be reached, and tells the host the code', async () => {
+    const data = { kind: 'stream', url: 'ws://localhost/none' } as const
+    const streamClient = () => { throw new Error('refused') }
+    const ui = render(<OfficeFile data={data} streamClient={streamClient} locale="de" />)
+    const alert = await ui.findByRole('alert')
+    expect([alert.textContent, alert.getAttribute('lang')]).toEqual(['Der Dokumentserver ist nicht erreichbar.', 'de'])
+    cleanup()
+    expect((await render(<OfficeFile data={data} streamClient={streamClient} />).findByRole('alert')).textContent).toBe('connect-failed')
+  })
+
   it('says so when the host text itself fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const ui = render(<OfficeFile data={junk} locale="de" messages={{ 'errors.notOffice': () => { throw new Error('host') } }} />)

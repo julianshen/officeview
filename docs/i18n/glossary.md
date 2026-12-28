@@ -4,6 +4,10 @@ The words the viewer's interface uses in each language. They follow Microsoft Of
 they know from Word, Excel and PowerPoint. Look here before translating a message, and add a term here before using a new
 one. No native speaker has reviewed this list yet.
 
+To check a translation, make the sheets with `bun scripts/i18n-review.ts <folder>`. There is one CSV file for each
+language, with every message in English and in translation and the place where it is read. Excel and Numbers open them.
+Send changes back by the message's key. The sheets are made from the source, so do not commit them.
+
 `en-GB` differs from `en-US` in spelling only (colour, centre, cancelled). `zh-HK` uses the `zh-TW` word unless its own
 column has one.
 
@@ -24,13 +28,17 @@ column has one.
 | document | 文档 | 文件 | | ドキュメント | 문서 | Dokument | documento |
 | page | 页面 | 頁面 | | ページ | 페이지 | Seite | página |
 | file | 文件 | 檔案 | | ファイル | 파일 | Datei | archivo |
+| thumbnail | 缩略图 | 縮圖 | | サムネイル | 축소판 그림 | Miniatur | miniatura |
+| word (in a word count) | 字 | 字 | | 単語 | 단어 | Wort | palabra |
+| option | 选项 | 選項 | | オプション | 옵션 | Option | opción |
+| paragraph | 段落 | 段落 | | 段落 | 단락 | Absatz | párrafo |
 | image | 图像 | 影像 | 圖像 | 画像 | 이미지 | Bild | imagen |
 | viewer | 查看器 | 檢視器 | | ビューアー | 뷰어 | Ansicht | visor |
 | toolbar | 工具栏 | 工具列 | | ツール バー | 도구 모음 | Symbolleiste | barra de herramientas |
 | menu | 菜单 | 功能表 | | メニュー | 메뉴 | Menü | menú |
 | dialog | 对话框 | 對話方塊 | | ダイアログ | 대화 상자 | Dialogfeld | cuadro de diálogo |
 | find | 查找 | 尋找 | | 検索 | 찾기 | Suchen | buscar |
-| match (a search result) | 匹配项 | 相符項目 | | 一致 | 일치 항목 | Treffer | coincidencia |
+| match (a search result) | 匹配项 | 相符項目 | | 一致項目 | 일치 항목 | Treffer | coincidencia |
 | match case | 区分大小写 | 大小寫須相符 | | 大文字と小文字を区別する | 대/소문자 구분 | Groß-/Kleinschreibung beachten | coincidir mayúsculas y minúsculas |
 | copy | 复制 | 複製 | | コピー | 복사 | Kopieren | copiar |
 | print | 打印 | 列印 | | 印刷 | 인쇄 | Drucken | imprimir |
@@ -43,14 +51,35 @@ column has one.
 | appearance | 外观 | 外觀 | | 外観 | 모양 | Darstellung | apariencia |
 | theme | 主题 | 佈景主題 | | テーマ | 테마 | Design | tema |
 | accent color | 主题色 | 輔色 | | アクセント カラー | 강조 색 | Akzentfarbe | color de énfasis |
+| light | 浅色 | 淺色 | | ライト | 밝게 | Hell | claro |
+| dark | 深色 | 深色 | | ダーク | 어둡게 | Dunkel | oscuro |
+| mode | 模式 | 模式 | | モード | 모드 | Modus | modo |
+| custom | 自定义 | 自訂 | | カスタム | 사용자 지정 | Benutzerdefiniert | personalizado |
+| view only | 仅供查看 | 僅供檢視 | | 表示専用 | 보기 전용 | Nur Ansicht | solo visualización |
+| read-only | 只读 | 唯讀 | | 読み取り専用 | 읽기 전용 | schreibgeschützt | de solo lectura |
+| index (for search) | 索引 | 索引 | | インデックス | 인덱싱 | indizieren | indexar |
+| zoom in | 放大 | 放大 | | 拡大 | 확대 | Vergrößern | acercar |
+| zoom out | 缩小 | 縮小 | | 縮小 | 축소 | Verkleinern | alejar |
 | macro | 宏 | 巨集 | | マクロ | 매크로 | Makro | macro |
 | module | 模块 | 模組 | | モジュール | 모듈 | Modul | módulo |
+| standard module | 标准模块 | 標準模組 | | 標準モジュール | 표준 모듈 | Standardmodul | módulo estándar |
+| class module | 类模块 | 類別模組 | | クラス モジュール | 클래스 모듈 | Klassenmodul | módulo de clase |
+| form (of a macro project) | 窗体 | 表單 | | フォーム | 폼 | Formular | formulario |
+| project (of macros) | 工程 | 專案 | | プロジェクト | 프로젝트 | Projekt | proyecto |
+| procedure | 过程 | 程序 | | プロシージャ | 프로시저 | Prozedur | procedimiento |
+| source (of a program) | 源代码 | 原始程式碼 | | ソース コード | 소스 코드 | Quellcode | código fuente |
 | watermark | 水印 | 浮水印 | | 透かし | 워터마크 | Wasserzeichen | marca de agua |
 | equation | 公式 | 方程式 | | 数式 | 수식 | Formel | ecuación |
 | comment | 批注 | 註解 | | コメント | 메모 | Kommentar | comentario |
 | compatibility mode | 兼容模式 | 相容模式 | | 互換モード | 호환 모드 | Kompatibilitätsmodus | modo de compatibilidad |
 | password protected | 受密码保护 | 受密碼保護 | | パスワードで保護 | 암호로 보호 | kennwortgeschützt | protegido con contraseña |
 | damaged | 已损坏 | 已損毀 | | 破損 | 손상됨 | beschädigt | dañado |
+| session | 会话 | 工作階段 | | セッション | 세션 | Sitzung | sesión |
+| request (to a server) | 请求 | 要求 | | 要求 | 요청 | Anforderung | solicitud |
+| server | 服务器 | 伺服器 | | サーバー | 서버 | Server | servidor |
+| browser storage | 浏览器存储空间 | 瀏覽器儲存空間 | | ブラウザーのストレージ | 브라우저 저장소 | Browserspeicher | almacenamiento del navegador |
+| access (to a document) | 访问 | 存取 | | アクセス | 액세스 | Zugriff | acceso |
+| limit | 上限 | 上限 | | 上限 | 제한 | Limit | límite |
 
 ## Sheets
 
@@ -65,6 +94,7 @@ column has one.
 | range | 区域 | 範圍 | | 範囲 | 범위 | Bereich | rango |
 | selection | 所选内容 | 選取範圍 | | 選択範囲 | 선택 영역 | Auswahl | selección |
 | formula | 公式 | 公式 | | 数式 | 수식 | Formel | fórmula |
+| recalculate | 重新计算 | 重新計算 | | 再計算 | 다시 계산 | neu berechnen | recalcular |
 | saved value | 保存的值 | 儲存的值 | | 保存された値 | 저장된 값 | gespeicherter Wert | valor guardado |
 | sort | 排序 | 排序 | | 並べ替え | 정렬 | Sortieren | ordenar |
 | ascending | 升序 | 遞增 | | 昇順 | 오름차순 | aufsteigend | ascendente |
@@ -109,4 +139,22 @@ column has one.
 | pointer | 指针 | 指標 | | ポインター | 포인터 | Zeiger | puntero |
 | next | 下一张 | 下一張 | | 次へ | 다음 | Weiter | siguiente |
 | previous | 上一张 | 上一張 | | 前へ | 이전 | Zurück | anterior |
+| present (the button) | 放映 | 放映 | | スライド ショー | 슬라이드 쇼 | Präsentieren | presentar |
+| from beginning | 从头开始 | 從首張投影片 | | 最初から | 처음부터 | Von Beginn an | desde el principio |
+| from current slide | 从当前幻灯片开始 | 從目前投影片 | | 現在のスライドから | 현재 슬라이드부터 | Ab aktueller Folie | desde la diapositiva actual |
 | end show | 结束放映 | 結束放映 | | スライド ショーの終了 | 쇼 마침 | Präsentation beenden | finalizar presentación |
+
+## Accents
+
+The seven accents are names, so they are translated as names: by meaning in Chinese, German and Spanish, by sound in
+Japanese and Korean.
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| Precision Red | 精密红 | 精密紅 | | プレシジョン レッド | 프리시전 레드 | Präzisionsrot | Rojo precisión |
+| Precision Blue | 精密蓝 | 精密藍 | | プレシジョン ブルー | 프리시전 블루 | Präzisionsblau | Azul precisión |
+| Wafer Silver | 晶圆银 | 晶圓銀 | | ウエハー シルバー | 웨이퍼 실버 | Wafersilber | Plata oblea |
+| Forest Jade | 森林翠玉 | 森林翠玉 | | フォレスト ジェイド | 포레스트 제이드 | Waldjade | Jade bosque |
+| Copper Amber | 铜琥珀 | 銅琥珀 | | カッパー アンバー | 코퍼 앰버 | Kupferbernstein | Ámbar cobre |
+| Iris Violet | 鸢尾紫 | 鳶尾紫 | | アイリス バイオレット | 아이리스 바이올렛 | Irisviolett | Violeta iris |
+| Circuit Teal | 电路青 | 電路青 | | サーキット ティール | 서킷 틸 | Platinentürkis | Turquesa circuito |

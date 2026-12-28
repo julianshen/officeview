@@ -6,7 +6,9 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
 import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode, type RefObject } from 'react'
-import { TextContext } from '../../i18n/react'
+import { controls } from '../../i18n/en/controls'
+import { paged } from '../../i18n/en/paged'
+import { TextContext, useText } from '../../i18n/react'
 import { createPortal } from 'react-dom'
 import type { Paintable } from '../../render/paint'
 import { stepMatch, type SearchMatch } from '../../core/search'
@@ -27,6 +29,7 @@ import { Spine } from './Spine'
 import { FindInspector } from './FindInspector'
 import { PAGED_TOOLBAR_HEIGHT } from './metrics'
 import { PageCharts } from './PageCharts'
+import type { PrintProblem } from './printDocument'
 import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
 import { matchInView, useMatchReveal, type Cover } from './useMatchReveal'
 import { useWordCount } from './useWordCount'
@@ -112,7 +115,8 @@ const NO_MATCHES: readonly SearchMatch[] = []
 
 /** The chrome. What a reader sees of it waits for its text, with its place kept; the rest, such as the print guard, does not. */
 export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { placeholder?: ReactNode }): ReactElement {
-  const { containerRef, search } = p, ready = !!useContext(TextContext)
+  const { containerRef, search } = p, said = useContext(TextContext), ready = !!said
+  const t = useText(paged), c = useText(controls)
   // Page tracking and the active-match reveal outlive the toolbar: only
   // VisibleChrome unmounts with showToolbar={false}.
   useTooltips(containerRef)
@@ -141,7 +145,7 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
   useEffect(() => { p.onPalette?.({...palette.colors, key: palette.key}) }, [palette, p.onPalette])
   // Once per page: is officeview.css loaded? (spec §5, R10)
   useEffect(() => { const root = themeRoot.current; if (root) warnIfStylesMissing(root) }, [themeRoot])
-  const [notice, setNotice] = useState('')
+  const [problem, setProblem] = useState<PrintProblem>()
   useEffect(() => {
     if (p.allowPrint) return
     const root = containerRef.current?.closest<HTMLElement>('[data-ov-theme-root]')
@@ -165,18 +169,18 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
     if (!root) return
     const controller = new AbortController()
     printing.current = controller
-    setNotice('')
+    setProblem(undefined)
     void printLoader.load().then(m => {
       if (!controller.signal.aborted) return m.printDocument(p.pages, root, {
         signal: controller.signal, title: p.title,
-        onNotice: text => { if (!controller.signal.aborted) setNotice(text) },
+        onNotice: why => { if (!controller.signal.aborted) setProblem(why) },
       })
     }).catch(() => {
-      if (!controller.signal.aborted) setNotice('The document could not be printed. Please try again.')
+      if (!controller.signal.aborted) setProblem('failed')
     })
   }
   useEffect(() => {
-    setNotice('')
+    setProblem(undefined)
     return () => { printing.current?.abort() }
   }, [p.owner, p.pages, p.allowPrint])
   useEffect(() => {
@@ -190,14 +194,16 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
   useEffect(() => { if (ready) honoured.set(containerRef, Math.max(honoured.get(containerRef) ?? 0, p.focusSearchRequest)) }, [p.focusSearchRequest, containerRef, ready])
 
   const kind = kindOf(p.document)
+  // Blank until the language is ready.
+  const notice = problem && c(problem === 'too-large' ? 'controls.printTooLarge' : 'controls.printFailed')
   return <>
     {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
-    {ready && <PageCharts pages={p.pages} unit={kind === 'slides' ? 'Slide' : kind === 'document' ? 'Page' : 'Sheet'} selectable={!!p.copy} />}
-    <div data-ov-print-notice="" data-officeview-chrome=""
+    {ready && <PageCharts pages={p.pages} kind={kind} selectable={!!p.copy} />}
+    <div data-ov-print-notice="" data-officeview-chrome="" lang={said?.tag}
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
       className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>
       <span role="status" className="ov:min-w-0" style={{ overflowWrap: 'anywhere' }}>{notice}</span>
-      {notice && <button type="button" aria-label="Dismiss print notice" onClick={() => setNotice('')}
+      {notice && <button type="button" aria-label={t('paged.printDismiss')} onClick={() => setProblem(undefined)}
         className={`${dockButton} ov:shrink-0`}><Icon icon={X} name="x" /></button>}
     </div>
   </>

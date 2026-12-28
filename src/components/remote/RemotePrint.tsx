@@ -5,22 +5,25 @@
  * the shared hidden-iframe surface (`printRasters`, loaded on demand); the
  * on-screen canvases never print. Every element is `data-ov-remote-chrome`.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
+import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
 import { Printer } from 'lucide-react'
+import { TextContext, useText } from '../../i18n/react'
 import type { Manifest } from '../../stream/manifest'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import { Icon } from '../Icon'
+import { WORDS, type Line } from './notices'
 import { buttonCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, errorAlertCls, footnoteCls, inputBaseCls } from '../ui/kit'
 
-const FAILED = 'The document could not be printed. Please try again.'
+const TOO_LARGE: Line = (t) => t('controls.printTooLarge')
+const FAILED: Line = (t) => t('controls.printFailed')
 
 /** The notice for a refused or failed print job. */
-export function printFailure(e: unknown): string {
+export function printFailure(e: unknown): Line {
   const { code, limit } = (e ?? {}) as { code?: unknown; limit?: unknown }
   const n = typeof limit === 'number' ? limit : undefined
-  if (code === 'print-too-large') return n !== undefined ? `Too many pages to print at once (limit: ${n} pages).` : 'This document is too large to print from the viewer.'
-  if (code === 'print-quota-exhausted' && n !== undefined) return `Print limit for this session reached (${n} pages).`
-  if (code === 'rate-limited') return 'Too many requests. Try again shortly.'
+  if (code === 'print-too-large') return n !== undefined ? (t) => t('stream.printLimit', { n }) : TOO_LARGE
+  if (code === 'print-quota-exhausted' && n !== undefined) return (t) => t('stream.printQuota', { n })
+  if (code === 'rate-limited') return (t) => t('stream.busy')
   return FAILED
 }
 
@@ -59,7 +62,8 @@ export const remoteLabel = (placement: RemotePlacement, text: string): ReactElem
  * unit is one sheet's static print unit): `noun` names the units in the range dialog (default `'pages'`), and
  * `placement` lays the bar out over the pages (default) or inline in the sheet viewer's toolbar. */
 export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; title?: string; themeRoot: RefObject<HTMLElement | null>; lead?: ReactElement | null; noun?: 'pages' | 'sheets'; placement?: RemotePlacement }): RemotePrint {
-  const noun = o.noun ?? 'pages'
+  const t = useText(WORDS), tag = useContext(TextContext)?.tag
+  const sheets = o.noun === 'sheets'
   const placement = o.placement ?? 'overlay'
   // A resume may replace the manifest (caps and can.print): re-render and re-read.
   const [, setManifestRev] = useState(0)
@@ -85,7 +89,7 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
 
   const [range, setRange] = useState<{ from: string; to: string }>()
   const [progress, setProgress] = useState<{ done: number; total: number }>()
-  const [notice, setNotice] = useState<string>()
+  const [notice, setNotice] = useState<Line>()
   const job = useRef<AbortController | null>(null)
   // The last job handed to the print surface: its frame lives until afterprint.
   const surface = useRef<AbortController | null>(null)
@@ -131,11 +135,11 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
         surface.current = ac
         await m.printRasters(pages, root, {
           signal: ac.signal, ...(o.title !== undefined ? { title: o.title } : {}),
-          onNotice: (text) => { if (!ac.signal.aborted) setNotice(text) },
+          onNotice: (problem) => { if (!ac.signal.aborted) setNotice(() => (problem === 'too-large' ? TOO_LARGE : FAILED)) },
         })
       } catch (e) {
         // An abort (Cancel, unmount, permission lost) shows nothing.
-        if (live()) setNotice(printFailure(e))
+        if (live()) setNotice(() => printFailure(e))
       } finally { finish() }
     })()
   }
@@ -164,7 +168,7 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
     }
   }
 
-  const numberInput = (label: 'From' | 'To', key: 'from' | 'to') => (
+  const numberInput = (label: string, key: 'from' | 'to') => (
     <label className="ov:inline-flex ov:items-center ov:gap-2 ov:text-sm">{label}
       <input type="number" min={1} max={count} step={1} value={range![key]} ref={key === 'from' ? fromInput : undefined}
         onChange={(e) => { const v = e.target.value; setRange((r) => r && { ...r, [key]: v }) }}
@@ -172,34 +176,35 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
     </label>
   )
   const running = progress !== undefined
+  const heading = sheets ? t('stream.printSheets') : t('stream.printPages')
   const ui = allowed || notice || o.lead ? (
-    <div data-ov-remote-chrome="" className={BAR[placement]}>
+    <div data-ov-remote-chrome="" lang={tag} className={BAR[placement]}>
       {o.lead}
       {allowed ? (
         <button type="button" data-ov-print-button="" ref={printBtn} disabled={running} onClick={start} className={remoteButtonCls(placement)}>
-          <Icon icon={Printer} name="printer" size={14} />{remoteLabel(placement, 'Print')}
+          <Icon icon={Printer} name="printer" size={14} />{remoteLabel(placement, t('controls.print'))}
         </button>
       ) : null}
       {running ? (
         <span className="ov:inline-flex ov:items-center ov:gap-2 ov:whitespace-nowrap ov:rounded-control ov:border ov:border-border ov:bg-surface ov:px-2 ov:py-0.5 ov:text-sm ov:text-muted">
-          <span aria-live="polite">Preparing pages {progress.done} of {progress.total}…</span>
-          <button type="button" onClick={() => { job.current?.abort() ; job.current = null; setProgress(undefined) }} className={buttonCls('ghost', 'sm')}>Cancel</button>
+          <span aria-live="polite">{t('stream.preparing', { n: progress.done, total: progress.total })}</span>
+          <button type="button" onClick={() => { job.current?.abort() ; job.current = null; setProgress(undefined) }} className={buttonCls('ghost', 'sm')}>{t('stream.cancel')}</button>
         </span>
       ) : null}
-      {notice ? <span role="alert" data-ov-print-notice="" className={`${errorAlertCls} ov:bg-surface ov:wrap-anywhere`}>{notice}</span> : null}
+      {notice ? <span role="alert" data-ov-print-notice="" className={`${errorAlertCls} ov:bg-surface ov:wrap-anywhere`}>{notice(t)}</span> : null}
       {range && allowed ? (
         // The modal shell (S4-R5): a press on the scrim or on the panel's text neither closes the dialog nor moves
         // focus out of it (the scroller around it is focusable); only the inputs and buttons take focus.
         <div className={dialogBackdropCls} onMouseDown={(e) => { if (!(e.target as Element).closest('input, button')) e.preventDefault() }}>
-          <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Print ${noun}`} data-ov-remote-chrome="" onKeyDown={onDialogKey} className={dialogPanelCls}>
+          <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={heading} data-ov-remote-chrome="" onKeyDown={onDialogKey} className={dialogPanelCls}>
             <div className="ov:flex ov:flex-col ov:gap-3">
-              <h2 className={dialogTitleCls}>Print {noun}</h2>
-              <div className="ov:flex ov:flex-wrap ov:gap-3">{numberInput('From', 'from')}{numberInput('To', 'to')}</div>
-              {caps?.maxPages != null ? <div className={footnoteCls}>Up to {caps.maxPages} {noun} per print.</div> : null}
-              {caps?.maxSessionPages != null ? <div className={footnoteCls}>Up to {caps.maxSessionPages} {noun} in this session.</div> : null}
+              <h2 className={dialogTitleCls}>{heading}</h2>
+              <div className="ov:flex ov:flex-wrap ov:gap-3">{numberInput(t('stream.from'), 'from')}{numberInput(t('stream.to'), 'to')}</div>
+              {caps?.maxPages != null ? <div className={footnoteCls}>{sheets ? t('stream.upToSheets', { n: caps.maxPages }) : t('stream.upToPages', { n: caps.maxPages })}</div> : null}
+              {caps?.maxSessionPages != null ? <div className={footnoteCls}>{sheets ? t('stream.sessionSheets', { n: caps.maxSessionPages }) : t('stream.sessionPages', { n: caps.maxSessionPages })}</div> : null}
               <div className="ov:flex ov:justify-end ov:gap-2 ov:pt-3">
-                <button type="button" onClick={closeDialog} className={buttonCls('outline')}>Cancel</button>
-                <button type="button" disabled={!valid} onClick={submit} className={buttonCls('default')}>Print</button>
+                <button type="button" onClick={closeDialog} className={buttonCls('outline')}>{t('stream.cancel')}</button>
+                <button type="button" disabled={!valid} onClick={submit} className={buttonCls('default')}>{t('controls.print')}</button>
               </div>
             </div>
           </div>

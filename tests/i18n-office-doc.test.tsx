@@ -126,7 +126,7 @@ describe('opening in another language', () => {
     const ui = render(<OfficeDoc document={await docm()} locale="de" />)
     const notice = await ui.findByText(de['core.macros'])
     expect(notice.getAttribute('lang')).toBe('de')
-    expect(await ui.findByRole('button', { name: 'Macros' })).toBeTruthy()
+    expect(await ui.findByRole('button', { name: de['macros.button'] })).toBeTruthy()
   })
 
   it('translates the macro notice of a sheet view', async () => {

@@ -175,6 +175,14 @@ describe('S5.4 routing: interactiveSheets mounts the worker-backed viewer for pa
     expect(display.layer.rects.length).toBeGreaterThan(0)
   })
 
+  it('words a refusal from the worker in the language', FIRST_PAINT_TEST, async () => {
+    // No storage, and a memory fallback of 16 bytes.
+    const h = workerHarness({ parse: vi.fn(), importLimits: { spool: { memoryLimitBytes: 16 } }, pageStorage: {} })
+    const ui = render(<OfficeFile data={workbook()} interactiveSheets viewerWorker={() => h.port} locale="de" />)
+    const alert = await ui.findByRole('alert', undefined, FIRST_PAINT_WAIT)
+    expect(alert.textContent).toBe('Zum Öffnen dieser Datei wird Browserspeicher benötigt, der nicht verfügbar ist.')
+  })
+
   it('opens a paged admission in the worker (no main-thread parse, shell document) and shows notices once', FIRST_PAINT_TEST, async () => {
     const mainPlanner = vi.spyOn(viewportPlanner, 'planViewport')
     const h = workerHarness()

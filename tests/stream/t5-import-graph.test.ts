@@ -46,7 +46,7 @@ const ENTRY = [
   'src/slideshow/render/plan-compositor.ts',
 ]
 
-export const FORBIDDEN = /(^|\/)src\/(pptx\/|core\/(package|zip)|slideshow\/(prepare|read)\/|slideshow\/render\/(raster|plan|direct|scene|backend)\.tsx?$|slideshow\/morph\/match\.tsx?$|slideshow\/player\/(stage|session|text-builds|hit-test)\.tsx?$)/
+export const FORBIDDEN = /(^|\/)src\/(pptx\/|core\/(package|zip|content-kind)|slideshow\/(prepare|read)\/|slideshow\/render\/(raster|plan|direct|scene|backend)\.tsx?$|slideshow\/morph\/match\.tsx?$|slideshow\/player\/(stage|session|text-builds|hit-test)\.tsx?$)/
 export const ALLOWED = /(^|\/)src\/slideshow\/read\/limits\.ts$/
 
 /** The value specifiers of one module (type-only imports and re-exports erased). */
@@ -101,7 +101,7 @@ export function reach(entries: readonly string[]): Map<string, string[]> {
 describe('T5 import gate (D25)', () => {
   it('the pattern matches the package modules and spares the allowed ones', () => {
     const bad = (p: string) => FORBIDDEN.test(p) && !ALLOWED.test(p)
-    for (const p of ['src/pptx/parse.ts', 'src/core/zip.ts', 'src/core/package-sniff.ts', 'src/slideshow/read/store.ts', 'src/slideshow/read/deck.ts', 'src/slideshow/prepare/index.ts',
+    for (const p of ['src/pptx/parse.ts', 'src/core/zip.ts', 'src/core/package-sniff.ts', 'src/core/content-kind.ts', 'src/slideshow/read/store.ts', 'src/slideshow/read/deck.ts', 'src/slideshow/prepare/index.ts',
       'src/slideshow/render/raster.ts', 'src/slideshow/render/plan.ts', 'src/slideshow/render/direct.ts', 'src/slideshow/render/scene.ts', 'src/slideshow/render/backend.ts',
       'src/slideshow/morph/match.ts', 'src/slideshow/player/stage.ts', 'src/slideshow/player/session.ts', 'src/slideshow/player/text-builds.ts', 'src/slideshow/player/hit-test.ts']) {
       expect({ p, bad: bad(p) }).toEqual({ p, bad: true })

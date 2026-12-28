@@ -29,6 +29,7 @@ vi.mock('../../src/pptx/parse', boom('pptx/parse'))
 vi.mock('../../src/pptx/types', boom('pptx/types'))
 vi.mock('../../src/core/zip', boom('core/zip'))
 vi.mock('../../src/core/package-sniff', boom('core/package-sniff'))
+vi.mock('../../src/core/content-kind', boom('core/content-kind'))
 vi.mock('../../src/core/package-error', boom('core/package-error'))
 vi.mock('../../src/slideshow/read/store', boom('read/store'))
 vi.mock('../../src/slideshow/read/deck', boom('read/deck'))
@@ -56,7 +57,7 @@ import { decodeShowMessage, isRasterLayer, localTransition, SHOW_PLAN_LIMITS, ty
 import { decodeUnit } from '../../src/stream/unit'
 
 const MOCKED = [
-  '../../src/pptx/parse', '../../src/pptx/types', '../../src/core/zip', '../../src/core/package-sniff', '../../src/core/package-error',
+  '../../src/pptx/parse', '../../src/pptx/types', '../../src/core/zip', '../../src/core/package-sniff', '../../src/core/content-kind', '../../src/core/package-error',
   '../../src/slideshow/read/store', '../../src/slideshow/read/deck', '../../src/slideshow/prepare/index',
   '../../src/slideshow/render/raster', '../../src/slideshow/render/plan', '../../src/slideshow/render/direct', '../../src/slideshow/render/scene', '../../src/slideshow/render/backend',
   '../../src/slideshow/morph/match', '../../src/slideshow/player/stage', '../../src/slideshow/player/session', '../../src/slideshow/player/text-builds', '../../src/slideshow/player/hit-test',

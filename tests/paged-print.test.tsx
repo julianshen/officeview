@@ -90,7 +90,7 @@ describe('isolated print ownership', () => {
     const raster = vi.fn(blob)
     expect(await start(raster, Array(400).fill(pages[0]))).toBeNull()
     expect(raster).not.toHaveBeenCalled(); expect(root.querySelector('iframe')).toBeNull()
-    expect(notice).toHaveBeenCalledWith('This document is too large to print from the viewer.')
+    expect(notice).toHaveBeenCalledWith('too-large')
   })
   it('reuses one workspace serially, clears per page and zeros at completion', async () => {
     const canvases: HTMLCanvasElement[] = []
@@ -115,7 +115,7 @@ describe('isolated print ownership', () => {
     expect(await start(raster)).toBeNull()
     expect(urls).toHaveBeenCalledTimes(2); expect(revoke).toHaveBeenCalledTimes(2)
     expect(framePrint).not.toHaveBeenCalled(); expect(root.querySelector('iframe')).toBeNull()
-    expect(notice).toHaveBeenCalledWith('This document is too large to print from the viewer.')
+    expect(notice).toHaveBeenCalledWith('too-large')
   })
   it('never publishes a late blob after abort', async () => {
     let finish!: (blob: Blob) => void

@@ -7,6 +7,8 @@
  */
 import type { ReactElement, ReactNode } from 'react'
 import { Ellipsis } from 'lucide-react'
+import { paged } from '../../i18n/en/paged'
+import { useText } from '../../i18n/react'
 import { Icon } from '../Icon'
 import { Menu, MenuCheckboxItem, MenuItem } from '../ui/menu'
 
@@ -23,15 +25,16 @@ export interface MoreItem {
 }
 
 export function MoreMenu({ items, buttonClass }: { items: readonly MoreItem[]; buttonClass: string }): ReactElement {
+  const t = useText(paged)
   return (
     <Menu
-      label="More options"
+      label={t('paged.more')}
       align="end"
       prefer="above"
       touch
       refocusOnOutside
-      trigger={(t) => (
-        <button {...t} type="button" aria-label="More options" data-ov-control="more" className={buttonClass}>
+      trigger={(props) => (
+        <button {...props} type="button" aria-label={t('paged.more')} data-ov-control="more" className={buttonClass}>
           <Icon icon={Ellipsis} name="ellipsis" />
         </button>
       )}

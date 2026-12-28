@@ -4,6 +4,7 @@
  * deck= opens a synthetic show deck (piece 4); backend=canvas2d makes WebGL2 unavailable to the page, so the show
  * composites on Canvas 2D (webgl2, the default, leaves the browser as it is).
  * present=off sets allowPresent={false} (no Present button in the view; the harness buttons are then refused).
+ * locale=<tag> sets the interface language; marked=1 shows every message in the test language (marked.ts).
  * Assertions read window.__ovStream (notices, error, the show's diagnostics) and the DOM. The Present and
  * Presenter View buttons call the ref's present() (Stage 3c).
  * Stage 4a Task 14: `sheets=tiles` sets `streamSheets: 'tiles'` (the client HELLO picks the mode; the server-side
@@ -20,6 +21,8 @@ import { OfficeFile } from '../components/OfficeFile'
 import type { OfficeViewerHandle } from '../components/present'
 import type { SheetFrameStats } from '../components/xlsx/InteractiveSheetDoc'
 import type { StreamNotice } from '../stream/remote/session'
+import '../i18n/load'
+import { marked } from './marked'
 import '../styles/officeview.css'
 
 const q = new URLSearchParams(location.search)
@@ -74,6 +77,8 @@ function App() {
         data={source}
         style={{ height: '100%' }}
         watermark={{ text: 'HOSTMARK' }}
+        {...(q.get('locale') ? { locale: q.get('locale')! } : {})}
+        {...(q.get('marked') === '1' ? { messages: marked } : {})}
         {...(q.get('present') === 'off' ? { allowPresent: false } : {})}
         {...(sheetsTiles ? { streamSheets: 'tiles' as const, ...({ onFrame } as Record<string, unknown>) } : {})}
         {...(sheetsView ? ({ onFrame } as Record<string, unknown>) : {})}

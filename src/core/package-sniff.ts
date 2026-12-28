@@ -9,10 +9,11 @@
  * accumulate-in-memory path and the bounded spool; it never decides which
  * parser runs.
  */
+import { mainContentKind, type OfficeKind } from './content-kind'
 import { createPakoInflater } from './inflater'
 import { readPartBytes, type RangeSource, type ZipInventory } from './zip-stream'
 
-export type OfficeKind = 'docx' | 'xlsx' | 'pptx' | 'other'
+export type { OfficeKind }
 export type PackageHint = OfficeKind | 'not-zip' | 'undetermined'
 
 const SIG_LOCAL = 0x04034b50
@@ -29,24 +30,6 @@ function u16(b: Uint8Array, at: number): number {
 }
 function u32(b: Uint8Array, at: number): number {
   return (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16)) + b[at + 3] * 0x1000000
-}
-
-/**
- * Main-part content types, by format: the plain document, its template (and,
- * for PowerPoint, its show), and the macro-enabled variant of each. A
- * macro-enabled package is read exactly like the plain one; its VBA project is
- * never opened here.
- */
-const MAIN_CONTENT_TYPES: ReadonlyArray<readonly [Exclude<OfficeKind, 'other'>, readonly string[]]> = [
-  ['docx', ['wordprocessingml.document.main', 'wordprocessingml.template.main', 'ms-word.document.macroEnabled.main', 'ms-word.template.macroEnabledTemplate.main']],
-  ['xlsx', ['spreadsheetml.sheet.main', 'spreadsheetml.template.main', 'ms-excel.sheet.macroEnabled.main', 'ms-excel.template.macroEnabled.main']],
-  ['pptx', ['presentationml.presentation.main', 'presentationml.template.main', 'presentationml.slideshow.main', 'ms-powerpoint.presentation.macroEnabled.main', 'ms-powerpoint.template.macroEnabled.main', 'ms-powerpoint.slideshow.macroEnabled.main']],
-]
-
-/** The format a main content type names anywhere in `text`, Word first, as the legacy loader tested them. */
-export function mainContentKind(text: string): OfficeKind {
-  for (const [kind, types] of MAIN_CONTENT_TYPES) if (types.some(type => text.includes(type))) return kind
-  return 'other'
 }
 
 /**

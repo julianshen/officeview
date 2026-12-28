@@ -70,9 +70,9 @@ export interface OfficeDocProps {
   /**
    * Experimental. The language of the viewer's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN',
    * 'zh-TW', 'zh-HK', 'ja', 'ko', 'de' or 'es'. A nearby tag uses the closest of these; any other uses American
-   * English, with one console warning. The document's content and the numbers and dates in cells do not change. Only
-   * file errors, load notices and loading text are translated so far. The language loads on demand: until it is ready
-   * the toolbar's place stays empty, for at most 3 seconds.
+   * English, with one console warning. The document's content and the numbers and dates in cells do not change. Not
+   * translated yet: the spreadsheet viewer's own menus and dialogs, chart descriptions and the slideshow. The language
+   * loads on demand: until it is ready the toolbar's place stays empty, for at most 3 seconds.
    */
   locale?: string
   /**
@@ -1112,7 +1112,9 @@ const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
 export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
-const MacroPanel = lazy(() => import('./MacroPanel').catch((e) => (warnChunk(e), { default: () => null as never })))
+/** Holds the macro button's place while its code loads, and when it cannot. */
+const macroPlace = <button type="button" style={{ visibility: 'hidden' }}>M</button>
+const MacroPanel = lazy(() => import('./MacroPanel').catch((e) => (warnChunk(e), { default: () => macroPlace as never })))
 
 export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...props }: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const text = useTextSource(locale, messages)
@@ -1143,7 +1145,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...pr
     {/* The page views' macro line (the sheet and remote views show their own): here, not in <OfficeFile>, so a
         host that renders an already parsed document sees it too. It and the button keep their place while they load. */}
     {macros && !sheet && <div role="status" data-officeview-notice="" data-officeview-macro-notice="" lang={text?.tag}>{say(text, core)('core.macros') || '\xa0'}</div>}
-    {read && <Suspense fallback={<button type="button" style={{ visibility: 'hidden' }}>M</button>}><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
+    {read && <Suspense fallback={macroPlace}><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
     {remote ? <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
       : sheet ? <Suspense fallback={loading}>
         <InteractiveSheetDoc placeholder={loading} doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />

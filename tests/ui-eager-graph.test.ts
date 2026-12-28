@@ -49,6 +49,12 @@ describe('eager import graph', () => {
     expect(eager.has('/repo/src/components/viewerControls.tsx')).toBe(false)
   })
 
+  it('flags the ZIP sniffer and its reader, and allows the content types they share', () => {
+    const map = synthetic()
+    map['a.js'].modules.push('/repo/src/core/package-sniff.ts', '/repo/src/core/zip-stream.ts', '/repo/src/core/content-kind.ts')
+    expect(forbiddenEager(map, EAGER_FORBIDDEN)).toEqual(['/repo/src/core/package-sniff.ts', '/repo/src/core/zip-stream.ts'])
+  })
+
   it('flags a deliberate eager motion import (mutation)', () => {
     const eagerMotion = synthetic()
     eagerMotion['a.js'].modules.push(MOTION)
