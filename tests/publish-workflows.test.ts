@@ -57,11 +57,9 @@ describe('publish-omml', () => {
     const publish = 'npm publish packages/omml/pack --provenance --access public'
     expect(text).toContain(publish)
     expect(text.indexOf('bun run smoke:omml')).toBeLessThan(text.indexOf(publish))
-    expect(text).toContain('secrets.NPM_ORG_TOKEN')
-    expect(text).not.toContain('secrets.NPM_TOKEN')
   })
 
-  // The guards that stop an unreviewed ref or version from being published with the token.
+  // The guards that stop an unreviewed ref or version from being published.
   const publishAt = (): number => text.indexOf('npm publish packages/omml/pack')
 
   it('a manual run must be on main and name the version it publishes', () => {
@@ -164,9 +162,24 @@ const jobText = (text: string, name: string): string => {
   return next < 0 ? rest : rest.slice(0, next + 1)
 }
 
+/**
+ * A scoped package's publish job trades its GitHub OIDC token for the npm credential, as publish.yml does. A registry
+ * setting on setup-node would write an .npmrc with a placeholder token that hides a refused exchange.
+ */
+const expectTokenFreePublish = (text: string): void => {
+  const publish = jobText(text, 'publish')
+  expect(text).not.toContain('NODE_AUTH_TOKEN')
+  expect(text).not.toContain('secrets.')
+  expect(text).not.toContain('registry-url')
+  expect(publish).toMatch(/^\s+id-token: write\b/m)
+  expect(publish).toMatch(/npm install --global npm@11\.\d+\.\d+$/m)
+}
+
 describe('publish-omml publishes through npm trusted publishing', () => {
   const text = read('publish-omml.yml')
   const build = jobText(text, 'build'), publish = jobText(text, 'publish')
+
+  it('publishes with no npm token and no registry setting', () => expectTokenFreePublish(text))
 
   it('splits a credential-free build job from the publish job', () => {
     expect(build).toContain('bun install --frozen-lockfile')
@@ -242,6 +255,8 @@ describe('publish-assistant', () => {
     expect(build).not.toContain('id-token')
     expect(build).not.toContain('npm publish')
   })
+
+  it('publishes with no npm token and no registry setting', () => expectTokenFreePublish(text))
 
   it('the publish job only downloads the build and publishes it without scripts', () => {
     expect(publish).toMatch(/^ {4}needs: build$/m)
