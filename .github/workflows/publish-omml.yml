@@ -17,8 +17,8 @@
 # smoke-tests, then uploads the publish directory. `publish` only downloads
 # that directory and runs `npm publish`, through npm trusted publishing (the
 # job's GitHub OIDC token, configured on npmjs.com for this repo and workflow
-# file). NPM_ORG_TOKEN is a transitional fallback, deleted once a release has
-# gone through trusted publishing. Never commit a token.
+# file). The job reads no npm token and no repository secret. Never commit a
+# token.
 
 name: publish-omml
 
@@ -147,11 +147,13 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing and provenance
     steps:
+      # No registry setting here on purpose: given one, setup-node writes an .npmrc holding a placeholder token, and npm
+      # falls back to it when the OIDC exchange is refused, so the run ends in a 404 on PUT with no reason. Without
+      # it a refused exchange fails as missing authentication.
       - name: Set up Node for npm publish
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
 
       # Trusted publishing needs npm 11.5.1 or later (Node 22 ships npm 10). Pinned exactly; bump it deliberately.
       - name: Install the pinned npm for trusted publishing
@@ -178,8 +180,4 @@ jobs:
           fi
 
       - name: Publish
-        env:
-          # Transitional fallback only: npm uses trusted publishing (OIDC) when it can. Once a release has published
-          # through it, the owner deletes the NPM_ORG_TOKEN secret, and this then evaluates to an empty string.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_ORG_TOKEN }}
         run: npm publish packages/omml/pack --provenance --access public --ignore-scripts

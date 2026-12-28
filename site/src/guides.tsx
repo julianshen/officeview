@@ -384,7 +384,7 @@ bun scripts/golden.ts compare <file.docx> --name my-doc`}</Code>
         </ol>
         <Note>
           <p>
-            Publishing uses the {c('NPM_TOKEN')} repository secret, and runs only for a commit on {c('main')}. Re-running the
+            Publishing uses npm trusted publishing, with no token, and runs only for a commit on {c('main')}. Re-running the
             workflow for a version that is already on npm does nothing, so it is safe to retry.
           </p>
         </Note>
