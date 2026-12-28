@@ -206,7 +206,7 @@ describe('the status line', () => {
     expect(line(DE, <ViewerStatus records={records} countMode="body" warnings={first.warnings.map((n) => n.line(say(DE, sheet)))} />)).toMatch(/^Die Abfrage wurde nach 120 Sekunden abgebrochen/)
   })
 
-  it('lets a refusal or a failure wrap, and keeps a cell and its value on one line', () => {
+  it('lets a refusal or a failure wrap, and keeps everything else on one line', () => {
     const style = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', height: 24 } as const
     const shape = (notice: SheetNotice | string) => {
       const ui = render(within(DE, <ViewerStatus records={records} style={style} announcement={noticeText(notice, say(DE, sheet))} wrap={mayWrap(notice)} />))
@@ -217,7 +217,8 @@ describe('the status line', () => {
     const at = { column: true, name: 'B' }
     for (const notice of [keptSizeNotice(at, 'fitMemory'), impossibleSizeNotice(at, 0), messageNotice('Copy is too large. Select a smaller range.', 'resource-limit'), errorNotice(undefined, 'sheet.copyRetry'),
       plain('sheet.copyFailed'), refusalNotice({ reason: 'merge', range: { r0: 0, r1: 1, c0: 0, c1: 1 } }), failureNotice({ kind: 'incomplete' } as never)]) expect(shape(notice), notice.id).toEqual(['normal', 'auto', '24px'])
-    expect(shape(selectionNotice({ kind: 'active', at: { cell: 'B2' } }, 'x'.repeat(200)))).toEqual(['nowrap', '24px', ''])
+    for (const notice of [selectionNotice({ kind: 'active', at: { cell: 'B2' } }, 'x'.repeat(200)), sizedNotice(at, 80, { min: 8, max: 400 }, false), plain('sheet.copied'), plain('sheet.sorted'), plain('sheet.sizesReset'), plain('sheet.filterApplied'), plain('sheet.filterReplaced'), plain('sheet.filterSame'), plain('sheet.filterSameReplaced'), plain('sheet.filterCleared'), plain('sheet.filterClearedSaved'),
+      failureNotice({ kind: 'cancelled' } as never)]) expect(shape(notice), notice.id).toEqual(['nowrap', '24px', ''])
     expect(shape('A pivot notice, English until its own stage')).toEqual(['nowrap', '24px', ''])
   })
 

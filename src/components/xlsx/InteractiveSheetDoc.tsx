@@ -2914,7 +2914,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       const outcome = await copyText(text, { allowed: () => current.current.allowCopy && current.current.activeSheetId === sheetId, signal: abort.signal })
       if (live.current && token === copyToken.current) announce(plain(outcome === 'failed' ? 'sheet.copyFailed' : 'sheet.copied'))
     } catch (error) {
-      if (live.current && token === copyToken.current) announce(props.remoteChrome?.copyFailure ? { id: 'stream.copy', line: props.remoteChrome.copyFailure(error) } : errorNotice(error, 'sheet.copyRetry'))
+      if (live.current && token === copyToken.current) announce(props.remoteChrome?.copyFailure ? { id: 'stream.copy', failed: true, line: props.remoteChrome.copyFailure(error) } : errorNotice(error, 'sheet.copyRetry'))
     } finally { if (live.current && token === copyToken.current) setCopyPending(false) }
   }
   const copyGrid = async () => {
@@ -3360,7 +3360,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     const { viewport: current, dpr: scale } = latestGeometry.current
     let remaining = BITMAP_BUDGETS[profile] - paneSurfaceBytes(current, scale) - 2 * TILE_BYTES
     let reserved = 0
-    if (pages.some(page => page.refusal?.length)) announce({ id: 'core.tooLarge', line: () => tooLargeText(latestCoreText.current) })
+    if (pages.some(page => page.refusal?.length)) announce({ id: 'core.tooLarge', failed: true, line: () => tooLargeText(latestCoreText.current) })
     const units = pages.map((page, index) => {
       // Crisp print: PRINT_SCALE device pixels per spec px when that store fits
       // (budget and axis ceiling), else 1x; neither fits → omitted with a notice.

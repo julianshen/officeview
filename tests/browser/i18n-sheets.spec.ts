@@ -72,22 +72,20 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
   })
 })
 
-for (const locale of ['en-US', ...LOCALES] as const) test(`a failed copy and a new width are shown whole on a phone in ${locale}`, async ({ page }) => {
+for (const locale of ['en-US', ...LOCALES] as const) test(`a failed copy is shown whole on a phone in ${locale}`, async ({ page }) => {
   const lang = locale === 'en-US' ? LANGUAGES.English! : language(`locale=${locale}`, (await import(`../../src/i18n/locales/${locale}.ts`)).default as typeof english)
   await page.setViewportSize({ width: 375, height: 667 })
   await open(page, lang)
   const status = page.locator('[data-officeview-ui=viewer-status]')
-  const whole = async () => {
+  const shown = async () => {
     await settled(page)
-    expect(await status.evaluate((el) => ({ right: el.scrollWidth - el.clientWidth, below: el.scrollHeight - el.clientHeight, inView: el.getBoundingClientRect().bottom <= innerHeight + 0.5 }))).toEqual({ right: 0, below: 0, inView: true })
+    return status.evaluate((el) => ({ right: el.scrollWidth - el.clientWidth, below: el.scrollHeight - el.clientHeight, inView: el.getBoundingClientRect().bottom <= innerHeight + 0.5 }))
   }
-  await notice(page, lang.table)
-  await whole()
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); document.execCommand = () => false })
   await page.getByRole('grid').focus()
   await page.keyboard.press('ControlOrMeta+c')
   await expect(status).toContainText(lang.table['sheet.copyFailed'])
-  await whole()
+  expect(await shown()).toEqual({ right: 0, below: 0, inView: true })
 })
 
 test('a button outside the viewer, and one whose name is shortened, are reported', async ({ page }) => {

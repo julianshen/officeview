@@ -13,15 +13,18 @@ import type { ControlProgress, ControlResult, ControlSnapshot } from './controls
 /** Words a notice as it renders, so a language change rewords what is on screen. */
 export type SheetLine = (t: T<typeof sheet>) => string
 /** A notice as it is stored. `id` says which notice it is, whatever the language. */
-export interface SheetNotice { id: string; line: SheetLine; /** It names a cell and its value: the status line may shorten it. */ cell?: true }
+export interface SheetNotice { id: string; line: SheetLine; /** A refusal or a failure: the status line shows it whole. */ failed?: true }
 /** A bare string is English that waits for its own stage: pivots, slicers and timelines. */
 export type Announce = (notice: SheetNotice | string | null) => void
 
 /** The messages without arguments. */
 export type PlainKey = { [K in keyof typeof sheet]: (typeof sheet)[K] extends string ? K : never }[keyof typeof sheet]
 /** Whether the status line shows it whole, on more rows when it needs them. Pivot notices wait for their stage. */
-export const mayWrap = (notice: SheetNotice | string | null | undefined): boolean => typeof notice === 'object' && !!notice && !notice.cell
-export const plain = (key: PlainKey): SheetNotice => ({ id: key, line: (t) => t(key) })
+export const mayWrap = (notice: SheetNotice | string | null | undefined): boolean => typeof notice === 'object' && !!notice?.failed
+/** What went as asked, or is still going. Any other message without arguments is a failure. */
+const ROUTINE: ReadonlySet<PlainKey> = new Set<PlainKey>(['sheet.allSelected', 'sheet.cleared', 'sheet.noRecords', 'sheet.sorted', 'sheet.filterApplied', 'sheet.filterReplaced', 'sheet.filterSame', 'sheet.filterSameReplaced', 'sheet.filterCleared', 'sheet.filterClearedSaved', 'sheet.sizesReset', 'sheet.canceled',
+  'sheet.copied', 'sheet.copyWaiting', 'sheet.copyCanceled', 'sheet.resolving', 'sheet.classPending', 'sheet.valuesLoading'])
+export const plain = (key: PlainKey): SheetNotice => ({ id: key, line: (t) => t(key), ...(ROUTINE.has(key) ? {} : { failed: true }) })
 
 const english = say(EN, sheet)
 
@@ -29,13 +32,13 @@ export function refusalNotice(refusal: OperationRefusal): SheetNotice {
   const detail = 'message' in refusal ? refusal.message : refusal.reason
   const id = sheetErrorId(detail, 'code' in refusal ? refusal.code : undefined, refusal.reason)
   // In English every refusal starts the same way; the detail alone is not a sentence there.
-  return { id: id ?? `sheet.refused:${detail}`, line: (t) => id ? t(id, { raw: english('sheet.refused', { detail }) }) : t('sheet.refused', { detail }) }
+  return { id: id ?? `sheet.refused:${detail}`, failed: true, line: (t) => id ? t(id, { raw: english('sheet.refused', { detail }) }) : t('sheet.refused', { detail }) }
 }
 
 /** An engine's English sentence by its wording or its code, else a general line with that sentence as the detail. */
 export function messageNotice(message: string, code?: unknown): SheetNotice {
   const raw = boundedSelectionText(message), id = sheetErrorId(raw, code)
-  return id ? { id, line: (t) => t(id, { raw }) } : { id: `sheet.failed:${raw}`, line: (t) => t('sheet.failed', { detail: raw }) }
+  return id ? { id, failed: true, line: (t) => t(id, { raw }) } : { id: `sheet.failed:${raw}`, failed: true, line: (t) => t('sheet.failed', { detail: raw }) }
 }
 
 /** What is worded for an error; `fallback` for what is no error. */
@@ -68,13 +71,13 @@ const NEWS = { activeMoved: 'sheet.activeMoved', anchorMoved: 'sheet.anchorMoved
 export function selectionNotice(news: SelectionNews, text?: CellWords): SheetNotice {
   if (news.kind === 'noRecords') return plain('sheet.noRecords')
   const { kind, at } = news, id = `sheet.selection:${kind}:${at.cell}`
-  return { id, cell: true, line: (t) => { const cell = cellText(t, at, text); return kind === 'active' ? cell : t(NEWS[kind], { cell }) } }
+  return { id, line: (t) => { const cell = cellText(t, at, text); return kind === 'active' ? cell : t(NEWS[kind], { cell }) } }
 }
 const SELECTED = { cells: 'sheet.selectedCells', column: 'sheet.selectedColumn', columns: 'sheet.selectedColumns', row: 'sheet.selectedRow', rows: 'sheet.selectedRows' } as const
 /** What an extended selection covers: the names its headers show, and how many more ranges are selected. */
 export interface SelectedSpan { kind: keyof typeof SELECTED; range: string; more: number }
 export function extendedNotice(at: CellPlace, text: CellWords | undefined, { kind, range, more }: SelectedSpan): SheetNotice {
-  return { id: `sheet.extended:${at.cell}:${range}:${more}`, cell: true, line: (t) => {
+  return { id: `sheet.extended:${at.cell}:${range}:${more}`, line: (t) => {
     const selected = t(SELECTED[kind], { cell: cellText(t, at, text), range })
     return more ? t('sheet.moreRanges', { text: selected, n: more }) : selected
   } }
@@ -126,11 +129,11 @@ const axisKey = <K extends string>(at: AxisLine, what: K) => `sheet.${at.column 
 /** Why a column or a row kept its size. */
 export function keptSizeNotice(at: AxisLine, why: 'hidden' | 'tooMany' | 'noMemory' | 'fitMemory' | 'notInMode' | 'notResized' | 'notFitted'): SheetNotice {
   const key = axisKey(at, why)
-  return { id: `${key}:${at.name}`, line: (t) => t(key, { name: at.name }) }
+  return { id: `${key}:${at.name}`, failed: true, line: (t) => t(key, { name: at.name }) }
 }
 export function impossibleSizeNotice(at: AxisLine, px: number): SheetNotice {
   const key = axisKey(at, 'cannot')
-  return { id: `${key}:${at.name}:${px}`, line: (t) => t(key, { name: at.name, px }) }
+  return { id: `${key}:${at.name}:${px}`, failed: true, line: (t) => t(key, { name: at.name, px }) }
 }
 /** The size a column or a row now has. */
 export function sizedNotice(at: AxisLine, px: number, limits: { min: number; max: number }, fit: boolean): SheetNotice {
