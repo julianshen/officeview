@@ -20,6 +20,7 @@ import {
   ImageData as NapiImageData,
   createCanvas as napiCreateCanvas,
   loadImage as napiLoadImage,
+  type FontFaceDescriptors,
 } from '@napi-rs/canvas'
 
 /** Marker export: the module the `canvas` specifier resolved to is this shim. */
@@ -52,7 +53,7 @@ export function createImageData(w: number, h: number): NapiImageData {
 /**
  * family → the `FontKey` `GlobalFonts.registerFromPath` returned, so callers
  * can distinguish a family's registered faces for lease bookkeeping. The
- * registry in @napi-rs/canvas 1.1.0 has no unregister-by-family — `deregisterFont`
+ * registry in @napi-rs/canvas has no unregister-by-family — `deregisterFont`
  * drops the map entry; the faces themselves stay process-global (documented).
  */
 const fontKeys = new Map<string, unknown>()
@@ -60,20 +61,19 @@ const fontKeys = new Map<string, unknown>()
 /**
  * node-canvas-style `registerFont(path, { family, weight?, style? })`.
  *
- * → `GlobalFonts.registerFromPath`. The descriptor's `weight`/`style` are
- * accepted for node-canvas compatibility; @napi-rs/canvas resolves face
- * weight/style from the font file's own metadata under the family alias, so
- * the path is registered once per family. Throws on a failed registration
- * (`registerFromPath` returns null) instead of silently continuing.
+ * → `GlobalFonts.registerFromPath`, with `weight`/`style` as the face's
+ * descriptors. A family's faces are told apart by them alone: of faces
+ * registered without any, the last one draws every style. Throws on a failed
+ * registration (`registerFromPath` returns null) instead of silently continuing.
  */
 export function registerFont(
   path: string,
-  options: { family: string; weight?: string; style?: string },
+  options: { family: string; weight?: string; style?: FontFaceDescriptors['style'] },
 ): void {
   if (!options || typeof options.family !== 'string' || options.family.length === 0) {
     throw new TypeError('registerFont requires a font family name')
   }
-  const key = GlobalFonts.registerFromPath(path, options.family)
+  const key = GlobalFonts.registerFromPath(path, options.family, { weight: options.weight, style: options.style })
   if (key === null) {
     throw new Error(`registerFont: GlobalFonts.registerFromPath failed for ${options.family} (path: ${path})`)
   }
@@ -84,7 +84,7 @@ export function registerFont(
 export { GlobalFonts }
 
 /**
- * Drop this family from the shim's face map. @napi-rs/canvas 1.1.0 has no
+ * Drop this family from the shim's face map. @napi-rs/canvas has no
  * unregister-by-family; the registered faces remain process-global for the
  * backend's lifetime regardless (registered faces cannot be individually
  * freed), which Task 2's worker recycling handles.

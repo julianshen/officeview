@@ -132,6 +132,16 @@ it('shim registerFont keys by family and throws on a failed registration (round-
   // process-global for the backend lifetime (documented limitation).
 })
 
+it('shim registerFont tells the faces of a family apart by weight and style', () => {
+  const width = (font: string) => { const ctx = createCanvas(4, 4).getContext('2d')!; ctx.font = font; return ctx.measureText('Hamburgefonstiv').width }
+  for (const [file, name] of [['Caladea-Regular', 'stream-s0-only-regular'], ['Caladea-Bold', 'stream-s0-only-bold']] as const) registerFont(join('fontpack', `${file}.ttf`), { family: name })
+  registerFont(join('fontpack', 'Caladea-Regular.ttf'), { family: 'stream-s0-pair', weight: 'normal', style: 'normal' })
+  registerFont(join('fontpack', 'Caladea-Bold.ttf'), { family: 'stream-s0-pair', weight: 'bold', style: 'normal' })
+  expect(width('20px stream-s0-pair')).toBe(width('20px stream-s0-only-regular'))
+  expect(width('bold 20px stream-s0-pair')).toBe(width('20px stream-s0-only-bold'))
+  expect(width('bold 20px stream-s0-pair')).not.toBe(width('20px stream-s0-pair'))
+})
+
 it('shim STREAM_S0_BACKEND marks the resolved module (round-10 finding 3)', () => {
   expect(STREAM_S0_BACKEND).toBe('@napi-rs/canvas')
 })
