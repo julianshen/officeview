@@ -957,6 +957,13 @@ describe('a paragraph with a withheld word keeps its reading order', () => {
     expect(dragOf(unit, 311, 0)).toBe('חת\nשלוש\n123')
   })
 
+  test('an inline picture splits a right-to-left line too: a drag copies the lone words on both sides of it', () => {
+    const source: LogicalTextSource = { text: 'שלום\uFFFCעולם' }
+    const unit = unitOf([[source, [word(source, 'שלום', 200, 20), word(source, 'עולם', 100, 20)]]])
+    expect(unit).toMatchObject({ served: 2, withheld: 0 })
+    for (const [from, to] of [[400, 0], [0, 400]] as const) expect(dragOf(unit, from, to)).toBe('שלום\nעולם')
+  })
+
   test('a drag over Hebrew words painted left to right still copies the lone words at both ends', () => {
     const source: LogicalTextSource = { text: 'אחת שתיים שלוש' }
     const unit = unitOf([[source, [word(source, 'אחת', 10, 20), word(source, 'שתיים', 70, 20, true), word(source, 'שלוש', 130, 20)]]])

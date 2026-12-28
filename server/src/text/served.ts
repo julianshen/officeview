@@ -282,14 +282,15 @@ function readFromFarEnd(span: TextSpan): TextSpan {
 
 /**
  * Join + sanitise + line building for one unit. A line's direction shows in the
- * order of its spans, so a piece of a right-to-left line left with one span
- * would read left to right: that span is given the edges of its line's direction.
+ * order of its spans, so a piece of a right-to-left line left with one span (a
+ * withheld word or an inline picture splits a line) would read left to right:
+ * that span is given the edges of its line's direction.
  */
 export function buildServedUnit(spans: TextSpan[], runs: RunDetail[], scale = 1): ServedUnit {
   const causes = emptyCauses()
   const { served, withheld } = joinSpans(spans, runs, scale, causes)
   const clean = sanitizeSpans(served)
-  const against = withheld ? againstBaseline(spans) : new Set<TextSpan>()
+  const against = againstBaseline(spans)
   const reversed = new Set(clean.filter((_, i) => against.has(served[i]!)))
   const lines = spansToLines(clean).map((line) => {
     const drawn = line.spans.filter((s) => s.text.length > 0)
