@@ -57,11 +57,9 @@ describe('publish-omml', () => {
     const publish = 'npm publish packages/omml/pack --provenance --access public'
     expect(text).toContain(publish)
     expect(text.indexOf('bun run smoke:omml')).toBeLessThan(text.indexOf(publish))
-    expect(text).toContain('secrets.NPM_ORG_TOKEN')
-    expect(text).not.toContain('secrets.NPM_TOKEN')
   })
 
-  // The guards that stop an unreviewed ref or version from being published with the token.
+  // The guards that stop an unreviewed ref or version from being published.
   const publishAt = (): number => text.indexOf('npm publish packages/omml/pack')
 
   it('a manual run must be on main and name the version it publishes', () => {
@@ -184,6 +182,17 @@ describe('publish-omml publishes through npm trusted publishing', () => {
     expect(publish).toContain('npm publish packages/omml/pack --provenance --access public')
     expect(publish).not.toContain('actions/checkout')
     expect(publish).not.toMatch(/run: bun/)
+  })
+
+  // omml 0.2.1 (run 52318813383) was the first release npm lists under "GitHub Actions", so the token fallback is gone.
+  it('passes no npm token', () => {
+    expect(text).not.toContain('NODE_AUTH_TOKEN')
+    expect(text).not.toContain('secrets.')
+  })
+
+  it('sets up Node without a registry-url, so no placeholder token is written', () => {
+    expect(publish).toContain('uses: actions/setup-node@')
+    expect(publish).not.toMatch(/registry-url/)
   })
 
   it('pins the exact npm (11.5.1 or later, for OIDC) before publishing', () => {
