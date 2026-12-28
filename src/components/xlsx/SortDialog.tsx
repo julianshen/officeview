@@ -87,7 +87,7 @@ export function SortDialog(props: SortDialogProps): ReactElement | null {
         if (event.shiftKey && (document.activeElement === first || !root.current!.contains(document.activeElement))) { event.preventDefault(); last?.focus() }
         else if (!event.shiftKey && (document.activeElement === last || !root.current!.contains(document.activeElement))) { event.preventDefault(); first?.focus() }
       }
-    }} style={{ width: 'min(560px, calc(100vw - 16px))', maxHeight: '80vh', overflowY: 'auto', padding: '12px 12px calc(12px + var(--officeview-safe-bottom))', '--officeview-safe-bottom': 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } as CSSProperties}>
+    }} style={{ width: 'min(560px, calc(100vw - 16px))', ...(props.embedded ? {} : { maxHeight: '80vh', overflowY: 'auto' }), padding: '12px 12px calc(12px + var(--officeview-safe-bottom))', '--officeview-safe-bottom': 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } as CSSProperties}>
     <form className="ov:flex ov:flex-col ov:gap-2" onSubmit={event => { event.preventDefault(); apply() }}>
       <div className="ov:flex ov:flex-col ov:gap-0.5">
         <h2 className="ov:m-0 ov:text-base ov:font-semibold">{t('sheet.sort')}</h2>
