@@ -15,6 +15,7 @@ import {
   parseCriterion,
   roundingKinds,
   summaryKinds,
+  subtotalKind,
   validAggregateArity,
   type AggregateKind,
   type RoundingKind,
@@ -33,6 +34,7 @@ export type Op =
   | { kind: 'vlookup'; column: number }
   | { kind: 'index'; argc: 2 | 3 }
   | { kind: 'xlookup'; fallback?: number }
+  | { kind: 'subtotal'; code: number }
   | { kind: 'sumproduct'; argc: number }
   | { kind: 'summary'; fn: SummaryKind; argc: number }
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
@@ -152,12 +154,15 @@ export function planChain(
   table?: (name: string, column: string) => NamedRange | undefined,
   dependent = false,
   additional: readonly Address[] = [],
+  filter?: { sheet: number; top: number; bottom: number; left: number; right: number; hidden: readonly number[] },
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
     unsupported('target coordinate')
   }
 
+  if (filter && (!dependent || filter.sheet !== target.sheet)) unsupported('filtered sheet')
+  const hidden = new Set(filter?.hidden)
   const cells: { cell: Address; ops: Op[] }[] = []
   const externalInputs: Address[] = []
   const externalInputKeys = new Set<string>()
@@ -185,6 +190,9 @@ export function planChain(
   let scannedChars = 0
 
   function readCell(cell: Address): CellInfo | undefined {
+    // Only SUBTOTAL can span a hidden row. It emits an ignored marker
+    // before reaching this function, so the hidden value is never read.
+    if (filter && (cell.sheet !== filter.sheet || hidden.has(cell.row))) unsupported('filtered input')
     const k = cellKey(cell)
     if (readCache.has(k)) return readCache.get(k)
     const info = read(cell)
@@ -346,8 +354,10 @@ export function planChain(
     const index = cells.length
     cells.push({ cell: { sheet: cell.sheet, row: cell.row, col: cell.col }, ops })
     plannedIndex.set(k, index)
-    if (additional.length)
-      affected.push(directlyEdited.has(ops) || ops.some(op => op.kind === 'ref' && affected[op.index]))
+    if (filter || additional.length) {
+      const direct = filter ? ops.some(op => op.kind === 'subtotal') : directlyEdited.has(ops)
+      affected.push(direct || ops.some(op => op.kind === 'ref' && affected[op.index]))
+    }
     return index
   }
 
@@ -692,6 +702,37 @@ export function planChain(
       return { height, width, kind: resolvedMode === 'all' ? 'text' : 'number' }
     }
 
+    function parseSubtotal(depth: number) {
+      if (!filter) unsupported('subtotal filter')
+      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      skipSpaces()
+      const start = pos
+      while (pos < len && isDigit(src[pos]!)) pos++
+      const raw = src.slice(start, pos), code = Number(raw)
+      if (String(code) !== raw || !subtotalKind(code) || peek() !== ',') unsupported('subtotal code')
+      pos++
+      const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
+      if (peek() !== ')') unsupported('subtotal arguments')
+      pos++
+      if (targetSheet !== filter.sheet || c0 !== c1 || c0 < filter.left || c0 > filter.right ||
+          r0 !== filter.top + 1 || r1 !== filter.bottom) unsupported('subtotal range')
+      const height = r1 - r0 + 1
+      if (height > chainLimits.rangeCells) limit('range cells')
+      if (totalOps + height + 2 > chainLimits.ops) limit('total ops')
+      for (let row = r0; row <= r1; row++) {
+        if (hidden.has(row)) {
+          pushOp(ops, { kind: 'ignored' })
+          continue
+        }
+        const cell = { sheet, row, col: c0 }
+        // Do not count nested subtotal results or trust formula caches.
+        if (readCell(cell)?.formula !== undefined) unsupported('subtotal input')
+        emitCellRef(cell, ops, depth, sheet, 'summaryRange')
+      }
+      pushOp(ops, { kind: 'range', first: { sheet, row: r0, col: c0 }, last: { sheet, row: r1, col: c0 } })
+      pushOp(ops, { kind: 'subtotal', code })
+    }
+
     function parseAggregate(kind: AggregateKind, depth: number): void {
       // '(' already consumed.
       checkDepth(depth)
@@ -951,6 +992,7 @@ export function planChain(
       // '(' already consumed.
       checkDepth(depth)
       const upper = name.toUpperCase()
+      if (upper === 'SUBTOTAL') return parseSubtotal(depth)
       if (upper === 'SUM') {
         parseSum(depth)
         return
@@ -1128,6 +1170,7 @@ export function planChain(
     if (info?.formula === undefined) unsupported('target formula')
     const index = planFormulaCell(output, info.formula, 1)
     if (outputs.has(index)) unsupported('duplicate output')
+    if (filter && !affected[index]) unsupported('no filtered subtotal')
     if (additional.length && !affected[index]) unsupported('no edited input')
     outputs.add(index)
   }

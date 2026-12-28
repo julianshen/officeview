@@ -14,7 +14,7 @@ function evidence(name: string, pin?: string) {
 const dir = 'validation/vba-native/2026-12-28/subtotal-'
 const args = process.argv.slice(2)
 const worker = args[0] === '--worker' && args[1] ? evidence(args.splice(0, 2)[1])
-  : evidence(dir + 'worker.json', '7c38b5c5a4912ef61d8ff95bfa60b83c789eca52ea6da0e633b66f079f1e1c41')
+  : evidence(dir + 'chain.json', '13c04a99c457b22e3624bc2a6a05be5b37326f607b53ea7776dd3b9b5f1d8980')
 assert.match(worker.workerSha256, /^[0-9a-f]{64}$/)
 assert.deepEqual(worker.values, spec.expected)
 const inputSha256 = digest(await subtotalBook())
@@ -32,5 +32,6 @@ const sheet = await capture()
 assert.equal(sheet.inputSha256, inputSha256)
 assert.deepEqual(sheet.values, worker.values)
 assert.deepEqual(sheet.doubled, spec.doubled)
+assert.deepEqual(worker.formulas, [...sheet.values, ...sheet.doubled])
 console.log(JSON.stringify({ excel: sheet.excel, browser: worker.browser, codes: spec.codes, values: sheet.values,
-  workerSubtotals: sheet.values.length, nativeVba: 'pending' }))
+  workerSubtotals: sheet.values.length, formulaResults: worker.formulas.length, nativeVba: 'pending' }))

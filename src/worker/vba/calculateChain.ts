@@ -6,7 +6,7 @@ import { Program } from './program'
 import { worksheetRound } from './rounding'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -68,7 +68,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.FinalSubtract) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.Subtotal) s.fail('Unsupported', 'chain operator')
       if ((op === ChainOp.FinalAdd || op === ChainOp.FinalSubtract) && n + 1 !== ends[cell])
         s.fail('Unsupported', 'final operator')
       code[n] = op
@@ -138,6 +138,23 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         depth -= 2
         if (ranges[depth] || ranges[depth + 1]) s.fail('Unsupported', 'rounding operands')
         arg[n] = mode
+      } else if (op === ChainOp.Subtotal) {
+        if (kind === CHAIN) s.fail('Unsupported', 'subtotal mode')
+        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const fn = input.uint()
+        if (!subtotalKind(fn)) s.fail('Unsupported', 'subtotal code')
+        if (!depth) s.fail('Unsupported', 'chain operands')
+        const tag = ranges[--depth]
+        if (tag <= 0 || cols[tag] !== 1 || arg[tag]) s.fail('Unsupported', 'subtotal operands')
+        // Only literal numbers and ignored positions. Never use a
+        // formula result as a subtotal input, even on a malformed stream.
+        for (let i = tag - rows[tag]; i < tag; i++) {
+          s.spend(0)
+          if (code[i] === ChainOp.Ref) s.fail('Unsupported', 'subtotal input')
+        }
+        unclaimed -= proc[tag]
+        proc[n] = fn
+        arg[n] = 1
       } else if (op === ChainOp.Summary) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
         const fn = input.uint(), argc = input.uint()
@@ -253,7 +270,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       }
       ranges[depth++] = op === ChainOp.Range ? n : op === ChainOp.LookupText ? -n - 1 : 0
     }
-    // Only a Summary can consume ignored cells. Each contiguous input
+    // Only Summary and Subtotal can consume ignored cells. Each contiguous input
     // belongs to at most one pack and each pack is popped exactly once.
     // Ref addresses numeric formula results only, never the input stream.
     if (unclaimed) s.fail('Unsupported', 'summary input')
@@ -299,9 +316,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       } else if (op === ChainOp.Rounding) {
         const digits = stack[--top]
         stack[top - 1] = worksheetRound(s, 0, roundingKinds[arg[pc]], stack[top - 1], digits)
-      } else if (op === ChainOp.Summary) {
+      } else if (op === ChainOp.Summary || op === ChainOp.Subtotal) {
         const argc = arg[pc], first = top - argc
-        stack[first] = summarize(s, 0, summaryKinds[proc[pc]], argc,
+        stack[first] = summarize(s, 0, op === ChainOp.Subtotal ? subtotalKind(proc[pc])! : summaryKinds[proc[pc]], argc,
           i => rows[ranges[first + i]], i => cols[ranges[first + i]], (i, j) => {
             const end = ranges[first + i], index = end - rows[end] * cols[end] + j
             return code[index] === ChainOp.Ignored ? undefined : literals[index]

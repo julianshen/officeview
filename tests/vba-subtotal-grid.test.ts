@@ -14,6 +14,10 @@ it('checks both families against the worksheet recording and the procedure run',
   expect(excel.values).toEqual(spec.expected)
   expect(excel.doubled).toEqual(spec.doubled)
   expect(worker.values).toEqual(excel.values)
+  const chain = read('chain')
+  expect(chain.manifestSha256).toBe(manifestSha256)
+  expect(chain.values).toEqual(excel.values)
+  expect(chain.formulas).toEqual([...excel.values, ...excel.doubled])
   const kinds = ['average', 'count', 'max', 'min', 'sum']
   expect(spec.codes.map(subtotalKind)).toEqual([...kinds, ...kinds])
   for (const bad of [0,3,6,7,8,10,11,100,103,201,1.5,NaN]) expect(subtotalKind(bad)).toBeUndefined()

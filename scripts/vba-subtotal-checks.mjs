@@ -6,10 +6,10 @@ const bytes = readFileSync(new URL('./vba-subtotal-cases.json', import.meta.url)
 const spec = JSON.parse(bytes)
 const digest = data => createHash('sha256').update(data).digest('hex')
 
-export function recordSubtotals(values, worker, browser) {
+export function recordSubtotals(values, worker, browser, formulas) {
   const path = process.env.OV_VBA_SUBTOTAL_OBSERVATIONS
   if (!path) return
-  const data = { browser, workerSha256: digest(worker), manifestSha256: digest(bytes), values }
+  const data = { browser, workerSha256: digest(worker), manifestSha256: digest(bytes), values, formulas }
   writeFileSync(path, JSON.stringify(data, null, 2) + '\n', { flag: 'wx' })
 }
 const cells = spec.rows.flatMap((row, i) => row.flatMap((v, j) => v == null ? [] : [[i + 1, j + 1, 0, v]]))
@@ -74,4 +74,39 @@ export async function subtotalChecks(check, sub) {
   await run(output + call(9,'Range("B1:B1025")'),'MacroLimitError (range elements')
   await run(output + total,'MacroRuntimeError (overflow',{workbook:[['Data',[[2,2,0,1e308],[3,2,0,1e308]]],['Out',[]]]})
   return observed
+}
+
+// Formula-only requests. Hidden and nonnumeric positions have no payload.
+export async function subtotalChainChecks(check) {
+  const num = n => [0, n], ref = n => [1, n], ignored = [18], op = code => [21, code]
+  const pack = column => [...column, [8, column.length, 1]]
+  const data = spec.rows.slice(1).map(([,value], i) =>
+    spec.hidden.includes(i + 2) || typeof value !== 'number' ? ignored : num(value))
+  const chain = spec.codes.map(code => [...pack(data), op(code)])
+  const outputs = spec.codes.map((_, i) => [ref(i), num(2), [5]])
+  let results
+  await check('', reply => {
+    assert.deepEqual(reply, [...spec.expected, ...spec.doubled])
+    results = reply
+  }, { chain: [...chain, ...outputs], batch: Array.from({ length: 20 }, (_, i) => i) })
+  const run = (ops, expected) => check('', expected, { dependent: true, chain: [ops] })
+  for (const code of [2,4,5,9]) await run([...pack([ignored, ignored]), op(code)], [0])
+  await run([...pack([ignored]), op(101)], 'MacroRuntimeError (division by zero')
+  await run([...pack([num(1e308),num(1e308)]), op(9)], 'MacroRuntimeError (overflow')
+  await run([...pack([num(-9), num(-3)]), op(4)], [-3])
+  await run([...pack([num(11), num(2)]), op(105)], [2])
+  for (const code of [0,3,6,10,103,111,4294967295])
+    await run([...pack([num(1)]),op(code)],'MacroUnsupportedError (subtotal code')
+  await run([op(1)], 'MacroUnsupportedError (chain operands')
+  for (const operands of [[num(1)], [[11,'x']], pack([[11,'x']]), [num(1),num(2),[8,1,2]]])
+    await run([...operands,op(9)], 'MacroUnsupportedError (subtotal operands')
+  await check('', 'MacroUnsupportedError (subtotal input', { dependent: true,
+    chain: [[num(1),num(0),[6]], [...pack([ref(0)]), op(9)]] })
+  await check('Function Id() As Double\nEnd Function', 'MacroUnsupportedError (subtotal mode', { chain: [chain[0]] })
+  await run([...pack(Array(1024).fill(num(1))), op(109)], [1024])
+  await run([...pack(Array(1025).fill(ignored)), op(109)], 'MacroLimitError (range elements')
+  const repeated = n => Array.from({ length: n }, (_, i) => [...pack([num(2)]),op(9),...(i ? [[3]] : [])]).flat()
+  await run(repeated(32),[64])
+  await run(repeated(33),'MacroLimitError (chain calls')
+  return results
 }
