@@ -10,6 +10,11 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ensureFixtures, goTo, openViewer } from './viewer-e2e'
 
 const css = (el: Locator, prop: string) => el.evaluate((node, p) => getComputedStyle(node).getPropertyValue(p), prop)
+/** The background once the control's colour transitions have run. */
+const settledFill = (el: Locator) => el.evaluate(async (node) => {
+  await Promise.allSettled(node.getAnimations().map((animation) => animation.finished))
+  return getComputedStyle(node).backgroundColor
+})
 /** A theme token resolved on the theme root, as a computed rgb() colour. */
 const token = (page: Page, name: string) => page.locator('[data-ov-theme-root]').first().evaluate((root, n) => {
   const probe = document.createElement('span')
@@ -43,13 +48,11 @@ test.describe('sheet control polish (browser)', () => {
     const dialog = page.getByRole('dialog', { name: 'Column filter' })
     const ok = dialog.getByRole('button', { name: 'OK' })
     const cancel = dialog.getByRole('button', { name: 'Cancel' })
-    await expect(ok).toBeVisible()
-    const enabledBg = await ok.evaluate((el) => (el as HTMLButtonElement).disabled ? null : getComputedStyle(el).backgroundColor)
+    await expect(ok).toBeEnabled()
+    expect(await settledFill(ok), 'an enabled OK is filled with the accent').toBe(await accent(page))
     // Force the disabled state the dialog shows while busy or invalid.
     await ok.evaluate((el) => { (el as HTMLButtonElement).disabled = true })
-    const disabledBg = await css(ok, 'background-color')
-    expect(disabledBg).not.toBe(await accent(page))
-    if (enabledBg) expect(disabledBg).not.toBe(enabledBg)
+    expect(await settledFill(ok), 'a disabled OK is not').toBe(await token(page, '--ov-color-hover'))
     // The footer reads Cancel then OK, with OK rightmost.
     const [c, o] = [await cancel.boundingBox(), await ok.boundingBox()]
     expect(o!.x - (c!.x + c!.width), 'Cancel to OK gap').toBeGreaterThanOrEqual(4)

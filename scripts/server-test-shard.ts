@@ -48,9 +48,9 @@ export function serverTestFiles(server: string): string[] {
     .sort()
 }
 
-/** `files` in `count` groups of about equal time; the same files always give the same groups. */
-export function balance(files: readonly string[], count: number): string[][] {
-  const seconds = (file: string) => SECONDS[file] ?? OTHER_SECONDS
+/** `files` in `count` groups of about equal time by the `timed` seconds; the same files always give the same groups. */
+export function balance(files: readonly string[], count: number, timed: Readonly<Record<string, number>> = SECONDS): string[][] {
+  const seconds = (file: string) => timed[file] ?? OTHER_SECONDS
   const groups = Array.from({ length: count }, () => ({ files: [] as string[], total: 0 }))
   for (const file of [...files].sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : 1))) {
     const least = groups.reduce((a, b) => (b.total < a.total ? b : a))

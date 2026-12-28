@@ -35,7 +35,7 @@ async function probe(page: Page, points: Array<[number, number]>): Promise<numbe
 
 test.describe('slide appearance (spec 8, D2)', () => {
   test('a corpus deck shows its designed background and master art (browser)', async ({ page }) => {
-    test.skip(!existsSync(join(CORPUS, 'lo-tdf105739.pptx')) || !existsSync(join(CORPUS, 'lo-tdf123684.pptx')), 'slideshow corpus not fetched: bun scripts/fetch-corpus.ts')
+    test.skip(!process.env.CI && (!existsSync(join(CORPUS, 'lo-tdf105739.pptx')) || !existsSync(join(CORPUS, 'lo-tdf123684.pptx'))), 'slideshow corpus not fetched: bun scripts/fetch-corpus.ts')
     // lo-tdf105739: the slide's own linear gradient, red (FF0000) at the top left to green (00B050) at the bottom right.
     await open(page, 'lo-tdf105739.pptx')
     const [topLeft, bottomRight] = await probe(page, [[0.01, 0.01], [0.99, 0.99]])
@@ -53,7 +53,7 @@ test.describe('slide appearance (spec 8, D2)', () => {
   })
 
   test('print output includes the background (browser)', async ({ page }) => {
-    test.skip(!existsSync(join(CORPUS, 'lo-tdf105739.pptx')), 'slideshow corpus not fetched: bun scripts/fetch-corpus.ts')
+    test.skip(!process.env.CI && !existsSync(join(CORPUS, 'lo-tdf105739.pptx')), 'slideshow corpus not fetched: bun scripts/fetch-corpus.ts')
     // No system print dialog: the print frame's print() is observed, never called through.
     await page.addInitScript(() => {
       const calls: Window[] = []
