@@ -106,8 +106,21 @@ const batch = buildVbaCase({
   formulas: { B2: 'A2*10', C2: 'B2+5', D2: 'B2-5', E2: 'A2/0', F2: '10+1' },
   source: 'Sub SetUnits()\r\nRange("A2").Value2 = 7\r\nEnd Sub',
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch]).then(async files => {
+const tableRows = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B16-ordinary')!,
+  entry: 'ArrangeTable', target: { button: 'Arrange orders' },
+  input: { A1: 'Amount', B1: 'Posted', A2: 5, B2: 10, A3: 8, B3: 20, A4: 5, B4: 30 }, formulas: {},
+  source: [
+    'Sub ArrangeTable()', 'Dim cell As Range', 'Dim data As Range',
+    'Set data = ActiveSheet.ListObjects("Orders").Range',
+    'data.Sort ActiveSheet.ListObjects("Orders").ListColumns("Amount").DataBodyRange, xlAscending, Header:=xlYes',
+    'data.AutoFilter 1, 5',
+    'For Each cell In ActiveSheet.ListObjects("Orders").ListColumns("Posted").DataBodyRange.SpecialCells(xlCellTypeVisible)',
+    'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
+  ].join('\r\n'),
+})
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

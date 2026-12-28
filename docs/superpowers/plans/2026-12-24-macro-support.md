@@ -46,6 +46,7 @@ Four date analogues are reported separately.
 [V14](../../../validation/vba-native/2026-12-28/V14.md) extends sorting to three keys and adds compound filters, visible-cell loops and clearing filters without losing edits.
 [V15](../../../validation/vba-native/2026-12-28/V15.md) adds local Range references and explicit handling of Find misses.
 [V16](../../../validation/vba-native/2026-12-28/V16.md) extends confirmed recalculation to multiple dependent outputs in one transaction.
+[V17](../../../validation/vba-native/2026-12-28/V17.md) supports sorting, filtering and editing visible rows in a fixed table.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

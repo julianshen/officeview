@@ -105,6 +105,10 @@ export const admittedSheetNames = (doc: XlsxDocument) => chainSheets.get(doc)
 // (including metadata on otherwise blank cells) may not survive normal parsing.
 const plainSheets = new WeakSet<XlsxDocument['sheets'][number]>()
 export const allowsRowOperations = (sheet: XlsxDocument['sheets'][number]) => plainSheets.has(sheet)
+// Table operations require a separate grant. Losing the table metadata
+// later must never turn the same sheet into a plain worksheet.
+const singleTableSheets = new WeakSet<XlsxDocument['sheets'][number]>()
+export const allowsTableOperations = (sheet: XlsxDocument['sheets'][number]) => singleTableSheets.has(sheet)
 const tables = new WeakMap<XlsxDocument, readonly StaticTable[]>()
 export const admittedTables = (doc: XlsxDocument) => tables.get(doc) ?? []
 const ranges = new WeakMap<XlsxDocument, readonly NamedRange[]>()
@@ -160,13 +164,19 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       if (!root) return
       const element = xmlRoot(root)
       if (element?.name !== 'worksheet' || element.collision || !element.uri || !worksheetNamespaces.has(element.uri)) return
-      if (!sheet.tablesUnknown && !sheet.tables?.length && !sheet.frozen &&
+      if (!sheet.tablesUnknown && !sheet.frozen &&
           !sheet.rows.some(r => r.styled || r.richText) &&
-          !['tableParts', 'autoFilter', 'sortState', 'hyperlinks', 'dataValidations', 'conditionalFormatting',
+          !['autoFilter', 'sortState', 'hyperlinks', 'dataValidations', 'conditionalFormatting',
             'extLst', 'scenarios', 'oleObjects', 'customSheetViews', 'AlternateContent'].some(tag => getChildren(root, tag).length) &&
           !getChildren(getChildren(root, 'cols')[0], 'col').some(c => attrs(c).style !== undefined) &&
-          !getChildren(rels, 'Relationship').some(r => /comment|hyperlink|\/table$/i.test(attrs(r).Type ?? '')))
-        plainSheets.add(sheet)
+          !getChildren(rels, 'Relationship').some(r => /comment|hyperlink/i.test(attrs(r).Type ?? ''))) {
+        const groups = getChildren(root, 'tableParts')
+        const links = getChildren(rels, 'Relationship').filter(r => /\/table$/i.test(attrs(r).Type ?? ''))
+        if (!groups.length && !sheet.tables?.length && !links.length)
+          plainSheets.add(sheet)
+        else if (links.length === 1 && sheet.tables?.length === 1 && groups.length === 1 && getChildren(groups[0], 'tablePart').length === 1)
+          singleTableSheets.add(sheet)
+      }
       if ((checkTables || checkNames) && !knownTableLinks(root, rels)) checkNames = checkTables = false
       // Ordinary viewing takes the first container and merges duplicate rows.
       // Their discarded geometry cannot establish visibility for a macro.

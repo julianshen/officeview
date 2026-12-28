@@ -301,7 +301,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {source.modules[chosen.index].name}.{chosen.name}</p>
           <p>Runs source only. It may differ from compiled Office code. {invocation.cell
             ? 'Updates only ' + columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) + ' in this view.'
-            : 'May change cell values, sort or filter rows across this workbook and display messages.'}</p>
+            : 'May change cell values, sort or filter rows including table rows across this workbook and display messages.'}</p>
           {invocation.cell && <p>Saved value: {String(saved && saved.value != null ? saved.value : 'Unavailable')}</p>}
           {invocation.cell && <p>Call: {invocation.name}({invocation.args.map(v => JSON.stringify(v)).join(', ')})</p>}
           <button type="button" disabled={busy} onClick={run}>{chosen.fn ? 'Calculate this cell once' : 'Run once'}</button>

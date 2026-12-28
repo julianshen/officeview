@@ -1393,7 +1393,7 @@ Sub PostOrders()
 End Sub
 ```
 
-Use a literal table name on `ActiveSheet` or `Worksheets(...)`. Read `ListRows.Count`, `ListColumns.Count`, `HeaderRowRange`, `Range` or `DataBodyRange`. For a single column, use `ListColumns("Amount")` or `ListColumns(1)` before `Range` or `DataBodyRange`. Admitted headers stay read-only even through a cell address. Edits immediately below or to the right make the affected table unavailable for further lookups until reset. The viewer never resizes, sorts or filters a table.
+Use a literal table name on `ActiveSheet` or `Worksheets(...)`. Read `ListRows.Count`, `ListColumns.Count`, `HeaderRowRange`, `Range` or `DataBodyRange`. For a single column, use `ListColumns("Amount")` or `ListColumns(1)` before `Range` or `DataBodyRange`. Admitted headers stay read-only even through a cell address. Edits immediately below or to the right make the affected table unavailable for further lookups until reset. The viewer keeps the table size fixed. On a simple sheet with a single verified table, [sort or filter the table and edit its visible rows](validation/vba-native/2026-12-28/V17.md).
 
 In **Review formula chain**, check the table column and its resolved cells before confirming. Both `SUM(Orders[Amount])` and a function such as `NetDeposits(Orders[Amount],B2)` can use a single data column. Row selectors, totals, escaped headers and multi-column references are unsupported.
 
