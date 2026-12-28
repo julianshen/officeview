@@ -94,8 +94,6 @@ in git history.
 
 - **The assistant's button no longer covers the viewer's controls (`@officeview/assistant/ui`).** The floating pencil rises to just above the page viewer's dock and zoom pill, or a sheet's zoom controls and worksheet tabs, and returns to the corner when nothing is there. It covered Zoom in and Fit to width, on a phone Find and More options, and in interactive sheets also Reset zoom, tabs and their scroll button. The viewer's menus open over the button, and the popover stays inside a short window.
 
-- **Sort dialog on a phone:** the direction box is wide enough to read. It showed only the first letter or two, so ascending and descending looked alike. OK and Cancel stay in view with many levels.
-
 - Clicking Print in the paged viewer before the pages have loaded now prints once they arrive. The click used to be dropped without a message; Ctrl/Cmd+P already waited.
 
 - On a phone, moving keyboard focus through the PivotTable Fields sheet keeps the focused control clear of the sheet's heading and footer in newer Chromium versions.
