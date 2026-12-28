@@ -322,6 +322,24 @@ try {
   await button('Reset to saved values').click()
   await grid.getByRole('gridcell').filter({ hasText: 'B2, value pending' }).waitFor({ state: 'attached' })
   await checkCells('restored labels', { B2: 'pending', C2: -1 })
+  await switchTo('table-ops')
+  await button('Review macro for Arrange orders').click()
+  await page.getByText(/including table rows/).waitFor()
+  const savedTable = { A1: 'Amount', B1: 'Posted', A2: 5, B2: 10, A3: 8, B3: 20, A4: 5, B4: 30 }
+  await checkCells('saved table', savedTable)
+  const tableRequests = requests.length
+  await button('Run once').click()
+  await button('Clear filter').waitFor()
+  const posted = { A1: 'Amount', B1: 'Posted', A2: 5, B2: 11, A3: 5, B3: 31 }
+  await checkCells('visible table edits', posted)
+  assert.equal(await grid.getByRole('gridcell').filter({ hasText: /[AB]4, value/ }).count(), 0)
+  await button('Clear filter').click()
+  await menu.waitFor()
+  await checkCells('sorted table', { ...posted, A4: 8, B4: 20 })
+  await button('Reset to saved values').click()
+  await grid.getByRole('gridcell').filter({ hasText: 'A3, value 8' }).waitFor({ state: 'attached' })
+  await checkCells('restored table', savedTable)
+  assert.deepEqual(requests.slice(tableRequests), ['HEAD', 'GET'])
   await switchTo('orders')
   await button('Review macro for Check orders').click()
   const savedOrders = { B2: 'open', B3: 'open', C2: 'pending' }

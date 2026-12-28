@@ -7,8 +7,11 @@ export const REPLY = ARENA - 256 * 1024
 // v7 adds sort eligibility, filtered row replies and formula-only requests.
 export const VERSION = 7
 export const SORT_UNSAFE = 64
-export const ROW_OPERATIONS_DISABLED = 0x80000000 // high bit of sheet cell count
-export const sheetCellCount = (word: number) => word & ~ROW_OPERATIONS_DISABLED
+// Mutually exclusive high bits of the sheet cell count. A v7 worker that
+// doesn't know TABLE_ROWS_ONLY rejects the count as an oversized snapshot.
+export const ROW_OPERATIONS_DISABLED = 0x80000000
+export const TABLE_ROWS_ONLY = 0x40000000
+export const sheetCellCount = (word: number) => word & ~(ROW_OPERATIONS_DISABLED | TABLE_ROWS_ONLY)
 export const CURRENCY_CELL = 32
 export const DEFAULT_CURRENCY = 1 << 17
 export const DATE_CELL = 4

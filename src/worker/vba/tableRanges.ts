@@ -83,6 +83,27 @@ export class Tables {
     }
     return at
   }
+  // A table-only sheet must describe exactly one table, even if the macro
+  // only uses ordinary addresses and never looks up the table by name.
+  onlyOn(sheet: number) {
+    let found = -1
+    for (let at = 0; at < this.fields.length && this.fields[at + 3]; at += FIELDS) {
+      this.s.spend(0)
+      if (this.fields[at] !== sheet) continue
+      if (found >= 0) this.s.fail('Protection', 'table layout')
+      found = at
+    }
+    return found >= 0 ? found : this.s.fail('Protection', 'table layout')
+  }
+  // Without the explicit sheet flag even an exact match stays off limits.
+  checkPlain(sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number) {
+    const { fields } = this
+    for (let at = 0; at < fields.length; at += FIELDS) {
+      this.s.spend(t)
+      if (fields[at + 3] && fields[at] === sheet && r <= fields[at + 3] && lastRow >= fields[at + 1] &&
+          c <= fields[at + 4] && lastCol >= fields[at + 2]) this.s.fail('Unsupported', 'table rows', t)
+    }
+  }
   // The offset of the table's fields. A name is visible only on its sheet.
   find(sheet: number, name: string, t: number): number {
     const entry = name.length <= NAME_MAX ? this.index[this.locate(0, name, t)] : 0

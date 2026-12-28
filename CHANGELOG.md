@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Confirmed Excel procedures can sort a single fixed table, filter its rows and edit the visible cells of a data column. Table headers remain read-only.
+
 - Excel procedures can keep Range references in local variables, release them with `Set … = Nothing` and handle a missing `Find` result with `Is Nothing`.
 - Confirmed Excel procedures and custom functions support `UCase`, `LCase`, `InStr`, `Replace`, `Split` and `Join`. These six names are now reserved. Case conversion is limited to ASCII.
 - Excel procedures can sort plain rectangles by up to three keys, combine exact filters across fields, edit visible cells and clear the filter while preserving edits. The names `xlAnd`, `xlOr` and `xlCellTypeVisible` are reserved in procedures. After a procedure edits an input, review and recalculate one dependent formula or a batch of formulas with their shared prerequisites. Deploy the viewer and worker together for protocol v7.
