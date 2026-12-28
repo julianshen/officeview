@@ -252,7 +252,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
   // every formula belongs to the closure of the final output.
   for (let i = 0; i < count - 1; i++) if (!used[i]) s.fail('Unsupported', 'unused formula')
   const deny = (): never => s.fail('Unsupported', 'function effects')
-  const effects: Effects = { message: deny, member: deny, advance: deny, assign: deny, load: deny, store: deny, copy: deny }
+  const effects: Effects = {
+    message: deny, member: deny, clearRange: deny, isNothing: deny, advance: deny, assign: deny, load: deny, store: deny, copy: deny,
+  }
   function element(end: number, offset: number) {
     const index = end - rows[end] * cols[end] + offset
     return code[index] === ChainOp.LookupText ? values.text(TEXT_BASE + index, 0) : literals[index]

@@ -113,7 +113,6 @@ it.each<[string, string[]]>([
   ['MacroUnsupportedError scalar type', ['Dim c As Excel.Range']],
   ['MacroUnsupportedError scalar type', ['Dim c As New Range']],
   ['MacroUnsupportedError trailing syntax', ['Dim c As Range.Font']],
-  ['MacroUnsupportedError statement', ['Set c = Range("A1")']],
   // For Each
   ['MacroSyntaxError in', ['For Each c', 'Next']],
   ['MacroSyntaxError in', ['For Each c = 1 To 2', 'Next']],

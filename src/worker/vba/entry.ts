@@ -76,6 +76,8 @@ function execute(memory: ArrayBuffer) {
       output.string(text, 1024)
     },
     member(id, op, slot, base) { excel!.member(id, op, slot, base) },
+    clearRange(slot) { excel!.clearRange(slot) },
+    isNothing(slot) { return excel!.isNothing(slot) },
     advance(start, base, index) { return excel!.advance(start, base, index) },
     assign(target, source, t) { excel!.assign(target, source, t) },
     load(target, op, t, allocate) { excel!.load(target, op, t, allocate) },
