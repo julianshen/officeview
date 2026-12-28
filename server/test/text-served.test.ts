@@ -952,9 +952,31 @@ describe('a paragraph with a withheld word keeps its reading order', () => {
   test('a drag over a right-to-left line copies the lone words at both of its ends, in either drag direction', () => {
     const source: LogicalTextSource = { text: 'אחת שתיים שלוש ארבע 123' }
     const unit = unitOf([[source, [word(source, 'אחת', 300, 20), word(source, 'שתיים', 240, 20, true), word(source, 'שלוש', 180, 20), word(source, 'ארבע', 120, 20, true), word(source, '123', 60, 20)]]])
-    for (const [from, to] of [[400, 0], [0, 400], [317, 61], [61, 317]] as const) expect(dragOf(unit, from, to)).toBe('אחת\nשלוש\n123')
+    for (const [from, to] of [[400, 0], [0, 400], [317, 0], [0, 317]] as const) expect(dragOf(unit, from, to)).toBe('אחת\nשלוש\n123')
     // From the middle of the first word: its later letters are the ones to the left.
     expect(dragOf(unit, 311, 0)).toBe('חת\nשלוש\n123')
+  })
+
+  test('a lone Latin word or number on a right-to-left line keeps its own letter order', () => {
+    // Its band is x 10 to 40, six wide a unit, its first letter on the left.
+    for (const lone of ['ABCDE', '12.50', '١٢٫٥٠']) {
+      const source: LogicalTextSource = { text: `אחת שתיים ${lone}` }
+      const unit = unitOf([[source, [word(source, 'אחת', 130, 20), word(source, 'שתיים', 70, 20, true), word(source, lone, 10, 20)]]])
+      const found = answerText({ op: 'search', query: lone.slice(0, 2), caseSensitive: true, fromUnit: 0, toUnit: 0, maxMatches: 10 }, 1, () => unit) as Extract<TextReply, { op: 'search' }>
+      expect(found.matches.map((m) => [m.rects[0], m.rects[2]])).toEqual([[10, 12]])
+      expect(dragOf(unit, 10, 22)).toBe(lone.slice(0, 2))
+      expect(dragOf(unit, 22, 10)).toBe(lone.slice(0, 2))
+      // Past either end it is the line that says where the word starts.
+      for (const [from, to] of [[400, 0], [0, 400]] as const) expect(dragOf(unit, from, to)).toBe(`אחת\n${lone}`)
+      // From the gap the withheld word leaves, leftwards: the whole word.
+      expect(dragOf(unit, 45, 0)).toBe(lone)
+    }
+  })
+
+  test('a lone Latin word that opens a right-to-left line is copied by a drag from the right margin', () => {
+    const source: LogicalTextSource = { text: 'ABCDE שתיים שלוש' }
+    const unit = unitOf([[source, [word(source, 'ABCDE', 130, 20), word(source, 'שתיים', 70, 20, true), word(source, 'שלוש', 10, 20)]]])
+    for (const [from, to] of [[400, 0], [0, 400]] as const) expect(dragOf(unit, from, to)).toBe('ABCDE\nשלוש')
   })
 
   test('an inline picture splits a right-to-left line too: a drag copies the lone words on both sides of it', () => {
@@ -1007,7 +1029,7 @@ describe('a paragraph with a withheld word keeps its reading order', () => {
         split++
         // Dragged from its right end to its left one, the line gives every word it serves.
         const drawn = pieces.flatMap((l) => l.spans), y = line.y - 3
-        const range = { anchor: { unit: 0, x: Math.max(...drawn.map((s) => s.x + s.width)) - 0.5, y }, focus: { unit: 0, x: Math.min(...drawn.map((s) => s.x)) + 0.5, y } }
+        const range = { anchor: { unit: 0, x: Math.max(...drawn.map((s) => s.x + s.width)) + 1, y }, focus: { unit: 0, x: Math.min(...drawn.map((s) => s.x)) - 1, y } }
         const copied = (answerText({ op: 'copy', range, maxParagraphs: null, maxBytes: 1 << 20 }, 1, () => unit) as { text: string }).text
         expect(stripped(copied)).toBe(stripped(pieces.map((l) => l.text).join('')))
       }
