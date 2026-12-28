@@ -70,9 +70,9 @@ export interface OfficeDocProps {
   /**
    * Experimental. The language of the viewer's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN',
    * 'zh-TW', 'zh-HK', 'ja', 'ko', 'de' or 'es'. A nearby tag uses the closest of these; any other uses American
-   * English, with one console warning. The document's content and the numbers and dates in cells do not change. Only
-   * file errors, load notices and loading text are translated so far. The language loads on demand: until it is ready
-   * the toolbar's place stays empty, for at most 3 seconds.
+   * English, with one console warning. The document's content and the numbers and dates in cells do not change. Not
+   * translated yet: the spreadsheet viewer's own menus and dialogs, chart descriptions and the slideshow. The language
+   * loads on demand: until it is ready the toolbar's place stays empty, for at most 3 seconds.
    */
   locale?: string
   /**
