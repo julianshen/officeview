@@ -44,9 +44,13 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
   let bytes: Uint8Array
-  if (kind === 'edges') {
+  if (kind === 'subtotals') {
+    const { subtotalBook, readSubtotals } = await import('./vba-subtotal-grid')
+    bytes = await subtotalBook()
+    await readSubtotals(bytes, false)
+  } else if (kind === 'edges') {
     const { edgeBook, readEdgeBook } = await import('./vba-edge-grid')
     bytes = await edgeBook()
     await readEdgeBook(bytes, false)

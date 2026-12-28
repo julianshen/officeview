@@ -1,3 +1,4 @@
+import { subtotalChainChecks, subtotalChecks, recordSubtotals } from './vba-subtotal-checks.mjs'
 import { rangeLocalChecks } from './vba-range-local-checks.mjs'
 import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
@@ -84,7 +85,7 @@ document.querySelector('button').onclick = async event => {
             if (kind === 1) w.write(arg)
             if (kind === 10) w.write(arg)
             if (kind === 11) w.string(arg)
-            if (kind === 13 || kind === 15 || kind === 16) w.write(arg)
+            if (kind === 13 || kind === 15 || kind === 16 || kind === 21) w.write(arg)
             if (kind === 14) w.scalar(arg ?? null)
             if (kind === 12 || kind === 17) { w.write(arg); w.write(count) }
             if (kind === 8) { w.write(arg); w.write(count) }
@@ -223,6 +224,8 @@ try {
   await rangeChecks(check)
   await tableChecks(check)
   await tableRowChecks(check, sub)
+  const subtotals = await subtotalChecks(check, sub)
+  const filteredTotals = await subtotalChainChecks(check)
   await namedChecks(check)
   await navigationChecks(check)
   await chainChecks(check)
@@ -363,6 +366,7 @@ try {
   assert.deepEqual(await storage(), before)
   assert.deepEqual(unexpected, [])
   recordEdges(edges, worker, browser.version())
+  recordSubtotals(subtotals, worker, browser.version(), filteredTotals)
   console.log(tests, 'isolated worker checks passed')
 } finally {
   await browser?.close()

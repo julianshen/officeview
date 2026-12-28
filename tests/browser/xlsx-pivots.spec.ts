@@ -173,8 +173,14 @@ async function open(context: BrowserContext, fixture: string, leg: Leg): Promise
   return page
 }
 
-/** The grid canvas, as a PNG at the box the viewer gave it. Waits for the paint to settle (two equal captures) and for `ready`. */
+/**
+ * The grid canvas, as a PNG at the box the viewer gave it. Waits for the paint to settle (two equal captures) and for
+ * `ready`: a paged pivot shows its saved values before its style, and that frame holds still too, so `ready` names
+ * something only the finished grid paints. The pointer leaves the grid first: resting on a button, it opens that button's
+ * tooltip over the cell below.
+ */
 async function settledGrid(page: Page, ready: (img: Img) => boolean): Promise<Img> {
+  await page.mouse.move(0, 0)
   const canvas = page.locator('canvas').first()
   await expect(canvas).toBeVisible()
   const box = await canvas.boundingBox()
@@ -283,6 +289,8 @@ const COLLAPSE_EAST = /^Collapse East/
 // A3:I24 at 100%: columns A..I and rows 3..24 of the seed's sheet (the collapsed pivot ends at row 21; the rows it
 // vacates must repaint empty, so the crop keeps the seed's full height).
 const PIVOT_AREA: Rect = { x: 0, y: 40, width: 900, height: 440 }
+/** The pivot's style is painted: its header band (PivotStyleLight16, the colour and count PIVOT_COMPACT names). */
+const pivotStyled = (img: Img): boolean => PIVOT_COMPACT.colours.every(c => countColour(img, PIVOT_AREA, c.rgb) >= c.min)
 test('click collapse → repaint equals the oracle case on resident, worker and paged legs', async ({ context }) => {
   for (const leg of LEGS) {
     await test.step(leg.name, async () => {
@@ -291,15 +299,15 @@ test('click collapse → repaint equals the oracle case on resident, worker and 
       try {
         const button = changed.getByRole('button', { name: COLLAPSE_EAST })
         await expect(button).toBeAttached({ timeout: 30_000 })
-        const before = await settledGrid(changed, () => true)
+        const before = await settledGrid(changed, pivotStyled)
         await button.click()
         await expect(changed.getByRole('button', { name: 'Expand East (Region)' })).toBeAttached({ timeout: 30_000 })
-        after = await settledGrid(changed, img => diff(crop(img, PIVOT_AREA), crop(before, PIVOT_AREA)).share > 0.001)
+        after = await settledGrid(changed, img => pivotStyled(img) && diff(crop(img, PIVOT_AREA), crop(before, PIVOT_AREA)).share > 0.001)
         await expect(changed.getByRole('alert')).toHaveCount(0)
       } finally { await changed.close() }
       const oracle = await open(context, 'engine/layout-collapsed-item', leg)
       let saved: Img
-      try { saved = await settledGrid(oracle, () => true) } finally { await oracle.close() }
+      try { saved = await settledGrid(oracle, pivotStyled) } finally { await oracle.close() }
       const result = diff(crop(after, PIVOT_AREA), crop(saved, PIVOT_AREA))
       console.log(`[collapse] ${leg.name}: max channel diff ${result.max}, ${result.differing} px differ (${(result.share * 100).toFixed(4)}%)`)
       expect(result.share, `${leg.name}: collapse repaint vs Excel's saved collapse`).toBeLessThanOrEqual(PARITY_MAX_SHARE)

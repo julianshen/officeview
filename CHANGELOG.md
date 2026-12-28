@@ -12,6 +12,10 @@ in git history.
 
 ### Added
 
+- Review and recalculate visible SUBTOTAL formulas and their dependents while a procedure filter is active. Clearing the filter restores the previous formula results and keeps procedure edits.
+
+- Excel procedures can use `WorksheetFunction.Subtotal` to sum, count, average or find the minimum and maximum of a visible data column.
+
 - Added an offline comparison of 37 isolated worker cases with macro-free Excel worksheet controls covering row order, visibility, lookup, rounding and conversion.
 
 - Confirmed Excel procedures can sort a single fixed table, filter its rows and edit the visible cells of a data column. Table headers remain read-only.
@@ -70,7 +74,6 @@ in git history.
 - The Appearance card says "Custom color" in American English, the default. `locale="en-GB"` keeps "Custom colour".
 - The spreadsheet viewer says "Operation canceled.", "Copy canceled." and, to a screen reader, "Color scale" in American English, the default. `locale="en-GB"` keeps "cancelled" and "Colour scale". Descriptions of conditional formats follow the interface language, no longer the workbook's.
 - The spreadsheet status line shows a refusal or a failure in full on a narrow screen, on more rows when it needs them; it used to end in "…". A query that timed out is named once when a sort or filter is refused for it. "Sizes were not restored: not enough memory…" replaces a garbled sentence.
-- On a phone, the sort dialog's direction boxes are wide enough to read, and its buttons stay in view with many levels.
 - **Review fixes for the new chrome.** Below 820 px the dock sits at the left of the band, where a centred one ran under the zoom pill (a deck's Present controls were covered from 600 to about 700 px). A streamed spreadsheet now takes `title`, `showToolbar` and `showAppearance` for its identity bar, as a local one does. When `localStorage` refuses the write (denied or full), a mode or accent picked in the Appearance popover still applies, for this page only.
 - **Zoom slider, tooltips and wider menus.** From a 1280 px pane the zoom pill has a slider (`Zoom`, 100% to the viewer's maximum in 10% steps, a tick at each 100%) that sets the same zoom the buttons step through. A control's `title` shows as an ink card under it on hover or keyboard focus, with its `aria-keyshortcuts` on a second, mono line; the card is decoration (`aria-hidden`), the `title` attribute is set aside only while the card shows, and touch shows none. Menus are 320 to 380 px wide (never wider than the viewport) with 48 px rows; rows on a touch screen keep their 44 px floor. The Find inspector's list follows the active match a render behind, so bringing a match into view never waits on the list. The eager-entry ceiling in `scripts/eager-budget.ts` moves from 38,720 B to 42,000 B (the entry was already past it; the appearance store and the spine's layout decision add about 1,450 B that must be eager).
 - **The assistant follows the viewer's accent.** `<OfficeAssistant>` mounted inside a viewer takes that viewer's `data-ov-accent`, and a custom accent's colours, as it already took its theme; so do the in-show callout and the Pencil's cue marks in every state. Outside a viewer nothing changes. Its stylesheet's fallback colours (used only when no token is defined) are the Precision Paper defaults.
@@ -85,7 +88,8 @@ in git history.
 
 ### Fixed
 
-- **Sort dialog on a phone:** the direction box is wide enough to read. It showed only the first letter or two, so ascending and descending looked alike.
+- **Sort dialog on a phone:** the direction box is wide enough to read. It showed only the first letter or two, so ascending and descending looked alike. OK and Cancel stay in view with many levels.
+- **Selected cell under the zoom pill:** in the spreadsheet viewer, the cell you go to, step to or find in the bottom-right corner scrolls clear of the horizontal zoom pill again. A narrow window, where the zoom controls are in the toolbar, no longer keeps that corner empty.
 - **Streamed documents:** the line "Text unavailable." now goes away once a paragraph that could not be read has been read.
 - `<OfficeFile>` and `useOfficeFile` report an error when a `data` promise rejects with `undefined` or `null`. They stayed on loading for ever.
 - The isolated VBA worker now disables two additional legacy synchronous filesystem APIs before accepting input.

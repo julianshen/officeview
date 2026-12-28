@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import InteractiveSheetDoc, { statusQueryNotice } from '../src/components/xlsx/InteractiveSheetDoc'
 import { GridHeaders, GridRowHeader, HEADER_COLORS, rowGutterWidth, GRID_HEADER_SIZE } from '../src/components/xlsx/GridHeaders'
 import { GridSemantics, STATUS_BAR_HEIGHT } from '../src/components/xlsx/GridSemantics'
+import { ZOOM_PILL } from '../src/components/viewerControls'
 import { paintFindOverlay } from '../src/components/xlsx/selectionOverlay'
 import { createScrollWindow } from '../src/xlsx/view/scrollWindow'
 import { workbookOf } from './helpers/xlsx-find'
@@ -466,8 +467,8 @@ describe('cosmetics: desktop floating zoom pill clearance and whole-row find scr
     const ui = render(<InteractiveSheetDoc doc={doc} />)
     await waitFor(() => expect(ui.getByRole('gridcell', { name: /^A1, value start/ })).toBeTruthy(), FIRST_PAINT_WAIT)
     expect(ui.getByTestId('officeview-zoom-controls')).toBeTruthy()
-    // Fallback pane is 640x400; floating zoom controls sit at right 12..56, bottom 12..128 from pane bottom-right.
-    const zoomRect = { left: 640 - 56, right: 640 - 12, top: 400 - 128, bottom: 400 - 12 }
+    // Fallback pane is 640x400; the horizontal zoom pill sits 12 px in from the pane's bottom-right corner.
+    const zoomRect = { left: 640 - 12 - ZOOM_PILL.width, right: 640 - 12, top: 400 - 12 - ZOOM_PILL.height, bottom: 400 - 12 }
 
     // 1. Go To XFD1048576
     fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: 'XFD1048576' } })
@@ -497,6 +498,22 @@ describe('cosmetics: desktop floating zoom pill clearance and whole-row find scr
       return cell
     }, FIRST_PAINT_WAIT)
     expect(rectsIntersect(cellPaneRect(afterFind), zoomRect)).toBe(false)
+  }, FIRST_PAINT_TEST.timeout)
+
+  it('leaves no empty corner on a narrow pane, where the zoom controls are in the toolbar', async () => {
+    // jsdom lays nothing out: the pane reports a narrow window's width.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return this.dataset.testid === 'officeview-sheet-pane' ? 500 : 0 } })
+    try {
+      const ui = render(<InteractiveSheetDoc doc={workbookOf([{ sheetId: 'A', cells: [{ row: 0, col: 0, value: 'start' }] }])} />)
+      await waitFor(() => expect(ui.getByRole('gridcell', { name: /^A1, value start/ })).toBeTruthy(), FIRST_PAINT_WAIT)
+      expect(ui.getByTestId('officeview-sheet-pane').contains(ui.getByTestId('officeview-zoom-controls'))).toBe(false)
+      fireEvent.change(ui.getByRole('textbox', { name: 'Go To cell' }), { target: { value: 'XFD1048576' } })
+      fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
+      const cell = await waitFor(() => ui.getByRole('gridcell', { name: /^XFD1048576/ }), FIRST_PAINT_WAIT)
+      expect(cellPaneRect(cell).right).toBe(500)
+    } finally {
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth
+    }
   }, FIRST_PAINT_TEST.timeout)
 
   it('find scroll-into-view keeps row 1 visible for visible hits and aligns below-the-fold hits to whole rows with no partial top row', async () => {

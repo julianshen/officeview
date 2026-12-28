@@ -17,7 +17,7 @@ const fixtures = new Map<string, Promise<Uint8Array>>()
 function fixture(name: string): Promise<Uint8Array> {
   if (!fixtures.has(name)) {
     fixtures.set(name, name === 'Report.docx' ? buildDocx(lines(220))
-      : name === 'Hundred.docx' ? buildDocx(lines(4400, 'Row'))
+      : name === 'Hundred.docx' ? buildDocx(lines(4900, 'Row'))
         : name === 'Deck.pptx' ? buildPptx([{ off: ['914400', '914400'], ext: ['7315200', '1828800'], paragraphs: [{ runs: [{ text: 'Slide text for the restyle test' }] }] }])
           : Promise.reject(new Error(`no fixture ${name}`)))
   }
@@ -265,7 +265,7 @@ test.describe('compact 375x667, fine pointer, 3-digit page count (Review Focus 2
     expect(m.clientWidth).toBe(375)
     // Task 3 Step 0 measured the base commit a95a81f0 at `1 / 103`, 250%: scrollWidth 375.
     expect(m.scrollWidth).toBeLessThanOrEqual(375)
-    expect(m.buttons.map((b) => b.name)).toEqual(['Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
+    expect(m.buttons.map((b) => b.name)).toEqual(['Appearance', 'Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
     for (const b of m.buttons) {
       expect(b.left, b.name!).toBeGreaterThanOrEqual(0)
       expect(b.right, b.name!).toBeLessThanOrEqual(375)

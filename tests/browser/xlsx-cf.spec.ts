@@ -566,8 +566,9 @@ test('Stage 2 print capture produces canvas with scale fill', async ({ context }
 })
 
 // Stage 3 (Task 23): the published evidence paints data bars. The Excel-resaved lengths case draws its bars in
-// FF0000FF; column C is the explicit 0/100 min/max bar (values 0, 25, 50, 75, 100), column E the num 20/80 bar, whose
-// capability is non-discriminating and so stays withheld (announced as unavailable, painting nothing).
+// FF0000FF; column C is the explicit 0/100 min/max bar (values 0, 25, 50, 75, 100), column E the num 20/80 bar (published
+// with bar:bounds-num from stage3-bar-bounds-num), column F the percent 25/75 bar, whose capability is non-discriminating
+// (bar:bounds-percent) and so stays withheld (announced as unavailable, painting nothing).
 const BARS = 'stage3-bar-lengths'
 const BLUE_TOL = 32
 const countBlue = (img: Img): number => countColor(img, 0, 0, img.width, img.height, 0, 0, 0xff, BLUE_TOL)
@@ -607,9 +608,10 @@ test('Stage 3 data bars paint and announce on every leg, and legs agree (Task 23
         // The bar descriptor (Ruling S3-P): a fixed label and the value's position in the range.
         await expect(cell(page, 'C6'), `${leg.name}: C6 announces its bar`).toContainText('Data bar, 100% of range', { timeout: 30_000 })
         await expect(cell(page, 'C3'), `${leg.name}: C3 announces its bar`).toContainText('Data bar, 25% of range', { timeout: 30_000 })
+        await expect(cell(page, 'E3'), `${leg.name}: E3 announces 35 between its num bounds 20 and 80`).toContainText('Data bar, 25% of range', { timeout: 30_000 })
         // A bar whose capability is not verified is announced as unavailable, never as a bar.
-        await expect(cell(page, 'E3'), `${leg.name}: E3 withholds`).toContainText('Conditional formatting unavailable', { timeout: 30_000 })
-        await expect(cell(page, 'E3')).not.toContainText('Data bar')
+        await expect(cell(page, 'F3'), `${leg.name}: F3 withholds`).toContainText('Conditional formatting unavailable', { timeout: 30_000 })
+        await expect(cell(page, 'F3')).not.toContainText('Data bar')
         await expect(page.getByRole('alert'), `${leg.name}: no error alert`).toHaveCount(0)
         const grid = await settledBarGrid(page, 2000)
         expect(countBlue(grid), `${leg.name}: bar pixels paint`).toBeGreaterThan(2000)
@@ -759,9 +761,10 @@ test('the forced-paged view announces its painted bars (Ruling S3-A11Y-PAGED)', 
     expect(countBlue(await settledBarGrid(page, 2000)), 'the bars paint').toBeGreaterThan(2000)
     await expect(cell(page, 'C6'), 'C6 announces its painted bar').toContainText('Data bar, 100% of range', { timeout: 15_000 })
     await expect(cell(page, 'C3'), 'C3 announces its value position').toContainText('Data bar, 25% of range', { timeout: 15_000 })
-    // The withheld (unverified num 20/80) bar still announces unavailable, never a bar.
-    await expect(cell(page, 'E3')).toContainText('Conditional formatting unavailable', { timeout: 15_000 })
-    await expect(cell(page, 'E3')).not.toContainText('Data bar')
+    await expect(cell(page, 'E3'), 'E3 announces 35 between its num bounds 20 and 80').toContainText('Data bar, 25% of range', { timeout: 15_000 })
+    // The withheld (unverified percent 25/75) bar still announces unavailable, never a bar.
+    await expect(cell(page, 'F3')).toContainText('Conditional formatting unavailable', { timeout: 15_000 })
+    await expect(cell(page, 'F3')).not.toContainText('Data bar')
   } finally {
     await page.close()
   }
@@ -1542,9 +1545,15 @@ test('Stage 5 formula rules paint and announce at the six zoom/DPR pairs on ever
  * never reaches a dedicated worker (init scripts and clock installation do not run in a worker realm), so the worker and
  * forced-paged legs cannot be put on a faked midnight here: their tick is covered by the mounted tests of Task 38
  * (tests/xlsx-cf-live.test.tsx, the remote-cache clock-fact tests). stage5-clock-today holds `=A2=TODAY()` over B2:B10,
- * with A4 and A9 on the anchor day: before the anchor day's midnight they do not match, after it they do.
+ * with A3 and A10 on the day the workbook is opened and A4 and A9 on the next. What Excel shows in a workbook left open
+ * across midnight is unmeasured (`clock:across-midnight`, src/xlsx/cf/midnight.ts), so from midnight until a reload the
+ * rule is withheld on every cell: the matches of the old day lose their fill and those of the new day gain none. B11 has a
+ * rule that reads no clock and keeps its fill.
  */
-test('Stage 5 midnight tick repaints TODAY() rules on the resident leg (injected browser clock)', async ({ browser }) => {
+const OPENED_DAY = ['B3', 'B10'] as const
+const NEXT_DAY = ['B4', 'B9'] as const
+const allFilled = async (page: Page, refs: readonly string[]): Promise<boolean[]> => Promise.all(refs.map(ref => cellFilled(page, ref)))
+test('Stage 5 midnight tick withholds TODAY() rules and repaints on the resident leg (injected browser clock)', async ({ browser }) => {
   const id = 'stage5-clock-today'
   const bytes = readFileSync(`${CF_FIXTURES}${id}.xlsx`)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, timezoneId: 'Asia/Taipei' })
@@ -1557,16 +1566,15 @@ test('Stage 5 midnight tick repaints TODAY() rules on the resident leg (injected
       await page.clock.install({ time: new Date('2026-11-17T23:58:00+08:00') })
       await openCf(page, `${id}-midnight`, bytes, LEGS[0]!)
       await page.clock.pauseAt(new Date('2026-11-17T23:59:30+08:00'))
-      const applied = async (ref: string): Promise<boolean> => /Conditional formatting applied/.test((await namesOf(page, [ref]))[0] ?? '')
-      await expect.poll(async () => (await namesOf(page, ['B2']))[0] ?? '', { timeout: 30_000, message: 'the grid announces' }).toMatch(/B2, value/)
-      expect(await applied('B4'), 'before midnight: the anchor-day cell is not today').toBe(false)
-      expect(await applied('B9'), 'before midnight: the anchor-day cell is not today').toBe(false)
-      // R3: the canvas, not only the announcement: B4/B9 unfilled before midnight, filled after it.
-      expect(await cellFilled(page, 'B4'), 'before midnight: B4 unfilled on the canvas').toBe(false)
-      expect(await cellFilled(page, 'B9'), 'before midnight: B9 unfilled on the canvas').toBe(false)
+      const applied = 'Conditional formatting applied', unavailable = 'Conditional formatting unavailable'
+      for (const ref of [...OPENED_DAY, 'B11']) await expect(cell(page, ref), `before midnight: ${ref} matches`).toContainText(applied, { timeout: 30_000 })
+      for (const ref of NEXT_DAY) await expect(cell(page, ref), `before midnight: ${ref} is not today`).not.toContainText('Conditional formatting')
+      // R3: the canvas, not only the announcement: B3/B10 filled before midnight, unfilled after it.
+      await expect.poll(() => allFilled(page, [...OPENED_DAY, ...NEXT_DAY, 'B11']), { timeout: 30_000, message: 'before midnight: the canvas' }).toEqual([true, true, false, false, true])
       await midnightTick(page)
-      await expect.poll(async () => (await applied('B4')) && (await applied('B9')), { timeout: 30_000, message: 'after midnight: the anchor-day cells match TODAY()' }).toBe(true)
-      await expect.poll(async () => (await cellFilled(page, 'B4')) && (await cellFilled(page, 'B9')), { timeout: 30_000, message: 'after midnight: the canvas repaints B4/B9' }).toBe(true)
+      for (const ref of [...OPENED_DAY, ...NEXT_DAY]) await expect(cell(page, ref), `after midnight: ${ref} is withheld`).toContainText(unavailable, { timeout: 30_000 })
+      await expect(cell(page, 'B11'), 'after midnight: a rule that reads no clock still applies').toContainText(applied)
+      await expect.poll(() => allFilled(page, [...OPENED_DAY, ...NEXT_DAY, 'B11']), { timeout: 30_000, message: 'after midnight: the canvas repaints' }).toEqual([false, false, false, false, true])
       await expect(page.getByRole('alert')).toHaveCount(0)
     } finally { await page.close() }
   } finally { await context.close() }
@@ -1589,8 +1597,7 @@ test('Stage 5 midnight pixel check catches a stale canvas (revert-check)', async
       await page.clock.install({ time: new Date('2026-11-17T23:58:00+08:00') })
       await openCf(page, `${id}-stale`, bytes, LEGS[0]!)
       await page.clock.pauseAt(new Date('2026-11-17T23:59:30+08:00'))
-      await expect.poll(async () => (await namesOf(page, ['B2']))[0] ?? '', { timeout: 30_000 }).toMatch(/B2, value/)
-      expect(await cellFilled(page, 'B4')).toBe(false)
+      await expect.poll(() => cellFilled(page, 'B3').catch(() => false), { timeout: 30_000, message: 'before midnight: B3 is filled' }).toBe(true)
       // Freeze the canvas: every 2D drawing and clearing call becomes a no-op from here on.
       await page.evaluate(() => {
         const proto = CanvasRenderingContext2D.prototype as unknown as Record<string, unknown>
@@ -1598,9 +1605,9 @@ test('Stage 5 midnight pixel check catches a stale canvas (revert-check)', async
       })
       await midnightTick(page)
       // The announcement moves on, the frozen canvas does not: the pixel check reports the stale frame.
-      await expect.poll(async () => /Conditional formatting applied/.test((await namesOf(page, ['B4']))[0] ?? ''), { timeout: 30_000 }).toBe(true)
+      await expect(cell(page, 'B3')).toContainText('Conditional formatting unavailable', { timeout: 30_000 })
       await page.waitForTimeout(1000)
-      expect(await cellFilled(page, 'B4'), 'a stale canvas is detected (B4 still unfilled)').toBe(false)
+      expect(await cellFilled(page, 'B3'), 'a stale canvas is detected (B3 still filled)').toBe(true)
     } finally { await page.close() }
   } finally { await context.close() }
 })

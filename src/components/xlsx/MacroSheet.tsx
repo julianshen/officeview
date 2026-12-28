@@ -117,6 +117,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const chosen = typeof selection === 'number' ? source?.choices[selection] : undefined
   const chain = typeof selection === 'object' ? selection : undefined
   const hasEdits = useMemo(() => source && [...overlay.values()].some(cell => !source.snapshot.hasFormula(cell)), [source, overlay])
+  const canCalculate = filter ? filter.sheet === cursor.sheet : hasEdits
   const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
   function reviewChain(mode: 'chain' | 'dependent' | 'batch') {
     if (!source || busy || state.current.current) return
@@ -188,7 +189,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
 
   async function run(event: MouseEvent<HTMLButtonElement>) {
     const live = state.current
-    if (!source || filter || busy || live.current) return
+    if (!source || (filter && !chain?.filtered) || busy || live.current) return
     const action = chain ? { chain } : chosen && invocation && chosen.name.toLowerCase() === invocation.name.toLowerCase()
       ? { chosen, invocation } : undefined
     if (!action) return
@@ -251,16 +252,16 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     <section aria-label="Manual Excel macros" style={{ padding: '6px 12px', maxHeight: '30vh', overflow: 'auto' }}>
       <strong>Experimental macros require confirmation.</strong> {doc.macros?.[0].signed ? 'Signature present, unverified.' : 'Unsigned.'}
       {!source && <button type="button" disabled={busy} onClick={() => void prepare()}>Choose a macro</button>}
-      {source && !filter && <>
-        <label> Procedure <select disabled={busy} value={typeof selection === 'number' ? selection : ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
+      {source && <>
+        {!filter && <label> Procedure <select disabled={busy} value={typeof selection === 'number' ? selection : ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
           <option value="">Choose a procedure or select a formula cell</option>
           {source.choices.map((choice, i) => choice.fn && choice.name.toLowerCase() !== formula?.name.toLowerCase() ? null :
             <option key={i} value={i}>{source.modules[choice.index].name}.{choice.name}</option>)}
-        </select></label>
-        {canReview && !chain && <button type="button" disabled={busy} onClick={() => reviewChain('chain')}>Review formula chain</button>}
-        {canReview && !chain && hasEdits && <button type="button" disabled={busy}
-          onClick={() => reviewChain('dependent')}>Review dependent formula</button>}
-        {hasEdits && selection === undefined && !busy && <div>
+        </select></label>}
+        {!filter && canReview && !chain && <button type="button" disabled={busy} onClick={() => reviewChain('chain')}>Review formula chain</button>}
+        {canReview && !chain && canCalculate && <button type="button" disabled={busy}
+          onClick={() => reviewChain('dependent')}>{filter ? 'Review filtered formula' : 'Review dependent formula'}</button>}
+        {canCalculate && selection === undefined && !busy && <div>
           <label>Dependent formulas on this sheet <input value={batch} maxLength={2048} placeholder="D2:F2, H2"
             onChange={e => setBatch(e.target.value)} /></label>
           <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('batch')}>Review batch</button>
@@ -290,14 +291,17 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
             {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>Read-only inputs: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
-          {chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :
+          {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows.
+            Hidden rows, blanks, saved text and Booleans are skipped. No VBA source is sent.
+            Clearing the filter restores earlier formula values and keeps procedure edits.</p> :
+          chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>}
           <p>One run, up to {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations, 100,000 steps, 16 MiB and 2 seconds.</p>
           {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>Edit batch</button>}
           <button type="button" disabled={busy} onClick={run}>{chain.dependent ? 'Recalculate once' : 'Calculate chain once'}</button>
         </div>}
-        {chosen && invocation && <div>
+        {!filter && chosen && invocation && <div>
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {source.modules[chosen.index].name}.{chosen.name}</p>
           <p>Runs source only. It may differ from compiled Office code. {invocation.cell
             ? 'Updates only ' + columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) + ' in this view.'
@@ -309,7 +313,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       </>}
       {busy && <button type="button" onClick={() => { stop(); setBusy(false); setStatus('Cancelled.') }}>Cancel</button>}
       {filter && <>
-        <p>Filtered <bdi>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Clear the filter to show all rows and keep edits.</p>
+        <p>Filtered <bdi>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Clear the filter to show all rows, keep procedure edits and discard filtered calculations.</p>
         <button type="button" disabled={busy} onClick={clearFilter}>Clear filter</button>
       </>}
       {(overlay.size > 0 || filter) && <>

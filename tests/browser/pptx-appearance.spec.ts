@@ -43,11 +43,13 @@ test.describe('slide appearance (spec 8, D2)', () => {
     expect(near(bottomRight, [0, 176, 80], 40), `bottom right ${bottomRight}`).toBe(true)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     // lo-tdf123684: a theme picture background (bgRef 1003) under the master's artwork, whose solid red
-    // rectangle sits at the top right of the slide; without enrichment the slide is blank white.
+    // rectangle sits at the top right of the slide; without enrichment the slide is blank white. The picture is
+    // black and white, recoloured by its a:duotone: PowerPoint's own frame has (9, 48, 62) at this corner
+    // (tests/fixtures/slideshow-refs/tdf123684/1-0-100.png), and an unrecoloured picture has black.
     await open(page, 'lo-tdf123684.pptx')
     const [backgroundCorner, masterRect] = await probe(page, [[0.01, 0.99], [0.885, 0.08]])
     expect(near(masterRect, [178, 22, 22], 40), `master rectangle ${masterRect}`).toBe(true)
-    expect(near(backgroundCorner, [0, 0, 0], 40), `picture background corner ${backgroundCorner}`).toBe(true)
+    expect(near(backgroundCorner, [9, 48, 62], 10), `picture background corner ${backgroundCorner}`).toBe(true)
   })
 
   test('print output includes the background (browser)', async ({ page }) => {

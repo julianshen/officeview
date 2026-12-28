@@ -8,7 +8,7 @@ import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterText, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -28,6 +28,7 @@ const LOOKUP = 1 << 30
 const AGGREGATE = SHEET_OP | LOOKUP, ARGC_BITS = 5
 const INDEX = AGGREGATE | CELLS, XLOOKUP = AGGREGATE | QUALIFIED
 const PRODUCT = AGGREGATE | CELLS | QUALIFIED
+const SUBTOTAL = AGGREGATE | ROWS | CELLS
 const ROUNDING = AGGREGATE | ROWS, SUMMARY = AGGREGATE | COLUMNS
 // Sort: three direction bits, a header bit and then the number of keys.
 const SORT = AGGREGATE | ROWS | COLUMNS, FILTER = AGGREGATE | CLEAR
@@ -370,6 +371,11 @@ export class Excel implements Adapter {
       argument(second)
       return flags | (name(step) === 'offset' ? OFFSET : RESIZE)
     }
+    // Only literal Range calls, table columns and captured Range locals
+    // can supply coordinates to these readers while a filter is active.
+    const fieldSource = (node: number) =>
+      (s.tag[node] === Tag.Member && name(node) === 'databodyrange' && !!literalCall(s.a[node], 'listcolumns')) ||
+      (s.tag[node] === Tag.Call && name(s.a[node]) === 'range') || reference(node) < 0
     const bindRange = (owner: number, node: number): number => {
       if (stepOf(node)) {
         if (node === owner) return bindStep(owner, node)
@@ -409,8 +415,7 @@ export class Excel implements Adapter {
       if (isEach && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member && name(s.a[id]) === 'specialcells') {
         const source = s.a[s.a[id]], arg = s.b[id]
         // No navigation or general expression evaluation on a filtered sheet.
-        const column = s.tag[source] === Tag.Member && name(source) === 'databodyrange' && literalCall(s.a[source], 'listcolumns')
-        if (!column && !(s.tag[source] === Tag.Call && name(s.a[source]) === 'range') && reference(source) >= 0) return 0
+        if (!fieldSource(source)) return 0
         if (!ungroupedName(arg) || name(arg) !== 'xlcelltypevisible' || s.next[arg]) return 0
         const flags = bindRange(id, source)
         if (!flags) return 0
@@ -466,6 +471,15 @@ export class Excel implements Adapter {
         argument(second)
         this.dest[id] = rounding
         return ROUNDING
+      }
+      if (fn === 'subtotal' && worksheetFunction(root)) {
+        const first = s.b[id], field = s.next[first]
+        if (s.tag[first] !== Tag.Number || !field || s.next[field]) return 0
+        const raw = s.raw(s.token[first]), code = Number(raw)
+        if (raw !== String(code) || !subtotalKind(code)) return 0
+        if (!fieldSource(field) || !rangeArgument(field, RECEIVER_FILTER)) return 0
+        this.dest[id] = code
+        return SUBTOTAL
       }
       const summary = summaryKinds.findIndex(each => each === fn)
       if (summary >= 0 || fn === 'sumproduct' || fn === 'sum') {
@@ -617,7 +631,7 @@ export class Excel implements Adapter {
       const result = worksheetRound(s, t, roundingKinds[this.dest[id]], value, v.number(slot + 1, t))
       return v.put(slot, Kind.Double, result, t)
     }
-    if (op === AGGREGATE || op === PRODUCT || op === SUMMARY) return this.aggregate(id, slot, t, op)
+    if (op === AGGREGATE || op === PRODUCT || op === SUMMARY || op === SUBTOTAL) return this.aggregate(id, slot, t, op)
     if (op === INDEX || op === XLOOKUP) return this.selectValue(op, this.dest[id], slot, t)
     if (op === SORT) return this.sort(this.dest[id], slot, t)
     if (op === FILTER) return this.hideRows(this.dest[id], slot, t)
@@ -706,7 +720,7 @@ export class Excel implements Adapter {
       }
     }
     if (!Number.isInteger(sheet) || sheet < 0 || sheet >= this.sheets) s.fail('Protection', 'worksheet', t)
-    // AutoFilter can resolve the same rectangle again. Never admit a
+    // AutoFilter and Subtotal can resolve a filtered rectangle. Never admit a
     // navigation step that reads cells just because its result is filtered.
     const filtering = this.receiver[id] === RECEIVER_FILTER && !(op & (END | FIND | REGION))
     const visible = !!(op & REF_RANGE) && this.source[id] > 0 && this.receiver[this.source[id]] === RECEIVER_VISIBLE
@@ -852,13 +866,15 @@ export class Excel implements Adapter {
   // the cells are read now, after every argument has been evaluated.
   private aggregate(id: number, slot: number, t: number, op: number) {
     const { s, v, target } = this, packed = this.dest[id]
-    const kind = aggregateKinds[packed >> ARGC_BITS], argc = packed & ((1 << ARGC_BITS) - 1)
+    const subtotal = op === SUBTOTAL ? subtotalKind(packed) : undefined
+    const kind = aggregateKinds[packed >> ARGC_BITS], argc = op === SUBTOTAL ? 1 : packed & ((1 << ARGC_BITS) - 1)
+    const filtered = op === SUBTOTAL && this.filter[0] === target[slot * 5] + 1
     // A bound range has no scalar value, so anything else here has no target.
     for (let arg = 0; arg < argc; arg++) {
       if (op === AGGREGATE && !aggregateRange(kind, arg)) continue
       if (v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
       // A later argument can call a helper that filtered this sheet.
-      this.unfiltered(target[(slot + arg) * 5], t)
+      if (!filtered) this.unfiltered(target[(slot + arg) * 5], t)
     }
     const cols = (arg: number) => target[(slot + arg) * 5 + 4] - target[(slot + arg) * 5 + 2] + 1
     const rows = (arg: number) => target[(slot + arg) * 5 + 3] - target[(slot + arg) * 5 + 1] + 1
@@ -866,12 +882,20 @@ export class Excel implements Adapter {
       const at = (slot + arg) * 5, width = cols(arg)
       const hit = this.locate(cellKey(target[at], target[at + 1] + Math.floor(index / width), target[at + 2] + index % width), t)
       if (this.flags[hit] === 3) s.fail('Unsupported', 'unavailable cell', t)
+      // A protected cell could itself be a nested subtotal. Its cached
+      // number does not establish that it belongs in the calculation.
+      if (subtotal && this.flags[hit] === 2) s.fail('Unsupported', 'subtotal input', t)
       if (this.formats[hit] & DATE_CELL)
-        s.fail('Unsupported', op === SUMMARY ? 'summary date' : op === PRODUCT ? 'product date' : 'aggregate type', t)
+        s.fail('Unsupported', op === SUMMARY || subtotal ? 'summary date' : op === PRODUCT ? 'product date' : 'aggregate type', t)
       return FIRST + hit
     }
-    if (op === SUMMARY) {
-      const result = summarize(s, t, summaryKinds[packed >> ARGC_BITS], argc, rows, cols, (i, j) => {
+    if (op === SUMMARY || subtotal) {
+      const start = slot * 5, row = target[start + 1], col = target[start + 2]
+      if (subtotal && (cols(0) !== 1 || (filtered && (row !== this.filter[1] + 2 ||
+          target[start + 3] !== this.filter[3] + 1 || col < this.filter[2] + 1 || col > this.filter[4] + 1))))
+        s.fail('Unsupported', 'subtotal range', t)
+      const result = summarize(s, t, subtotal ?? summaryKinds[packed >> ARGC_BITS], argc, rows, cols, (i, j) => {
+        if (filtered && this.hidden(row + j)) return undefined
         const at = cell(i, j), type = v.type[at]
         // Excel may coerce a newly entered string to a number or formula.
         // Only already-saved text is unambiguously safe to skip.

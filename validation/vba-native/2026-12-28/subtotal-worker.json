@@ -1,0 +1,17 @@
+{
+  "browser": "159.0.8154.113",
+  "workerSha256": "9f9bbf8ceca95fc75784f6c7d6d5d2ea23eebca37b403dced9074a79d8a0e772",
+  "manifestSha256": "733e47ad9e7fb2ff3442be4091afda35535b4ec76e41bd6a601a40df7abef27f",
+  "values": [
+    3.25,
+    3,
+    12.75,
+    -3,
+    9.75,
+    3.25,
+    3,
+    12.75,
+    -3,
+    9.75
+  ]
+}
