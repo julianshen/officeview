@@ -127,12 +127,12 @@ test.describe('shared viewer controls: geometry (spec §513, AC-A11Y-02)', () =>
       const plain = input.cloneNode() as HTMLInputElement
       plain.style.cssText = 'position: absolute; width: auto'
       input.after(plain)
-      const { fontSize, letterSpacing, paddingLeft, paddingRight } = getComputedStyle(input)
-      const measured = { now: input.getBoundingClientRect().width, plain: plain.getBoundingClientRect().width, style: { fontSize, letterSpacing, paddingLeft, paddingRight } }
+      const { fontFamily, fontWeight, fontSize, letterSpacing, paddingLeft, paddingRight } = getComputedStyle(input)
+      const measured = { now: input.getBoundingClientRect().width, plain: plain.getBoundingClientRect().width, style: { fontFamily, fontWeight, fontSize, letterSpacing, paddingLeft, paddingRight } }
       plain.remove()
       return measured
     })
-    expect(field.style).toEqual({ fontSize: '13px', letterSpacing: 'normal', paddingLeft: '8px', paddingRight: '8px' })
+    expect(field.style).toEqual({ fontFamily: 'Roboto, "Noto Sans TC", system-ui, sans-serif', fontWeight: '400', fontSize: '13px', letterSpacing: 'normal', paddingLeft: '8px', paddingRight: '8px' })
     expect(Math.abs(field.now - Math.min(180, field.plain)), `field ${field.now}, a plain field ${field.plain}`).toBeLessThanOrEqual(0.5)
     // the paged viewer's Find row is the same SearchBar, inline in its toolbar
     const paged = await boxes(page, 'paged', ['Search document', 'Previous match', 'Next match'])

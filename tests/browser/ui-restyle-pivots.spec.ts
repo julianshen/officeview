@@ -693,9 +693,9 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
    * The controls are drawn on a coarse pointer as on a fine one: the hit area is invisible. The pixels are compared on
    * the coarse page itself, with and without its coarse-pointer rules, because its grid headers are taller and Chromium
    * on Linux antialiases the same control differently on another page. Without those rules, every computed style of the
-   * controls must be the fine page's, along with their size and subpixel offset.
+   * controls must be the fine page's, along with their text, size and subpixel offset and what their ancestors do to them.
    */
-  async function sameDrawing(page: Page, file: string, layer: string, names: string[]): Promise<void> {
+  async function sameDrawing(page: Page, file: string, layer: string, names: string[], enabledByHand: string[] = []): Promise<void> {
     const clips = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, [labels, drawnSrc]) => {
       const drawn = new Function(`return ${drawnSrc}`)() as (control: Element) => Box
       return labels.map(label => {
@@ -704,15 +704,22 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
       })
     }, [names, drawnBox.toString()] as const)
     /** Every computed style of the controls, their pseudo-elements and the box drawn behind them, but for the distance
-     * to the pane's bottom edge: the pane is shorter on a coarse pointer. */
-    const looks = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, labels) => labels.map(label => {
-      const control = root.querySelector(`[aria-label="${label}"]`)!, behind = control.previousElementSibling
-      const parts = [control, ...control.querySelectorAll('*'), ...(behind?.matches('[data-ov-paper-box]') ? [behind] : [])]
-      return parts.map(part => ['', '::before', '::after'].map(pseudo => {
-        const computed = getComputedStyle(part, pseudo)
-        return Object.fromEntries([...computed].filter(property => property !== 'bottom' && property !== 'inset-block-end').map(property => [property, computed.getPropertyValue(property)]))
-      }))
-    }), names)
+     * to the pane's bottom edge: the pane is shorter on a coarse pointer. Then their text, and the ancestors' effects. */
+    const looks = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, labels) => {
+      const effects: string[] = []
+      for (let node: Element | null = root; node; node = node.parentElement) {
+        const { opacity, filter, transform, mixBlendMode, visibility } = getComputedStyle(node)
+        effects.push([opacity, filter, transform, mixBlendMode, visibility].join(' '))
+      }
+      return { effects, controls: labels.map(label => {
+        const control = root.querySelector(`[aria-label="${label}"]`)!, behind = control.previousElementSibling
+        const parts = [control, ...control.querySelectorAll('*'), ...(behind?.matches('[data-ov-paper-box]') ? [behind] : [])]
+        return { text: control.textContent, styles: parts.map(part => ['', '::before', '::after'].map(pseudo => {
+          const computed = getComputedStyle(part, pseudo)
+          return Object.fromEntries([...computed].filter(property => property !== 'bottom' && property !== 'inset-block-end').map(property => [property, computed.getPropertyValue(property)]))
+        })) }
+      }) }
+    }, names)
     const coarseClips = await clips(page)
     let fineLooks: Awaited<ReturnType<typeof looks>>
     // hasTouch: false explicitly: a context opened beside a touch one otherwise matches pointer: coarse in Chromium.
@@ -720,8 +727,7 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     try {
       const other = await fine.newPage()
       await openOn(other, file, layer, 'fine')
-      // A control the test enabled by hand is enabled here too.
-      for (const name of names) if (await page.getByLabel(name, { exact: true }).isEnabled()) await other.getByLabel(name, { exact: true }).evaluate(node => node.removeAttribute('disabled'))
+      for (const name of enabledByHand) await other.getByLabel(name, { exact: true }).evaluate(node => node.removeAttribute('disabled'))
       fineLooks = await looks(other)
       const fineClips = await clips(other)
       for (const [i, name] of names.entries()) {
@@ -812,7 +818,7 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     await level.blur()
     expect(await style(box, 'outline-style'), 'no ring once focus leaves').toBe('none')
     // Last: it takes the coarse-pointer rules off the page.
-    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'])
+    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'], ['Clear timeline selection'])
   })
 
   test('zoomed far out, the timeline\'s header hit areas stop above the periods (PR #134 review)', async ({ page }) => {

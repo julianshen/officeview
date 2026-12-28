@@ -18,6 +18,7 @@ describe('the CI split of the viewer browser suite', () => {
 
   test('the workflow runs every shard of the count it asks for', () => {
     expect(shards).toEqual(shards.map((_, i) => i + 1))
+    expect(job).not.toMatch(/^\s*(exclude|include):/m)
     expect(job).toContain(`run: bun scripts/browser-test-shard.ts \${{ matrix.shard }} ${shards.length} `)
     expect(job).toContain(`(shard \${{ matrix.shard }}/${shards.length})`)
   })
