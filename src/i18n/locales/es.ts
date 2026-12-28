@@ -528,5 +528,16 @@ const messages: ViewerMessages = {
   'sheet.stepSorting': ({ n, total }, f) => `Ordenando la vista: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepFiltering': ({ n, total }, f) => `Filtrando la vista: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepApplying': ({ n, total }, f) => `Aplicando: ${f.num(n)} / ${f.num(total)}`,
+  'sheet.cfWithheld': 'Formato condicional no disponible',
+  'sheet.cfApplied': 'Formato condicional aplicado',
+  'sheet.cfAppliedTo': ({ parts }) => `Formato condicional aplicado: ${parts.join(', ')}`,
+  'sheet.cfNumber': 'formato de número',
+  'sheet.cfFill': 'relleno',
+  'sheet.cfFont': 'fuente',
+  'sheet.cfBorder': 'borde',
+  'sheet.cfBar': ({ share }, f) => `Barra de datos: ${f.percent(share / 100)} del rango`,
+  'sheet.cfIcon': ({ n, total }, f) => `Icono ${f.num(n)} de ${f.num(total)}`,
+  'sheet.cfBarIcon': ({ share, n, total }, f) => `Barra de datos: ${f.percent(share / 100)} del rango, icono ${f.num(n)} de ${f.num(total)}`,
+  'sheet.cfScale': ({ share }, f) => `Escala de colores: ${f.percent(share / 100)} del rango`,
 }
 export default messages

@@ -528,5 +528,16 @@ const messages: ViewerMessages = {
   'sheet.stepSorting': ({ n, total }, f) => `보기 정렬 중: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepFiltering': ({ n, total }, f) => `보기 필터링 중: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepApplying': ({ n, total }, f) => `적용 중: ${f.num(n)} / ${f.num(total)}`,
+  'sheet.cfWithheld': '조건부 서식을 사용할 수 없음',
+  'sheet.cfApplied': '조건부 서식 적용됨',
+  'sheet.cfAppliedTo': ({ parts }) => `조건부 서식 적용됨: ${parts.join(', ')}`,
+  'sheet.cfNumber': '표시 형식',
+  'sheet.cfFill': '채우기',
+  'sheet.cfFont': '글꼴',
+  'sheet.cfBorder': '테두리',
+  'sheet.cfBar': ({ share }, f) => `데이터 막대: 범위의 ${f.percent(share / 100)}`,
+  'sheet.cfIcon': ({ n, total }, f) => `아이콘 ${f.num(n)}/${f.num(total)}`,
+  'sheet.cfBarIcon': ({ share, n, total }, f) => `데이터 막대: 범위의 ${f.percent(share / 100)}, 아이콘 ${f.num(n)}/${f.num(total)}`,
+  'sheet.cfScale': ({ share }, f) => `색조: 범위의 ${f.percent(share / 100)}`,
 }
 export default messages

@@ -235,4 +235,9 @@ export const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
   'sheet.stepSorting': { n: 3, total: 14 },
   'sheet.stepFiltering': { n: 3, total: 14 },
   'sheet.stepApplying': { n: 3, total: 14 },
+  'sheet.cfAppliedTo': { parts: ["FILL", "FONT"] },
+  'sheet.cfBar': { share: 72 },
+  'sheet.cfIcon': { n: 3, total: 14 },
+  'sheet.cfBarIcon': { share: 72, n: 2, total: 14 },
+  'sheet.cfScale': { share: 72 },
 }

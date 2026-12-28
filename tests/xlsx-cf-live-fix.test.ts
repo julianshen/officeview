@@ -1,3 +1,4 @@
+import { heard } from './helpers/cf-words'
 import { expect, it } from 'vitest'
 import { prepareCfWireScope, prepareCfTextScope } from '../src/xlsx/cf/text'
 import { storeCfSource } from '../src/xlsx/cf/render'
@@ -16,7 +17,7 @@ it('wire scope synchronously withdraws on structure change or close',async()=>{
  expect(scope!.effectiveStyle(2,2,undefined)?.fillColor).toBeDefined()
  current=false
  expect(scope!.effectiveStyle(2,2,undefined)).toBeUndefined()
- expect(scope!.describe(2,2)).toBeUndefined();scope!.dispose()
+ expect(heard(scope!.describe(2,2))).toBeUndefined();scope!.dispose()
 })
 it('importing bounds cannot certify a prefix as a complete statistics range',async()=>{
  const store={stamp:{docId:'t',sheetId:'1',valueGen:1},completeness:'loading',extent:{},readRows:async()=>{throw Error('must not read')}} as unknown as SourceStore

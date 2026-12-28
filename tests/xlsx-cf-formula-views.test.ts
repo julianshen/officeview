@@ -478,7 +478,7 @@ describe('formula cfvo bounds announce and paint the same on every scope, forced
         expect(tokens(forced.scope)).toEqual(tokens(text))
         const all = tokens(text, o => o.desc ?? '-').join('\n')
         expect(all, 'a formula-bounded bar announces its position').toMatch(/B8:cf:dataBar\|Data bar, 100% of range/)
-        expect(all, 'a formula-bounded scale announces its position').toMatch(/C8:cf:colorScale\|Colour scale, 100% of range/)
+        expect(all, 'a formula-bounded scale announces its position').toMatch(/C8:cf:colorScale\|Color scale, 100% of range/)
         // The icon's bucket comes from the formula threshold on the wire the forced-paged leg reads (D2 = 0, D5 = 40 under $F$1 = 50;
         // D8 = 100 above it). Whether its frame paints is the icon host tests' business (S4-ROW-EXACT, glyph table): here every
         // scope agrees on it, which the equalities above pin.

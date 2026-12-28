@@ -5,6 +5,7 @@
  * painter's own withholds: merged hosts, paint gates, `barWithheld`) and it carries no `valueFraction` (lo = hi, owner
  * ruling Q1). A ready service outcome alone never counts.
  */
+import { heard } from './helpers/cf-words'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -21,14 +22,14 @@ const Q1_BAR: CfBarDescriptor = { ruleId: 0, axisFraction: 0, startFraction: 0, 
 
 async function degenerateScope() {
   const doc = await parseXlsx(await OfficePackage.load(new Uint8Array(readFileSync(join(REPO_ROOT, 'tests/fixtures/xlsx-cf/stage3-bar-degenerate.xlsx')))))
-  return prepareCfTextScope(doc.sheets[0]! as never, { rects: [{ r0: 0, r1: 12, c0: 0, c1: 8 }], signal: new AbortController().signal, locale: 'en-US', budget: budget as never })
+  return prepareCfTextScope(doc.sheets[0]! as never, { rects: [{ r0: 0, r1: 12, c0: 0, c1: 8 }], signal: new AbortController().signal, budget: budget as never })
 }
 
 describe('cf-compare interactive: a descriptor-less bar is applied only where the presentation path paints it', () => {
   it('stage3-bar-degenerate B2 (the Q1 bar, lo = hi) is painted by the text scope and counts', async () => {
     const scope = (await degenerateScope())!
     try {
-      expect(scope.describe(1, 1)).toBeUndefined()
+      expect(heard(scope.describe(1, 1))).toBeUndefined()
       expect(q1BarPainted(scope, 1, 1)).toBe(true)
       // A painted bar WITH a value position (D3, inverted bounds are withheld; use the non-degenerate G column) never needs it.
       expect(q1BarPainted(scope, 2, 6)).toBe(false)

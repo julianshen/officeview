@@ -3,6 +3,8 @@ import { sheet } from '../../i18n/en/sheet'
 import { sheetErrorId } from '../../i18n/sheetErrors'
 import { EN, say } from '../../i18n/say'
 import type { T, TextRef, TextSource } from '../../i18n/types'
+import type { CfFacts } from '../../xlsx/cf/describe'
+import { CF_LIMITS } from '../../xlsx/cf/limits'
 import type { OperationRefusal, TypedCondition } from '../../xlsx/view/contracts'
 import { boundedSelectionText, type CellPlace, type SelectionNews } from '../../xlsx/view/selection'
 import type { ControlProgress, ControlResult, ControlSnapshot } from './controlsClient'
@@ -87,6 +89,22 @@ const STEPS = {
 } as const
 /** How far a sort or a filter has come. */
 export const progressNotice = ({ step, completed: n, total }: ControlProgress): SheetNotice => ({ id: STEPS[step], line: (t) => t(STEPS[step], { n, total }) })
+
+const CF_PARTS = { number: 'sheet.cfNumber', fill: 'sheet.cfFill', font: 'sheet.cfFont', border: 'sheet.cfBorder' } as const
+/** What a conditional format does to a cell, in at most `CF_LIMITS.descriptorUnits`: a bar without its icon when both are too long, else only that a format applies. */
+export function cfText(t: T<typeof sheet>, facts: CfFacts): string {
+  if (facts.kind === 'unavailable') return t('sheet.cfWithheld')
+  const candidates: string[] = []
+  if (facts.kind === 'formats') candidates.push(t('sheet.cfAppliedTo', { parts: facts.parts.map((part) => t(CF_PARTS[part])) }))
+  else {
+    const { bar, scale, icon } = facts
+    if (bar !== undefined && icon) candidates.push(t('sheet.cfBarIcon', { share: bar, n: icon.at, total: icon.of }))
+    if (bar !== undefined) candidates.push(t('sheet.cfBar', { share: bar }))
+    else if (icon) candidates.push(t('sheet.cfIcon', { n: icon.at, total: icon.of }))
+    if (scale !== undefined) candidates.push(t('sheet.cfScale', { share: scale }))
+  }
+  return candidates.find((text) => text.length <= CF_LIMITS.descriptorUnits) ?? t('sheet.cfApplied')
+}
 
 /** One column or row, by the name its header shows. */
 export interface AxisLine { column: boolean; name: string }

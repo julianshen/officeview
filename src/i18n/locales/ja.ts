@@ -528,5 +528,16 @@ const messages: ViewerMessages = {
   'sheet.stepSorting': ({ n, total }, f) => `表示を並べ替え中: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepFiltering': ({ n, total }, f) => `表示をフィルター中: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepApplying': ({ n, total }, f) => `適用中: ${f.num(n)} / ${f.num(total)}`,
+  'sheet.cfWithheld': '条件付き書式を利用できません',
+  'sheet.cfApplied': '条件付き書式を適用済み',
+  'sheet.cfAppliedTo': ({ parts }) => `条件付き書式を適用済み: ${parts.join('、')}`,
+  'sheet.cfNumber': '表示形式',
+  'sheet.cfFill': '塗りつぶし',
+  'sheet.cfFont': 'フォント',
+  'sheet.cfBorder': '罫線',
+  'sheet.cfBar': ({ share }, f) => `データ バー: 範囲の ${f.percent(share / 100)}`,
+  'sheet.cfIcon': ({ n, total }, f) => `アイコン ${f.num(n)}/${f.num(total)}`,
+  'sheet.cfBarIcon': ({ share, n, total }, f) => `データ バー: 範囲の ${f.percent(share / 100)}、アイコン ${f.num(n)}/${f.num(total)}`,
+  'sheet.cfScale': ({ share }, f) => `カラー スケール: 範囲の ${f.percent(share / 100)}`,
 }
 export default messages

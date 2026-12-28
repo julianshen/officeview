@@ -1450,7 +1450,6 @@ export async function pressureWholeColumn(): Promise<PressureSample> {
     scope = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 1048575, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
   } catch (error) {
@@ -1503,7 +1502,6 @@ export async function pressureSharedRules(): Promise<PressureSample> {
   const scope = await prepareCfTextScope(sheet, {
     rects: [{ r0: 0, r1: 99, c0: 0, c1: 0 }],
     signal: new AbortController().signal,
-    locale: 'en-US',
     budget,
   })
   const admitted = scope !== undefined
@@ -1563,7 +1561,6 @@ export async function pressureDistinctRanges(): Promise<PressureSample> {
     const scope = await prepareCfTextScope(sheet, {
       rects: Array.from({ length: 10 }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })),
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
     if (scope === undefined) throw new Error('small distinct-range batch must admit')
@@ -1588,7 +1585,6 @@ export async function pressureDistinctRanges(): Promise<PressureSample> {
     scope = await prepareCfTextScope(sheet, {
       rects: Array.from({ length: N }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })),
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
   } catch (error) {
@@ -1615,7 +1611,6 @@ export async function pressureRefusedSheet(): Promise<PressureSample> {
     scope = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 0, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
   } catch (error) {
@@ -1747,7 +1742,6 @@ export async function pressureRefusedPercentileWithMinMax(): Promise<PressureSam
       { r0: 0, r1: 9, c0: 1, c1: 1 },
     ],
     signal: new AbortController().signal,
-    locale: 'en-US',
     budget,
   })
   if (scope === undefined) throw new Error('scope must admit')
@@ -1755,12 +1749,12 @@ export async function pressureRefusedPercentileWithMinMax(): Promise<PressureSam
   let renderedCells = 0
   for (let row = 0; row < 10; row++) {
     const descA = scope.describe(row, 0)
-    if (descA !== undefined && descA.text !== 'Conditional formatting unavailable') {
+    if (descA !== undefined && descA.key !== 'cf-unavailable') {
       renderedCells++
     }
     const descB = scope.describe(row, 1)
-    if (descB?.text !== 'Conditional formatting unavailable') {
-      throw new Error(`percentile cell B${row + 1} must withhold as unavailable, got ${descB?.text}`)
+    if (descB?.key !== 'cf-unavailable') {
+      throw new Error(`percentile cell B${row + 1} must withhold as unavailable, got ${descB?.key}`)
     }
   }
   const peakBytes = peak()
@@ -1806,7 +1800,6 @@ export async function pressureScaleWholeColumnExtents(): Promise<PressureSample>
   const scope = await prepareCfTextScope(sheet, {
     rects: [{ r0: 0, r1: dataRows - 1, c0: 0, c1: 0 }],
     signal: new AbortController().signal,
-    locale: 'en-US',
     budget,
   })
   if (scope === undefined) throw new Error('scope must admit')
@@ -1814,7 +1807,7 @@ export async function pressureScaleWholeColumnExtents(): Promise<PressureSample>
   let renderedCells = 0
   for (let r = 0; r < dataRows; r++) {
     const desc = scope.describe(r, 0)
-    if (desc !== undefined && desc.text !== 'Conditional formatting unavailable') renderedCells++
+    if (desc !== undefined && desc.key !== 'cf-unavailable') renderedCells++
   }
   const peakBytes = peak()
   scope.dispose()
@@ -1861,8 +1854,8 @@ export const barRule = (priority: number, range: { firstRow: number; lastRow: nu
 })
 
 /** Whether a resident scope announces a painted data bar at the cell (Ruling S3-P label). */
-const announcesBar = (scope: { describe(row: number, col: number): { text: string } | undefined }, row: number, col: number): boolean =>
-  scope.describe(row, col)?.text.startsWith('Data bar') === true
+const announcesBar = (scope: { describe(row: number, col: number): { key: string } | undefined }, row: number, col: number): boolean =>
+  scope.describe(row, col)?.key.startsWith('cf:dataBar') === true
 
 /** Wrap sheet cells to count EVERY read of a cell's value (not distinct cells): a scan repeated per rule multiplies it. */
 export function countingValueReads(sheet: XlsxSheet): { sheet: XlsxSheet; reads: () => number } {
@@ -1917,7 +1910,7 @@ export async function pressureBar1MRowSharedScan(): Promise<PressureSample & { s
   const { budget, net, peak } = createTrackingBudget()
   let estimatorRefusedAll = false
   try {
-    await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: 99, c0: 0, c1: 0 }], signal: new AbortController().signal, locale: 'en-US', budget })
+    await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: 99, c0: 0, c1: 0 }], signal: new AbortController().signal, budget })
   } catch (error) {
     if (!(error instanceof PackageError) || error.code !== 'resource-limit') throw error
     estimatorRefusedAll = true
@@ -1927,7 +1920,6 @@ export async function pressureBar1MRowSharedScan(): Promise<PressureSample & { s
   const scope = await prepareCfTextScope(sheet, {
     rects: [{ r0: 0, r1: rows - 1, c0: 0, c1: 0 }],
     signal: new AbortController().signal,
-    locale: 'en-US',
     budget,
   })
   const valueReads = reads()
@@ -1970,7 +1962,6 @@ export async function pressureRefusedPercentileBarWithMinMax(): Promise<Pressure
   const scope = await prepareCfTextScope(sheet, {
     rects: [{ r0: 0, r1: 9, c0: 0, c1: 0 }, { r0: 0, r1: 9, c0: 1, c1: 1 }],
     signal: new AbortController().signal,
-    locale: 'en-US',
     budget,
   })
   if (scope === undefined) throw new Error('scope must admit')
@@ -1978,8 +1969,8 @@ export async function pressureRefusedPercentileBarWithMinMax(): Promise<Pressure
   let painted = 0
   for (let row = 0; row < 10; row++) {
     if (announcesBar(scope, row, 0)) painted++
-    const b = scope.describe(row, 1)?.text
-    if (b !== 'Conditional formatting unavailable') throw new Error(`percentile bar B${row + 1} must withhold as unavailable, got ${b}`)
+    const b = scope.describe(row, 1)?.key
+    if (b !== 'cf-unavailable') throw new Error(`percentile bar B${row + 1} must withhold as unavailable, got ${b}`)
     if (scope.barAt?.(row, 1) !== undefined) throw new Error(`percentile bar B${row + 1} must not report a bar`)
   }
   const peakBytes = peak()
@@ -2006,7 +1997,6 @@ export async function pressureBarWholeColumnExtents(): Promise<PressureSample> {
   const scope = await prepareCfTextScope(sheet, {
     rects: [{ r0: 0, r1: dataRows - 1, c0: 0, c1: 0 }],
     signal: new AbortController().signal,
-    locale: 'en-US',
     budget,
   })
   if (scope === undefined) throw new Error('scope must admit')
@@ -2031,7 +2021,7 @@ export async function pressureBarDistinctRanges(): Promise<PressureSample> {
   const { sheet, visits } = countingSheetCells(inner)
   {
     const { budget, net, peak } = createTrackingBudget()
-    const scope = await prepareCfTextScope(sheet, { rects: Array.from({ length: 10 }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })), signal: new AbortController().signal, locale: 'en-US', budget })
+    const scope = await prepareCfTextScope(sheet, { rects: Array.from({ length: 10 }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })), signal: new AbortController().signal, budget })
     if (scope === undefined) throw new Error('small distinct bar batch must admit')
     let painted = 0
     for (let row = 0; row < 10; row++) if (announcesBar(scope, row, 0)) painted++
@@ -2044,7 +2034,7 @@ export async function pressureBarDistinctRanges(): Promise<PressureSample> {
   const { budget, net, peak } = createTrackingBudget()
   let scope: Awaited<ReturnType<typeof prepareCfTextScope>> | undefined
   try {
-    scope = await prepareCfTextScope(sheet, { rects: Array.from({ length: N }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })), signal: new AbortController().signal, locale: 'en-US', budget })
+    scope = await prepareCfTextScope(sheet, { rects: Array.from({ length: N }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })), signal: new AbortController().signal, budget })
   } catch (error) {
     if (!(error instanceof PackageError) || error.code !== 'resource-limit') throw error
   }
@@ -2277,7 +2267,7 @@ export async function pressureIconDistinctRanges(): Promise<PressureSample> {
   const { budget, net, peak } = createTrackingBudget()
   let scope: Awaited<ReturnType<typeof prepareCfTextScope>> | undefined
   try {
-    scope = await prepareCfTextScope(sheet, { rects: Array.from({ length: N }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })), signal: new AbortController().signal, locale: 'en-US', budget })
+    scope = await prepareCfTextScope(sheet, { rects: Array.from({ length: N }, (_, i) => ({ r0: i, r1: i, c0: 0, c1: 0 })), signal: new AbortController().signal, budget })
   } catch (error) {
     if (!(error instanceof PackageError) || error.code !== 'resource-limit') throw error
   }

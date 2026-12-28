@@ -69,6 +69,7 @@ import { clipSheetArea, sheetCellsOf, viewerErrorOf } from '../controller/remote
 import { hubOf } from '../controller/sheetHub'
 import { SemanticPresentationCache, cfTextKeyFor, liveScopeFor, withCfDescription } from './formatPresentation'
 import { mainFormatBudget } from './mainFormatBudget'
+import type { CfFacts } from '../../xlsx/cf/describe'
 import type { EffectiveFormatScope, FormatBudget } from '../../xlsx/view/formatWorkspace'
 import { createObjectWorkbookSource } from '../../worker/viewerObjectSource'
 import { detectProfile } from '../../xlsx/storage/importSession'
@@ -98,7 +99,7 @@ import { SortDialog } from './SortDialog'
 import { createViewerControlResources, viewerControls, type ViewerControlResources, type ViewerControls } from './viewerControlsClient'
 import { streamControls, streamFilterPlaceholder } from './streamControls'
 import type { ControlSnapshot } from './controlsClient'
-import { errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, messageNotice, noticeText, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
+import { cfText as cfWords, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, messageNotice, noticeText, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
 import { copySelection, copySessionBudget } from '../../xlsx/view/copy'
 import { controls as controlWords } from '../../i18n/en/controls'
 import { core } from '../../i18n/en/core'
@@ -295,7 +296,7 @@ function sameFreeze(window: ScrollWindow['frozen'], authored: XlsxFrozenPane | u
  * No closure here captures a cache directly: a stale callback (or a retained
  * closure context) reaches at most the committed one through the owner.
  */
-export function useSemanticPresentations(sheet: XlsxSheet | undefined, valueGen: number, budget: FormatBudget, scope?: EffectiveFormatScope | undefined): (cell: XlsxCell, base?: XlsxCell['style']) => { text: string; state?: 'error'; description?: string } {
+export function useSemanticPresentations(sheet: XlsxSheet | undefined, valueGen: number, budget: FormatBudget, scope?: EffectiveFormatScope | undefined): (cell: XlsxCell, base?: XlsxCell['style']) => { text: string; state?: 'error'; description?: CfFacts } {
   const cache = useMemo(() => sheet ? new SemanticPresentationCache(sheet, budget) : null, [sheet, valueGen, budget])
   // The scope is read through a ref: a new preparation must not reset the cache.
   // Correctness across generations comes from the cache key (cfGen + effective
@@ -331,7 +332,7 @@ export function useSemanticPresentations(sheet: XlsxSheet | undefined, valueGen:
     const resolved = base ?? cell.style
     const style = current.effectiveStyle(cell.row, cell.col, resolved)
     const described = current.describe?.(cell.row, cell.col)
-    return cache.get(cell, { gen: current.gen, style, descriptorKey: described?.key, description: described?.text })
+    return cache.get(cell, { gen: current.gen, style, descriptorKey: described?.key, description: described?.facts })
   }
 }
 function documentIdOf(doc: object): string {
@@ -1435,7 +1436,6 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       store: source.store(sheet.sheetId ?? sheetIds[doc.sheets.findIndex(candidate => candidate.name === sheet.name)]!),
       workbook: source,
       signal: batchSignal,
-      locale: sheet.semantics?.locale ?? 'en-US',
       budget,
       evaluation: text.cfDocumentEvaluationOf(doc),
       ...(hosts ? { hosts } : {}),
@@ -1459,7 +1459,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       layoutHost: () => layoutHost(sheetEntry.sheet),
     }
   })
-  const prepareRemoteScope = async (sheetId: string, rects: readonly SourceRect[], batchSignal: AbortSignal, locale: string, budget: FormatBudget, base?: import('../../xlsx/tableStyles/regionLayer').RegionStyleLayer, onEmpty?: () => void, hosts?: import('../../xlsx/cf/text').CfFrameHostSource): Promise<EffectiveFormatScope | undefined> => {
+  const prepareRemoteScope = async (sheetId: string, rects: readonly SourceRect[], batchSignal: AbortSignal, budget: FormatBudget, base?: import('../../xlsx/tableStyles/regionLayer').RegionStyleLayer, onEmpty?: () => void, hosts?: import('../../xlsx/cf/text').CfFrameHostSource): Promise<EffectiveFormatScope | undefined> => {
     if (!remote || !rects.length || batchSignal.aborted) return undefined
     // A paged worker read that never settles (no failure, no notification)
     // must not hang the preparation forever. 15s covers slow healthy loads
@@ -1524,7 +1524,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       },
       rects,
       // Ruling S4-ROW-EXACT: the authored row heights the paged layout holds (pt), for the icon frame.
-      { locale, budget, current: live, identityOf: id => remote.identity(id).valueGen, retainDependencies: deps => remote.retainCfDependencies(sheetId, deps), base, onEmpty, ...(hosts ? { hosts } : {}), rowPtOf: text.cfRowPtOfOverrides(remote.layout(sheetId).rowOverrides, remote.layout(sheetId).defaultRowPt), rowUniformOf: text.cfRowUniformOfLayout(remote.layout(sheetId).nonUniformFontRows), colors: remote.formatting().colors ?? { theme: doc.sheets[sheetIds.indexOf(sheetId)]?.drawingTheme?.palette }},
+      { budget, current: live, identityOf: id => remote.identity(id).valueGen, retainDependencies: deps => remote.retainCfDependencies(sheetId, deps), base, onEmpty, ...(hosts ? { hosts } : {}), rowPtOf: text.cfRowPtOfOverrides(remote.layout(sheetId).rowOverrides, remote.layout(sheetId).defaultRowPt), rowUniformOf: text.cfRowUniformOfLayout(remote.layout(sheetId).nonUniformFontRows), colors: remote.formatting().colors ?? { theme: doc.sheets[sheetIds.indexOf(sheetId)]?.drawingTheme?.palette }},
     )
   }
   const residentBatch = currentViewportCf?.batch ?? (assets?.cfLiveKey === cfLiveKey ? assets?.lease.assets.conditionalFormatting : undefined)
@@ -1604,7 +1604,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   // when rules actually change (per render it would dominate scrolling).
 
   const cfTextKey = cfTextRects && entry && activeSheetId
-    ? JSON.stringify([ownerKey, identityKey, nextWindowKey, cfTextKeyFor({ sheetId: activeSheetId, valueGen: identityOf(activeSheetId).valueGen, cfGen: cfTextGen, locale: entry.sheet.semantics?.locale ?? 'en-US', rects: cfTextRects }), remote?.merges(activeSheetId).gen ?? -1, tickGen, cfDepGen ?? null])
+    ? JSON.stringify([ownerKey, identityKey, nextWindowKey, cfTextKeyFor({ sheetId: activeSheetId, valueGen: identityOf(activeSheetId).valueGen, cfGen: cfTextGen, rects: cfTextRects }), remote?.merges(activeSheetId).gen ?? -1, tickGen, cfDepGen ?? null])
     : undefined
   const [cfText, setCfText] = useState<{ key: string; scope: EffectiveFormatScope | undefined; empty?: boolean } | null>(null)
   const heldCfText = useRef<EffectiveFormatScope | undefined>(undefined)
@@ -1683,9 +1683,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       let scope: EffectiveFormatScope | undefined
       let empty = false
       try {
-        const locale = entry.sheet.semantics?.locale ?? 'en-US'
         scope = remote
-          ? await prepareRemoteScope(sheetId, cfTextRects, abort.signal, locale, semanticFormatBudget, undefined, () => { empty = true }, frameHostSource(sheetId))
+          ? await prepareRemoteScope(sheetId, cfTextRects, abort.signal, semanticFormatBudget, undefined, () => { empty = true }, frameHostSource(sheetId))
           : await prepareResidentScope(sheet, cfTextRects, abort.signal, semanticFormatBudget, frameHostSource(sheetId))
       } catch {
         scope = undefined
@@ -1732,7 +1731,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       let scope:EffectiveFormatScope|undefined
       try {
         coverage=collectCfCoverage(entry.metrics,cfViewport.boxes,semanticFormatBudget)
-        scope=await prepareRemoteScope(sheetId,coverage.rects,abort.signal,entry.sheet.semantics?.locale??'en-US',semanticFormatBudget,regionStylesFor(entry.sheet),()=>{empty=true})
+        scope=await prepareRemoteScope(sheetId,coverage.rects,abort.signal,semanticFormatBudget,regionStylesFor(entry.sheet),()=>{empty=true})
         if(!scope && !empty) throw new Error('Conditional formatting is unavailable for these tiles; base formatting is shown.')
       } catch {
         coverage?.dispose();coverage=undefined
@@ -2981,7 +2980,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
             : !!entry.sheet.conditionalFormatting?.rules.length
           if (!hasCf) return Promise.resolve(undefined)
           return remote
-            ? prepareRemoteScope(activeSheetId, rects, batchSignal, entry.sheet.semantics?.locale ?? 'en-US', copyFormatBudget)
+            ? prepareRemoteScope(activeSheetId, rects, batchSignal, copyFormatBudget)
             : prepareResidentScope(entry.sheet, rects, batchSignal, copyFormatBudget)
         },
       })
@@ -3693,7 +3692,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     for (let attempt = 0; attempt < CONTROLLER_CF_ATTEMPTS; attempt++) {
       let empty = false
       const scope = remote
-        ? await prepareRemoteScope(sheetId, rects, signal, sheetEntry.sheet.semantics?.locale ?? 'en-US', budget, undefined, () => { empty = true })
+        ? await prepareRemoteScope(sheetId, rects, signal, budget, undefined, () => { empty = true })
         : await prepareResidentScope(sheetEntry.sheet, rects, signal, budget)
       if (signal.aborted) { scope?.dispose(); throw new DOMException('the read was cancelled', 'AbortError') }
       if (scope || empty) return scope
@@ -4121,12 +4120,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 let shown: { text: string; state?: 'error' }
                 if (!cell) {
                   const blankDesc = liveCfScope?.describe(at.row, at.col)
-                  shown = { text: blankDesc ? blankDesc.text : '' }
+                  shown = { text: blankDesc ? cfWords(t, blankDesc.facts) : '' }
                 } else {
                   const presented = presentCell(cell, styleForCell(entry, cell))
                   const { description, ...rest } = presented
                   if (rest.state === 'error') rest.text = t('sheet.valueNoMemory')
-                  shown = description === undefined ? rest : { ...rest, text: withCfDescription(rest.text, description) }
+                  shown = description === undefined ? rest : { ...rest, text: withCfDescription(rest.text, cfWords(t, description)) }
                 }
                 // Ruling S3-AM: a formula a pivot change left stale carries its mark and tooltip (resident only).
                 const why = activeStaleCells?.get(at.row * MAX_COLS + at.col)

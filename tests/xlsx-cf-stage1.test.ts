@@ -12,6 +12,7 @@
  *
  * RED first: imports `../scripts/cf-refs/audit`, which does not exist yet.
  */
+import { heard } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -247,7 +248,6 @@ describe('every unresolved capability refuses atomically on both paths', () => {
             const scope = await prepareCfTextScope(sheet, {
               rects,
               signal: new AbortController().signal,
-              locale: 'en-US',
               budget,
             })
             if (cells.length > 0) expect(scope, `${c.id} resident scope`).toBeDefined()
@@ -255,7 +255,7 @@ describe('every unresolved capability refuses atomically on both paths', () => {
               for (const cell of cells) {
                 const where = `${c.id} resident ${cell.row},${cell.col}`
                 expectCell(
-                  (row, col) => scope.describe(row, col) ?? undefined,
+                  (row, col) => heard(scope.describe(row, col)) ?? undefined,
                   (row, col, base) => scope.effectiveStyle(row, col, base as never),
                   cell,
                   baseOf(sheet, cell.row, cell.col),
@@ -265,7 +265,7 @@ describe('every unresolved capability refuses atomically on both paths', () => {
                 // parse-marked unresolved rule never presents CF properties as
                 // cleanly available.
                 const base = baseOf(sheet, cell.row, cell.col)
-                const desc = scope.describe(cell.row, cell.col)
+                const desc = heard(scope.describe(cell.row, cell.col))
                 const styled = scope.effectiveStyle(cell.row, cell.col, base as never)
                 expect(desc?.text === undefined || desc.text === 'Conditional formatting unavailable', where).toBe(true)
                 if (styled !== base) expect(desc?.text, where).toBe('Conditional formatting unavailable')
@@ -354,7 +354,7 @@ describe('unresolved rules withhold through the real paged worker route', () => 
           const scope = await prepareCfWireScope(
             async () => ({ result: result as CfReadResult, release: () => {} }),
             rects,
-            { locale: 'en-US', budget: wireBudget },
+            { budget: wireBudget },
           )
           try {
             expect(scope, `${c.id} wire scope`).toBeDefined()
@@ -362,7 +362,7 @@ describe('unresolved rules withhold through the real paged worker route', () => 
               for (let row = r.r0; row <= r.r1; row++) {
                 cells++
                 const where = `${c.id} wire ${row},${r.c0}`
-                const desc = scope!.describe(row, r.c0)
+                const desc = heard(scope!.describe(row, r.c0))
                 const styled = scope!.effectiveStyle(row, r.c0, baseOf(sheet, row, r.c0) as never)
                 // Independent fail-closed contract (no product composition in
                 // the oracle): a cell overlapping a parse-marked unresolved

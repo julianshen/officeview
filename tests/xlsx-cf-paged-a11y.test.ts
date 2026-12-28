@@ -5,6 +5,7 @@
  * scale), so it announces exactly what the resident and worker legs announce: the bar descriptor where the bar paints,
  * "unavailable" where painting withholds it, and never a bar the frame would not paint.
  */
+import { heard, TW } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { prepareCfWireScope, type CfFrameHostSource } from '../src/xlsx/cf/text'
 import { createCfMemory, createCfWorkBudget } from '../src/xlsx/cf/limits'
@@ -25,9 +26,9 @@ const wireOf = async (sheet: XlsxSheet, rows: number): Promise<CfReadResult> => 
   expect(wire.kind).toBe('ready')
   return wire as CfReadResult
 }
-const scopeOver = (wire: CfReadResult, rows: number, locale: string, hosts?: CfFrameHostSource) =>
+const scopeOver = (wire: CfReadResult, rows: number, hosts?: CfFrameHostSource) =>
   prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), [{ r0: 0, r1: rows - 1, c0: 0, c1: 0 }],
-    { budget: { reserve() {}, release() {} }, locale, ...(hosts ? { hosts } : {}) })
+    { budget: { reserve() {}, release() {} }, ...(hosts ? { hosts } : {}) })
 /** The frame's host source: a `width` × 20 px box per row, the given screen base style. */
 const frameHosts = (width = 200, base?: XlsxCellStyle): CfFrameHostSource => ({
   cell: (row, col) => ({ box: { x: col * width, y: row * 20, width, height: 20 }, base }),
@@ -37,16 +38,16 @@ describe('the forced-paged semantic scope decides paintability from the frame ho
   it('announces a painted bar with its value position, without any paint having run (en and zh-TW)', async () => {
     await withBars(async () => {
       const wire = await wireOf(barSheet([0, 72, 100]), 3)
-      const en = (await scopeOver(wire, 3, 'en-US', frameHosts()))!
-      expect([0, 1, 2].map(r => en.describe(r, 0))).toEqual([
+      const en = (await scopeOver(wire, 3, frameHosts()))!
+      expect([0, 1, 2].map(r => heard(en.describe(r, 0)))).toEqual([
         { key: 'cf:dataBar', text: 'Data bar, 0% of range' },
         { key: 'cf:dataBar', text: 'Data bar, 72% of range' },
         { key: 'cf:dataBar', text: 'Data bar, 100% of range' },
       ])
       expect(en.barAt?.(1, 0)?.valueFraction).toBeCloseTo(0.72, 10)
       en.dispose()
-      const zh = (await scopeOver(wire, 3, 'zh-TW', frameHosts()))!
-      expect(zh.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
+      const zh = (await scopeOver(wire, 3, frameHosts()))!
+      expect(heard(zh.describe(1, 0), TW)).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
       zh.dispose()
     })
   })
@@ -55,9 +56,9 @@ describe('the forced-paged semantic scope decides paintability from the frame ho
     await withBars(async () => {
       const wire = await wireOf(barSheet([0, 72, 100]), 3)
       // 3 px: the 2 pt + 1 pt insets leave no span at the capture scale (commit b85ddb88).
-      const scope = (await scopeOver(wire, 3, 'en-US', frameHosts(3)))!
+      const scope = (await scopeOver(wire, 3, frameHosts(3)))!
       for (const row of [0, 1, 2]) {
-        expect(scope.describe(row, 0), `row ${row}`).toEqual(UNAVAILABLE)
+        expect(heard(scope.describe(row, 0)), `row ${row}`).toEqual(UNAVAILABLE)
         expect(scope.barAt?.(row, 0), `row ${row}`).toBeUndefined()
       }
       scope.dispose()
@@ -67,9 +68,9 @@ describe('the forced-paged semantic scope decides paintability from the frame ho
   it('a cell the frame has no exact host for (unknown, hidden, outside the metrics) withholds: unavailable', async () => {
     await withBars(async () => {
       const wire = await wireOf(barSheet([0, 72, 100]), 3)
-      const scope = (await scopeOver(wire, 3, 'en-US', { cell: (row, col) => row === 1 ? undefined : frameHosts().cell(row, col) }))!
-      expect(scope.describe(1, 0)).toEqual(UNAVAILABLE)
-      expect(scope.describe(2, 0)).toEqual({ key: 'cf:dataBar', text: 'Data bar, 100% of range' })
+      const scope = (await scopeOver(wire, 3, { cell: (row, col) => row === 1 ? undefined : frameHosts().cell(row, col) }))!
+      expect(heard(scope.describe(1, 0))).toEqual(UNAVAILABLE)
+      expect(heard(scope.describe(2, 0))).toEqual({ key: 'cf:dataBar', text: 'Data bar, 100% of range' })
       scope.dispose()
     })
   })
@@ -77,11 +78,11 @@ describe('the forced-paged semantic scope decides paintability from the frame ho
   it('a non-white axis over the host fill the frame paints withholds: unavailable', async () => {
     await withBars(async () => {
       const wire = await wireOf(barSheet([-50, 50, 100]), 3)
-      const filled = (await scopeOver(wire, 3, 'en-US', frameHosts(200, { numFmtId: 0, fillColor: 'FFFFFF00' })))!
-      expect(filled.describe(1, 0)).toEqual(UNAVAILABLE)
+      const filled = (await scopeOver(wire, 3, frameHosts(200, { numFmtId: 0, fillColor: 'FFFFFF00' })))!
+      expect(heard(filled.describe(1, 0))).toEqual(UNAVAILABLE)
       filled.dispose()
-      const plain = (await scopeOver(wire, 3, 'en-US', frameHosts()))!
-      expect(plain.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: 'Data bar, 67% of range' })
+      const plain = (await scopeOver(wire, 3, frameHosts()))!
+      expect(heard(plain.describe(1, 0))).toEqual({ key: 'cf:dataBar', text: 'Data bar, 67% of range' })
       plain.dispose()
     })
   })
@@ -90,8 +91,8 @@ describe('the forced-paged semantic scope decides paintability from the frame ho
     for (const options of [{ paint: false }, { omit: ['bar:geometry-narrow-clip'] }] as const) {
       await withBars(async () => {
         const wire = await wireOf(barSheet([0, 72, 100]), 3)
-        const scope = (await scopeOver(wire, 3, 'en-US', frameHosts()))!
-        expect(scope.describe(1, 0), JSON.stringify(options)).toEqual(UNAVAILABLE)
+        const scope = (await scopeOver(wire, 3, frameHosts()))!
+        expect(heard(scope.describe(1, 0)), JSON.stringify(options)).toEqual(UNAVAILABLE)
         expect(scope.barAt?.(1, 0)).toBeUndefined()
         scope.dispose()
       }, options)
@@ -111,15 +112,15 @@ describe('the forced-paged semantic scope decides paintability from the frame ho
       for (const [name, sheet, width, base] of cases) {
         const wire = await wireOf(sheet, 3)
         const hosts = frameHosts(width, base)
-        const hosted = (await scopeOver(wire, 3, 'en-US', hosts))!
-        const painted = (await scopeOver(wire, 3, 'en-US'))!
+        const hosted = (await scopeOver(wire, 3, hosts))!
+        const painted = (await scopeOver(wire, 3))!
         const ctx = createCanvas(width, 60).getContext('2d') as unknown as CanvasRenderingContext2D
         painted.paintBars?.(ctx, (row, col) => {
           const at = hosts.cell(row, col)!
           return { ...at.box, ...(at.base?.fillColor ? { fill: '#' + at.base.fillColor.slice(2) } : {}) }
         }, { r0: 0, c0: 0, r1: 2, c1: 0 }, { zoom: 1, dpr: 1 })
         for (const row of [0, 1, 2]) {
-          expect(hosted.describe(row, 0), `${name} row ${row}`).toEqual(painted.describe(row, 0))
+          expect(heard(hosted.describe(row, 0)), `${name} row ${row}`).toEqual(heard(painted.describe(row, 0)))
           expect(hosted.barAt?.(row, 0), `${name} row ${row}`).toEqual(painted.barAt?.(row, 0))
         }
         hosted.dispose(); painted.dispose()
@@ -150,7 +151,7 @@ describe('the semantic host fill is the frame painter\'s host fill (fix round 1)
         definition: { kind: 'cellIs', operator: 'greaterThan', operands: [{ kind: 'number', value: 0 }], dialect: 'base', formulas: [] },
       }] } }
       const wire = await wireOf(sheet, 3)
-      const paint = (await scopeOver(wire, 3, 'en-US'))!
+      const paint = (await scopeOver(wire, 3))!
       const geometry = buildSheetGeometry(sheet)
       expect(geometry.kind).toBe('ready')
       const metrics = (geometry as Extract<typeof geometry, { kind: 'ready' }>).metrics
@@ -175,16 +176,16 @@ describe('the semantic host fill is the frame painter\'s host fill (fix round 1)
       expect(painted.get(0)?.fill, 'an unfilled cell has no host fill').toBeUndefined()
       // The semantic scope over the frame host source the viewer builds (metrics box, base style without CF).
       const source: CfFrameHostSource = { cell: (row, col) => { const box = metrics.sourceCellToLogical({ row, col }); return box ? { box, base: undefined } : undefined } }
-      const semantic = (await scopeOver(wire, 3, 'en-US', source))!
+      const semantic = (await scopeOver(wire, 3, source))!
       const hostAt = frameBarHosts(source, semantic.effectiveStyle)
       for (const row of [0, 1, 2]) {
         // The bar's host fields (Task 29 widened the frame host with the icon's text width and cell; bars ignore them).
         const barHost = (h: { x: number; y: number; width: number; height: number; fill?: string } | undefined) => h && { x: h.x, y: h.y, width: h.width, height: h.height, ...(h.fill ? { fill: h.fill } : {}) }
         expect(barHost(hostAt(row, 0)), `row ${row}: the semantic host is the frame's host`).toEqual(barHost(painted.get(row)))
-        expect(semantic.describe(row, 0), `row ${row}: announces what the frame painted`).toEqual(paint.describe(row, 0))
+        expect(heard(semantic.describe(row, 0)), `row ${row}: announces what the frame painted`).toEqual(heard(paint.describe(row, 0)))
       }
-      expect(semantic.describe(1, 0)).toEqual(UNAVAILABLE)
-      expect(semantic.describe(0, 0)?.key).toBe('cf:dataBar')
+      expect(heard(semantic.describe(1, 0))).toEqual(UNAVAILABLE)
+      expect(heard(semantic.describe(0, 0))?.key).toBe('cf:dataBar')
       // A base-only fill (no CF) would differ from the frame's host here, and so announce the bar the frame withholds.
       expect(frameBarHosts(source, (_r, _c, base) => base)(1, 0)?.fill).toBeUndefined()
       semantic.dispose(); paint.dispose()
@@ -246,25 +247,25 @@ describe('the forced-paged semantic scope announces an icon exactly where the fr
     await withIcons(async () => {
       for (const [name, sheet] of [['plain', iconSheet([10, 50, 90])], ['narrow', iconSheet([1, 5, 9], { widthChars: 10 / 7 })]] as const) {
         const wire = await wireOf(sheet, ICON_ROWS)
-        const semantic = (await scopeOver(wire, ICON_ROWS, 'zh-TW', await iconFrameHosts(sheet)))!
-        const blind = (await scopeOver(wire, ICON_ROWS, 'zh-TW', await iconFrameHosts(sheet, { width: false })))!
-        const resident = (await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: ICON_ROWS - 1, c0: 0, c1: 0 }], signal: new AbortController().signal, locale: 'zh-TW', budget: { reserve() {}, release() {} },
+        const semantic = (await scopeOver(wire, ICON_ROWS, await iconFrameHosts(sheet)))!
+        const blind = (await scopeOver(wire, ICON_ROWS, await iconFrameHosts(sheet, { width: false })))!
+        const resident = (await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: ICON_ROWS - 1, c0: 0, c1: 0 }], signal: new AbortController().signal, budget: { reserve() {}, release() {} },
           layoutContext: () => createCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D }))!
         // The worker leg (the host-less paged paint scope) after painting the frame's hosts.
-        const painted = (await scopeOver(wire, ICON_ROWS, 'zh-TW'))!
+        const painted = (await scopeOver(wire, ICON_ROWS))!
         const hosts = await iconFrameHosts(sheet)
         const ctx = createCanvas(400, 100).getContext('2d') as unknown as CanvasRenderingContext2D
         painted.paintIcons?.(ctx, (row, col) => { const at = hosts.cell(row, col); return at ? { ...at.box, textWidth: at.textWidth, cell: at.cell } : undefined }, { r0: 0, c0: 0, r1: ICON_ROWS - 1, c1: 0 }, { zoom: 1, dpr: 1 })
         for (const row of [0, 1, 2]) {
-          const want = resident.describe(row, 0)
-          expect(semantic.describe(row, 0), `${name} row ${row}: forced-paged = resident`).toEqual(want)
-          expect(painted.describe(row, 0), `${name} row ${row}: worker = resident`).toEqual(want)
+          const want = heard(resident.describe(row, 0), TW)
+          expect(heard(semantic.describe(row, 0), TW), `${name} row ${row}: forced-paged = resident`).toEqual(want)
+          expect(heard(painted.describe(row, 0), TW), `${name} row ${row}: worker = resident`).toEqual(want)
           expect(semantic.iconAt?.(row, 0), `${name} row ${row}`).toEqual(painted.iconAt?.(row, 0))
           expect(blind.iconAt?.(row, 0), `${name} row ${row}: a source without textWidth withholds`).toBeUndefined()
-          expect(blind.describe(row, 0)?.key, `${name} row ${row}`).toBe('cf-unavailable')
+          expect(heard(blind.describe(row, 0))?.key, `${name} row ${row}`).toBe('cf-unavailable')
         }
-        if (name === 'plain') expect(semantic.describe(1, 0)).toEqual({ key: 'cf:iconSet', text: '圖示 2/3' })
-        else expect(semantic.describe(1, 0)?.key).toBe('cf-unavailable')
+        if (name === 'plain') expect(heard(semantic.describe(1, 0), TW)).toEqual({ key: 'cf:iconSet', text: '圖示 2/3' })
+        else expect(heard(semantic.describe(1, 0))?.key).toBe('cf-unavailable')
         for (const s of [semantic, blind, resident, painted]) s.dispose()
       }
     })
@@ -300,10 +301,10 @@ describe('the viewer frame host source announces icons as the other legs do (Tas
         layoutHost: () => layoutHost,
       }))
       const wire = await wireOf(sheet, 3)
-      const semantic = (await scopeOver(wire, 3, 'zh-TW', hosts))!
-      const resident = (await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: 2, c0: 0, c1: 0 }], signal: new AbortController().signal, locale: 'zh-TW', budget: { reserve() {}, release() {} }, layoutContext: ctx }))!
+      const semantic = (await scopeOver(wire, 3, hosts))!
+      const resident = (await prepareCfTextScope(sheet, { rects: [{ r0: 0, r1: 2, c0: 0, c1: 0 }], signal: new AbortController().signal, budget: { reserve() {}, release() {} }, layoutContext: ctx }))!
       // The worker leg: the host-less paged paint scope after the real frame painted it.
-      const worker = (await scopeOver(wire, 3, 'zh-TW'))!
+      const worker = (await scopeOver(wire, 3))!
       const batch = { stamp: wire.stamp, key: 'paged', layer: worker.paintLayer!,
         barAt: (r: number, c: number) => worker.barAt?.(r, c), paintBars: () => true,
         hidesTextAt: (r: number, c: number, h: never, s: never) => worker.hidesTextAt?.(r, c, h, s) ?? false,
@@ -311,7 +312,7 @@ describe('the viewer frame host source announces icons as the other legs do (Tas
         paintIcons: (cx: CanvasRenderingContext2D, rect: never, v: { r0: number; c0: number; r1: number; c1: number }, s: never) => worker.paintIcons?.(cx, rect, v, s) ?? true,
         textInsetAt: (r: number, c: number, h: never, s: never) => worker.textInsetAt?.(r, c, h, s), dispose: () => {} }
       renderSheetViewport(sheet, createCanvas(400, 100).getContext('2d') as unknown as CanvasRenderingContext2D, geometry, { box: { x: 0, y: 0, width: 400, height: 100 }, zoom: 1, deviceScale: 1 }, { conditionalFormatting: batch } as never, { cache: new LayoutCache(), layoutHost })
-      const out = [0, 1, 2].map(row => ({ resident: resident.describe(row, 0), worker: worker.describe(row, 0), semantic: semantic.describe(row, 0) }))
+      const out = [0, 1, 2].map(row => ({ resident: heard(resident.describe(row, 0), TW), worker: heard(worker.describe(row, 0), TW), semantic: heard(semantic.describe(row, 0), TW) }))
       for (const s of [semantic, resident, worker]) s.dispose()
       return out
     }, glyphs ? {} : { glyphs: () => undefined })
@@ -350,7 +351,7 @@ describe('a formula-bounded bar and scale announce on the forced-paged scope as 
           const resident = await textLeg(l, refs, { hosts, resident: true }), paged = (await workerLeg(l, refs, { hosts })).scope
           expect(Object.fromEntries([...paged].map(([k, v]) => [k, v.desc]))).toEqual(Object.fromEntries([...resident].map(([k, v]) => [k, v.desc])))
           expect(resident.get('B8')!.desc, `width ${width}`).toBe(expectBar ? 'cf:dataBar|Data bar, 100% of range' : 'cf-unavailable|Conditional formatting unavailable')
-          expect(paged.get('C8')!.desc).toBe('cf:colorScale|Colour scale, 100% of range')
+          expect(paged.get('C8')!.desc).toBe('cf:colorScale|Color scale, 100% of range')
         }
       } finally { injectCfFormulaSelections(null) }
     }, { extra: [...VERIFIED_CAPABILITIES, ...REGISTERED, 'bar:participation-dateserial'] })

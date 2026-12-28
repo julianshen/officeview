@@ -528,5 +528,16 @@ const messages: ViewerMessages = {
   'sheet.stepSorting': ({ n, total }, f) => `Ansicht wird sortiert: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepFiltering': ({ n, total }, f) => `Ansicht wird gefiltert: ${f.num(n)} / ${f.num(total)}`,
   'sheet.stepApplying': ({ n, total }, f) => `Wird angewendet: ${f.num(n)} / ${f.num(total)}`,
+  'sheet.cfWithheld': 'Bedingte Formatierung nicht verfügbar',
+  'sheet.cfApplied': 'Bedingte Formatierung angewendet',
+  'sheet.cfAppliedTo': ({ parts }) => `Bedingte Formatierung angewendet: ${parts.join(', ')}`,
+  'sheet.cfNumber': 'Zahlenformat',
+  'sheet.cfFill': 'Füllung',
+  'sheet.cfFont': 'Schriftart',
+  'sheet.cfBorder': 'Rahmen',
+  'sheet.cfBar': ({ share }, f) => `Datenbalken: ${f.percent(share / 100)} des Bereichs`,
+  'sheet.cfIcon': ({ n, total }, f) => `Symbol ${f.num(n)} von ${f.num(total)}`,
+  'sheet.cfBarIcon': ({ share, n, total }, f) => `Datenbalken: ${f.percent(share / 100)} des Bereichs, Symbol ${f.num(n)} von ${f.num(total)}`,
+  'sheet.cfScale': ({ share }, f) => `Farbskala: ${f.percent(share / 100)} des Bereichs`,
 }
 export default messages

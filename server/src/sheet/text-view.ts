@@ -118,7 +118,7 @@ async function prepareScope(sheet: XlsxSheet, rects: readonly SourceRect[], o: {
   const clocked = cfClockOptions(cfDocumentEvaluationOf(o.workbook), { epochNowMs: clockEpochMs(o.clock), timeZone: o.clock.timeZone })
   try {
     return await prepareCfTextScope(sheet, {
-      rects, signal: new AbortController().signal, locale: sheet.semantics?.locale ?? 'en-US', budget: o.budget,
+      rects, signal: new AbortController().signal, budget: o.budget,
       documentSheets: o.workbook.sheets, valuePolicy: o.workbook.valuePolicy ?? 'engine',
       evaluation: clocked.evaluation, now: clocked.now, dateContext: clocked.dateContext,
     })

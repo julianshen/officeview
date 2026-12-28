@@ -6,6 +6,7 @@
  * The zh-TW term 「資料橫條」 is Excel's zh-TW name for data bars: the orchestrator selected it by that exact name in Excel
  * 16.114 zh-TW's Conditional Formatting style menu when authoring tests/fixtures/xlsx-cf/excel-authored-databar.xlsx.
  */
+import { heard, TW } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { GridSemantics } from '../src/components/xlsx/GridSemantics'
@@ -27,16 +28,16 @@ function trackingBudget(): { budget: FormatBudget; settled: object[] } {
   const budget: FormatBudget = { reserve() {}, release() {}, retain: (_t, _b, commit) => commit(), settle: target => { settled.push(target) } }
   return { budget, settled }
 }
-const scopeOf = (sheet: XlsxSheet, rows: number, locale = 'zh-TW') => prepareCfTextScope(sheet, {
-  rects: [{ r0: 0, r1: rows - 1, c0: 0, c1: 0 }], signal: new AbortController().signal, locale, budget: trackingBudget().budget,
+const scopeOf = (sheet: XlsxSheet, rows: number) => prepareCfTextScope(sheet, {
+  rects: [{ r0: 0, r1: rows - 1, c0: 0, c1: 0 }], signal: new AbortController().signal, budget: trackingBudget().budget,
 })
 const withLocale = (sheet: XlsxSheet, locale: string): XlsxSheet => ({ ...sheet, semantics: { locale, dateSystem: '1900' } } as unknown as XlsxSheet)
 
 describe('bar cell announces a bounded label with its position, without a tab stop', () => {
   it('describeCfWin labels a 0.72 bar in zh-TW and en, bounded, with no colour and no thresholds', () => {
-    const zh = describeCfWin({}, undefined, undefined, 'zh-TW', undefined, { fraction: 0.72 })
+    const zh = heard(describeCfWin({}, undefined, undefined, undefined, { fraction: 0.72 }), TW)
     expect(zh).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
-    const en = describeCfWin({}, undefined, undefined, 'en-US', undefined, { fraction: 0.72 })
+    const en = heard(describeCfWin({}, undefined, undefined, undefined, { fraction: 0.72 }))
     expect(en).toEqual({ key: 'cf:dataBar', text: 'Data bar, 72% of range' })
     for (const d of [zh!, en!]) {
       expect(d.text.length).toBeLessThanOrEqual(CF_LIMITS.descriptorUnits)
@@ -44,28 +45,28 @@ describe('bar cell announces a bounded label with its position, without a tab st
       expect(d.text).not.toMatch(/#|FF0000FF|0000FF|rgb|min|max/i)
     }
     // Bounded to 0–100, and it precedes a scale and DXF aspects (one label per cell).
-    expect(describeCfWin({}, undefined, undefined, 'en-US', undefined, { fraction: 1.5 })?.text).toBe('Data bar, 100% of range')
-    expect(describeCfWin({ 'font.bold': true }, undefined, undefined, 'en-US', { fraction: 0.1 }, { fraction: 0.72 })?.key).toBe('cf:dataBar')
+    expect(heard(describeCfWin({}, undefined, undefined, undefined, { fraction: 1.5 }))?.text).toBe('Data bar, 100% of range')
+    expect(heard(describeCfWin({ 'font.bold': true }, undefined, undefined, { fraction: 0.1 }, { fraction: 0.72 }))?.key).toBe('cf:dataBar')
     // An unresolved bar announces only the existing unavailable descriptor.
-    expect(describeCfWin({}, new Set(['dataBar']), undefined, 'zh-TW', undefined, { fraction: 0.72 })).toEqual({ key: 'cf-unavailable', text: '無法使用條件式格式設定' })
+    expect(heard(describeCfWin({}, new Set(['dataBar']), undefined, undefined, { fraction: 0.72 }), TW)).toEqual({ key: 'cf-unavailable', text: '無法使用條件式格式設定' })
   })
 
   it('a prepared scope announces each bar at its own position: positive, negative and all-negative ranges', async () => {
     await withBars(async () => {
-      const zh = (await scopeOf(withLocale(barSheet([0, 72, 100]), 'zh-TW'), 3, 'zh-TW'))!
-      expect(zh.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
+      const zh = (await scopeOf(withLocale(barSheet([0, 72, 100]), 'zh-TW'), 3))!
+      expect(heard(zh.describe(1, 0), TW)).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
       // The descriptor cache is keyed by the bar too: the next cell's identical (empty) properties get their own text.
-      expect(zh.describe(2, 0)).toEqual({ key: 'cf:dataBar', text: '資料橫條 100%' })
-      expect(zh.describe(0, 0)).toEqual({ key: 'cf:dataBar', text: '資料橫條 0%' })
+      expect(heard(zh.describe(2, 0), TW)).toEqual({ key: 'cf:dataBar', text: '資料橫條 100%' })
+      expect(heard(zh.describe(0, 0), TW)).toEqual({ key: 'cf:dataBar', text: '資料橫條 0%' })
       zh.dispose()
       // Mixed sign under an automatic axis: the value's position is the bar end away from the axis.
-      const mixed = (await scopeOf(barSheet([-50, 0, 50, 100]), 4, 'en-US'))!
-      expect([0, 1, 2, 3].map(r => mixed.describe(r, 0)?.text)).toEqual(['Data bar, 0% of range', 'Data bar, 33% of range', 'Data bar, 67% of range', 'Data bar, 100% of range'])
+      const mixed = (await scopeOf(barSheet([-50, 0, 50, 100]), 4))!
+      expect([0, 1, 2, 3].map(r => heard(mixed.describe(r, 0))?.text)).toEqual(['Data bar, 0% of range', 'Data bar, 33% of range', 'Data bar, 67% of range', 'Data bar, 100% of range'])
       mixed.dispose()
     })
     await withBars(async () => {
-      const negative = (await scopeOf(barSheet([-100, -60, -20]), 3, 'en-US'))!
-      expect([0, 1, 2].map(r => negative.describe(r, 0)?.text)).toEqual(['Data bar, 0% of range', 'Data bar, 50% of range', 'Data bar, 100% of range'])
+      const negative = (await scopeOf(barSheet([-100, -60, -20]), 3))!
+      expect([0, 1, 2].map(r => heard(negative.describe(r, 0))?.text)).toEqual(['Data bar, 0% of range', 'Data bar, 50% of range', 'Data bar, 100% of range'])
       negative.dispose()
     }, { extra: ['bar:lengths-all-negative'] })
   })
@@ -74,7 +75,7 @@ describe('bar cell announces a bounded label with its position, without a tab st
     await withBars(async () => {
       const sheet = withLocale(barSheet([0, 72, 100], { def: { showValue: false } }), 'zh-TW')
       const scope = (await scopeOf(sheet, 3))!
-      const desc = scope.describe(1, 0)!
+      const desc = heard(scope.describe(1, 0), TW)!
       expect(desc.key).toBe('cf:dataBar')
       // showValue="0" hides only canvas text: the accessible name still carries the value.
       const name = withCfDescription('72', desc.text)
@@ -92,11 +93,11 @@ describe('bar cell announces a bounded label with its position, without a tab st
       const { budget, settled } = trackingBudget()
       const cache = new SemanticPresentationCache(sheet, budget)
       const cell = sheet.rows[1]!.cells[0]!
-      cache.get(cell, { gen: scope.gen, style: undefined, descriptorKey: 'cf:fill', description: 'fill' })
+      cache.get(cell, { gen: scope.gen, style: undefined, descriptorKey: 'cf:fill', description: { kind: 'formats', parts: ['fill'] } })
       expect(settled).toHaveLength(0)
-      const hit = cache.get(cell, { gen: scope.gen, style: undefined, descriptorKey: desc.key, description: desc.text })
+      const hit = cache.get(cell, { gen: scope.gen, style: undefined, descriptorKey: desc.key, description: scope.describe(1, 0)!.facts })
       expect(settled).toHaveLength(1)
-      expect(hit).toEqual({ text: '72', description: '資料橫條 72%' })
+      expect(hit).toEqual({ text: '72', description: scope.describe(1, 0)!.facts })
       cache.dispose(); scope.dispose()
     }, { extra: ['bar:showvalue-canvas-suppression'] })
   })
@@ -105,18 +106,18 @@ describe('bar cell announces a bounded label with its position, without a tab st
     // Without Stage 3 evidence (production's Stage 1/2 sets only, as before Task 23 published) the bar is unresolved.
     await withExactCfEvidence([...VERIFIED_STAGE1_CAPABILITIES, ...VERIFIED_STAGE2_CAPABILITIES], async () => {
       const plain = (await scopeOf(barSheet([0, 72, 100]), 3))!
-      expect(plain.describe(1, 0)).toEqual({ key: 'cf-unavailable', text: '無法使用條件式格式設定' })
+      expect(heard(plain.describe(1, 0), TW)).toEqual({ key: 'cf-unavailable', text: '無法使用條件式格式設定' })
       plain.dispose()
     })
     // Production evidence since Task 23: the same bar paints and announces its position.
     const published = (await scopeOf(barSheet([0, 72, 100]), 3))!
-    expect(published.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
+    expect(heard(published.describe(1, 0), TW)).toEqual({ key: 'cf:dataBar', text: '資料橫條 72%' })
     published.dispose()
     // Evaluated, but the painter withholds it (no paint gates): announced the same way, never as a bar.
     await withBars(async () => {
-      const scope = (await scopeOf(barSheet([0, 72, 100]), 3, 'en-US'))!
+      const scope = (await scopeOf(barSheet([0, 72, 100]), 3))!
       expect(scope.barAt?.(1, 0)).toBeUndefined()
-      expect(scope.describe(1, 0)).toEqual({ key: 'cf-unavailable', text: 'Conditional formatting unavailable' })
+      expect(heard(scope.describe(1, 0))).toEqual({ key: 'cf-unavailable', text: 'Conditional formatting unavailable' })
       scope.dispose()
     }, { paint: false })
   })
@@ -129,11 +130,11 @@ describe('bar cell announces a bounded label with its position, without a tab st
       const memory = createCfMemory({}), rects = [{ r0: 0, r1: 2, c0: 0, c1: 0 }]
       const wire = await prepareCfRemote({ rects, stamp: { ...st }, grantBytes: 1 << 22 }, sheetId, residentSource(sheet, st, memory, 'engine'), rules, memory, { budget: () => createCfWorkBudget({ now: () => 0 }) })
       expect(wire.kind).toBe('ready')
-      const scope = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, locale: 'en-US' }))!
+      const scope = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} } }))!
       // Before any paint the paged scope cannot know whether painting withholds the bar: never announced as a bar.
-      expect(scope.describe(1, 0)).toEqual({ key: 'cf-unavailable', text: 'Conditional formatting unavailable' })
+      expect(heard(scope.describe(1, 0))).toEqual({ key: 'cf-unavailable', text: 'Conditional formatting unavailable' })
       await paintScopeBars(scope, 3, 1)
-      expect(scope.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: 'Data bar, 72% of range' })
+      expect(heard(scope.describe(1, 0))).toEqual({ key: 'cf:dataBar', text: 'Data bar, 72% of range' })
       // The paged painter's coverage includes the cells whose only state is a bar.
       expect(scope.regions).toEqual(expect.arrayContaining([{ minRow: 1, maxRow: 1, minCol: 0, maxCol: 0 }]))
       scope.dispose()
@@ -162,18 +163,18 @@ describe('announcement tracks paint withholding', () => {
     const { cfRuntimeEvidence } = await import('../src/xlsx/cf/predicates')
     await withBars(async () => {
       for (const [name, sheet, row] of [['filled axis', filledAxisSheet(), 1], ['sub-pixel', subPixelSheet(), 1]] as const) {
-        const scope = (await scopeOf(sheet, 3, 'en-US'))!
+        const scope = (await scopeOf(sheet, 3))!
         expect(scope.barAt?.(row, 0), name).toBeUndefined()
-        expect(scope.describe(row, 0), name).toEqual(UNAVAILABLE)
-        expect(scope.describe(2, 0)?.key, `${name}: the full bar of the same rule`).toBe(name === 'sub-pixel' ? 'cf:dataBar' : 'cf-unavailable')
+        expect(heard(scope.describe(row, 0)), name).toEqual(UNAVAILABLE)
+        expect(heard(scope.describe(2, 0))?.key, `${name}: the full bar of the same rule`).toBe(name === 'sub-pixel' ? 'cf:dataBar' : 'cf-unavailable')
         scope.dispose()
         const batch = (await prepareCfPaint(sheet, { evidence: cfRuntimeEvidence }))!
         expect(batch.barAt(row, 0), name).toBeUndefined()
         batch.dispose()
       }
       // Positive control: the same axis bars on unfilled cells are announced and reported.
-      const plain = (await scopeOf(barSheet([-50, 50, 100]), 3, 'en-US'))!
-      expect(plain.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: 'Data bar, 67% of range' })
+      const plain = (await scopeOf(barSheet([-50, 50, 100]), 3))!
+      expect(heard(plain.describe(1, 0))).toEqual({ key: 'cf:dataBar', text: 'Data bar, 67% of range' })
       expect(plain.barAt?.(1, 0)).toBeDefined()
       plain.dispose()
     })
@@ -186,16 +187,16 @@ describe('announcement tracks paint withholding', () => {
         const st: CfStamp = { owner: 'paged', sheetId, workbookValueGen: 1, cfGen: cfRulesVersion(rules), viewGen: 1, structureGen: 1, clockGen: 1 }
         const memory = createCfMemory({}), rects = [{ r0: 0, r1: 2, c0: 0, c1: 0 }]
         const wire = await prepareCfRemote({ rects, stamp: { ...st }, grantBytes: 1 << 22 }, sheetId, residentSource(sheet, st, memory, 'engine'), rules, memory, { budget: () => createCfWorkBudget({ now: () => 0 }) })
-        const scope = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, locale: 'en-US' }))!
-        expect(scope.describe(1, 0), `${name} before paint`).toEqual(UNAVAILABLE)
+        const scope = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} } }))!
+        expect(heard(scope.describe(1, 0)), `${name} before paint`).toEqual(UNAVAILABLE)
         const { createCanvas } = await import('canvas')
         const ctx = createCanvas(200, 60).getContext('2d') as unknown as CanvasRenderingContext2D
         scope.paintBars?.(ctx, (row, col) => ({ x: col * 200, y: row * 20, width: 200, height: 20, ...(fill ? { fill } : {}) }), { r0: 0, c0: 0, r1: 2, c1: 0 }, { zoom: 1, dpr: 1 })
         if (name === 'control') {
-          expect(scope.describe(1, 0)).toEqual({ key: 'cf:dataBar', text: 'Data bar, 67% of range' })
+          expect(heard(scope.describe(1, 0))).toEqual({ key: 'cf:dataBar', text: 'Data bar, 67% of range' })
           expect(scope.barAt?.(1, 0)).toBeDefined()
         } else {
-          expect(scope.describe(1, 0), `${name} after paint`).toEqual(UNAVAILABLE)
+          expect(heard(scope.describe(1, 0)), `${name} after paint`).toEqual(UNAVAILABLE)
           expect(scope.barAt?.(1, 0), name).toBeUndefined()
         }
         scope.dispose()

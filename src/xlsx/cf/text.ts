@@ -34,7 +34,6 @@ export interface CfTextScopeRequest {
   /** Exact-cover source rects (see coverCellsToRects); chunked internally. */
   readonly rects: readonly SourceRect[]
   readonly signal: AbortSignal
-  readonly locale?: string
   readonly budget: FormatBudget
   readonly colors?: SheetColorContext
   readonly valuePolicy?: ValuePolicy
@@ -200,7 +199,6 @@ const winDescriptor = (
   properties: Readonly<Record<string, string | number | boolean | null>>,
   unresolvedWrites: readonly string[] | undefined,
   unresolvedReason: string | undefined,
-  locale: string,
   cache: Map<string, CfDescriptor>,
   scale?: Readonly<{ fraction?: number; ruleId?: number; argb?: number }> | number,
   bar?: CfBarDescriptor,
@@ -210,8 +208,8 @@ const winDescriptor = (
   const cached = cache.get(key)
   if (cached) return cached
   const descriptor = unresolvedReason !== undefined
-    ? describeCfUnavailable(locale)
-    : describeCfWin(properties, unresolvedWrites, undefined, locale, scale, bar ? { fraction: bar.valueFraction } : undefined, icon ? { bucket: icon.bucket, buckets: icon.buckets } : undefined)
+    ? describeCfUnavailable()
+    : describeCfWin(properties, unresolvedWrites, undefined, scale, bar ? { fraction: bar.valueFraction } : undefined, icon ? { bucket: icon.bucket, buckets: icon.buckets } : undefined)
   if (descriptor && cache.size < DESCRIPTOR_CACHE_KEYS) cache.set(key, descriptor)
   return descriptor ?? undefined
 }
@@ -253,7 +251,6 @@ function assembleScope(
   gen: number,
   states: Map<number, CopiedState>,
   colors: SheetColorContext,
-  locale: string,
   bytes: number,
   release: () => void,
   current: () => boolean = () => true,
@@ -347,13 +344,13 @@ function assembleScope(
       // A bar announces itself only where it paints; one the painter withholds is unavailable formatting, like a bar
       // the evaluator left unresolved (that one reaches here through its writes or reason).
       const bar = barAt(row, col)
-      if (state.bar && !bar) return describeCfUnavailable(locale)
+      if (state.bar && !bar) return describeCfUnavailable()
       // An icon announces itself only where it paints (S4-N); one the painter withholds, or a malformed wire icon, is
       // unavailable formatting. NoIcons adds nothing.
       const icon = iconAt(row, col)
-      if (state.iconRejected || (state.icon && state.icon.set !== 'NoIcons' && !icon)) return describeCfUnavailable(locale)
+      if (state.iconRejected || (state.icon && state.icon.set !== 'NoIcons' && !icon)) return describeCfUnavailable()
       if (Object.keys(state.properties).length === 0 && (state.writes?.length ?? 0) === 0 && state.reason === undefined && !state.scale && !bar && !icon) return undefined
-      return winDescriptor(state.properties, state.writes, state.reason, locale, cache, state.scale, bar, icon)
+      return winDescriptor(state.properties, state.writes, state.reason, cache, state.scale, bar, icon)
     },
     dispose: () => {
       if (disposed) return
@@ -459,7 +456,6 @@ export async function prepareCfTextScope(
       // The scope's liveness reads the live `dependencyGen` too (S5-K).
       const source = withCfDependencyGen(request.store ? storeCfSource(request.store, stamp, account) : residentSource(sheet, stamp, account, valuePolicy), rules, sheet.name, workbook)
       const colors = request.colors ?? { theme: sheet.drawingTheme?.palette ?? sheet.tableStyleSource?.colors.theme, indexed: sheet.tableStyleSource?.colors.indexed }
-      const locale = request.locale ?? 'en-US'
       for (const chunk of modelChunks) {
         if (request.signal.aborted) { closeAccount(); return fail() }
         const service = createCfService(rules, account, { evidence: cfRuntimeEvidence, dateContext, statistics, statisticsOptions, merges: sheetMerges, ...(evaluation ? { evaluation } : {}), ...(midnight ? { midnight } : {}),
@@ -520,7 +516,7 @@ export async function prepareCfTextScope(
     let hostBytes = 0
     const admitHosts = (n: number): boolean => { try { request.budget.reserve(n) } catch { return false } hostBytes += n; return true }
     const base = regionStylesFor(sheet)
-    const scope = assembleScope(gen, states, colors, locale, bytes, () => {
+    const scope = assembleScope(gen, states, colors, bytes, () => {
       if (!disposed) {
         disposed = true
         request.budget.release(bytes + hostBytes)
@@ -640,7 +636,6 @@ export async function prepareCfWireScope(
   read: (rects: readonly SourceRect[]) => Promise<{ result: CfReadResult | undefined; release(): void }>,
   rects: readonly SourceRect[],
   options: {
-    locale?: string
     colors?: SheetColorContext
     budget: FormatBudget
     onEmpty?: () => void
@@ -748,7 +743,6 @@ export async function prepareCfWireScope(
     for (const state of states.values()) if (state.bar || state.icon) barCells++
     if (barCells) { admitWire(barCells * 48); bytes += barCells * 48 }
     const colors = options.colors ?? {}
-    const locale = options.locale ?? 'en-US'
     let disposed = false
     const identityOf = options.identityOf
     const deps = [...dependencies]
@@ -757,7 +751,7 @@ export async function prepareCfWireScope(
     const current = identityOf && deps.length > 0
       ? () => (options.current?.() ?? true) && deps.every(([id, gen]) => identityOf(id) === gen)
       : options.current
-    const scope = assembleScope(gen, states, colors, locale, bytes, () => {
+    const scope = assembleScope(gen, states, colors, bytes, () => {
       if (!disposed) {
         disposed = true
         releaseDependencies?.()

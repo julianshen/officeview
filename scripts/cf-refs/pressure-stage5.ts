@@ -274,7 +274,7 @@ export async function pressureNoFormulaBaseline(): Promise<{ literal: NoFormulaC
       batch?.dispose()
     }
     const budget = { reserve: () => {}, release: () => {}, retain: (_t: unknown, _b: number, commit: () => void) => commit(), settle: () => {} }
-    const scope = await prepareCfTextScope(sheet, { rects: [{ r0: 1, r1: 3, c0: 1, c1: 1 }], signal: new AbortController().signal, locale: 'en-US', budget: budget as never, evaluation, documentSheets: doc.sheets })
+    const scope = await prepareCfTextScope(sheet, { rects: [{ r0: 1, r1: 3, c0: 1, c1: 1 }], signal: new AbortController().signal, budget: budget as never, evaluation, documentSheets: doc.sheets })
     scope?.dispose()
     const after = cfFormulaActivity()
     return { compiles: after.compiles - before.compiles, snapshots: after.snapshots - before.snapshots, clockReads: after.clockReads - before.clockReads, painted }

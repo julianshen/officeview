@@ -7,6 +7,7 @@
  *
  * Covers all 53 cells withheld and 7 cells painted wrongly in final-r1-oracle-vs-viewer.txt.
  */
+import { heard } from './helpers/cf-words'
 import { describe, expect, it, vi } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -118,11 +119,11 @@ async function stage5WithheldAt(c: CfManifest['cases'][number], sheet: XlsxSheet
   const { row, col } = refToRowCol(ref)
   const budget = { reserve: () => {}, release: () => {}, retain: (_t: unknown, _b: number, commit: () => void) => commit(), settle: () => {} }
   const scope = await prepareCfTextScope(sheet, {
-    rects: [{ r0: row, r1: row, c0: col, c1: col }], signal: new AbortController().signal, locale: 'en-US', budget: budget as never,
+    rects: [{ r0: row, r1: row, c0: col, c1: col }], signal: new AbortController().signal, budget: budget as never,
     documentSheets: doc.sheets, evaluation: caseDocumentEvaluationOf(c, doc), ...(dateContext ? { dateContext } : {}),
   })
   if (!scope) throw new Error(`${ref}: no text scope for a sheet with conditional formatting`)
-  try { return scope.describe(row, col)?.text === 'Conditional formatting unavailable' } finally { scope.dispose() }
+  try { return heard(scope.describe(row, col))?.text === 'Conditional formatting unavailable' } finally { scope.dispose() }
 }
 
 /**

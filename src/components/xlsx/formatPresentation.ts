@@ -1,4 +1,5 @@
 import { sheet as sheetText } from '../../i18n/en/sheet'
+import type { CfFacts } from '../../xlsx/cf/describe'
 import type { XlsxCell, XlsxCellStyle, XlsxSheet } from '../../xlsx/types'
 import { cellDisplayText } from '../../xlsx/render'
 import { FindError } from '../../xlsx/view/find'
@@ -12,7 +13,7 @@ export interface CfPresentationInput {
   gen: number
   style: XlsxCellStyle | undefined
   descriptorKey?: string
-  description?: string
+  description?: CfFacts
 }
 
 /** Grid-facing text: the formatted value plus its CF descriptor, so the
@@ -29,16 +30,15 @@ export function liveScopeFor<T>(held: { key: string; scope: T | undefined } | nu
 }
 
 /** Producer key for one display text scope: sheet, value generation, CF
- * definition generation, locale and exact-cover rects. The generation is
+ * definition generation and exact-cover rects. The generation is
  * required: values and geometry alone cannot detect a rule change. */
 export function cfTextKeyFor(parts: {
   sheetId: string
   valueGen: number
   cfGen: number
-  locale: string
   rects: readonly { r0: number; r1: number; c0: number; c1: number }[]
 }): string {
-  return JSON.stringify([parts.sheetId, parts.valueGen, parts.cfGen, parts.locale, parts.rects])
+  return JSON.stringify([parts.sheetId, parts.valueGen, parts.cfGen, parts.rects])
 }
 
 /** Only the bounded label leaves this scope; its text is in the DOM cost model. */
@@ -71,7 +71,7 @@ export class SemanticPresentationCache {
     presentation: { text: string; state?: 'error' }
   }>()
   constructor(private readonly sheet: XlsxSheet, private readonly budget: FormatBudget) {}
-  get(cell: XlsxCell, cf?: CfPresentationInput): { text: string; state?: 'error'; description?: string } {
+  get(cell: XlsxCell, cf?: CfPresentationInput): { text: string; state?: 'error'; description?: CfFacts } {
     const { value, style } = cell, dateSystem = this.sheet.semantics?.dateSystem, locale = this.sheet.semantics?.locale
     // Cache snapshots may outlive mutable source strings. Cache only bounded
     // inputs and charge those snapshots too; larger formats/values still format.

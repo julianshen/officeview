@@ -528,5 +528,16 @@ const messages: ViewerMessages = {
   'sheet.stepSorting': ({ n, total }, f) => `正在排序：${f.num(n)} / ${f.num(total)}`,
   'sheet.stepFiltering': ({ n, total }, f) => `正在筛选：${f.num(n)} / ${f.num(total)}`,
   'sheet.stepApplying': ({ n, total }, f) => `正在应用：${f.num(n)} / ${f.num(total)}`,
+  'sheet.cfWithheld': '条件格式不可用',
+  'sheet.cfApplied': '已应用条件格式',
+  'sheet.cfAppliedTo': ({ parts }) => `已应用条件格式：${parts.join('、')}`,
+  'sheet.cfNumber': '数字格式',
+  'sheet.cfFill': '填充',
+  'sheet.cfFont': '字体',
+  'sheet.cfBorder': '边框',
+  'sheet.cfBar': ({ share }, f) => `数据条 ${f.percent(share / 100)}`,
+  'sheet.cfIcon': ({ n, total }, f) => `图标 ${f.num(n)}/${f.num(total)}`,
+  'sheet.cfBarIcon': ({ share, n, total }, f) => `数据条 ${f.percent(share / 100)}、图标 ${f.num(n)}/${f.num(total)}`,
+  'sheet.cfScale': ({ share }, f) => `色阶 ${f.percent(share / 100)}`,
 }
 export default messages

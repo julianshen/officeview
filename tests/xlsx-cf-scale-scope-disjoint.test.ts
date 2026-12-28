@@ -21,6 +21,7 @@
  *    union observation of this case exactly.
  * This checks the family and production, not Excel.
  */
+import { heard } from './helpers/cf-words'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -213,8 +214,8 @@ describe('the capture (e448d831): union, and production against Excel', () => {
     const describeAt = async (ref: string): Promise<string | undefined> => {
       const { row, col } = rc(ref)
       const budget = { reserve: () => {}, release: () => {}, retain: (_t: unknown, _b: number, commit: () => void) => commit(), settle: () => {} }
-      const scope = await prepareCfTextScope(sheet, { rects: [{ r0: row, r1: row, c0: col, c1: col }], signal: new AbortController().signal, locale: 'en-US', budget: budget as never })
-      try { return scope?.describe(row, col)?.text } finally { scope?.dispose() }
+      const scope = await prepareCfTextScope(sheet, { rects: [{ r0: row, r1: row, c0: col, c1: col }], signal: new AbortController().signal, budget: budget as never })
+      try { return heard(scope?.describe(row, col))?.text } finally { scope?.dispose() }
     }
     expect(await withExactCfEvidence(WITHOUT_DISJOINT(), () => describeAt('B3'))).toBe('Conditional formatting unavailable')
     expect(await withExactCfEvidence(WITHOUT_DISJOINT(), () => describeAt('H3'))).toBe('Conditional formatting unavailable')

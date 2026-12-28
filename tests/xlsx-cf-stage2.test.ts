@@ -10,6 +10,7 @@
  * - Stage 2 pressure scenarios enforce algorithmic bounds, sharing, extent clamping,
  *   and zero unowned live bytes across cancel/close cycles.
  */
+import { heard } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -225,7 +226,6 @@ describe('every unresolved scale shape refuses atomically on both paths', () => 
           const scope = await prepareCfTextScope(sheet, {
             rects,
             signal: new AbortController().signal,
-            locale: 'en-US',
             budget,
           })
 
@@ -234,7 +234,7 @@ describe('every unresolved scale shape refuses atomically on both paths', () => 
             for (const cell of cells) {
               const where = `${c.id} resident ${cell.row},${cell.col}`
               const base = baseOf(sheet, cell.row, cell.col)
-              const desc = scope.describe(cell.row, cell.col)
+              const desc = heard(scope.describe(cell.row, cell.col))
               const styled = scope.effectiveStyle(cell.row, cell.col, base as never)
 
               if (cell.kind === 'unresolved') {
@@ -304,14 +304,14 @@ describe('every unresolved scale shape refuses atomically on both paths', () => 
           const scope = await prepareCfWireScope(
             async () => ({ result: result as CfReadResult, release: () => {} }),
             rects,
-            { locale: 'en-US', budget: wireBudget },
+            { budget: wireBudget },
           )
           try {
             expect(scope).toBeDefined()
             for (const r of rects) {
               for (let row = r.r0; row <= r.r1; row++) {
                 const base = baseOf(sheet, row, r.c0)
-                const desc = scope!.describe(row, r.c0)
+                const desc = heard(scope!.describe(row, r.c0))
                 const styled = scope!.effectiveStyle(row, r.c0, base as never)
                 expect(desc?.text === undefined || desc.text === 'Conditional formatting unavailable').toBe(true)
                 if (styled !== base) expect(desc?.text).toBe('Conditional formatting unavailable')

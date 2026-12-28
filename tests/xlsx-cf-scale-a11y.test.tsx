@@ -1,3 +1,4 @@
+import { heard, TW } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { GridSemantics } from '../src/components/xlsx/GridSemantics'
@@ -78,7 +79,7 @@ function scaleA11ySheet(locale = 'zh-TW'): XlsxSheet {
 describe('Task 16 — Colour scale accessibility and descriptors (OD-2)', () => {
   it('direct describeCfWin produces bounded zh-TW and en labels with position in range', () => {
     // zh-TW: 「色階 72%」
-    const zhDesc = describeCfWin({}, undefined, undefined, 'zh-TW', { fraction: 0.72 })
+    const zhDesc = heard(describeCfWin({}, undefined, undefined, { fraction: 0.72 }), TW)
     expect(zhDesc).toBeDefined()
     expect(zhDesc?.text).toBe('色階 72%')
     expect(zhDesc?.key).toBe('cf:colorScale')
@@ -87,23 +88,23 @@ describe('Task 16 — Colour scale accessibility and descriptors (OD-2)', () => 
     expect(zhDesc!.text).not.toContain('63BE7B')
     expect(zhDesc!.text).not.toContain('#')
 
-    // en-US: "Colour scale, 72% of range"
-    const enDesc = describeCfWin({}, undefined, undefined, 'en-US', { fraction: 0.72 })
+    // en-US: "Color scale, 72% of range"
+    const enDesc = heard(describeCfWin({}, undefined, undefined, { fraction: 0.72 }))
     expect(enDesc).toBeDefined()
-    expect(enDesc?.text).toBe('Colour scale, 72% of range')
+    expect(enDesc?.text).toBe('Color scale, 72% of range')
     expect(enDesc?.key).toBe('cf:colorScale')
     expect(enDesc!.text.length).toBeLessThanOrEqual(128)
 
     // Bounded to 0-100:
-    const below = describeCfWin({}, undefined, undefined, 'zh-TW', { fraction: -0.5 })
+    const below = heard(describeCfWin({}, undefined, undefined, { fraction: -0.5 }), TW)
     expect(below?.text).toBe('色階 0%')
-    const above = describeCfWin({}, undefined, undefined, 'en-US', { fraction: 1.5 })
-    expect(above?.text).toBe('Colour scale, 100% of range')
+    const above = heard(describeCfWin({}, undefined, undefined, { fraction: 1.5 }))
+    expect(above?.text).toBe('Color scale, 100% of range')
 
     // An unresolved scale announces nothing scale-specific
-    const unevidenced = describeCfWin({}, new Set(['colorScale']), undefined, 'zh-TW')
+    const unevidenced = heard(describeCfWin({}, new Set(['colorScale']), undefined), TW)
     expect(unevidenced?.text).not.toContain('色階')
-    const unresolvedReason = describeCfWin({}, undefined, 'cf-unsupported-scale', 'zh-TW')
+    const unresolvedReason = heard(describeCfWin({}, undefined, 'cf-unsupported-scale'), TW)
     expect(unresolvedReason?.text).not.toContain('色階')
   })
 
@@ -115,13 +116,12 @@ describe('Task 16 — Colour scale accessibility and descriptors (OD-2)', () => 
       const scope = await prepareCfTextScope(sheet, {
         rects: [{ r0: 0, r1: 2, c0: 0, c1: 0 }],
         signal: new AbortController().signal,
-        locale: 'zh-TW',
         budget,
       })
       expect(scope).toBeDefined()
 
       // A2 is value 72 between min 0 and max 100 -> position 72%
-      const desc = scope!.describe(1, 0)
+      const desc = heard(scope!.describe(1, 0), TW)
       expect(desc).toBeDefined()
       expect(desc?.text).toBe('色階 72%')
       expect(desc?.key).toBe('cf:colorScale')
@@ -156,14 +156,14 @@ describe('Task 16 — Colour scale accessibility and descriptors (OD-2)', () => 
       // SemanticPresentationCache: changing the scale generation drops the stale
       // semantic entry and settles its charged strings
       const cache = new SemanticPresentationCache(sheet, budget)
-      const inputG1 = { gen: 1, style: undefined, descriptorKey: desc?.key, description: desc?.text }
+      const inputG1 = { gen: 1, style: undefined, descriptorKey: desc?.key, description: scope!.describe(1, 0)?.facts }
       const presG1 = cache.get(cell, inputG1)
-      expect(presG1.description).toBe('色階 72%')
+      expect(presG1.description).toEqual({ kind: 'visual', scale: 72 })
 
       // Generation 2 with new rule version
-      const inputG2 = { gen: 2, style: undefined, descriptorKey: desc?.key, description: desc?.text }
+      const inputG2 = { gen: 2, style: undefined, descriptorKey: desc?.key, description: scope!.describe(1, 0)?.facts }
       const presG2 = cache.get(cell, inputG2)
-      expect(presG2.description).toBe('色階 72%')
+      expect(presG2.description).toEqual({ kind: 'visual', scale: 72 })
 
       // Settled old entry when generation changed
       expect(settled.length).toBeGreaterThan(0)
