@@ -41,7 +41,7 @@
     },
     "packages/assistant": {
       "name": "@officeview/assistant",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "peerDependencies": {
         "officeview": ">=0.13.0",
         "react": ">=18",
