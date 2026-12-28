@@ -671,6 +671,23 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     return true
   }))
 
+  /** The largest difference in one colour channel of one pixel between two screenshots of the same size. */
+  const largestGap = (page: Page, a: Buffer, b: Buffer) => page.evaluate(async sources => {
+    const [p, q] = await Promise.all(sources.map(async source => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${source}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      return context.getImageData(0, 0, image.width, image.height)
+    }))
+    if (p!.width !== q!.width || p!.height !== q!.height) return 255
+    return p!.data.reduce((most, value, i) => Math.max(most, Math.abs(value - q!.data[i]!)), 0)
+  }, [a.toString('base64'), b.toString('base64')])
+
   /** Deletes the stylesheet rules that only a coarse pointer gives the layer's elements, and returns how many there were. */
   const dropCoarseRules = (layer: Locator) => layer.evaluate(root => {
     const elements = [...root.querySelectorAll('*')]
@@ -694,8 +711,9 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
    * the coarse page itself, with and without its coarse-pointer rules, because its grid headers are taller and Chromium
    * on Linux antialiases the same control differently on another page. Without those rules, every computed style of the
    * controls must be the fine page's, along with their text, size and subpixel offset and what their ancestors do to them.
+   * `levels` is how far one colour channel of a pixel may differ, of 255.
    */
-  async function sameDrawing(page: Page, file: string, layer: string, names: string[], enabledByHand: string[] = []): Promise<void> {
+  async function sameDrawing(page: Page, file: string, layer: string, names: string[], { enabledByHand = [], levels = 0 }: { enabledByHand?: string[]; levels?: number } = {}): Promise<void> {
     const clips = (on: Page) => on.locator(`[data-officeview-ui=${layer}]`).evaluate((root, [labels, drawnSrc]) => {
       const drawn = new Function(`return ${drawnSrc}`)() as (control: Element) => Box
       return labels.map(label => {
@@ -745,9 +763,9 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     expect(await looks(page), 'without the coarse-pointer rules, the controls are styled as on a fine pointer').toEqual(fineLooks)
     const fineShots = await shoot()
     for (const [i, name] of names.entries()) {
-      const same = coarseShots[i]!.equals(fineShots[i]!)
-      if (!same) for (const [pointer, body] of [['coarse', coarseShots[i]!], ['fine', fineShots[i]!]] as const) await test.info().attach(`${name}, ${pointer} pointer`, { body, contentType: 'image/png' })
-      expect(same, `${name} draws the same on a coarse and a fine pointer`).toBe(true)
+      const gap = await largestGap(page, coarseShots[i]!, fineShots[i]!)
+      if (gap > levels) for (const [pointer, body] of [['coarse', coarseShots[i]!], ['fine', fineShots[i]!]] as const) await test.info().attach(`${name}, ${pointer} pointer`, { body, contentType: 'image/png' })
+      expect(gap, `${name} draws the same on a coarse and a fine pointer`).toBeLessThanOrEqual(levels)
     }
   }
 
@@ -818,7 +836,8 @@ test.describe('slicer and timeline header controls on a coarse pointer (S3-R9)',
     await level.blur()
     expect(await style(box, 'outline-style'), 'no ring once focus leaves').toBe('none')
     // Last: it takes the coarse-pointer rules off the page.
-    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'], ['Clear timeline selection'])
+    // One level: Chromium on Linux redraws Clear's rounded corner one level apart even when no style has changed.
+    await sameDrawing(page, 'timeline-light1-months.xlsx', 'timeline-layer', ['Timeline level', 'Clear timeline selection'], { enabledByHand: ['Clear timeline selection'], levels: 1 })
   })
 
   test('zoomed far out, the timeline\'s header hit areas stop above the periods (PR #134 review)', async ({ page }) => {
