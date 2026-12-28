@@ -2,7 +2,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import JSZip from 'jszip'
 import { buildDocx, buildPptx } from '../../src/testdata/ooxml-builders'
+import type { english } from '../../src/debug/marked'
+import { fmt } from '../../src/i18n/fmt'
 import { LANGUAGES, layoutFaults, SCREENS, type Language } from './layout-faults'
+
+const LOCALES = ['zh-CN', 'zh-TW', 'ja', 'ko', 'de', 'es'] as const
 
 /** A deck of the same slide `count` times. */
 async function deck(count: number): Promise<Uint8Array> {
@@ -91,6 +95,20 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
       expect(faults).toEqual({})
     })
   }
+})
+
+test.describe('on a phone', () => {
+  test.use(SCREENS[0].use)
+  // The line may end in "…", but its end can be the word that says "no".
+  for (const locale of LOCALES) test(`"no matches" is shown whole in ${locale}`, async ({ page }) => {
+    const table = (await import(`../../src/i18n/locales/${locale}.ts`)).default as typeof english
+    await open(page, 'Report.docx', { ...LANGUAGES.English, query: `locale=${locale}`, toolbar: table['paged.toolbar'] })
+    await control(page, 'find').click()
+    await find(page).fill('nowhere to be found')
+    const status = page.getByTestId('officeview-search-status')
+    await expect(status).toHaveText(table['controls.noMatches']({}, fmt(locale)))
+    expect(await status.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  })
 })
 
 test('a cut label, a control outside the viewer and two controls on top of each other are named', async ({ page }) => {

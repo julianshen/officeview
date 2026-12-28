@@ -13,7 +13,7 @@ const messages: ViewerMessages = {
   'controls.search': 'ドキュメントを検索',
   'controls.searchHint': '検索…',
   'controls.indexing': 'インデックスを作成しています…',
-  'controls.noMatches': ({ note }) => `一致する項目はありません${note ? `（${note}）` : ''}`,
+  'controls.noMatches': ({ note }) => `一致項目なし${note ? `（${note}）` : ''}`,
   'controls.matchOf': ({ n, total, note }, f) => `${typeof total === 'number' ? f.num(total) : total} 件中 ${f.num(n)} 件目${note ? `（${note}）` : ''}`,
   'controls.prevMatch': '前の一致項目',
   'controls.nextMatch': '次の一致項目',
