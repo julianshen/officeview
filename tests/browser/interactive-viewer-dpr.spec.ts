@@ -50,9 +50,13 @@ const FIXTURES: ReadonlyArray<{ name: FixtureName; worker: boolean }> = [
   { name: 'f1-paged.xlsx', worker: true },
 ]
 
+/** The installed Google Chrome's version, read from the machine and not from the browser under test. */
 function installedChromeVersion(): string | null {
+  const [command, args] = process.platform === 'darwin'
+    ? ['plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '/Applications/Google Chrome.app/Contents/Info.plist']] as const
+    : ['/opt/google/chrome/chrome', ['--version']] as const
   try {
-    return execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '/Applications/Google Chrome.app/Contents/Info.plist'], { encoding: 'utf8' }).trim()
+    return execFileSync(command, args, { encoding: 'utf8' }).match(/\d+(\.\d+){3}/)?.[0] ?? null
   } catch {
     return null
   }
@@ -62,7 +66,7 @@ function installedChromeVersion(): string | null {
 async function chromeIdentity(cdp: CDPSession): Promise<string> {
   const { product } = await cdp.send('Browser.getVersion') as { product: string }
   const installed = installedChromeVersion()
-  expect(installed, 'Google Chrome must be installed in /Applications').not.toBeNull()
+  expect(installed, 'Google Chrome must be installed').not.toBeNull()
   expect(product).toBe(`Chrome/${installed}`)
   return product
 }
