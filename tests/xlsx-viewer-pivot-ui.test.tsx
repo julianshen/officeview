@@ -914,8 +914,36 @@ describe('the paged path (worker sessions through RemotePivotSessions)', () => {
     observer.disconnect()
     expect(shown.some(({ state }) => state !== 'ready'), 'the display was re-read').toBe(true)
     expect(shown.filter(({ mounted }) => !mounted)).toEqual([])
+    expect(shown.some(({ state, label }) => state !== 'ready' && label === 'Expand East (Region)'), 'the commit renames the button before the display arrives').toBe(true)
     expect(ui.getByRole('button', { name: 'Expand East (Region)' })).toBe(button)
     expect(document.activeElement).toBe(button)
+    ui.unmount()
+  }, 60_000)
+
+  it('a replaced pivot controller drops the old one\'s collapse: no control shows it while the saved display is read', async () => {
+    const h = workerHarness()
+    const doc = await openPagedWorkbook(pagedFile(BASELINE), { port: h.port as never, profile: 'D', signal: new AbortController().signal })
+    const handle = doc && pagedWorkbookOf(doc)
+    if (!doc || !handle) throw new Error('the workbook did not open paged')
+    const view = (kinds: ReadonlySet<PivotDeltaKind>) => <InteractiveSheetDoc doc={doc} source={handle.source} pivotVerifiedKinds={kinds} />
+    const ui = render(view(new Set<PivotDeltaKind>(['collapse'])))
+    fireEvent.click(await ui.findByRole('button', { name: /^Collapse East/ }, FIRST_PAINT_WAIT))
+    await ui.findByRole('button', { name: 'Expand East (Region)' }, FIRST_PAINT_WAIT)
+    const remote = handle.source as unknown as { pivotDisplay(sheetId: string): { state: string } }
+    const sheetId = activeSheetTabId(ui)
+    await waitFor(() => expect(remote.pivotDisplay(sheetId).state).toBe('ready'), FIRST_PAINT_WAIT)
+    const states: string[] = [], stale: Array<string | null> = []
+    const observer = new MutationObserver(() => {
+      const { state } = remote.pivotDisplay(sheetId)
+      states.push(state)
+      if (state !== 'ready') for (const button of ui.container.querySelectorAll('[data-officeview-ui="pivot-button"][aria-expanded="false"]')) stale.push(button.getAttribute('aria-label'))
+    })
+    observer.observe(ui.container, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-label', 'aria-expanded'] })
+    ui.rerender(view(new Set<PivotDeltaKind>(['collapse'])))
+    await ui.findByRole('button', { name: /^Collapse East/ }, FIRST_PAINT_WAIT)
+    observer.disconnect()
+    expect(states.some(state => state !== 'ready'), 'the display was re-read').toBe(true)
+    expect(stale).toEqual([])
     ui.unmount()
   }, 60_000)
 
