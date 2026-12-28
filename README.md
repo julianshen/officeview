@@ -1203,6 +1203,22 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
 
+**Cleaning text.** To turn `sku_07:Paid` in A2 into `SKU-07/paid` in B2, split the label into fields, normalize each field and join them again.
+
+```vb
+Sub CleanLabels()
+    Dim fields() As String
+    If InStr(Range("A2").Value2, ":") > 0 Then
+        fields = Split(Range("A2").Value2, ":", 2)
+        fields(0) = UCase(Replace(fields(0), "_", "-"))
+        fields(1) = LCase(fields(1))
+        Range("B2").Value2 = Join(fields, "/")
+    End If
+End Sub
+```
+
+Case conversion accepts ASCII. Searches are case-sensitive. `Split` requires a nonempty input and a dynamic String array. `Join` accepts a one-dimensional String array. See [string functions and limits](validation/vba-native/2026-12-28/V11.md).
+
 **Sorting and filtering rows.** Include every column of a record in the sort rectangle. Specify one to three keys, their sort directions and an explicit header choice. This example sorts orders by region and then amount, selects paid or pending orders in the East region and adds one to each visible quantity.
 
 ```vb

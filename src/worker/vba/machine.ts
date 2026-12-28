@@ -400,7 +400,10 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
           break
         case Tag.EndSelect: break
         case Tag.Assign:
-          if (s.flags[pc] === Transfer.Load) {
+          if (s.flags[pc] === Transfer.Split) {
+            change(program.array[pc], t)
+            arrays.split(frame, pc, first)
+          } else if (s.flags[pc] === Transfer.Load) {
             change(program.array[pc], t)
             effects.load(first, program.member[s.b[pc]], t, (rows, cols) => arrays.allocate(frame, program.array[pc], rows, cols, t))
           } else if (s.flags[pc] === Transfer.Store)

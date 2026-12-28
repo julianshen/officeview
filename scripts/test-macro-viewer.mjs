@@ -277,6 +277,15 @@ try {
     }
     return shown
   }
+  await switchTo('labels')
+  await button('Review macro for Clean labels').click()
+  await checkCells('saved labels', { A2: 'sku_07:Paid', B2: 'pending', C2: -1 })
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await checkCells('clean labels', { A2: 'sku_07:Paid', B2: 'SKU-07/paid', C2: 4 })
+  await button('Reset to saved values').click()
+  await grid.getByRole('gridcell').filter({ hasText: 'B2, value pending' }).waitFor({ state: 'attached' })
+  await checkCells('restored labels', { B2: 'pending', C2: -1 })
   await switchTo('arrange')
   await button('Review macro for Sort rows').click()
   await button('Run once').click()
