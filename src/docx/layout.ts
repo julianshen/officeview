@@ -844,6 +844,7 @@ function layoutParagraph(
     const tallMarker = firstLine && !exact ? placedMarker?.pieces?.filter(piece => piece.style.fontSizePt > textSize) ?? [] : []
     for (const { style } of tallMarker) {
       const m = lineMetrics(style, measure)
+      if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
       textDescent = Math.max(textDescent, m.descent)
     }

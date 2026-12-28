@@ -176,6 +176,15 @@ describe('the line a list marker stands on', () => {
     expect(shape(unknown)).toEqual(shape((await open(item(words), level(HANGING, 'decimal', '%1.'))).lines[0]))
   })
 
+  it('follows the spacing rules of measured text when only the larger marker has a measured font', async () => {
+    const calibri = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>'
+    for (const spacing of ['<w:spacing w:line="480" w:lineRule="auto"/>', '<w:spacing w:line="1200" w:lineRule="atLeast"/>']) {
+      const marked = (await open(item('a', { pPr: spacing }), level(`${HANGING}<w:rPr>${calibri}<w:sz w:val="96"/></w:rPr>`, 'decimal', '%1'))).lines[0]
+      const mixed = (await open(`<w:p><w:pPr>${spacing}</w:pPr><w:r><w:rPr>${calibri}<w:sz w:val="96"/></w:rPr><w:t>1</w:t></w:r><w:r><w:t>a</w:t></w:r></w:p>`, level(HANGING))).lines[0]
+      expect(shape(marked)).toEqual(shape(mixed))
+    }
+  })
+
   it('keeps its height and baseline under exact line spacing', async () => {
     const exact = { pPr: '<w:spacing w:line="240" w:lineRule="exact"/>' }
     const big = (await open(item(words, exact), level(BIG, 'decimal', '%1.'))).lines[0]
