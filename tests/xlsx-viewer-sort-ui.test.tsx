@@ -133,7 +133,7 @@ it('provides separate named select/sort/funnel targets and reports committed rul
   expect(sort).toHaveBeenCalledWith(0, true, expect.any(HTMLButtonElement))
   fireEvent.click(ui.getByRole('button', { name: /Filter column A.*Greater than 0/ }))
   expect(filter).toHaveBeenCalledWith(0, expect.any(HTMLButtonElement))
-  expect(notice).toHaveBeenCalledWith(expect.stringContaining('Greater than 0'))
+  expect(inEnglish(notice.mock.lastCall![0])).toContain('Greater than 0')
   // Every target this render owns has an inline 44 px floor (the kit's coarse classes are pinned by the kit tests).
   const buttons = within(ui.container).getAllByRole('button')
   expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Select worksheet', 'Select Column A', 'Cycle sort column A', expect.stringMatching(/^Filter column A — /)])
@@ -296,8 +296,11 @@ it('returns workbook-find focus to the grid when the modal invoker is detached',
 })
 
 import { columnRuleDescription } from '../src/components/xlsx/GridHeaders'
+import { inEnglish } from './helpers/sheet-words'
+import { sheet } from '../src/i18n/en/sheet'
+import { EN, say } from '../src/i18n/say'
 it('describes committed date conditions with zero-padded ISO dates', () => {
-  expect(columnRuleDescription({ kind: 'date', op: 'between', first: { year: 2026, month: 1, day: 2 }, second: { year: 2026, month: 10, day: 9 } })).toBe('Between 2026-01-02 through 2026-10-09')
+  expect(columnRuleDescription({ kind: 'date', op: 'between', first: { year: 2026, month: 1, day: 2 }, second: { year: 2026, month: 10, day: 9 } }, say(EN, sheet))).toBe('Between 2026-01-02 through 2026-10-09')
 })
 
 it('reserves touch header chrome for visible 44px controls and retains source-space hit testing', () => {

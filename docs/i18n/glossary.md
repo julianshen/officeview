@@ -89,6 +89,8 @@ column has one.
 | spreadsheet | 电子表格 | 試算表 | | スプレッドシート | 스프레드시트 | Tabelle | hoja de cálculo |
 | sheet | 工作表 | 工作表 | | シート | 시트 | Blatt | hoja |
 | cell | 单元格 | 儲存格 | | セル | 셀 | Zelle | celda |
+| active cell | 活动单元格 | 作用儲存格 | | アクティブ セル | 활성 셀 | aktive Zelle | celda activa |
+| tab (of a sheet) | 标签 | 標籤 | | タブ | 탭 | Register | pestaña |
 | row | 行 | 列 | | 行 | 행 | Zeile | fila |
 | column | 列 | 欄 | | 列 | 열 | Spalte | columna |
 | range | 区域 | 範圍 | | 範囲 | 범위 | Bereich | rango |

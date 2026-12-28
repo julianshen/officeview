@@ -57,8 +57,10 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
 
 /** Words that a language writes as English does. */
 const SAME: Record<string, string[]> = {
-  de: ['controls.zoom', 'controls.system'],
-  es: ['controls.zoom', 'controls.kindDocument', 'macros.button'],
+  'zh-CN': ['sheet.ruleOne'],
+  'zh-TW': ['sheet.ruleOne'],
+  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne'],
+  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne'],
   ko: ['controls.chartValues'],
 }
 it('a complete table translates every message', () => {

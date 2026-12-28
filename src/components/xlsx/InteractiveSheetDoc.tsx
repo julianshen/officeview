@@ -98,7 +98,7 @@ import { SortDialog } from './SortDialog'
 import { createViewerControlResources, viewerControls, type ViewerControlResources, type ViewerControls } from './viewerControlsClient'
 import { streamControls, streamFilterPlaceholder } from './streamControls'
 import type { ControlSnapshot } from './controlsClient'
-import { errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, messageNotice, noticeText, plain, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
+import { errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, messageNotice, noticeText, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
 import { copySelection, copySessionBudget } from '../../xlsx/view/copy'
 import { controls as controlWords } from '../../i18n/en/controls'
 import { core } from '../../i18n/en/core'
@@ -2321,7 +2321,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     else setInspection(undefined)
     session.activate(hit.sheetId)
     setActiveSheetId(hit.sheetId)
-    announce(result.kind === 'hidden' && streamText ? plain('sheet.streamHiddenCells') : result.announcement)
+    announce(result.kind === 'hidden' && streamText ? plain('sheet.streamHiddenCells') : selectionNotice(result.announcement))
     selectionCommitted(hit.sheetId)
     rerender()
   }
@@ -3440,7 +3440,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (!entry || !scroll) return
     const state = session.get(activeSheetId)
     const result = navigateSelection(state.selection, entry.metrics, request, entry.view)
-    announce(result.announcement)
+    announce(selectionNotice(result.announcement))
     // A stream has no cell to inspect (its store rejects every read).
     if (result.kind === 'hidden' && stream) { if (streamText) announce(plain('sheet.streamHiddenCells')); return }
     if (result.kind === 'hidden') { inspectHidden(activeSheetId, result.target, result.hiddenReason ?? 'authored-hidden'); return }

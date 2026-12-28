@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest'
 import { fireEvent, render } from '@testing-library/react'
 import { GridSemantics, gridNavigationTransition, type GridTransition } from '../src/components/xlsx/GridSemantics'
 import { selectCell, selectHeader } from '../src/xlsx/view/selection'
+import { inEnglish } from './helpers/sheet-words'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 
 describe('V1/V5: a cell value is exposed once and the cell is never blank', () => {
@@ -41,9 +42,9 @@ describe('V2: range selection is announced', () => {
     const props = gridFixture()
     const transition = gridNavigationTransition(props, 'ArrowRight', { extend: true })
     // Column B is collapsed in the fixture, so the extension lands on C.
-    expect(transition.announcement).toBe('C2, value 10; original C4; selected A2:C2')
+    expect(inEnglish(transition.announcement)).toBe('C2, value 10; original C4; selected A2:C2')
     const plain = gridNavigationTransition(props, 'ArrowRight')
-    expect(plain.announcement).toBe('C2, value 10; original C4')
+    expect(inEnglish(plain.announcement)).toBe('C2, value 10; original C4')
   })
 
   it('a keyboard Shift+Arrow on the grid publishes that announcement', () => {
@@ -52,7 +53,7 @@ describe('V2: range selection is announced', () => {
     const grid = ui.getByRole('grid')
     grid.focus()
     fireEvent.keyDown(grid, { key: 'ArrowRight', shiftKey: true })
-    expect(seen.at(-1)?.announcement).toBe('C2, value 10; original C4; selected A2:C2')
+    expect(inEnglish(seen.at(-1)?.announcement)).toBe('C2, value 10; original C4; selected A2:C2')
   })
 
   it('cells of a multi-cell selection carry a "selected" description; a lone active cell does not', () => {
@@ -75,13 +76,13 @@ describe('V2 review round 3: truthful extension wording and cardinality', () => 
     const props = gridFixture()
     const columnA = selectHeader(props.selection, props.projection, 'column', 0)
     const transition = gridNavigationTransition({ ...props, selection: columnA }, 'ArrowRight', { extend: true })
-    expect(transition.announcement).toMatch(/; selected columns A:C$/)
+    expect(inEnglish(transition.announcement)).toMatch(/; selected columns A:C$/)
   })
   it('extending a row-header selection announces rows by their displayed labels', () => {
     const props = gridFixture()
     const row = selectHeader(props.selection, props.projection, 'row', 3) // source row 4 shows as row 2
     const transition = gridNavigationTransition({ ...props, selection: row }, 'ArrowDown', { extend: true })
-    expect(transition.announcement).toMatch(/; selected rows 2:\d+$/)
+    expect(inEnglish(transition.announcement)).toMatch(/; selected rows 2:\d+$/)
   })
   it('a single-cell bitset selection is one cell: no "selected" description', () => {
     const props = gridFixture()

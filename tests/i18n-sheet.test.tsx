@@ -2,10 +2,15 @@ import { act, cleanup, fireEvent, render, waitFor, type RenderResult } from '@te
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RemoteSheetView from '../src/components/remote/RemoteSheetView'
+import { GridHeaders, columnRuleDescription } from '../src/components/xlsx/GridHeaders'
+import { GridSemantics, gridNavigationTransition } from '../src/components/xlsx/GridSemantics'
+import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
+import { SheetTabs } from '../src/components/xlsx/SheetTabs'
 import InteractiveSheetDoc, { statusQueryNotice } from '../src/components/xlsx/InteractiveSheetDoc'
-import { impossibleSizeNotice, keptSizeNotice, sizedNotice } from '../src/components/xlsx/sheetWords'
+import { noticeText, impossibleSizeNotice, keptSizeNotice, sizedNotice } from '../src/components/xlsx/sheetWords'
 import { StreamWorkbook, streamShellDoc } from '../src/components/xlsx/streamWorkbook'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
+import { marked } from '../src/debug/marked'
 import { sheet } from '../src/i18n/en/sheet'
 import { fmt } from '../src/i18n/fmt'
 import de from '../src/i18n/locales/de'
@@ -16,13 +21,17 @@ import type { TextSource } from '../src/i18n/types'
 import { StreamSessionError } from '../src/stream/remote/errors'
 import type { RemoteOfficeDoc, RemoteSheetOps, RemoteSheets } from '../src/stream/remote/remote-doc'
 import type { StreamSheetLayout } from '../src/stream/sheet-wire'
-import type { CellRead } from '../src/xlsx/view/contracts'
+import type { CellRead, ColumnRule } from '../src/xlsx/view/contracts'
+import { selectCell, selectHeader } from '../src/xlsx/view/selection'
 import type { XlsxDocument } from '../src/xlsx/types'
+import { unmarked } from './helpers/unmarked'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from './helpers/viewer-timing'
 import { workbookOf } from './helpers/xlsx-find'
+import { gridFixture } from './helpers/xlsx-grid-fixture'
 
 const DE: TextSource = { tag: 'de', table: de, f: fmt('de') }
 const JA: TextSource = { tag: 'ja', table: ja, f: fmt('ja') }
+const MARKED: TextSource = { tag: 'de', table: marked, f: fmt('de') }
 const within = (source: TextSource, ui: ReactElement) => <TextContext.Provider value={source}>{ui}</TextContext.Provider>
 const status = (ui: RenderResult) => ui.container.querySelector('[data-officeview-ui="viewer-status"]')?.textContent ?? ''
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)) })
@@ -282,5 +291,117 @@ describe('without a locale', FIRST_PAINT_TEST, () => {
       }
     `)
     expect(ui.getByRole('region', { name: 'Spreadsheet viewer' })).toBeTruthy()
+  })
+})
+
+describe('headers, tabs, Go To and the grid', () => {
+  const sort = (order: 'asc' | 'desc') => ({ range: { r0: 0, r1: 9, c0: 0, c1: 3, headerRows: 1 as const, totalsRows: 0 as const }, keys: [{ col: 0, order }], caseSensitive: false })
+  const filter = (rule: ColumnRule) => ({ range: { r0: 0, r1: 9, c0: 0, c1: 3, headerRows: 1 as const, totalsRows: 0 as const }, columns: new Map([[0, rule]]) })
+  const actions = { onSortCycle: () => {}, onFilter: () => {}, onSortDialog: () => {} }
+  const grid = (over = {}) => { const base = gridFixture(); return gridFixture({ ...actions, view: { ...base.view, sort: sort('desc') as never, filter: filter({ kind: 'number', op: 'gt', first: 5 }) as never }, ...over }) }
+  const de5 = say(DE, sheet), en = say(EN, sheet)
+
+  it('nothing in the headers and the grid is left in English', () => {
+    for (const over of [{}, { touchControls: true }, { renderMode: 'coarse' as const }, { pendingSortColumn: 0 }, { cellPresentation: () => ({ text: '10', state: 'error' as const }) }]) {
+      const ui = render(within(MARKED, <GridSemantics {...grid(over)} />))
+      expect(unmarked(ui.container)).toEqual([])
+      cleanup()
+    }
+  })
+
+  it('nothing in the open actions of a narrow column on a touch screen is left in English', () => {
+    const { projection, window: scroll, selection } = gridFixture(), narrow = { ...scroll, zoom: 0.4 }
+    const ui = render(within(MARKED, <GridHeaders projection={projection} window={narrow} viewport={{ width: 240, height: 96 }} columns={[0]} selection={selection} sort={null} touchControls {...actions} onSelect={() => {}} />))
+    fireEvent.click(ui.container.querySelector('button[data-header-lane]')!)
+    expect(ui.container.querySelectorAll('[data-officeview-ui=header-lane] button')).toHaveLength(4)
+    expect(unmarked(ui.container)).toEqual([])
+  })
+
+  it('nothing in the tabs and the Go To box is left in English, and sheet names have no language', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900)
+    const ui = render(within(MARKED, <><SheetTabs sheets={[{ id: 'a', name: '売上' }, { id: 'b', name: 'Costs' }]} activeSheetId="a" onSheetChange={() => {}} />
+      <SheetNavigator documentId="d" activeSheetId="a" activeCell="A1" space="display" onNavigate={() => { throw 'no error' }} /></>))
+    width.mockRestore()
+    expect(ui.container.querySelectorAll('[data-officeview-ui=sheet-tabs] > button')).toHaveLength(2)
+    const go = ui.container.querySelector('form')!, box = go.querySelector('input')!
+    for (const text of ['nonsense', 'B2']) {
+      fireEvent.change(box, { target: { value: text } })
+      fireEvent.submit(go)
+      expect(ui.getByRole('alert').textContent).toContain('⟦')
+      expect(box.getAttribute('aria-invalid')).toBe(String(text === 'nonsense'))
+      expect(unmarked(ui.container, '[role=tab]')).toEqual([])
+    }
+    expect([...ui.container.querySelectorAll('[role=tab]')].map((tab) => [tab.getAttribute('lang'), tab.textContent])).toEqual([['', '売上'], ['', 'Costs']])
+    expect(ui.container.querySelector('[data-officeview-ui=sheet-tabs]')!.getAttribute('lang')).toBe('de')
+  })
+
+  it('a Go To error on screen follows a language change', () => {
+    const box = (source: TextSource) => within(source, <SheetNavigator documentId="d" activeSheetId="a" activeCell="A1" space="display" onNavigate={() => {}} />)
+    const ui = render(box(EN))
+    fireEvent.change(ui.container.querySelector('input')!, { target: { value: 'nonsense' } })
+    fireEvent.submit(ui.container.querySelector('form')!)
+    expect(ui.getByRole('alert').textContent).toBe('Enter a valid cell address through XFD1048576.')
+    ui.rerender(box(DE))
+    expect(ui.getByRole('alert').textContent).toBe(de['sheet.goToInvalid'])
+    expect(de['sheet.goToInvalid']).toContain('XFD1048576')
+  })
+
+  it('the size of a worksheet is written without separators', () => {
+    for (const renderMode of ['detail', 'coarse'] as const) {
+      const ui = render(within(DE, <GridSemantics {...grid({ renderMode })} />)), text = ui.getByRole('grid').getAttribute('aria-description')
+      expect(text).toContain('1048576')
+      expect(text).toContain('16384')
+      expect(text).not.toMatch(/Worksheet|rows/)
+      cleanup()
+    }
+  })
+
+  it('an extended selection is announced as a whole German sentence', () => {
+    const props = gridFixture(), { selection, projection } = props
+    const say5 = (from: typeof selection, key: 'ArrowRight' | 'ArrowDown') => noticeText(gridNavigationTransition({ ...props, selection: from }, key, { extend: true }).announcement, de5)
+    expect(say5(selection, 'ArrowRight')).toBe('C2, Wert 10; ursprünglich C4; A2:C2 ausgewählt')
+    expect(say5(selectHeader(selection, projection, 'column', 0), 'ArrowRight')).toMatch(/; Spalten A:C ausgewählt$/)
+    expect(say5(selectHeader(selection, projection, 'row', 3), 'ArrowDown')).toMatch(/; Zeilen 2:\d+ ausgewählt$/)
+    const more = selectCell(selection, projection, { row: 5, col: 0 }, { toggle: true })
+    expect(say5(more, 'ArrowRight')).toMatch(/ sowie 1 weiterer Bereich$/)
+  })
+
+  it('the grid and its cells have no language, and cell text is as it is', () => {
+    const cellPresentation = () => ({ text: '売上高' })
+    const texts = (source: TextSource) => { const ui = render(within(source, <GridSemantics {...gridFixture({ cellPresentation })} />)); return { ui, cells: [...ui.container.querySelectorAll('[role=gridcell]')] } }
+    const before = texts(EN).cells.map((c) => c.textContent!)
+    cleanup()
+    const { ui, cells } = texts(DE)
+    expect(cells.map((c) => c.textContent!.replace(', Wert ', ', value ').replace('ursprünglich', 'original'))).toEqual(before)
+    expect(before.some((text) => text.includes('売上高'))).toBe(true)
+    for (const el of [ui.getByRole('grid'), ...cells, ...cells.map((c) => c.querySelector('span')!)]) expect(el.hasAttribute('lang')).toBe(false)
+    expect(ui.container.querySelector('[data-officeview-ui=grid-headers]')!.getAttribute('lang')).toBe('de')
+  })
+
+  it('a filter rule reads as today in English and as a phrase in German', () => {
+    const day = { year: 2026, month: 1, day: 2 }
+    const cases: [ColumnRule, string, string][] = [
+      [{ kind: 'number', op: 'gt', first: 5 }, 'Greater than 5', 'Größer als 5'],
+      [{ kind: 'number', op: 'between', first: 1, second: 5 }, 'Between 1 through 5', 'Zwischen 1 und 5'],
+      [{ kind: 'date', op: 'before', first: day }, 'Before 2026-01-02', 'Vor 2026-01-02'],
+      [{ kind: 'datePreset', preset: 'thisWeek' }, 'Date period: thisWeek', 'Zeitraum: Diese Woche'],
+      [{ kind: 'compound', connective: 'and', first: { kind: 'text', op: 'begins', first: 'a', wildcards: false }, second: { kind: 'text', op: 'not-contains', first: 'b', wildcards: false } }, 'Begins with a AND Does not contain b', 'Beginnt mit a UND Enthält nicht b'],
+      [{ kind: 'values', selection: { mode: 'allExcept', excluded: { count: 3 } } } as never, 'All except 3 values', 'Alle außer 3 Werten'],
+      [{ kind: 'values', selection: { mode: 'include', keys: { count: 1 } } } as never, '1 included values', '1 ausgewählter Wert'],
+    ]
+    for (const [rule, english, german] of cases) expect([columnRuleDescription(rule, en), columnRuleDescription(rule, de5)]).toEqual([english, german])
+  })
+
+  it('without a locale the headers read as before', () => {
+    const ui = render(<GridSemantics {...grid()} />), names = [...ui.container.querySelectorAll('[data-officeview-ui=grid-headers] [role=columnheader]')][1]!
+    expect([names, ...names.querySelectorAll('button')].map((el) => ['aria-label', 'aria-description', 'title'].map((a) => el.getAttribute(a)))).toEqual([
+      ['Column A; sort priority 1, descending', null, null],
+      ['Select Column A; sort priority 1, descending', 'Greater than 5', 'Column A; sort priority 1, descending; Greater than 5'],
+      ['Cycle sort column A', 'descending', 'Column A; sort priority 1, descending; descending'],
+      ['Filter column A — Greater than 5', null, 'Greater than 5'],
+      ['More sort options for A', null, null],
+    ])
+    expect(ui.getByRole('grid').getAttribute('aria-description')).toBe('Worksheet capacity 1048576 rows by 16384 columns.')
+    expect(ui.container.querySelectorAll('[lang]')).toHaveLength(0)
   })
 })

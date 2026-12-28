@@ -5,11 +5,12 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { GridSemantics, type GridPopup, type GridSemanticsProps, type GridTransition } from '../src/components/xlsx/GridSemantics'
 import { GridHeaders, GridRowHeader } from '../src/components/xlsx/GridHeaders'
 import { SourceSelection, emptyGridSelection } from '../src/xlsx/view/selection'
+import { inEnglish } from './helpers/sheet-words'
 import { gridFixture } from './helpers/xlsx-grid-fixture'
 
 function StatefulGrid({ parentKey = () => {}, initial = {} }: { parentKey?: (key: string) => void; initial?: Partial<GridSemanticsProps> }) {
   const [props, setProps] = useState(() => gridFixture(initial)), [popup, setPopup] = useState<GridPopup>()
-  return <div onKeyDown={event => parentKey(event.key)}><GridSemantics {...props} onChange={(next: GridTransition) => setProps({ ...props, ...next })}
+  return <div onKeyDown={event => parentKey(event.key)}><GridSemantics {...props} onChange={(next: GridTransition) => setProps({ ...props, ...next, announcement: inEnglish(next.announcement) })}
     popup={popup} onFilter={(_col, invoker) => setPopup({ invoker, close: () => setPopup(undefined), content: <form onSubmit={event => event.preventDefault()}><input autoFocus aria-label="Numeric filter" defaultValue="-10" /><label>Show blanks<input type="checkbox" /></label><button type="button" onClick={() => setPopup(undefined)}>Close filter</button></form> })} /></div>
 }
 

@@ -4,7 +4,7 @@ import { sheetErrorId } from '../../i18n/sheetErrors'
 import { EN, say } from '../../i18n/say'
 import type { T, TextRef, TextSource } from '../../i18n/types'
 import type { OperationRefusal } from '../../xlsx/view/contracts'
-import { boundedSelectionText } from '../../xlsx/view/selection'
+import { boundedSelectionText, type CellPlace, type SelectionNews } from '../../xlsx/view/selection'
 import type { ControlResult, ControlSnapshot } from './controlsClient'
 
 /** Words a notice as it renders, so a language change rewords what is on screen. */
@@ -49,6 +49,29 @@ export const noticeText = (notice: SheetNotice | string | null | undefined, t: T
 /** A notice the loader left on the document. It carries its own English, so a sheet does not load the file of error texts. */
 export const loaderNotice = (source: TextSource | undefined, { id, args }: TextRef, english: string): string =>
   (say(source, { [id]: english }) as (id: string, args?: Record<string, unknown>) => string)(id, args)
+
+/** A cell's address, its value when given, and where it came from. */
+export function cellText(t: T<typeof sheet>, { cell, original }: CellPlace, text?: string): string {
+  if (text === undefined) return original ? t('sheet.atOriginal', { cell, original }) : cell
+  const value = boundedSelectionText(text)
+  return original ? t('sheet.atValueOriginal', { cell, value, original }) : t('sheet.atValue', { cell, value })
+}
+const NEWS = { activeMoved: 'sheet.activeMoved', anchorMoved: 'sheet.anchorMoved', 'filter-hidden': 'sheet.atFilterHidden', 'authored-hidden': 'sheet.atAuthorHidden' } as const
+/** What a change of the selection announces; `text` is the active cell's value, when known. */
+export function selectionNotice(news: SelectionNews, text?: string): SheetNotice {
+  if (news.kind === 'noRecords') return plain('sheet.noRecords')
+  const { kind, at } = news, id = `sheet.selection:${kind}:${at.cell}`
+  return { id, line: (t) => { const cell = cellText(t, at, text); return kind === 'active' ? cell : t(NEWS[kind], { cell }) } }
+}
+const SELECTED = { cells: 'sheet.selectedCells', column: 'sheet.selectedColumn', columns: 'sheet.selectedColumns', row: 'sheet.selectedRow', rows: 'sheet.selectedRows' } as const
+/** What an extended selection covers: the names its headers show, and how many more ranges are selected. */
+export interface SelectedSpan { kind: keyof typeof SELECTED; range: string; more: number }
+export function extendedNotice(at: CellPlace, text: string | undefined, { kind, range, more }: SelectedSpan): SheetNotice {
+  return { id: `sheet.extended:${at.cell}:${range}:${more}`, line: (t) => {
+    const selected = t(SELECTED[kind], { cell: cellText(t, at, text), range })
+    return more ? t('sheet.moreRanges', { text: selected, n: more }) : selected
+  } }
+}
 
 /** One column or row, by the name its header shows. */
 export interface AxisLine { column: boolean; name: string }

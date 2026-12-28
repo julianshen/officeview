@@ -5,7 +5,8 @@ import { SheetTabs } from '../src/components/xlsx/SheetTabs'
 import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
 import { gridSelectionOverlay, paintGridSelectionOverlay } from '../src/core/overlay'
-import { SourceSelection, activeAnnouncement } from '../src/xlsx/view/selection'
+import { cellInEnglish, inEnglish } from './helpers/sheet-words'
+import { SourceSelection } from '../src/xlsx/view/selection'
 import { createSheetMetrics } from '../src/xlsx/view/projection'
 import { createAxisMetrics } from '../src/xlsx/view/axes'
 import type { CellRead, SourceStamp, ReadOptions } from '../src/xlsx/view/contracts'
@@ -16,7 +17,7 @@ const sheets = [{ id: 'a', name: 'Data <img src=x>' }, { id: 'b', name: 'Second'
 describe('controlled S6.1 navigator/status shell', () => {
   it('does not split surrogate pairs in announcements, values or formulas (review 7)', async () => {
     const text = 'a'.repeat(255) + '😀', p = createSheetMetrics({ rows: createAxisMetrics({ logicalCount: 4, defaultSizeCss: 24 }), cols: createAxisMetrics({ logicalCount: 4, defaultSizeCss: 80 }) })
-    expect(activeAnnouncement(p, { row: 0, col: 0 }, text)).toBe('A1, value ' + 'a'.repeat(255))
+    expect(cellInEnglish(p, { row: 0, col: 0 }, text)).toBe('A1, value ' + 'a'.repeat(255))
     const source = { stamp: { docId: 'doc', sheetId: 'a', valueGen: 1 }, async readCell(): Promise<CellRead> { return { kind: 'cell', cell: { id: 0, row: 0, col: 0, styleIndex: 0, value: text, formula: text } } } }
     const ui = render(<ViewerStatus records={{ visible: 1, total: 1 }} inspection={{ target: { row: 0, col: 0 }, hiddenReason: 'authored-hidden', source }} />)
     await waitFor(() => expect(ui.getByRole('status').textContent).toContain('formula'))
@@ -74,7 +75,7 @@ describe('controlled S6.1 navigator/status shell', () => {
     fireEvent.change(input, { target: { value: 'XFE1048577' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
     expect(navigate).not.toHaveBeenCalled()
-    expect(notice).toHaveBeenCalledWith('Enter a valid cell address through XFD1048576.')
+    expect(inEnglish(notice.mock.lastCall![0])).toBe('Enter a valid cell address through XFD1048576.')
     expect(input.getAttribute('aria-invalid')).toBe('true')
     fireEvent.pointerDown(input)
     fireEvent.doubleClick(input)
@@ -98,7 +99,7 @@ describe('controlled S6.1 navigator/status shell', () => {
     const ui = render(<SheetNavigator documentId="doc" activeSheetId="a" activeCell="" space="display" onNavigate={() => { throw new Error('Navigation is loading; retry.') }} onNotice={notice} />)
     fireEvent.change(ui.getByLabelText('Go To cell'), { target: { value: 'A1' } })
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
-    expect(notice).toHaveBeenCalledWith('Navigation is loading; retry.')
+    expect(inEnglish(notice.mock.lastCall![0])).toBe('Navigation is loading; retry.')
     expect(ui.getByLabelText('Go To cell').getAttribute('aria-invalid')).toBe('false')
   })
   it('reads an exact hidden source cell and keeps cell/formula strings as safe text', async () => {
