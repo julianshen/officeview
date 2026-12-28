@@ -20,7 +20,12 @@ Approving this plan accepts the proposals below. Any of them can change before T
 | 2 | Chart descriptions that screen readers hear, such as "Column chart, 2 series" | English in this stage. Stage 2 translates them for pages and sheets together | The design never mentions them. One function serves both views, and it has a memory budget of its own |
 | 3 | Accent names ("Precision Red", "Wafer Silver") | Translate them | A reader picks from them in the Appearance card |
 | 4 | Errors when a stream cannot open: English readers see a raw code, `connect-failed` | Keep it in English for now; write a proper sentence in the other languages | The design says nothing changes without `locale`. A better English sentence is a separate, visible change |
-| 5 | The saved-values and hidden-cell-data notices | Move them here from stage 2 | They are made in a file this stage finishes, and the changelog already says load notices are translated |
+| 5 | The saved-values and hidden-cell-data notices | Move them here from stage 2 | `<OfficeFile>` joins its notices into one line marked with one language, so an English one among them is marked wrongly. The interactive sheet view shows its own copy, English until stage 2, and `<OfficeFile>` hides its line there: a reader never sees both |
+
+Two details differ from the approved outline:
+
+- **Errors are recognised by their code**, not by a `text` id on each one. Codes exist already, and reach `<OfficeFile>` from the worker and the stream.
+- **Printing reports a reason**, not a sentence it was given, so a notice on screen follows a language change.
 
 **Not in this plan: moving the RTF and ODT readers out of the main file.** It would save about 16 KB more, but
 `parseRtf` and `parseOdt` are public exports, so it breaks hosts that import them. Nothing here needs it.
@@ -190,7 +195,7 @@ files; check again before Task 3.
 
 ### Task 1: Take the ZIP sniffer out of the main file
 
-**Files:** Create `src/core/content-kind.ts`. Modify `src/core/package-sniff.ts:17-51`, `src/components/loadOfficeSource.ts:27`, `scripts/eager-budget.ts:29`, `tests/helpers/eager-graph.ts:38`. Test: `tests/ui-eager-graph.test.ts`.
+**Files:** Create `src/core/content-kind.ts`. Modify `src/core/package-sniff.ts:17-51`, `src/components/loadOfficeSource.ts:27`, `scripts/eager-budget.ts:14-29`, `tests/helpers/eager-graph.ts:38`, and the limit in the design (lines 164 and 308). Test: `tests/ui-eager-graph.test.ts`.
 
 **Interfaces, produced:**
 
@@ -202,7 +207,7 @@ export function mainContentKind(text: string): OfficeKind
 
 - [ ] **Step 1:** Add `/src\/core\/(?:package-sniff|zip-stream)\.ts/` to `EAGER_FORBIDDEN`, with a case for each in `ui-eager-graph.test.ts`. Build and run `check-eager.ts`. Expected: it fails and names both modules.
 - [ ] **Step 2:** Move `MAIN_CONTENT_TYPES`, `mainContentKind` and `OfficeKind`. `loadOfficeSource.ts` imports from `content-kind`.
-- [ ] **Step 3:** Set `EAGER_BUDGET = 42300`. Run the ending checks. Expected: `41876`, then `eager graph ok`.
+- [ ] **Step 3:** Set `EAGER_BUDGET = 42300`, and correct the comment above it and the two lines in the design. Run the ending checks. Expected: `41876`, then `eager graph ok`.
 - [ ] **Step 4:** Add `core/content-kind` beside `core/package-sniff` in the five tests that keep parsing code out of the streamed viewer: `tests/stream/t5-import-graph.test.ts:104`, `t5-no-package.test.ts:31,59`, `remote-show-{still-sounds,anim,media}.test.tsx`. Run them with `tests/xlsx-viewer-import.test.ts` and `tests/macro-open.test.ts`. Expected: PASS.
 - [ ] **Step 5:** Commit: `perf: keep the ZIP sniffer out of the main file`.
 
@@ -260,7 +265,7 @@ export function unmarked(root: Element, documentText?: string): string[]
 
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3:** Implement. Render `darkened` by splitting the finished sentence at the color. The tooltip card copies `el.closest('[lang]')`'s language only if that element is inside the theme root. Map accent keys to ids with a `Record<Accent, keyof typeof controls>`, so a new accent needs a name to compile. Take the three `.tsx` files off `WAITING`.
-- [ ] **Step 4:** Run them with `tests/viewer-chrome.test.tsx`, `appearance.test.tsx` and `ui-tooltip.test.tsx`. Expected: PASS; only the two "colour" lookups change.
+- [ ] **Step 4:** Run them with `tests/viewer-chrome.test.tsx`, `appearance.test.tsx` and `ui-tooltip.test.tsx`. Expected: PASS. Only the lookups of "Custom accent colour" change: `tests/appearance.test.tsx:160,162` and `tests/browser/appearance-switcher.spec.ts:88`. Run that spec too.
 - [ ] **Step 5:** Commit: `feat(i18n): translate the shared viewer controls`.
 
 ### Task 4: The page toolbar, status line and thumbnails
@@ -278,6 +283,7 @@ export function unmarked(root: Element, documentText?: string): string[]
 'the title is marked as unknown language, and has no lang without a locale'
 'thumbnail labels are in the language, and no canvas gets a new lang'
 'a sheet-too-large thumbnail is painted again after a language change'
+'chart descriptions are marked English, and their list has the language'
 ```
 
 - [ ] **Step 2:** Run them. Expected: FAIL. In the menu test, focus is lost because the item's React key is its label.
@@ -364,12 +370,12 @@ failure: { code: string } | undefined           // FindState; the search bar wor
 
 **Files:** Create `src/i18n/codes.ts`. Modify `src/i18n/load.ts`, `mainErrors.ts`, `en/errors.ts`, all tables, `src/components/largeSource.ts:31-131`. Test: `tests/i18n-load.test.ts`, `tests/i18n-office-file.test.tsx`.
 
-**Interfaces, produced:**
+**Interfaces, produced:** `errors` gains the eleven messages in the table above. The "raw" ones take `{raw: string}`, `savedValues` and `savedValuesLimit` take `{n: number}`, and `alternateContent` takes `{part: string}`.
 
 ```ts
 // codes.ts: by `name` (ImportRefusal, PackageError, StreamSessionError), then `code`
 export function codeText(e: unknown): TextRef | undefined
-// load.ts: own text, then code, then wording, then the general line. undefined = the table did not load
+// load.ts: own text, then code, then wording (mainErrors.ts), then the general line. undefined = the table did not load
 export async function load(locale?: string): Promise<Loaded | undefined>
 // largeSource.ts: a notice cannot compile without its text
 function addDiagnostic(doc: XlsxDocument, feature: NoticeFeature, message: string, text: TextRef): void
@@ -378,27 +384,33 @@ function debugDiagnostic(doc: XlsxDocument, feature: string, message: string): v
 
 | Code | Message |
 |---|---|
-| `resource-limit` · `storage-error` · `quota` · `parse-error` | `tooLarge` · `needsStorage` · `storageFull` · `damaged` |
+| `resource-limit` · `storage-error` · `quota` | `tooLarge` · `needsStorage` · `storageFull` |
 | `session-expired`, `revoked`, `superseded`, `closed`, `session-rotated` | `sessionEnded` |
 | `connect-failed`, `ready-timeout` | `connectFailed` |
 | `auth-failed`, `policy-refused` | `accessRefused` |
 | `rate-limited` · `unsupported-format` | `serverBusy` · `streamFormat` |
-| any other | the general line |
+| any other | none: the wording decides, then the general line |
+
+`parse-error` has no message of its own. It covers a file that is not an Office file (`zip-stream.ts:145`), a damaged one,
+and any unexpected failure in a large spreadsheet (`largeSource.ts:299`). Calling all three damaged would be wrong.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
 'each code in the table gives its message, and in English the error's own'
+'a parse-error is worded as before: not an Office file, damaged, or the general line with its English detail'
+'a limit that mentions the central directory says too large'      // today its wording says "not an Office file"
+'a refusal from the worker and a stream that cannot connect are worded through <OfficeFile>'
 'an error from a host with the same code but another name is not one of ours'
 'a workbook opened with saved values says so in German'           // both reasons
 'hidden cell data is reported in German'
-'a damaged file with a bad character reference is only German'    // "Invalid XML numeric character reference"
-'a language file that fails warns once, for the file and its viewer together'
+'a damaged file is only German'      // "Invalid XML numeric character reference", "corrupt deflate stream": two new wording rules
+'a language table that fails to load warns once, for the file and its viewer together'
 'the English notices are the English of their messages'           // the existing test, now for all five
 ```
 
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Implement. Key the package codes by `Record<PackageErrorCode, …>`, so a new code needs a decision to compile. Move the two notice constants (`largeSource.ts:41-42`) into their `addDiagnostic` calls; their test then reads the notices of opened files. `load()` catches a failed table and warns once per language; `react.ts` already treats a missing result as "use English", so the main file does not change. Remove `errors.notOpened` and its rule. Take `largeSource.ts` off `WAITING`.
+- [ ] **Step 3:** Implement. Key the package codes by `Record<PackageErrorCode, keyof typeof errors | null>`, so a new code needs a decision to compile. Move the two notice constants (`largeSource.ts:41-42`) into their `addDiagnostic` calls; their test then reads the notices of opened files. `load()` catches a failed table and warns once per language; `react.ts` already treats a missing result as "use English", so the main file does not change. Remove `errors.notOpened` and its rule. Take `largeSource.ts` off `WAITING`.
 - [ ] **Step 4:** Run them with `tests/xlsx-viewer-import.test.ts` and `xlsx-viewer-saved-notices.test.tsx`. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(i18n): word file errors by their code, and every load notice`.
 
@@ -412,6 +424,9 @@ function debugDiagnostic(doc: XlsxDocument, feature: string, message: string): v
 /** Controls whose text is cut off, that leave the viewer, or that overlap another control. Text made to end in "…" is exempt. */
 export function layoutFaults(page: Page): Promise<string[]>
 ```
+
+CI runs only the `slideshow` browser project, so these specs are local evidence, like the golden images. They run in the
+`chromium` and `stream` projects.
 
 - [ ] **Step 1:** Write the specs. English, German and the marked language, each at 375×667 and 1280×800, for a Word file and a deck: at rest; Find with matches; the More or Present menu; the Appearance card; the print notice. For a streamed deck: search, the print dialog and the print notice.
 - [ ] **Step 2:** Show that the helper can fail: with one label forced wider than its button, it names that button.
@@ -438,9 +453,9 @@ committed.
 - [ ] **Step 1:** In `CHANGELOG.md`, say what is translated now, that sheets are partly translated until stage 2, that "Custom color" has American spelling, and that `errors.notOpened` is gone.
 - [ ] **Step 2:** Run the full suite in three shards at once (`bunx vitest run --exclude 'tests/golden*.test.ts' --shard=N/3`), then `bun run test:server`, `bunx tsc --noEmit` and the other type checks. Expected: all pass, and no stage 1 file is on `WAITING`.
 - [ ] **Step 3:** Run the golden images on this Mac: `bunx vitest run tests/golden`. Expected: no image differs. CI skips them, so report this in the pull request.
-- [ ] **Step 4:** Run the existing browser specs for pages, print, Appearance and tooltips, and the `stream` project, which stage 0 did not run. `paged-toolbar.spec.ts:369` also fails on `main`; report it and any other failure with its result on `main`.
+- [ ] **Step 4:** Run Task 9's specs again, the existing browser specs for pages, print, Appearance and tooltips, and the `stream` project, which stage 0 did not run. `paged-toolbar.spec.ts:369` also fails on `main`; report it and any other failure with its result on `main`.
 - [ ] **Step 5:** Use the `runtime-verify` skill in German, Japanese and Traditional Chinese: a Word file and a deck with every menu open; find; a failed print; the macro source; a file that is too large; a streamed deck; a language switch with Find open. Expected: a clean console and an unchanged scroll position.
-- [ ] **Step 6:** Have the whole branch reviewed by a fresh reviewer, and fix what matters.
+- [ ] **Step 6:** Have the whole branch reviewed by a fresh reviewer, and fix what matters. After a fix, repeat the checks above that cover it.
 - [ ] **Step 7:** With the owner's go-ahead, push and open the pull request with the `evidence-pr` skill. Include the bundle numbers, the message tables above, and that no native speaker has read the translations.
 
 ---
@@ -453,4 +468,5 @@ committed.
 | Notes the sheet viewer adds to the search bar | Stage 2 |
 | The slideshow itself, and the errors it shows | Stage 4 |
 | A host's own `messages` for an error, when the file that words errors cannot load | Not planned; the English error shows |
+| Two console warnings when the language loader itself, not a table, cannot be fetched | Not planned; a fix would change the main file |
 | `paged-toolbar.spec.ts:369` failing on `main` | Its own fix |
