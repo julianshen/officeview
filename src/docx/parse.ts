@@ -470,7 +470,10 @@ export function parseParagraph(
   const textRunAuthored: Array<Set<import('./styles').AppearanceCategory>> = []
   const inheritedIssues: import('../drawing/text-parse').TextAppearanceIssue[] = []
   const inherited = paragraphRunDefaults(p, context?.styles, context?.tableLayers, inheritedIssues)
-  paragraph.paragraphMark = { ...inherited, ...readRunProperties(getChildren(pPr, 'rPr')[0], context?.styles.theme, appearanceIssues) }
+  const markOwn = readRunProperties(getChildren(pPr, 'rPr')[0], context?.styles.theme, appearanceIssues)
+  paragraph.paragraphMark = { ...inherited, ...markOwn }
+  // a mark that names the font of one script keeps the inherited fonts of the others
+  if (inherited.runFonts && markOwn.runFonts) paragraph.paragraphMark.runFonts = { ...inherited.runFonts, ...markOwn.runFonts }
   if (list.marker && list.definition) paragraph.listMarkerFormat = listMarkerFormat(list.definition, paragraph.paragraphMark, getChildren(pPr, 'rPr')[0], context?.styles.theme)
   const addRun = (run: FieldAwareRun) => {
     paragraph.runs.push(run)
