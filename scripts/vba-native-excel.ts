@@ -44,9 +44,15 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
   let bytes: Uint8Array
-  if (kind === 'subtotals') {
+  let filters: string[] = []
+  if (kind === 'dashboard') {
+    const grid = await import('./vba-dashboard-grid')
+    bytes = await grid.dashboardBook()
+    await grid.readDashboard(bytes, false)
+    filters = grid.filterCommands()
+  } else if (kind === 'subtotals') {
     const { subtotalBook, readSubtotals } = await import('./vba-subtotal-grid')
     bytes = await subtotalBook()
     await readSubtotals(bytes, false)
@@ -81,7 +87,9 @@ export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 
       if (names?.some(each => each !== name)) throw new Error('another workbook was opened during the run')
       return names?.length === 1
     }, `open ${name}`)
-    const version = runScript(calculateScript(path))
+    const script = calculateScript(path)
+    script.splice(script.indexOf('calculate full'), 0, ...filters)
+    const version = runScript(script)
     runScript(saveScript(path))
     close()
     mayBeOpen = false

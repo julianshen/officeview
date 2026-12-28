@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Compare seven OfficeView filters and their dashboard totals with rows selected by Excel for Mac in a macro-free workbook.
+
 - Review filtered subtotals on a separate Excel dashboard and recalculate related formulas on both sheets in one confirmed action.
 
 - Filter Excel rows by numeric comparisons, blanks or nonblanks in a confirmed procedure. Combine thresholds on one field or narrow the results across several fields.

@@ -52,6 +52,7 @@ Four date analogues are reported separately.
 [V20](../../../validation/vba-native/2026-12-28/V20.md) adds separately confirmed formula recalculation over visible rows.
 [V21](../../../validation/vba-native/2026-12-29/V21.md) adds numeric comparisons and blank checks to procedure filters.
 [V22](../../../validation/vba-native/2026-12-29/V22.md) extends filtered subtotal review to a separate dashboard sheet.
+[V23](../../../validation/vba-native/2026-12-29/V23.md) compares seven filters and cross-sheet dashboard results with Excel.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
