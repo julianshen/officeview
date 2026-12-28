@@ -72,6 +72,9 @@ column has one.
 | damaged | 已损坏 | 已損毀 | | 破損 | 손상됨 | beschädigt | dañado |
 | session | 会话 | 工作階段 | | セッション | 세션 | Sitzung | sesión |
 | request (to a server) | 请求 | 要求 | | 要求 | 요청 | Anforderung | solicitud |
+| server | 服务器 | 伺服器 | | サーバー | 서버 | Server | servidor |
+| browser storage | 浏览器存储空间 | 瀏覽器儲存空間 | | ブラウザーのストレージ | 브라우저 저장소 | Browserspeicher | almacenamiento del navegador |
+| access (to a document) | 访问 | 存取 | | アクセス | 액세스 | Zugriff | acceso |
 | limit | 上限 | 上限 | | 上限 | 제한 | Limit | límite |
 
 ## Sheets
@@ -87,6 +90,7 @@ column has one.
 | range | 区域 | 範圍 | | 範囲 | 범위 | Bereich | rango |
 | selection | 所选内容 | 選取範圍 | | 選択範囲 | 선택 영역 | Auswahl | selección |
 | formula | 公式 | 公式 | | 数式 | 수식 | Formel | fórmula |
+| recalculate | 重新计算 | 重新計算 | | 再計算 | 다시 계산 | neu berechnen | recalcular |
 | saved value | 保存的值 | 儲存的值 | | 保存された値 | 저장된 값 | gespeicherter Wert | valor guardado |
 | sort | 排序 | 排序 | | 並べ替え | 정렬 | Sortieren | ordenar |
 | ascending | 升序 | 遞增 | | 昇順 | 오름차순 | aufsteigend | ascendente |

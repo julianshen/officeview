@@ -1,4 +1,5 @@
 import { documentNotices, type AnyDoc } from '../components/loadOfficeSource'
+import { codeText } from './codes'
 import { errors } from './en/errors'
 import { fmt } from './fmt'
 import { mainErrorText } from './mainErrors'
@@ -31,12 +32,15 @@ const TABLES: Record<Locale, () => Promise<Table>> = {
 }
 
 const warned = new Set<string>()
+/** A file and its viewer each load the language, so what is wrong with it is said once. */
+function warnOnce(message: string, ...details: unknown[]): void {
+  if (warned.has(message)) return
+  warned.add(message)
+  console.warn(message, ...details)
+}
 function supported(tag: string): Locale {
   const found = resolveLocale(tag)
-  if (!found && !warned.has(tag)) {
-    warned.add(tag)
-    console.warn(`[officeview] no translation for locale "${tag}"; the interface uses American English`)
-  }
+  if (!found) warnOnce(`[officeview] no translation for locale "${tag}"; the interface uses American English`)
   return found ?? 'en-US'
 }
 
@@ -63,7 +67,7 @@ const loaded = (source: TextSource): Loaded => ({
   ...source,
   error(e, over) {
     const message = e instanceof Error ? e.message : String(e)
-    const ref = ownText(e) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
+    const ref = ownText(e) ?? codeText(e) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
     return named({ ...source, over }, ref, message)
   },
   notices: (doc, over) => documentNotices(doc, (d) => d.text ? named({ ...source, over }, d.text, d.message) : d.message),
@@ -72,9 +76,10 @@ const loaded = (source: TextSource): Loaded => ({
 /** English, with no tag: for a viewer without a locale, or one whose language stalls or fails. */
 export const english = loaded(EN)
 
-/** Loads one language. */
-export async function load(locale?: string): Promise<Loaded> {
+/** Loads one language. Gives nothing when its table cannot be loaded; a later call tries again. */
+export async function load(locale?: string): Promise<Loaded | undefined> {
   if (!locale) return english
   const tag = supported(locale)
-  return loaded({ tag, table: await TABLES[tag](), f: fmt(tag) })
+  const table = await TABLES[tag]().catch((e: unknown) => warnOnce(`[officeview] the text for "${tag}" could not be loaded; the interface uses American English`, e))
+  return table ? loaded({ tag, table, f: fmt(tag) }) : undefined
 }

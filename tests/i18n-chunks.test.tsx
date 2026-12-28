@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { detectAndParse } from '../src/components/loadOfficeSource'
+import { OfficeFile } from '../src/components/OfficeFile'
 import { OfficeDoc } from '../src/components/OfficeDoc'
 import RemoteDocView from '../src/components/remote/RemoteDocView'
 import { OfficePackage } from '../src/core/zip'
@@ -12,11 +13,14 @@ import { TextContext } from '../src/i18n/react'
 import { asVariant } from '../src/testdata/macro-fixtures'
 import { buildDocx } from '../src/testdata/ooxml-builders'
 import { fixture } from './helpers/vba-fixture'
+import { xlsxEntries } from './helpers/xlsx-package'
+import { buildZip } from './helpers/zip-builder'
 
 const broken = vi.hoisted(() => () => { throw new Error('network') })
 vi.mock('../src/components/MacroPanel', broken)
 vi.mock('../src/components/MacroSource', broken)
 vi.mock('../src/components/remote/RemoteSheetView', broken)
+vi.mock('../src/i18n/locales/ko', broken)
 
 let warn: ReturnType<typeof vi.spyOn>
 beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
@@ -47,3 +51,13 @@ it('the macro button keeps its place when its code cannot load', async () => {
   expect(button?.style.visibility).toBe('hidden')
   expect(button?.textContent).not.toBe('')
 })
+
+it('a language that cannot load is reported once, for the file and its viewer together', async () => {
+  // Two content types parts: it opens with a notice, so the file asks for the language and so does its viewer.
+  const data = buildZip([{ name: '[Content_Types].xml', data: '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>' }, ...xlsxEntries({})]).bytes
+  const ui = render(<OfficeFile data={data} locale="ko" />)
+  await ui.findByText('This file may be damaged; some content may be wrong', undefined, { timeout: 15_000 })
+  await ui.findByRole('region', { name: 'Document viewer' })
+  await act(async () => {})
+  expect(warn.mock.calls.map((call: unknown[]) => call[0])).toEqual([expect.stringContaining('"ko"')])
+}, 20_000)

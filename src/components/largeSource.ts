@@ -28,18 +28,20 @@ type LoadBytes = (bytes: Uint8Array, ctx: Ctx, decided?: SpreadsheetAdmission) =
 
 let swept = false
 
-function addDiagnostic(doc: XlsxDocument, feature: string, message: string, text?: TextRef): void {
-  doc.diagnostics ??= []
-  doc.diagnostics.push({ kind: 'large-source', feature, message, ...(text && { text }) })
+type NoticeFeature = typeof NOTICE_ALTERNATE_CONTENT | typeof NOTICE_CACHED_VALUES | typeof NOTICE_COMPATIBILITY | typeof NOTICE_DAMAGED
+
+/** Adds a notice for the reader. `message` is its English, and `text` names it for the other languages. */
+function addDiagnostic(doc: XlsxDocument, feature: NoticeFeature, message: string, text: TextRef): void {
+  (doc.diagnostics ??= []).push({ kind: 'large-source', feature, message, text })
+}
+/** Adds a detail that no reader sees. */
+function debugDiagnostic(doc: XlsxDocument, feature: string, message: string): void {
+  (doc.diagnostics ??= []).push({ kind: 'large-source', feature, message })
 }
 
 function refusalFrom(admission: Extract<SpreadsheetAdmission, { mode: 'refuse' }>): ImportRefusal {
   return new ImportRefusal(admission.failure.code as PackageErrorCode, 'limit', admission.failure.message)
 }
-
-// The English of `errors.compatibility` and `errors.maybeDamaged`, whose file loads only with a language.
-export const COMPAT_NOTICE = 'Large file — opened in compatibility mode'
-export const DAMAGED_NOTICE = 'This file may be damaged; some content may be wrong'
 
 /** Only a refusal is settled before the legacy package exists; every other route loads the bytes. */
 function settledEarly(admission: SpreadsheetAdmission): admission is Extract<SpreadsheetAdmission, { mode: 'refuse' }> {
@@ -69,7 +71,8 @@ async function parseWithCaps(pkg: OfficePackage, evaluation: { maxArrayCells: nu
     // Saved values only: the allocation is the element envelope already admitted. One chart
     // workspace per document (D0): the reopen keeps the first parse's, so no charge is orphaned.
     doc = await parseXlsx(pkg, { valuePolicy: 'cached', chartContext: drawingPartContext(pkg).chart })
-    addDiagnostic(doc, NOTICE_CACHED_VALUES, savedValuesStatus('cached', formulasNotRecalculated ?? countLoadEvaluatedFormulas(doc), capped ? 'formula evaluation limit' : undefined)!)
+    const n = formulasNotRecalculated ?? countLoadEvaluatedFormulas(doc)
+    addDiagnostic(doc, NOTICE_CACHED_VALUES, savedValuesStatus('cached', n, capped ? 'formula evaluation limit' : undefined)!, { id: capped ? 'errors.savedValuesLimit' : 'errors.savedValues', args: { n } })
   }
   return doc
 }
@@ -86,13 +89,13 @@ async function compatibilityParse(pkg: OfficePackage, kind: CompatibilityKind, r
   const evaluation = { maxArrayCells: ev.maxArrayCells, maxArraySide: ev.maxArrayCells, maxMaterializedCells: Math.floor((o.budgetBytes - o.envelope.constantBytes) / ev.perMaterializedCellBytes) }
   const doc = await parseWithCaps(pkg, evaluation, 'engine', undefined, ctx)
   if (kind === 'large') {
-    addDiagnostic(doc, NOTICE_COMPATIBILITY, COMPAT_NOTICE, { id: 'errors.compatibility' })
-    addDiagnostic(doc, 'compatibility-reason', reason)
+    addDiagnostic(doc, NOTICE_COMPATIBILITY, 'Large file — opened in compatibility mode', { id: 'errors.compatibility' })
+    debugDiagnostic(doc, 'compatibility-reason', reason)
   } else if (kind === 'damaged') {
-    addDiagnostic(doc, NOTICE_DAMAGED, DAMAGED_NOTICE, { id: 'errors.maybeDamaged' })
-    addDiagnostic(doc, 'damage-reason', reason)
+    addDiagnostic(doc, NOTICE_DAMAGED, 'This file may be damaged; some content may be wrong', { id: 'errors.maybeDamaged' })
+    debugDiagnostic(doc, 'damage-reason', reason)
   } else {
-    addDiagnostic(doc, NOTICE_STRICT_FALLBACK, `strict reader refused (${reason}); parsed by the legacy reader`)
+    debugDiagnostic(doc, NOTICE_STRICT_FALLBACK, `strict reader refused (${reason}); parsed by the legacy reader`)
   }
   return doc
 }
@@ -121,13 +124,13 @@ export async function parseSpreadsheet(pkg: OfficePackage, bytes: Uint8Array, ct
   const { decision } = admission
   const doc = await parseWithCaps(pkg, decision.evaluation, decision.valuePolicy, decision.counters.loadEvaluatedFormulas, ctx)
   if (decision.legacyFallback) {
-    addDiagnostic(doc, NOTICE_STRICT_FALLBACK, `strict reader refused ${decision.legacyFallback.part} (${decision.legacyFallback.message}); parsed by the legacy reader`)
+    debugDiagnostic(doc, NOTICE_STRICT_FALLBACK, `strict reader refused ${decision.legacyFallback.part} (${decision.legacyFallback.message}); parsed by the legacy reader`)
   }
   for (const part of decision.counters.alternateContentData) {
-    addDiagnostic(doc, NOTICE_ALTERNATE_CONTENT, `Some cell data in ${part} is wrapped in mc:AlternateContent and is not shown`)
+    addDiagnostic(doc, NOTICE_ALTERNATE_CONTENT, `Some cell data in ${part} is wrapped in mc:AlternateContent and is not shown`, { id: 'errors.alternateContent', args: { part } })
   }
   for (const part of decision.counters.highRatioParts) {
-    addDiagnostic(doc, 'high-compression-ratio', `${part} declares a compression ratio above ${ctx.limits.object.maxRatio}:1 (sizes verified exactly)`)
+    debugDiagnostic(doc, 'high-compression-ratio', `${part} declares a compression ratio above ${ctx.limits.object.maxRatio}:1 (sizes verified exactly)`)
   }
   return doc
 }
