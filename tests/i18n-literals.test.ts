@@ -1,6 +1,6 @@
 import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { interfaceLiterals, WAITING } from './helpers/interface-literals'
+import { interfaceLiterals, WAITING, WAITING_TEXT } from './helpers/interface-literals'
 
 const found = (source: string) => interfaceLiterals('src/components/x.tsx', source).map((hit) => hit.text)
 
@@ -64,8 +64,12 @@ describe('the interface', () => {
   it('is read in full', () => {
     for (const dir of ['src/components/', 'src/slideshow/player/', 'src/slideshow/presenter/', 'packages/assistant/src/ui/']) expect(files.some((f) => f.startsWith(dir)), dir).toBe(true)
   })
-  it('has no untranslated text outside the files still waiting', () => {
-    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
+  it('has no untranslated text outside the files and sentences still waiting', () => {
+    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.filter((hit) => !WAITING_TEXT[f]?.includes(hit.text)).map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
+  })
+  it('has every sentence still waiting, in a file that is otherwise done', () => {
+    expect(Object.keys(WAITING_TEXT).filter((f) => WAITING.includes(f))).toEqual([])
+    expect(Object.entries(WAITING_TEXT).flatMap(([f, texts]) => texts.filter((text) => !hits.get(f)?.some((hit) => hit.text === text)).map((text) => `${f}  ${text}`))).toEqual([])
   })
   it('has some in every file still waiting', () => {
     expect(WAITING.filter((f) => !hits.get(f)?.length)).toEqual([])

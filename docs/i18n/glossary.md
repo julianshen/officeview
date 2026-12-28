@@ -109,6 +109,27 @@ column has one.
 | table | 表格 | 表格 | | テーブル | 표 | Tabelle | tabla |
 | freeze panes | 冻结窗格 | 凍結窗格 | | ウィンドウ枠の固定 | 틀 고정 | Fenster fixieren | inmovilizar paneles |
 | hyperlink | 超链接 | 超連結 | | ハイパーリンク | 하이퍼링크 | Link | hipervínculo |
+| header (of a row or column) | 标题 | 標題 | | 見出し | 머리글 | Überschrift | encabezado |
+| header row (of data) | 标题行 | 標題列 | | 見出し行 | 머리글 행 | Überschriftenzeile | fila de encabezado |
+| totals row | 汇总行 | 合計列 | | 集計行 | 요약 행 | Ergebniszeile | fila de totales |
+| Go To | 定位 | 到 | | ジャンプ | 이동 | Gehe zu | Ir a |
+| sort level | 条件 | 層級 | | レベル | 기준 | Ebene | nivel |
+| condition | 条件 | 條件 | | 条件 | 조건 | Bedingung | condición |
+| select all | 全选 | 全選 | | すべて選択 | 모두 선택 | Alles auswählen | seleccionar todo |
+| blanks (in a filter list) | (空白) | (空格) | | (空白セル) | (필드 값 없음) | (Leere) | (Vacías) |
+| wildcard | 通配符 | 萬用字元 | | ワイルドカード | 와일드카드 | Platzhalterzeichen | carácter comodín |
+| fit (a column to its content) | 自动调整 | 自動調整 | | 自動調整 | 자동 맞춤 | automatisch anpassen | autoajustar |
+| width | 宽度 | 寬度 | | 幅 | 너비 | Breite | ancho |
+| height | 高度 | 高度 | | 高さ | 높이 | Höhe | alto |
+| pixel | 像素 | 像素 | | ピクセル | 픽셀 | Pixel | píxel |
+| merged cells | 合并单元格 | 合併儲存格 | | 結合セル | 병합된 셀 | verbundene Zellen | celdas combinadas |
+| array formula | 数组公式 | 陣列公式 | | 配列数式 | 배열 수식 | Matrixformel | fórmula de matriz |
+| hidden | 隐藏 | 隱藏 | | 非表示 | 숨김 | ausgeblendet | oculto |
+| series (of a chart) | 系列 | 數列 | | 系列 | 계열 | Datenreihe | serie |
+| category (of a chart) | 类别 | 類別 | | 項目 | 항목 | Kategorie | categoría |
+| stacked (chart) | 堆积 | 堆疊 | | 積み上げ | 누적 | gestapelt | apilado |
+| placeholder | 占位符 | 預留位置 | | プレースホルダー | 자리 표시자 | Platzhalter | marcador de posición |
+| memory | 内存 | 記憶體 | | メモリ | 메모리 | Arbeitsspeicher | memoria |
 
 ## Pivots
 

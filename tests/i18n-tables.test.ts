@@ -64,6 +64,13 @@ it('a complete table translates every message', () => {
   for (const [tag, table] of Object.entries({ 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, de, es }))
     expect(Object.keys(english).filter((key) => text(table, tag, key) === text(english, 'en-US', key)), tag).toEqual(SAME[tag] ?? [])
 })
+it('en-GB keeps the spelling that en-US changed', () => {
+  const british = (s: string) => s.replace(/olor/g, 'olour').replace(/ancel(ed|ing)\b/g, 'ancell$1').replace(/enter(ed)?\b(?<=[Cc]enter(ed)?)/g, (_, ed) => ed ? 'entred' : 'entre')
+  for (const key of Object.keys(english)) {
+    const us = text(english, 'en-US', key)
+    expect(text(key in enGB ? enGB : english, 'en-GB', key), key).toBe(british(us))
+  }
+})
 it('a partial table holds only what differs from the one it falls back to', () => {
   for (const [table, base] of [[enGB, english], [zhHK, zhTW]] as const)
     for (const key of Object.keys(table)) expect(text(table, 'x', key), key).not.toBe(text(base, 'x', key))

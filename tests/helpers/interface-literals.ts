@@ -136,3 +136,6 @@ export const WAITING: readonly string[] = [
   'src/slideshow/presenter/screens.ts',
   'src/slideshow/presenter/window.ts',
 ]
+
+/** Single sentences not yet translated, in files that are otherwise done. Each stage takes its own out. */
+export const WAITING_TEXT: Readonly<Record<string, readonly string[]>> = {}
