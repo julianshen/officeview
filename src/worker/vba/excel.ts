@@ -413,7 +413,9 @@ export class Excel implements Adapter {
       ? name(s.a[node]) === 'range' || name(s.a[node]) === 'cells'
       : s.tag[node] === Tag.Member && ['range', 'databodyrange', 'headerrowrange'].includes(name(node)))
     const rangeArgument = (node: number) => {
-      if (!rangeOperand(node)) return false
+      // A leading dot in a Sort or AutoFilter statement can supply a
+      // captured With range. bindRange checks the captured receiver kind.
+      if (!rangeOperand(node) && s.tag[node] !== Tag.WithRef) return false
       this.receiver[node] = RECEIVER_RANGE
       argument(node)
       return true
@@ -727,6 +729,7 @@ export class Excel implements Adapter {
       if (v.type[at] !== Kind.Missing) s.fail('Protection', 'range argument', t)
       const pos = at * 5
       const sheet = target[pos], row = target[pos + 1], col = target[pos + 2]
+      this.unfiltered(sheet, t)
       const height = target[pos + 3] - row + 1, width = target[pos + 4] - col + 1
       return { height, width, read: (i: number) => this.lookupCell(sheet, row, col, width, i, text, t) }
     }
@@ -751,8 +754,12 @@ export class Excel implements Adapter {
     const { s, v, target } = this, packed = this.dest[id]
     const kind = aggregateKinds[packed >> ARGC_BITS], argc = packed & ((1 << ARGC_BITS) - 1)
     // A bound range has no scalar value, so anything else here has no target.
-    for (let arg = 0; arg < argc; arg++)
-      if ((op !== AGGREGATE || aggregateRange(kind, arg)) && v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+    for (let arg = 0; arg < argc; arg++) {
+      if (op === AGGREGATE && !aggregateRange(kind, arg)) continue
+      if (v.type[slot + arg] !== Kind.Missing) s.fail('Protection', 'range argument', t)
+      // A later argument can call a helper that filtered this sheet.
+      this.unfiltered(target[(slot + arg) * 5], t)
+    }
     const cols = (arg: number) => target[(slot + arg) * 5 + 4] - target[(slot + arg) * 5 + 2] + 1
     const rows = (arg: number) => target[(slot + arg) * 5 + 3] - target[(slot + arg) * 5 + 1] + 1
     const cell = (arg: number, index: number) => {
@@ -1018,6 +1025,7 @@ export class Excel implements Adapter {
     const lastRow = this.target[rectSlot + 3], lastCol = this.target[rectSlot + 4]
     const rows = lastRow - r + 1, cols = lastCol - c + 1
     if (rows < 1 || cols < 1 || !Number.isInteger(index) || index < 0 || index >= rows * cols) return false
+    this.unfiltered(sheet, t)
     this.s.spend(t)
     const row = r + Math.floor(index / cols)
     const col = c + (index % cols)

@@ -516,7 +516,7 @@ export class Program {
         if (tag === Tag.Binary) argument(s.b[id])
       } else if (this.hasInputs && tag === Tag.Member && !invoke && !(write && id === root) && this.read(id, argument)) {
         s.spend(t)
-      } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name) {
+      } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name || tag === Tag.WithRef) {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name

@@ -221,7 +221,7 @@ export async function variantChecks(check, sub) {
     [sub('Call Helper(1)') + '\nPrivate Sub Helper(Optional ByRef x As Variant)\nEnd Sub', 'ByRef parameter'],
     [sub('Call Helper(1)') + '\nPrivate Sub Helper(ByRef x As Variant)\nEnd Sub', 'ByRef argument'],
     [sub('Call Helper(1)') + '\nPrivate Sub Helper(ParamArray items() As Variant)\nEnd Sub', 'ByRef parameter'],
-    [sub('Call Helper(x:=1)') + '\nPrivate Sub Helper(Optional ByVal x As Long = 0)\nEnd Sub', 'character'],
+    [sub('Call Helper(x:=1)') + '\nPrivate Sub Helper(Optional ByVal x As Long = 0)\nEnd Sub', 'named argument'],
     [sub('Call Helper()') + '\nPrivate Sub Helper(Optional ByVal x As Long = "bad")\nEnd Sub', 'Optional default type'],
     [sub('Call Helper()') + '\nPrivate Sub Helper(ByVal a As Long, Optional ByVal b As Long = 2)\nEnd Sub', 'call signature'],
     [sub('Call Helper(1, 2, 3)') + '\nPrivate Sub Helper(ByVal a As Long, Optional ByVal b As Long = 2)\nEnd Sub', 'call signature'],

@@ -139,6 +139,24 @@ export async function sortFilterChecks(check, sub) {
     done({ changes: moved(grid, [1, 2, 0, 3]), filter: [0, 0, 0, 3, 1, 1, 3] }), book(grid))
   for (const ambiguous of ['1,000', '$5', '(5)', '1/2/2026', 'Jan 5'])
     await check(sub('Range("A1:B6").AutoFilter 2, "' + ambiguous + '"'), unsupported('filter criterion'), book(sales))
+  // A handler cannot turn a failed sort or a blocked access into success.
+  await check(sub('On Error Resume Next\nMsgBox "discard"\nRange("A1:B4").Sort Range("B1"), xlAscending, Header:=xlNo'),
+    'MacroProtectionError (read-only cell', book(grid.slice(0, 3), [[4, 1, 1, 'd'], [4, 2, 0, 1]]))
+  await check(sub('On Error Resume Next\nRange("A1:B6").AutoFilter 1, "East"\nMsgBox Range("A2").Value'),
+    unsupported('filtered sheet'), book(sales))
+  // Each captured receiver occupies one ordinary operand slot.
+  await check(sub('With Range("A1:B4")\n.Sort Key1:=Range("B1"), Order1:=xlAscending, Header:=xlNo\nEnd With'),
+    sorted(grid, [1, 3, 2, 0]), book(grid))
+  await check(sub('With Range("A1:B6")\nCall .AutoFilter(Field:=1, Criteria1:="East")\nEnd With'), shown(2, 4, 5), book(sales))
+  await check(sub('With ActiveSheet\n.AutoFilter 1, "East"\nEnd With'), unsupported('member'), book(sales))
+  // Resolve a range, then run a helper that filters its sheet before the
+  // function reads it. Capturing the range cannot preserve access.
+  for (const expression of ['CountIf(Range("A2:A3"), Hide())', 'Index(Range("A2:A3"), Hide())'])
+    await check(sub('Dim n As Double\nn = WorksheetFunction.' + expression) +
+      '\nFunction Hide() As Long\nRange("A1:A3").AutoFilter 1, 7\nHide = 1\nEnd Function',
+      unsupported('filtered sheet'), book([['Amount'], [1], [7]]))
+  await check(sub('Dim cell As Range\nFor Each cell In Range("A2:A3")\nRange("A1:B6").AutoFilter 1, "East"\nNext cell'),
+    unsupported('filtered sheet'), book(sales))
   // Another sheet stays usable after the filter.
   await check(sub('Range("A1:B6").AutoFilter 1, "East"\nWorksheets("Other").Range("A1").Value = 5'),
     { messages: [], value: null, changes: [[1, 0, 0, 5]], filter: [0, 0, 0, 5, 1, 2, 4, 5] },
