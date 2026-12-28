@@ -148,6 +148,51 @@ describe('what a list marker looks like', () => {
   })
 })
 
+describe('the line a list marker stands on', () => {
+  const BIG = `${HANGING}<w:rPr><w:sz w:val="96"/></w:rPr>`
+  const shape = (line: LineBox) => [line.heightPx, line.baselinePx! - line.yPx].map(n => Math.round(n * 100) / 100)
+  const words = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr ssss tttt uuuu vvvv wwww xxxx yyyy zzzz'
+
+  it('is as tall as a line holding text of the marker’s size, and only the first line', async () => {
+    const { lines } = await open(item(words), level(BIG, 'decimal', '%1.'))
+    expect(lines.length).toBeGreaterThan(1)
+    const plain = (await open(item(words), level(HANGING, 'decimal', '%1.'))).lines
+    // a line of 12 pt text that also holds a 48 pt character
+    const mixed = (await open(`<w:p><w:r><w:rPr><w:sz w:val="96"/></w:rPr><w:t>1</w:t></w:r><w:r><w:t>a</w:t></w:r></w:p>`, level(HANGING))).lines[0]
+    expect(shape(lines[0])).toEqual(shape(mixed))
+    expect(lines[0].heightPx).toBeGreaterThan(plain[0].heightPx)
+    expect(shape(lines[1])).toEqual(shape(plain[1]))
+    // an item without text is as tall as its marker too
+    expect((await open(item(''), level(BIG, 'decimal', '%1.'))).lines[0].heightPx).toBe(lines[0].heightPx)
+    // and with a marker of its own size, as tall as an empty paragraph
+    expect((await open(item(''), level(HANGING, 'decimal', '%1.'))).lines[0].heightPx).toBe((await open('<w:p/>', level(HANGING))).lines[0].heightPx)
+  })
+
+  it('is not changed by a marker of the text’s size in another font', async () => {
+    const calibri = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>', other = `${HANGING}<w:rPr><w:rFonts w:ascii="Mono" w:hAnsi="Mono"/></w:rPr>`
+    const known = (await open(item(words, { rPr: calibri }), level(other, 'decimal', '%1.'))).lines[0]
+    expect(shape(known)).toEqual(shape((await open(item(words, { rPr: calibri }), level(HANGING, 'decimal', '%1.'))).lines[0]))
+    const unknown = (await open(item(words), level(`${HANGING}<w:rPr>${calibri}</w:rPr>`, 'decimal', '%1.'))).lines[0]
+    expect(shape(unknown)).toEqual(shape((await open(item(words), level(HANGING, 'decimal', '%1.'))).lines[0]))
+  })
+
+  it('follows the spacing rules of measured text when only the larger marker has a measured font', async () => {
+    const calibri = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>'
+    for (const spacing of ['<w:spacing w:line="480" w:lineRule="auto"/>', '<w:spacing w:line="1200" w:lineRule="atLeast"/>']) {
+      const marked = (await open(item('a', { pPr: spacing }), level(`${HANGING}<w:rPr>${calibri}<w:sz w:val="96"/></w:rPr>`, 'decimal', '%1'))).lines[0]
+      const mixed = (await open(`<w:p><w:pPr>${spacing}</w:pPr><w:r><w:rPr>${calibri}<w:sz w:val="96"/></w:rPr><w:t>1</w:t></w:r><w:r><w:t>a</w:t></w:r></w:p>`, level(HANGING))).lines[0]
+      expect(shape(marked)).toEqual(shape(mixed))
+    }
+  })
+
+  it('keeps its height and baseline under exact line spacing', async () => {
+    const exact = { pPr: '<w:spacing w:line="240" w:lineRule="exact"/>' }
+    const big = (await open(item(words, exact), level(BIG, 'decimal', '%1.'))).lines[0]
+    const plain = (await open(item(words, exact), level(HANGING, 'decimal', '%1.'))).lines[0]
+    expect(shape(big)).toEqual(shape(plain))
+  })
+})
+
 describe('where no marker is drawn', () => {
   it('the first line of an item in a rotated cell starts with the others, not where its marker would', async () => {
     const cell = (body: string) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="1800" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>${body}</w:tc></w:tr></w:tbl>`
