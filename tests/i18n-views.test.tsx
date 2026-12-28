@@ -1,7 +1,11 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useRef, type ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { detectAndParse } from '../src/components/loadOfficeSource'
+import { OfficeDoc } from '../src/components/OfficeDoc'
+import { FindInspector, type FindInspectorProps } from '../src/components/paged/FindInspector'
 import { PageCharts } from '../src/components/paged/PageCharts'
+import { printLoader } from '../src/components/paged/PagedChrome'
 import { PagedStatus, type PagedKind } from '../src/components/paged/PagedStatus'
 import { PagedToolbar, type PagedToolbarProps } from '../src/components/paged/PagedToolbar'
 import { Spine } from '../src/components/paged/Spine'
@@ -10,6 +14,8 @@ import { AppearanceMenu } from '../src/components/ui/appearance'
 import { ExtensionTag, ViewOnly, type DocumentKind } from '../src/components/ui/chrome'
 import { useTooltips } from '../src/components/ui/tooltip'
 import { SearchBar, ZoomControls } from '../src/components/viewerControls'
+import type { SearchMatch } from '../src/core/search'
+import { OfficePackage } from '../src/core/zip'
 import { english, marked } from '../src/debug/marked'
 import { controls } from '../src/i18n/en/controls'
 import { fmt } from '../src/i18n/fmt'
@@ -21,6 +27,8 @@ import { EN } from '../src/i18n/say'
 import type { Fmt, TextSource, ViewerMessages } from '../src/i18n/types'
 import type { Paintable } from '../src/render/paint'
 import { ACCENTS } from '../src/styles/tokens'
+import { buildDocx } from '../src/testdata/ooxml-builders'
+import { mockViewerLayout } from './helpers/paged-viewer'
 import { SAMPLES } from './helpers/i18n-samples'
 import { unmarked } from './helpers/unmarked'
 
@@ -286,5 +294,90 @@ describe('Word and PowerPoint pages', () => {
       expect(plain.container.querySelector('[lang]')).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe('find and print on pages', () => {
+  const GERMAN = inLocale('de', de)
+  /** Text of the file is marked as unknown language, so whatever is left must be a message. */
+  const TAGGED: TextSource = { ...MARKED, tag: 'de' }, OF_FILE = '[lang=""]'
+  const match = (pageIndex: number, start = 0): SearchMatch => ({ pageIndex, lineIndex: 0, start, end: start + 3, rects: [] })
+  const find = (p: Partial<FindInspectorProps> = {}) => (
+    <FindInspector top={0} kind="document" matches={[match(0), match(2), match(2, 9)]} active={1} indexing={false} onPick={nothing} onPrev={nothing} onNext={nothing} onClose={nothing} {...p} />
+  )
+  const snippet = () => '報告 of the year'
+
+  it('the Find card shows only marked text, apart from excerpts', () => {
+    for (const kind of ['document', 'slides', 'sheet-pages'] as const) for (const p of [{}, { snippet }, { matches: [] }, { matches: [match(0)] }, { indexing: true }]) {
+      expect(unmarked(show(find({ kind, ...p }), TAGGED).container, OF_FILE), JSON.stringify({ kind, ...p })).toEqual([])
+      cleanup()
+    }
+  })
+  it('the Find card counts and places matches as each language does', () => {
+    const rows = (p: Partial<FindInspectorProps>, source: TextSource) => {
+      const ui = show(find(p), source)
+      const text = [ui.getByTestId('officeview-find-count').textContent, ...ui.queryAllByRole('listitem').map((el) => el.textContent)]
+      cleanup()
+      return text
+    }
+    expect(rows({}, EN)).toEqual(['3 matches', 'p.1Page 1, match 1', 'p.3Page 3, match 1', 'p.3Page 3, match 2'])
+    expect(rows({ kind: 'slides', matches: [match(4)] }, EN)).toEqual(['1 match', 's.5Slide 5, match 1'])
+    expect(rows({}, GERMAN)).toEqual(['3 Treffer', 'S. 1Seite 1, Treffer 1', 'S. 3Seite 3, Treffer 1', 'S. 3Seite 3, Treffer 2'])
+  })
+  it('an excerpt is marked as unknown language', () => {
+    const excerpt = (source: TextSource) => show(find({ snippet }), source).getAllByText(/報告/)[0]
+    expect(excerpt(GERMAN).getAttribute('lang')).toBe('')
+    expect(excerpt(GERMAN).closest('[lang=de]')).toBeTruthy()
+    cleanup()
+    // Without an excerpt the row is a sentence of the interface.
+    expect(show(find(), GERMAN).getByText('Seite 1, Treffer 1').closest('[lang]')!.getAttribute('lang')).toBe('de')
+    cleanup()
+    expect(show(find({ snippet }), EN).container.querySelector('[lang]')).toBeNull()
+  })
+
+  describe('in the whole viewer', () => {
+    let restore = nothing
+    afterEach(() => { cleanup(); restore(); vi.restoreAllMocks() })
+    /** A Word page with a query, its Find card, and a print that failed. */
+    const open = async (props: Partial<Parameters<typeof OfficeDoc>[0]>) => {
+      restore = mockViewerLayout({ width: 1400, height: 800 })
+      vi.spyOn(printLoader, 'load').mockRejectedValue(new Error('network'))
+      const doc = await detectAndParse(await OfficePackage.load(await buildDocx(['The quick brown fox', 'jumps over the fox'].map((text) => ({ runs: [{ text }] })))))
+      const at = (more: typeof props) => <OfficeDoc document={doc} title="報告.docx" {...props} {...more} />
+      const ui = render(at({}))
+      const root = ui.container.querySelector('[data-officeview-root]')!
+      fireEvent.change(await ui.findByRole('searchbox', {}, { timeout: 10_000 }), { target: { value: 'fox' } })
+      const found = () => ui.container.querySelector('[data-officeview-ui="find-inspector"]')
+      await waitFor(() => expect(found()?.querySelectorAll('[role=listitem]').length).toBe(2), { timeout: 10_000 })
+      fireEvent.keyDown(root, { key: 'p', ctrlKey: true })
+      const notice = ui.container.querySelector<HTMLElement>('[data-ov-print-notice]')!
+      await waitFor(() => expect(notice.textContent).not.toBe(''))
+      return { ui, found, notice, change: (more: typeof props) => ui.rerender(at(more)) }
+    }
+
+    it('everything around a Word page is marked, apart from the text of the file', async () => {
+      const { ui } = await open({ locale: 'de', messages: marked })
+      expect(ui.container.querySelector('[data-officeview-ui="spine"]')).toBeTruthy()
+      expect(unmarked(ui.container, OF_FILE)).toEqual([])
+    }, 30_000)
+    it('a language change keeps the Find card open and changes its text', async () => {
+      const { ui, found, change } = await open({ locale: 'de' })
+      const card = found()!, close = ui.getByRole('button', { name: de['paged.findClose'] })
+      expect(card.querySelector('h2')!.textContent).toBe('Suchen')
+      close.focus()
+      await act(async () => { change({ locale: 'ja' }) })
+      await waitFor(() => expect(card.querySelector('h2')!.textContent).toBe('検索'))
+      expect(found()).toBe(card)
+      expect(document.activeElement).toBe(close)
+      expect(close.getAttribute('aria-label')).toBe(ja['paged.findClose'])
+    }, 30_000)
+    it('a print notice on screen changes with the language', async () => {
+      const { notice, change } = await open({ locale: 'de' })
+      expect([notice.textContent, notice.getAttribute('lang')]).toEqual([de['controls.printFailed'], 'de'])
+      await act(async () => { change({ locale: 'ja' }) })
+      await waitFor(() => expect(notice.textContent).toBe(ja['controls.printFailed']))
+      expect(notice.getAttribute('lang')).toBe('ja')
+      expect(notice.querySelector('button')!.getAttribute('aria-label')).toBe(ja['paged.printDismiss'])
+    }, 30_000)
   })
 })

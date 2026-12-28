@@ -38,13 +38,14 @@ img[data-page="p${n}"] { page: p${n}; display: block; width: ${s.widthPx}px; hei
 img { display: block; width: ${w}px; height: ${h}px; object-fit: contain; break-after: page }`
 }
 export interface PrintJob { frame: HTMLIFrameElement; dispose(): void }
-const TOO_LARGE = 'This document is too large to print from the viewer.'
+/** Why nothing was printed. The caller words it. */
+export type PrintProblem = 'too-large' | 'failed'
 /** The shared hidden-iframe print surface. Pages arrive one at a time through
  * `produce` so a caller can rasterize lazily (one canvas) while a caller that
  * already holds blobs just hands them over; abort and the blob ceiling are
  * checked here after every page either way. */
 async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, opts: {
-  signal: AbortSignal; title?: string; onNotice(text: string): void
+  signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void
 }, produce: (index: number) => Promise<Blob | null>, release?: () => void): Promise<PrintJob | null> {
   const doc = themeRoot.ownerDocument, host = doc.defaultView!
   const frame = doc.createElement('iframe')
@@ -85,7 +86,7 @@ async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, 
       if (disposed || opts.signal.aborted) { dispose(); return null }
       if (!blob) throw new Error('Page rasterization failed')
       blobBytes += blob.size
-      if (blobBytes > PRINT_JOB_MAX_BLOB_BYTES) { dispose(); opts.onNotice(TOO_LARGE); return null }
+      if (blobBytes > PRINT_JOB_MAX_BLOB_BYTES) { dispose(); opts.onNotice('too-large'); return null }
       const url = URL.createObjectURL(blob)
       urls.push(url)
       const img = inner.createElement('img')
@@ -109,7 +110,7 @@ async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, 
   } catch {
     const cancelled = disposed || opts.signal.aborted
     dispose()
-    if (!cancelled) opts.onNotice('The document could not be printed. Please try again.')
+    if (!cancelled) opts.onNotice('failed')
     return null
   }
 }
@@ -119,26 +120,26 @@ async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, 
 export async function printRasters(
   pages: readonly { widthPx: number; heightPx: number; png: Blob }[],
   themeRoot: HTMLElement,
-  opts: { signal: AbortSignal; title?: string; onNotice(text: string): void },
+  opts: { signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void },
 ): Promise<PrintJob | null> {
   if (opts.signal.aborted || !pages.length) return null
   // These pages were never planned here: a size that is not a finite, positive
   // length within the axis ceiling fails the job before any frame exists.
   const axisOk = (v: number) => Number.isFinite(v) && v > 0 && v <= PRINT_MAX_AXIS
   if (!pages.every(p => axisOk(p.widthPx) && axisOk(p.heightPx))) {
-    opts.onNotice('The document could not be printed. Please try again.')
+    opts.onNotice('failed')
     return null
   }
   return printSurface(pages, themeRoot, opts, async index => pages[index]!.png)
 }
 
 export async function printDocument(pages: readonly Paintable[], themeRoot: HTMLElement, opts: {
-  signal: AbortSignal; title?: string; onNotice(text: string): void
+  signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void
   rasterize?: (page: Paintable, scale: 1 | 2, canvas: HTMLCanvasElement) => Promise<Blob | null>
 }): Promise<PrintJob | null> {
   if (opts.signal.aborted || !pages.length) return null
   const specs = pages.map(p => p.spec), plan = planPrintJob(specs)
-  if (plan.kind === 'refused') { opts.onNotice(TOO_LARGE); return null }
+  if (plan.kind === 'refused') { opts.onNotice('too-large'); return null }
   const canvas = themeRoot.ownerDocument.createElement('canvas')
   // A detached canvas otherwise loses the viewer's inherited font language.
   canvas.lang = themeRoot.closest('[lang]')?.getAttribute('lang') ?? ''

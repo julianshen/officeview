@@ -7,12 +7,13 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
 import { Printer } from 'lucide-react'
+import { controls } from '../../i18n/en/controls'
 import type { Manifest } from '../../stream/manifest'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import { Icon } from '../Icon'
 import { buttonCls, dialogBackdropCls, dialogPanelCls, dialogTitleCls, errorAlertCls, footnoteCls, inputBaseCls } from '../ui/kit'
 
-const FAILED = 'The document could not be printed. Please try again.'
+const FAILED = controls['controls.printFailed']
 
 /** The notice for a refused or failed print job. */
 export function printFailure(e: unknown): string {
@@ -131,7 +132,7 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
         surface.current = ac
         await m.printRasters(pages, root, {
           signal: ac.signal, ...(o.title !== undefined ? { title: o.title } : {}),
-          onNotice: (text) => { if (!ac.signal.aborted) setNotice(text) },
+          onNotice: (problem) => { if (!ac.signal.aborted) setNotice(problem === 'too-large' ? controls['controls.printTooLarge'] : FAILED) },
         })
       } catch (e) {
         // An abort (Cancel, unmount, permission lost) shows nothing.
