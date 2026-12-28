@@ -354,13 +354,13 @@ jobs:
   # The viewer's Playwright suite (project `chromium`): the resident, worker-backed and paged viewers in a real browser.
   # scripts/browser-test-shard.ts splits the specs by measured time.
   viewer-browser:
-    name: viewer browser tests (shard ${{ matrix.shard }}/2)
+    name: viewer browser tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -426,7 +426,7 @@ jobs:
       - name: Viewer browser suite shard
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/report.json
-        run: bun scripts/browser-test-shard.ts ${{ matrix.shard }} 2 --reporter=list,json
+        run: bun scripts/browser-test-shard.ts ${{ matrix.shard }} 3 --reporter=list,json
 
       # The traces of failed tests and the time of every test.
       - name: Upload the report and traces
