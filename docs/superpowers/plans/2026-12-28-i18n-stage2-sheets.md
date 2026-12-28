@@ -50,17 +50,17 @@ On `69b4a0c4`, on a Mac:
 
   | Cache | On a language change |
   |---|---|
-  | Painted sheet tiles (`sheetTiles.ts`) | Tiles that carry a notice (coarse) are keyed by language and painted again. Detail tiles, and tiles from a server, are kept |
+  | Painted sheet tiles (`sheetTiles.ts`) | Tiles that carry a notice (coarse) are dropped and painted again. Detail tiles, and tiles from a server, are kept |
   | Cell text (`SemanticPresentationCache`) | Kept: it never stores the "unavailable" text, which is worded as it is shown |
   | Conditional-format descriptions (`cf/text.ts`) | Kept: it will hold facts |
   | Chart descriptions (`paintables.ts`) | Kept: they will be worded from facts |
   | Find page and its notes | Kept: counts and codes, worded as they are shown |
 - `Error.message`, refusal `message` and `reason`, console text, diagnostics and everything the viewer controller answers stay in English, unchanged. `viewerRemoteSource.ts:606` reads a count out of the saved-values message, so that wording must not move.
 - **The server never sends or paints translated text.** `renderViewport` without words paints today's English.
-- **`lang`:** `lang={tag}` goes on interface elements that hold no canvas: toolbar, tabs, menus, dialogs, header buttons, status. The grid and its cells get none, because the language of the cells is unknown. Sheet names, cell values in the filter list, file names and VBA names get `lang={tag && ''}` where they have an element of their own. Inside a sentence, an `aria-label` or the status line they cannot be marked, and take the language of the sentence.
+- **`lang`:** `lang={tag}` goes on interface elements that hold no canvas: toolbar, tabs, menus, dialogs, header buttons, status. The grid and its cells get none, because the language of the cells is unknown. Sheet names, cell values in the filter list, file names and VBA names get `lang={tag && ''}` where they have an element of their own. Inside a sentence, an `aria-label` or the status line they cannot be marked, and take the language of the sentence. Text that is still English while a language is set (pivot notices, an unread macro panel) gets `lang={tag && 'en'}` where it has an element of its own.
 - Column letters, cell addresses, sheet names, function names (`SUMPRODUCT`), key names and typed dates (`YYYY-MM-DD`) are not translated. Counts use `f.num` outside English; row numbers and addresses never get a separator.
 - React-free: `en/*`, `locales/*` and `sheetWords.ts`.
-- Add a term to `docs/i18n/glossary.md` before using it, following the words Excel uses. Every new message goes into all complete tables in the same commit.
+- Add a term to `docs/i18n/glossary.md` before using it, following the words Excel uses. Every new message goes into all complete tables in the same commit. The one exception is `macroRun` for a language nobody has read yet (Task 11).
 - No comment explains away a shortcut; fix the cause.
 - Commit by path: `git commit -F <msgfile> -- <paths>`, with the writer's attribution line. Never `-a`, amend or force-push. Push only when the owner says so.
 
@@ -132,7 +132,7 @@ exactly today's message. "Raw" means English shows today's text and the others s
 | `sheet.incomplete`, `stale`, `canceled`, `unavailable`, `rangeIncomplete` | Source data is incomplete; wait and retry. · Source or view changed; reopen and retry. · Operation canceled. · Operation unavailable; retry. · Source range is incomplete. | 1 |
 | `sheet.badDate`, `badNumber`, `badWildcard`, `badLevels`, `badColumns`, `maxLevels`, `dateOrder` | Enter a calendar date as YYYY-MM-DD. · Enter a finite number. · the two wildcard errors · Choose 1 to 8 sort levels. · Choose unique columns inside the resolved range. · Choose at most eight sort levels. · Reversed date bounds | 1 |
 | `sheet.copied`, `copyCanceled`, `copyFailed`, `copyChanged`, `copyRetry`, `copyRefused` | Selection copied. · Copy canceled. · Copy failed. Try copying again. · Source or view changed; copy again. · Copy unavailable; retry. · *detail* | 1, last 2 |
-| `sheet.findValues`, `findFailures`, `findLoading`, `findStopped`, `findLimit`, `findFailed`, `findTimeout` | 3 values unavailable · 2 source failures; retry may help · some sheets still loading · search stopped: *detail* · raw, others: too many matches; narrow the search · Search failed. · Query timed out after 120 seconds. Retry or choose a smaller range. | 1, `findStopped` 2 |
+| `sheet.findValues`, `findFailures`, `findLoading`, `findStopped`, `findLimit`, `findFailed`, `timeout` | 3 values unavailable · 2 source failures; retry may help · some sheets still loading · search stopped: *detail* · raw, others: too many matches; narrow the search · Search failed. · Query timed out after 120 seconds. Retry or choose a smaller range. | 1, `findStopped` 2 |
 | `sheet.columnWidth`, `rowHeight` (with at-limit and fitted forms), `sizesReset`, `sizesNotReset` | Column B width 80 pixels (maximum), fitted to content. View only; the file is unchanged. · Column widths and row heights restored to the workbook sizes. · Sizes were not restored; try again. | 1 |
 | `sheet.columnNot…`, `rowNot…` | Column B is hidden; it cannot be resized. · … was not resized; try again. · … was not fitted; try again. · … too many resized columns · … not enough memory · … cannot be represented · … can't be resized in this viewing mode. | 1 |
 | `sheet.resizeHandle…`, `resizeHint…`, `dragWidth`, `dragHeight` | Resize column B · Drag to resize the column; double-click to fit · Width: 80 px · Height: 20 px | |
@@ -209,11 +209,15 @@ that no open pull request touches `src/components/xlsx/`.
 
 ```ts
 export type SheetLine = (t: T<typeof sheet>) => string
+/** A notice as it is stored. `id` is the message key, with the reason added where one key serves several. */
+export interface SheetNotice { id: string; line: SheetLine }
+/** A bare string is English that waits for stage 3 (pivots, slicers, timelines). */
+export type Announce = (notice: SheetNotice | string | null) => void
 /** A refusal, by reason; ambiguous ranges also by their message. */
-export function refusalLine(refusal: OperationRefusal): SheetLine
+export function refusalNotice(refusal: OperationRefusal): SheetNotice
 /** Any thrown value: by class and code, then by message, else the general line with the English detail. */
-export function errorLine(error: unknown, fallback: keyof typeof sheet): SheetLine
-export function failureLine(result: Exclude<ControlResult, { snapshot: ControlSnapshot }>): SheetLine
+export function errorNotice(error: unknown, fallback: keyof typeof sheet): SheetNotice
+export function failureNotice(result: Exclude<ControlResult, { snapshot: ControlSnapshot }>): SheetNotice
 ```
 
 - [ ] **Step 1: Write the failing tests**
@@ -228,7 +232,7 @@ export function failureLine(result: Exclude<ControlResult, { snapshot: ControlSn
 ```
 
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Implement. The design adds a `text` id to each error; here the existing reasons and codes already identify nearly all of them, so nothing new crosses from the worker. Match codes first: `resource-limit`, `quota`, `stale-source`, `stale`, `cancelled`, `closed`, `incomplete`, `rate-limited`. Match wording only for `rangeDetection.ts:861,887,915,928`, `textFilter.ts:78,85`, `datePredicates.ts:42`, `ConditionEditor.tsx:16,19` and `SortDialog.tsx:41,43`. Text keeps today's 256-character bound.
+- [ ] **Step 3:** Implement. The design adds a `text` id to each error; here the existing reasons and codes already identify nearly all of them, so nothing new crosses from the worker. Match codes first: `resource-limit`, `quota`, `stale-source`, `stale`, `cancelled`, `closed`, `incomplete`, `rate-limited`. Match wording only for `CANCEL_MESSAGES['query-timeout']` (id `sheet.timeout`; it reaches the viewer without its code), `rangeDetection.ts:861,887,915,928`, `textFilter.ts:78,85`, `datePredicates.ts:42`, `ConditionEditor.tsx:16,19` and `SortDialog.tsx:41,43`. Text keeps today's 256-character bound.
 - [ ] **Step 4:** Run them. Expected: PASS. Commit: `feat(i18n): word sheet refusals and errors`.
 
 ### Task 3: Chart descriptions on pages and sheets
@@ -273,14 +277,12 @@ export function chartText(t: T<typeof controls>, facts: ChartFacts): string
 **Interfaces, produced:**
 
 ```ts
-/** What the status line holds. A bare string is English that waits for stage 3 (pivots, slicers, timelines). */
-export interface SheetNotice { id: string; line: SheetLine }
-type Announce = (notice: SheetNotice | string | null) => void   // replaces setAnnouncement everywhere it is passed down
+const announce: Announce   // replaces setAnnouncement everywhere it is passed down
 export function statusQueryNotice(source, announcementId: string | undefined): { warnings: SheetNotice[]; announcement: SheetNotice | null }
 // remoteChrome: textUnavailable: () => string, copyFailure(error): () => string, worded by RemoteSheetView as they render
 ```
 
-`ViewerStatus` takes finished strings, worded by its parent as it renders.
+`ViewerStatus` takes finished strings, worded by its parent as it renders. `queryNotice` is only ever the timeout, so `statusQueryNotice` gives it the id `sheet.timeout`, the same id `errorNotice` gives a search that timed out. `searchFailure` (`InteractiveSheetDoc.tsx:2247`) compares the same ids. The worker files do not change.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -337,10 +339,10 @@ The server and the worker load `cf/text.ts` for a cell's style, but neither call
 
 **Files:** Modify `src/xlsx/view/renderViewport.ts:177-181,440-470`, `sheetTiles.ts:246,339,487,500`, `workerViewport.ts`, `streamControls.ts`, `streamWorkbook.ts`, `InteractiveSheetDoc.tsx:1982`, tables. Test: `tests/i18n-paint.test.tsx`, `tests/stream/i18n-sheet.test.tsx`.
 
-**Interfaces, produced:** `SheetFrame.language?: string`, part of a tile's key only when the tile is coarse and not from a server; a tile's `resourceNotice` is a code, worded in the status line. `renderViewport` option `words?: { loading: string; coarse: string; noLayout: string; failed: string }`; absent means today's English.
+**Interfaces, produced:** `SheetFrame.language?: string`. A cached tile records the language of a notice painted on it, and the invalidate at `sheetTiles.ts:264` also drops tiles whose recorded language differs. Detail and server tiles record none. A tile's `resourceNotice` is a code, worded in the status line. `renderViewport` option `words?: { loading: string; coarse: string; noLayout: string; failed: string }`; absent means today's English.
 
 - [ ] **Step 1: Write the failing tests:** each painted notice is German with `words` and unchanged without; a tile of Japanese cells is drawn with the same fonts and calls as without `locale`; a language change repaints a waiting pane and a cached coarse tile, and leaves detail tiles in the cache; it asks the server for no tile; the server's painted tile is byte-identical; each refusal in `streamControls.ts` shows a German sentence; an unknown server refusal shows the general line and its detail; the author-hidden and text-off notices are marked with `lang`.
-- [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. Keep a translated notice within its box, as `notice()` does. Mark the internal messages in `workerViewport.ts` and `streamWorkbook.ts` as errors, so the finder skips them; show readers `errorLine`.
+- [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. Keep a translated notice within its box, as `notice()` does. Mark the internal messages in `workerViewport.ts` and `streamWorkbook.ts` as errors, so the finder skips them; show readers `errorNotice`.
 - [ ] **Step 4:** Run with `bun test server/test` for the sheet tiles. Expected: PASS. Commit: `feat(i18n): painted sheet notices and streamed sheets`.
 
 ### Task 9: Layout in a browser
@@ -364,9 +366,9 @@ The server and the worker load `cf/text.ts` for a cell's style, but neither call
 
 ### Task 11: The macro run panel, in its own pull request
 
-Work on `feature/i18n-stage2-macros`, after the first pull request is merged.
+Work on `feature/i18n-stage2-macros`, after the first pull request is merged. It does not touch `InteractiveSheetDoc.tsx`, so stage 3 need not wait for it.
 
-**Files:** Create `src/i18n/en/macroRun.ts`. Modify `MacroSheet.tsx`, `src/i18n/types.ts`, tables. Test: `tests/i18n-macro-run.test.tsx`.
+**Files:** Create `src/i18n/en/macroRun.ts`. Modify `MacroSheet.tsx`, `src/i18n/types.ts`, tables, `tests/helpers/interface-literals.ts`, `tests/helpers/i18n-samples.ts`, `tests/i18n-tables.test.ts`. Test: `tests/i18n-macro-run.test.tsx`.
 
 - [ ] **Step 1: Write the failing tests:** nothing unmarked for each kind of chain (lookup, index, rounding, products, conditional, table, dependent) and for a Sub; status text follows a language change; a fault shows the general line and its code; **no button is enabled earlier or later than in English, and a run still needs its click**; module, procedure and sheet names carry `lang=""`; messages a macro displays are shown untouched.
 - [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. **Step 4:** Run with `tests/vba-*.test.tsx`. Expected: PASS, with one change: `vba-run-cancellation.test.tsx:94` expects "Canceled." and "Canceled after navigation."
