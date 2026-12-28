@@ -15,6 +15,9 @@ import { buttonCls, iconButtonCls, inputBaseCls, inputCls } from './ui/kit'
 const ZOOM_BUTTON = iconButtonCls.replace('ov:size-(--ov-control-height)', 'ov:w-9 ov:h-9')
 /** The readout is wider than a glyph: room for "400%". */
 const ZOOM_READOUT = `${buttonCls('ghost', 'sm').replace('ov:h-(--ov-control-height) ov:px-2', 'ov:w-11 ov:h-9 ov:px-0')} ov:tabular-nums`
+/** The floating pill's border box and its distance from the pane's right and bottom edges (CSS px): the sizes the classes
+ * below lay out, for the grid to keep the active cell clear of it. */
+export const ZOOM_PILL = { width: 124, height: 40, margin: 12 } as const
 
 export function SearchBar({
   inputRef,

@@ -112,7 +112,7 @@ import type { HiddenCellInspection } from './ViewerStatus'
 import { SheetTileRenderer, TILE_BYTES, admitDeviceScale, createCanvasTile, paneSurfaceBytes, type CanvasTile, type SheetFrame } from './sheetTiles'
 import { createStreamTileSource, type StreamTileSource } from './streamTiles'
 import type { TilePalette } from '../../stream/sheet-wire'
-import { SearchBar, ZoomControls } from '../viewerControls'
+import { SearchBar, ZOOM_PILL, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
 import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
 import { AppearanceMenu } from '../ui/appearance'
@@ -1290,7 +1290,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const presented = entry ? windows.get(activeSheetId) : undefined
   const gutter = entry && presented ? gutterOf(entry, presented)
     : props.navigation?.sheets.get(activeSheetId)?.gutter ?? GRID_HEADER_SIZE
-  const scrollInset = useMemo(() => showZoomControls && !touchControls ? Object.freeze({ right: 60, bottom: 136 }) : undefined, [showZoomControls, touchControls])
+  // Stream F: on a coarse pointer or a narrow pane the zoom controls dock into the
+  // toolbar; floating, they covered visible cells on a phone.
+  const dockZoom = touchControls || pane.width < NARROW_PANE_PX
+  // The corner the floating zoom pill covers: scrolling the active cell into view keeps it clear of that corner.
+  const scrollInset = useMemo(() => showZoomControls && !dockZoom ? Object.freeze({ right: ZOOM_PILL.width + 2 * ZOOM_PILL.margin, bottom: ZOOM_PILL.height + ZOOM_PILL.margin }) : undefined, [showZoomControls, dockZoom])
   const viewportOf = (g: number): ViewportSize => ({ width: Math.max(1, pane.width - g), height: viewportHeight, ...(scrollInset ? { inset: scrollInset } : {}) })
   const viewport: ViewportSize = useMemo(() => viewportOf(gutter), [pane, headerHeight, gutter, scrollInset]) // eslint-disable-line react-hooks/exhaustive-deps
   // Live ratio: a display move re-renders here, re-admits the pool and re-keys tiles (S13 D-DPR).
@@ -3921,9 +3925,6 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   }, [controllerRef, hub])
 
   const zoom = scroll?.zoom ?? 1
-  // Stream F: on a coarse pointer or a narrow pane the zoom controls dock into the
-  // toolbar; floating, they covered visible cells on a phone.
-  const dockZoom = touchControls || pane.width < NARROW_PANE_PX
   // A phone (coarse pointer, pane under MENU_ZOOM_PANE_PX): the docked group would push Find to a third toolbar row,
   // so the zoom controls move into More sheet actions, with the same names (S2-R11). Pinch zoom is unchanged.
   const menuZoom = showZoomControls && touchControls && pane.width < MENU_ZOOM_PANE_PX
