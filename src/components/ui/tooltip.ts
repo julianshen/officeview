@@ -25,8 +25,14 @@ export function useTooltips(inside: RefObject<Element | null>): void {
     if (!root) return
     let shown: HTMLElement | null = null, card: HTMLElement | null = null, timer: ReturnType<typeof setTimeout> | undefined
 
+    // A control renamed while its card shows (a toggle that was used) is given a new title: the card says that one.
+    const renamed = new MutationObserver(() => {
+      if (!shown?.hasAttribute('title')) return
+      if (shown.title) show(shown); else hide()
+    })
     const hide = () => {
       clearTimeout(timer)
+      renamed.disconnect()
       card?.remove()
       card = null
       if (shown) {
@@ -44,6 +50,7 @@ export function useTooltips(inside: RefObject<Element | null>): void {
       shown = el
       el.setAttribute(STASH, title)
       el.removeAttribute('title')
+      renamed.observe(el, { attributes: true, attributeFilter: ['title'] })
       const doc = root.ownerDocument
       card = doc.createElement('div')
       card.setAttribute('data-officeview-ui', 'tooltip')

@@ -6,12 +6,12 @@ published (officeview and omml also by hand from the Actions tab), and the relea
 | Package | Release tag | Workflow | npm credential |
 | --- | --- | --- | --- |
 | `officeview` | `v<version>` (for example `v0.9.1`) | `.github/workflows/publish.yml` | npm trusted publishing (OIDC); no token |
-| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | npm trusted publishing (OIDC); `NPM_ORG_TOKEN` as a transitional fallback |
-| `@officeview/assistant` | `assistant-v<version>` (for example `assistant-v0.1.0`) | `.github/workflows/publish-assistant.yml` | `NPM_ORG_TOKEN` for the first publish; npm trusted publishing (OIDC) after it |
+| `@officeview/omml` | `omml-v<version>` (for example `omml-v0.1.0`) | `.github/workflows/publish-omml.yml` | npm trusted publishing (OIDC); no token |
+| `@officeview/assistant` | `assistant-v<version>` (for example `assistant-v0.1.0`) | `.github/workflows/publish-assistant.yml` | npm trusted publishing (OIDC); no token |
 
 An `omml-v*` or `assistant-v*` release does not run the officeview `publish` job, and each package's workflow runs only
 for its own prefix.
-Never commit a token; the secrets live in the repository settings.
+Never commit a token. No publish workflow reads a repository secret.
 
 ## officeview
 
@@ -59,15 +59,14 @@ Guards in `publish-omml`, all checked before anything is published:
 
 `@officeview/omml` publishes through npm trusted publishing: npmjs.com trusts `julianshen/officeview`'s
 `publish-omml.yml`, and the job (with `id-token: write` and npm 11.5.1 or later) trades its GitHub OIDC token for the
-publish credential. No long-lived token is needed. `NPM_ORG_TOKEN` is still passed as a fallback until a release has
-published through trusted publishing; after that, delete the `NPM_ORG_TOKEN` repository secret. If a publish fails for
+publish credential. No long-lived token is needed, and the workflow passes none. If a publish fails for
 authentication, check the Trusted Publisher settings on the package's npm page (repository and workflow file name
 must match exactly) and re-run the workflow.
 
 To tell which credential a publish used, look at the version's publisher on npm: a trusted publish is listed as
-"GitHub Actions", a token publish as the token owner's npm account. `0.1.1` (2026-12-08) is listed under the owner's
-account, so it most likely went through the `NPM_ORG_TOKEN` fallback; keep the secret until a release shows "GitHub
-Actions".
+"GitHub Actions", a token publish as the token owner's npm account. `0.1.0` to `0.2.0` are listed under the owner's
+account: they went through the `NPM_ORG_TOKEN` repository secret, a fallback the workflow used to pass. `0.2.1`
+(2026-12-28) is the first listed as "GitHub Actions". The secret is deleted and the workflow no longer names it.
 
 ## @officeview/assistant
 
@@ -85,11 +84,15 @@ The workspace folder `packages/assistant` stays `private: true`. What is publish
    `npm publish packages/assistant/dist --provenance --access public --ignore-scripts`.
 4. Check the result: `npm view @officeview/assistant version`.
 
-The first publish needs a token: npm trusted publishing can only be set up once the package exists on npm. So
-`publish-assistant.yml`'s publish job keeps `registry-url` on `actions/setup-node` and passes `NPM_ORG_TOKEN` as
-`NODE_AUTH_TOKEN`. After the first publish, add `publish-assistant.yml` as a trusted publisher on the package's npm page,
-then remove both the `registry-url` line and the `NODE_AUTH_TOKEN` line together, as for omml: with `registry-url` left
-in, setup-node writes an `.npmrc` with a placeholder token that npm falls back to when the OIDC exchange is refused.
+`0.1.0` (2026-12-20) was published with the `NPM_ORG_TOKEN` repository secret, before a trusted publisher was set up
+for the package. That secret is deleted, and the publish job now passes no token and sets no `registry-url` on
+`actions/setup-node`, as for omml: with `registry-url` left in, setup-node writes an `.npmrc` with a placeholder token
+that npm falls back to when the OIDC exchange is refused.
+
+No `@officeview/assistant` release has gone through trusted publishing yet, so the next one is the first check. npmjs.com
+must list `julianshen/officeview` and `publish-assistant.yml` as a trusted publisher on the package's page. If the
+publish fails for authentication, fix that setting and re-run all jobs of the failed run (the build output is kept for
+one day only). Afterwards the version's publisher on npm should read "GitHub Actions".
 
 ## What the on-main checks do and don't protect against
 
@@ -106,9 +109,5 @@ owner's releases work as before. The protected environment below is still open.
 
 - Optionally, run the publish jobs in a protected GitHub environment that allows only `main` and those tags, with a
   required reviewer, and bind npm's trusted publisher for `@officeview/omml` to that environment.
-- Delete the `NPM_ORG_TOKEN` repository secret once a release has published through trusted publishing (its npm
-  publisher reads "GitHub Actions"), then drop the fallback line from `publish-omml.yml`.
-- Delete the `NPM_TOKEN` repository secret: `publish.yml` no longer reads it.
 - Add `assistant-v*` to the **Release tags** ruleset, as `v*` and `omml-v*` are.
-- After the first `@officeview/assistant` publish, set up its trusted publisher and remove `registry-url` and the
-  `NPM_ORG_TOKEN` fallback from `publish-assistant.yml` together.
+- Check that the next `@officeview/assistant` release is listed on npm as published by "GitHub Actions".

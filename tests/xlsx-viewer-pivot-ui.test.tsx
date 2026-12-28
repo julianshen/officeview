@@ -888,6 +888,37 @@ describe('the paged path (worker sessions through RemotePivotSessions)', () => {
     expect(reopenSignal!.aborted).toBe(true)
   })
 
+  it('a collapse keeps its button mounted and focused while the worker\'s new pivot display is read', async () => {
+    const h = workerHarness()
+    const doc = await openPagedWorkbook(pagedFile(BASELINE), { port: h.port as never, profile: 'D', signal: new AbortController().signal })
+    const handle = doc && pagedWorkbookOf(doc)
+    if (!doc || !handle) throw new Error('the workbook did not open paged')
+    const ui = render(<InteractiveSheetDoc doc={doc} source={handle.source} />)
+    const button = await ui.findByRole('button', { name: /^Collapse East/ }, FIRST_PAINT_WAIT)
+    const remote = handle.source as unknown as { pivotDisplay(sheetId: string): { state: string } }
+    const sheetId = activeSheetTabId(ui)
+    // What the layer shows at each display state the commit goes through.
+    const shown: Array<{ state: string; label: string | null; mounted: boolean }> = []
+    const sample = () => shown.push({ state: remote.pivotDisplay(sheetId).state, label: button.getAttribute('aria-label'), mounted: button.isConnected })
+    const observer = new MutationObserver(sample)
+    observer.observe(ui.container, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-label'] })
+    const displayReads = () => h.posted.filter(command => command.kind === 'read' && command.query.op === 'pivotDisplay').length
+    const before = displayReads()
+    button.focus()
+    fireEvent.click(button)
+    await waitFor(() => {
+      expect(displayReads()).toBeGreaterThan(before)
+      expect(remote.pivotDisplay(sheetId).state).toBe('ready')
+      expect(ui.getByRole('button', { name: 'Expand East (Region)' })).toBeTruthy()
+    }, FIRST_PAINT_WAIT)
+    observer.disconnect()
+    expect(shown.some(({ state }) => state !== 'ready'), 'the display was re-read').toBe(true)
+    expect(shown.filter(({ mounted }) => !mounted)).toEqual([])
+    expect(ui.getByRole('button', { name: 'Expand East (Region)' })).toBe(button)
+    expect(document.activeElement).toBe(button)
+    ui.unmount()
+  }, 60_000)
+
   it('Ruling S3-AK: a change stays shown after switching to another sheet and back, and its menu still says so', async () => {
     const h = workerHarness()
     const ui = await renderPaged(h, BASELINE)
@@ -976,6 +1007,8 @@ describe('the paged path (worker sessions through RemotePivotSessions)', () => {
     const sheetId = activeSheetTabId(ui)
     await waitFor(() => expect(remote.pivotDisplay(sheetId).state).toBe('failed'), FIRST_PAINT_WAIT)
     await waitFor(() => expect(fitCharges()).toEqual([]), FIRST_PAINT_WAIT)
+    // The definitions held for the read go with it: no control stays over a pivot whose display is gone.
+    await waitFor(() => expect(ui.container.querySelector('[data-officeview-ui="pivot-button"]')).toBeNull(), FIRST_PAINT_WAIT)
     ui.unmount()
   }, 60_000)
 
