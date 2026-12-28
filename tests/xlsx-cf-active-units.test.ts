@@ -5,6 +5,7 @@
  * refusal and the unit count of every budget-driven path are the same under a frozen clock and under one that
  * advances 1,000 ms per read.
  */
+import { heard } from './helpers/cf-words'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CF_LIMITS, createCfMemory, createCfWorkBudget, type CfWorkBudget } from '../src/xlsx/cf/limits'
 import { createCfService } from '../src/xlsx/cf/service'
@@ -143,9 +144,9 @@ describe('S3-I1-UNITS: every budget-driven path gives the same result under a fr
       const rows = 2_500
       const text = async () => {
         // A multi-chunk bar scope (1,000-cell chunks sharing one statistics scan), as the text-stats tests use.
-        const scope = await prepareCfTextScope(barSheet(cells(rows).map(c => c.value as number)), { rects: [{ r0: 0, r1: rows - 1, c0: 0, c1: 0 }], signal: new AbortController().signal, locale: 'en-US', budget: formatBudget })
+        const scope = await prepareCfTextScope(barSheet(cells(rows).map(c => c.value as number)), { rects: [{ r0: 0, r1: rows - 1, c0: 0, c1: 0 }], signal: new AbortController().signal, budget: formatBudget })
         if (!scope) return 'unavailable'
-        const out = Array.from({ length: rows }, (_, r) => [scope.describe(r, 0), scope.effectiveStyle(r, 0, undefined)])
+        const out = Array.from({ length: rows }, (_, r) => [heard(scope.describe(r, 0)), scope.effectiveStyle(r, 0, undefined)])
         scope.dispose()
         return JSON.stringify(out)
       }

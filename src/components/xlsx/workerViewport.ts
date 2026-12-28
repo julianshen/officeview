@@ -176,11 +176,10 @@ export class WorkerViewportPlans {
           // Same retryable refusal, but name the actual cause: a cleared
           // source cache is not an owner change.
           const superseded = this.closed || this.remote.isClosed || scope !== this.scope || this.entries.get(key) !== entry || entry.controller.signal.aborted
-          const message = superseded ? 'Viewport request was superseded. Retrying.'
+          this.fail(key, entry, [{ code: 'stale-source', message: superseded ? 'Viewport request was superseded. Retrying.'
             : !sourceRequest.live() ? 'Viewport source cache was cleared'
               : !sameIdentity(this.remote.identity(owner.sheetId), sourceOwner) || !sameIdentity(owner, expectedOwner) ? 'Viewport owner changed. Retrying.'
-                : 'Viewport layout changed. Retrying.'
-          this.fail(key, entry, [{ code: 'stale-source', message }], true)
+                : 'Viewport layout changed. Retrying.' }], true)
           return
         }
         const previousPlan = entry.plan, previousEntryBytes = entry.bytes

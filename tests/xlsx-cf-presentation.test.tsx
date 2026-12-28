@@ -6,6 +6,7 @@
  * Mounted tests drive the real component path (real budgets, real scopes,
  * blank cells, StrictMode, sheet switches).
  */
+import { heard, TW } from './helpers/cf-words'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import React from 'react'
@@ -21,7 +22,7 @@ import {
   type CfPresentationInput,
 } from '../src/components/xlsx/formatPresentation'
 import { prepareCfTextScope } from '../src/xlsx/cf/text'
-import { describeCfUnavailable, describeCfWin } from '../src/xlsx/cf/describe'
+import { describeCfUnavailable, describeCfWin, type CfDescriptor } from '../src/xlsx/cf/describe'
 import { cellDisplayText } from '../src/xlsx/render'
 import type { XlsxCell, XlsxDocument, XlsxSheet } from '../src/xlsx/types'
 import type { FormatBudget } from '../src/xlsx/view/formatWorkspace'
@@ -79,14 +80,13 @@ const scopeFor = (sheet: XlsxSheet, budget: FormatBudget) =>
   prepareCfTextScope(sheet, {
     rects: [{ r0: 0, r1: 600, c0: 0, c1: 0 }],
     signal: new AbortController().signal,
-    locale: (sheet.semantics?.locale as string | undefined) ?? 'en-US',
     budget,
   })
 
-const inputOf = (scope: { gen: number; effectiveStyle: (row: number, col: number, base: XlsxCell['style']) => XlsxCell['style']; describe?: (row: number, col: number) => { key: string; text: string } | undefined }, cell: XlsxCell): CfPresentationInput => {
+const inputOf = (scope: { gen: number; effectiveStyle: (row: number, col: number, base: XlsxCell['style']) => XlsxCell['style']; describe?: (row: number, col: number) => CfDescriptor | undefined }, cell: XlsxCell): CfPresentationInput => {
   const style = scope.effectiveStyle(cell.row, cell.col, cell.style)
   const desc = scope.describe?.(cell.row, cell.col)
-  return { gen: scope.gen, style, descriptorKey: desc?.key, description: desc?.text }
+  return { gen: scope.gen, style, descriptorKey: desc?.key, description: desc?.facts }
 }
 
 describe('same 1.25 value changes 0.0 to 0.00 across CF generations', () => {
@@ -104,7 +104,7 @@ describe('same 1.25 value changes 0.0 to 0.00 across CF generations', () => {
     expect(cellDisplayText(sheet, { value: far.value, style: scope!.effectiveStyle(500, 0, far.style) })).toBe('1.25')
     // Non-matching control keeps base formatting and has no descriptor.
     expect(cellDisplayText(sheet, { value: control.value, style: scope!.effectiveStyle(0, 1, control.style) })).toBe('0.5')
-    expect(scope!.describe(0, 1)).toBeUndefined()
+    expect(heard(scope!.describe(0, 1))).toBeUndefined()
 
     const { budget, settled } = trackingBudget()
     const cache = new SemanticPresentationCache(sheet, budget)
@@ -118,7 +118,7 @@ describe('same 1.25 value changes 0.0 to 0.00 across CF generations', () => {
     expect(scope2!.gen).not.toBe(scope!.gen)
     const effective2 = scope2!.effectiveStyle(0, 0, hit.style)
     const desc2 = scope2!.describe(0, 0)
-    const second = cache.get(hit, { gen: scope2!.gen, style: effective2, descriptorKey: desc2?.key, description: desc2?.text })
+    const second = cache.get(hit, { gen: scope2!.gen, style: effective2, descriptorKey: desc2?.key, description: desc2?.facts })
     expect(cellDisplayText(sheet, { value: hit.value, style: effective2 })).toBe('1.250')
     expect(second.text).toBe('1.250')
     expect(second.text).not.toBe(first.text)
@@ -163,7 +163,7 @@ describe('mounted viewer exposes CF text and localized state through the real pa
   it('stored CF cell names carry CF text plus the reviewed descriptor', async () => {
     const ui = render(<InteractiveSheetDoc doc={mountedCfDoc()} />)
     try {
-      const cell = await ui.findByRole('gridcell', { name: /已套用條件式格式設定：填滿/ }, { timeout: 10_000 })
+      const cell = await ui.findByRole('gridcell', { name: /Conditional formatting applied: fill/ }, { timeout: 10_000 })
       expect(cell.textContent).toContain('2')
       const tabbable = [...ui.container.querySelectorAll('[tabindex]')].filter(node => node.getAttribute('tabindex') !== '-1')
       expect(tabbable).toHaveLength(1)
@@ -179,9 +179,9 @@ describe('mounted viewer exposes CF text and localized state through the real pa
       try {
         // B2 is unstored but inside the rule range: base text with the
         // fail-closed state, reached through the real scope, not a hand build.
-        const blank = await ui.findByRole('gridcell', { name: /B2, value .*無法使用條件式格式設定/ }, { timeout: 10_000 })
+        const blank = await ui.findByRole('gridcell', { name: /B2, value .*Conditional formatting unavailable/ }, { timeout: 10_000 })
         expect(blank.textContent).not.toContain('FFFFC7CE')
-        const stored = await ui.findByRole('gridcell', { name: /已套用條件式格式設定：填滿/ }, { timeout: 10_000 })
+        const stored = await ui.findByRole('gridcell', { name: /Conditional formatting applied: fill/ }, { timeout: 10_000 })
         expect(stored.textContent).toContain('2')
       } finally {
         ui.unmount()
@@ -197,11 +197,11 @@ describe('mounted viewer exposes CF text and localized state through the real pa
     } as unknown as XlsxDocument
     const ui = render(<InteractiveSheetDoc doc={mountedCfDoc()} />)
     try {
-      await ui.findByRole('gridcell', { name: /已套用條件式格式設定：填滿/ }, { timeout: 10_000 })
+      await ui.findByRole('gridcell', { name: /Conditional formatting applied: fill/ }, { timeout: 10_000 })
       ui.rerender(<InteractiveSheetDoc doc={plain} />)
       // No stale CF text or descriptor may survive synchronously after the switch.
       const names = ui.getAllByRole('gridcell').map(cell => cell.getAttribute('aria-label') ?? cell.textContent ?? '')
-      expect(names.some(name => name.includes('已套用'))).toBe(false)
+      expect(names.some(name => name.includes('Conditional'))).toBe(false)
       expect(names.some(name => name.includes('2'))).toBe(true)
     } finally {
       ui.unmount()
@@ -270,7 +270,7 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
   it('names the reviewed localized state without raw values or new tab stops', async () => {
     const sheet = redFillSheet()
     const win = { 'fill.bg': 'FFFFC7CE' }
-    const direct = describeCfWin(win, undefined, undefined, 'zh-TW')
+    const direct = heard(describeCfWin(win, undefined, undefined), TW)
     expect(direct?.text).toBe('已套用條件式格式設定：填滿')
     expect(direct!.text.length).toBeLessThanOrEqual(128)
     expect(direct!.text).not.toContain('FFFFC7CE')
@@ -278,7 +278,7 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
     const { budget } = trackingBudget()
     const scope = await scopeFor(sheet, budget)
     expect(scope).toBeDefined()
-    const desc = scope!.describe(0, 0)
+    const desc = heard(scope!.describe(0, 0), TW)
     expect(desc?.key).toBe(direct?.key)
     expect(desc?.text).toBe('已套用條件式格式設定：填滿')
 
@@ -313,7 +313,7 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
         definition: { kind: 'unresolved', type: 'expression', reason: 'cf-unsupported-rule' } as const,
       }],
     }
-    const unavailable = describeCfUnavailable('zh-TW')
+    const unavailable = heard(describeCfUnavailable(), TW)
     expect(unavailable?.text).toBe('無法使用條件式格式設定')
 
     const { budget, net } = trackingBudget()
@@ -324,7 +324,7 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
     const cell = sheet.rows[0]!.cells[0]!
     // Withheld to base formatting, never a guessed or neighboring result.
     expect(cellDisplayText(sheet, { value: cell.value, style: scope!.effectiveStyle(0, 0, cell.style) })).toBe('1.3')
-    const desc = scope!.describe(0, 0)
+    const desc = heard(scope!.describe(0, 0), TW)
     expect(desc?.text).toBe('無法使用條件式格式設定')
     const name = withCfDescription('1.3', desc?.text)
     expect(name.split('無法使用條件式格式設定')).toHaveLength(2)
@@ -367,7 +367,6 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
     const single = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 0, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget: one.budget,
     })
     expect(single).toBeDefined()
@@ -378,13 +377,12 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
     const scope = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 999, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
     expect(scope).toBeDefined()
     expect(scope!.bytes).toBe(2048 + 1000 * perCell)
     // The last cell still announces unavailable from live retained state.
-    expect(scope!.describe(999, 0)?.text).toBe('Conditional formatting unavailable')
+    expect(heard(scope!.describe(999, 0))?.text).toBe('Conditional formatting unavailable')
     expect(cellDisplayText(sheet, { value: null, style: scope!.effectiveStyle(999, 0, undefined) })).toBe('')
     scope!.dispose()
     expect(net()).toBe(0)
@@ -418,14 +416,13 @@ describe('red-fill-only alert has bounded zh-TW text and no added tab stop', () 
     const scope = await prepareCfTextScope(sheet, {
       rects: [{ r0: 0, r1: 99, c0: 0, c1: 0 }],
       signal: new AbortController().signal,
-      locale: 'en-US',
       budget,
     })
     expect(scope).toBeDefined()
     // Exact admission: workspace plus one retained entry per requested cell.
     // (measureCfCellBytes over {properties:{}} plus the 17-char reason.)
     expect(scope!.bytes).toBe(2048 + 100 * (24 + 24 + 24 + 40 + 16 + (16 + 17 * 2)))
-    expect(scope!.describe(99, 0)?.text).toBe('Conditional formatting unavailable')
+    expect(heard(scope!.describe(99, 0))?.text).toBe('Conditional formatting unavailable')
     expect(cellDisplayText(sheet, { value: 99, style: scope!.effectiveStyle(99, 0, undefined) })).toBe('99')
     scope!.dispose()
     expect(net()).toBe(0)
@@ -465,7 +462,7 @@ describe('format budget refusal releases descriptor workspace', () => {
     // Long rule internals never reach accessible names.
     const longFormula = `IF(${ 'A1>1,'.repeat(400)}TRUE)`
     expect(longFormula.length).toBeGreaterThan(1000)
-    const name = withCfDescription('1.3', describeCfUnavailable('zh-TW')?.text)
+    const name = withCfDescription('1.3', heard(describeCfUnavailable(), TW)?.text)
     expect(name).not.toContain(longFormula.slice(0, 32))
     expect(name.length).toBeLessThanOrEqual(128)
   })

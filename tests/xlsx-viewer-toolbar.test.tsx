@@ -4,6 +4,7 @@
  * the "More sheet actions" menu, which holds the address space radio group and
  * Reset sizes. The name box shows the active cell in the chosen space.
  */
+import { inEnglish } from './helpers/sheet-words'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/react'
 import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
@@ -145,7 +146,7 @@ describe('one-row sheet toolbar', () => {
     fireEvent.click(ui.getByRole('button', { name: 'Go To' }))
     const alert = ui.getByRole('alert')
     expect(alert.textContent).toBe('Enter a valid cell address through XFD1048576.')
-    expect(onNotice).toHaveBeenCalledWith('Enter a valid cell address through XFD1048576.')
+    expect(inEnglish(onNotice.mock.lastCall![0])).toBe('Enter a valid cell address through XFD1048576.')
     expect(onNavigate).not.toHaveBeenCalled()
     expect(nameBox(ui).getAttribute('aria-invalid')).toBe('true')
     // Typing clears it.

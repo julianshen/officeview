@@ -207,8 +207,8 @@ describe('publish-omml publishes through npm trusted publishing', () => {
     expect(publish.indexOf(pin![0])).toBeLessThan(publish.indexOf('npm publish packages/omml/pack'))
   })
 
-  it('publishes without running any package script, and refuses a manifest that declares scripts', () => {
-    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts$/m)
+  it('publishes without running any package script, with verbose logging that prints the OIDC exchange, and refuses a manifest that declares scripts', () => {
+    expect(publish).toMatch(/npm publish packages\/omml\/pack --provenance --access public --ignore-scripts --loglevel verbose$/m)
     // Read as data (never through require(), which would run a .js reached through a symlink or a directory).
     expect(publish).not.toMatch(/require\(['"][^'"]*pack\/package\.json/)
     expect(publish).toContain('[ -f packages/omml/pack/package.json ] && [ ! -L packages/omml/pack/package.json ]')
@@ -236,7 +236,7 @@ describe('publish (officeview) shows why a trusted-publishing login is refused',
 describe('publish-assistant', () => {
   const text = read('publish-assistant.yml')
   const build = jobText(text, 'build'), publish = jobText(text, 'publish')
-  const publishCommand = 'npm publish packages/assistant/dist --provenance --access public --ignore-scripts'
+  const publishCommand = 'npm publish packages/assistant/dist --provenance --access public --ignore-scripts --loglevel verbose'
 
   it('runs only for a published assistant-v release: no manual run, no push or pull_request trigger', () => {
     const on = text.slice(text.indexOf('\non:\n'), text.indexOf('\nconcurrency:'))
@@ -258,7 +258,7 @@ describe('publish-assistant', () => {
 
   it('publishes with no npm token and no registry setting', () => expectTokenFreePublish(text))
 
-  it('the publish job only downloads the build and publishes it without scripts', () => {
+  it('the publish job only downloads the build and publishes it without scripts, with verbose logging', () => {
     expect(publish).toMatch(/^ {4}needs: build$/m)
     expect(publish).toMatch(/^\s+id-token: write\b/m)
     expect(publish).not.toContain('actions/checkout')

@@ -4,8 +4,10 @@
  * arrows, Home and End move focus; Enter, Space or a click switches the sheet.
  * Lazy-only, like the kit and every Lucide icon.
  */
-import { useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { sheet as sheetText } from '../../i18n/en/sheet'
+import { TextContext, useText } from '../../i18n/react'
 import { Icon } from '../Icon'
 import { buttonCls, focusRing } from '../ui/kit'
 import { useRovingFocus } from '../ui/menu'
@@ -27,6 +29,7 @@ const tabActive = `${tabBase} ov:border-text ov:bg-text ov:text-surface ov:shado
 const tabIdle = `${tabBase} ov:border-transparent ov:bg-transparent ov:text-muted ov:font-[400] ov:enabled:hover:bg-hover ov:enabled:hover:text-text`
 
 export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: SheetTabsProps): ReactElement {
+  const t = useText(sheetText), tag = useContext(TextContext)?.tag
   const strip = useRef<HTMLDivElement | null>(null)
   const [overflow, setOverflow] = useState(false)
   const roving = useRovingFocus(strip, { selector: TABS, orientation: 'horizontal', loop: true })
@@ -63,21 +66,21 @@ export function SheetTabs({ sheets, activeSheetId, onSheetChange, disabled }: Sh
     if (el) el.scrollLeft += direction * Math.max(40, el.clientWidth * 0.8)
   }
 
-  return <div data-officeview-ui="sheet-tabs" className="ov:flex ov:items-center ov:gap-1 ov:min-w-0 ov:bg-chrome ov:border-t ov:border-border ov:px-1"
+  return <div data-officeview-ui="sheet-tabs" lang={tag} className="ov:flex ov:items-center ov:gap-1 ov:min-w-0 ov:bg-chrome ov:border-t ov:border-border ov:px-1"
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => { if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) event.stopPropagation() }}>
-    {overflow && <button type="button" aria-label="Scroll tabs left" className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(-1)}><Icon icon={ChevronLeft} name="chevron-left" size={14} /></button>}
-    <div ref={strip} role="tablist" aria-label="Worksheets" aria-orientation="horizontal" onKeyDown={roving}
+    {overflow && <button type="button" aria-label={t('sheet.tabsLeft')} className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(-1)}><Icon icon={ChevronLeft} name="chevron-left" size={14} /></button>}
+    <div ref={strip} role="tablist" aria-label={t('sheet.tabs')} aria-orientation="horizontal" onKeyDown={roving}
       className="ov:relative ov:flex ov:flex-1 ov:items-center ov:gap-1 ov:min-w-0 ov:p-1 ov:overflow-x-auto ov:overflow-y-hidden ov:[scrollbar-width:none] ov:[&::-webkit-scrollbar]:hidden">
       {sheets.map(sheet => {
         const selected = sheet.id === activeSheetId
-        return <button key={sheet.id} type="button" role="tab" data-sheet-id={sheet.id} aria-selected={selected} tabIndex={sheet.id === stop ? undefined : -1}
+        return <button key={sheet.id} type="button" role="tab" lang={tag && ''} data-sheet-id={sheet.id} aria-selected={selected} tabIndex={sheet.id === stop ? undefined : -1}
           title={sheet.name} disabled={disabled} className={selected ? tabActive : tabIdle}
           onClick={() => { if (!selected) onSheetChange(sheet.id) }}>
           <span className="ov:truncate">{sheet.name}</span>
         </button>
       })}
     </div>
-    {overflow && <button type="button" aria-label="Scroll tabs right" className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(1)}><Icon icon={ChevronRight} name="chevron-right" size={14} /></button>}
+    {overflow && <button type="button" aria-label={t('sheet.tabsRight')} className={`${buttonCls('ghost', 'icon')} ov:shrink-0`} onClick={() => scrollBy(1)}><Icon icon={ChevronRight} name="chevron-right" size={14} /></button>}
   </div>
 }

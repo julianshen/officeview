@@ -395,9 +395,9 @@ test('Stage 2 colour scale browser coverage: resident, worker, and forced-paged 
         // B2 is min (10) -> 0% of range
         // B8 is max (70) -> 100% of range
         const b2 = page.getByRole('gridcell', { name: /^B2, value / })
-        await expect(b2, `${leg.name}: B2 announces colour scale 0% descriptor`).toContainText('Colour scale, 0% of range', { timeout: 30_000 })
+        await expect(b2, `${leg.name}: B2 announces colour scale 0% descriptor`).toContainText('Color scale, 0% of range', { timeout: 30_000 })
         const b8 = page.getByRole('gridcell', { name: /^B8, value / })
-        await expect(b8, `${leg.name}: B8 announces colour scale 100% descriptor`).toContainText('Colour scale, 100% of range', { timeout: 30_000 })
+        await expect(b8, `${leg.name}: B8 announces colour scale 100% descriptor`).toContainText('Color scale, 100% of range', { timeout: 30_000 })
         await expect(page.getByRole('alert'), `${leg.name}: no error alert`).toHaveCount(0)
 
         const grid = await settledScaleGrid(page, 200)
@@ -441,7 +441,7 @@ test('Stage 2 colour scale six zoom/DPR pairs keep scale fill', async ({ browser
               await expect(label).toHaveText(zoom, { timeout: 10_000 })
               await page.getByTestId('officeview-sheet-scroller').evaluate(node => { node.scrollTop = 0; node.scrollLeft = 0 })
               const b2 = page.getByRole('gridcell', { name: /^B2, value / })
-              await expect(b2, `dpr=${dpr} zoom=${zoom}: CF text`).toContainText('Colour scale, 0% of range', { timeout: 30_000 })
+              await expect(b2, `dpr=${dpr} zoom=${zoom}: CF text`).toContainText('Color scale, 0% of range', { timeout: 30_000 })
               const grid = await settledScaleGrid(page, 100)
               expect(countColor(grid, 0, 0, grid.width, grid.height, 0xff, 0, 0), `dpr=${dpr} zoom=${zoom}: Red scale fill`).toBeGreaterThan(100)
               expect(countColor(grid, 0, 0, grid.width, grid.height, 0, 0xff, 0), `dpr=${dpr} zoom=${zoom}: Green scale fill`).toBeGreaterThan(100)
@@ -465,7 +465,7 @@ test('Stage 2 colour scale frozen panes keep pinned headers and scale fill', asy
       try {
         await openCf(page, `${SCALE_FIXTURE}-frozen`, bytes, leg)
         const b2 = page.getByRole('gridcell', { name: /^B2, value / })
-        await expect(b2, 'frozen: CF text').toContainText('Colour scale, 0% of range', { timeout: 30_000 })
+        await expect(b2, 'frozen: CF text').toContainText('Color scale, 0% of range', { timeout: 30_000 })
         const scroller = page.getByTestId('officeview-sheet-scroller')
         await scroller.evaluate(node => { node.scrollTop = 600; node.scrollLeft = 400 })
         await page.waitForTimeout(500)
@@ -491,17 +491,17 @@ test('Stage 2 live value edit recolours the scope', async ({ context }) => {
         // Step 1: Open initial workbook (B2 is 10 = min, B8 is 70 = max)
         await openCf(page, `${SCALE_FIXTURE}-init`, raw, leg)
         const b2Init = page.getByRole('gridcell', { name: /^B2, value / })
-        await expect(b2Init).toContainText('Colour scale, 0% of range', { timeout: 30_000 })
+        await expect(b2Init).toContainText('Color scale, 0% of range', { timeout: 30_000 })
         const b8Init = page.getByRole('gridcell', { name: /^B8, value / })
-        await expect(b8Init).toContainText('Colour scale, 100% of range', { timeout: 30_000 })
+        await expect(b8Init).toContainText('Color scale, 100% of range', { timeout: 30_000 })
 
         // Step 2: Edit B2 from 10 to 100 (B2 becomes max 100% of range, B3=20 becomes min 0% of range)
         const editedBytes = await editCellInWorkbook(raw, 'B2', '100')
         await openCf(page, `${SCALE_FIXTURE}-edited`, editedBytes, leg)
         const b2Edited = page.getByRole('gridcell', { name: /^B2, value / })
-        await expect(b2Edited).toContainText('Colour scale, 100% of range', { timeout: 30_000 })
+        await expect(b2Edited).toContainText('Color scale, 100% of range', { timeout: 30_000 })
         const b3Edited = page.getByRole('gridcell', { name: /^B3, value / })
-        await expect(b3Edited).toContainText('Colour scale, 0% of range', { timeout: 30_000 })
+        await expect(b3Edited).toContainText('Color scale, 0% of range', { timeout: 30_000 })
 
         // Scope recolours on canvas
         const grid = await settledScaleGrid(page, 200)

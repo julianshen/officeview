@@ -4,8 +4,12 @@
  */
 import { useContext, type ReactElement } from 'react'
 import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react'
+import type { ChartFacts } from '../charts/describe'
+import { chartReasonId } from '../i18n/chartReasons'
 import { controls } from '../i18n/en/controls'
 import { TextContext, useText } from '../i18n/react'
+import { say } from '../i18n/say'
+import type { TextSource } from '../i18n/types'
 import { Icon } from './Icon'
 import { Tick } from './motion/presets'
 import { buttonCls, iconButtonCls, inputBaseCls, inputCls } from './ui/kit'
@@ -136,4 +140,43 @@ export function ZoomControls({
       <button type="button" onClick={onIn} aria-label={t('controls.zoomIn')} className={ZOOM_BUTTON}><Icon icon={Plus} name="plus" size={16} /></button>
     </div>
   )
+}
+
+const CHART_TYPES = {
+  bar: 'controls.chartBar', col: 'controls.chartCol', line: 'controls.chartLine', area: 'controls.chartArea', pie: 'controls.chartPie', doughnut: 'controls.chartDoughnut',
+  ofPie: 'controls.chartOfPie', scatter: 'controls.chartScatter', bubble: 'controls.chartBubble', radar: 'controls.chartRadar', stock: 'controls.chartStock', contour: 'controls.chartContour',
+  waterfall: 'controls.chartWaterfall', histogram: 'controls.chartHistogram', pareto: 'controls.chartPareto', boxWhisker: 'controls.chartBoxWhisker', funnel: 'controls.chartFunnel',
+  treemap: 'controls.chartTreemap', sunburst: 'controls.chartSunburst',
+  stackedbar: 'controls.chartStackedBar', stackedcol: 'controls.chartStackedCol', stackedline: 'controls.chartStackedLine', stackedarea: 'controls.chartStackedArea',
+  percentbar: 'controls.chartPercentBar', percentcol: 'controls.chartPercentCol', percentline: 'controls.chartPercentLine', percentarea: 'controls.chartPercentArea',
+} as const
+/** The longest description, as in English. */
+const CHART_TEXT_LIMIT = 1024
+const clip = (text: string) => text.length > CHART_TEXT_LIMIT ? `${text.slice(0, CHART_TEXT_LIMIT - 1)}…` : text
+
+/** Why a chart is a placeholder, from the engine's English reason. */
+export function chartReason(source: TextSource | undefined, reason: string): string {
+  const t = say(source, controls), id = chartReasonId(reason)
+  return id ? t(id, { raw: reason }) : t('controls.chartWhyOther', { detail: reason })
+}
+
+/** The description of a chart. In English it is the engine's own `chartDescription`. */
+export function chartText(source: TextSource | undefined, facts: ChartFacts): string {
+  if (!source) return ''
+  const t = say(source, controls), { title, series, seriesCount } = facts
+  if (!facts.type) return clip(t('controls.chartCard', { title, reason: chartReason(source, facts.reason!) }))
+  // Ten digits, like a cell. Numbers too long to read out are written as 1e+21 in every language.
+  const num = (value: number) => {
+    const n = Number(value.toPrecision(10)) + 0, size = Math.abs(n)
+    return size && (size >= 1e21 || size < 1e-6) ? String(n) : source.f.num(n, { maximumSignificantDigits: 10 })
+  }
+  const types = CHART_TYPES as Partial<Record<string, (typeof CHART_TYPES)[keyof typeof CHART_TYPES]>>
+  const type = t(types[`${facts.stacked ?? ''}${facts.type}`] ?? types[facts.type] ?? 'controls.chartOther')
+  const parts = [t('controls.chartHead', { title, type, n: seriesCount })]
+  if (facts.categoryCount) parts.push(t('controls.chartCategories', { n: facts.categoryCount, names: facts.categories }))
+  for (const { name, values, min, max } of series) {
+    parts.push(!values ? t('controls.chartRange', { name, min: num(min!), max: num(max!) }) : values.length ? t('controls.chartValues', { name, values: values.map(num) }) : t('controls.chartNoData', { name }))
+  }
+  if (seriesCount > series.length) parts.push(t('controls.chartMoreSeries', { n: seriesCount - series.length }))
+  return clip(t(facts.truncated ? 'controls.chartAllCut' : 'controls.chartAll', { parts }))
 }

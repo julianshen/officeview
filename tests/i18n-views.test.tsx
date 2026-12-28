@@ -291,11 +291,11 @@ describe('Word and PowerPoint pages', () => {
 
   const chart = (description: string, over = {}) => ({ description, ...over }) as NonNullable<Paintable['charts']>[number]
   const charts = [page(), page({ charts: [chart('Column chart, 2 series'), chart('Pie chart')], chartTotal: 12 }), page({ charts: [chart('Line chart')] }), page({ charts: [chart('Not kept', { notice: true })] })]
-  it('chart descriptions are marked English, and their list has the language', () => {
+  it('chart descriptions prepared in English are marked English; their list and its notes have the language', () => {
     const ui = show(<PageCharts pages={charts} kind="document" selectable />, GERMAN)
     expect(ui.getAllByRole('list').map((l) => [l.getAttribute('aria-label'), l.getAttribute('lang')]))
       .toEqual([['Diagramme auf Seite 2 (12)', 'de'], ['Diagramme auf Seite 3 (1)', 'de'], ['Diagramme auf Seite 4', 'de']])
-    expect([...ui.container.querySelectorAll('li')].map((l) => l.getAttribute('lang'))).toEqual(['en', 'en', 'en', 'en'])
+    expect([...ui.container.querySelectorAll('li')].map((l) => l.getAttribute('lang'))).toEqual(['en', 'en', 'en', null])
     cleanup()
     for (const [kind, name] of [['document', 'page'], ['slides', 'slide'], ['sheet-pages', 'sheet']] as const) {
       expect(unmarked(show(<PageCharts pages={charts} kind={kind} selectable />).container, 'li')).toEqual([])

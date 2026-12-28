@@ -74,7 +74,7 @@ async function localFind(doc: XlsxDocument, query: string, o: { matchCase?: bool
       const base = e.sheet.regionStyles?.styleAt(cell.row, cell.col, styled?.style, 'screen') ?? styled?.style
       return cellDisplayText(e.sheet, { value: (styled ?? cell).value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base }, allocation)
     },
-    ...(o.scope ? { prepareScope: (sheetId: string, rects: readonly import('../../src/xlsx/view/coordinates').SourceRect[], signal: AbortSignal) => prepareCfTextScope(entries.get(sheetId)!.sheet, { rects, signal, locale: 'en-US', budget: freeBudget }) } : {}),
+    ...(o.scope ? { prepareScope: (sheetId: string, rects: readonly import('../../src/xlsx/view/coordinates').SourceRect[], signal: AbortSignal) => prepareCfTextScope(entries.get(sheetId)!.sheet, { rects, signal, budget: freeBudget }) } : {}),
   })
   const out: Array<[number, number, number]> = []
   try {

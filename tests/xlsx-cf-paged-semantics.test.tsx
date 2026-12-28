@@ -4,6 +4,7 @@
  * Mounts the real viewer against a real worker kernel (same harness shape as
  * the unmount-GC test): no hand-built scopes, no resident fallbacks.
  */
+import { heard } from './helpers/cf-words'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { OfficeFile } from '../src/components/OfficeFile'
@@ -148,7 +149,7 @@ it.each(['resize','close'] as const)('a delayed paged preparation after %s never
   // A cancelled old scope must not be returned to any consumer. A new resize
   // scope is allowed, but its generation predicate must still retire on close.
   if(action==='close')expect(scopes).toHaveLength(0)
-  else {await act(async()=>{await remote!.close()});for(const scope of scopes)expect(scope.describe(0,1)).toBeUndefined()}
+  else {await act(async()=>{await remote!.close()});for(const scope of scopes)expect(heard(scope.describe(0,1))).toBeUndefined()}
  }finally{port.release();ui.unmount()}
 },60000)
 

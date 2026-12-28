@@ -59,7 +59,7 @@ async function localA11y(doc: XlsxDocument, sheetIndex: number, rows: Array<[num
   const hidden = source.geometry(sheetId).baseHidden.intervals
   const rects = rows.map(([r0, r1]) => ({ r0, r1, c0: cols[0], c1: cols[1] }))
   const scope = sheet.conditionalFormatting?.rules.length && o.scope !== false
-    ? await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, locale: 'en-US', budget: freeBudget })
+    ? await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, budget: freeBudget })
     : undefined
   const out: Cells = []
   for (const [r0, r1] of rows) for (let row = r0; row <= r1; row++) {

@@ -12,6 +12,7 @@
  *
  * Covers only the `icon:*` rows: manifest-format mutations stay in tests/xlsx-cf-oracle.test.ts (Task 24).
  */
+import { heard } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -231,7 +232,7 @@ describe('every unresolved icon shape refuses atomically on both paths', () => {
         )
         try {
           const { budget, net } = trackingBudget()
-          const scope = await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, locale: 'en-US', budget })
+          const scope = await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, budget })
           if (cf.unresolvedSheet) {
             expect(scope, `${c.id} sheet-level refusal builds no scope`).toBeUndefined()
             for (const r of rects) for (let row = r.r0; row <= r.r1; row++) {
@@ -250,7 +251,7 @@ describe('every unresolved icon shape refuses atomically on both paths', () => {
             expect(outcome.kind === 'ready' && outcome.value.visual?.iconSet !== undefined, where).toBe(false)
             expect(scope!.iconAt?.(row, r.c0), where).toBeUndefined()
             if (outcome.kind === 'unresolved') {
-              expect(scope!.describe(row, r.c0)?.text, where).toBe(UNAVAILABLE)
+              expect(heard(scope!.describe(row, r.c0))?.text, where).toBe(UNAVAILABLE)
               expect(scope!.effectiveStyle(row, r.c0, baseOf(sheet, row, r.c0) as never), where).toBe(baseOf(sheet, row, r.c0))
             }
             probed++
@@ -302,7 +303,7 @@ describe('every unresolved icon shape refuses atomically on both paths', () => {
         expect(result!.states.filter(s => s.icon !== undefined), rule.label).toEqual([])
         if (result!.kind === 'unresolved') {
           const { budget, net } = trackingBudget()
-          await expect(prepareCfWireScope(async () => ({ result: result as CfReadResult, release: () => {} }), rects, { locale: 'en-US', budget }))
+          await expect(prepareCfWireScope(async () => ({ result: result as CfReadResult, release: () => {} }), rects, { budget }))
             .rejects.toThrow('CF wire preparation is unresolved')
           expect(net()).toBe(0)
         }
@@ -383,12 +384,12 @@ describe('NoIcons with showValue="0" announces no icon and no unavailability; th
     const sheet = await savedSheet('tests/fixtures/xlsx-cf/stage4-icon-inset.xlsx')
     const { budget, net } = trackingBudget()
     const rects = [{ r0: 1, r1: 3, c0: 5, c1: 6 }]
-    const scope = (await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, locale: 'en-US', budget }))!
+    const scope = (await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, budget }))!
     expect(scope).toBeDefined()
     for (const row of [1, 2, 3]) for (const col of [5, 6]) {
       const where = `${col === 5 ? 'F' : 'G'}${row + 1}`
       expect(scope.iconAt?.(row, col), where).toBeUndefined()
-      const text = scope.describe(row, col)?.text
+      const text = heard(scope.describe(row, col))?.text
       expect(text, where).not.toBe(UNAVAILABLE)
       expect(text ?? '', where).not.toMatch(/Icon \d of \d|圖示/)
     }
@@ -651,8 +652,8 @@ describe('resident and paged semantics follow live resizes identically (final re
     const st = { owner: 'paged', sheetId, workbookValueGen: 1, cfGen: cfRulesVersion(rules), viewGen: 1, structureGen: 1, clockGen: 1 }
     const memory = createCfMemory({})
     const wire = await prepareCfRemote({ rects, stamp: { ...st }, grantBytes: 1 << 22 }, sheetId, residentSource(sheet, st, memory, 'engine'), rules, memory, { budget: () => createCfWorkBudget({ now: () => 0 }) })
-    const paged = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, locale: 'en-US', hosts, rowPtOf: cfRowPtOfSheet(sheet), rowUniformOf: cfRowUniformOfSheet(sheet) }))!
-    const out = [resident, paged].map(s => ({ icon: s.iconAt?.(1, 1) !== undefined, text: s.describe(1, 1)?.text }))
+    const paged = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, hosts, rowPtOf: cfRowPtOfSheet(sheet), rowUniformOf: cfRowUniformOfSheet(sheet) }))!
+    const out = [resident, paged].map(s => ({ icon: s.iconAt?.(1, 1) !== undefined, text: heard(s.describe(1, 1))?.text }))
     resident.dispose(); paged.dispose()
     void _unused
     return out
@@ -702,8 +703,8 @@ describe('an unknown table inventory withholds every bottom icon on both paths (
     batch.dispose()
     const { budget } = trackingBudget()
     const rects = [{ r0: 1, r1: 1, c0: 1, c1: 1 }]
-    const residentScope = (await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, locale: 'en-US', budget, layoutContext: () => ctx }))!
-    const residentText = residentScope.describe(1, 1)?.text
+    const residentScope = (await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, budget, layoutContext: () => ctx }))!
+    const residentText = heard(residentScope.describe(1, 1))?.text
     residentScope.dispose()
     // Paged: the worker's layout rows, on the same wire states.
     const session = await openImportSession({ kind: 'blob', blob: new Blob([bytes.slice().buffer as ArrayBuffer]) }, { docId: 'residual-i1', profile: 'D' })
@@ -718,8 +719,8 @@ describe('an unknown table inventory withholds every bottom icon on both paths (
     const st = { owner: 'paged', sheetId, workbookValueGen: 1, cfGen: cfRulesVersion(rules), viewGen: 1, structureGen: 1, clockGen: 1 }
     const memory = createCfMemory({})
     const wire = await prepareCfRemote({ rects, stamp: { ...st }, grantBytes: 1 << 22 }, sheetId, residentSource(sheet, st, memory, 'engine'), rules, memory, { budget: () => createCfWorkBudget({ now: () => 0 }) })
-    const paged = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, locale: 'en-US', rowPtOf: cfRowPtOfSheet(sheet), rowUniformOf: cfRowUniformOfLayout(pagedRows as never) }))!
-    const pagedText = paged.describe(1, 1)?.text
+    const paged = (await prepareCfWireScope(async () => ({ result: structuredClone(wire), release() {} }), rects, { budget: { reserve() {}, release() {} }, rowPtOf: cfRowPtOfSheet(sheet), rowUniformOf: cfRowUniformOfLayout(pagedRows as never) }))!
+    const pagedText = heard(paged.describe(1, 1))?.text
     paged.dispose()
     expect(cfRowUniformOfSheet(sheet)(1), 'resident row 2').toBe(false)
     expect(residentPaint, 'resident paint').toBe(false)

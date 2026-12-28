@@ -443,9 +443,15 @@ export async function guardSelectionFilter(selection: GridSelection, request: Fi
   return resolved.ok ? guardFilter({ ...request, range: resolved.range }) : resolved
 }
 
-export interface SelectionTransition { selection: GridSelection; announcement: string }
+/** A cell by the address it is shown at, and by its own address where a sort moved it. */
+export interface CellPlace { cell: string; original?: string }
+/** What a change of the selection has to say; `sheetWords.ts` words it for the reader. */
+export type SelectionNews =
+  | { kind: 'noRecords' }
+  | { kind: 'active' | 'activeMoved' | 'anchorMoved' | HiddenTargetReason; at: CellPlace }
+export interface SelectionTransition { selection: GridSelection; announcement: SelectionNews | null }
 export type SelectionNavigationView = Pick<SheetView, 'visibility' | 'baseHidden' | 'filter'>
-export interface SelectionNavigationResult extends SelectionTransition { kind: 'visible' | 'hidden'; target: SourceCell; hiddenReason?: HiddenTargetReason; logical?: LogicalCellBox }
+export interface SelectionNavigationResult extends SelectionTransition { announcement: SelectionNews; kind: 'visible' | 'hidden'; target: SourceCell; hiddenReason?: HiddenTargetReason; logical?: LogicalCellBox }
 function lowerVisibleRank(projection: ProjectedSheetMetrics, slot: number): number {
   let low = 0, high = projection.rows.visibleBetween(0, projection.rows.totalCss()).count
   while (low < high) {
@@ -495,14 +501,14 @@ function activeContext(state: GridSelection, projection: ProjectedSheetMetrics, 
   return { metrics: projection, view: { ...view, selection: state } }
 }
 export function reconcileSelection(state: GridSelection, projection: ProjectedSheetMetrics, view: SelectionNavigationView): SelectionTransition {
-  if (!state.active) return { selection: state, announcement: '' }
+  if (!state.active) return { selection: state, announcement: null }
   const at = retainActive(activeContext(state, projection, view), state.active)
   if (at && at.row === state.active.row && at.col === state.active.col) {
-    if (state.anchor && !projection.sourceCellToLogical(state.anchor)) return { selection: copyGesture(state, Object.freeze({ active: state.active, anchor: state.active, ranges: state.ranges })), announcement: `Selection anchor moved to ${activeAnnouncement(projection, state.active)}` }
-    return { selection: state, announcement: '' }
+    if (state.anchor && !projection.sourceCellToLogical(state.anchor)) return { selection: copyGesture(state, Object.freeze({ active: state.active, anchor: state.active, ranges: state.ranges })), announcement: { kind: 'anchorMoved', at: cellPlace(projection, state.active) } }
+    return { selection: state, announcement: null }
   }
-  if (!at) return { selection: Object.freeze({ active: null, anchor: null, ranges: state.ranges }), announcement: 'No visible records.' }
-  return { selection: copyGesture(state, Object.freeze({ active: Object.freeze(at), anchor: Object.freeze(at), ranges: state.ranges })), announcement: `Active moved to ${activeAnnouncement(projection, at)}` }
+  if (!at) return { selection: Object.freeze({ active: null, anchor: null, ranges: state.ranges }), announcement: { kind: 'noRecords' } }
+  return { selection: copyGesture(state, Object.freeze({ active: Object.freeze(at), anchor: Object.freeze(at), ranges: state.ranges })), announcement: { kind: 'activeMoved', at: cellPlace(projection, at) } }
 }
 export function moveActive(state: GridSelection, projection: ProjectedSheetMetrics, direction: 'up' | 'down' | 'left' | 'right' | 'enter' | 'home' | 'end', body: SourceRowInterval | null, view: SelectionNavigationView, extend = false): GridSelection {
   const current = reconcileSelection(state, projection, view).selection
@@ -522,10 +528,10 @@ export function moveActive(state: GridSelection, projection: ProjectedSheetMetri
 export function navigateSelection(state: GridSelection, projection: ProjectedSheetMetrics, request: NavigatorRequest, view: SelectionNavigationView): SelectionNavigationResult {
   const target = navigationTarget(projection, request)
   const logical = projection.sourceCellToLogical(target)
-  if (logical) return { kind: 'visible', target, logical, selection: selectCell(state, projection, target), announcement: activeAnnouncement(projection, target) }
+  if (logical) return { kind: 'visible', target, logical, selection: selectCell(state, projection, target), announcement: { kind: 'active', at: cellPlace(projection, target) } }
   const hiddenReason = hiddenReasonForCell(activeContext(state, projection, view), target)
   const current = reconcileSelection(state, projection, view)
-  return { kind: 'hidden', target, selection: current.selection, hiddenReason, announcement: `${activeAnnouncement(projection, target)}; ${hiddenReason.replace('-', ' ')}. Read-only inspection.` }
+  return { kind: 'hidden', target, selection: current.selection, hiddenReason, announcement: { kind: hiddenReason, at: cellPlace(projection, target) } }
 }
 /** Compatibility alias; the selection-specific API is navigateSelection. */
 export { navigateSelection as navigateTo }
@@ -534,11 +540,10 @@ export function boundedSelectionText(text: string): string {
   const unit = text.charCodeAt(255)
   return text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? 255 : 256)
 }
-export function activeAnnouncement(projection: ProjectedSheetMetrics, at: SourceCell, value?: string): string {
+export function cellPlace(projection: ProjectedSheetMetrics, at: SourceCell): CellPlace {
   validateCell(projection, at)
-  const displayed = formatA1({ row: projection.order.sourceToDisplay(at.row), col: at.col }), original = formatA1(at)
-  const bounded = value === undefined ? '' : `, value ${boundedSelectionText(value)}`
-  return `${displayed}${bounded}${displayed === original ? '' : `; original ${original}`}`
+  const cell = formatA1({ row: projection.order.sourceToDisplay(at.row), col: at.col }), original = formatA1(at)
+  return cell === original ? { cell } : { cell, original }
 }
 export function recordCounts(projection: ProjectedSheetMetrics, body: SourceRowInterval | null): { visible: number; total: number } {
   if (!body) return { visible: 0, total: 0 }

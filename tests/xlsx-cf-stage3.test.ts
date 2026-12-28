@@ -11,6 +11,7 @@
  *
  * Manifest-format mutations live in tests/xlsx-cf-oracle.test.ts (Task 18) and are not duplicated here.
  */
+import { heard } from './helpers/cf-words'
 import { describe, expect, it } from 'vitest'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -165,7 +166,7 @@ describe('every unresolved bar shape refuses atomically on both paths', () => {
         )
         try {
           const { budget, net } = trackingBudget()
-          const scope = await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, locale: 'en-US', budget })
+          const scope = await prepareCfTextScope(sheet, { rects, signal: new AbortController().signal, budget })
           // A sheet-level refusal leaves no rule to scope: the text scope is absent and every cell keeps its base style.
           if (cf.unresolvedSheet) {
             expect(scope, `${c.id} sheet-level refusal builds no scope`).toBeUndefined()
@@ -185,7 +186,7 @@ describe('every unresolved bar shape refuses atomically on both paths', () => {
             expect(outcome.kind === 'ready' && outcome.value.visual?.dataBar !== undefined, where).toBe(false)
             expect(scope!.barAt?.(row, r.c0), where).toBeUndefined()
             if (outcome.kind === 'unresolved') {
-              expect(scope!.describe(row, r.c0)?.text, where).toBe(UNAVAILABLE)
+              expect(heard(scope!.describe(row, r.c0))?.text, where).toBe(UNAVAILABLE)
               expect(scope!.effectiveStyle(row, r.c0, baseOf(sheet, row, r.c0) as never), where).toBe(baseOf(sheet, row, r.c0))
             }
             probed++
@@ -239,7 +240,7 @@ describe('every unresolved bar shape refuses atomically on both paths', () => {
         expect(result!.states.filter(s => s.bar !== undefined), `${rule.priority}`).toEqual([])
         // The wire scope refuses the unresolved read outright (the engine keeps base formatting), charging nothing.
         const { budget, net } = trackingBudget()
-        await expect(prepareCfWireScope(async () => ({ result: result as CfReadResult, release: () => {} }), rects, { locale: 'en-US', budget }))
+        await expect(prepareCfWireScope(async () => ({ result: result as CfReadResult, release: () => {} }), rects, { budget }))
           .rejects.toThrow('CF wire preparation is unresolved')
         for (const r of rects) probed += r.r1 - r.r0 + 1
         expect(net()).toBe(0)

@@ -16,7 +16,7 @@ type CfHost = { x: number; y: number; width: number; height: number; fill?: stri
 
 /** One prepared current-generation effective format for a source batch (Task 9).
  * Implementations live in lazy modules; eager consumers only call these methods.
- * `describe` returns borrowed text owned (and charged) by the scope: callers must
+ * `describe` returns borrowed facts owned (and charged) by the scope: callers must
  * not retain it past `dispose`. Absence of a scope, or an undefined per-cell
  * answer, always means base formatting (fail closed). */
 export interface EffectiveFormatScope {
@@ -29,8 +29,8 @@ export interface EffectiveFormatScope {
   readonly bytes: number
   /** Current-generation effective style, or the base when CF does not win. */
   effectiveStyle(row: number, col: number, base: XlsxCellStyle | undefined): XlsxCellStyle | undefined
-  /** Localized winning-state descriptor, or undefined when nothing applies. */
-  describe(row: number, col: number): { key: string; text: string } | undefined
+  /** What wins at the cell, as facts for the viewer to word, or undefined when nothing applies. */
+  describe(row: number, col: number): import('../cf/describe').CfDescriptor | undefined
   /** Current-generation data-bar descriptor (Ruling S3-S), or undefined when no bar paints the cell. */
   barAt?(row: number, col: number): import('../cf/model').CfBarDescriptor | undefined
   /** Paints the scope's bars (the paged painter's `CfPaintBatch.paintBars`, Task 22). */
