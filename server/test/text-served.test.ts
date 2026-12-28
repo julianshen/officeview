@@ -918,6 +918,65 @@ describe('a list item on the served text path', () => {
 })
 
 
+describe('a paragraph with a withheld word keeps its reading order', () => {
+  // Words of one paragraph at their painted places; `hidden` ones are covered.
+  type Word = { t: string; start: number; x: number; y: number; hidden?: boolean }
+  const word = (source: LogicalTextSource, t: string, x: number, y: number, hidden = false): Word => ({ t, start: source.text.indexOf(t), x, y, hidden })
+  const unitOf = (paragraphs: Array<[LogicalTextSource, Word[]]>): ServedUnit => {
+    const words = paragraphs.flatMap(([source, list]) => list.map((w) => ({ ...w, source })))
+    const spans: TextSpan[] = words.map(({ source, t, start, x, y }) => ({ text: t, x, y, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length } }))
+    const runs: RunDetail[] = words.map(({ t, x, y, hidden }, seq) => ({ seq, text: t, ink: { x, y: y - 10, width: t.length * 6, height: 12 }, servable: !hidden, ...(hidden ? { reason: 'covered' as const } : {}) }))
+    return buildServedUnit(spans, runs, 1)
+  }
+  const copyOf = (unit: ServedUnit) => (answerText(copyAll, 1, () => unit) as { text: string }).text
+  const a11yOf = (unit: ServedUnit) => (answerText({ op: 'a11y', unit: 0 }, 1, () => unit) as Extract<TextReply, { op: 'a11y' }>).paragraphs.map((p) => p.text)
+
+  test('a right-to-left line is copied and read out from its right end', () => {
+    const source: LogicalTextSource = { text: 'אחת שתיים שלוש ארבע חמש' }
+    const unit = unitOf([[source, [word(source, 'אחת', 300, 20), word(source, 'שתיים', 240, 20, true), word(source, 'שלוש', 180, 20), word(source, 'ארבע', 120, 20, true), word(source, 'חמש', 60, 20)]]])
+    expect(copyOf(unit)).toBe('אחת\nשלוש\nחמש')
+    expect(a11yOf(unit)).toEqual(['אחת', 'שלוש', 'חמש'])
+  })
+
+  test('a right-to-left phrase that opens a left-to-right line is copied before what follows it', () => {
+    const source: LogicalTextSource = { text: 'אחת שתיים שלוש end' }
+    const unit = unitOf([[source, [word(source, 'אחת', 130, 20), word(source, 'שתיים', 70, 20, true), word(source, 'שלוש', 10, 20), word(source, 'end', 190, 20)]]])
+    expect(copyOf(unit).split(/\s+/)).toEqual(['אחת', 'שלוש', 'end'])
+  })
+
+  test('paragraphs side by side keep their own places: only a paragraph\'s own pieces are reordered', () => {
+    const left: LogicalTextSource = { text: 'אחת שתיים שלוש' }, right: LogicalTextSource = { text: 'one two three' }
+    const unit = unitOf([
+      [left, [word(left, 'אחת', 130, 20), word(left, 'שתיים', 70, 20, true), word(left, 'שלוש', 10, 20)]],
+      [right, [word(right, 'one', 300, 20), word(right, 'two', 330, 20, true), word(right, 'three', 360, 20)]],
+    ])
+    expect(copyOf(unit)).toBe('אחת\nשלוש\none\nthree')
+  })
+
+  test('a real Arabic document: every served piece follows the paragraph\'s own order', async () => {
+    const host = new DocumentHost()
+    const { docKey } = await host.open('rtl-order', corpus('poi-rtl.docx'), 'visible-only')
+    host.text(docKey, { op: 'prepare', unit: 0 })
+    const unit = host.servedUnit(docKey, 0)!
+    const paintables = (host as unknown as { docs: Map<string, { paintables: Parameters<typeof buildTextIndex>[0] }> }).docs.get(docKey)!.paintables
+    const local = (await buildTextIndex([...paintables])).pages[0]!.lines
+    host.drop(docKey)
+    let split = 0
+    for (const line of local) {
+      const pieces = unit.lines.filter((l) => Math.abs(l.y - line.y) < 1)
+      if (pieces.length > 1) split++
+      let at = 0
+      for (const piece of pieces) {
+        const found = line.text.indexOf(piece.text, at)
+        expect(found, `${piece.text} after ${line.text.slice(0, at)}`).toBeGreaterThanOrEqual(at)
+        at = found + piece.text.length
+      }
+    }
+    expect(split).toBeGreaterThan(0)
+  }, 60_000)
+})
+
+
 describe('a paragraph continued on the next unit copies as local copy joins it', () => {
   // One paragraph painted over units 0..n-1; each unit sanitises to its own segment source.
   const unitOf = (source: LogicalTextSource, parts: Array<[string, number, boolean?]>): ServedUnit => {

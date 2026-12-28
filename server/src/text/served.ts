@@ -200,11 +200,12 @@ export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
       } else segments.push({ start, end, members: [i] })
     }
     segments.forEach((seg, k) => {
-      // Fractional order keeps a paragraph's segments in source order among
-      // its scope (spansToLines sorts a scope's lines by order, then start).
+      // A shared scope and fractional order keep a paragraph's segments in
+      // source order (spansToLines sorts a scope's lines by order, then start);
+      // a paragraph recorded without a scope is a scope of its own.
       const fresh: LogicalTextSource = {
         text: source.text.slice(seg.start, seg.end),
-        ...(source.scope ? { scope: source.scope } : {}),
+        scope: source.scope ?? originOf(source),
         order: (source.order ?? 0) + k / (segments.length + 1),
       }
       for (const i of seg.members) {
