@@ -63,7 +63,7 @@ describe('statements', () => {
     ['Bad: x = 1', 'Unsupported trailing syntax'],
     ['Else: x = 1', 'Unsupported statement separator'],
     ['x = 1: y = 2', 'Unsupported character'],
-    ['Call F(a:=1)', 'Unsupported character'],
+    ['Call F(a:=1)', 'Unsupported named argument'],
     ['Bad :', 'Unsupported character'],
     ['Resume = 1', 'Syntax identifier'],
     ['Close:', 'Forbidden close'],

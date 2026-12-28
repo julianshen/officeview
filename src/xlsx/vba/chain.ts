@@ -128,6 +128,7 @@ export function planChain(
   isRange?: (module: number, name: string, index: number) => boolean,
   resolveSheet?: (name: string) => number | undefined,
   table?: (name: string, column: string) => NamedRange | undefined,
+  dependent = false,
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -1081,7 +1082,8 @@ export function planChain(
 
   planFormulaCell(target, targetInfo.formula, 1)
 
-  if (udfCalls < 1) {
+  if (dependent && udfCalls) unsupported('dependent function')
+  if (!dependent && udfCalls < 1) {
     unsupported('no UDF in chain')
   }
 

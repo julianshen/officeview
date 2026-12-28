@@ -277,6 +277,24 @@ try {
     }
     return shown
   }
+  await switchTo('arrange')
+  await button('Review macro for Sort rows').click()
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await checkCells('sorted', { A1: 'Amount', A2: 4, B2: 'A', A3: 7, B3: 'B', A4: 9, B4: 'C' })
+  await button('Reset to saved values').click()
+  await grid.getByRole('gridcell').filter({ hasText: 'A2, value 9' }).waitFor({ state: 'attached' })
+  await menu.selectOption({ label: 'Book.OnlySeven' })
+  await button('Run once').click()
+  await page.getByText(/2 rows hidden/).waitFor()
+  await grid.getByRole('gridcell').filter({ hasText: 'A4, value 7' }).waitFor({ state: 'attached' })
+  assert.equal(await menu.count(), 0)
+  assert.equal(await button('Print').count(), 0)
+  assert.equal(await button('Review macro for Sort rows').count(), 0)
+  assert.equal(await grid.getByRole('gridcell').filter({ hasText: /A[23], value/ }).count(), 0)
+  await button('Reset to saved values').click()
+  await cell(2).waitFor({ state: 'attached' })
+  await checkCells('unfiltered', { A2: 9, A3: 4, A4: 7 })
   for (const { id, inputSha256, entry, target, input, expected, lines, chain } of workflows) {
     await switchTo(id)
     await button('Choose a macro').waitFor()
@@ -390,6 +408,19 @@ try {
     assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
     const observation = { id, inputSha256, data: await checkCells(id, expected) }
     if (observationsPath) Object.assign(observation, await typedSheets(id, viewsBefore))
+    if (id === 'B8-ordinary') {
+      await page.getByRole('textbox', { name: 'Go To cell' }).fill('D2')
+      await button('Go To').press('Enter')
+      await button('Review dependent formula').click()
+      const review = await page.getByLabel('Manual Excel macros').innerText()
+      assert.ok(review.includes('Output D2') && review.includes('edited inputs C2. No VBA source is sent.'))
+      await checkCells(id, { D2: -99 })
+      assert.deepEqual(requests.slice(count), ['HEAD', 'GET'])
+      await button('Recalculate once').click()
+      await page.getByRole('status').filter({ hasText: 'Run complete.' }).waitFor()
+      await checkCells(id, { C2: 254, D2: 508 })
+      assert.deepEqual(requests.slice(count), ['HEAD', 'GET', 'HEAD', 'GET'])
+    }
     if (id === 'F17-ordinary') {
       // Recalculating C2, beside the table, must leave it available.
       await button('Review formula chain').click()

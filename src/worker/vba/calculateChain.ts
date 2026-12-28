@@ -14,7 +14,7 @@ const TEXT_BASE = 35000
 
 // Calculate only a host-approved formula closure. No addresses, workbook
 // adapter, messages or mutable sheet data cross this entry point.
-export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire) {
+export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire, dependent: boolean) {
   const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
   const count = input.uint()
   if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
@@ -215,6 +215,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         }
       } else if (op === ChainOp.Call) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        if (dependent) s.fail('Unsupported', 'dependent function')
         udfCalls++
         const module = input.uint(), name = input.text(255), argc = input.uint()
         if (module >= s.modules || !/^[a-z][a-z0-9_]*$/i.test(name)) s.fail('Unsupported', 'chain entry')
@@ -246,7 +247,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     if (depth !== 1 || ranges[0]) s.fail('Unsupported', 'chain result')
   }
   input.done()
-  if (!udfCalls) s.fail('Unsupported', 'chain function')
+  if (!dependent && !udfCalls) s.fail('Unsupported', 'chain function')
   // Backward-only references and no unused intermediates guarantee that
   // every formula belongs to the closure of the final output.
   for (let i = 0; i < count - 1; i++) if (!used[i]) s.fail('Unsupported', 'unused formula')

@@ -105,9 +105,25 @@ export class Parser {
     return s.node(Tag.Date, t, year, month, day)
   }
 
+  // Only these two statement methods admit named arguments, in signature
+  // order. Header is the eighth Sort parameter, never a positional third key.
+  private sheetArgument(method: string, index: number, named: boolean) {
+    const s = this.s
+    const field = method === 'sort' ? ['key1', 'order1', 'header'][index] : ['field', 'criteria1'][index]
+    if (!field) s.fail('Unsupported', 'worksheet arguments', this.t)
+    if (s.word(this.t + 1) === ':=') {
+      if (this.word() !== field) s.fail('Unsupported', 'named argument', this.t)
+      this.t += 2
+      return true
+    }
+    if (named || field === 'header') s.fail('Unsupported', 'named argument', this.t)
+    return false
+  }
+
   private expression(stopAtAssignment = false, delimited = false) {
     const { s, ops, values, priority, arity, heads, tails } = this
     let top = 0, size = 0, expecting = true
+    let method = '', named = false, index = 0
     const push = (id: number, depth: number) => {
       if (depth > LIMIT.depth || size >= values.length) s.fail('Limit', 'expression depth', this.t)
       s.depth[id] = depth
@@ -140,8 +156,17 @@ export class Parser {
         const target = expecting ? 0 : values[--size]
         if (target && s.tag[target] === Tag.Name && s.flags[target]) s.fail('Unsupported', 'grouped call target', t)
         if (target && s.tag[target] !== Tag.Name && s.tag[target] !== Tag.Member) s.fail('Unsupported', 'indirect call', t)
+        if (stopAtAssignment && !top && s.tag[target] === Tag.Member) {
+          const member = s.word(s.token[target])
+          if (member === 'sort' || member === 'autofilter') method = member
+        }
         operator(t, 0, target)
         expecting = true
+        if (method && top === 1) {
+          this.t++
+          named = this.sheetArgument(method, index++, named)
+          continue
+        }
       } else if (w === ')' || w === ',') {
         if (expecting && !(w === ')' && top && !priority[top] && arity[top] && !heads[top])) s.fail('Syntax', 'argument', t)
         while (top && priority[top]) reduce()
@@ -161,7 +186,13 @@ export class Parser {
             let depth = s.depth[target]
             for (let a = heads[top]; a; a = s.next[a]) depth = Math.max(depth, s.depth[a])
             push(s.node(Tag.Call, ops[top], target, heads[top]), depth + 1)
+            if (top === 1) method = ''
             top--
+          } else if (method && top === 1) {
+            this.t++
+            named = this.sheetArgument(method, index++, named)
+            expecting = true
+            continue
           }
         }
         expecting = w === ','
@@ -195,6 +226,7 @@ export class Parser {
         push(s.node(Tag.Member, this.memberName(), base), s.depth[base] + 1)
         continue
       } else {
+        if (w === ':=') s.fail('Unsupported', 'named argument', t)
         const rank = precedence(w)
         if (!rank || w === 'not' || (stopAtAssignment && w === '=' && !top)) break
         while (top && priority[top] >= rank) reduce()
@@ -547,7 +579,19 @@ export class Parser {
       const call = this.eat('call')
       if (this.word() === '(') s.fail('Unsupported', 'grouped statement target', this.t)
       const target = this.expression(true)
-      if (!call && this.eat('=')) {
+      const member = s.tag[target] === Tag.Member && s.word(s.token[target])
+      if (!call && (member === 'sort' || member === 'autofilter') && this.word() !== '=') {
+        if (s.start[this.t] === s.end[this.t - 1]) s.fail('Syntax', 'worksheet arguments', this.t)
+        let head = 0, tail = 0, named = false, index = 0
+        do {
+          named = this.sheetArgument(member, index++, named)
+          const arg = this.expression(false, true)
+          if (tail) s.next[tail] = arg
+          else head = arg
+          tail = arg
+        } while (this.eat(','))
+        this.statement(Tag.Invoke, t, s.node(Tag.Call, s.token[target], target, head))
+      } else if (!call && this.eat('=')) {
         // An indexed target needs a bare name and at least one subscript. The
         // binder decides whether that name is an array.
         const indexed = s.tag[target] === Tag.Call && s.tag[s.a[target]] === Tag.Name && s.b[target]

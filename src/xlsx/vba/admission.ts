@@ -101,6 +101,10 @@ const admitted = new WeakSet<XlsxDocument>()
 // the viewing fallback name or a second alias of an existing worksheet.
 const chainSheets = new WeakMap<XlsxDocument, readonly string[]>()
 export const admittedSheetNames = (doc: XlsxDocument) => chainSheets.get(doc)
+// Extra evidence for operations that move values or hide rows. Cell metadata
+// (including metadata on otherwise blank cells) may not survive normal parsing.
+const plainSheets = new WeakSet<XlsxDocument['sheets'][number]>()
+export const allowsRowOperations = (sheet: XlsxDocument['sheets'][number]) => plainSheets.has(sheet)
 const tables = new WeakMap<XlsxDocument, readonly StaticTable[]>()
 export const admittedTables = (doc: XlsxDocument) => tables.get(doc) ?? []
 const ranges = new WeakMap<XlsxDocument, readonly NamedRange[]>()
@@ -156,6 +160,13 @@ export async function checkWorkbook(doc: XlsxDocument, pkg: OfficePackage, workb
       if (!root) return
       const element = xmlRoot(root)
       if (element?.name !== 'worksheet' || element.collision || !element.uri || !worksheetNamespaces.has(element.uri)) return
+      if (!sheet.tablesUnknown && !sheet.tables?.length && !sheet.frozen &&
+          !sheet.rows.some(r => r.styled || r.richText) &&
+          !['tableParts', 'autoFilter', 'sortState', 'hyperlinks', 'dataValidations', 'conditionalFormatting',
+            'extLst', 'scenarios', 'oleObjects', 'customSheetViews', 'AlternateContent'].some(tag => getChildren(root, tag).length) &&
+          !getChildren(getChildren(root, 'cols')[0], 'col').some(c => attrs(c).style !== undefined) &&
+          !getChildren(rels, 'Relationship').some(r => /comment|hyperlink|\/table$/i.test(attrs(r).Type ?? '')))
+        plainSheets.add(sheet)
       if ((checkTables || checkNames) && !knownTableLinks(root, rels)) checkNames = checkTables = false
       // Ordinary viewing takes the first container and merges duplicate rows.
       // Their discarded geometry cannot establish visibility for a macro.

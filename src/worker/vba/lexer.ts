@@ -45,8 +45,8 @@ export function lex(s: Syntax, source: Uint8Array) {
     if (block.includes(0)) reject(i, 'NUL')
     try { decoder.decode(block, { stream: j + 4096 < end }) } catch { reject(i, 'UTF-8') }
   }
-  // Only `name:` at the start of a line. Elsewhere a colon separates
-  // statements or names an argument, and neither is supported.
+  // A standalone colon can only end a label at the start of a line.
+  // The separate := token is restricted to specific worksheet arguments.
   const label = (from: number) => data[i] !== 61 && s.tokens >= first && s.type[s.tokens] === Token.Word &&
     s.end[s.tokens] === from && (s.tokens === first || s.type[s.tokens - 1] === Token.Line)
   const comment = () => { while (i < end && data[i] !== 10 && data[i] !== 13) i++ }
@@ -119,7 +119,7 @@ export function lex(s: Syntax, source: Uint8Array) {
       emit(Token.Date, from)
       continue
     }
-    if (ch === 60 && data[i] === 62 || (ch === 60 || ch === 62) && data[i] === 61) i++
+    if (ch === 60 && data[i] === 62 || (ch === 60 || ch === 62 || ch === 58) && data[i] === 61) i++
     else if (!'()+-*/&=<>.,'.includes(String.fromCharCode(ch)) && !(ch === 58 && label(from))) reject(from, 'character', true)
     emit(Token.Symbol, from)
   }
