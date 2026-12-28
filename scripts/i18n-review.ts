@@ -35,15 +35,18 @@ const WHERE: Record<AreaOf<Key>, string> = {
   stream: 'Pages streamed from a server: search, copy and print',
   macros: 'The panel that shows the macros of a file',
   errors: 'A file that does not open, and notices about one that does',
+  sheet: 'The spreadsheet viewer: headers, tabs, sort, filter, status line and notices',
 }
 /** Values that read better in a sentence than the ones the tests use. */
 const VALUES = {
   'controls.noMatches': {},
   'controls.matchOf': { n: 2, total: 14 },
   'errors.open': { detail: 'technical message' },
+  'sheet.refused': { detail: 'technical message' },
+  'sheet.failed': { detail: 'technical message' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
@@ -57,6 +60,34 @@ const MEANING: Record<Technical, string> = {
   'errors.accessRefused': 'You do not have access to this document.',
   'errors.serverBusy': 'The document server is busy. Try again shortly.',
   'errors.streamFormat': 'The document server cannot show this kind of file.',
+  'sheet.failed': 'The operation could not be completed. (technical message)',
+  'sheet.hasMerged': 'This range contains merged cells.',
+  'sheet.hasArray': 'This range contains an array formula.',
+  'sheet.hasSpill': 'This range contains a formula that fills several cells.',
+  'sheet.outsideData': 'This column also has data outside the range.',
+  'sheet.hasDrawing': 'This would affect a picture or shape.',
+  'sheet.noFormulaValue': 'The values of some formulas are not available.',
+  'sheet.stillLoading': 'The data is still loading. Wait, then try again.',
+  'sheet.memory': 'There is not enough memory for this. Choose a smaller range.',
+  'sheet.textMemory': 'There is not enough memory to show this text. Zoom in, or close other views.',
+  'sheet.noCell': 'Select a cell first.',
+  'sheet.noData': 'There is no data here. Select a cell inside the data.',
+  'sheet.manyRegions': 'This sheet has several blocks of data. Select a cell inside one of them.',
+  'sheet.manyTables': 'This cell belongs to more than one table.',
+  'sheet.badDate': 'Enter a date as YYYY-MM-DD.',
+  'sheet.badNumber': 'Enter a number.',
+  'sheet.badWildcard': '~ must be followed by *, ? or ~.',
+  'sheet.badLevels': 'Choose 1 to 8 sort levels.',
+  'sheet.badColumns': 'Choose different columns inside the range.',
+  'sheet.badOrder': 'The first value cannot be greater than the second.',
+  'sheet.timeout': 'The query was stopped after 120 seconds. Try again, or choose a smaller range.',
+  'sheet.changed': 'The data or the view changed. Try again.',
+  'sheet.busy': 'Too many requests. Try again shortly.',
+  'sheet.stopped': 'The operation was canceled.',
+  'sheet.valuesChanged': 'The values changed. Check the list and try again.',
+  'sheet.manyValues': 'Too many values are selected for this viewing mode.',
+  'sheet.selectionLarge': 'The selection is too large for this viewing mode.',
+  'sheet.noTypedFilter': 'This filter is not available in this viewing mode.',
 }
 
 function say(table: Partial<ViewerMessages>, tag: string, key: Key): string {

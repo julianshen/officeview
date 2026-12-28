@@ -4,5 +4,6 @@ import type { ViewerMessages } from '../types'
 const messages: Partial<ViewerMessages> = {
   'controls.customColor': 'Custom colour',
   'controls.customAccentColor': 'Custom accent colour',
+  'sheet.canceled': 'Operation cancelled.',
 }
 export default messages

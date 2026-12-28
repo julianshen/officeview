@@ -1,0 +1,45 @@
+import type { RefusalReason } from '../xlsx/view/contracts'
+import type { sheet } from './en/sheet'
+
+/** The messages that in English show the sentence they are given. */
+export type RawId = { [K in keyof typeof sheet]: (typeof sheet)[K] extends (args: { raw: string }) => string ? K : never }[keyof typeof sheet]
+
+/** Errors and refusals a reader can cause that no code tells apart, by their English wording. */
+const RULES: readonly (readonly [RegExp, RawId])[] = [
+  [/^Query timed out/, 'sheet.timeout'],
+  [/^No active cell/, 'sheet.noCell'],
+  [/^Blank active cell and no data/, 'sheet.noData'],
+  [/^Blank active cell and the used range holds more than one/, 'sheet.manyRegions'],
+  [/^More than one table contains/, 'sheet.manyTables'],
+  [/^Enter a calendar date|^Invalid calendar date/, 'sheet.badDate'],
+  [/^Enter a finite number/, 'sheet.badNumber'],
+  [/^Wildcard escape must|^Malformed wildcard/, 'sheet.badWildcard'],
+  [/^Choose 1 to 8 sort levels|^Choose at most eight sort levels/, 'sheet.badLevels'],
+  [/^Choose unique columns/, 'sheet.badColumns'],
+  [/^Reversed date bounds|^Missing or reversed/, 'sheet.badOrder'],
+  [/^Not enough memory to lay out this text/, 'sheet.textMemory'],
+  [/^Values changed;/, 'sheet.valuesChanged'],
+  [/^Too many values selected/, 'sheet.manyValues'],
+  [/^Selection too large for this viewing mode/, 'sheet.selectionLarge'],
+  [/^This filter isn't available/, 'sheet.noTypedFilter'],
+]
+/** The codes that the sheet engine, its worker and a stream give their errors. */
+const CODES: ReadonlyMap<unknown, RawId> = new Map<unknown, RawId>([
+  ['resource-limit', 'sheet.memory'], ['quota', 'sheet.memory'], ['stale', 'sheet.changed'], ['stale-source', 'sheet.changed'], ['stale-view', 'sheet.changed'],
+  ['cancelled', 'sheet.stopped'], ['incomplete', 'sheet.stillLoading'], ['rate-limited', 'sheet.busy'],
+])
+const REASONS: Partial<Record<RefusalReason, RawId>> = {
+  merge: 'sheet.hasMerged',
+  'fixed-array': 'sheet.hasArray',
+  'dynamic-spill': 'sheet.hasSpill',
+  'outside-column-data': 'sheet.outsideData',
+  'drawing-impact': 'sheet.hasDrawing',
+  'formula-value-unavailable': 'sheet.noFormulaValue',
+  incomplete: 'sheet.stillLoading',
+  'resource-limit': 'sheet.memory',
+}
+
+/** The message of an error or a refusal: its wording first, because a code can cover several causes. */
+export function sheetErrorId(message: string, code?: unknown, reason?: RefusalReason): RawId | undefined {
+  return RULES.find(([pattern]) => pattern.test(message))?.[1] ?? CODES.get(code) ?? (reason && REASONS[reason])
+}
