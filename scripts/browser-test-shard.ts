@@ -45,6 +45,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const files = balance(viewerSpecs(`${root}tests/browser`), count!, SECONDS)[shard! - 1]!
   if (!files.length) throw new Error(`shard ${shard}/${count} has no spec files`)
   console.log(`viewer browser specs ${shard}/${count}: ${files.length} files`)
-  const args = ['playwright', 'test', '--config', 'playwright.viewer.config.ts', '--project=chromium', ...process.argv.slice(4), ...files.map((file) => `tests/browser/${file}`)]
+  const args = ['playwright', 'test', '--config', 'playwright.viewer.config.ts', '--project=chromium', '--forbid-only', ...process.argv.slice(4), ...files.map((file) => `tests/browser/${file}`)]
   process.exit(spawnSync('bunx', args, { cwd: root, stdio: 'inherit' }).status ?? 1)
 }

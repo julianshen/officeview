@@ -394,7 +394,7 @@ jobs:
       - name: Show the runner's Google Chrome version
         run: /opt/google/chrome/chrome --version
 
-      # pptx-appearance and document-text-advance skip without the corpus.
+      # pptx-appearance and document-text-advance open corpus files.
       # The corpus is about 70 files from raw.githubusercontent.com, which rate-limits a burst of jobs: restore it
       # from the cache when the manifest and the pinned hashes are unchanged. The fetch still verifies every file.
       - name: Restore the corpus cache
@@ -418,6 +418,10 @@ jobs:
             corpus
             !corpus/corpus.lock.json
           key: ${{ steps.corpus-cache.outputs.cache-primary-key }}
+
+      # ui-host-isolation checks the built dist/style.css.
+      - name: Build the library
+        run: bun run build
 
       - name: Viewer browser suite shard
         env:
