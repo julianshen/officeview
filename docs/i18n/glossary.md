@@ -27,6 +27,7 @@ column has one.
 | thumbnail | 缩略图 | 縮圖 | | サムネイル | 축소판 그림 | Miniatur | miniatura |
 | word (in a word count) | 字 | 字 | | 単語 | 단어 | Wort | palabra |
 | option | 选项 | 選項 | | オプション | 옵션 | Option | opción |
+| paragraph | 段落 | 段落 | | 段落 | 단락 | Absatz | párrafo |
 | image | 图像 | 影像 | 圖像 | 画像 | 이미지 | Bild | imagen |
 | viewer | 查看器 | 檢視器 | | ビューアー | 뷰어 | Ansicht | visor |
 | toolbar | 工具栏 | 工具列 | | ツール バー | 도구 모음 | Symbolleiste | barra de herramientas |
@@ -63,6 +64,9 @@ column has one.
 | compatibility mode | 兼容模式 | 相容模式 | | 互換モード | 호환 모드 | Kompatibilitätsmodus | modo de compatibilidad |
 | password protected | 受密码保护 | 受密碼保護 | | パスワードで保護 | 암호로 보호 | kennwortgeschützt | protegido con contraseña |
 | damaged | 已损坏 | 已損毀 | | 破損 | 손상됨 | beschädigt | dañado |
+| session | 会话 | 工作階段 | | セッション | 세션 | Sitzung | sesión |
+| request (to a server) | 请求 | 要求 | | 要求 | 요청 | Anforderung | solicitud |
+| limit | 上限 | 上限 | | 上限 | 제한 | Limit | límite |
 
 ## Sheets
 

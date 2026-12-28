@@ -11,12 +11,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { chooseSheetId } from '../helpers/sheet-tabs'
-import RemoteDocView, { TEXT_UNAVAILABLE } from '../../src/components/remote/RemoteDocView'
+import RemoteDocView from '../../src/components/remote/RemoteDocView'
+import { stream } from '../../src/i18n/en/stream'
 import { StreamSessionError } from '../../src/stream/remote/errors'
 import type { PrintedPage, RemoteOfficeDoc, RemoteSheets } from '../../src/stream/remote/remote-doc'
 import type { TilesRequest, TilesResult } from '../../src/stream/remote/sheet-channel'
 import type { StreamSheetLayout } from '../../src/stream/sheet-wire'
 
+const TEXT_UNAVAILABLE = stream['stream.textOff']
 const pr = vi.hoisted(() => ({ printRasters: vi.fn(async (..._a: unknown[]) => null) }))
 vi.mock('../../src/components/paged/printDocument', () => ({ printRasters: pr.printRasters }))
 

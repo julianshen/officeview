@@ -9,11 +9,15 @@ import { printLoader } from '../src/components/paged/PagedChrome'
 import { PagedStatus, type PagedKind } from '../src/components/paged/PagedStatus'
 import { PagedToolbar, type PagedToolbarProps } from '../src/components/paged/PagedToolbar'
 import { Spine } from '../src/components/paged/Spine'
-import { showLoader } from '../src/components/present'
+import { showLoader, SlideShowError, type PresentPlatform } from '../src/components/present'
+import RemoteDocView from '../src/components/remote/RemoteDocView'
+import { printFailure } from '../src/components/remote/RemotePrint'
+import { A11Y_RETRY_MS, a11yFailure, copyFailure } from '../src/components/remote/RemoteText'
 import { AppearanceMenu } from '../src/components/ui/appearance'
 import { ExtensionTag, ViewOnly, type DocumentKind } from '../src/components/ui/chrome'
 import { useTooltips } from '../src/components/ui/tooltip'
 import { SearchBar, ZoomControls } from '../src/components/viewerControls'
+import { MACROS_NOTICE_CODE } from '../src/core/macros'
 import type { SearchMatch } from '../src/core/search'
 import { OfficePackage } from '../src/core/zip'
 import { english, marked } from '../src/debug/marked'
@@ -23,9 +27,12 @@ import de from '../src/i18n/locales/de'
 import enGB from '../src/i18n/locales/en-GB'
 import ja from '../src/i18n/locales/ja'
 import { TextContext } from '../src/i18n/react'
-import { EN } from '../src/i18n/say'
+import { EN, say } from '../src/i18n/say'
 import type { Fmt, TextSource, ViewerMessages } from '../src/i18n/types'
 import type { Paintable } from '../src/render/paint'
+import { StreamSessionError } from '../src/stream/remote/errors'
+import { remoteShowLoader } from '../src/stream/remote/present-start'
+import type { PrintedPage, RemoteOfficeDoc } from '../src/stream/remote/remote-doc'
 import { ACCENTS } from '../src/styles/tokens'
 import { buildDocx } from '../src/testdata/ooxml-builders'
 import { mockViewerLayout } from './helpers/paged-viewer'
@@ -379,5 +386,189 @@ describe('find and print on pages', () => {
       expect(notice.getAttribute('lang')).toBe('ja')
       expect(notice.querySelector('button')!.getAttribute('aria-label')).toBe(ja['paged.printDismiss'])
     }, 30_000)
+  })
+})
+
+describe('streamed pages', () => {
+  const GERMAN = inLocale('de', de)
+  const TAGGED: TextSource = { ...MARKED, tag: 'de' }, OF_FILE = '[lang=""]'
+  type Manifest = RemoteOfficeDoc['manifest']
+  const LIST = [{ w: 200, h: 100 }, { w: 200, h: 100 }]
+  /** A session with every service on. Its answers are empty until a test gives others. */
+  function session(can: Partial<Manifest['can']> = {}, more: Record<string, unknown> = {}) {
+    let settle: (e: StreamSessionError) => void = nothing
+    const doc = {
+      kind: 'remote',
+      manifest: {
+        name: 'deck.pptx', kind: 'pptx', units: { count: LIST.length, list: LIST },
+        can: { search: true, copy: true, print: true, textA11y: true, present: true, notes: false, links: false, ...can },
+        caps: { copy: { maxParagraphs: 20, maxSessionParagraphs: 60 }, a11y: 'focused', print: { maxPages: 2, maxSessionPages: 9 } },
+        recorder: { scalesBuckets: [1, 2] }, notices: [MACROS_NOTICE_CODE],
+      },
+      units: async () => LIST.map((u) => ({ widthPx: u.w, heightPx: u.h })),
+      paint: vi.fn(async () => {}),
+      search: vi.fn(async (): Promise<unknown> => ({ total: 0, truncated: false })),
+      select: vi.fn(async () => ({ units: [], paragraphs: 0 })),
+      copy: vi.fn(async (): Promise<string> => ''),
+      a11y: vi.fn(async (_unit: number, k?: number): Promise<unknown> => [0, 1].map((j) => ({ rect: { x: 0, y: 0, width: 9, height: 9 }, ...(j === k ? { text: 'Text of the file' } : {}) }))),
+      print: vi.fn(async (): Promise<PrintedPage[]> => []),
+      close: vi.fn(),
+      ended: new Promise<StreamSessionError>((r) => { settle = r }),
+      ...more,
+    }
+    return { doc, end: () => act(async () => settle(new StreamSessionError('revoked'))) }
+  }
+  type Session = ReturnType<typeof session>['doc']
+  const platform: PresentPlatform = { hasActivation: () => true, requestFullscreen: () => new Promise(nothing), exitFullscreen: async () => {}, fullscreenElement: () => null, open: () => null }
+  const at = (doc: Session, source: TextSource) => (
+    <TextContext.Provider value={source}><RemoteDocView document={doc as unknown as RemoteOfficeDoc} title="2026" __presentPlatform={platform} /></TextContext.Provider>
+  )
+  type View = ReturnType<typeof render>
+  const pages = (ui: View) => ui.container.querySelector('[data-officeview-root]')!
+  const key = (ui: View, k: string) => fireEvent.keyDown(pages(ui), { key: k, ctrlKey: true })
+  const status = (ui: View) => ui.container.querySelector('[role=status][data-officeview-notice]')!
+  const press = (ui: View, what: string) => fireEvent.click(ui.container.querySelector(`[data-ov-${what}-button]`)!)
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+  it('a streamed deck shows only marked text', async () => {
+    vi.spyOn(remoteShowLoader, 'load').mockRejectedValue(new Error('network'))
+    const { doc, end } = session()
+    const ui = render(at(doc, TAGGED))
+    const clean = (state: string) => expect(unmarked(ui.container, OF_FILE), state).toEqual([])
+    await waitFor(() => expect(ui.container.querySelectorAll('[data-a11y-layer] button')).toHaveLength(4))
+    clean('at rest')
+    fireEvent.click(ui.container.querySelector('[data-a11y-layer] button')!)
+    await waitFor(() => expect(ui.getByText('Text of the file')).toBeTruthy())
+    key(ui, 'f')
+    fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'x' } })
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).not.toBe(''))
+    clean('a search')
+    press(ui, 'print')
+    clean('the print dialog')
+    let progress: (done: number, total: number) => void = nothing, fail: (e: Error) => void = nothing
+    doc.print.mockImplementation(((_range: unknown, o: { onProgress: typeof progress }) => { progress = o.onProgress; return new Promise((_, no) => { fail = no }) }) as never)
+    fireEvent.click(ui.getByRole('dialog').querySelector('button:last-of-type')!)
+    await waitFor(() => expect(doc.print).toHaveBeenCalled())
+    act(() => progress(1, 2))
+    expect(ui.queryByRole('dialog')).toBeNull()
+    clean('a print under way')
+    await act(async () => fail(new StreamSessionError('rate-limited')))
+    expect(ui.getAllByRole('alert')).toHaveLength(1)
+    press(ui, 'present')
+    await waitFor(() => expect(ui.getAllByRole('alert')).toHaveLength(2))
+    clean('a failed print and a failed show')
+    await end()
+    expect(ui.container.querySelector('[data-stream-error=revoked]')!.textContent).toBe(marked['stream.ended'])
+    clean('the end of the session')
+    cleanup()
+    const off = render(at(session({ copy: false, textA11y: false }).doc, TAGGED))
+    expect(status(off).textContent).toContain(marked['stream.textOff'])
+    expect(unmarked(off.container, OF_FILE)).toEqual([])
+  })
+  it('marks its language on the interface, and none on the text and pictures of the file', async () => {
+    const { doc } = session()
+    const ui = render(at(doc, GERMAN))
+    await waitFor(() => expect(ui.container.querySelectorAll('[data-a11y-layer] button')).toHaveLength(4))
+    fireEvent.click(ui.container.querySelector('[data-a11y-layer] button')!)
+    const paragraph = await ui.findByText('Text of the file')
+    const langOf = (el: Element) => el.closest('[lang]')?.getAttribute('lang')
+    expect([paragraph, ui.container.querySelector('canvas')!, status(ui), ui.getByRole('group', { name: 'Seite 1' })].map(langOf)).toEqual(['', undefined, 'de', 'de'])
+    ui.rerender(at(doc, EN))
+    expect(ui.container.querySelector('[lang]')).toBeNull()
+  })
+  it('a show stopped by its own memory limit is told in English, and marked as English', async () => {
+    const why = 'The slideshow workspace cannot hold the output surface'
+    vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({ runRemoteShow: async () => { throw new SlideShowError('load-failed', why) } } as never)
+    const ui = render(at(session().doc, GERMAN))
+    press(ui, 'present')
+    expect((await ui.findByText(why)).getAttribute('lang')).toBe('en')
+  })
+  it('a streamed sheet\'s own notices are marked', async () => {
+    const layout = {
+      sheetId: '0', viewGen: 0, defaults: { rowPx: 20, colPx: 64 }, rows: [], cols: [], collapsedRows: [], collapsedCols: [], merges: [], filters: [], sort: null,
+      filterSummary: [], authorHidden: false, counts: { visibleRows: 40, totalRows: 40 }, used: { r0: 0, c0: 0, r1: 39, c1: 9 },
+    }
+    const { doc, end } = session({ present: false }, {
+      sheets: { list: [{ sheetId: '0', name: '2026' }], layout: async () => layout, tiles: () => new Promise(nothing) },
+    })
+    Object.assign(doc.manifest, {
+      docRef: 'doc:i18n-sheet', kind: 'xlsx', sheetMode: 'tiles', sheets: [{ sheetId: '0', name: '2026' }],
+      tiles: { px: 512, zoomSteps: [0.5, 1, 2], dprs: [1, 2], palettes: ['light', 'dark'], maxBatch: 64 },
+    })
+    const ui = render(at(doc, TAGGED))
+    await waitFor(() => expect(ui.getByText(marked['stream.textOff'])).toBeTruthy(), { timeout: 20_000 })
+    press(ui, 'print')
+    expect(ui.getByRole('dialog', { name: marked['stream.printSheets'] })).toBeTruthy()
+    expect(unmarked(ui.container.querySelector('[data-ov-remote-chrome]')!)).toEqual([])
+    await end()
+    const alert = ui.container.querySelector('[data-stream-error=revoked]')!
+    expect([alert.textContent, alert.getAttribute('lang')]).toEqual([marked['stream.ended'], 'de'])
+  }, 30_000)
+  it('a sheet viewer that cannot load says so in the language', async () => {
+    vi.resetModules()
+    vi.doMock('../src/components/remote/RemoteSheetView', () => { throw new Error('network') })
+    vi.spyOn(console, 'warn').mockImplementation(nothing)
+    try {
+      const [{ default: View }, { TextContext: Context }] = await Promise.all([import('../src/components/remote/RemoteDocView'), import('../src/i18n/react')])
+      const ui = render(<Context.Provider value={GERMAN}><View document={session({}, { sheets: {} }).doc as unknown as RemoteOfficeDoc} /></Context.Provider>)
+      const alert = await ui.findByRole('alert')
+      expect([alert.textContent, alert.getAttribute('lang')]).toEqual([de['core.sheetFailed'], 'de'])
+    } finally { vi.doUnmock('../src/components/remote/RemoteSheetView'); vi.resetModules() }
+  })
+
+  it('each copy, print and search failure has its own message', async () => {
+    const no = (code: string, limit?: number) => new StreamSessionError(code as never, 'x', limit === undefined ? {} : { limit })
+    const caps = { maxParagraphs: 20, maxSessionParagraphs: 60 }
+    const lines = [
+      [printFailure(no('print-too-large', 20)), 'stream.printLimit'],
+      [printFailure(no('print-too-large')), 'controls.printTooLarge'],
+      [printFailure(no('print-quota-exhausted', 20)), 'stream.printQuota'],
+      [printFailure(no('rate-limited')), 'stream.busy'],
+      [printFailure(new Error('boom')), 'controls.printFailed'],
+      [copyFailure(no('copy-too-large', 20), caps), 'stream.copyLimit'],
+      [copyFailure(no('copy-too-large', 20), null), 'stream.copyTooLarge'],
+      [copyFailure(no('copy-quota-exhausted', 20), caps), 'stream.copyQuota'],
+      [copyFailure(no('rate-limited'), caps), 'stream.busy'],
+      [copyFailure(no('copy-timeout'), caps), 'stream.copySlow'],
+      [copyFailure(new Error('boom'), caps), 'stream.copyFailed'],
+      [a11yFailure(no('copy-quota-exhausted', 20)), 'stream.copyQuota'],
+      [a11yFailure(new Error('boom')), 'stream.textFailed'],
+    ] as const
+    for (const [line, id] of lines) for (const table of [marked, de])
+      expect(line(say(inLocale('en-US', table), english as never) as never), id).toBe(text(table, id))
+    const { doc } = session(), ui = render(at(doc, GERMAN))
+    key(ui, 'f')
+    for (const [code, id] of [['rate-limited', 'searchBusy'], ['text-unavailable', 'searchOff'], ['closed', 'searchFailed']] as const) {
+      doc.search.mockRejectedValueOnce(no(code))
+      fireEvent.change(ui.getByRole('searchbox'), { target: { value: code } })
+      await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe(de[`stream.${id}`]))
+    }
+    fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'x'.repeat(300) } })
+    await waitFor(() => expect(ui.getByTestId('officeview-search-status').textContent).toBe(de['stream.searchTooLong']))
+  })
+  it('Text unavailable. clears after a retry succeeds, in German', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { doc } = session()
+    doc.manifest.notices = []
+    for (const _ of LIST) doc.a11y.mockRejectedValueOnce(new StreamSessionError('policy-refused'))
+    const ui = render(at(doc, GERMAN))
+    await act(async () => {})
+    expect(status(ui).textContent).toBe('Text nicht verfügbar.')
+    await act(async () => { vi.advanceTimersByTime(A11Y_RETRY_MS) })
+    expect(doc.a11y).toHaveBeenCalledTimes(4)
+    expect(status(ui).textContent).toBe('')
+  })
+  it('a copy failure on screen changes with the language, and so does a print failure', async () => {
+    const { doc } = session()
+    doc.copy.mockRejectedValue(new StreamSessionError('copy-too-large', 'x', { limit: 20 }))
+    doc.print.mockRejectedValue(new StreamSessionError('print-quota-exhausted', 'x', { limit: 20 }))
+    const ui = render(at(doc, GERMAN))
+    key(ui, 'a'); key(ui, 'c')
+    press(ui, 'print')
+    fireEvent.click(ui.getByRole('dialog').querySelector('button:last-of-type')!)
+    const said = () => [status(ui).textContent, ui.queryByRole('alert')?.textContent]
+    await waitFor(() => expect(said()).toEqual([text(de, 'stream.copyLimit'), text(de, 'stream.printQuota')]))
+    ui.rerender(at(doc, inLocale('ja', ja)))
+    expect(said()).toEqual([text(ja, 'stream.copyLimit'), text(ja, 'stream.printQuota')])
   })
 })

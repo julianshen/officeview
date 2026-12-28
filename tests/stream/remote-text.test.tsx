@@ -2,11 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
-import RemoteDocView, { TEXT_UNAVAILABLE } from '../../src/components/remote/RemoteDocView'
+import RemoteDocView from '../../src/components/remote/RemoteDocView'
 import { A11Y_RETRY_MS } from '../../src/components/remote/RemoteText'
+import { stream } from '../../src/i18n/en/stream'
 import { StreamSessionError } from '../../src/stream/remote/errors'
 import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../src/stream/remote/remote-doc'
 
+const TEXT_UNAVAILABLE = stream['stream.textOff']
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 type Can = { search?: boolean; copy?: boolean; textA11y?: boolean }

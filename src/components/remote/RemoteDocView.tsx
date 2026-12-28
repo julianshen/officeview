@@ -8,7 +8,7 @@
  * (Present button, F5, the `present()` handle): the eager start in present.ts
  * over this view's show host, then the lazy remote show (stream/remote/show.ts).
  * There is no zoom.
- * With copy and text a11y both off the view says `TEXT_UNAVAILABLE` once.
+ * With copy and text a11y both off the view says so once (`stream.textOff`).
  * Stage 4a: a tiles-mode session (`document.sheets` set) is routed, before any
  * units-mode hook runs, to the lazy RemoteSheetView (the interactive sheet
  * viewer over server tiles); no unit, text or a11y request is sent for it.
@@ -26,7 +26,7 @@ import { Icon } from '../Icon'
 import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
 import { hubOf } from '../controller/sheetHub'
-import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
+import { REMOTE_ALERT_CLS, WORDS } from './notices'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
 import { core } from '../../i18n/en/core'
 import { TextContext, useText } from '../../i18n/react'
@@ -66,7 +66,6 @@ export interface RemoteDocViewProps {
   controllerRef?: RefObject<RemoteBridge | SheetBridge | null>
 }
 
-export { TEXT_UNAVAILABLE }
 /** Belt and braces under the always-hidden root: the chrome (search bar,
  * print controls, hit/selection boxes, screen-reader layer, status line, all
  * marked data-ov-remote-chrome) never prints. Owned by this view, so local
@@ -84,10 +83,11 @@ export function remotePrintGuard(instance: string): string {
   return `@media print{[data-ov-theme-root][data-ov-instance="${quoted}"]{display:none!important}}`
 }
 
+function SheetViewFailed(): ReactElement {
+  return <div role="alert" data-stream-error="viewer-unavailable" lang={useContext(TextContext)?.tag}>{useText(core)('core.sheetFailed')}</div>
+}
 /** Stage 4a: the tiles-mode sheet view, in its own chunk (it reuses the InteractiveSheetDoc chunk). */
-const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown) => (console.warn('[officeview] chunk not loaded', e), {
-  default: () => <div role="alert" data-stream-error="viewer-unavailable">Spreadsheet viewer could not load. Reload to retry.</div>,
-})))
+const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown) => (console.warn('[officeview] chunk not loaded', e), { default: SheetViewFailed })))
 
 /** Host props that do not apply to a remote document are ignored: the baked
  * mark is authoritative (no `watermark`), the person's copy follows the server's
@@ -108,7 +108,7 @@ function RemoteUnitsView({
   presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
 }: RemoteDocViewProps): ReactElement {
   const { theme, accent, customAccent } = useAppearance(hostTheme, hostAccent, hostCustomAccent)
-  const coreText = useText(core), locale = useContext(TextContext)?.tag
+  const coreText = useText(core), t = useText(WORDS), tag = useContext(TextContext)?.tag
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -154,10 +154,11 @@ function RemoteUnitsView({
     presentRef.current = present.start
     return () => { presentRef.current = null }
   })
+  const showFailed = present.notice === core['core.showFailed']
   const presentButton = present.offered
     ? (
       <button type="button" data-ov-present-button="" onClick={() => void present.start({ from: 'beginning' }).catch(() => {})} className={remoteButtonCls('overlay')}>
-        <Icon icon={Presentation} name="presentation" size={14} />Present
+        <Icon icon={Presentation} name="presentation" size={14} />{t('controls.present')}
       </button>
     )
     : null
@@ -207,7 +208,7 @@ function RemoteUnitsView({
     // print guard (officeview.css) matches as
     // [data-ov-theme-root][data-ov-instance][data-ov-print="false"]. Printing
     // is server-drawn print rasters only (RemotePrint.tsx).
-    <div ref={root} {...themeRootProps(theme, instance, accent)} data-ov-locale={locale} data-ov-print="false" className={className} style={{ ...accentVars(accent, customAccent), ...style }}
+    <div ref={root} {...themeRootProps(theme, instance, accent)} data-ov-locale={tag} data-ov-print="false" className={className} style={{ ...accentVars(accent, customAccent), ...style }}
       onKeyDown={(e) => {
         // F5, Shift+F5 from the current slide, Alt+F5 Presenter View (as the local viewer);
         // Ctrl/Cmd+F5 stays the browser's hard reload.
@@ -230,11 +231,11 @@ function RemoteUnitsView({
         style={{ overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)' }}>
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. It comes first, so no floating control covers it. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? TEXT_UNAVAILABLE : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" lang={tag} className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? t('stream.textOff') : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
         {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
             mid-print chip and Find, all placed under that row, then cover none of them. */}
-        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" className={REMOTE_ALERT_CLS}>{present.notice}</div> : null}
-        {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
+        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" lang={showFailed ? tag : tag && 'en'} className={REMOTE_ALERT_CLS}>{showFailed ? coreText('core.showFailed') : present.notice}</div> : null}
+        {ended ? <div role="alert" data-stream-error={ended} lang={tag} className={REMOTE_ALERT_CLS}>{t('stream.ended')}</div> : null}
         {/* The floating controls stay at the top of the scroller (zero height: opening Find moves nothing). Under the
             Print/Present row, the search bar floats one row lower (under the whole bar once it wraps), so on a narrow view
             it never covers those buttons. */}

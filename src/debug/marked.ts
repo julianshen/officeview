@@ -6,10 +6,11 @@ import { controls } from '../i18n/en/controls'
 import { core } from '../i18n/en/core'
 import { errors } from '../i18n/en/errors'
 import { paged } from '../i18n/en/paged'
+import { stream } from '../i18n/en/stream'
 import type { Fmt, ViewerMessages } from '../i18n/types'
 
 /** Every message in American English. */
-export const english: ViewerMessages = { ...core, ...controls, ...paged, ...errors }
+export const english: ViewerMessages = { ...core, ...controls, ...paged, ...stream, ...errors }
 
 const FILLER = 'lorem ipsum dolor sit amet consetetur sadipscing elitr sed diam '
 function mark(text: string): string {

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { chooseSheet } from './helpers/sheet-tabs'
 import RemoteSheetView, { streamShellFor } from '../src/components/remote/RemoteSheetView'
-import { TEXT_UNAVAILABLE } from '../src/components/remote/textUnavailable'
+import { stream } from '../src/i18n/en/stream'
 import { createStreamA11yText, STREAM_A11Y_MAX_CELLS } from '../src/components/xlsx/streamA11y'
 import { StreamSessionError } from '../src/stream/remote/errors'
 import type { RemoteOfficeDoc, RemoteSheetOps, RemoteSheets } from '../src/stream/remote/remote-doc'
@@ -20,6 +20,7 @@ import { cellIdToCoordinate } from '../src/xlsx/view/coordinates'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
 
+const TEXT_UNAVAILABLE = stream['stream.textOff']
 type A11yFetch = NonNullable<RemoteSheets['view']>['a11y']
 type Cell = { row: number; col: number; text: string }
 /** Serves `R{row}C{col}` for cells whose row + col is even; the rest are blank (left out, as the server does). */
