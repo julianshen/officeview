@@ -10,6 +10,8 @@ in git history.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-29
+
 ### Added
 
 - Review filtered subtotals on a separate Excel dashboard and recalculate related formulas on both sheets in one confirmed action.
@@ -113,6 +115,10 @@ in git history.
   - The first line of a paragraph no longer ends a page alone, and its last line no longer starts one alone (`w:widowControl`). This applies to every language, so page breaks in existing documents can move by a line or two. A paragraph that moves to the next page takes its floating pictures with it, and a line whose footnote has no room counts as not fitting.
   - The first line of a paragraph has the room its indent leaves: with a first-line indent it ran past the right margin by the indent, and with a hanging indent it broke that much too early. This applies to every language, so line breaks in existing documents with such indents can move.
   - RTF (`\widctlpar`, `\nowidctlpar`) and ODT (`fo:widows`, `fo:orphans`, `style:text-autospace`, `style:punctuation-wrap`, `style:line-break`) set the same rules. An ODT paragraph has widow control only where its style keeps two or more lines together.
+- **Word documents: text that mixes Chinese or Japanese with Latin (#276).** In a run that names both a Latin and an East Asian font, each stretch takes the font of its script; Latin letters used to be set in the East Asian font. The rules for where a line may end now also hold between two runs and two fonts. A justified line of Chinese or Japanese is stretched between its characters to reach the margin. A line spaced by a multiple stays on the page where its text fits, even if the added space passes the bottom margin, and `w:doNotExpandShiftReturn` is read. Line and page breaks in existing documents can move.
+- **Word documents: list markers have their own format (#277, #296, #299).** A marker takes the format of its paragraph mark and numbering level, not of the item's first run, so a bold first word no longer makes the number bold. In left-to-right items it stands at the start of the first line with the text at the indent after it; it used to push every line of the item in by its width. `w:suff`, `w:lvlJc` and indents given in characters are followed. Bullets of Word's symbol fonts show as the characters they look like. A marker larger than the item's text makes the first line taller, except with exact line spacing. Line and page breaks in existing documents with lists can move.
+- **Streaming server: right-to-left text.** Copying a right-to-left line that has a withheld word or an inline picture gives the text in reading order, and dragging across it selects the whole range (#298). On Linux, Arabic is drawn instead of empty boxes where an Arabic font is installed; more Arabic words are withheld from copy and search there, because their letters now touch (#297).
+- **Word documents: underline and strikethrough together (#278).** Text with both shows both; only the underline was drawn. `w:highlight w:val="none"` paints nothing.
 - **Precision Paper chrome: seven fixes (#238).**
   - The spine's thumbnails follow the document: switching to another document, or re-making the pages (a watermark), repaints them. They were kept from the first document.
   - The docked spine's room is the viewer wrapper's left padding, not a margin on the pages container, so a host `style` with `width: '100%'` no longer pushes the pages off the right edge and a host `margin` no longer puts the spine over them.
@@ -123,6 +129,10 @@ in git history.
   - A long unbroken title wraps inside its tooltip.
 - The page viewer now attributes a delayed navigation event to the controller while `goTo` is still waiting for that page.
 - **Brackets in equations no longer grow too tall in large text.** The amount a growing bracket may fall short of its content was a fixed 5 pt, right only near 12 pt. It now scales with the text, as Word's does: the line above an inline (a/b) was 2.8 pt too tall at 24 pt and 5.9 pt at 48 pt.
+
+### Security
+
+- **The bundled XML parser is updated (`fast-xml-parser` 5.11.1 to 5.12.2).** A crafted file could take quadratic time to check its attributes, which could stall opening it (#244). The parser ships inside `dist`, so upgrading officeview is what applies the fix.
 
 ## [0.14.0] - 2026-12-25
 
@@ -723,6 +733,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.15.0]: https://github.com/julianshen/officeview/releases/tag/v0.15.0
 [0.14.0]: https://github.com/julianshen/officeview/releases/tag/v0.14.0
 [0.13.0]: https://github.com/julianshen/officeview/releases/tag/v0.13.0
 [0.12.1]: https://github.com/julianshen/officeview/releases/tag/v0.12.1
