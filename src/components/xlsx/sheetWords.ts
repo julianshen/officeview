@@ -13,12 +13,14 @@ import type { ControlProgress, ControlResult, ControlSnapshot } from './controls
 /** Words a notice as it renders, so a language change rewords what is on screen. */
 export type SheetLine = (t: T<typeof sheet>) => string
 /** A notice as it is stored. `id` says which notice it is, whatever the language. */
-export interface SheetNotice { id: string; line: SheetLine }
+export interface SheetNotice { id: string; line: SheetLine; /** It names a cell and its value: the status line may shorten it. */ cell?: true }
 /** A bare string is English that waits for its own stage: pivots, slicers and timelines. */
 export type Announce = (notice: SheetNotice | string | null) => void
 
 /** The messages without arguments. */
 export type PlainKey = { [K in keyof typeof sheet]: (typeof sheet)[K] extends string ? K : never }[keyof typeof sheet]
+/** Whether the status line shows it whole, on more rows when it needs them. Pivot notices wait for their stage. */
+export const mayWrap = (notice: SheetNotice | string | null | undefined): boolean => typeof notice === 'object' && !!notice && !notice.cell
 export const plain = (key: PlainKey): SheetNotice => ({ id: key, line: (t) => t(key) })
 
 const english = say(EN, sheet)
@@ -27,7 +29,7 @@ export function refusalNotice(refusal: OperationRefusal): SheetNotice {
   const detail = 'message' in refusal ? refusal.message : refusal.reason
   const id = sheetErrorId(detail, 'code' in refusal ? refusal.code : undefined, refusal.reason)
   // In English every refusal starts the same way; the detail alone is not a sentence there.
-  return { id: `sheet.refused:${id ?? detail}`, line: (t) => id ? t(id, { raw: english('sheet.refused', { detail }) }) : t('sheet.refused', { detail }) }
+  return { id: id ?? `sheet.refused:${detail}`, line: (t) => id ? t(id, { raw: english('sheet.refused', { detail }) }) : t('sheet.refused', { detail }) }
 }
 
 /** An engine's English sentence by its wording or its code, else a general line with that sentence as the detail. */
@@ -53,24 +55,26 @@ export const noticeText = (notice: SheetNotice | string | null | undefined, t: T
 export const loaderNotice = (source: TextSource | undefined, { id, args }: TextRef, english: string): string =>
   (say(source, { [id]: english }) as (id: string, args?: Record<string, unknown>) => string)(id, args)
 
+/** A cell's value: its text, or the words around it when it has some. */
+export type CellWords = string | SheetLine
 /** A cell's address, its value when given, and where it came from. */
-export function cellText(t: T<typeof sheet>, { cell, original }: CellPlace, text?: string): string {
+export function cellText(t: T<typeof sheet>, { cell, original }: CellPlace, text?: CellWords): string {
   if (text === undefined) return original ? t('sheet.atOriginal', { cell, original }) : cell
-  const value = boundedSelectionText(text)
+  const value = boundedSelectionText(typeof text === 'string' ? text : text(t))
   return original ? t('sheet.atValueOriginal', { cell, value, original }) : t('sheet.atValue', { cell, value })
 }
 const NEWS = { activeMoved: 'sheet.activeMoved', anchorMoved: 'sheet.anchorMoved', 'filter-hidden': 'sheet.atFilterHidden', 'authored-hidden': 'sheet.atAuthorHidden' } as const
 /** What a change of the selection announces; `text` is the active cell's value, when known. */
-export function selectionNotice(news: SelectionNews, text?: string): SheetNotice {
+export function selectionNotice(news: SelectionNews, text?: CellWords): SheetNotice {
   if (news.kind === 'noRecords') return plain('sheet.noRecords')
   const { kind, at } = news, id = `sheet.selection:${kind}:${at.cell}`
-  return { id, line: (t) => { const cell = cellText(t, at, text); return kind === 'active' ? cell : t(NEWS[kind], { cell }) } }
+  return { id, cell: true, line: (t) => { const cell = cellText(t, at, text); return kind === 'active' ? cell : t(NEWS[kind], { cell }) } }
 }
 const SELECTED = { cells: 'sheet.selectedCells', column: 'sheet.selectedColumn', columns: 'sheet.selectedColumns', row: 'sheet.selectedRow', rows: 'sheet.selectedRows' } as const
 /** What an extended selection covers: the names its headers show, and how many more ranges are selected. */
 export interface SelectedSpan { kind: keyof typeof SELECTED; range: string; more: number }
-export function extendedNotice(at: CellPlace, text: string | undefined, { kind, range, more }: SelectedSpan): SheetNotice {
-  return { id: `sheet.extended:${at.cell}:${range}:${more}`, line: (t) => {
+export function extendedNotice(at: CellPlace, text: CellWords | undefined, { kind, range, more }: SelectedSpan): SheetNotice {
+  return { id: `sheet.extended:${at.cell}:${range}:${more}`, cell: true, line: (t) => {
     const selected = t(SELECTED[kind], { cell: cellText(t, at, text), range })
     return more ? t('sheet.moreRanges', { text: selected, n: more }) : selected
   } }

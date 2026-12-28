@@ -16,6 +16,8 @@ export interface HiddenCellInspection {
 export interface ViewerStatusProps {
   records: { visible: number; total: number; completeness?: Completeness }
   announcement?: string
+  /** The announcement may take more rows instead of ending in an ellipsis: a refusal or a failure says what to do. */
+  wrap?: boolean
   /** Warnings from their source (resource budgets, truncated results): they lead the line with errors and notices. */
   warnings?: readonly string[]
   inspection?: HiddenCellInspection
@@ -42,7 +44,7 @@ function countsText(t: T<typeof sheet>, valid: boolean, records: ViewerStatusPro
   const counts = t(mode !== 'body' ? 'sheet.records' : completeness === 'complete' ? 'sheet.body' : 'sheet.bodyPartial', args)
   return completeness === 'loading' ? t('sheet.countsLoading', { counts }) : completeness === 'incomplete' ? t('sheet.countsIncomplete', { counts }) : counts
 }
-export function ViewerStatus({ records, announcement, warnings = [], inspection, countMode, loadReport, style, motionKey = '' }: ViewerStatusProps): ReactElement {
+export function ViewerStatus({ records, announcement, wrap, warnings = [], inspection, countMode, loadReport, style, motionKey = '' }: ViewerStatusProps): ReactElement {
   const t = useText(sheet), tag = useContext(TextContext)?.tag
   const validCounts = Number.isSafeInteger(records?.total) && records.total >= 0 && records.total <= MAX_ROWS && Number.isSafeInteger(records.visible) && records.visible >= 0 && records.visible <= records.total
   const source = inspection?.source, row = inspection?.target.row, col = inspection?.target.col
@@ -83,9 +85,9 @@ export function ViewerStatus({ records, announcement, warnings = [], inspection,
     announcement ? ` — ${announcement}` : '',
     inspection ? ` — ${t(inspection.hiddenReason === 'filter-hidden' ? 'sheet.inspectFilter' : 'sheet.inspectAuthor', { cell: formatA1(inspection.target) })} ${inspectionText(t, snapshot?.key === key ? snapshot.read : null)}` : '',
   ].join('')
-  // With an error, warning or notice the fixed one-line row becomes its minimum, and the text wraps instead of ending
+  // With an error, a warning or a notice that may wrap, the fixed one-line row becomes its minimum, and the text wraps instead of ending
   // in an ellipsis.
-  const lineStyle = style && lead.length ? { ...style, height: 'auto', minHeight: style.height, whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } satisfies CSSProperties : style
+  const lineStyle = style && (lead.length || (wrap && announcement)) ? { ...style, height: 'auto', minHeight: style.height, whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } satisfies CSSProperties : style
   return <div role="status" aria-live="polite" aria-atomic="true" data-officeview-ui="viewer-status" lang={tag} className="ov:bg-chrome ov:border-t ov:border-border ov:text-muted ov:text-sm ov:px-3 ov:py-0" style={lineStyle} title={style ? text : undefined}>
     {/* The live region stays; the inline run inside it is keyed (opacity only, so the ellipsis still applies). */}
     <Tick k={motionKey} v={fade} className="">{text}</Tick>

@@ -99,7 +99,7 @@ import { SortDialog } from './SortDialog'
 import { createViewerControlResources, viewerControls, type ViewerControlResources, type ViewerControls } from './viewerControlsClient'
 import { streamControls, streamFilterPlaceholder } from './streamControls'
 import type { ControlSnapshot } from './controlsClient'
-import { cfText as cfWords, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, memoryNotice, messageNotice, noticeText, paintWords, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
+import { cfText as cfWords, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, mayWrap, memoryNotice, messageNotice, noticeText, paintWords, plain, selectionNotice, sizedNotice, type AxisLine, type PlainKey, type SheetLine, type SheetNotice } from './sheetWords'
 import { copySelection, copySessionBudget } from '../../xlsx/view/copy'
 import { controls as controlWords } from '../../i18n/en/controls'
 import { core } from '../../i18n/en/core'
@@ -355,6 +355,9 @@ export function statusQueryNotice(source: { queryNotice?: string; queryNoticeLev
   const notice = query?.id === announced ? null : query
   return source?.queryNoticeLevel === 'warning' ? { warnings: notice ? [notice] : [], announcement: null } : { warnings: [], announcement: notice }
 }
+/** A cell whose text holds words of the interface: in the language now, and in any other. */
+const inWords = (t: T<typeof sheetText>, words: SheetLine) => ({ text: words(t), words })
+const loadingCell = (t: T<typeof sheetText>) => inWords(t, (words) => words('sheet.loadingCells'))
 function loadFailureText(t: T<typeof sheetText>, detail: string, code?: string): string {
   return t(code === 'quota' || code === 'storage-error' ? 'sheet.loadFailedStorage' : 'sheet.loadFailed', { detail })
 }
@@ -4109,27 +4112,27 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 void pivotController.activate(activeIndex, target.pivot, target.button, grid, anchor)
                 return true
               } : undefined} warnings={[page && truncatedHits.has(page.hits) ? t('sheet.streamFindLimit', { n: FIND_MAX_HITS }) : '', resourceNotice, overflowNotice && memoryNotice(overflowNotice).line(t), findOverflowNotice && findOverflowNotice !== overflowNotice ? memoryNotice(findOverflowNotice).line(t) : '', assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? t('sheet.pictures', { n: assets.lease.refusedImages }) : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? t('sheet.chartsOff') : '', selectionIncomplete ? t('sheet.selectionPartial') : '', ...queried.warnings.map(notice => notice.line(t))].filter(Boolean)}
-                announcement={[sortPending ? t('sheet.sorting', { col: columnToLetters(sortPending.col) }) : '', assets?.sheetId !== activeSheetId ? t('sheet.loading') : '', noticeText(queried.announcement, t), noticeText(announcement, t)].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={t('sheet.gridNamed', { name: entry.sheet.name })}
+                announcement={[sortPending ? t('sheet.sorting', { col: columnToLetters(sortPending.col) }) : '', assets?.sheetId !== activeSheetId ? t('sheet.loading') : '', noticeText(queried.announcement, t), noticeText(announcement, t)].filter(Boolean).join(' ')} wrap={mayWrap(queried.announcement) || mayWrap(announcement)} inspection={inspection} profile={profile} label={t('sheet.gridNamed', { name: entry.sheet.name })}
               cellPresentation={stream ? streamCells ? at => {
                 // P10: the server's text, cached under the sheet's viewGen; 'Loading…' while it is asked (the paged string).
                 const text = streamCells.textAt(activeSheetId, streamViewGen, at)
-                return { text: text ?? (streamCells.pending(activeSheetId, streamViewGen, at) ? t('sheet.loadingCells') : '') }
+                return text === undefined && streamCells.pending(activeSheetId, streamViewGen, at) ? loadingCell(t) : { text: text ?? '' }
               } : undefined : at => {
                 const cell = cellAt(entry, at)
-                if (!cell && remote && !remote.store(activeSheetId).isKnown(at)) return { text: t('sheet.loadingCells') }
+                if (!cell && remote && !remote.store(activeSheetId).isKnown(at)) return loadingCell(t)
                 // The grid-facing text carries the reviewed CF descriptor so the
                 // accessible name includes it; presentCell itself stays plain for
                 // pivot text. No new tab stops: focus behavior is unchanged.
                 // Unstored blank cells resolve their descriptor from the scope.
-                let shown: { text: string; state?: 'error' }
+                let shown: { text: string; state?: 'error'; words?: SheetLine }
                 if (!cell) {
                   const blankDesc = liveCfScope?.describe(at.row, at.col)
-                  shown = { text: blankDesc ? cfWords(t, blankDesc.facts) : '' }
+                  shown = blankDesc ? inWords(t, (words) => cfWords(words, blankDesc.facts)) : { text: '' }
                 } else {
                   const presented = presentCell(cell, styleForCell(entry, cell))
                   const { description, ...rest } = presented
-                  if (rest.state === 'error') rest.text = t('sheet.valueNoMemory')
-                  shown = description === undefined ? rest : { ...rest, text: withCfDescription(rest.text, cfWords(t, description)) }
+                  const value: SheetLine = (words) => rest.state === 'error' ? words('sheet.valueNoMemory') : rest.text
+                  shown = description !== undefined ? { ...rest, ...inWords(t, (words) => withCfDescription(value(words), cfWords(words, description))) } : rest.state === 'error' ? { ...rest, ...inWords(t, value) } : rest
                 }
                 // Ruling S3-AM: a formula a pivot change left stale carries its mark and tooltip (resident only).
                 const why = activeStaleCells?.get(at.row * MAX_COLS + at.col)

@@ -7,7 +7,7 @@ import { GridSemantics, gridNavigationTransition } from '../src/components/xlsx/
 import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
 import { SheetTabs } from '../src/components/xlsx/SheetTabs'
 import InteractiveSheetDoc, { statusQueryNotice } from '../src/components/xlsx/InteractiveSheetDoc'
-import { noticeText, impossibleSizeNotice, keptSizeNotice, sizedNotice } from '../src/components/xlsx/sheetWords'
+import { cfText, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, mayWrap, messageNotice, noticeText, plain, refusalNotice, selectionNotice, sizedNotice, type SheetNotice } from '../src/components/xlsx/sheetWords'
 import { StreamWorkbook, streamShellDoc } from '../src/components/xlsx/streamWorkbook'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
 import { marked } from '../src/debug/marked'
@@ -204,6 +204,35 @@ describe('the status line', () => {
     expect(first.warnings[0]!.line(say(EN, sheet))).toBe(timeout)
     expect(statusQueryNotice({ queryNotice: timeout, queryNoticeLevel: 'warning' }, 'sheet.timeout')).toEqual({ warnings: [], announcement: null })
     expect(line(DE, <ViewerStatus records={records} countMode="body" warnings={first.warnings.map((n) => n.line(say(DE, sheet)))} />)).toMatch(/^Die Abfrage wurde nach 120 Sekunden abgebrochen/)
+  })
+
+  it('lets a refusal or a failure wrap, and keeps a cell and its value on one line', () => {
+    const style = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', height: 24 } as const
+    const shape = (notice: SheetNotice | string) => {
+      const ui = render(within(DE, <ViewerStatus records={records} style={style} announcement={noticeText(notice, say(DE, sheet))} wrap={mayWrap(notice)} />))
+      const { whiteSpace, height, minHeight } = ui.getByRole('status').style
+      cleanup()
+      return [whiteSpace, height, minHeight]
+    }
+    const at = { column: true, name: 'B' }
+    for (const notice of [keptSizeNotice(at, 'fitMemory'), impossibleSizeNotice(at, 0), messageNotice('Copy is too large. Select a smaller range.', 'resource-limit'), errorNotice(undefined, 'sheet.copyRetry'),
+      plain('sheet.copyFailed'), refusalNotice({ reason: 'merge', range: { r0: 0, r1: 1, c0: 0, c1: 1 } }), failureNotice({ kind: 'incomplete' } as never)]) expect(shape(notice), notice.id).toEqual(['normal', 'auto', '24px'])
+    expect(shape(selectionNotice({ kind: 'active', at: { cell: 'B2' } }, 'x'.repeat(200)))).toEqual(['nowrap', '24px', ''])
+    expect(shape('A pivot notice, English until its own stage')).toEqual(['nowrap', '24px', ''])
+  })
+
+  it('says a timeout once when a sort is refused for it', () => {
+    const queryNotice = 'Query timed out after 120 seconds. Retry or choose a smaller range.'
+    const refused = refusalNotice({ reason: 'resource-limit', message: queryNotice })
+    expect(statusQueryNotice({ queryNotice, queryNoticeLevel: 'warning' }, refused.id)).toEqual({ warnings: [], announcement: null })
+    expect(refused.line(say(EN, sheet))).toBe(`Operation refused: ${queryNotice}`)
+  })
+
+  it('a selected cell keeps its value and rewords its format', () => {
+    const notice = selectionNotice({ kind: 'active', at: { cell: 'B2' } }, (t) => `5; ${cfText(t, { kind: 'visual', bar: 72 } as never)}`)
+    expect(notice.line(say(DE, sheet))).toContain('Datenbalken')
+    expect(notice.line(say(JA, sheet))).toContain('データ バー')
+    expect(notice.line(say(JA, sheet))).not.toContain('Datenbalken')
   })
 
   it('counts records as each language writes them', () => {

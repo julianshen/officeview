@@ -13,7 +13,7 @@ import { GridHeaders, GridRowHeader, GRID_HEADER_SIZE, cellSelected, gridHeaderB
 import { ViewerStatus, type ViewerStatusProps, type HiddenCellInspection } from './ViewerStatus'
 import { sheet } from '../../i18n/en/sheet'
 import { useText } from '../../i18n/react'
-import { cellText, errorNotice, extendedNotice, noticeText, plain, selectionNotice, type Announce, type SheetNotice } from './sheetWords'
+import { cellText, errorNotice, extendedNotice, mayWrap, noticeText, plain, selectionNotice, type Announce, type CellWords, type SheetLine, type SheetNotice } from './sheetWords'
 import { useControlMedia } from './controlMedia'
 import { ResizeHandles, type ResizeRequest } from './sheetResize'
 import { RESIZE_KEY_STEP } from '../../xlsx/view/axisSizes'
@@ -30,7 +30,8 @@ const GRID_FOCUS_RING = "ov:focus-visible:outline-none ov:focus-visible:after:co
  * cell's control and its key, announced in the cell's description (a pivot button, Ruling S3-J). `stale`: the cell's
  * value may be out of date (a formula reading a changed pivot, Ruling S3-AM): a subtle corner mark with this text as
  * its tooltip, and the same text in the cell's description for assistive technology. */
-export interface GridCellPresentation { text: string; state?: 'loading' | 'error' | 'unavailable'; expanded?: boolean; control?: string; stale?: string }
+export interface GridCellPresentation { text: string; state?: 'loading' | 'error' | 'unavailable'; expanded?: boolean; control?: string; stale?: string; /** The same text in any language, when it holds words of the interface. */ words?: SheetLine }
+const spoken = (cell: GridCellPresentation | undefined) => cell?.words ?? cell?.text
 const CELL_STATE = { loading: 'sheet.isLoading', error: 'sheet.isError', unavailable: 'sheet.isUnavailable' } as const
 /** The stale-value corner mark's size, CSS px (Excel's own cell indicators are about this size). */
 const STALE_MARK_PX = 7
@@ -53,6 +54,8 @@ export interface GridSemanticsProps {
   onChange: (transition: GridTransition) => void
   cellPresentation?: (at: SourceCell) => GridCellPresentation
   announcement?: string
+  /** The announcement is shown whole (`mayWrap`). */
+  wrap?: boolean
   /** Status warnings, typed at their source; they lead the status line (ViewerStatus `warnings`). */
   warnings?: readonly string[]
   popup?: GridPopup
@@ -112,13 +115,13 @@ export function gridNavigationTransition(props: GridSemanticsProps, key: Navigat
   const result = navigateKey(props.window, { metrics: props.projection, viewport: props.viewport, view: { ...props.view, selection } }, key, selection.active, options)
   if (result.kind !== 'visible') return { window: result.window, selection, announcement: plain('sheet.noRecords') }
   const next = selectCell(selection, props.projection, result.target, { extend: options.extend })
-  return { window: result.window, selection: next, announcement: targetAnnouncement(props.projection, next, result.target, props.cellPresentation?.(result.target).text, options.extend) }
+  return { window: result.window, selection: next, announcement: targetAnnouncement(props.projection, next, result.target, spoken(props.cellPresentation?.(result.target)), options.extend) }
 }
 /** The active-cell announcement; an extension also names what is selected
  * (spec §9.2: the live region reports selection truthfully), from the gesture
  * kind: "selected B2:C3" for cells, "selected columns A:C" for a column-header
  * extension, "selected rows 3:5" for rows, plus any additional (Ctrl) ranges. */
-function targetAnnouncement(projection: ProjectedSheetMetrics, selection: GridSelection, target: SourceCell, text: string | undefined, extend?: boolean): SheetNotice {
+function targetAnnouncement(projection: ProjectedSheetMetrics, selection: GridSelection, target: SourceCell, text: CellWords | undefined, extend?: boolean): SheetNotice {
   const at = cellPlace(projection, target), base = selectionNotice({ kind: 'active', at }, text)
   const anchor = selection.gesture?.anchor ?? selection.anchor
   if (!extend || !anchor) return base
@@ -397,7 +400,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
   // Stale-value marks of the rendered cells (Ruling S3-AM), collected while the rows render and drawn above them.
   const staleMarks: ReactNode[] = []
   const status = [props.announcement, current.announcement && selectionNotice(current.announcement).line(t), noticeText(notice, t), coarse || subDetail ? t('sheet.zoomForDetail') : ''].filter(Boolean).join(' ')
-  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, warnings: props.warnings, inspection: props.inspection ?? props.status?.inspection }
+  const statusProps = { ...props.status, motionKey: sheetId, records: props.status?.records ?? recordCounts(projection, props.body), announcement: status, warnings: props.warnings, wrap: props.wrap || mayWrap(notice), inspection: props.inspection ?? props.status?.inspection }
   return <div ref={wrapperRef} onKeyDown={keyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setControlMode(false) }} style={props.fill ? { position: 'absolute', inset: 0 } : { position: 'relative', width: viewport.width + gutter, height: viewport.height + headerHeight + (props.statusSlot === undefined ? STATUS_BAR_HEIGHT : 0) }}>
     <div ref={gridRef} role="grid" aria-label={props.label ?? t('sheet.grid')} aria-busy={props.pendingSortColumn != null ? true : undefined} aria-rowcount={MAX_ROWS + 1} aria-colcount={MAX_COLS + 1}
       aria-multiselectable={selectable ? 'true' : undefined} aria-activedescendant={active ? `${prefix}-cell-${cellId(active.row, active.col)}` : undefined}
@@ -419,7 +422,7 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
         event.currentTarget.focus()
         publish(() => {
           const next = selectCell(selection, projection, target, { extend: event.shiftKey, toggle: event.ctrlKey || event.metaKey })
-          return { selection: next, window: scroll, announcement: targetAnnouncement(projection, next, target, props.cellPresentation?.(target).text, event.shiftKey) }
+          return { selection: next, window: scroll, announcement: targetAnnouncement(projection, next, target, spoken(props.cellPresentation?.(target)), event.shiftKey) }
         })
       }} style={{ position: 'relative', width: '100%', height: viewport.height + headerHeight, overflow: 'hidden' }}>
       <div aria-hidden="true" style={{ position: 'absolute', left: gutter, top: headerHeight, width: viewport.width, height: viewport.height }}>{props.children}</div>
