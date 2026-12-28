@@ -396,6 +396,15 @@ describe('headers, tabs, Go To and the grid', () => {
     expect(say5(more, 'ArrowRight')).toMatch(/ sowie 1 weiterer Bereich$/)
   })
 
+  it('a cell reached by the keyboard is reworded in the next language, with what its format says', () => {
+    const words = (t: Parameters<SheetNotice['line']>[0]) => `10; ${cfText(t, { kind: 'visual', bar: 72 } as never)}`
+    const props = gridFixture({ cellPresentation: () => ({ text: words(say(DE, sheet)), words }) })
+    const notice = gridNavigationTransition(props, 'ArrowRight').announcement
+    expect(noticeText(notice, say(DE, sheet))).toContain('Datenbalken')
+    expect(noticeText(notice, say(JA, sheet))).toContain('データ バー')
+    expect(noticeText(notice, say(JA, sheet))).not.toContain('Datenbalken')
+  })
+
   it('the grid and its cells have no language, and cell text is as it is', () => {
     const cellPresentation = () => ({ text: '売上高' })
     const texts = (source: TextSource) => { const ui = render(within(source, <GridSemantics {...gridFixture({ cellPresentation })} />)); return { ui, cells: [...ui.container.querySelectorAll('[role=gridcell]')] } }

@@ -50,7 +50,7 @@ const VALUES = {
   'sheet.loadFailedStorage': { detail: 'technical message' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'controls.chartWhyOther'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'controls.chartWhyOther'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
@@ -108,6 +108,7 @@ const MEANING: Record<Technical, string> = {
   'sheet.manyValues': 'Too many values are selected for this viewing mode.',
   'sheet.selectionLarge': 'The selection is too large for this viewing mode.',
   'sheet.noTypedFilter': 'This filter is not available in this viewing mode.',
+  'sheet.ruleAll': 'Filtered by values. (Which values is not known here.)',
   'sheet.pickCell': 'Select a cell inside the data.',
   'sheet.badRange': 'This range cannot be used. Choose another range.',
   'sheet.badRule': 'This sort or filter cannot be used. Check the settings.',
