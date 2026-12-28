@@ -24,6 +24,9 @@ column has one.
 | document | 文档 | 文件 | | ドキュメント | 문서 | Dokument | documento |
 | page | 页面 | 頁面 | | ページ | 페이지 | Seite | página |
 | file | 文件 | 檔案 | | ファイル | 파일 | Datei | archivo |
+| thumbnail | 缩略图 | 縮圖 | | サムネイル | 축소판 그림 | Miniatur | miniatura |
+| word (in a word count) | 字 | 字 | | 単語 | 단어 | Wort | palabra |
+| option | 选项 | 選項 | | オプション | 옵션 | Option | opción |
 | image | 图像 | 影像 | 圖像 | 画像 | 이미지 | Bild | imagen |
 | viewer | 查看器 | 檢視器 | | ビューアー | 뷰어 | Ansicht | visor |
 | toolbar | 工具栏 | 工具列 | | ツール バー | 도구 모음 | Symbolleiste | barra de herramientas |
@@ -119,6 +122,8 @@ column has one.
 | next | 下一张 | 下一張 | | 次へ | 다음 | Weiter | siguiente |
 | previous | 上一张 | 上一張 | | 前へ | 이전 | Zurück | anterior |
 | present (the button) | 放映 | 放映 | | スライド ショー | 슬라이드 쇼 | Präsentieren | presentar |
+| from beginning | 从头开始 | 從首張投影片 | | 最初から | 처음부터 | Von Beginn an | desde el principio |
+| from current slide | 从当前幻灯片开始 | 從目前投影片 | | 現在のスライドから | 현재 슬라이드부터 | Ab aktueller Folie | desde la diapositiva actual |
 | end show | 结束放映 | 結束放映 | | スライド ショーの終了 | 쇼 마침 | Präsentation beenden | finalizar presentación |
 
 ## Accents

@@ -39,7 +39,7 @@ export function extensionOf(name: string | undefined): string | null {
 export function ExtensionTag({ name, kind }: { name?: string; kind: DocumentKind }): ReactElement {
   const t = useText(controls), tag = useContext(TextContext)?.tag, extension = extensionOf(name)
   return (
-    <span data-testid="officeview-extension" lang={extension ? undefined : tag} className="ov:shrink-0 ov:rounded-item ov:border ov:border-border ov:bg-surface ov:px-1.5 ov:py-0.5 ov:text-xs ov:text-muted ov:font-(family-name:--ov-font-mono) ov:whitespace-nowrap ov:select-none">
+    <span data-testid="officeview-extension" lang={extension ? tag && '' : tag} className="ov:shrink-0 ov:rounded-item ov:border ov:border-border ov:bg-surface ov:px-1.5 ov:py-0.5 ov:text-xs ov:text-muted ov:font-(family-name:--ov-font-mono) ov:whitespace-nowrap ov:select-none">
       {extension ?? t(KIND_TAG[kind])}
     </span>
   )

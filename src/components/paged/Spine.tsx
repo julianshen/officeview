@@ -6,7 +6,9 @@
  * is a canvas: like the pages, it puts no document text in the DOM.
  * Lazy-only, with the rest of the paged chrome.
  */
-import { useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
+import { paged } from '../../i18n/en/paged'
+import { TextContext, useText } from '../../i18n/react'
 import type { Paintable } from '../../render/paint'
 import { focusRing } from '../ui/kit'
 import type { PagedKind } from './PagedStatus'
@@ -33,9 +35,10 @@ export interface SpineProps {
   onEscape?(): void
 }
 
-/** The page list each thumbnail was last painted from: a canvas React reuses for another document, or for the same
- * pages repainted (a watermark), is painted again. */
-const paintedFrom = new WeakMap<HTMLCanvasElement, readonly Paintable[]>()
+/** What each thumbnail was last painted from: a canvas React reuses for another document, or for the same pages
+ * repainted (a watermark), is painted again. So is a page whose interface text changed (a sheet too large to draw). */
+const paintedFrom = new WeakMap<HTMLCanvasElement, { pages: readonly Paintable[]; said?: string }>()
+const wordsOf = (page?: Paintable) => page?.words?.().join()
 
 type Idle = (cb: () => void) => void
 const idle = (view: Window | null): Idle => (cb) => {
@@ -45,7 +48,8 @@ const idle = (view: Window | null): Idle => (cb) => {
 
 export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }: SpineProps): ReactElement {
   const root = useRef<HTMLElement | null>(null)
-  const unit = kind === 'slides' ? 'Slide' : 'Page'
+  const t = useText(paged), tag = useContext(TextContext)?.tag, slides = kind === 'slides'
+  const said = pages.map(wordsOf).join('')
 
   // Paint thumbnails as they come into the spine's view, one per idle slice.
   useEffect(() => {
@@ -56,10 +60,12 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
     const queue: HTMLCanvasElement[] = []
     let alive = true, running = false
     const later = idle(view)
+    const pageOf = (canvas: HTMLCanvasElement) => pages[Number(canvas.dataset.spineIndex)]
+    const isPainted = (canvas: HTMLCanvasElement) => { const from = paintedFrom.get(canvas); return from?.pages === pages && from.said === wordsOf(pageOf(canvas)) }
     const paintOne = (canvas: HTMLCanvasElement) => {
-      const page = pages[Number(canvas.dataset.spineIndex)]
-      if (!page || paintedFrom.get(canvas) === pages) return
-      paintedFrom.set(canvas, pages)
+      const page = pageOf(canvas)
+      if (!page || isPainted(canvas)) return
+      paintedFrom.set(canvas, { pages, said: wordsOf(page) })
       const dpr = Math.min(MAX_DPR, view?.devicePixelRatio || 1)
       const k = THUMB * dpr / page.spec.widthPx
       canvas.width = Math.max(1, Math.round(page.spec.widthPx * k))
@@ -82,7 +88,7 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
       if (queue.length) { running = true; later(pump) }
     }
     const want = (canvas: HTMLCanvasElement) => {
-      if (paintedFrom.get(canvas) === pages || queue.includes(canvas)) return
+      if (isPainted(canvas) || queue.includes(canvas)) return
       queue.push(canvas)
       if (!running) { running = true; later(pump) }
     }
@@ -90,7 +96,7 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
     const io = new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) want(e.target as HTMLCanvasElement) }, { root: el, rootMargin: '200px 0px' })
     canvases.forEach((c) => io.observe(c))
     return () => { alive = false; io.disconnect() }
-  }, [pages])
+  }, [pages, said])
 
   // Keep the current thumbnail in the spine's own view (never scrollIntoView: that could scroll the host page).
   useLayoutEffect(() => {
@@ -105,7 +111,7 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
   return (
     <nav
       ref={root}
-      aria-label={kind === 'slides' ? 'Slides' : 'Pages'}
+      aria-label={slides ? t('paged.slides') : t('paged.pages')}
       data-officeview-ui="spine"
       data-officeview-chrome=""
       data-overlay={overlay ? '' : undefined}
@@ -123,13 +129,15 @@ export function Spine({ pages, kind, current, onGo, overlay = false, onEscape }:
       style={{ width: SPINE_WIDTH }}
       className={`ov:box-border ov:flex ov:flex-col ov:gap-1 ov:p-3 ov:overflow-y-auto ov:text-text ov:border-r ov:border-border ${overlay ? 'ov:absolute ov:left-0 ov:top-0 ov:bottom-0 ov:z-6 ov:bg-surface ov:shadow-popover' : 'ov:relative ov:shrink-0 ov:bg-backdrop'}`}
     >
-      <div aria-hidden="true" className="ov:px-1 ov:pb-2 ov:text-sm ov:font-semibold ov:text-text ov:select-none">{kind === 'slides' ? 'Slides' : 'Pages'}</div>
+      <div aria-hidden="true" lang={tag} className="ov:px-1 ov:pb-2 ov:text-sm ov:font-semibold ov:text-text ov:select-none">{slides ? t('paged.slides') : t('paged.pages')}</div>
       {pages.map((page, i) => {
-        const here = i + 1 === current
+        const here = i + 1 === current, label = slides ? t('paged.slide', { n: i + 1 }) : t('paged.page', { n: i + 1 })
         return (
-          <button key={i} type="button" data-spine-item="" aria-label={`${unit} ${i + 1}`} aria-current={here ? 'page' : undefined} onClick={() => onGo(i)} className={ITEM}>
+          <button key={i} type="button" data-spine-item="" aria-label={tag ? undefined : label} aria-current={here ? 'page' : undefined} onClick={() => onGo(i)} className={ITEM}>
             <canvas data-spine-index={i} aria-hidden="true" className={here ? PAPER_CURRENT : PAPER}
               style={{ width: THUMB, height: Math.round(THUMB * page.spec.heightPx / page.spec.widthPx), background: '#fff' }} />
+            {/* The language goes on the label alone: on the button it would change how the canvas draws. */}
+            {tag && <span lang={tag} className="ov:sr-only">{label}</span>}
             <span aria-hidden="true">{i + 1}</span>
           </button>
         )

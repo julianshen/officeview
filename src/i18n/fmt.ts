@@ -4,7 +4,9 @@ import type { Fmt } from './types'
 type ListFormat = new (locale: string) => { format(items: readonly string[]): string }
 
 export function fmt(locale: string): Fmt {
-  const num = (n: number, o?: Intl.NumberFormatOptions) => new Intl.NumberFormat(locale, o).format(n)
+  // Kept, because a long document's thumbnails each write a number.
+  let plain: Intl.NumberFormat | undefined
+  const num = (n: number, o?: Intl.NumberFormatOptions) => (o ? new Intl.NumberFormat(locale, o) : plain ??= new Intl.NumberFormat(locale)).format(n)
   return {
     num,
     percent: (n) => num(n, { style: 'percent' }),

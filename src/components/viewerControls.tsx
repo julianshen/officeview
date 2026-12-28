@@ -110,11 +110,11 @@ export function ZoomControls({
   onReset: () => void
   atFit: boolean
 }): ReactElement {
-  const t = useText(controls), tag = useContext(TextContext)?.tag
+  const t = useText(controls), said = useContext(TextContext)
   return (
     <div
       role="group"
-      lang={tag}
+      lang={said?.tag}
       aria-label={t('controls.zoom')}
       data-testid="officeview-zoom-controls"
       data-officeview-chrome=""
@@ -128,7 +128,7 @@ export function ZoomControls({
         aria-label={t('controls.zoomReset')}
         className={ZOOM_READOUT}
       >
-        <Tick k={Math.round(zoom * 100)}>{Math.round(zoom * 100)}%</Tick>
+        <Tick k={Math.round(zoom * 100)}>{said?.f.percent(zoom)}</Tick>
       </button>
       <button type="button" onClick={onIn} aria-label={t('controls.zoomIn')} className={ZOOM_BUTTON}><Icon icon={Plus} name="plus" size={16} /></button>
     </div>

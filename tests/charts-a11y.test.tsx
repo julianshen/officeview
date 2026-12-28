@@ -380,7 +380,7 @@ describe('A7 review round 2 (R1, R2, R3, M1)', () => {
     expect(refused[0].charts).toEqual([expect.objectContaining({ notice: true })])
     expect(refused[0].chartTotal).toBeUndefined()
     const { PageCharts } = await import('../src/components/paged/PageCharts')
-    const view = render(<PageCharts pages={refused} unit="Page" selectable={false} />)
+    const view = render(<PageCharts pages={refused} kind="document" selectable={false} />)
     expect(view.getByRole('list', { name: 'Charts on page 1' })).toBeTruthy()
     expect(view.getByRole('note').getAttribute('aria-label')).toBe('Chart descriptions for this page could not be kept in memory.')
     view.unmount()

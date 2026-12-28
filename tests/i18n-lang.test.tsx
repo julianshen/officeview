@@ -5,6 +5,7 @@ import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficePackage } from '../src/core/zip'
 import { asVariant } from '../src/testdata/macro-fixtures'
 import { buildDocx, buildPptx, buildXlsx } from '../src/testdata/ooxml-builders'
+import { mockViewerLayout } from './helpers/paged-viewer'
 import { fixture } from './helpers/vba-fixture'
 
 afterEach(cleanup)
@@ -63,5 +64,19 @@ describe('the document', () => {
     const without = await languages()
     expect(new Set(without)).toEqual(new Set(['fr']))
     expect(await languages('ja')).toEqual(without)
+  }, 40_000)
+
+  it('of a deck keeps the language around it in its thumbnails too', async () => {
+    const restore = mockViewerLayout({ width: 1400, height: 800 })
+    try {
+      const doc = await detectAndParse(await OfficePackage.load(await buildPptx([{ paragraphs: [] }])))
+      const ui = render(<div lang="fr"><OfficeDoc document={doc} locale="ja" /></div>)
+      const thumbnails = await waitFor(() => {
+        const found = [...ui.container.querySelectorAll('canvas[data-spine-index]')]
+        expect(found.length).toBe(1)
+        return found
+      }, { timeout: 15_000 })
+      expect(thumbnails.map((c) => c.closest('[lang]')!.getAttribute('lang'))).toEqual(['fr'])
+    } finally { restore() }
   }, 40_000)
 })

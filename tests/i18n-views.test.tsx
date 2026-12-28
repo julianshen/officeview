@@ -1,6 +1,11 @@
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useRef, type ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PageCharts } from '../src/components/paged/PageCharts'
+import { PagedStatus, type PagedKind } from '../src/components/paged/PagedStatus'
+import { PagedToolbar, type PagedToolbarProps } from '../src/components/paged/PagedToolbar'
+import { Spine } from '../src/components/paged/Spine'
+import { showLoader } from '../src/components/present'
 import { AppearanceMenu } from '../src/components/ui/appearance'
 import { ExtensionTag, ViewOnly, type DocumentKind } from '../src/components/ui/chrome'
 import { useTooltips } from '../src/components/ui/tooltip'
@@ -14,6 +19,7 @@ import ja from '../src/i18n/locales/ja'
 import { TextContext } from '../src/i18n/react'
 import { EN } from '../src/i18n/say'
 import type { Fmt, TextSource, ViewerMessages } from '../src/i18n/types'
+import type { Paintable } from '../src/render/paint'
 import { ACCENTS } from '../src/styles/tokens'
 import { SAMPLES } from './helpers/i18n-samples'
 import { unmarked } from './helpers/unmarked'
@@ -95,9 +101,9 @@ describe('controls shared by every view', () => {
     const { container } = show(<><ZoomControls zoom={1.25} onIn={nothing} onOut={nothing} onReset={nothing} atFit={false} /><ViewOnly />{kinds.map((kind) => <ExtensionTag key={kind} kind={kind} />)}</>)
     expect(unmarked(container)).toEqual([])
   })
-  it('a file extension is the file\'s own, and has no language', () => {
+  it('a file extension is the file\'s own, and its language is unknown', () => {
     const { container } = show(<><ExtensionTag name="Report.docx" kind="document" /><ExtensionTag kind="document" /></>, inLocale('de', de))
-    expect([...container.children].map((el) => [el.textContent, el.getAttribute('lang')])).toEqual([['.docx', null], [de['controls.kindDocument'], 'de']])
+    expect([...container.children].map((el) => [el.textContent, el.getAttribute('lang')])).toEqual([['.docx', ''], [de['controls.kindDocument'], 'de']])
   })
 
   const look = { theme: 'light', accent: 'custom', customAccent: '#ffd400', locked: { mode: false, accent: false } } as const
@@ -158,5 +164,127 @@ describe('controls shared by every view', () => {
       })
       expect(languages).toEqual(['de', '', null])
     } finally { vi.useRealTimers() }
+  })
+})
+
+describe('the zoom', () => {
+  it('is a percentage as the language writes it', () => {
+    const readout = (source: TextSource) => {
+      const { getByTestId } = show(<ZoomControls zoom={1.2} onIn={nothing} onOut={nothing} onReset={nothing} atFit={false} />, source)
+      const text = getByTestId('officeview-zoom-controls').textContent
+      cleanup()
+      return text
+    }
+    expect([EN, inLocale('ja', ja), inLocale('de', de)].map(readout)).toEqual(['120%', '120%', '120\u00a0%'])
+  })
+})
+
+describe('Word and PowerPoint pages', () => {
+  const OF_FILE = '[data-testid=officeview-title], [data-testid=officeview-extension]'
+  const GERMAN = inLocale('de', de), JAPANESE = inLocale('ja', ja)
+  const bar = (p: Partial<PagedToolbarProps> = {}) => (
+    <PagedToolbar title="報告.docx" kind="document" current={3} total={10} onPrev={nothing} onNext={nothing} zoom={1.2} onZoomIn={nothing} onZoomOut={nothing}
+      onZoomTo={nothing} maxZoom={4} onResetZoom={nothing} onFit={nothing} fitActive onCopy={nothing} copyEnabled copyState="idle" onPrint={nothing}
+      spine={{ pressed: true, onToggle: nothing }} compact={false} wide showSearch showZoom focusSearchRequest={0} onEscapeToDocument={nothing} {...p} />
+  )
+  const deck = { kind: 'slides', present: { start: nothing } } as const
+  const control = (ui: { container: HTMLElement }, name: string) => ui.container.querySelector<HTMLElement>(`[data-ov-control="${name}"]`)!
+  const stubShow = () => { vi.spyOn(showLoader, 'load').mockResolvedValue({ prepareScreens: nothing } as never) }
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('a Word page and a deck show only marked text, compact and regular', () => {
+    stubShow()
+    for (const kind of [{}, deck, { kind: 'sheet-pages' }] as const) for (const compact of [false, true]) {
+      for (const state of [{}, { copyState: 'done' }, { copyState: 'failed' }, { current: 1, total: 0 }] as const) {
+        const ui = show(bar({ ...kind, compact, ...state }))
+        for (const menu of ['more', 'present-more']) if (control(ui, menu)) fireEvent.click(control(ui, menu))
+        expect(ui.queryAllByRole('menuitem').length > 0, JSON.stringify({ kind, compact })).toBe(compact || 'present' in kind)
+        expect(unmarked(ui.container, OF_FILE), JSON.stringify({ kind, compact, state })).toEqual([])
+        cleanup()
+      }
+    }
+  })
+  it('the status line shows only marked text', () => {
+    for (const kind of ['document', 'slides', 'sheet-pages'] as const) for (const [total, words] of [[0, null], [10, 1234]] as const)
+      expect(unmarked(show(<PagedStatus kind={kind} current={3} total={total} words={words} />).container)).toEqual([])
+  })
+  it('1,234 words in English and 1.234 Wörter in German', () => {
+    const words = (n: number | null, source: TextSource) => {
+      const text = show(<PagedStatus kind="document" current={3} total={10} words={n} />, source).getByTestId('officeview-status').textContent
+      cleanup()
+      return text
+    }
+    expect([1234, 1, null].map((n) => words(n, EN))).toEqual(['Page 3 of 10 · 1,234 words', 'Page 3 of 10 · 1 words', 'Page 3 of 10 · — words'])
+    expect([1234, 1, null].map((n) => words(n, GERMAN))).toEqual(['Seite 3 von 10 · 1.234 Wörter', 'Seite 3 von 10 · 1 Wort', 'Seite 3 von 10 · — Wörter'])
+  })
+
+  it.each([['Present', false, 'present-more'], ['More', true, 'more']])('a language change keeps the open %s menu and its focused item', (_, compact, menu) => {
+    stubShow()
+    const at = (source: TextSource) => <TextContext.Provider value={source}>{bar({ ...deck, compact })}</TextContext.Provider>
+    const ui = render(at(GERMAN))
+    fireEvent.click(control(ui, menu))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    const item = document.activeElement!
+    expect([item.getAttribute('role'), item.textContent]).toEqual(['menuitem', de['paged.fromCurrent']])
+    ui.rerender(at(JAPANESE))
+    expect(document.activeElement).toBe(item)
+    expect(item.textContent).toBe(ja['paged.fromCurrent'])
+    expect(ui.getByRole('menu')).toBeTruthy()
+  })
+
+  it('the title is marked as unknown language, and has no lang without a locale', () => {
+    const ui = show(bar(), GERMAN)
+    expect(ui.getByRole('toolbar').getAttribute('lang')).toBe('de')
+    expect([ui.getByTestId('officeview-title'), ui.getByTestId('officeview-extension')].map((el) => el.getAttribute('lang'))).toEqual(['', ''])
+    cleanup()
+    const all = <>{bar({ ...deck })}<PagedStatus kind="document" current={1} total={2} words={3} /></>
+    expect(show(all, EN).container.querySelector('[lang]')).toBeNull()
+    cleanup()
+    expect(show(<PagedStatus kind="document" current={1} total={2} words={3} />, GERMAN).getByTestId('officeview-status').getAttribute('lang')).toBe('de')
+  })
+
+  const page = (over: Partial<Paintable> = {}): Paintable => ({ spec: { widthPx: 800, heightPx: 1000 } as Paintable['spec'], paint: vi.fn(), ...over })
+  const spine = (pages: Paintable[], kind: PagedKind = 'document') => <Spine pages={pages} kind={kind} current={1} onGo={nothing} />
+  it('thumbnail labels are in the language, and no canvas gets a new lang', () => {
+    const ui = show(<div lang="fr">{spine([page(), page()])}</div>, GERMAN)
+    expect(ui.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([null, null])
+    expect(['Seite 1', 'Seite 2'].map((name) => ui.getByRole('button', { name }).querySelector('[lang]')!.getAttribute('lang'))).toEqual(['de', 'de'])
+    expect(ui.getByRole('navigation', { name: 'Seiten' }).firstElementChild!.getAttribute('lang')).toBe('de')
+    expect([...ui.container.querySelectorAll('canvas')].map((c) => c.closest('[lang]')!.getAttribute('lang'))).toEqual(['fr', 'fr'])
+    cleanup()
+    for (const kind of ['document', 'slides'] as const) { expect(unmarked(show(spine([page()], kind)).container)).toEqual([]); cleanup() }
+    const plain = show(spine([page()]), EN)
+    expect(plain.getByRole('button').getAttribute('aria-label')).toBe('Page 1')
+    expect(plain.container.querySelector('[lang]')).toBeNull()
+    expect(plain.getByRole('button').textContent).toBe('1')
+  })
+  it('a sheet-too-large thumbnail is painted again after a language change', async () => {
+    let said = 'too large'
+    const refusal = page({ words: () => [said] }), other = page(), pages = [refusal, other]
+    const at = (source: TextSource) => <TextContext.Provider value={source}>{spine(pages, 'sheet-pages')}</TextContext.Provider>
+    const painted = () => [refusal, other].map((p) => (p.paint as ReturnType<typeof vi.fn>).mock.calls.length)
+    const ui = render(at(EN))
+    await waitFor(() => expect(painted()).toEqual([1, 1]))
+    said = 'zu groß'
+    ui.rerender(at(GERMAN))
+    await waitFor(() => expect(painted()).toEqual([2, 1]))
+  })
+
+  const chart = (description: string, over = {}) => ({ description, ...over }) as NonNullable<Paintable['charts']>[number]
+  const charts = [page(), page({ charts: [chart('Column chart, 2 series'), chart('Pie chart')], chartTotal: 12 }), page({ charts: [chart('Line chart')] }), page({ charts: [chart('Not kept', { notice: true })] })]
+  it('chart descriptions are marked English, and their list has the language', () => {
+    const ui = show(<PageCharts pages={charts} kind="document" selectable />, GERMAN)
+    expect(ui.getAllByRole('list').map((l) => [l.getAttribute('aria-label'), l.getAttribute('lang')]))
+      .toEqual([['Diagramme auf Seite 2 (12)', 'de'], ['Diagramme auf Seite 3 (1)', 'de'], ['Diagramme auf Seite 4', 'de']])
+    expect([...ui.container.querySelectorAll('li')].map((l) => l.getAttribute('lang'))).toEqual(['en', 'en', 'en', 'en'])
+    cleanup()
+    for (const [kind, name] of [['document', 'page'], ['slides', 'slide'], ['sheet-pages', 'sheet']] as const) {
+      expect(unmarked(show(<PageCharts pages={charts} kind={kind} selectable />).container, 'li')).toEqual([])
+      cleanup()
+      const plain = show(<PageCharts pages={charts} kind={kind} selectable />, EN)
+      expect(plain.getAllByRole('list').map((l) => l.getAttribute('aria-label'))).toEqual([`Charts on ${name} 2 (12)`, `Charts on ${name} 3 (1)`, `Charts on ${name} 4`])
+      expect(plain.container.querySelector('[lang]')).toBeNull()
+      cleanup()
+    }
   })
 })
