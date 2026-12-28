@@ -6,7 +6,7 @@ import { LIMIT, ParamMode, Tag } from './syntax'
 import { Kind, numberKind, Scalars } from './scalars'
 import { LocalArrays } from './arrays'
 import { InputOp } from './rangeInputs'
-import { CollectionOp, LOCALS, Program, STACK, STRIDE, Transfer } from './program'
+import { ArrayOp, CollectionOp, LOCALS, Program, STACK, STRIDE, Transfer } from './program'
 
 export interface Effects {
   message(text: string, t: number): void
@@ -69,6 +69,8 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
     procedures[frame] = proc
     destinations[frame] = args
     loops[frame] = modes[frame] = handling[frame] = 0
+    // An error may have unwound this frame mid-expression.
+    savedSp[frame] = resumes[frame] = 0
     base = (frame + 1) * STRIDE
     if (s.c[proc]) initialize(proc)
     for (let a = s.b[proc]; a; a = s.next[a], actual = s.next[actual]) {
@@ -367,8 +369,10 @@ export function interpret(program: Program, values: Scalars, entry: number, argc
             case CollectionOp.Remove: collections.remove(owner, sp, token); break
             default: s.fail('Unsupported', 'collection operation', token)
           }
-        } else if (program.array[id]) target = arrays.operation(frame, id, sp, token)
-        else if (program.member[id]) effects.member(id, program.member[id], sp, base)
+        } else if (program.array[id]) {
+          if (s.flags[id] === ArrayOp.Write) change(program.array[id], token)
+          target = arrays.operation(frame, id, sp, token)
+        } else if (program.member[id]) effects.member(id, program.member[id], sp, base)
         else if (program.slot[id]) values.copy(sp, local(program.slot[id]), token)
         else if (kind === Tag.Call && s.flags[id])
           values.put(sp, Kind.Boolean, Number(values.type[local(s.flags[id])] === Kind.Missing), token)
