@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Review and recalculate visible SUBTOTAL formulas and their dependents while a procedure filter is active. Clearing the filter restores the previous formula results and keeps procedure edits.
+
 - Excel procedures can use `WorksheetFunction.Subtotal` to sum, count, average or find the minimum and maximum of a visible data column.
 
 - Added an offline comparison of 37 isolated worker cases with macro-free Excel worksheet controls covering row order, visibility, lookup, rounding and conversion.

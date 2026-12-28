@@ -49,6 +49,7 @@ Four date analogues are reported separately.
 [V17](../../../validation/vba-native/2026-12-28/V17.md) supports sorting, filtering and editing visible rows in a fixed table.
 [V18](../../../validation/vba-native/2026-12-28/V18.md) records 37 macro-free Excel controls alongside worker results. Native VBA comparisons remain pending.
 [V19](../../../validation/vba-native/2026-12-28/V19.md) adds visible-column subtotals to procedures and compares them with a filtered Excel worksheet.
+[V20](../../../validation/vba-native/2026-12-28/V20.md) adds separately confirmed formula recalculation over visible rows.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

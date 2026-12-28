@@ -109,7 +109,9 @@ const batch = buildVbaCase({
 const tableRows = buildVbaCase({
   ...VBA_CASES.find(item => item.id === 'B16-ordinary')!,
   entry: 'ArrangeTable', target: { button: 'Arrange orders' },
-  input: { A1: 'Amount', B1: 'Posted', A2: 5, B2: 10, A3: 8, B3: 20, A4: 5, B4: 30 }, formulas: {},
+  input: { A1: 'Amount', B1: 'Posted', A2: 5, B2: 10, A3: 8, B3: 20, A4: 5, B4: 30,
+    D1: -1, E1: -2, F1: -3, G1: -4 },
+  formulas: { D1: 'SUBTOTAL(109,Orders[Posted])', E1: 'D1*2', F1: 'SUBTOTAL(1,B2:B4)', G1: 'D1/0' },
   source: [
     'Sub ArrangeTable()', 'Dim cell As Range', 'Dim data As Range',
     'Set data = ActiveSheet.ListObjects("Orders").Range',

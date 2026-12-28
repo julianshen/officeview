@@ -6,7 +6,7 @@ import { projectReader } from '../src/core/vba/access'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
 import { dispatchOnce } from '../src/worker/vba/host'
-import { BATCH, Wire, type Value } from '../src/worker/vba/wire'
+import { BATCH, DEPENDENT, Wire, type Value } from '../src/worker/vba/wire'
 import { businessWorkbook } from './helpers/vba-workbook'
 
 // Simulate late transport replies only. Browser cases cover trusted clicks.
@@ -20,22 +20,23 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-function reply(result: Value, changes: [number, number, number, Value][], messages: string[] = []) {
+function reply(result: Value, changes: [number, number, number, Value][], messages: string[] = [], filter?: number[]) {
   const w = new Wire(new Uint8Array(1024))
   for (const m of messages) { w.write(1); w.string(m, 1024) }
   w.write(0)
   w.scalar(result)
   w.write(changes.length)
   for (const [s, r, c, v] of changes) { w.write(s); w.write(r); w.write(c); w.scalar(v) }
+  if (filter) { w.write(1); for (const n of filter) w.write(n) }
   w.finish()
   return new Wire(w.bytes, true)
 }
 
-async function mount(batch = false) {
+async function mount(batch: boolean | 'filtered' = false) {
   const doc = await parseXlsx(await OfficePackage.load(await businessWorkbook()))
   if (batch) {
     const cells = doc.sheets[0].rows[0].cells
-    cells[1].formula = 'A1*2'
+    cells[1].formula = batch === 'filtered' ? 'SUBTOTAL(109,A2:A2)' : 'A1*2'
     cells.push({ ...cells[1], col: 2, formula: 'A1+3' })
   }
   return render(<MacroSheet doc={doc} read={projectReader(doc)!} title="Budget.xlsm">
@@ -287,5 +288,34 @@ describe('reviewed batch', () => {
     await act(async () => { pending.resolve(new Wire(w.bytes, true)); await pending.promise })
     expect(ui.getByTestId('cells').textContent).toBe(action === 'reset' ? 'A1=5 B1=10' : 'A1=7 B1=10')
     expect(ui.queryByRole('button', { name: 'Recalculate once' })).toBeNull()
+  })
+})
+
+describe('reviewed filtered formula', () => {
+  it.each(['navigate', 'cancel', 'reset'])('discards late totals after %s', async action => {
+    const pending = deferred<Wire>()
+    vi.mocked(dispatchOnce).mockResolvedValueOnce(reply(null, [], [], [0, 0, 0, 1, 0, 0])).mockReturnValueOnce(pending.promise)
+    const ui = await mount('filtered')
+    await startRun(ui, 'sub')
+    await settle()
+    const button = (name: string) => ui.getByRole('button', { name })
+    fireEvent.click(button('Select B1'))
+    fireEvent.click(button('Review filtered formula'))
+    expect(dispatchOnce).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Recalculate once'))
+    const [, , , signal, encode] = vi.mocked(dispatchOnce).mock.calls[1]
+    const request = new Wire(new Uint8Array(4096))
+    encode(request)
+    request.finish()
+    const r = new Wire(request.bytes, true)
+    expect(Array.from({ length: 4 }, () => r.uint())).toEqual([DEPENDENT, 0, 0, 1])
+    fireEvent.click(button(action === 'navigate' ? 'Select Orders' : action === 'cancel' ? 'Cancel' : 'Reset to saved values'))
+    expect(signal.aborted).toBe(true)
+    const w = new Wire(new Uint8Array(64))
+    w.write(1); w.scalar(9); w.finish()
+    await act(async () => { pending.resolve(new Wire(w.bytes, true)); await pending.promise })
+    expect(ui.getByTestId('cells').textContent).toBe('A1=5 B1=10')
+    expect(ui.queryByRole('button', { name: 'Recalculate once' })).toBeNull()
+    expect(!!ui.queryByRole('button', { name: 'Clear filter' })).toBe(action !== 'reset')
   })
 })

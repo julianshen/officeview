@@ -6,7 +6,7 @@ import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coo
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { aggregateKinds, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -16,7 +16,7 @@ export interface ProcedureChoice { index: number; name: string; fn: boolean; ran
 export interface Invocation { name: string; args: Value[]; cell?: Address }
 // Some built-ins supported by the reviewed chain are absent from the
 // general formula engine. Never offer those names as direct VBA calls.
-const builtin = (id: string) => id === 'SUMPRODUCT' || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
+const builtin = (id: string) => id === 'SUBTOTAL' || id === 'SUMPRODUCT' || Object.prototype.hasOwnProperty.call(FUNCTIONS, id) ||
   aggregateKinds.some(fn => fn.toUpperCase() === id) || roundingKinds.some(fn => fn.toUpperCase() === id) ||
   summaryKinds.some(fn => fn.toUpperCase() === id)
 const key = ({ sheet, row, col }: Address) => [sheet, row, col].join('/')
@@ -55,12 +55,19 @@ const wholeDay = (style: XlsxCell['style']) => {
 // Constructed once per immutable document. A first release conservatively
 // refuses workbooks with any inaccessible sheets, merges or oversized inputs.
 export class WorkbookSnapshot {
-  private readonly filters = new WeakMap<Overlay, { sheet: number; hidden: readonly number[] }>()
-  filter(overlay: Overlay) { return this.filters.get(overlay) }
-  // Filter metadata belongs to one published map. Leave it intact for
-  // existing readers and publish the same cell edits without hidden rows.
+  private readonly filters = new WeakMap<Overlay, {
+    sheet: number; top: number; left: number; bottom: number; right: number; hidden: readonly number[]
+    before: Overlay
+  }>()
+  filter(overlay: Overlay) {
+    const f = this.filters.get(overlay)
+    return f && { sheet: f.sheet, hidden: f.hidden }
+  }
+  // Keep the procedure edits but drop all results that depended on this
+  // visibility snapshot. Never publish a filtered total as an all-rows total.
   clearFilter(overlay: Overlay): Overlay {
-    return this.filter(overlay) ? new Map(overlay) : overlay
+    const f = this.filters.get(overlay)
+    return f ? new Map(f.before) : overlay
   }
   // Tie permission to the original sheet inventory and a still-current,
   // privately verified table. Never infer permission from a client's table name.
@@ -185,7 +192,8 @@ export class WorkbookSnapshot {
 
   reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent = false,
     additional: readonly Address[] = []) {
-    requireValid(!this.filter(overlay))
+    const filter = this.filters.get(overlay)
+    if (filter) requireValid(dependent && target.sheet === filter.sheet && !filter.hidden.includes(target.row))
     const edited: Address[] = []
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
     const names = admittedSheetNames(this.doc), tables = this.currentTables(overlay)
@@ -223,8 +231,8 @@ export class WorkbookSnapshot {
       if (index < 0) return
       const col = table.first.col + index
       return { first: { ...table.first, row: table.first.row + 1, col }, last: { ...table.last, col } }
-    }, dependent, additional)
-    if (dependent && !edited.length) throw new Error('MacroUnsupportedError (no edited input)')
+    }, dependent, additional, filter)
+    if (!filter && dependent && !edited.length) throw new Error('MacroUnsupportedError (no edited input)')
     const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
     const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
     const address = (cell: Address) => cross
@@ -250,7 +258,7 @@ export class WorkbookSnapshot {
     }
     const references = compact(externalInputs)
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
-    const summaries = new Set<string>()
+    const summaries = new Set<string>(), subtotals = new Set<string>()
     const rounding = new Map<string, Set<string>>()
     const aggregates = new Set<string>(), products = new Set<string>()
     let hasTextLookup = false, hasIndex = false
@@ -266,6 +274,7 @@ export class WorkbookSnapshot {
         if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
+      if (op.kind === 'subtotal') subtotals.add(subtotalKind(op.code)!.toUpperCase())
       if (op.kind === 'summary') summaries.add(op.fn.toUpperCase())
       if (op.kind === 'rounding') {
         const fn = op.fn.toUpperCase()
@@ -281,6 +290,8 @@ export class WorkbookSnapshot {
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       dependent, edited: compact(edited),
+      filtered: filter && { operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
+        total: filter.bottom - filter.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
       addresses: cells.map(({ cell }) => address(cell)),
       summaries: [...summaries],
@@ -310,6 +321,7 @@ export class WorkbookSnapshot {
               case 'match': w.write(ChainOp.Match); break
               case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
               case 'ignored': w.write(ChainOp.Ignored); break
+              case 'subtotal': w.write(ChainOp.Subtotal); w.write(op.code); break
               case 'summary': w.write(ChainOp.Summary); w.write(summaryKinds.indexOf(op.fn)); w.write(op.argc); break
               case 'rounding': w.write(ChainOp.Rounding); w.write(roundingKinds.indexOf(op.fn)); break
               case 'sumproduct': w.write(ChainOp.SumProduct); w.write(op.argc); break
@@ -345,6 +357,7 @@ export class WorkbookSnapshot {
         }
         w.done()
         this.combine(next)
+        if (filter) this.filters.set(next, filter)
         return { overlay: next, messages: [] as string[] }
       },
     }
@@ -462,8 +475,8 @@ export class WorkbookSnapshot {
         staged.set(id, patch)
       }
     }
-    // A filter is a final, view-only result. It cannot change the saved
-    // workbook or become an implicit input to another confirmed run.
+    // Only a separately reviewed formula calculation can reuse this visibility.
+    // The saved workbook stays unchanged and further VBA runs are disabled.
     let filter
     if (w.remaining) {
       requireValid(!target && w.uint() === 1)
@@ -486,11 +499,11 @@ export class WorkbookSnapshot {
     if (filter) {
       // Check the post-write table set so an edge edit cannot authorize a
       // filter using stale dimensions from before the procedure ran.
-      const { sheet, top, left, bottom, right, hidden } = filter
+      const { sheet, top, left, bottom, right } = filter
       const policy = this.rowPolicy(sheet, tables)
       requireValid(policy === 0 || (policy === TABLE_ROWS_ONLY && tables.some(({ first, last }) =>
         first.sheet === sheet && first.row === top && first.col === left && last.row === bottom && last.col === right)))
-      this.filters.set(next, { sheet, hidden })
+      this.filters.set(next, { ...filter, before: next })
     }
     return { overlay: next, messages }
   }

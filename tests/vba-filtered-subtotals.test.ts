@@ -1,0 +1,129 @@
+import { expect, it } from 'vitest'
+import { OfficePackage } from '../src/core/zip'
+import { ChainOp, Wire, type Value } from '../src/worker/vba/wire'
+import { parseXlsx } from '../src/xlsx/parse'
+import { planChain, type CellInfo } from '../src/xlsx/vba/chain'
+import { WorkbookSnapshot, type Address } from '../src/xlsx/vba/overlay'
+import { addr, makeWorkbook, names, rect, sheetMap } from './helpers/vba-lookup-plan'
+import { buildVbaCase, VBA_CASES } from './helpers/vba-cases'
+
+const filter = { sheet: 0, top: 0, left: 0, bottom: 3, right: 1, hidden: [2] }
+const input = { B2: { value: 12 }, B3: { value: 555 }, B4: { value: -4 } }
+const total = 'SUBTOTAL(109,B2:B4)'
+function plan(formula: string, more: Record<string, CellInfo> = {}, others: Address[] = []) {
+  const get = makeWorkbook({ 0: { ...input, D1: { formula, value: -1 }, ...more } })
+  return planChain(addr('D1'), cell => {
+    if (cell.row === 2) throw Error('hidden row read')
+    return get(cell)
+  }, () => undefined, names({ Amount: rect('B2','B4') }), undefined, sheetMap({ Data: 0, Other: 1 }), undefined,
+  true, others, filter)
+}
+
+it('packs one ignored slot for a hidden value without looking at the cell', () => {
+  for (const source of ['Amount', 'B2:B4', '$B$2:$B$4']) {
+    const result = plan('=suBTotal( 109 , ' + source + ' )')
+    expect(result.cells[0].ops).toEqual([
+      { kind: 'number', value: 12 }, { kind: 'ignored' }, { kind: 'number', value: -4 },
+      { kind: 'range', first: addr('B2'), last: addr('B4') }, { kind: 'subtotal', code: 109 },
+    ])
+  }
+})
+
+it.each([1,2,4,5,9,101,102,104,105,109])('ignores blank, Boolean and saved text with code %i', code => {
+  for (const value of [null, true, '7']) {
+    const [result] = plan('SUBTOTAL(' + code + ',B2:B4)', { B2: { value } }).cells
+    expect(result.ops[0]).toEqual({ kind: 'ignored' })
+    expect(result.ops.at(-1)).toEqual({ kind: 'subtotal', code })
+  }
+})
+it.each(['0','3','6','110','100','1.0','+1','01','A1','2*1','"1"','-1'])('rejects code %s', code => {
+  expect(() => plan('SUBTOTAL(' + code + ',B2:B4)')).toThrow('subtotal code')
+})
+it.each(['B1:B4','B2:B3','C2:C4','A2:B4','Other!B2:B4','B2:B4,A2:A4','B2:B4+1','SUM(B2:B4)'])('rejects field %s', field => {
+  expect(() => plan('SUBTOTAL(9,' + field + ')')).toThrow(/MacroUnsupported/)
+})
+it('blocks alternative reads of hidden cells and disallows nested formula caches', () => {
+  for (const suffix of ['+B3','+SUM(B2:B4)','+COUNT(B2:B4)','+Other!A1'])
+    expect(() => plan(total + suffix)).toThrow('filtered input')
+  for (const formula of ['1+2', total]) expect(() => plan(total, { B2: { value: 2, formula } })).toThrow('subtotal input')
+  expect(() => plan(total, { B2: { value: '2', writtenText: true } })).toThrow('summary text')
+  expect(() => plan(total, { B2: { value: 8, date: true } })).toThrow('date cell')
+  expect(() => plan(total, { B2: { value: null, error: true } })).toThrow('error input')
+  expect(() => plan(total + '+Fee(1)')).toThrow(/MacroUnsupported/)
+})
+it('requires each target to depend on a filtered subtotal even with edited leaves', () => {
+  const other = { E1: { formula: 'B2*2', value: 5 }, B2: { value: 7, edited: true } }
+  expect(() => plan('B2', other)).toThrow('no filtered subtotal')
+  expect(() => plan(total, other, [addr('E1')])).toThrow('no filtered subtotal')
+  expect(plan(total, { E1: { formula: 'D1*2', value: -1 } }, [addr('E1')]).outputs).toEqual([0,1])
+})
+it('limits work before packing data and bounds worksheet calls', () => {
+  const call = (n: number) => Array(n).fill(total).join('+')
+  expect(plan(call(32)).cells).toHaveLength(1)
+  expect(() => plan(call(33))).toThrow('MacroLimitError')
+  const wide = (bottom: number) => planChain(addr('D1'), cell => cell.col === 3 ?
+    { value: 0, formula: 'SUBTOTAL(9,B2:B' + (bottom + 1) + ')' } : undefined,
+  () => undefined, undefined, undefined, undefined, undefined, true, [], { ...filter, bottom })
+  expect(wide(1024).cells[0].ops).toHaveLength(1026)
+  expect(() => wide(1025)).toThrow('range cells')
+})
+
+const book = buildVbaCase({
+  ...VBA_CASES.find(c => c.id === 'B16-ordinary')!,
+  input: { A1: 'Amount', B1: 'Posted', A2: 5, B2: 12, A3: 8, B3: 555, A4: 5, B4: -4,
+    D1: -1, E1: -2, F1: -3, G1: -4 },
+  formulas: { D1: 'SUBTOTAL(109,Orders[Posted])', E1: 'D1*2', F1: 'SUBTOTAL(1,B2:B4)', G1: 'B2*10' },
+})
+function wire(fill: (w: Wire) => void) {
+  const w = new Wire(new Uint8Array(4096))
+  fill(w)
+  w.finish()
+  return new Wire(w.bytes,true)
+}
+async function setup(edit = false, hidden = [2]) {
+  const snapshot = new WorkbookSnapshot(await parseXlsx(await OfficePackage.load(await book)))
+  const { overlay } = snapshot.accept(wire(w => {
+    w.write(0); w.scalar(null); w.write(Number(edit))
+    if (edit) { w.write(0); w.write(1); w.write(1); w.scalar(14) }
+    for (const v of [1,0,0,0,3,1,hidden.length,...hidden]) w.write(v)
+  }),new Map())
+  return { snapshot, overlay }
+}
+const vector = (...values: Value[]) => wire(w => { w.write(values.length); values.forEach(v => w.scalar(v)) })
+it('reviews a filter-only table without an edit, sends no hidden value and preserves the filter', async () => {
+  const { snapshot, overlay } = await setup()
+  expect(overlay.size).toBe(0)
+  const review = snapshot.reviewDependent(addr('E1'),overlay)
+  expect(review.filtered).toEqual({ operations: ['SUM'], visible: 2, total: 3 })
+  expect(review.addresses).toEqual(['D1','E1'])
+  expect(review.tableInputs).toEqual(['Orders[Posted] (B2:B4)'])
+  const w = wire(review.encode)
+  expect([w.uint(),w.uint(),w.uint(),w.value(),w.uint(),w.uint(),w.value()]).toEqual([
+    2,5,ChainOp.Number,12,ChainOp.Ignored,ChainOp.Number,-4])
+  expect([w.uint(),w.uint(),w.uint(),w.uint(),w.uint()]).toEqual([ChainOp.Range,3,1,ChainOp.Subtotal,109])
+  const next = review.accept(vector(8,16)).overlay
+  expect(snapshot.filter(next)?.hidden).toEqual([2])
+  expect(() => snapshot.reviewChain(addr('E1'),next,[])).toThrow('MacroProtectionError')
+  expect(() => snapshot.encode(w,next,0)).toThrow('MacroProtectionError')
+  expect(snapshot.clearFilter(next).size).toBe(0)
+  expect(() => snapshot.reviewDependent(addr('E1'),snapshot.clearFilter(next))).toThrow('subtotal filter')
+})
+it('rolls back malformed replies and restores the procedure edit after clearing multiple calculations', async () => {
+  const { snapshot, overlay } = await setup(true)
+  const first = snapshot.reviewDependent(addr('E1'),overlay).accept(vector(10,20)).overlay
+  const batch = snapshot.reviewBatch(0,'E1:F1',first)
+  for (const bad of [vector(10), vector(10,20,null), vector(10,20,'oops'), vector(10,20,5,7)])
+    expect(() => batch.accept(bad)).toThrow()
+  expect(snapshot.filter(first)?.hidden).toEqual([2])
+  expect(first.size).toBe(3)
+  expect(() => snapshot.reviewDependent(addr('G1'),first)).toThrow('no filtered subtotal')
+  const next = batch.accept(vector(10,20,5)).overlay
+  expect(snapshot.filter(next)?.hidden).toEqual([2])
+  expect(snapshot.clearFilter(next)).toEqual(overlay)
+  expect(snapshot.filter(snapshot.clearFilter(next))).toBeUndefined()
+})
+it('records zero matches and rejects targets on hidden rows', async () => {
+  const { snapshot, overlay } = await setup(false, [1,2,3])
+  expect(snapshot.reviewDependent(addr('D1'),overlay).filtered?.visible).toBe(0)
+  expect(() => snapshot.reviewDependent(addr('D3'),overlay)).toThrow('MacroProtectionError')
+})
