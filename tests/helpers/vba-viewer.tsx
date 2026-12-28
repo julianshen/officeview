@@ -48,14 +48,25 @@ if (observing.__ovVbaObserve) {
 }
 
 const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as const
-// Separate from the recorded business cases. Sort two columns, then
-// filter without any writes so Reset must work even for a filter alone.
+// Separate from the recorded business cases. Keep tied regions together,
+// then exercise filter-only reset and clearing a filter after visible edits.
 const rows = buildVbaCase({
   ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
   entry: 'Arrange', target: { button: 'Sort rows' },
-  input: { A1: 'Amount', B1: 'Code', A2: 9, B2: 'C', A3: 4, B3: 'A', A4: 7, B4: 'B' }, formulas: {},
-  source: ['Sub Arrange()', 'Range("A1:B4").Sort Key1:=Range("A2"), Order1:=xlAscending, Header:=xlYes',
-    'End Sub', 'Sub OnlySeven()', 'Call Range("A1:B4").AutoFilter(Field:=1, Criteria1:=7)', 'End Sub'].join('\r\n'),
+  input: {
+    A1: 'Amount', B1: 'Code', C1: 'Region',
+    A2: 9, B2: 'C', C2: 'West', A3: 4, B3: 'A', C3: 'East', A4: 7, B4: 'B', C4: 'East',
+  }, formulas: {},
+  source: [
+    'Sub Arrange()',
+    'Range("A1:C4").Sort Range("C2"), xlAscending, Key2:=Range("A2"), Order2:=xlDescending, Header:=xlYes',
+    'End Sub', 'Sub OnlySeven()', 'Range("A1:C4").AutoFilter 1, 7', 'End Sub',
+    'Sub AdjustVisible()', 'Dim cell As Range',
+    'Range("A1:C4").AutoFilter 3, "East"',
+    'Range("A1:C4").AutoFilter 2, "B", Operator:=xlOr, Criteria2:="C"',
+    'For Each cell In Range("A2:A4").SpecialCells(xlCellTypeVisible)',
+    'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
+  ].join('\r\n'),
 })
 const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'arrange']
 void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), rows]).then(async files => {
