@@ -315,6 +315,29 @@ test('click collapse → repaint equals the oracle case on resident, worker and 
   }
 })
 
+/** A collapse from the keyboard renames its button in place: the same element, still focused, and its open tooltip says
+ * what the button does now. Checked once the grid has settled, so a remount after the rename is seen too. */
+for (const leg of LEGS) {
+  test(`keyboard collapse keeps the button, its focus and a current tooltip: ${leg.name}`, async ({ context }) => {
+    const page = await open(context, 'engine/baseline', leg)
+    const button = page.getByRole('button', { name: COLLAPSE_EAST })
+    await expect(button).toBeAttached({ timeout: 30_000 })
+    const before = await settledGrid(page, () => true)
+    const pressed = await button.elementHandle()
+    const tooltip = page.locator('[data-officeview-ui=tooltip]')
+    await button.focus()
+    await expect(tooltip).toHaveText(COLLAPSE_EAST)
+    await page.keyboard.press('Enter')
+    const renamed = page.getByRole('button', { name: 'Expand East (Region)' })
+    await expect(renamed).toBeAttached({ timeout: 30_000 })
+    await settledGrid(page, img => diff(crop(img, PIVOT_AREA), crop(before, PIVOT_AREA)).share > 0.001)
+    expect(await pressed!.evaluate(element => element.isConnected), 'the pressed button is still in the document').toBe(true)
+    await expect(renamed).toBeFocused()
+    expect(await pressed!.evaluate(element => element === document.activeElement), 'the pressed button is the focused one').toBe(true)
+    await expect(tooltip).toHaveText('Expand East (Region)')
+  })
+}
+
 /** Task 30 wired (Task 28 follow-up): a chart-linked pivot's chart repaints with its pivot. The whole captured grid (the
  * pivot and its chart) after clicking East's collapse on chart-baseline equals Excel's chart-collapse-item save. */
 /** The chart of interaction/chart-*.xlsx, right of the pivot (canvas px at 100%). */
