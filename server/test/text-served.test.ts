@@ -924,11 +924,16 @@ describe('a paragraph with a withheld word keeps its reading order', () => {
   const word = (source: LogicalTextSource, t: string, x: number, y: number, hidden = false): Word => ({ t, start: source.text.indexOf(t), x, y, hidden })
   const unitOf = (paragraphs: Array<[LogicalTextSource, Word[]]>): ServedUnit => {
     const words = paragraphs.flatMap(([source, list]) => list.map((w) => ({ ...w, source })))
-    const spans: TextSpan[] = words.map(({ source, t, start, x, y }) => ({ text: t, x, y, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length } }))
+    const spans: TextSpan[] = words.map(({ source, t, start, x, y }) => ({
+      text: t, x, y, width: t.length * 6, fontSize: 12, logical: { source, start, end: start + t.length },
+      placement: { x, y, width: t.length * 6, top: y - 10, bottom: y + 3, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } },
+    }))
     const runs: RunDetail[] = words.map(({ t, x, y, hidden }, seq) => ({ seq, text: t, ink: { x, y: y - 10, width: t.length * 6, height: 12 }, servable: !hidden, ...(hidden ? { reason: 'covered' as const } : {}) }))
     return buildServedUnit(spans, runs, 1)
   }
   const copyOf = (unit: ServedUnit) => (answerText(copyAll, 1, () => unit) as { text: string }).text
+  /** Copies what a drag along the line at y = 20 selects, from one x to another. */
+  const dragOf = (unit: ServedUnit, from: number, to: number) => (answerText({ op: 'copy', range: { anchor: { unit: 0, x: from, y: 17 }, focus: { unit: 0, x: to, y: 17 } }, maxParagraphs: null, maxBytes: 1 << 20 }, 1, () => unit) as { text: string }).text
   const a11yOf = (unit: ServedUnit) => (answerText({ op: 'a11y', unit: 0 }, 1, () => unit) as Extract<TextReply, { op: 'a11y' }>).paragraphs.map((p) => p.text)
 
   test('a right-to-left line is copied and read out from its right end', () => {
@@ -942,6 +947,33 @@ describe('a paragraph with a withheld word keeps its reading order', () => {
     const source: LogicalTextSource = { text: 'אחת שתיים שלוש end' }
     const unit = unitOf([[source, [word(source, 'אחת', 130, 20), word(source, 'שתיים', 70, 20, true), word(source, 'שלוש', 10, 20), word(source, 'end', 190, 20)]]])
     expect(copyOf(unit).split(/\s+/)).toEqual(['אחת', 'שלוש', 'end'])
+  })
+
+  test('a drag over a right-to-left line copies the lone words at both of its ends, in either drag direction', () => {
+    const source: LogicalTextSource = { text: 'אחת שתיים שלוש ארבע 123' }
+    const unit = unitOf([[source, [word(source, 'אחת', 300, 20), word(source, 'שתיים', 240, 20, true), word(source, 'שלוש', 180, 20), word(source, 'ארבע', 120, 20, true), word(source, '123', 60, 20)]]])
+    for (const [from, to] of [[400, 0], [0, 400], [317, 61], [61, 317]] as const) expect(dragOf(unit, from, to)).toBe('אחת\nשלוש\n123')
+    // From the middle of the first word: its later letters are the ones to the left.
+    expect(dragOf(unit, 311, 0)).toBe('חת\nשלוש\n123')
+  })
+
+  test('a drag over Hebrew words painted left to right still copies the lone words at both ends', () => {
+    const source: LogicalTextSource = { text: 'אחת שתיים שלוש' }
+    const unit = unitOf([[source, [word(source, 'אחת', 10, 20), word(source, 'שתיים', 70, 20, true), word(source, 'שלוש', 130, 20)]]])
+    for (const [from, to] of [[0, 400], [400, 0]] as const) expect(dragOf(unit, from, to)).toBe('אחת\nשלוש')
+  })
+
+  test('a rotated left-to-right line is not taken for a right-to-left one', () => {
+    const source: LogicalTextSource = { text: 'one two three' }
+    const at = (t: string, x: number): TextSpan => ({
+      text: t, x: 300 - x, y: 20, width: t.length * 6, fontSize: 12, logical: { source, start: source.text.indexOf(t), end: source.text.indexOf(t) + t.length },
+      placement: { x, y: 0, width: t.length * 6, top: -10, bottom: 3, transform: { a: -1, b: 0, c: 0, d: -1, e: 300, f: 20 } },
+    })
+    const spans = [at('one', 0), at('two', 60), at('three', 120)]
+    const runs: RunDetail[] = spans.map((s, seq) => ({ seq, text: s.text, ink: { x: s.x - s.width, y: 17, width: s.width, height: 13 }, servable: seq !== 1, ...(seq === 1 ? { reason: 'covered' as const } : {}) }))
+    const unit = buildServedUnit(spans, runs, 1)
+    expect(unit).toMatchObject({ served: 2, withheld: 1 })
+    expect(unit.lines.flatMap((l) => l.spans).some((s) => s.placement!.edges)).toBe(false)
   })
 
   test('paragraphs side by side keep their own places: only a paragraph\'s own pieces are reordered', () => {
@@ -964,7 +996,14 @@ describe('a paragraph with a withheld word keeps its reading order', () => {
     let split = 0
     for (const line of local) {
       const pieces = unit.lines.filter((l) => Math.abs(l.y - line.y) < 1)
-      if (pieces.length > 1) split++
+      if (pieces.length > 1) {
+        split++
+        // Dragged from its right end to its left one, the line gives every word it serves.
+        const drawn = pieces.flatMap((l) => l.spans), y = line.y - 3
+        const range = { anchor: { unit: 0, x: Math.max(...drawn.map((s) => s.x + s.width)) - 0.5, y }, focus: { unit: 0, x: Math.min(...drawn.map((s) => s.x)) + 0.5, y } }
+        const copied = (answerText({ op: 'copy', range, maxParagraphs: null, maxBytes: 1 << 20 }, 1, () => unit) as { text: string }).text
+        expect(stripped(copied)).toBe(stripped(pieces.map((l) => l.text).join('')))
+      }
       let at = 0
       for (const piece of pieces) {
         const found = line.text.indexOf(piece.text, at)

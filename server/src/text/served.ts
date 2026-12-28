@@ -240,6 +240,7 @@ function spanBytes(s: TextSpan): number {
   const v = s.placement?.visual
   if (v) n += 16 * (v.polygon.length + (v.clusters?.length ?? 0) + (v.bands?.length ?? 0) * 2 + (v.cells?.length ?? 0) * 4 + (v.tris?.length ?? 0) * 3)
   if (s.placement?.clip) n += 16 * s.placement.clip.length
+  n += 8 * (s.placement?.edges?.length ?? 0)
   if (s.logical) n += 8 * (s.logical.graphemeBoundaries?.length ?? 0)
   return n
 }
@@ -258,11 +259,42 @@ export function servedBytes(lines: IndexLine[]): number {
   return lines.reduce((n, line) => n + 64 + line.text.length * 2, 0) + spansBytes(lines.flatMap((l) => l.spans))
 }
 
-/** Join + sanitise + line building for one unit. */
+/** The spans of the painted lines that read against their baseline's direction (right-to-left lines). */
+function againstBaseline(spans: TextSpan[]): Set<TextSpan> {
+  const out = new Set<TextSpan>()
+  for (const line of spansToLines(spans)) {
+    const drawn = line.spans.filter((s) => s.text.length > 0)
+    const first = drawn[0], last = drawn[drawn.length - 1]
+    if (!first || !last || first === last || first.logical?.flow === 'vertical') continue
+    const m = first.placement?.transform
+    if ((last.x - first.x) * (m?.a ?? 1) + (last.y - first.y) * (m?.b ?? 0) < 0) for (const s of drawn) out.add(s)
+  }
+  return out
+}
+
+/** `span` with its units placed from the far end of its band to the near one. */
+function readFromFarEnd(span: TextSpan): TextSpan {
+  const p = span.placement, n = span.text.length
+  if (!p || p.edges || p.visual) return span
+  const edges = Array.from({ length: n * 2 }, (_, i) => p.width * (1 - Math.ceil(i / 2) / n))
+  return carry(span, { ...span, placement: { ...p, edges } })
+}
+
+/**
+ * Join + sanitise + line building for one unit. A line's direction shows in the
+ * order of its spans, so a piece of a right-to-left line left with one span
+ * would read left to right: that span is given the edges of its line's direction.
+ */
 export function buildServedUnit(spans: TextSpan[], runs: RunDetail[], scale = 1): ServedUnit {
   const causes = emptyCauses()
   const { served, withheld } = joinSpans(spans, runs, scale, causes)
-  const lines = spansToLines(sanitizeSpans(served))
+  const clean = sanitizeSpans(served)
+  const against = withheld ? againstBaseline(spans) : new Set<TextSpan>()
+  const reversed = new Set(clean.filter((_, i) => against.has(served[i]!)))
+  const lines = spansToLines(clean).map((line) => {
+    const drawn = line.spans.filter((s) => s.text.length > 0)
+    return drawn.length === 1 && reversed.has(drawn[0]!) ? { ...line, spans: line.spans.map((s) => s === drawn[0] ? readFromFarEnd(s) : s) } : line
+  })
   return { lines, served: served.length, withheld, bytes: servedBytes(lines), causes }
 }
 
