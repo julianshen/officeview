@@ -17,18 +17,28 @@ const RULES: readonly (readonly [RegExp, RawId])[] = [
   [/^Choose 1 to 8 sort levels|^Choose at most eight sort levels/, 'sheet.badLevels'],
   [/^Choose unique columns/, 'sheet.badColumns'],
   [/^Reversed date bounds|^Missing or reversed/, 'sheet.badOrder'],
-  [/^Copy is too large/, 'sheet.memory'],
+  [/^Copy is too large/, 'sheet.copyLarge'],
+  [/^Find would buffer more than/, 'sheet.manyHits'],
   [/^Not enough memory to lay out this text/, 'sheet.textMemory'],
   [/^Values changed;|^A values filter needs its value list/, 'sheet.valuesChanged'],
   [/^This filter's range is not known/, 'sheet.changed'],
   [/^Too many values selected/, 'sheet.manyValues'],
   [/^Selection too large for this viewing mode/, 'sheet.selectionLarge'],
   [/^This filter isn't available/, 'sheet.noTypedFilter'],
+  // The sentences of VIEW_REFUSAL_MESSAGES (src/stream/remote/text-wire.ts).
+  [/^Select a cell inside the data/, 'sheet.pickCell'],
+  [/^Invalid operation range\.$/, 'sheet.badRange'],
+  [/^Invalid sort or filter rule\.$/, 'sheet.badRule'],
+  [/^This operation is not supported\.$/, 'sheet.unsupported'],
+  [/^The source could not be read; retry\.$/, 'sheet.readFailed'],
+  [/^This sheet is too large to sort or filter/, 'sheet.sheetLarge'],
 ]
 /** The codes that the sheet engine, its worker and a stream give their errors. */
 const CODES: ReadonlyMap<unknown, RawId> = new Map<unknown, RawId>([
   ['resource-limit', 'sheet.memory'], ['quota', 'sheet.memory'], ['stale', 'sheet.changed'], ['stale-source', 'sheet.changed'], ['stale-view', 'sheet.changed'],
   ['cancelled', 'sheet.stopped'], ['incomplete', 'sheet.stillLoading'], ['rate-limited', 'sheet.busy'], ['formula-value-unavailable', 'sheet.noFormulaValue'],
+  ['view-state-limit', 'sheet.manySorted'], ['stale-filter-values', 'sheet.valuesChanged'], ['filter-condition-refused', 'sheet.noTypedFilter'],
+  ['policy-refused', 'sheet.unsupported'], ['coverage-unknown', 'sheet.unsupported'], ['unsupported-op', 'sheet.unsupported'],
 ])
 const REASONS: Partial<Record<RefusalReason, RawId>> = {
   merge: 'sheet.hasMerged',

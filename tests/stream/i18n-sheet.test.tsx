@@ -1,7 +1,8 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import RemoteSheetView from '../../src/components/remote/RemoteSheetView'
-import { noticeText, refusalNotice } from '../../src/components/xlsx/sheetWords'
+import { columnRuleDescription } from '../../src/components/xlsx/GridHeaders'
+import { errorNotice, noticeText, refusalNotice } from '../../src/components/xlsx/sheetWords'
 import { StreamWorkbook } from '../../src/components/xlsx/streamWorkbook'
 import { sheet } from '../../src/i18n/en/sheet'
 import { fmt } from '../../src/i18n/fmt'
@@ -10,6 +11,8 @@ import ja from '../../src/i18n/locales/ja'
 import { TextContext } from '../../src/i18n/react'
 import { EN, say } from '../../src/i18n/say'
 import type { TextSource } from '../../src/i18n/types'
+import { StreamSessionError } from '../../src/stream/remote/errors'
+import { viewRefusal } from '../../src/stream/remote/text-wire'
 import type { RemoteOfficeDoc, RemoteSheets } from '../../src/stream/remote/remote-doc'
 import type { StreamSheetLayout } from '../../src/stream/sheet-wire'
 import type { CacheIdentity, OperationRefusal } from '../../src/xlsx/view/contracts'
@@ -78,6 +81,28 @@ describe('what a streamed sheet refuses', () => {
     if (answer.kind !== 'refused') throw new Error(answer.kind)
     expect(english(answer.refusal)).toBe(text)
     expect(german(answer.refusal)).toBe((de[id] as () => string)())
+  })
+
+  it.each([
+    ['ambiguous-selection', 'sheet.pickCell'], ['invalid-range', 'sheet.badRange'], ['invalid-rule', 'sheet.badRule'],
+    ['unsupported', 'sheet.unsupported'], ['source-error', 'sheet.readFailed'], ['too-large', 'sheet.sheetLarge'], ['resource-limit', 'sheet.memory'],
+  ] as const)('a refusal that arrives as "%s" has its own sentence', (reason, id) => {
+    const refusal = viewRefusal({ reqId: 1, type: 'refused', code: 'view-refused', reason })!
+    expect(german(refusal)).toBe((de[id] as () => string)())
+    expect(english(refusal)).toMatch(/^Operation refused: [A-Z].*[.]$/)
+  })
+  it('says when too many sheets are sorted or filtered', () => {
+    const notice = errorNotice(new StreamSessionError('view-state-limit'), 'sheet.sortFailed')
+    expect(notice.line(say(DE, sheet))).toBe((de['sheet.manySorted'] as unknown as () => string)())
+    expect(notice.line(say(EN, sheet))).toBe('view-state-limit')
+  })
+  it.each(['policy-refused', 'coverage-unknown', 'unsupported-op', 'filter-condition-refused', 'stale-filter-values'] as const)('shows no code for "%s"', (code) => {
+    expect(errorNotice(new StreamSessionError(code), 'sheet.sortFailed').line(say(DE, sheet))).not.toContain(code)
+  })
+  it('names a list of values on the server without saying that all are selected', () => {
+    const rule = { kind: 'values', selection: { mode: 'queryPatches', base: 'all', patches: [] }, showBlanks: true } as const
+    expect(columnRuleDescription(rule, say(DE, sheet))).toBe('Nach Werten gefiltert')
+    expect(columnRuleDescription(rule, say(EN, sheet))).toBe('Complete value-query selection')
   })
 
   it('an unknown reason from the server gives the general sentence with its detail', () => {

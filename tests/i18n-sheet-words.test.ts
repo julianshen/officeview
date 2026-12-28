@@ -36,6 +36,16 @@ const REASONS: Record<RefusalReason, [OperationRefusal, string, 'detail'?]> = {
   unsupported: [{ reason: 'unsupported', message: 'Not available yet' }, 'Not available yet.', 'detail'],
 }
 
+describe('a limit that is not the memory', () => {
+  it('names what to do: narrow the search, or copy less', () => {
+    const find = thrown(() => { throw new FindError('resource-limit', 'Find would buffer more than 10000 hits; narrow the search or the sheets') })
+    const copy = Object.assign(new Error('Copy is too large. Select a smaller range.'), { code: 'resource-limit' })
+    const text = (e: Error) => both(errorNotice(e, 'sheet.copyRetry'))
+    expect(text(find)).toEqual([find.message, (de['sheet.manyHits'] as unknown as () => string)()])
+    expect(text(copy)).toEqual([copy.message, (de['sheet.copyLarge'] as unknown as () => string)()])
+  })
+})
+
 describe('a refused operation', () => {
   it.each(Object.entries(REASONS))('%s says what it says today, and a whole sentence in German', (reason, [refusal, detail, shown]) => {
     const [english, translated] = both(refusalNotice(refusal))

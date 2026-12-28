@@ -84,7 +84,7 @@ const MEANING: Record<Technical, string> = {
   'sheet.hasMerged': 'This range contains merged cells.',
   'sheet.hasArray': 'This range contains an array formula.',
   'sheet.hasSpill': 'This range contains a formula that fills several cells.',
-  'sheet.outsideData': 'This column also has data outside the range.',
+  'sheet.outsideData': 'The same rows also have data in columns outside the range.',
   'sheet.hasDrawing': 'This would affect a picture or shape.',
   'sheet.noFormulaValue': 'The values of some formulas are not available.',
   'sheet.stillLoading': 'The data is still loading. Wait, then try again.',
@@ -108,6 +108,15 @@ const MEANING: Record<Technical, string> = {
   'sheet.manyValues': 'Too many values are selected for this viewing mode.',
   'sheet.selectionLarge': 'The selection is too large for this viewing mode.',
   'sheet.noTypedFilter': 'This filter is not available in this viewing mode.',
+  'sheet.pickCell': 'Select a cell inside the data.',
+  'sheet.badRange': 'This range cannot be used. Choose another range.',
+  'sheet.badRule': 'This sort or filter cannot be used. Check the settings.',
+  'sheet.unsupported': 'This operation is not available here.',
+  'sheet.readFailed': 'The data could not be read. Try again.',
+  'sheet.sheetLarge': 'This sheet is too large to sort or filter in this viewing mode.',
+  'sheet.manySorted': 'Too many sheets are sorted or filtered. Clear the sort and filter of another sheet first.',
+  'sheet.manyHits': 'There are too many matches. Narrow the search.',
+  'sheet.copyLarge': 'There is too much to copy. Choose a smaller range.',
 }
 
 function say(table: Partial<ViewerMessages>, tag: string, key: Key): string {

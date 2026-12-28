@@ -240,4 +240,13 @@ export const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
   'sheet.cfIcon': { n: 3, total: 14 },
   'sheet.cfBarIcon': { share: 72, n: 2, total: 14 },
   'sheet.cfScale': { share: 72 },
+  'sheet.pickCell': { raw: 'RAW' },
+  'sheet.badRange': { raw: 'RAW' },
+  'sheet.badRule': { raw: 'RAW' },
+  'sheet.unsupported': { raw: 'RAW' },
+  'sheet.readFailed': { raw: 'RAW' },
+  'sheet.sheetLarge': { raw: 'RAW' },
+  'sheet.manySorted': { raw: 'RAW' },
+  'sheet.manyHits': { raw: 'RAW' },
+  'sheet.copyLarge': { raw: 'RAW' },
 }

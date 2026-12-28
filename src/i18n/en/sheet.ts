@@ -341,4 +341,13 @@ export const sheet = {
   'sheet.paintZoomIn': 'Zoom in or inspect a cell for detail',
   'sheet.paintNoLayout': 'This sheet cannot be laid out',
   'sheet.paintFailed': 'Cells could not be loaded',
+  'sheet.pickCell': ({ raw }: { raw: string }) => raw,
+  'sheet.badRange': ({ raw }: { raw: string }) => raw,
+  'sheet.badRule': ({ raw }: { raw: string }) => raw,
+  'sheet.unsupported': ({ raw }: { raw: string }) => raw,
+  'sheet.readFailed': ({ raw }: { raw: string }) => raw,
+  'sheet.sheetLarge': ({ raw }: { raw: string }) => raw,
+  'sheet.manySorted': ({ raw }: { raw: string }) => raw,
+  'sheet.manyHits': ({ raw }: { raw: string }) => raw,
+  'sheet.copyLarge': ({ raw }: { raw: string }) => raw,
 }
