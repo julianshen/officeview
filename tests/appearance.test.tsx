@@ -157,9 +157,9 @@ describe('AppearanceMenu', () => {
   it('Custom shows a colour field; a colour too light for white text is darkened and the card says so', () => {
     const ui = render(<Menu />)
     const card = openMenu(ui)
-    expect(within(card).queryByLabelText('Custom accent colour')).toBeNull()
+    expect(within(card).queryByLabelText('Custom accent color')).toBeNull()
     fireEvent.click(within(card).getByRole('radio', { name: 'Custom' }))
-    const field = within(card).getByLabelText('Custom accent colour') as HTMLInputElement
+    const field = within(card).getByLabelText('Custom accent color') as HTMLInputElement
     expect(field.type).toBe('color')
     expect(within(card).queryByTestId('officeview-accent-adjusted')).toBeNull()
     fireEvent.change(field, { target: { value: '#ffd400' } })

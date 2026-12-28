@@ -55,9 +55,14 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
   })
 })
 
+/** Words that a language writes as English does. */
+const SAME: Record<string, string[]> = {
+  de: ['controls.zoom', 'controls.system'],
+  es: ['controls.zoom', 'controls.kindDocument'],
+}
 it('a complete table translates every message', () => {
   for (const [tag, table] of Object.entries({ 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, de, es }))
-    for (const key of Object.keys(english)) expect(text(table, tag, key), `${tag} ${key}`).not.toBe(text(english, 'en-US', key))
+    expect(Object.keys(english).filter((key) => text(table, tag, key) === text(english, 'en-US', key)), tag).toEqual(SAME[tag] ?? [])
 })
 it('a partial table holds only what differs from the one it falls back to', () => {
   for (const [table, base] of [[enGB, english], [zhHK, zhTW]] as const)

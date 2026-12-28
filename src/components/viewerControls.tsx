@@ -2,8 +2,10 @@
  * Viewer chrome shared by the page viewer and the interactive sheet viewport:
  * the Ctrl/Cmd+F search bar and the zoom control cluster.
  */
-import type { ReactElement } from 'react'
+import { useContext, type ReactElement } from 'react'
 import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react'
+import { controls } from '../i18n/en/controls'
+import { TextContext, useText } from '../i18n/react'
 import { Icon } from './Icon'
 import { Tick } from './motion/presets'
 import { buttonCls, iconButtonCls, inputBaseCls, inputCls } from './ui/kit'
@@ -45,8 +47,8 @@ export function SearchBar({
   /** 'floating' overlays the viewer (sheet viewer); 'inline' sits in a toolbar. */
   variant?: 'floating' | 'inline'
 }): ReactElement {
-  const qualifier = note ? ` (${note})` : ''
-  const status = indexing ? 'indexing…' : failure ?? (count === 0 ? (query ? `no matches${qualifier}` : '') : `${active + 1} of ${countLabel ?? count}${qualifier}`)
+  const t = useText(controls), tag = useContext(TextContext)?.tag
+  const status = indexing ? t('controls.indexing') : failure ?? (count === 0 ? (query ? t('controls.noMatches', { note }) : '') : t('controls.matchOf', { n: active + 1, total: countLabel ?? count, note }))
   const inline = variant === 'inline'
   // Both variants: the kit's field and ghost icon buttons (floating over the remote view, inline in a toolbar).
   const arrow = `${iconButtonCls} ov:shrink-0`
@@ -55,8 +57,8 @@ export function SearchBar({
       ref={inputRef}
       type="search"
       value={query}
-      placeholder="Search…"
-      aria-label="Search document"
+      placeholder={t('controls.searchHint')}
+      aria-label={t('controls.search')}
       onChange={(e) => onQuery(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') { e.preventDefault(); if (e.shiftKey) onPrev(); else onNext() }
@@ -69,6 +71,7 @@ export function SearchBar({
   )
   return (
     <div
+      lang={tag}
       data-testid="officeview-search"
       data-officeview-chrome=""
       data-variant={variant}
@@ -88,8 +91,8 @@ export function SearchBar({
       >
         {status}
       </span>
-      <button type="button" onClick={onPrev} disabled={count === 0} aria-label="Previous match" className={arrow}><Icon icon={ChevronUp} name="chevron-up" /></button>
-      <button type="button" onClick={onNext} disabled={count === 0} aria-label="Next match" className={arrow}><Icon icon={ChevronDown} name="chevron-down" /></button>
+      <button type="button" onClick={onPrev} disabled={count === 0} aria-label={t('controls.prevMatch')} className={arrow}><Icon icon={ChevronUp} name="chevron-up" /></button>
+      <button type="button" onClick={onNext} disabled={count === 0} aria-label={t('controls.nextMatch')} className={arrow}><Icon icon={ChevronDown} name="chevron-down" /></button>
     </div>
   )
 }
@@ -107,25 +110,27 @@ export function ZoomControls({
   onReset: () => void
   atFit: boolean
 }): ReactElement {
+  const t = useText(controls), tag = useContext(TextContext)?.tag
   return (
     <div
       role="group"
-      aria-label="Zoom"
+      lang={tag}
+      aria-label={t('controls.zoom')}
       data-testid="officeview-zoom-controls"
       data-officeview-chrome=""
       data-officeview-ui="zoom-pill"
       className="ov:absolute ov:right-3 ov:bottom-[calc(env(safe-area-inset-bottom)+12px)] ov:z-5 ov:flex ov:items-center ov:gap-0.5 ov:p-px ov:rounded-control ov:border ov:border-border ov:bg-surface ov:shadow-popover"
     >
-      <button type="button" onClick={onOut} aria-label="Zoom out" disabled={atFit} className={ZOOM_BUTTON}><Icon icon={Minus} name="minus" size={16} /></button>
+      <button type="button" onClick={onOut} aria-label={t('controls.zoomOut')} disabled={atFit} className={ZOOM_BUTTON}><Icon icon={Minus} name="minus" size={16} /></button>
       <button
         type="button"
         onClick={onReset}
-        aria-label="Reset zoom"
+        aria-label={t('controls.zoomReset')}
         className={ZOOM_READOUT}
       >
         <Tick k={Math.round(zoom * 100)}>{Math.round(zoom * 100)}%</Tick>
       </button>
-      <button type="button" onClick={onIn} aria-label="Zoom in" className={ZOOM_BUTTON}><Icon icon={Plus} name="plus" size={16} /></button>
+      <button type="button" onClick={onIn} aria-label={t('controls.zoomIn')} className={ZOOM_BUTTON}><Icon icon={Plus} name="plus" size={16} /></button>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import type { controls } from './en/controls'
 import type { core } from './en/core'
 import type { errors } from './en/errors'
 
@@ -23,7 +24,7 @@ type Loose<A> = { [K in keyof A]: A[K] extends (args: infer P, ...rest: never[])
  * Every message of the viewer, by id. Experimental: ids and arguments may change in any release until the interface is
  * fully translated.
  */
-export type ViewerMessages = Loose<typeof core> & Loose<typeof errors>
+export type ViewerMessages = Loose<typeof core> & Loose<typeof controls> & Loose<typeof errors>
 
 export type Args<M> = M extends (args: infer A, f: Fmt) => string ? (unknown extends A ? [] : [A]) : []
 /** Gives the text of one message of an area. */

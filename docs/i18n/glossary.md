@@ -30,7 +30,7 @@ column has one.
 | menu | 菜单 | 功能表 | | メニュー | 메뉴 | Menü | menú |
 | dialog | 对话框 | 對話方塊 | | ダイアログ | 대화 상자 | Dialogfeld | cuadro de diálogo |
 | find | 查找 | 尋找 | | 検索 | 찾기 | Suchen | buscar |
-| match (a search result) | 匹配项 | 相符項目 | | 一致 | 일치 항목 | Treffer | coincidencia |
+| match (a search result) | 匹配项 | 相符項目 | | 一致項目 | 일치 항목 | Treffer | coincidencia |
 | match case | 区分大小写 | 大小寫須相符 | | 大文字と小文字を区別する | 대/소문자 구분 | Groß-/Kleinschreibung beachten | coincidir mayúsculas y minúsculas |
 | copy | 复制 | 複製 | | コピー | 복사 | Kopieren | copiar |
 | print | 打印 | 列印 | | 印刷 | 인쇄 | Drucken | imprimir |
@@ -43,6 +43,15 @@ column has one.
 | appearance | 外观 | 外觀 | | 外観 | 모양 | Darstellung | apariencia |
 | theme | 主题 | 佈景主題 | | テーマ | 테마 | Design | tema |
 | accent color | 主题色 | 輔色 | | アクセント カラー | 강조 색 | Akzentfarbe | color de énfasis |
+| light | 浅色 | 淺色 | | ライト | 밝게 | Hell | claro |
+| dark | 深色 | 深色 | | ダーク | 어둡게 | Dunkel | oscuro |
+| mode | 模式 | 模式 | | モード | 모드 | Modus | modo |
+| custom | 自定义 | 自訂 | | カスタム | 사용자 지정 | Benutzerdefiniert | personalizado |
+| view only | 仅供查看 | 僅供檢視 | | 表示専用 | 보기 전용 | Nur Ansicht | solo visualización |
+| read-only | 只读 | 唯讀 | | 読み取り専用 | 읽기 전용 | schreibgeschützt | de solo lectura |
+| index (for search) | 索引 | 索引 | | インデックス | 인덱싱 | indizieren | indexar |
+| zoom in | 放大 | 放大 | | 拡大 | 확대 | Vergrößern | acercar |
+| zoom out | 缩小 | 縮小 | | 縮小 | 축소 | Verkleinern | alejar |
 | macro | 宏 | 巨集 | | マクロ | 매크로 | Makro | macro |
 | module | 模块 | 模組 | | モジュール | 모듈 | Modul | módulo |
 | watermark | 水印 | 浮水印 | | 透かし | 워터마크 | Wasserzeichen | marca de agua |
@@ -109,4 +118,20 @@ column has one.
 | pointer | 指针 | 指標 | | ポインター | 포인터 | Zeiger | puntero |
 | next | 下一张 | 下一張 | | 次へ | 다음 | Weiter | siguiente |
 | previous | 上一张 | 上一張 | | 前へ | 이전 | Zurück | anterior |
+| present (the button) | 放映 | 放映 | | スライド ショー | 슬라이드 쇼 | Präsentieren | presentar |
 | end show | 结束放映 | 結束放映 | | スライド ショーの終了 | 쇼 마침 | Präsentation beenden | finalizar presentación |
+
+## Accents
+
+The seven accents are names, so they are translated as names: by meaning in Chinese, German and Spanish, by sound in
+Japanese and Korean.
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| Precision Red | 精密红 | 精密紅 | | プレシジョン レッド | 프리시전 레드 | Präzisionsrot | Rojo precisión |
+| Precision Blue | 精密蓝 | 精密藍 | | プレシジョン ブルー | 프리시전 블루 | Präzisionsblau | Azul precisión |
+| Wafer Silver | 晶圆银 | 晶圓銀 | | ウエハー シルバー | 웨이퍼 실버 | Wafersilber | Plata oblea |
+| Forest Jade | 森林翠玉 | 森林翠玉 | | フォレスト ジェイド | 포레스트 제이드 | Waldjade | Jade bosque |
+| Copper Amber | 铜琥珀 | 銅琥珀 | | カッパー アンバー | 코퍼 앰버 | Kupferbernstein | Ámbar cobre |
+| Iris Violet | 鸢尾紫 | 鳶尾紫 | | アイリス バイオレット | 아이리스 바이올렛 | Irisviolett | Violeta iris |
+| Circuit Teal | 电路青 | 電路青 | | サーキット ティール | 서킷 틸 | Platinentürkis | Turquesa circuito |
