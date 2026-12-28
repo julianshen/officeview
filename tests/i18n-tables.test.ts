@@ -23,6 +23,12 @@ it.each([
   ['ZH-tw', 'zh-TW'], ['zh_TW', 'zh-TW'], ['fr', undefined], ['nonsense', undefined], ['', undefined],
 ])('%s is %s', (tag, want) => { expect(resolveLocale(tag)).toBe(want) })
 
+// After a single letter come settings (`-u-ca-` is a calendar) or private notes (`-x-`), never the region.
+it.each([
+  ['en-US-u-ca-gregory', 'en-US'], ['en-GB-u-ca-gregory', 'en-GB'], ['zh-TW-x-hk', 'zh-TW'], ['zh_CN_x_Hant', 'zh-CN'],
+  ['zh-Hant-HK-u-nu-hanidec', 'zh-HK'], ['de-t-en-gb', 'de'], ['x-en-gb', undefined],
+])('%s is %s, whatever its extensions say', (tag, want) => { expect(resolveLocale(tag)).toBe(want) })
+
 type FnKeys = { [K in keyof ViewerMessages]: ViewerMessages[K] extends string ? never : K }[keyof ViewerMessages]
 /** One sample for each message with arguments. Numbers stay under 1,000, so no separator hides them. */
 const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
