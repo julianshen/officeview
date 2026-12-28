@@ -52,7 +52,7 @@ theme root, so it never restyles the host page. When the stylesheet is missing,
 the viewer logs `[officeview] style.css not loaded` once per page.
 
 **Dependencies.** The chrome uses `lucide-react` for icons and
-`motion` (pinned to `14.4.0`) for animation, both loaded only in lazy chunks.
+`motion` (pinned to `15.0.3`) for animation, both loaded only in lazy chunks.
 Because the pin is exact, a host that also depends on a different `motion`
 version will ship two copies of it.
 
