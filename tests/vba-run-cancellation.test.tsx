@@ -36,6 +36,7 @@ async function mount(batch: boolean | 'filtered' = false) {
   const doc = await parseXlsx(await OfficePackage.load(await businessWorkbook()))
   if (batch) {
     const cells = doc.sheets[0].rows[0].cells
+    if (batch === 'filtered') doc.sheets[1].rows[0].cells[1].formula = 'SUBTOTAL(109,Data!A2:A2)'
     cells[1].formula = batch === 'filtered' ? 'SUBTOTAL(109,A2:A2)' : 'A1*2'
     cells.push({ ...cells[1], col: 2, formula: 'A1+3' })
   }
@@ -44,6 +45,10 @@ async function mount(batch: boolean | 'filtered' = false) {
       <button onClick={() => move(0, 0, 0)}>Select A1</button>
       <button onClick={() => move(0, 0, 1)}>Select B1</button>
       <button onClick={() => move(1, 0, 0)}>Select Orders</button>
+      {batch === 'filtered' && <>
+        <button onClick={() => move(1, 0, 1)}>Select dashboard</button>
+        <span data-testid="dashboard">{String(model.sheets[1].rows[0].cells[1].value)}</span>
+      </>}
       <span data-testid="cells">
         A1={String(model.sheets[0].rows[0].cells[0].value)} B1={String(model.sheets[0].rows[0].cells[1].value)}
       </span>
@@ -292,15 +297,20 @@ describe('reviewed batch', () => {
 })
 
 describe('reviewed filtered formula', () => {
-  it.each(['navigate', 'cancel', 'reset'])('discards late totals after %s', async action => {
+  it.each(['navigate', 'cancel', 'reset', 'return to source'])('discards late totals after %s', async action => {
     const pending = deferred<Wire>()
     vi.mocked(dispatchOnce).mockResolvedValueOnce(reply(null, [], [], [0, 0, 0, 1, 0, 0])).mockReturnValueOnce(pending.promise)
     const ui = await mount('filtered')
     await startRun(ui, 'sub')
     await settle()
     const button = (name: string) => ui.getByRole('button', { name })
-    fireEvent.click(button('Select B1'))
+    const remote = action === 'return to source'
+    fireEvent.click(button(remote ? 'Select dashboard' : 'Select B1'))
     fireEvent.click(button('Review filtered formula'))
+    if (remote) {
+      expect(ui.container.textContent).toContain("Output 'Orders'!B1")
+      expect(ui.container.textContent).toContain("Read-only inputs: 'Data'!A2")
+    }
     expect(dispatchOnce).toHaveBeenCalledTimes(1)
     fireEvent.click(button('Recalculate once'))
     const [, , , signal, encode] = vi.mocked(dispatchOnce).mock.calls[1]
@@ -309,13 +319,15 @@ describe('reviewed filtered formula', () => {
     request.finish()
     const r = new Wire(request.bytes, true)
     expect(Array.from({ length: 4 }, () => r.uint())).toEqual([DEPENDENT, 0, 0, 1])
-    fireEvent.click(button(action === 'navigate' ? 'Select Orders' : action === 'cancel' ? 'Cancel' : 'Reset to saved values'))
+    fireEvent.click(button(remote ? 'Select A1' : action === 'navigate' ? 'Select Orders' :
+      action === 'cancel' ? 'Cancel' : 'Reset to saved values'))
     expect(signal.aborted).toBe(true)
     const w = new Wire(new Uint8Array(64))
     w.write(1); w.scalar(9); w.finish()
     await act(async () => { pending.resolve(new Wire(w.bytes, true)); await pending.promise })
     expect(ui.getByTestId('cells').textContent).toBe('A1=5 B1=10')
     expect(ui.queryByRole('button', { name: 'Recalculate once' })).toBeNull()
+    expect(ui.getByTestId('dashboard').textContent).toBe('11')
     expect(!!ui.queryByRole('button', { name: 'Clear filter' })).toBe(action !== 'reset')
   })
 })

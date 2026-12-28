@@ -384,6 +384,57 @@ try {
   await button('Reset to saved values').click()
   await grid.getByRole('gridcell').filter({ hasText: 'B3, value open' }).waitFor({ state: 'attached' })
   await checkCells('restored orders', savedOrders)
+  await switchTo('dashboard')
+  await button('Review macro for Filter orders').click()
+  await button('Run once').click()
+  await button('Clear filter').waitFor()
+  await checkCells('orders filtered', { B2: 11, B4: 30, D1: -1 })
+  assert.equal(await grid.getByRole('gridcell').filter({ hasText: /B3, value/ }).count(), 0)
+  const showSheet = async (name, text) => {
+    await page.getByRole('tab', { name, exact: true }).click()
+    await grid.getByRole('gridcell').filter({ hasText: text }).waitFor({ state: 'attached' })
+  }
+  await showSheet('Dashboard', 'A3, value -2')
+  const dashboardSaved = { A3: -2, B3: -3, C3: -4, D3: -5, E3: 3 }
+  const dashboardRequests = requests.length
+  await page.getByRole('textbox', { name: 'Go To cell' }).fill('A3')
+  await button('Go To').press('Enter')
+  await button('Review filtered formula').click()
+  const dashboardReview = await macroBar.innerText()
+  assert.ok(dashboardReview.includes("Output 'Dashboard'!A3") &&
+    dashboardReview.includes("Orders[Posted] ('Data'!B2:B4)") &&
+    dashboardReview.includes("Cross-sheet references: 'Data'!B2, 'Data'!B4") &&
+    dashboardReview.includes("Edited inputs: 'Data'!B2") &&
+    dashboardReview.includes('2 of 3 data rows on Data') &&
+    dashboardReview.includes('No VBA source is sent'), dashboardReview)
+  await showSheet('Data', 'B2, value 11')
+  assert.equal(await button('Recalculate once').count(), 0)
+  await showSheet('Dashboard', 'A3, value -2')
+  assert.equal(requests.length, dashboardRequests)
+  await targets.fill('A3:D3')
+  await button('Review batch').click()
+  await button('Recalculate once').click()
+  await macroBar.getByRole('status').filter({ hasText: 'division by zero' }).waitFor()
+  await checkCells('failed dashboard batch', dashboardSaved)
+  await showSheet('Data', 'D1, value -1')
+  await showSheet('Dashboard', 'A3, value -2')
+  await targets.fill('A3:C3')
+  await button('Review batch').click()
+  assert.ok((await macroBar.innerText()).includes("'Dashboard'!A3, 'Data'!D1, 'Dashboard'!B3, 'Dashboard'!C3"))
+  await button('Recalculate once').click()
+  await complete.waitFor()
+  await checkCells('dashboard results', { ...dashboardSaved, A3: 41, B3: 82, C3: 44 })
+  await showSheet('Data', 'D1, value 41')
+  await showSheet('Dashboard', 'B3, value 82')
+  await button('Clear filter').click()
+  await menu.waitFor()
+  await checkCells('dashboard restored', dashboardSaved)
+  await showSheet('Data', 'B3, value 999')
+  await checkCells('orders restored with procedure edit', { B2: 11, B4: 30, D1: -1 })
+  assert.deepEqual(requests.slice(dashboardRequests), ['HEAD', 'GET', 'HEAD', 'GET'])
+  await button('Reset to saved values').click()
+  await grid.getByRole('gridcell').filter({ hasText: 'B2, value 10' }).waitFor({ state: 'attached' })
+
   await switchTo('criteria')
   await button('Review macro for Filter unpaid orders').click()
   await checkCells('unfiltered amounts', { A2: 99, A3: 100, A4: 150, A5: 499, A6: 500 })
