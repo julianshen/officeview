@@ -44,8 +44,8 @@ function fixture(name: string): Promise<Uint8Array> {
   if (!fixtures.has(name)) {
     fixtures.set(name, name === 'Report.docx' ? buildDocx(lines(220))
       : name === 'Tall.docx' ? buildDocx(lines(60))
-        : name === 'Hundred.docx' ? buildDocx(lines(4400, 'Row'))
-          : name === 'Thousand.docx' ? buildDocx(lines(43000, 'Row'))
+        : name === 'Hundred.docx' ? buildDocx(lines(4900, 'Row'))
+          : name === 'Thousand.docx' ? buildDocx(lines(49000, 'Row'))
           : name === 'Deck.pptx' ? deck(3)
             : Promise.reject(new Error(`no fixture ${name}`)))
   }
@@ -389,7 +389,7 @@ test.describe('compact 375x667 fine pointer, 4-digit page count', () => {
     }))
     expect(m.clientWidth).toBe(375)
     expect(m.scrollWidth).toBeLessThanOrEqual(375)
-    expect(m.buttons.map((b) => b.name)).toEqual(['Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
+    expect(m.buttons.map((b) => b.name)).toEqual(['Appearance', 'Previous page', 'Next page', 'Zoom out', 'Reset zoom', 'Zoom in', 'Find', 'More options'])
     for (const b of m.buttons) {
       expect(b.left, b.name!).toBeGreaterThanOrEqual(0)
       expect(b.right, b.name!).toBeLessThanOrEqual(375)
