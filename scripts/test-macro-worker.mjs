@@ -1,3 +1,4 @@
+import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
@@ -190,6 +191,7 @@ try {
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
   await errorChecks(check, sub)
+  await stringChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)
   await summaryChainChecks(check)
