@@ -2,7 +2,7 @@
 import { attrs, getChildren, orderedChildren, type XmlNode } from '../core/xml'
 import type { OfficePackage } from '../core/zip'
 import { emuToPx } from '../core/geometry'
-import { PAGE_BREAK, type DocxDrawing, type DocxDrawingShape, type DocxImage, type DocxParagraph, type DocxTextRun } from './types'
+import { PAGE_BREAK, firstLineWithoutMarker, type DocxDrawing, type DocxDrawingShape, type DocxImage, type DocxParagraph, type DocxTextRun } from './types'
 import { fontFamilyCss, type DocxTheme } from './styles'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -212,7 +212,7 @@ function paintTextbox(drawing: Extract<DocxDrawing, { kind: 'textbox' }>, ctx: C
         spaceAfter: { kind: 'points', value: (p.spacingAfterTwips ?? 0) / 20 },
         marginLeftEmu: (p.indentLeftTwips ?? 0) * 635,
         marginRightEmu: (p.indentRightTwips ?? 0) * 635,
-        indentEmu: (p.indentFirstLineTwips ?? 0) * 635 }
+        indentEmu: firstLineWithoutMarker(p) * 635 }
     })
     const body: PptxTextBody = {
       direction: drawing.direction ?? (drawing.vertical ? 'eaVert' : 'horz'), paragraphs,
