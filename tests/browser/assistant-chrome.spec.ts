@@ -38,7 +38,7 @@ const pencil = (page: Page) => page.getByRole('button', { name: /^Assistant/ })
 function covered(page: Page): Promise<{ now: string[]; atRest: string[] }> {
   return page.evaluate(() => {
     const box = document.querySelector('.ov-assistant-floating')!.getBoundingClientRect()
-    const under = (area: DOMRect) => [...document.querySelectorAll<HTMLElement>('[data-ov-instance] :is(button, input, select, a[href])')].filter((el) => {
+    const under = (area: DOMRect) => [...document.querySelectorAll<HTMLElement>('[data-ov-instance] :is(button, input, select, a[href])')].filter((el) => !el.closest('.ov-assistant')).filter((el) => {
       const r = el.getBoundingClientRect(), strip = el.closest('[role=tablist]')?.getBoundingClientRect()
       const left = Math.max(r.left, strip?.left ?? r.left), right = Math.min(r.right, strip?.right ?? r.right)
       return right - left > 1 && r.height > 1 && left < area.right && right > area.left && r.top < area.bottom && r.bottom > area.top
@@ -59,6 +59,7 @@ const reachable = (page: Page) => page.evaluate(() => {
 for (const { label, name, query } of [
   { label: 'docx', name: 'Report.docx', query: {} },
   { label: 'docx, dark', name: 'Report.docx', query: { theme: 'dark' } },
+  { label: 'docx, mounted inside the viewer', name: 'Report.docx', query: { placement: 'inside' } },
   { label: 'pptx', name: 'Deck.pptx', query: {} },
   { label: 'xlsx', name: 'Book.xlsx', query: {} },
   { label: 'xlsx, interactive with many sheets', name: 'Tabs.xlsx', query: { interactive: '1' } },
@@ -89,6 +90,32 @@ test('the button rests in the corner when nothing is there: a short document, or
   await expect.poll(() => bottomGap(page)).toBe(16)
   await page.evaluate(() => window.__assistantChrome!.set({ toolbar: true }))
   await expect.poll(() => bottomGap(page)).toBeGreaterThan(16)
+})
+
+test('phone: the button follows the worksheet tabs when a long status message moves them', async ({ page }) => {
+  await page.setViewportSize(PHONE)
+  await open(page, 'Tabs.xlsx', { interactive: '1' })
+  await expect.poll(async () => (await covered(page)).now).toEqual([])
+  const tabs = page.getByRole('tablist'), top = (await tabs.boundingBox())!.y
+  // The whole sheet is more than Copy takes: the status line says so, wraps, and pushes the tabs up.
+  await page.getByRole('button', { name: 'Select worksheet' }).click()
+  await page.getByRole('button', { name: 'Copy selection' }).click()
+  await expect.poll(async () => (await tabs.boundingBox())!.y, { message: 'the tabs moved' }).toBeLessThan(top)
+  await expect.poll(async () => (await covered(page)).now).toEqual([])
+})
+
+test('the button follows the viewer when the host puts something above it', async ({ page }) => {
+  await page.setViewportSize(WIDTHS[0])
+  await open(page, 'Short.docx')
+  await page.setViewportSize({ width: 390, height: 1100 })
+  await expect.poll(() => bottomGap(page)).toBe(16)
+  // The banner leaves the viewer its height, so the viewer only moves: its dock ends 20 px or so above the box's bottom.
+  const height = () => page.evaluate(() => Math.round(document.querySelector('[data-ov-instance]')!.getBoundingClientRect().height))
+  const before = await height()
+  await page.evaluate((banner) => window.__assistantChrome!.set({ banner }), 1100 - before - 20)
+  await expect.poll(async () => (await covered(page)).atRest, { message: 'a control moved to the corner' }).not.toEqual([])
+  expect(await height()).toBe(before)
+  await expect.poll(async () => (await covered(page)).now).toEqual([])
 })
 
 test('phone: the open popover fits, upright and on its side, and the button stays usable', async ({ page }) => {

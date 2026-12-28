@@ -6,12 +6,15 @@
  *   src=<url>          the document (the spec routes /__fixtures/*)
  *   theme=light|dark   the viewer's theme; the assistant follows it
  *   placement=docked   the assistant as a column beside the viewer
+ *   placement=inside   the floating assistant mounted inside the viewer's own root
  *   interactive=1      interactiveSheets
  *
- * window.__assistantChrome.set({ src, toolbar }) changes the document or the toolbar in place.
+ * window.__assistantChrome.set({ src, toolbar, banner }) changes the document, the toolbar or the height in px of a host
+ * banner above the viewer in place.
  * Excluded from the library build (tsconfig.build.json excludes src/debug).
  */
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { OfficeAssistant, type Agent } from '../../packages/assistant/src/ui/index'
 import { OfficeFile } from '../components/OfficeFile'
@@ -23,20 +26,28 @@ import '../core/zip'
 import '../components/xlsx/InteractiveSheetDoc'
 import '../i18n/load'
 
-interface Shown { src: string; toolbar: boolean }
+interface Shown { src: string; toolbar: boolean; banner: number }
 declare global {
   interface Window { __assistantChrome?: { set(next: Partial<Shown>): void } }
 }
 
 const params = new URLSearchParams(window.location.search)
 const docked = params.get('placement') === 'docked'
+const inside = params.get('placement') === 'inside'
 const theme = params.get('theme') === 'dark' ? 'dark' : 'light'
 const agent: Agent = async ({ message }) => `You said: ${message}`
 
 function Page(): JSX.Element {
   const viewer = useRef<OfficeViewerHandle>(null)
-  const [shown, setShown] = useState<Shown>({ src: params.get('src') ?? '', toolbar: true })
+  const [shown, setShown] = useState<Shown>({ src: params.get('src') ?? '', toolbar: true, banner: 0 })
   const [file, setFile] = useState<File | null>(null)
+  const [viewerRoot, setViewerRoot] = useState<Element | null>(null)
+  useEffect(() => {
+    if (!inside) return undefined
+    const seen = new MutationObserver(() => setViewerRoot(document.querySelector('[data-ov-instance]')))
+    seen.observe(document.body, { childList: true, subtree: true })
+    return () => seen.disconnect()
+  }, [])
   window.__assistantChrome = { set: (next) => setShown((was) => ({ ...was, ...next })) }
   useEffect(() => {
     let live = true
@@ -51,7 +62,11 @@ function Page(): JSX.Element {
             <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>{shownFile}</div>
             <div style={{ flex: '0 0 320px', minHeight: 0 }}><OfficeAssistant viewer={viewer} agent={agent} placement="docked" /></div>
           </>
-        : <>{shownFile}<OfficeAssistant viewer={viewer} agent={agent} /></>}
+        : <>
+            {shown.banner > 0 && <div style={{ flex: 'none', height: shown.banner }}>A host's banner</div>}
+            {shownFile}
+            {!inside ? <OfficeAssistant viewer={viewer} agent={agent} /> : viewerRoot && createPortal(<OfficeAssistant viewer={viewer} agent={agent} />, viewerRoot)}
+          </>}
     </div>
   )
 }

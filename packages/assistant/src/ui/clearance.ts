@@ -36,16 +36,34 @@ export function liftOver(rest: Box, controls: readonly Box[], ceiling: number): 
 }
 
 /**
+ * The elements whose size decides where `controls` are: each control, what it shares a parent with, and the same for
+ * every element around it, out to the one that also holds `root`. A control moves without changing size when one of
+ * these grows, shrinks, comes or goes (a status line under the worksheet tabs wraps, a host adds a banner).
+ */
+function around(root: Element, controls: readonly Element[]): Element[] {
+  const parents = new Set<Element>()
+  for (const control of controls) {
+    for (let parent = control.parentElement; parent && !parents.has(parent); parent = parent.parentElement) {
+      parents.add(parent)
+      if (parent.contains(root)) break
+    }
+  }
+  return [...parents].flatMap((parent) => [...parent.children])
+}
+
+/**
  * Keeps `button` off the controls of the viewer that `find` returns, by setting `--ov-assistant-lift` on `root` (the
- * box the button is placed in). It measures when either box or one of the controls changes size, and when the viewer's
- * set of controls changes: its chrome loads after its pages, and another document or width brings other controls. Other
- * changes to the page (a sheet redraws its cells as it scrolls) only compare that set. Returns the clean-up.
+ * box the button is placed in). It measures when that box, a control or anything `around` them changes size, and when
+ * these are other elements than before: the viewer's chrome loads after its pages, and another document or width brings
+ * other controls. Other changes to the page (a sheet redraws its cells as it scrolls) only compare the elements.
+ * Returns the clean-up.
  */
 export function keepClear(root: HTMLElement, button: HTMLElement, find: () => HTMLElement | null): () => void {
   const view = root.ownerDocument.defaultView
   if (!view) return () => undefined
   let viewer: HTMLElement | null = null
   let controls: Element[] = []
+  let watched: Element[] = []
   let frame = 0
 
   const place = () => {
@@ -58,11 +76,12 @@ export function keepClear(root: HTMLElement, button: HTMLElement, find: () => HT
   const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
   const look = () => {
     if (!viewer?.isConnected) viewer = find()
-    const found = viewer ? [...viewer.querySelectorAll(CONTROLS)] : []
-    if (found.length === controls.length && found.every((c, i) => c === controls[i])) return
-    controls = found
+    controls = viewer ? [...viewer.querySelectorAll(CONTROLS)] : []
+    const found = [root, ...around(root, controls)]
+    if (found.length === watched.length && found.every((el, i) => el === watched[i])) return
+    watched = found
     sizes?.disconnect()
-    for (const el of [root, viewer, ...controls]) if (el) sizes?.observe(el)
+    for (const el of watched) sizes?.observe(el)
     place()
   }
   look()

@@ -31,8 +31,8 @@ if (collect && !collect.outputDir) throw new Error('HARNESS_COLLECT_TOKEN requir
 /**
  * Lazy chunks the library reaches only through dynamic import(). A page
  * cannot import them statically without defeating the laziness the
- * paged-toolbar spec holds open, so once viewer-e2e.tsx, viewer-perf.tsx or
- * slideshow-start.tsx, assistant-chrome.tsx
+ * paged-toolbar spec holds open, so once viewer-e2e.tsx, viewer-perf.tsx,
+ * slideshow-start.tsx or assistant-chrome.tsx
  * (pages that render <OfficeFile>, whose file-name parser is lazy, and paged
  * documents) is served, they are warmed into the module graph, which is
  * what lets the locked-down server serve them. Nothing is warmed for a bare

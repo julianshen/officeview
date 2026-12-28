@@ -878,10 +878,10 @@ describe('clear of the viewer\'s controls', () => {
 
   it('does not measure again when the viewer changes something else', async () => {
     layout()
-    const { rerender } = await mount(<Host chrome={pill} />)
+    const { rerender } = await mount(<Host chrome={<>{pill}<div /></>} />)
     await waitFor(() => expect(liftOf(root())).toBe(44))
     const measured = vi.mocked(Element.prototype.getBoundingClientRect).mock.calls.length
-    rerender(<Host chrome={<>{pill}<p>a cell</p></>} />)
+    rerender(<Host chrome={<>{pill}<div><p>a cell</p></div></>} />)
     await new Promise((resolve) => setTimeout(resolve, 60))
     expect(vi.mocked(Element.prototype.getBoundingClientRect).mock.calls.length).toBe(measured)
   })

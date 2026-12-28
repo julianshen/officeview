@@ -294,7 +294,8 @@ the show then covers the assistant until it ends.
 - **Floating needs a positioned box.** The floating pencil sits in the bottom-right corner of the nearest positioned
   ancestor, and the popover opens above it (`min(360px, 100% - 32px)` wide, `min(520px, 70%)` of the box tall, less when
   the box is short). Where the viewer has controls in that corner (its dock, zoom controls or worksheet tabs), the
-  pencil rises to just above them, and the popover with it. Wrap the viewer and the assistant in a
+  pencil rises to just above them, and the popover with it. The pencil has `z-index: 4`, below the viewer's menus and
+  dialogs, and the popover 20; give the assistant's `className` a `z-index` to raise both over your own content. Wrap the viewer and the assistant in a
   `position: relative` box. A docked assistant is a column you place; it fills its
   container's height.
 - **Pass the same `theme` to both.** The viewer sets its theme on its own root, which a sibling does not inherit. The
