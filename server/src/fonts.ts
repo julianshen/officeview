@@ -17,16 +17,17 @@ export function loadPack(dir = PACK_DIR): Pack {
   return p
 }
 
-interface FontRegistry { registerFromPath(path: string, alias?: string): unknown }
+interface FontRegistry { registerFromPath(path: string, alias?: string, descriptors?: Pick<PackFace, 'weight' | 'style'>): unknown }
 
-/** Registers every face under its family and each alias (idempotent per registry). */
+/** Registers every face under its family and each alias, with the weight and style the pack lists for it: of a family's
+ * faces registered without them, the last one draws every style (idempotent per registry). */
 const registered = new WeakSet<object>()
 export function registerPack(fonts: FontRegistry, pack = loadPack(), dir = PACK_DIR): void {
   if (registered.has(fonts)) return
   for (const face of pack.faces) {
-    const path = join(dir, face.file)
-    fonts.registerFromPath(path, face.family)
-    for (const [alias, target] of Object.entries(pack.aliases)) if (target === face.family) fonts.registerFromPath(path, alias)
+    const path = join(dir, face.file), descriptors = { weight: face.weight, style: face.style }
+    fonts.registerFromPath(path, face.family, descriptors)
+    for (const [alias, target] of Object.entries(pack.aliases)) if (target === face.family) fonts.registerFromPath(path, alias, descriptors)
   }
   registered.add(fonts)
 }
