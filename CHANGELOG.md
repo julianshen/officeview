@@ -92,7 +92,7 @@ in git history.
 
 - On a phone, moving keyboard focus through the PivotTable Fields sheet keeps the focused control clear of the sheet's heading and footer in newer Chromium versions.
 
-- **Sort dialog on a phone:** the direction box is wide enough to read. It showed only the first letter or two, so ascending and descending looked alike. OK and Cancel stay in view with many levels.
+- **Sort dialog on a phone:** the direction box is wide enough to read. It showed only the first letter or two, so ascending and descending looked alike. OK and Cancel stay in view with many levels. In a longer language or a wider font the box moves to its own line instead of cutting its words off.
 - **Selected cell under the zoom pill:** in the spreadsheet viewer, the cell you go to, step to or find in the bottom-right corner scrolls clear of the horizontal zoom pill again. A narrow window, where the zoom controls are in the toolbar, no longer keeps that corner empty.
 - **Streamed documents:** the line "Text unavailable." now goes away once a paragraph that could not be read has been read.
 - `<OfficeFile>` and `useOfficeFile` report an error when a `data` promise rejects with `undefined` or `null`. They stayed on loading for ever.

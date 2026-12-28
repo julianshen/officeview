@@ -7,11 +7,12 @@ import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { balance } from './server-test-shard'
 
-/** Seconds of the files that take 5 s or more (CI run 52332348559, 2026-12-28). Only the balance depends on them. */
+/** Seconds of the files that take 5 s or more (CI run 52332348559, 2026-12-28; i18n-sheets: 52352738998). Only the balance depends on them. */
 export const SECONDS: Readonly<Record<string, number>> = {
   'xlsx-cf.spec.ts': 459,
   'interactive-viewer.spec.ts': 98,
   'paged-toolbar.spec.ts': 73,
+  'i18n-sheets.spec.ts': 73,
   'ui-restyle-pivots.spec.ts': 50,
   'xlsx-pivots.spec.ts': 47,
   'interactive-viewer-capability.spec.ts': 45,
