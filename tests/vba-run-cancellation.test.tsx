@@ -6,7 +6,7 @@ import { projectReader } from '../src/core/vba/access'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
 import { dispatchOnce } from '../src/worker/vba/host'
-import { Wire, type Value } from '../src/worker/vba/wire'
+import { BATCH, Wire, type Value } from '../src/worker/vba/wire'
 import { businessWorkbook } from './helpers/vba-workbook'
 
 // Simulate late transport replies only. Browser cases cover trusted clicks.
@@ -31,8 +31,13 @@ function reply(result: Value, changes: [number, number, number, Value][], messag
   return new Wire(w.bytes, true)
 }
 
-async function mount() {
+async function mount(batch = false) {
   const doc = await parseXlsx(await OfficePackage.load(await businessWorkbook()))
+  if (batch) {
+    const cells = doc.sheets[0].rows[0].cells
+    cells[1].formula = 'A1*2'
+    cells.push({ ...cells[1], col: 2, formula: 'A1+3' })
+  }
   return render(<MacroSheet doc={doc} read={projectReader(doc)!} title="Budget.xlsm">
     {(model, move) => <>
       <button onClick={() => move(0, 0, 0)}>Select A1</button>
@@ -254,4 +259,33 @@ describe('single-cell UDF and Sub late-reply cancellation', () => {
       expect(ui.getByRole('status').textContent).toBe('Run complete.')
     },
   )
+})
+
+describe('reviewed batch', () => {
+  it.each(['navigate', 'cancel', 'reset'])('discards the entire late result after %s', async action => {
+    const pending = deferred<Wire>()
+    vi.mocked(dispatchOnce).mockResolvedValueOnce(reply(null, [[0, 0, 0, 7]])).mockReturnValueOnce(pending.promise)
+    const ui = await mount(true)
+    await startRun(ui, 'sub')
+    await settle()
+    const button = (name: string) => ui.getByRole('button', { name })
+    fireEvent.change(ui.getByRole('textbox', { name: 'Dependent formulas on this sheet' }), { target: { value: 'B1:C1' } })
+    fireEvent.click(button('Review batch'))
+    expect(vi.mocked(dispatchOnce)).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Recalculate once'))
+    const [, , , signal, encode] = vi.mocked(dispatchOnce).mock.calls[1]
+    const request = new Wire(new Uint8Array(4096))
+    encode(request)
+    request.finish()
+    const r = new Wire(request.bytes, true)
+    // Request kind, epoch, no modules, cell count, outputs and indexes.
+    expect(Array.from({ length: 7 }, () => r.uint())).toEqual([BATCH, 0, 0, 2, 2, 0, 1])
+    fireEvent.click(button(action === 'navigate' ? 'Select Orders' : action === 'cancel' ? 'Cancel' : 'Reset to saved values'))
+    expect(signal.aborted).toBe(true)
+    const w = new Wire(new Uint8Array(64))
+    w.write(2); w.scalar(14); w.scalar(10); w.finish()
+    await act(async () => { pending.resolve(new Wire(w.bytes, true)); await pending.promise })
+    expect(ui.getByTestId('cells').textContent).toBe(action === 'reset' ? 'A1=5 B1=10' : 'A1=7 B1=10')
+    expect(ui.queryByRole('button', { name: 'Recalculate once' })).toBeNull()
+  })
 })
