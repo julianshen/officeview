@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Filter Excel rows by numeric comparisons, blanks or nonblanks in a confirmed procedure. Combine thresholds on one field or narrow the results across several fields.
+
 - Review and recalculate visible SUBTOTAL formulas and their dependents while a procedure filter is active. Clearing the filter restores the previous formula results and keeps procedure edits.
 
 - Excel procedures can use `WorksheetFunction.Subtotal` to sum, count, average or find the minimum and maximum of a visible data column.

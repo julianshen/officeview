@@ -67,10 +67,32 @@ export function applyOrder(order: Int32Array, count: number,
   }
 }
 
-// A criterion that can only mean one exact text. A leading comparison
-// operator or a wildcard has another meaning, and text that reads as a
-// number or a Boolean could equal what such a cell displays.
-export function filterText(text: string) {
-  if (text !== text.trim() || /^[<>=]/.test(text)) return false
-  return typeof parseCriterion(text)?.value === 'string'
+// A bare string is an exact label. Require a comparison operator for
+// numeric strings, so identifiers such as "007" cannot silently become 7.
+type FilterCriterion = { op: string; value: number | string | null }
+
+export function filterCriterion(input: number | string): FilterCriterion | undefined {
+  if (input === '=' || input === '<>') return { op: input, value: null }
+  const parsed = parseCriterion(input)
+  if (!parsed || typeof input === 'number') return parsed
+  if (typeof parsed.value === 'number')
+    return /^(?:<=|>=|<>|=|<|>)[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) ? parsed : undefined
+  if (input !== input.trim() || /^[<>=]/.test(input)) return
+  return parsed
+}
+
+// The caller supplies folded ASCII labels and uses null for a blank.
+export function filterMatches({ op, value }: FilterCriterion, cell: string | number | boolean | null) {
+  if (value === null) return (cell === null) === (op === '=')
+  if (typeof value === 'string') return cell === value
+  if (typeof cell !== 'number') return false
+  switch (op) {
+    case '=': return cell === value
+    case '<>': return cell !== value
+    case '>': return cell > value
+    case '>=': return cell >= value
+    case '<': return cell < value
+    case '<=': return cell <= value
+    default: return false
+  }
 }

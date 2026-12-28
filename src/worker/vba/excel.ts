@@ -6,7 +6,7 @@ import { LIMIT, Syntax, Tag } from './syntax'
 import { LOCALS, STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
-import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterText, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
+import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
 import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
@@ -1124,13 +1124,14 @@ export class Excel implements Adapter {
     const field = v.type[slot + 1] === Kind.Long ? v.value[slot + 1] : 0
     if (field < 1 || field > lastCol - c + 1) s.fail('Unsupported', 'filter field', t)
     const criterion = (wanted: number) => {
-      if (v.type[wanted] === Kind.Long || v.type[wanted] === Kind.Double) return v.value[wanted]
-      const what = v.type[wanted] === Kind.String ? v.text(wanted, t) : ''
-      if (!filterText(what)) s.fail('Unsupported', 'filter criterion', t)
-      return what.toLowerCase()
+      const type = v.type[wanted]
+      const input = type === Kind.Long || type === Kind.Double ? v.value[wanted] :
+        type === Kind.String ? v.text(wanted, t) : ''
+      return filterCriterion(input) ?? s.fail('Unsupported', 'filter criterion', t)
     }
     const first = criterion(slot + 2), second = operator ? criterion(slot + 3) : undefined
-    const numeric = typeof first === 'number' || typeof second === 'number'
+    const numeric = typeof first.value === 'number' || typeof second?.value === 'number'
+    const presenceOnly = first.value === null && (!second || second.value === null)
     const height = lastRow - r
     if (!filter[0]) {
       const cells = height * (lastCol - c + 1)
@@ -1145,17 +1146,22 @@ export class Excel implements Adapter {
       if (this.flags[id] === 3) s.fail('Unsupported', 'unavailable cell', t)
       // Excel compares what a cell displays, which only a plain cell shows as stored.
       if (this.formats[id] & (SORT_UNSAFE | MOVING)) s.fail('Unsupported', 'filter format', t)
-      let value: string | number | null = null
+      let value: string | number | boolean | null = null
       if (type === Kind.String) {
         const text = v.text(cell, t)
         s.spend(t, Math.ceil(text.length / 16))
-        // Text that looks like a number can display the same as one.
-        if (numeric || !/^[ -~]*$/.test(text)) s.fail('Unsupported', 'filter value', t)
-        value = text.toLowerCase()
+        // A presence test needs no collation. Numeric filters never
+        // coerce a label, even if the other criterion already matches.
+        if (text.length) {
+          if (numeric || (!presenceOnly && !/^[ -~]*$/.test(text))) s.fail('Unsupported', 'filter value', t)
+          value = presenceOnly ? text : text.toLowerCase()
+        }
       } else if (type === Kind.Long || type === Kind.Double) value = v.value[cell]
+      else if (type === Kind.Boolean && presenceOnly) value = !!v.value[cell]
       else if (type !== Kind.Empty) s.fail('Unsupported', 'filter value', t)
-      const shown = operator === FILTER_AND ? value === first && value === second :
-        value === first || (operator === FILTER_OR && value === second)
+      const hit = filterMatches(first, value)
+      const shown = !second ? hit : operator === FILTER_AND ? hit && filterMatches(second, value) :
+        hit || filterMatches(second, value)
       const i = row - r - 1, at = (field - 1) * height + i
       this.exclusions[i] += Number(!shown) - this.excluded[at]
       this.excluded[at] = Number(!shown)
