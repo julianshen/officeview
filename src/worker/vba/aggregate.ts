@@ -114,7 +114,7 @@ export function sumProduct(s: Syntax, t: number, argc: number,
 
 // Range-only statistics. A skipped cell contributes neither a value nor a
 // divisor. Even COUNT visits the full input so a late error aborts the run.
-export function summarize(s: Syntax, t: number, kind: SummaryKind, argc: number,
+export function summarize(s: Syntax, t: number, kind: SummaryKind | 'sum', argc: number,
   rows: (arg: number) => number, cols: (arg: number) => number,
   read: (arg: number, index: number) => number | undefined) {
   if (!Number.isInteger(argc) || argc < 1 || argc > MAX_SUMMARY_RANGES)
@@ -132,7 +132,7 @@ export function summarize(s: Syntax, t: number, kind: SummaryKind, argc: number,
       const value = read(i, j)
       if (value === undefined) continue
       if (!Number.isFinite(value)) s.fail('Unsupported', 'expected number', t)
-      if (kind === 'average') {
+      if (kind === 'average' || kind === 'sum') {
         result += value
         if (!Number.isFinite(result)) s.fail('Runtime', 'overflow', t)
       } else if (kind === 'min' && (!count || value < result)) result = value

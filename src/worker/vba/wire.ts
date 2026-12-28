@@ -42,6 +42,17 @@ export const DEPENDENT = 3
 export const BATCH = 4
 export const summaryKinds = ['average', 'min', 'max', 'count'] as const
 export type SummaryKind = typeof summaryKinds[number]
+// Manually hidden rows are refused at workbook admission. Both code
+// families therefore exclude exactly the rows hidden by AutoFilter.
+export function subtotalKind(code: number): SummaryKind | 'sum' | undefined {
+  switch (code) {
+    case 1: case 101: return 'average'
+    case 2: case 102: return 'count'
+    case 4: case 104: return 'max'
+    case 5: case 105: return 'min'
+    case 9: case 109: return 'sum'
+  }
+}
 export const MAX_SUMMARY_RANGES = 30
 export const roundingKinds = ['round', 'roundup', 'rounddown'] as const
 export type RoundingKind = typeof roundingKinds[number]

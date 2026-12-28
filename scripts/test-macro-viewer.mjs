@@ -340,6 +340,12 @@ try {
   await grid.getByRole('gridcell').filter({ hasText: 'A3, value 8' }).waitFor({ state: 'attached' })
   await checkCells('restored table', savedTable)
   assert.deepEqual(requests.slice(tableRequests), ['HEAD', 'GET'])
+  await switchTo('subtotal')
+  await button('Review macro for Total orders').click()
+  await button('Run once').click()
+  await button('Reset to saved values').waitFor()
+  await checkCells('visible table subtotal', { ...savedTable, D2: 40 })
+  await button('Reset to saved values').click()
   await switchTo('orders')
   await button('Review macro for Check orders').click()
   const savedOrders = { B2: 'open', B3: 'open', C2: 'pending' }

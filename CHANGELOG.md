@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Excel procedures can use `WorksheetFunction.Subtotal` to sum, count, average or find the minimum and maximum of a visible data column.
+
 - Added an offline comparison of 37 isolated worker cases with macro-free Excel worksheet controls covering row order, visibility, lookup, rounding and conversion.
 
 - Confirmed Excel procedures can sort a single fixed table, filter its rows and edit the visible cells of a data column. Table headers remain read-only.

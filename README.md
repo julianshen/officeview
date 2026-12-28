@@ -1238,6 +1238,20 @@ Each rectangle can span up to 4,096 cells. Sort plain, editable data with numeri
 
 Use `ActiveSheet.ShowAllData` in the procedure to restore ordinary range access. After a run, choose **Clear filter** to keep your edits or **Reset to saved values** to discard them. See [supported layouts and limits](validation/vba-native/2026-12-28/V14.md).
 
+**Visible subtotals.** A procedure can calculate over one complete data column while its filter is active. Clear the filter before writing to the same sheet. For example, with a header on row 1 and status in column A, this procedure sums amounts in the visible rows.
+
+```vb
+Sub TotalKept()
+    Dim total As Double
+    Range("A1:B9").AutoFilter 1, "Keep"
+    total = WorksheetFunction.Subtotal(109, Range("B2:B9"))
+    ActiveSheet.ShowAllData
+    Range("D2").Value2 = total
+End Sub
+```
+
+Use 1 for average, 2 for numeric count, 4 for maximum, 5 for minimum or 9 for sum. The corresponding 101–109 codes follow the same visibility rules. See [supported inputs and limits](validation/vba-native/2026-12-28/V19.md).
+
 **Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
 
 ```vb
@@ -1961,6 +1975,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
 | `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
+| `bun run test:macros:subtotals` | [Replay visible-row comparisons against Excel](validation/vba-native/2026-12-28/V19.md). |
 | `bun run test:macros:edges` | [Compare 37 worker cases with recorded Excel worksheet controls](validation/vba-native/2026-12-28/V18.md) for sorting, filtering, lookup, rounding and conversion. |
 | `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
