@@ -1,5 +1,8 @@
 /** Finds interface text that does not fit. Used with the longer languages, where a layout made for English breaks first. */
 import type { Page } from '@playwright/test'
+import { english, marked } from '../../src/debug/marked'
+import { fmt } from '../../src/i18n/fmt'
+import de from '../../src/i18n/locales/de'
 
 /**
  * Controls whose text is cut off, that leave the viewer, or that overlap another control. Text made to end in "…" is
@@ -115,7 +118,13 @@ export function layoutFaults(page: Page): Promise<string[]> {
 }
 
 /** The languages a layout is tried in: English, a real long language, and a test language 40% longer than English. */
-export const LANGUAGES = { English: '', German: 'locale=de', marked: 'marked=1' } as const
+/** How the test page is asked for a language, and what it then says: a layout is measured only once those words show. */
+const language = (query: string, table: typeof english) => ({
+  query,
+  toolbar: table['paged.toolbar'], print: table['controls.print'], noMatches: table['controls.noMatches']({}, fmt('en-US')),
+})
+export const LANGUAGES = { English: language('', english), German: language('locale=de', de), marked: language('marked=1', marked) }
+export type Language = ReturnType<typeof language>
 export const SCREENS = [
   { size: '375x667', use: { viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true } },
   { size: '1280x800', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },

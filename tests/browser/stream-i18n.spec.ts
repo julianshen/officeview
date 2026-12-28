@@ -16,10 +16,10 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
         const found = await layoutFaults(page)
         if (found.length) faults[state] = found
       }
-      await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=lo-tdf115394.pptx&print=cap2&copy=full&${language}`)
+      await page.goto(`/src/debug/stream-viewer.html?port=${P}&doc=lo-tdf115394.pptx&print=cap2&copy=full&${language.query}`)
       await expect(page.locator('[data-unit-wrap]')).toHaveCount(5)
       const print = page.locator('[data-ov-print-button]')
-      await expect(print).toBeVisible()
+      await expect(print).toHaveAccessibleName(language.print)
       await look('at rest')
 
       await page.locator('[role="document"]').focus()
@@ -29,7 +29,7 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
       await expect(page.getByTestId('officeview-search-status')).toHaveText(/\d/)
       await look('search')
       await field.fill('nowhere to be found')
-      await expect(page.getByTestId('officeview-search-status')).not.toHaveText(/\d/)
+      await expect(page.getByTestId('officeview-search-status')).toHaveText(language.noMatches)
       await look('search, no matches')
       await field.press('Escape')
       await expect(page.getByTestId('officeview-search')).toHaveCount(0)

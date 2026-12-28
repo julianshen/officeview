@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import JSZip from 'jszip'
 import { buildDocx, buildPptx } from '../../src/testdata/ooxml-builders'
-import { LANGUAGES, layoutFaults, SCREENS } from './layout-faults'
+import { LANGUAGES, layoutFaults, SCREENS, type Language } from './layout-faults'
 
 /** A deck of the same slide `count` times. */
 async function deck(count: number): Promise<Uint8Array> {
@@ -31,13 +31,13 @@ const settled = (page: Page) => page.waitForFunction(() => document.getAnimation
 const control = (page: Page, key: string) => page.locator(`[data-ov-control="${key}"]`)
 const find = (page: Page) => page.locator('[data-officeview-chrome] input[type=search]')
 
-async function open(page: Page, file: File, language: string): Promise<void> {
+async function open(page: Page, file: File, language: Language): Promise<void> {
   await page.route((url) => url.pathname.startsWith('/__fixtures/'), async (route) => route.fulfill({ body: Buffer.from(await FILES[file]()), contentType: 'application/octet-stream' }))
   // Printing fails, for its notice.
   await page.route((url) => url.pathname === '/src/components/paged/printDocument.ts', (route) => route.abort())
-  await page.goto(`/src/debug/viewer-e2e.html?src=/__fixtures/${file}&name=1&${language}`)
+  await page.goto(`/src/debug/viewer-e2e.html?src=/__fixtures/${file}&name=1&${language.query}`)
   await page.locator('[data-officeview-root] canvas').first().waitFor({ timeout: 60_000 })
-  await page.getByTestId('officeview-toolbar').waitFor()
+  await expect(page.getByRole('toolbar')).toHaveAccessibleName(language.toolbar)
   await expect(page.getByTestId('officeview-status-position')).not.toHaveText('')
 }
 
@@ -62,6 +62,7 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
       if (!phone) await expect(page.getByTestId('officeview-find-count')).toHaveText(/\d/)
       await look('find')
       await find(page).fill('nowhere to be found')
+      await expect(page.getByTestId('officeview-search-status')).toHaveText(language.noMatches)
       await look('find, no matches')
       await find(page).fill('')
       if (phone) await find(page).press('Escape')
@@ -94,7 +95,7 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
 
 test('a cut label, a control outside the viewer and two controls on top of each other are named', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  await open(page, 'Deck.pptx', '')
+  await open(page, 'Deck.pptx', LANGUAGES.English)
   expect(await layoutFaults(page)).toEqual([])
   const broken = async (css: string) => {
     const style = await page.addStyleTag({ content: css })
