@@ -1,0 +1,117 @@
+{
+  "browser": "159.0.8154.113",
+  "workerSha256": "a7f16ab9e14c67df345d62e9fbba62f0411aa61726ea3fb398724384393fff43",
+  "manifestSha256": "6264207349cd21018269492c9f3da99d023366c9251d0a2f97447c3ca12e9d47",
+  "cases": [
+    {
+      "sheet": "Data",
+      "visible": [
+        3,
+        4,
+        5,
+        6
+      ],
+      "results": [
+        30,
+        30,
+        4,
+        16,
+        2,
+        60
+      ]
+    },
+    {
+      "sheet": "Between",
+      "visible": [
+        3,
+        4,
+        5
+      ],
+      "results": [
+        14,
+        14,
+        3,
+        8,
+        2,
+        28
+      ]
+    },
+    {
+      "sheet": "Unpaid",
+      "visible": [
+        2,
+        3,
+        5,
+        8
+      ],
+      "results": [
+        75,
+        75,
+        4,
+        64,
+        1,
+        150
+      ]
+    },
+    {
+      "sheet": "Present",
+      "visible": [
+        4,
+        6,
+        7
+      ],
+      "results": [
+        52,
+        52,
+        3,
+        32,
+        4,
+        104
+      ]
+    },
+    {
+      "sheet": "Combined",
+      "visible": [
+        3,
+        5
+      ],
+      "results": [
+        10,
+        10,
+        2,
+        8,
+        2,
+        20
+      ]
+    },
+    {
+      "sheet": "Outside",
+      "visible": [
+        6,
+        8
+      ],
+      "results": [
+        80,
+        80,
+        2,
+        64,
+        16,
+        160
+      ]
+    },
+    {
+      "sheet": "Missing",
+      "visible": [
+        7
+      ],
+      "results": [
+        32,
+        32,
+        1,
+        32,
+        32,
+        64
+      ]
+    }
+  ]
+}

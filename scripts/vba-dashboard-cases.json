@@ -1,0 +1,22 @@
+{
+  "rows": [
+    ["Amount", "Status", "Price", "Quantity", "LineTotal"],
+    [99, null, 1, 4],
+    [100, null, 2, 3],
+    [150, "Paid", 4, 2],
+    [499, null, 8, 5],
+    [500, "Paid", 16, 1],
+    [null, "Paid", 32, 2],
+    [-5.5, null, 64, 3]
+  ],
+  "cases": [
+    {"sheet":"Data", "fields":[[1,">=100"]], "visible":[3,4,5,6]},
+    {"sheet":"Between", "fields":[[1,">=100","and","<500"]], "visible":[3,4,5]},
+    {"sheet":"Unpaid", "fields":[[2,"="]], "visible":[2,3,5,8]},
+    {"sheet":"Present", "fields":[[2,"<>"]], "visible":[4,6,7]},
+    {"sheet":"Combined", "fields":[[1,">=100","and","<500"],[2,"="]], "visible":[3,5]},
+    {"sheet":"Outside", "fields":[[1,"<=-5.5","or",">=500"]], "visible":[6,8]},
+    {"sheet":"Missing", "fields":[[1,"="]], "visible":[7]}
+  ],
+  "codes": [9,109,102,104,105]
+}
