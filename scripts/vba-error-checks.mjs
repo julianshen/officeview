@@ -318,6 +318,16 @@ export async function errorChecks(check, sub) {
     await check(sub('Dim q As Double\nOn Error Resume Next\nq = WorksheetFunction.' + call + '\nRange("C1").Value = Err.Number'),
       { messages: [], value: null, changes: [[0, 0, 2, 1004]] }, book)
 
+  // A helper frame can be reused after an error crosses it. The next
+  // call must start at its own entry, never at an abandoned continuation.
+  await check(fn('On Error Resume Next', 'Main = Helper(0)', 'Main = Helper(2)') +
+    '\nFunction Helper(ByVal d As Long) As Long\nHelper = Boom(d)\nEnd Function' +
+    '\nFunction Boom(ByVal d As Long) As Long\nBoom = 10 / d\nEnd Function', value(5), pure)
+  await check(fn('Dim a(1 To 2) As Long', 'Dim v As Variant', 'On Error GoTo Bad', 'For Each v In a',
+    'Main = 1 / 0', 'Next v', 'Exit Function', 'Bad:', 'a(2) = 9', 'Resume Next'),
+    'MacroUnsupportedError (change during For Each', pure)
+  await check(fn('On Error Resume Next', 'If Failed() > 0 Then', 'Main = 1', 'End If') +
+    '\nFunction Failed() As Long\nFailed = 1 / 0\nEnd Function', 'MacroUnsupportedError (Resume target', pure)
   // Recovery itself is charged, even when retrying a single statement.
   await check(fn('On Error GoTo Bad', 'Main = 1 / 0', 'Exit Function', 'Bad:', 'Resume'), 'MacroLimitError', pure)
   // Conversion overflow must leave the previous local or element intact.
