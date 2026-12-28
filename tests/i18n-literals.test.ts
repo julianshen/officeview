@@ -33,6 +33,7 @@ describe('reading a source file for interface text', () => {
     ['imports', 'import { MACRO_NOTICE } from "A module name"; export * from "Another module name"; import("Some other module")'],
     ['console output', 'console.warn("Something went wrong", `Really ${x} wrong`)'],
     ['the message of an error', 'throw new SlideShowError("load-failed", "Slideshow could not load")'],
+    ['what is thrown', 'throw refuse("not-ready", "The sheet changed; try again"); throw { message: "The sheet changed" }'],
     ['keys', 'if (e.key === "Enter" || "Escape" == e.key) go(); switch (e.key) { case "Tab": go() } ["Home"].includes(e.key)'],
     ['a key name passed beside a key', 'is(e.key, "Enter")'],
     ['a lone key name in a replacement', 'keys.replace("Control", "Ctrl").replaceAll("Meta", "Cmd")'],
@@ -70,6 +71,10 @@ describe('the interface', () => {
   it('has every sentence still waiting, in a file that is otherwise done', () => {
     expect(Object.keys(WAITING_TEXT).filter((f) => WAITING.includes(f))).toEqual([])
     expect(Object.entries(WAITING_TEXT).flatMap(([f, texts]) => texts.filter((text) => !hits.get(f)?.some((hit) => hit.text === text)).map((text) => `${f}  ${text}`))).toEqual([])
+  })
+  it('waits only for pivot text in the sheet viewer', () => {
+    const texts = WAITING_TEXT['src/components/xlsx/InteractiveSheetDoc.tsx']!
+    expect(texts.filter((text) => !/pivot|slicer|timeline|date field|saved values|Value field|Its columns|Already (?:expanded|collapsed)/i.test(text))).toEqual(['Loading…'])
   })
   it('has some in every file still waiting', () => {
     expect(WAITING.filter((f) => !hits.get(f)?.length)).toEqual([])

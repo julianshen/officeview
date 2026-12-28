@@ -17,6 +17,7 @@ const RULES: readonly (readonly [RegExp, RawId])[] = [
   [/^Choose 1 to 8 sort levels|^Choose at most eight sort levels/, 'sheet.badLevels'],
   [/^Choose unique columns/, 'sheet.badColumns'],
   [/^Reversed date bounds|^Missing or reversed/, 'sheet.badOrder'],
+  [/^Copy is too large/, 'sheet.memory'],
   [/^Not enough memory to lay out this text/, 'sheet.textMemory'],
   [/^Values changed;/, 'sheet.valuesChanged'],
   [/^Too many values selected/, 'sheet.manyValues'],
@@ -26,7 +27,7 @@ const RULES: readonly (readonly [RegExp, RawId])[] = [
 /** The codes that the sheet engine, its worker and a stream give their errors. */
 const CODES: ReadonlyMap<unknown, RawId> = new Map<unknown, RawId>([
   ['resource-limit', 'sheet.memory'], ['quota', 'sheet.memory'], ['stale', 'sheet.changed'], ['stale-source', 'sheet.changed'], ['stale-view', 'sheet.changed'],
-  ['cancelled', 'sheet.stopped'], ['incomplete', 'sheet.stillLoading'], ['rate-limited', 'sheet.busy'],
+  ['cancelled', 'sheet.stopped'], ['incomplete', 'sheet.stillLoading'], ['rate-limited', 'sheet.busy'], ['formula-value-unavailable', 'sheet.noFormulaValue'],
 ])
 const REASONS: Partial<Record<RefusalReason, RawId>> = {
   merge: 'sheet.hasMerged',

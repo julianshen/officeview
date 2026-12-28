@@ -1,3 +1,4 @@
+import { sheet as sheetText } from '../../i18n/en/sheet'
 import type { XlsxCell, XlsxCellStyle, XlsxSheet } from '../../xlsx/types'
 import { cellDisplayText } from '../../xlsx/render'
 import { FindError } from '../../xlsx/view/find'
@@ -56,7 +57,7 @@ export function formatCellPresentation(sheet: XlsxSheet, cell: XlsxCell, budget:
     })
   } catch (error) {
     if (!(error instanceof FindError) || error.code !== 'resource-limit') throw error
-    return { text: 'Value unavailable (formatting memory budget).', state: 'error' }
+    return { text: sheetText['sheet.valueNoMemory'], state: 'error' }
   }
 }
 

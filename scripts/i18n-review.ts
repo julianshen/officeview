@@ -45,9 +45,12 @@ const VALUES = {
   'sheet.refused': { detail: 'technical message' },
   'controls.chartWhyOther': { detail: 'technical message' },
   'sheet.failed': { detail: 'technical message' },
+  'sheet.notice': { detail: 'technical message' },
+  'sheet.loadFailed': { detail: 'technical message' },
+  'sheet.loadFailedStorage': { detail: 'technical message' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'controls.chartWhyOther'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'controls.chartWhyOther'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
@@ -77,6 +80,7 @@ const MEANING: Record<Technical, string> = {
   'controls.chartWhyMemory': 'There is not enough memory for this chart',
   'controls.chartWhyStopped': 'Reading the data of the chart was canceled',
   'sheet.failed': 'The operation could not be completed. (technical message)',
+  'sheet.notice': 'Part of this sheet may not be shown completely. (technical message)',
   'sheet.hasMerged': 'This range contains merged cells.',
   'sheet.hasArray': 'This range contains an array formula.',
   'sheet.hasSpill': 'This range contains a formula that fills several cells.',

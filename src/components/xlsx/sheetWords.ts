@@ -2,7 +2,7 @@
 import { sheet } from '../../i18n/en/sheet'
 import { sheetErrorId } from '../../i18n/sheetErrors'
 import { EN, say } from '../../i18n/say'
-import type { T } from '../../i18n/types'
+import type { T, TextRef, TextSource } from '../../i18n/types'
 import type { OperationRefusal } from '../../xlsx/view/contracts'
 import { boundedSelectionText } from '../../xlsx/view/selection'
 import type { ControlResult, ControlSnapshot } from './controlsClient'
@@ -27,14 +27,44 @@ export function refusalNotice(refusal: OperationRefusal): SheetNotice {
   return { id: `sheet.refused:${id ?? detail}`, line: (t) => id ? t(id, { raw: english('sheet.refused', { detail }) }) : t('sheet.refused', { detail }) }
 }
 
-/** An error by its wording or its code, else a general line with the English detail; `fallback` for what is no error. */
-export function errorNotice(error: unknown, fallback: PlainKey): SheetNotice {
-  if (!(error instanceof Error)) return plain(fallback)
-  const raw = boundedSelectionText(error.message), id = sheetErrorId(raw, (error as { code?: unknown }).code)
+/** An engine's English sentence by its wording or its code, else a general line with that sentence as the detail. */
+export function messageNotice(message: string, code?: unknown): SheetNotice {
+  const raw = boundedSelectionText(message), id = sheetErrorId(raw, code)
   return id ? { id, line: (t) => t(id, { raw }) } : { id: `sheet.failed:${raw}`, line: (t) => t('sheet.failed', { detail: raw }) }
 }
+
+/** What is worded for an error; `fallback` for what is no error. */
+export const errorNotice = (error: unknown, fallback: PlainKey): SheetNotice =>
+  error instanceof Error ? messageNotice(error.message, (error as { code?: unknown }).code) : plain(fallback)
 
 export function failureNotice(result: Exclude<ControlResult, { snapshot: ControlSnapshot }>): SheetNotice {
   if (result.kind === 'refused') return refusalNotice(result.refusal)
   return plain(result.kind === 'incomplete' ? 'sheet.incomplete' : result.kind === 'stale' ? 'sheet.stale' : 'sheet.canceled')
+}
+
+/** A stored notice in the reader's language; no text for none. */
+export const noticeText = (notice: SheetNotice | string | null | undefined, t: T<typeof sheet>): string =>
+  typeof notice === 'string' ? notice : notice?.line(t) ?? ''
+
+/** A notice the loader left on the document. It carries its own English, so a sheet does not load the file of error texts. */
+export const loaderNotice = (source: TextSource | undefined, { id, args }: TextRef, english: string): string =>
+  (say(source, { [id]: english }) as (id: string, args?: Record<string, unknown>) => string)(id, args)
+
+/** One column or row, by the name its header shows. */
+export interface AxisLine { column: boolean; name: string }
+const axisKey = <K extends string>(at: AxisLine, what: K) => `sheet.${at.column ? 'column' : 'row'}${what[0]!.toUpperCase()}${what.slice(1)}` as `sheet.${'column' | 'row'}${Capitalize<K>}`
+
+/** Why a column or a row kept its size. */
+export function keptSizeNotice(at: AxisLine, why: 'hidden' | 'tooMany' | 'noMemory' | 'fitMemory' | 'notInMode' | 'notResized' | 'notFitted'): SheetNotice {
+  const key = axisKey(at, why)
+  return { id: `${key}:${at.name}`, line: (t) => t(key, { name: at.name }) }
+}
+export function impossibleSizeNotice(at: AxisLine, px: number): SheetNotice {
+  const key = axisKey(at, 'cannot')
+  return { id: `${key}:${at.name}:${px}`, line: (t) => t(key, { name: at.name, px }) }
+}
+/** The size a column or a row now has. */
+export function sizedNotice(at: AxisLine, px: number, limits: { min: number; max: number }, fit: boolean): SheetNotice {
+  const key = axisKey(at, px === limits.max ? fit ? 'fitMax' : 'sizeMax' : px === limits.min ? fit ? 'fitMin' : 'sizeMin' : fit ? 'fit' : 'size')
+  return { id: `${key}:${at.name}:${px}`, line: (t) => t(key, { name: at.name, px }) }
 }

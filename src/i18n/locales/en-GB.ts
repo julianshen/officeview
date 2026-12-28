@@ -5,5 +5,6 @@ const messages: Partial<ViewerMessages> = {
   'controls.customColor': 'Custom colour',
   'controls.customAccentColor': 'Custom accent colour',
   'sheet.canceled': 'Operation cancelled.',
+  'sheet.copyCanceled': 'Copy cancelled.',
 }
 export default messages

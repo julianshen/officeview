@@ -98,11 +98,14 @@ import { SortDialog } from './SortDialog'
 import { createViewerControlResources, viewerControls, type ViewerControlResources, type ViewerControls } from './viewerControlsClient'
 import { streamControls, streamFilterPlaceholder } from './streamControls'
 import type { ControlSnapshot } from './controlsClient'
-import { failureText } from './controlUi'
+import { errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, loaderNotice, messageNotice, noticeText, plain, sizedNotice, type AxisLine, type PlainKey, type SheetNotice } from './sheetWords'
 import { copySelection, copySessionBudget } from '../../xlsx/view/copy'
-import { LARGE_EXPORT_MESSAGE } from '../../render/paint'
+import { controls as controlWords } from '../../i18n/en/controls'
 import { core } from '../../i18n/en/core'
+import { sheet as sheetText } from '../../i18n/en/sheet'
 import { TextContext, useText } from '../../i18n/react'
+import { EN, say } from '../../i18n/say'
+import type { T, TextSource } from '../../i18n/types'
 import { SAVED_VALUES_DIAGNOSTIC, SAVED_VALUES_STATUS } from '../../xlsx/view/values'
 import type { WorkbookSource } from '../../worker/viewerSession'
 import { coarseSelectionRecords, overlayRecords, paintFindOverlay, selectionContains } from './selectionOverlay'
@@ -111,7 +114,7 @@ import { SheetTabs } from './SheetTabs'
 import type { HiddenCellInspection } from './ViewerStatus'
 import { SheetTileRenderer, TILE_BYTES, admitDeviceScale, createCanvasTile, paneSurfaceBytes, type CanvasTile, type SheetFrame } from './sheetTiles'
 import { createStreamTileSource, type StreamTileSource } from './streamTiles'
-import type { TilePalette } from '../../stream/sheet-wire'
+import { FIND_MAX_HITS, type TilePalette } from '../../stream/sheet-wire'
 import { SearchBar, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
 import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode } from '../theme'
@@ -260,7 +263,7 @@ export interface InteractiveSheetDocProps {
    * a refused stream copy (S3 item 10's strings, which need the manifest's copy caps); `a11y` is the manifest's
    * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). `copyAllowed` reads the stream's copy
    * permission from its manifest at call time, for the viewer controller (a resume may change it before a re-render). */
-  remoteChrome?: { textUnavailable: string; /** The session says the upload carries macros: the macro line is shown. */ macros?: boolean; print: () => void; toolbar: ReactNode; copyFailure?: (error: unknown) => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
+  remoteChrome?: { textUnavailable: string; /** The session says the upload carries macros: the macro line is shown. */ macros?: boolean; print: () => void; toolbar: ReactNode; /** Gives the words of a refused copy, as they read when they are shown. */ copyFailure?: (error: unknown) => () => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
   /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
@@ -345,21 +348,17 @@ export function sheetIdOf(sheet: XlsxSheet, index: number): string { return shee
  * which says to retry or narrow the range) leads the line; any other stays a plain announcement. A notice the grid
  * already announces is not repeated.
  */
-export function statusQueryNotice(source: { queryNotice?: string; queryNoticeLevel?: 'warning' } | null | undefined, announcement: string): { warnings: string[]; announcement: string } {
-  const notice = source?.queryNotice && source.queryNotice !== announcement ? source.queryNotice : ''
-  return source?.queryNoticeLevel === 'warning' ? { warnings: notice ? [notice] : [], announcement: '' } : { warnings: [], announcement: notice }
+export function statusQueryNotice(source: { queryNotice?: string; queryNoticeLevel?: 'warning' } | null | undefined, announced?: string): { warnings: SheetNotice[]; announcement: SheetNotice | null } {
+  const query = source?.queryNotice ? messageNotice(source.queryNotice) : null
+  const notice = query?.id === announced ? null : query
+  return source?.queryNoticeLevel === 'warning' ? { warnings: notice ? [notice] : [], announcement: null } : { warnings: [], announcement: notice }
 }
-function loadFailureNotice(message: string, code?: string): string {
-  const recovery = code === 'quota' || code === 'storage-error'
-    ? ' Free some browser storage for this site (or use a smaller file), then reopen the file.'
-    : ' Reopen the file to try again.'
-  return `This sheet could not be fully loaded: ${message}.${recovery}`
+function loadFailureText(t: T<typeof sheetText>, detail: string, code?: string): string {
+  return t(code === 'quota' || code === 'storage-error' ? 'sheet.loadFailedStorage' : 'sheet.loadFailed', { detail })
 }
-/** Worker-backed (paged) sheets have no main-thread cells or static drawing paint to print. */
 /** The tooltip (and cell description) of a formula a pivot change left stale (Ruling S3-AM, spec §7.5). */
 const STALE_UNSUPPORTED = 'Shows its saved value: it reads a changed pivot table in a way the viewer cannot recalculate.'
 const STALE_OUTDATED = 'May be out of date: it reads a changed pivot table, and recalculating it would take too long.'
-const PAGED_PRINT_MESSAGE = 'This spreadsheet cannot be printed from the large-file view: neither its cells nor its drawings are printed. Copy a selected range instead.'
 const MAX_FONT_NOTICE_FAMILIES = 3
 /** How often a controller read prepares a page's CF text scope before it fails. */
 const CONTROLLER_CF_ATTEMPTS = 3
@@ -394,12 +393,11 @@ function yieldPrint(id: string): void {
 const PRINT_SCALE = 2
 /** Per-axis canvas ceiling (§11.5 raster admission). */
 const PRINT_MAX_AXIS = 16384
-function fontNotice(diagnostics: readonly FontDiagnostic[]): string[] {
+function fontNotice(t: T<typeof sheetText>, diagnostics: readonly FontDiagnostic[]): string[] {
   const families = [...new Set(diagnostics.map(d => d.family).filter((family): family is string => Boolean(family)))]
   if (!families.length) return []
-  const named = families.slice(0, MAX_FONT_NOTICE_FAMILIES).map(family => boundedSelectionText(family)).join(', ')
-  const more = families.length > MAX_FONT_NOTICE_FAMILIES ? ` and ${families.length - MAX_FONT_NOTICE_FAMILIES} more` : ''
-  return [`Font${families.length === 1 ? '' : 's'} not available, shown with a fallback: ${named}${more}`]
+  const names = families.slice(0, MAX_FONT_NOTICE_FAMILIES).map(family => boundedSelectionText(family)), n = families.length - names.length
+  return [n > 0 ? t('sheet.fontsMore', { names, n }) : t('sheet.fonts', { names })]
 }
 
 /** Ledger owners of viewer shapers, counted across every viewer on the page. */
@@ -417,7 +415,11 @@ export function shaperFontBytes(shaping: ShapingOptions, embedded: readonly { fa
   return embedded.reduce((sum, font) => taken.has(key(font.family)) ? sum : sum + font.bytes.byteLength, given)
 }
 
-const MacroSheet = lazy(() => import('./MacroSheet').catch(() => ({ default: () => <p role="alert">Unable to load the macro viewer.</p> })))
+function MacrosFailed(): ReactElement {
+  const t = useText(sheetText), tag = useContext(TextContext)?.tag
+  return <p role="alert" lang={tag}>{t('sheet.macrosFailed')}</p>
+}
+const MacroSheet = lazy(() => import('./MacroSheet').catch(() => ({ default: MacrosFailed })))
 
 // Overlay commits refresh every cell and invalidate data-dependent caches.
 // Keep only committed navigation, scoped to the original, opted-in workbook.
@@ -505,19 +507,10 @@ const FALLBACK_PANE = { width: 640, height: 400 }
 const PREFETCH_SLICE_MS = 6
 /** Stage 4b (P12a): a stream's find query is sent this long after the last keystroke. */
 const STREAM_FIND_SETTLE_MS = 250
-/** P12a / S3 item 10: a `rate-limited` refusal of a stream op. */
-const STREAM_RATE_LIMITED = 'Too many requests. Try again shortly.'
-/** P15: a find hit in a row the filter hides opens nothing. */
-const STREAM_FILTER_HIDDEN_HIT = 'This match is in a row hidden by the filter.'
-/** F15: a stream find answer stops at 5,000 hits. */
-const STREAM_FIND_TRUNCATED = 'Showing the first 5,000 matches.'
-/** P15 (S4 §6.11): a sheet whose layout says `authorHidden`, once in the notice region while it is shown. */
-const STREAM_AUTHOR_HIDDEN = "Some rows are hidden by the author and can't be shown."
-/** P15: a hidden Go To or find target on a 4b stream opens no inspection; the grid status says this instead. */
-const STREAM_HIDDEN_CELLS = "Hidden cells can't be shown in this viewing mode."
 /** GridSemantics renders no gridcells at or over this many cells (its coarse rule): no a11y text is asked then. */
 const STREAM_A11Y_COARSE_CELLS = { D: 20_000, M: 10_000 } as const
-const streamFailure = (error: unknown): string | undefined => (error as { code?: unknown } | null)?.code === 'rate-limited' ? STREAM_RATE_LIMITED : undefined
+/** P12a / S3 item 10: a `rate-limited` refusal of a stream op, in the words the stream uses elsewhere. */
+const streamFailure = (error: unknown): SheetNotice | undefined => (error as { code?: unknown } | null)?.code === 'rate-limited' ? plain('sheet.streamBusy') : undefined
 /** Stage 4a (S4 §6.5): a stream's wheel zoom settles to the nearest step once no wheel event came for this long. */
 const STREAM_ZOOM_SETTLE_MS = 150
 /** A server tile's PNG as a tile surface (a 512² canvas; the bitmap is closed once drawn). */
@@ -540,7 +533,8 @@ let copySerial = 0
 function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigation?: MacroNavigation }): ReactElement {
   // The host's props where given, else the reader's stored choice.
   const look = useAppearance(props.theme, props.accent, props.customAccent)
-  const coreText = useText(core), textSource = useContext(TextContext), interfaceLocale = textSource?.tag
+  const coreText = useText(core), controlText = useText(controlWords), t = useText(sheetText), textSource = useContext(TextContext), interfaceLocale = textSource?.tag
+  const latestCoreText = useRef(coreText); latestCoreText.current = coreText
   const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
@@ -757,26 +751,25 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   // (new options, new document) is withdrawn from the asset key at once but kept, still charged, until no committed
   // lease uses it: records it measured are painted by it to the end.
   const shaperSerial = useRef(0)
-  const [shaperState, setShaperState] = useState<{ serial: number; shaper?: TextShaper; notice?: string } | null>(null)
+  const [shaperState, setShaperState] = useState<{ serial: number; shaper?: TextShaper; notice?: PlainKey } | null>(null)
   const retiredShapers = useRef<Array<{ lease: ShaperLease; release: () => void }>>([])
   useEffect(() => {
     // A streamed workbook's tiles are painted by its server: nothing here would use a shaper.
     if (!shaping || stream) { setShaperState(null); return }
     let cancelled = false, held: ShaperLease | undefined
-    const refused = 'Text shaping needs more memory than this viewer has; text is drawn by the browser.'
     // Unique on the page: viewers of one worker-backed workbook share a ledger, and a charge replaces its owner's.
     const owner = `${SHAPER_OWNER}${++shaperOwners}`
     shaperSerial.current++
     // Fonts that cannot fit are refused before the engine copies them.
-    if (mainLedger.bytes + viewerShaperBytes(shaperFontBytes(shaping, doc.embeddedFonts), 0) > MAIN_THREAD_BUDGETS[budgetProfile]) { setShaperState({ serial: shaperSerial.current, notice: refused }); return }
+    if (mainLedger.bytes + viewerShaperBytes(shaperFontBytes(shaping, doc.embeddedFonts), 0) > MAIN_THREAD_BUDGETS[budgetProfile]) { setShaperState({ serial: shaperSerial.current, notice: 'sheet.shapingMemory' }); return }
     void loadShaper(shaping, doc.embeddedFonts, VIEWER_SHAPER_CACHE).then(lease => {
       if (cancelled) { lease.dispose(); return }
       const serial = shaperSerial.current
-      if (!lease.shaper) { setShaperState({ serial, notice: 'Text shaping could not load; text is drawn by the browser.' }); return }
+      if (!lease.shaper) { setShaperState({ serial, notice: 'sheet.shapingFailed' }); return }
       const bytes = viewerShaperBytes(lease.fontBytes, lease.faces)
       if (mainLedger.bytes + bytes > MAIN_THREAD_BUDGETS[budgetProfile]) {
         lease.dispose()
-        setShaperState({ serial, notice: refused })
+        setShaperState({ serial, notice: 'sheet.shapingMemory' })
         return
       }
       mainLedger.set('canvasText', owner, bytes)
@@ -932,11 +925,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     // A hidden column keeps its fitted size for when it is shown; while hidden it projects to 0, which is not a refusal.
     const hiddenBefore = entries.get(sheetId)!.metrics.cols
     let unrepresentable = false
-    const candidate = admitCandidate(sheetId, prospective, 'The pivot table\'s column width', shown => {
+    const candidate = admitCandidate(sheetId, prospective, null, shown => {
       const ok = [...kept].every(([col, px]) => { const size = shown.cols.size(col); return size === px || (size === 0 && hiddenBefore.size(col) === 0) })
       unrepresentable = !ok
       return ok
-    }, '', true)
+    })
     if (!candidate) return unrepresentable ? PIVOT_FIT_UNREPRESENTABLE : PIVOT_FIT_REFUSED
     for (const col of kept.keys()) if (sizes.set('col', col, kept.get(col)!, 'autofit')) fitted.set(col, widths.get(col)!)
     publishEntry(candidate, sizes.gen)
@@ -980,7 +973,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
           const refused = autofitPivot(sheetId, shownEntry.sheet, { def: before.def, read: pivotCellsReader(before.cells), ...(styleAt ? { styleAt } : {}) },
             { def: after.def, read: pivotCellsReader(after.cells), ...(shownEntry.sheet.regionStyles ? { styleAt: pivotStyleAt(shownEntry.sheet.regionStyles)! } : {}) },
             col => metrics.cols.size(col) / mdw)
-          if (refused) setAnnouncement(refused)
+          if (refused) announce(refused)
         }
       } finally { for (const fit of ready) fit.release() }   // charged through the fit (codex re-review T29-R2-3)
       dropTiles(sheetId, null)
@@ -998,8 +991,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       const cols = sizes ? [...fitted.keys()].filter(col => !sizes.userSet('col', col) && sizes.get('col', col) !== undefined) : []
       if (!sizes || !cols.length) continue
       if (entries.get(sheetId)) {
-        const candidate = admitCandidate(sheetId, sizes.previewWithout('col', cols), 'The pivot table\'s column width', () => true, '', true)
-        if (!candidate) { setAnnouncement('The pivot table\'s fitted column widths were kept: not enough memory to lay the sheet out again (main memory budget).'); continue }
+        const candidate = admitCandidate(sheetId, sizes.previewWithout('col', cols), null, () => true)
+        if (!candidate) { announce('The pivot table\'s fitted column widths were kept: not enough memory to lay the sheet out again (main memory budget).'); continue }
         for (const col of cols) sizes.restore('col', col, undefined)
         publishEntry(candidate, sizes.gen)
         dropTiles(sheetId, null)
@@ -1306,8 +1299,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   // A stream keeps to the buckets: 2 if it fits, else 1, else the resource outcome.
   const admittedDpr = stream && fittedDpr !== null ? (fittedDpr >= 2 ? 2 : fittedDpr >= 1 ? 1 : null) : fittedDpr
   const dpr = admittedDpr ?? nativeDpr
-  const resourceNotice = admittedDpr === null ? 'This view is too large for the display memory budget. Make the viewer smaller.'
-    : admittedDpr < nativeDpr ? 'Display resolution reduced to fit the memory budget.' : ''
+  const resourceNotice = admittedDpr === null ? t('sheet.viewTooLarge') : admittedDpr < nativeDpr ? t('sheet.lowResolution') : ''
 
   // ---- scroll window per sheet; zoom is retained per sheet in the session ----
   const windowFor = (sheetId: string, sheetEntry: SheetEntry): ScrollWindow => {
@@ -1744,7 +1736,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         if(!scope && !empty) throw new Error('Conditional formatting is unavailable for these tiles; base formatting is shown.')
       } catch {
         coverage?.dispose();coverage=undefined
-        if(current())setAnnouncement('Conditional formatting unavailable; base formatting is shown.')
+        if(current())announce(plain('sheet.cfUnavailable'))
       }
       if(!current()){scope?.dispose();coverage?.dispose();return}
       setRemotePaintState({key,generation,scope,empty,coverage})
@@ -2071,10 +2063,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const [searching, setSearching] = useState(false)
   // The find generation (searchGen) whose search last published a page or failed: the controller's "settled".
   const [settledGeneration, setSettledGeneration] = useState(-1)
-  const [announcement, setAnnouncement] = useState('')
+  const [announcement, announce] = useState<SheetNotice | string | null>(null)
+  const queried = statusQueryNotice(remote, typeof announcement === 'string' ? undefined : announcement?.id)
   const [inspection, setInspection] = useState<HiddenCellInspection | undefined>(undefined)
-  const inspectHidden = (sheetId: string, target: SourceCell, reason: string) =>
-    setInspection({ target, hiddenReason: reason === 'filter-hidden' ? 'hidden by filter' : 'authored hidden', source: source.store(sheetId) })
+  const inspectHidden = (sheetId: string, target: SourceCell, hiddenReason: HiddenCellInspection['hiddenReason']) =>
+    setInspection({ target, hiddenReason, source: source.store(sheetId) })
   const inputRef = useRef<HTMLInputElement | null>(null)
   // Stage 4b (F15): the pages of a stream find whose answer was truncated, by their hits array (FindController
   // publishes the session's page hits as they are).
@@ -2161,9 +2154,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         activeRef.current = -1
         setPage(null)
         setActiveHit(-1)
-        const message = (streamText ? streamFailure(error) : undefined) ?? (error instanceof Error ? error.message.slice(0, 256) : 'Search failed.')
-        setFindFailure({ generation: searchGen.current, message })
-        setAnnouncement(message)
+        const notice = (streamText ? streamFailure(error) : undefined) ?? errorNotice(error, 'sheet.findFailed')
+        setFindFailure({ generation: searchGen.current, notice })
+        announce(notice)
       })
     }
     // P12a: a stream's query is sent once typing has rested; a newer one supersedes it.
@@ -2208,8 +2201,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         refreshing = false
         if (!live || runArgs.current !== args) return
         setSearching(false)
-        setFindFailure({ generation: searchGen.current, message: error instanceof Error ? error.message.slice(0, 256) : 'Search failed.' })
-        setAnnouncement(error instanceof Error ? error.message.slice(0, 256) : 'Search failed.')
+        const notice = errorNotice(error, 'sheet.findFailed')
+        setFindFailure({ generation: searchGen.current, notice })
+        announce(notice)
       })
     }
     // The import may already have finished before this page was published.
@@ -2243,9 +2237,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   useLayoutEffect(() => { searchGen.current++; setFindFailure(null) }, [query, ownerKey])
   // A paging failure of the CURRENT search (e.g. FindError resource-limit) is shown
   // with the results; the queue stays usable for later steps (§§10.4, 11.4).
-  const [findFailure, setFindFailure] = useState<{ generation: number; message: string } | null>(null)
-  const searchFailure = findFailure && findFailure.generation === searchGen.current ? `search stopped${remote?.queryNotice === findFailure.message ? '' : `: ${findFailure.message}`}` : undefined
-  const searchNote = [page ? findNote(page) : undefined, searchFailure].filter(Boolean).join('; ') || undefined
+  const [findFailure, setFindFailure] = useState<{ generation: number; notice: SheetNotice } | null>(null)
+  const stopped = findFailure?.generation === searchGen.current ? findFailure.notice : undefined
+  // The status line already says why when the source's own notice is the same one.
+  const saidAlready = stopped && remote?.queryNotice ? messageNotice(remote.queryNotice).id === stopped.id : false
+  const searchFailureIn = (words: T<typeof sheetText>) => !stopped ? undefined : saidAlready ? words('sheet.findStopped') : words('sheet.findStoppedWhy', { why: stopped.line(words) })
+  const searchFailure = searchFailureIn(t)
+  const searchNote = [page ? findNote(t, page) : undefined, searchFailure].filter(Boolean).join('; ') || undefined
   /** Bring page `target` (or the last page) in, one bounded page at a time: forward
    * pulls continue the run; anything earlier restarts it from page 0. */
   const loadPage = async (from: FindPublication, target: number | 'last'): Promise<FindPublication | null> => {
@@ -2286,7 +2284,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         await step(direction, generation)
       } catch (error) {
         if (generation !== searchGen.current) return
-        setFindFailure({ generation, message: error instanceof Error ? error.message.slice(0, 256) : 'Search paging failed.' })
+        setFindFailure({ generation, notice: errorNotice(error, 'sheet.findPageFailed') })
       }
     })
     navQueue.current = run
@@ -2306,7 +2304,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       setInspection(undefined)
       session.activate(hit.sheetId)
       setActiveSheetId(hit.sheetId)
-      setAnnouncement(STREAM_FILTER_HIDDEN_HIT)
+      announce(plain('sheet.streamFilterHidden'))
       rerender()
       return
     }
@@ -2323,7 +2321,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     else setInspection(undefined)
     session.activate(hit.sheetId)
     setActiveSheetId(hit.sheetId)
-    setAnnouncement(result.kind === 'hidden' && streamText ? STREAM_HIDDEN_CELLS : result.announcement)
+    announce(result.kind === 'hidden' && streamText ? plain('sheet.streamHiddenCells') : result.announcement)
     selectionCommitted(hit.sheetId)
     rerender()
   }
@@ -2390,7 +2388,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       }
       setControls(port)
     })
-      .catch(error => { if (!abort.signal.aborted) setAnnouncement(error instanceof Error ? error.message : 'Controls unavailable.') })
+      .catch(error => { if (!abort.signal.aborted) announce(errorNotice(error, 'sheet.controlsFailed')) })
     return () => abort.abort()
   }, [activeSheetId, source])
   useEffect(() => () => { for (const port of controlPorts.values()) port.dispose(); controlPorts.clear(); controlResources.current?.dispose(); controlResources.current = null }, [])
@@ -2537,9 +2535,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         for (const index of changedSheets) { const id = sheetIds[index]; if (id !== undefined) dropTiles(id, null) }
         if (changedSheets.size) setResidentDrawingGen(generation => generation + 1)
         rerender()
-      }).catch(() => setAnnouncement('Some charts that depend on this pivot may still show saved values.'))
+      }).catch(() => announce('Some charts that depend on this pivot may still show saved values.'))
       rerender()
-    }).catch(() => setAnnouncement('Some formulas that depend on this pivot may still show saved values.'))
+    }).catch(() => announce('Some formulas that depend on this pivot may still show saved values.'))
   }
   /** The rectangles pivot definitions cover (their locations), for the sheet-level formula notice. */
   const pivotRectsOf = (defs: readonly import('../../xlsx/pivots/model').PivotTableDefinition[]) => defs.flatMap(def => {
@@ -2605,8 +2603,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (sheet !== sheetIds.indexOf(activeSheetId)) return
     setFieldListPivot(pivot); setFieldListInvoker(invoker ?? null)
   }
-  const pivotHost = useRef({ installPivot, restore: restorePivots, announce: setAnnouncement, openMenu: (request: PivotUi.PivotMenuRequest) => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList })
-  pivotHost.current = { installPivot, restore: restorePivots, announce: message => { const note = autofitNotice.current; autofitNotice.current = undefined; setAnnouncement(note ? `${message} ${note}` : message) }, openMenu: request => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList }
+  const pivotHost = useRef({ installPivot, restore: restorePivots, announce, openMenu: (request: PivotUi.PivotMenuRequest) => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList })
+  pivotHost.current = { installPivot, restore: restorePivots, announce: message => { const note = autofitNotice.current; autofitNotice.current = undefined; announce(note ? `${message} ${note}` : message) }, openMenu: request => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList }
   // Declared before the pivot controller's effect, so on unmount this cleanup runs first (restorePivots reads it).
   const unmounting = useRef(false)
   useEffect(() => { unmounting.current = false; return () => { unmounting.current = true } }, [])
@@ -2881,14 +2879,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       if (!client || abort.signal.aborted || current.current.activeSheetId !== sheetId) return
       const owner = client.owner(), previous = current.current.entryFor(sheetId).view.sort
       const resolved = await client.resolve(owner, 'sort', abort.signal, undefined, col)
-      if (resolved.kind !== 'complete') { if (!abort.signal.aborted) setAnnouncement(resolved.kind === 'refused' ? failureText(resolved) : 'Source range is incomplete.'); return }
+      if (resolved.kind !== 'complete') { if (!abort.signal.aborted) announce(resolved.kind === 'refused' ? failureNotice(resolved) : plain('sheet.rangeIncomplete')); return }
       const key = previous?.keys.find(key => key.col === col)
       const order = !key ? 'asc' : key.order === 'asc' ? 'desc' : null
       const keys = shift ? [...previous?.keys.filter(key => key.col !== col) ?? []] : []
       if (order) keys.push({ col, order })
       const result = await client.sort(owner, keys.length ? { range: resolved.range, keys, caseSensitive: previous?.caseSensitive ?? false } : null, abort.signal)
-      if (!abort.signal.aborted) setAnnouncement('snapshot' in result ? 'View-only sort applied; formulas unchanged.' : failureText(result))
-    } catch (error) { if (!abort.signal.aborted) setAnnouncement(error instanceof Error ? error.message : 'Sort unavailable.') }
+      if (!abort.signal.aborted) announce('snapshot' in result ? plain('sheet.sorted') : failureNotice(result))
+    } catch (error) { if (!abort.signal.aborted) announce(errorNotice(error, 'sheet.sortFailed')) }
     // The DOM hold ends in the commit that clears this pending state (above).
     finally { setSortPending(pending => (pending?.job === abort ? null : pending)) }
   }
@@ -2908,9 +2906,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       const text = await ops.copy(sheetId, selection)
       if (!live.current || token !== copyToken.current) return
       const outcome = await copyText(text, { allowed: () => current.current.allowCopy && current.current.activeSheetId === sheetId, signal: abort.signal })
-      if (live.current && token === copyToken.current) setAnnouncement(outcome === 'failed' ? 'Copy failed. Try copying again.' : 'Selection copied.')
+      if (live.current && token === copyToken.current) announce(plain(outcome === 'failed' ? 'sheet.copyFailed' : 'sheet.copied'))
     } catch (error) {
-      if (live.current && token === copyToken.current) setAnnouncement(props.remoteChrome?.copyFailure?.(error) ?? (error instanceof Error ? error.message : 'Copy unavailable; retry.'))
+      if (live.current && token === copyToken.current) announce(props.remoteChrome?.copyFailure ? { id: 'stream.copy', line: props.remoteChrome.copyFailure(error) } : errorNotice(error, 'sheet.copyRetry'))
     } finally { if (live.current && token === copyToken.current) setCopyPending(false) }
   }
   const copyGrid = async () => {
@@ -2971,7 +2969,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         sessionBudgetBytes: copySessionBudget(budgetProfile) - columnBytes,
         selection, order: entry.view.order, visibility: entry.view.visibility, columns,
         allowed: () => current.current.allowCopy, signal: abort.signal, admitBytes: bytes => admit(columnBytes + bytes),
-        retainBytes: (targets, bytes, commit) => { mainLedger.adoptWhileReachable('copy', copyOwner, 'document', targets, bytes, commit); held -= bytes }, onPending: () => { if (live.current && token === copyToken.current) setAnnouncement('Copy is waiting for values; cancel to stop.') },
+        retainBytes: (targets, bytes, commit) => { mainLedger.adoptWhileReachable('copy', copyOwner, 'document', targets, bytes, commit); held -= bytes }, onPending: () => { if (live.current && token === copyToken.current) announce(plain('sheet.copyWaiting')) },
         format: (cell, allocation, scope) => {
           const base = styleForCell(entry, { ...cell, style: cellAt(entry, cell)?.style })
           return cellDisplayText(entry.sheet, { value: cell.value, style: scope?.effectiveStyle(cell.row, cell.col, base) ?? base }, allocation)
@@ -2988,9 +2986,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         },
       })
       if (!live.current || token !== copyToken.current) return
-      setAnnouncement(result.kind === 'copied' ? 'Selection copied.' : result.kind === 'refused' ? result.message : result.kind === 'stale' ? 'Source or view changed; copy again.' : 'Copy cancelled.')
+      announce(result.kind === 'copied' ? plain('sheet.copied') : result.kind === 'refused' ? result.code === 'clipboard-error' ? plain('sheet.copyFailed') : messageNotice(result.message, result.code)
+        : plain(result.kind === 'stale' ? 'sheet.copyChanged' : 'sheet.copyCanceled'))
     } catch (error) {
-      if (live.current && token === copyToken.current) setAnnouncement(error instanceof Error ? error.message : 'Copy unavailable; retry.')
+      if (live.current && token === copyToken.current) announce(errorNotice(error, 'sheet.copyRetry'))
     } finally {
       closed = true
       held = 0
@@ -3004,25 +3003,25 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       }
     }
   }
-  const [valueNotice, setValueNotice] = useState(() => savedValuesNotice(source.valueStatus?.()))
+  const [valueNotice, setValueNotice] = useState(() => savedValuesMessage(source.valueStatus?.()))
   useEffect(() => {
     const refresh = () => {
       if (!live.current) return false
       const status = source.valueStatus?.()
-      setValueNotice(savedValuesNotice(status))
+      setValueNotice(savedValuesMessage(status))
       return status?.policy === 'cached' && status.formulas === undefined && !status.ended
     }
     if (!refresh()) return
     const timer = setInterval(() => { if (!refresh()) clearInterval(timer) }, 100)
     return () => clearInterval(timer)
   }, [source, live])
-  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.message), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => d.message), ...(valueNotice ? [valueNotice] : []), ...(props.macroNotice !== false && doc.macros?.length ? [coreText('core.macros')] : [])])]
+  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.text ? loaderNotice(textSource, d.text, d.message) : t('sheet.notice', { detail: d.message })), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => t('sheet.notice', { detail: d.message })), ...(valueNotice ? [savedValuesText(textSource, valueNotice)] : []), ...(props.macroNotice !== false && doc.macros?.length ? [coreText('core.macros')] : [])])]
   // A worker-backed sheet is complete only once its import finished (LIFE-03).
   const loadState = shared?.loadState(activeSheetId)
   // Retained font diagnostics (§9.1): bounded and deduplicated by family.
-  const pagedDrawingNotices = activeDrawings ? drawingNotices(activeDrawings) : []
+  const pagedDrawingNotices = activeDrawings ? drawingNotices(activeDrawings).map(detail => t('sheet.notice', { detail })) : []
   const activeCharts = entry ? sheetCharts(entry.sheet.drawings) : []
-  const fontNotices = fontNotice(assets && assets.sheetId === activeSheetId ? assets.lease.fontDiagnostics : [])
+  const fontNotices = fontNotice(t, assets && assets.sheetId === activeSheetId ? assets.lease.fontDiagnostics : [])
   // Pivots on the active sheet (Task 28): load-time pivot-* diagnostics, and one notice per pivot not interactive.
   const activeIndex = sheetIds.indexOf(activeSheetId)
   const activePivots = entry?.sheet.pivotTables
@@ -3243,7 +3242,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (mod && key === 'f') { event.preventDefault(); inputRef.current?.focus(); inputRef.current?.select(); return }
     // A stream prints the server's static units (its start is a no-op when print is not allowed).
     if (stream && mod && key === 'p') { event.preventDefault(); props.remoteChrome?.print(); return }
-    if (key === 'escape' && copyPending) { event.preventDefault(); cancelCopy(); setAnnouncement('Copy cancelled.'); return }
+    if (key === 'escape' && copyPending) { event.preventDefault(); cancelCopy(); announce(plain('sheet.copyCanceled')); return }
     if (allowCopy && mod && key === 'c' && ((event.target as HTMLElement).hasAttribute?.('data-officeview-grid') || event.target === event.currentTarget)) { event.preventDefault(); void copyGrid(); return }
     if (!allowCopy && mod && key === 'c') { event.preventDefault(); return }
     if (!allowPrint && mod && key === 'p') { event.preventDefault(); return }
@@ -3301,7 +3300,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const preparePrint = async () => {
     if (!allowPrintRef.current) return
     // Static print needs every cell on the main thread; a worker-backed workbook never has them.
-    if (remote) { setAnnouncement(PAGED_PRINT_MESSAGE); return }
+    if (remote) { announce(plain('sheet.printLargeFile')); return }
     const token = ++printToken.current
     // Held until these pages are released: a shaper replaced meanwhile is not disposed under them.
     const printShaper = activeShaper
@@ -3338,7 +3337,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     try { pages = await loader(printed, {
       ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(printShaper ? { shaper: printShaper } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
     })     } catch (error) {
-      if (token === printToken.current && allowPrintRef.current) setAnnouncement(error instanceof Error ? error.message : 'Print unavailable; try again.')
+      if (token === printToken.current && allowPrintRef.current) announce(errorNotice(error, 'sheet.printFailed'))
       unhold()
       return
     }
@@ -3346,7 +3345,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (cfPrintOwner !== undefined && cfPrintOwner !== JSON.stringify(ownerRef.current())) {
       pages.dispose()
       unhold()
-      setAnnouncement('The workbook changed while print was preparing; please print again.')
+      announce(plain('sheet.printChanged'))
       return
     }
     // Admission against the CURRENT pane geometry (a resize may have landed during
@@ -3355,7 +3354,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     const { viewport: current, dpr: scale } = latestGeometry.current
     let remaining = BITMAP_BUDGETS[profile] - paneSurfaceBytes(current, scale) - 2 * TILE_BYTES
     let reserved = 0
-    if (pages.some(page => page.refusal?.length)) setAnnouncement(LARGE_EXPORT_MESSAGE)
+    if (pages.some(page => page.refusal?.length)) announce({ id: 'core.tooLarge', line: () => tooLargeText(latestCoreText.current) })
     const units = pages.map((page, index) => {
       // Crisp print: PRINT_SCALE device pixels per spec px when that store fits
       // (budget and axis ceiling), else 1x; neither fits → omitted with a notice.
@@ -3363,7 +3362,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       const fits = (scale: number) => bytesAt(scale) <= remaining && Math.max(page.spec.widthPx, page.spec.heightPx) * scale <= PRINT_MAX_AXIS
       const scale = fits(PRINT_SCALE) ? PRINT_SCALE : fits(1) ? 1 : 0
       if (scale) { remaining -= bytesAt(scale); reserved += bytesAt(scale) }
-      return { name: doc.sheets[index]?.name ?? `Sheet ${index + 1}`, page: scale ? page : null, scale: scale || 1, refusedImages: pages.refusedImages?.[index] ?? 0 }
+      return { name: doc.sheets[index]?.name ?? '', page: scale ? page : null, scale: scale || 1, refusedImages: pages.refusedImages?.[index] ?? 0 }
     })
     printLease.current?.dispose()
     printLease.current = pages
@@ -3425,7 +3424,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     cancelCopy()
     session.setSelection(activeSheetId, transition.selection)
     selectionCommitted(activeSheetId)
-    setAnnouncement(transition.announcement)
+    announce(transition.announcement)
     setInspection(undefined)
     let nextWindow = transition.window
     if (entry && nextWindow !== scroll && transition.selection.active) {
@@ -3441,9 +3440,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (!entry || !scroll) return
     const state = session.get(activeSheetId)
     const result = navigateSelection(state.selection, entry.metrics, request, entry.view)
-    setAnnouncement(result.announcement)
+    announce(result.announcement)
     // A stream has no cell to inspect (its store rejects every read).
-    if (result.kind === 'hidden' && stream) { if (streamText) setAnnouncement(STREAM_HIDDEN_CELLS); return }
+    if (result.kind === 'hidden' && stream) { if (streamText) announce(plain('sheet.streamHiddenCells')); return }
     if (result.kind === 'hidden') { inspectHidden(activeSheetId, result.target, result.hiddenReason ?? 'authored-hidden'); return }
     setInspection(undefined)
     let moved = scrollNavigateTo(scroll, { metrics: entry.metrics, viewport, view: { ...entry.view, selection: result.selection } }, request, state.selection.active)
@@ -3470,17 +3469,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   // meanwhile (key repeat) fold into one pending target, the latest winning, sent when the reply lands. A fit is two
   // ops (`sheet-fit`, then `sheet-resize`). `resize` applies the server's answer itself: the view and its viewGen move,
   // and the entry is rebuilt on the re-render that follows, so nothing here sizes the geometry.
-  interface StreamResizeJob { sheetId: string; name: string; column: boolean; index: number; size?: number; fit?: { pane: LogicalCellBox; regions: LogicalCellBox[] }; reset?: true }
+  interface StreamResizeJob extends AxisLine { sheetId: string; index: number; size?: number; fit?: { pane: LogicalCellBox; regions: LogicalCellBox[] }; reset?: true }
   const streamResizes = useRef<{ inFlight: StreamResizeJob | null; pending: StreamResizeJob | null }>({ inFlight: null, pending: null }).current
-  const streamResizeFailure = (job: StreamResizeJob, error: unknown): string | undefined => {
+  const streamResizeFailure = (job: StreamResizeJob, error: unknown): SheetNotice | undefined => {
     const code = (error as { code?: unknown } | null)?.code
     if (code === 'closed' || (error as { name?: unknown } | null)?.name === 'AbortError') return undefined
-    if (code === 'rate-limited') return STREAM_RATE_LIMITED
-    if (job.reset) return 'Sizes were not restored; try again.'
-    if (code === 'view-state-limit') return `${job.name} was not resized: this sheet already has the maximum number of resized ${job.column ? 'columns' : 'rows'}. Reset sizes to start over.`
-    if (code === 'coverage-unknown') return `${job.name} can't be resized in this viewing mode.`
-    if (code === 'hidden-target') return `${job.name} is hidden; it cannot be resized.`
-    return `${job.name} was not ${job.fit ? 'fitted' : 'resized'}; try again.`
+    if (code === 'rate-limited') return streamFailure(error)
+    if (job.reset) return plain('sheet.sizesNotReset')
+    return keptSizeNotice(job, code === 'view-state-limit' ? 'tooMany' : code === 'coverage-unknown' ? 'notInMode' : code === 'hidden-target' ? 'hidden' : job.fit ? 'notFitted' : 'notResized')
   }
   const sendStreamResize = (job: StreamResizeJob) => {
     const ops = streamText
@@ -3493,18 +3489,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         const size = job.fit ? await ops.fit({ sheetId: job.sheetId, axis, index: job.index, pane: job.fit.pane, regions: job.fit.regions }) : job.size!
         const answer = await ops.resize(job.reset ? { sheetId: job.sheetId, reset: true } : { sheetId: job.sheetId, axis, index: job.index, size })
         if (!live.current) return
-        if ('reset' in answer.change) setAnnouncement('Column widths and row heights restored to the workbook sizes.')
-        else {
-          const applied = answer.change.size, limit = RESIZE_LIMITS[axis]
-          const bound = applied === limit.max ? ' (maximum)' : applied === limit.min ? ' (minimum)' : ''
-          setAnnouncement(`${job.name} ${job.column ? 'width' : 'height'} ${applied} pixels${bound}${job.fit ? ', fitted to content' : ''}. View only; the file is unchanged.`)
-        }
+        announce('reset' in answer.change ? plain('sheet.sizesReset') : sizedNotice(job, answer.change.size, RESIZE_LIMITS[axis], Boolean(job.fit)))
         rerender()
       } catch (error) {
         // A refused step drops the steps folded behind it: they were relative to a size the server did not take.
         streamResizes.pending = null
-        const text = live.current ? streamResizeFailure(job, error) : undefined
-        if (text) setAnnouncement(text)
+        const notice = live.current ? streamResizeFailure(job, error) : undefined
+        if (notice) announce(notice)
       } finally {
         streamResizes.inFlight = null
         const next = streamResizes.pending
@@ -3517,17 +3508,17 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (!entry || !scroll) return
     const sheetId = activeSheetId, metrics = entry.metrics, column = request.kind === 'column'
     const slot = column ? -1 : metrics.order.sourceToDisplay(request.index)
-    const name = column ? `Column ${columnToLetters(request.index)}` : `Row ${slot + 1}`
+    const at: AxisLine = { column, name: column ? columnToLetters(request.index) : String(slot + 1) }
     const current = column ? metrics.cols.size(request.index) : metrics.rows.size(slot)
-    if (!(current > 0)) { setAnnouncement(`${name} is hidden; it cannot be resized.`); return }
+    if (!(current > 0)) { announce(keptSizeNotice(at, 'hidden')); return }
     if (request.fit) {
-      sendStreamResize({ sheetId, name, column, index: request.index, fit: { pane: visibleLogicalViewport(scroll, viewport), regions: paneLogicalBoxes(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport).reverse() } })
+      sendStreamResize({ sheetId, ...at, index: request.index, fit: { pane: visibleLogicalViewport(scroll, viewport), regions: paneLogicalBoxes(scroll.frozen, scroll.logicalOrigin, scroll.zoom, viewport).reverse() } })
       return
     }
     // A step continues from the target already asked for (in flight or pending), not from the size shown.
     const target = (job: StreamResizeJob | null) => job && job.sheetId === sheetId && job.column === column && job.index === request.index ? job.size : undefined
     const base = target(streamResizes.pending) ?? target(streamResizes.inFlight) ?? current
-    sendStreamResize({ sheetId, name, column, index: request.index, size: clampSize(column ? 'col' : 'row', request.size ?? base + (request.delta ?? 0)) })
+    sendStreamResize({ sheetId, ...at, index: request.index, size: clampSize(column ? 'col' : 'row', request.size ?? base + (request.delta ?? 0)) })
   }
   const resizeLine = (request: ResizeRequest) => {
     if (!entry || !scroll) return
@@ -3535,9 +3526,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     const sheetId = activeSheetId, metrics = entry.metrics
     const column = request.kind === 'column'
     const slot = column ? -1 : metrics.order.sourceToDisplay(request.index)
-    const name = column ? `Column ${columnToLetters(request.index)}` : `Row ${slot + 1}`
+    const at: AxisLine = { column, name: column ? columnToLetters(request.index) : String(slot + 1) }
     const current = column ? metrics.cols.size(request.index) : metrics.rows.size(slot)
-    if (!(current > 0)) { setAnnouncement(`${name} is hidden; it cannot be resized.`); return }
+    if (!(current > 0)) { announce(keptSizeNotice(at, 'hidden')); return }
     let size: number
     if (request.fit) {
       // A per-fit measurement owner, charged while it runs and dropped after (§12.4).
@@ -3556,25 +3547,23 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         })
       } catch (error) {
         if (!(error instanceof AutoFitRefusedError)) throw error
-        setAnnouncement(`${name} was not fitted: ${error.message}`)
+        announce(keptSizeNotice(at, 'fitMemory'))
         return
       } finally { mainLedger.release('layout', 'resize-measure'); mainLedger.release('canvasText', 'resize-measure') }
     } else size = request.size ?? current + (request.delta ?? 0)
     const sizes = sizesOf(sheetId), axis = column ? 'col' : 'row'
     const previousSize = sizes.get(axis, request.index)
     const prospective = sizes.preview(axis, request.index, size)
-    if (!prospective) { setAnnouncement(`${name} was not resized: this sheet already has the maximum number of resized ${column ? 'columns' : 'rows'}. Reset sizes to start over.`); return }
+    if (!prospective) { announce(keptSizeNotice(at, 'tooMany')); return }
     const applied = (column ? prospective.cols : prospective.rows).get(request.index)!
-    const limit = RESIZE_LIMITS[axis]
-    const bound = applied === limit.max ? ' (maximum)' : applied === limit.min ? ' (minimum)' : ''
-    const announcement = `${name} ${column ? 'width' : 'height'} ${applied} pixels${bound}${request.fit ? ', fitted to content' : ''}. View only; the file is unchanged.`
-    if (previousSize === applied) { setAnnouncement(announcement); return }
+    const sized = sizedNotice(at, applied, RESIZE_LIMITS[axis], Boolean(request.fit))
+    if (previousSize === applied) { announce(sized); return }
     const region = resizeRegion(entry.geometry, request.kind, request.index)
-    const candidate = admitCandidate(sheetId, prospective, name, shown => (column ? shown.cols.size(request.index) : shown.rows.size(shown.order.sourceToDisplay(request.index))) === applied, `${applied} pixels cannot be represented beside this sheet's sizes`)
+    const candidate = admitCandidate(sheetId, prospective, { memory: keptSizeNotice(at, 'noMemory'), impossible: impossibleSizeNotice(at, applied) }, shown => (column ? shown.cols.size(request.index) : shown.rows.size(shown.order.sourceToDisplay(request.index))) === applied)
     if (!candidate) return
     sizes.set(axis, request.index, applied)
     publishEntry(candidate, sizes.gen)
-    setAnnouncement(announcement)
+    announce(sized)
     dropTiles(sheetId, region)
     rerender()
   }
@@ -3586,9 +3575,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
    * next display commits). A candidate that does not fit, or does not show the
    * size, is discarded unpublished and the refusal is announced.
    */
-  const admitCandidate = (sheetId: string, sizes: SessionSizes, name: string, represents: (metrics: ProjectedSheetMetrics) => boolean, unrepresentable: string, quiet = false): Candidate | null => {
+  const admitCandidate = (sheetId: string, sizes: SessionSizes, refusals: { memory: SheetNotice; impossible?: SheetNotice } | null, represents: (metrics: ProjectedSheetMetrics) => boolean): Candidate | null => {
     const budget = MAIN_THREAD_BUDGETS[budgetProfile], current = entries.get(sheetId)!
-    const refuse = () => { if (!quiet) setAnnouncement(`${name} was not resized: not enough memory to lay the sheet out again (main memory budget).`); return null }
+    const refuse = () => { if (refusals) announce(refusals.memory); return null }
     // 1. Provisional reservation BEFORE construction: an upper bound of what
     //    building the candidate allocates, derived from its inputs alone.
     const upper = constructionUpperBytes(sheetId, current, sizes)
@@ -3600,7 +3589,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       if ('candidate' in prepared) candidate = prepared.candidate
     } finally { if (!candidate) mainLedger.release('geometry', 'resize-candidate') }
     if (!candidate) return null
-    if (!represents(candidate.built.metrics)) { mainLedger.release('geometry', 'resize-candidate'); if (!quiet) setAnnouncement(`${name} was not resized: ${unrepresentable}.`); return null }
+    if (!represents(candidate.built.metrics)) { mainLedger.release('geometry', 'resize-candidate'); if (refusals?.impossible) announce(refusals.impossible); return null }
     // 2. Exact admission: the candidate's measured charge plus the semantic DOM
     //    it reveals, beside everything held now. Repaint memory (layout records,
     //    formatted text) is admitted per record where it is built (LayoutCache
@@ -3657,15 +3646,15 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const domReservation = useRef(0)
   const streamSized = (sheetId: string) => { const sizes = streamText!.sizes(sheetId); return sizes.rows.size + sizes.cols.size > 0 }
   const resetSizes = () => {
-    if (stream) { if (streamText && streamSized(activeSheetId)) sendStreamResize({ sheetId: activeSheetId, name: 'Sizes', column: false, index: 0, reset: true }); return }
+    if (stream) { if (streamText && streamSized(activeSheetId)) sendStreamResize({ sheetId: activeSheetId, name: '', column: false, index: 0, reset: true }); return }
     const sheetId = activeSheetId, sizes = sizesOf(sheetId)
     if (sizes.empty) return
-    const candidate = admitCandidate(sheetId, NO_SESSION_SIZES, 'Sizes were', () => true, '')
+    const candidate = admitCandidate(sheetId, NO_SESSION_SIZES, { memory: plain('sheet.sizesNoMemory') }, () => true)
     if (!candidate) return
     sizes.reset()
     publishEntry(candidate, sizes.gen)
     dropTiles(sheetId, null)
-    setAnnouncement('Column widths and row heights restored to the workbook sizes.')
+    announce(plain('sheet.sizesReset'))
     rerender()
   }
   const resized = Boolean(activeSheetId && (stream ? streamText && streamSized(activeSheetId) : !sizesOf(activeSheetId).empty))
@@ -3681,7 +3670,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   }
   const streamNotices: string[] = stream ? [
     props.remoteChrome && (!streamText || !allowCopy || streamA11yMode === 'off') ? props.remoteChrome.textUnavailable : '',
-    streamText && activeSheetId && streamText.wireLayout(activeSheetId).authorHidden ? STREAM_AUTHOR_HIDDEN : '',
+    streamText && activeSheetId && streamText.wireLayout(activeSheetId).authorHidden ? t('sheet.streamAuthorHidden') : '',
     props.remoteChrome?.macros ? coreText('core.macros') : '',
   ].filter(Boolean) : []
 
@@ -3894,7 +3883,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       queryRev: () => typed.current.rev,
       setQuery: (text) => { if (text !== typed.current.text) typeQuery(text) },
       searchSettled: () => query.length === 0 || settledGeneration === searchGen.current,
-      searchError: () => searchFailure,
+      // A controller's answers stay in English.
+      searchError: () => searchFailureIn(say(EN, sheetText)),
       hits: () => (page?.hits ?? []).map(hit => ({ sheetId: hit.sheetId, row: hit.source.row, col: hit.source.col, text: hit.text, start: hit.start, end: hit.end })),
       totalKnown: () => page?.totalKnown,
       complete: () => !!page?.complete,
@@ -3944,7 +3934,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         ref={rootRef}
         className={props.className}
         role="region"
-        aria-label="Spreadsheet viewer"
+        aria-label={t('sheet.viewer')}
         data-officeview-root=""
         data-officeview-sheet-mode=""
         tabIndex={-1}
@@ -3960,9 +3950,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         {/* One row whenever it fits: the name box and Find shrink to their floors first, then the row wraps (a phone's
             44 px targets, or a narrow pane with a search status, cannot fit one row), never overflowing sideways. */}
         {props.showToolbar !== false && (
-          <div data-officeview-ui="identity-bar" data-officeview-chrome="" className={`${IDENTITY_BAR} ov:gap-3 ov:px-4 ov:h-14 ov:coarse:h-12 ov:coarse:px-3`}>
+          <div data-officeview-ui="identity-bar" data-officeview-chrome="" lang={interfaceLocale} className={`${IDENTITY_BAR} ov:gap-3 ov:px-4 ov:h-14 ov:coarse:h-12 ov:coarse:px-3`}>
             <Mark />
-            {props.title && <span data-testid="officeview-title" title={props.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium">{props.title}</span>}
+            {props.title && <span data-testid="officeview-title" lang={interfaceLocale && ''} title={props.title} className="ov:min-w-0 ov:shrink ov:truncate ov:font-medium">{props.title}</span>}
             <ExtensionTag name={props.title} kind="sheet" />
             {/* In a narrow pane the chip gives its room to the title and the Appearance button. */}
             {!(pane.width > 0 && pane.width < 360) && <ViewOnly />}
@@ -3970,36 +3960,37 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
             {props.showAppearance !== false && <AppearanceMenu look={look} />}
           </div>
         )}
-        <div data-officeview-ui="sheet-toolbar" className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-1 ov:px-2 ov:py-1 ov:min-w-0 ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14">
-        <SheetNavigator documentId={docId} activeSheetId={activeSheetId} activeCell={activeCellA1} space={addressSpace} onNavigate={onNavigate} onNotice={setAnnouncement} disabled={!entry} />
+        <div data-officeview-ui="sheet-toolbar" lang={interfaceLocale} className="ov:bg-chrome ov:border-b ov:border-border ov:flex ov:flex-wrap ov:items-center ov:gap-1 ov:px-2 ov:py-1 ov:min-w-0 ov:min-h-[calc(var(--ov-control-height)+12px)] ov:coarse:min-h-14">
+        <SheetNavigator documentId={docId} activeSheetId={activeSheetId} activeCell={activeCellA1} space={addressSpace} onNavigate={onNavigate} onNotice={announce} disabled={!entry} />
         {!dockZoom && <div role="separator" aria-orientation="vertical" className="ov:w-px ov:h-5 ov:mx-1 ov:shrink-0 ov:bg-border" />}
         <div data-officeview-ui="sheet-actions" className="ov:flex ov:items-center ov:gap-1 ov:shrink-0">
           {/* A stream's Copy is the server's (4b), and is absent while copy is off. */}
           {(stream ? streamText && allowCopy : true) && (
             <button type="button" className={toolbarBtn} disabled={!allowCopy || !selection.ranges.length || copyPending} onClick={() => void copyGrid()}>
               <Icon icon={Copy} name="copy" size={14} />
-              <span className={toolbarLabel}>Copy selection</span>
+              <span className={toolbarLabel}>{t('sheet.copySelection')}</span>
             </button>
           )}
           {copyPending && (
             <button type="button" className={toolbarBtn} onClick={cancelCopy}>
-              Cancel copy
+              {t('sheet.cancelCopy')}
             </button>
           )}
           {allowPrint && (
             <button type="button" className={toolbarBtn} onClick={() => void preparePrint()}>
               <Icon icon={Printer} name="printer" size={14} />
-              <span className={toolbarLabel}>Print</span>
+              <span className={toolbarLabel}>{controlText('controls.print')}</span>
             </button>
           )}
           {stream ? props.remoteChrome?.toolbar : null}
-          {(activePivots ? activePivots.length > 0 && activePivots.some(def => !def.disableFieldList) : Boolean(remote && remote.layout(activeSheetId).hasPivotDisplay)) ? <button type="button" className={`${toolbarBtn} ov:aria-expanded:bg-hover`} aria-expanded={fieldListPivot !== null} onClick={event => {
+          {(activePivots ? activePivots.length > 0 && activePivots.some(def => !def.disableFieldList) : Boolean(remote && remote.layout(activeSheetId).hasPivotDisplay)) ? <button type="button" lang={interfaceLocale && 'en'} className={`${toolbarBtn} ov:aria-expanded:bg-hover`} aria-expanded={fieldListPivot !== null} onClick={event => {
             if (fieldListPivot !== null) { setFieldListPivot(null); requestAnimationFrame(() => fieldListInvoker?.focus()) }
             else if (pivotController) void pivotController.showFieldList(activeIndex, selectedFieldListPivot, event.currentTarget)
           }}>Pivot fields</button> : null}
           {activePivotDataCell && pivotController && (
             <button
               type="button"
+              lang={interfaceLocale && 'en'}
               className={toolbarBtn}
               onClick={event => {
                 void pivotController.showValueSettings(activeIndex, activePivotDataCell.pivot, activePivotDataCell.dataIndex, event.currentTarget)
@@ -4019,39 +4010,39 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
               indexing={searching} onPrev={() => void stepHit(-1)} onNext={() => void stepHit(1)} />
           </div>
         )}
-        <Menu label="More sheet actions" align="end" trigger={trigger => (
-          <button type="button" {...trigger} aria-label="More sheet actions" disabled={!entry} className={buttonCls('ghost', 'icon')}>
+        <Menu label={t('sheet.moreActions')} align="end" trigger={trigger => (
+          <button type="button" {...trigger} aria-label={t('sheet.moreActions')} disabled={!entry} className={buttonCls('ghost', 'icon')}>
             <Icon icon={Ellipsis} name="ellipsis" size={16} />
           </button>
         )}>
           {menuZoom && <>
-            <MenuLabel>Zoom</MenuLabel>
-            <MenuItem onSelect={zoomProps.onOut} disabled={zoomProps.atFit} icon={<Icon icon={Minus} name="minus" size={14} />}>Zoom out</MenuItem>
-            <MenuItem onSelect={zoomProps.onReset} icon={<Icon icon={RotateCcw} name="rotate-ccw" size={14} />} description={`${Math.round(zoom * 100)}%`}>Reset zoom</MenuItem>
-            <MenuItem onSelect={zoomProps.onIn} icon={<Icon icon={Plus} name="plus" size={14} />}>Zoom in</MenuItem>
+            <MenuLabel>{controlText('controls.zoom')}</MenuLabel>
+            <MenuItem onSelect={zoomProps.onOut} disabled={zoomProps.atFit} icon={<Icon icon={Minus} name="minus" size={14} />}>{controlText('controls.zoomOut')}</MenuItem>
+            <MenuItem onSelect={zoomProps.onReset} icon={<Icon icon={RotateCcw} name="rotate-ccw" size={14} />} description={textSource?.f.percent(zoom)}>{controlText('controls.zoomReset')}</MenuItem>
+            <MenuItem onSelect={zoomProps.onIn} icon={<Icon icon={Plus} name="plus" size={14} />}>{controlText('controls.zoomIn')}</MenuItem>
             <MenuSeparator />
           </>}
-          <MenuLabel>Cell addresses</MenuLabel>
-          <MenuRadioGroup label="Address space" value={addressSpace} onChange={setAddressSpace} options={ADDRESS_SPACES} />
+          <MenuLabel>{t('sheet.addresses')}</MenuLabel>
+          <MenuRadioGroup label={t('sheet.space')} value={addressSpace} onChange={setAddressSpace} options={[{ value: 'display', label: t('sheet.displayed') }, { value: 'source', label: t('sheet.original') }]} />
           {/* A stream's sizes are the server's: a 4a stream has none to reset; a 4b one resets through sheet-resize. */}
           {(!stream || streamText) && <>
             <MenuSeparator />
-            <MenuItem onSelect={resetSizes} disabled={!resized} icon={<Icon icon={RotateCcw} name="rotate-ccw" size={14} />} description="Restore this sheet's workbook column widths and row heights" descriptionVisible={false}>Reset sizes</MenuItem>
+            <MenuItem onSelect={resetSizes} disabled={!resized} icon={<Icon icon={RotateCcw} name="rotate-ccw" size={14} />} description={t('sheet.resetSizesHint')} descriptionVisible={false}>{t('sheet.resetSizes')}</MenuItem>
           </>}
         </Menu>
         </div>
         {/* The parent §15 notice, once (S4 §6.11; P15: on 4b while copy or a11y is off), and an author-hidden sheet's. */}
-        {stream && (props.remoteChrome || streamNotices.length) ? <div role="status" data-officeview-notice="" className="ov:bg-chrome ov:text-muted ov:text-xs ov:px-3">{streamNotices.map((text, i) => <span key={text}>{i ? ` ${text}` : text}</span>)}</div> : null}
+        {stream && (props.remoteChrome || streamNotices.length) ? <div role="status" data-officeview-notice="" lang={interfaceLocale} className="ov:bg-chrome ov:text-muted ov:text-xs ov:px-3">{streamNotices.map((text, i) => <span key={text}>{i ? ` ${text}` : text}</span>)}</div> : null}
         <div data-officeview-sheet-body="" style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minHeight: 0, minWidth: 0 }}>
         <div ref={paneRef} data-testid="officeview-sheet-pane" style={{ position: 'relative', flex: `1 1 ${FALLBACK_PANE.height}px`, minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
           {entry && scroll && (
             <GridSemantics fill statusSlot={statusSlot} gutter={gutter} owner={identity} projection={entry.metrics} view={entry.view} selection={selection} window={scroll} viewport={viewport}
-              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...(shaperState?.notice ? [shaperState.notice] : []), ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines) : []), ...chartNotices(textSource, activeCharts)], ...(loadState?.failure ? { errors: [loadFailureNotice(loadState.failure, loadState.code)] } : {}) } }}
+              body={entry.body} onChange={onGridChange} status={{ records: { ...snapshot(activeSheetId).records, completeness: loadState?.completeness ?? 'complete' }, countMode: 'body', loadReport: { status: 'ready', notices: [...notices, ...pivotNotices, ...fontNotices, ...(shaperState?.notice ? [t(shaperState.notice)] : []), ...pagedDrawingNotices, ...(activeSparklines ? sparklineNotices(activeSparklines).map(detail => t('sheet.notice', { detail })) : []), ...chartNotices(textSource, activeCharts)], ...(loadState?.failure ? { errors: [loadFailureText(t, loadState.failure, loadState.code)] } : {}) } }}
               {...(stream ? streamText ? { positionsOnly: !streamCells, onResize: resizeLine, ...(stream.sortOps ? sortFilterMenus : {}) } : { positionsOnly: true, selectable: false } : {
                 onResize: resizeLine, ...sortFilterMenus,
-              })} pendingSortColumn={sortPending?.col ?? null} onNotice={setAnnouncement}
-              popup={popup?.kind === 'pivot' ? pivotUi && pivotController ? { invoker: popup.invoker, close: closePopup, anchor: 'invoker', label: popup.request.kind === 'valueSettings' ? 'Value field settings' : pivotMenuLabel(pivotController, popup.request), ...(popup.request.anchor ? { anchorElement: popup.request.anchor } : {}), content: <pivotUi.PivotMenu controller={pivotController} request={popup.request} owner={identity} onClose={closePopup} onNotice={setAnnouncement} /> } : undefined
-                : popup && controls ? { invoker: popup.invoker, close: closePopup, label: popup.kind === 'filter' ? 'Column filter' : 'Sort worksheet', content: popup.kind === 'filter' ? <FilterDropdown owner={identity} client={controls.client} applied={entry.view.filter} appliedSort={entry.view.sort} col={popup.col} invoker={popup.invoker} typedConditions={stream ? stream.typedFilters : true} headerText={filterHeaderText} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={setAnnouncement} /> : <SortDialog owner={identity} client={controls.client} applied={entry.view.sort} col={popup.col} invoker={popup.invoker} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={setAnnouncement} /> } : undefined}
+              })} pendingSortColumn={sortPending?.col ?? null} onNotice={announce}
+              popup={popup?.kind === 'pivot' ? pivotUi && pivotController ? { invoker: popup.invoker, close: closePopup, anchor: 'invoker', label: popup.request.kind === 'valueSettings' ? 'Value field settings' : pivotMenuLabel(pivotController, popup.request), ...(popup.request.anchor ? { anchorElement: popup.request.anchor } : {}), content: <pivotUi.PivotMenu controller={pivotController} request={popup.request} owner={identity} onClose={closePopup} onNotice={announce} /> } : undefined
+                : popup && controls ? { invoker: popup.invoker, close: closePopup, label: t(popup.kind === 'filter' ? 'sheet.columnFilter' : 'sheet.sort'), content: popup.kind === 'filter' ? <FilterDropdown owner={identity} client={controls.client} applied={entry.view.filter} appliedSort={entry.view.sort} col={popup.col} invoker={popup.invoker} typedConditions={stream ? stream.typedFilters : true} headerText={filterHeaderText} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={announce} /> : <SortDialog owner={identity} client={controls.client} applied={entry.view.sort} col={popup.col} invoker={popup.invoker} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={announce} /> } : undefined}
               cellControls={scroll && (props.macroLayer || (pivotUi && pivotController && activePivots?.length) || (pivotUi && slicerController && activeSlicerDrawings.length) || (pivotUi && timelineController && activeTimelineDrawings.length)) ? <>
                 {props.macroLayer?.(activeIndex, scroll, viewport, entry.geometry.sizedDrawings)}
                 {pivotUi && pivotController && activePivots?.length ? <pivotUi.PivotButtonLayer controller={pivotController} sheet={activeIndex} defs={activePivots} projection={entry.metrics} window={scroll} viewport={viewport} touch={touchControls}
@@ -4110,19 +4101,19 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 // The cell comes into view first, as the cursor does (PR #57: a cell under a frozen strip has no target).
                 const shown = scrollIntoView(scroll, { metrics: entry.metrics, viewport, view: { ...entry.view, selection } }, at)
                 if (shown !== scroll) setWindow(activeSheetId, shown)
-                if (action !== 'open' && target.button.kind !== action) { setAnnouncement(action === 'expand' ? 'Already expanded.' : 'Already collapsed.'); return true }
+                if (action !== 'open' && target.button.kind !== action) { announce(action === 'expand' ? 'Already expanded.' : 'Already collapsed.'); return true }
                 const anchor = rootRef.current?.querySelector<HTMLElement>(`[data-pivot-key="${target.pivot}:${at.row}:${at.col}"]`) ?? undefined
                 void pivotController.activate(activeIndex, target.pivot, target.button, grid, anchor)
                 return true
-              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? STREAM_FIND_TRUNCATED : '', resourceNotice, overflowNotice, findOverflowNotice === overflowNotice ? '' : findOverflowNotice, assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? `${assets.lease.refusedImages} picture${assets.lease.refusedImages === 1 ? ' is' : 's are'} not shown (image memory budget).` : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? 'Charts are shown as placeholders: the chart engine could not be loaded.' : '', selectionIncomplete ? 'Selection highlight is incomplete at this zoom; zoom in for detail.' : '', ...statusQueryNotice(remote, announcement).warnings].filter(Boolean)}
-                announcement={[sortPending ? `Sorting column ${columnToLetters(sortPending.col)}…` : '', assets?.sheetId !== activeSheetId ? 'Loading sheet…' : '', statusQueryNotice(remote, announcement).announcement, announcement].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={`Worksheet ${entry.sheet.name}`}
+              } : undefined} warnings={[page && truncatedHits.has(page.hits) ? t('sheet.streamFindLimit', { n: FIND_MAX_HITS }) : '', resourceNotice, overflowNotice && messageNotice(overflowNotice).line(t), findOverflowNotice && findOverflowNotice !== overflowNotice ? messageNotice(findOverflowNotice).line(t) : '', assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? t('sheet.pictures', { n: assets.lease.refusedImages }) : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? t('sheet.chartsOff') : '', selectionIncomplete ? t('sheet.selectionPartial') : '', ...queried.warnings.map(notice => notice.line(t))].filter(Boolean)}
+                announcement={[sortPending ? t('sheet.sorting', { col: columnToLetters(sortPending.col) }) : '', assets?.sheetId !== activeSheetId ? t('sheet.loading') : '', noticeText(queried.announcement, t), noticeText(announcement, t)].filter(Boolean).join(' ')} inspection={inspection} profile={profile} label={t('sheet.gridNamed', { name: entry.sheet.name })}
               cellPresentation={stream ? streamCells ? at => {
                 // P10: the server's text, cached under the sheet's viewGen; 'Loading…' while it is asked (the paged string).
                 const text = streamCells.textAt(activeSheetId, streamViewGen, at)
-                return { text: text ?? (streamCells.pending(activeSheetId, streamViewGen, at) ? 'Loading…' : '') }
+                return { text: text ?? (streamCells.pending(activeSheetId, streamViewGen, at) ? t('sheet.loadingCells') : '') }
               } : undefined : at => {
                 const cell = cellAt(entry, at)
-                if (!cell && remote && !remote.store(activeSheetId).isKnown(at)) return { text: 'Loading…' }
+                if (!cell && remote && !remote.store(activeSheetId).isKnown(at)) return { text: t('sheet.loadingCells') }
                 // The grid-facing text carries the reviewed CF descriptor so the
                 // accessible name includes it; presentCell itself stays plain for
                 // pivot text. No new tab stops: focus behavior is unchanged.
@@ -4134,6 +4125,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 } else {
                   const presented = presentCell(cell, styleForCell(entry, cell))
                   const { description, ...rest } = presented
+                  if (rest.state === 'error') rest.text = t('sheet.valueNoMemory')
                   shown = description === undefined ? rest : { ...rest, text: withCfDescription(rest.text, description) }
                 }
                 // Ruling S3-AM: a formula a pivot change left stale carries its mark and tooltip (resident only).
@@ -4186,17 +4178,17 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         </div>
         {allowPrint && (
           <div data-officeview-sheet-print="" aria-hidden="true">
-            {!printPages && <p data-testid="officeview-sheet-print-notice">{remote ? PAGED_PRINT_MESSAGE : 'To print this spreadsheet, press Ctrl/Cmd+P inside the viewer.'}</p>}
+            {!printPages && <p data-testid="officeview-sheet-print-notice" lang={interfaceLocale}>{t(remote ? 'sheet.printLargeFile' : 'sheet.printHint')}</p>}
             <div data-testid="officeview-sheet-print-pages">
-              {printPages && printPivotNote && <p>{printPivotNote}</p>}
+              {printPages && printPivotNote && <p lang={interfaceLocale && 'en'}>{printPivotNote}</p>}
               {printPages?.map((unit, index) => unit.page
                 ? <div key={index} style={index > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : undefined}>
-                    <h2 data-officeview-print-sheet-title="">{unit.name}</h2>
-                    {unit.page.refusal?.length ? <p>{LARGE_EXPORT_MESSAGE}</p> : null}
-                    {unit.refusedImages > 0 && <p>Sheet “{unit.name}”: {unit.refusedImages} picture{unit.refusedImages === 1 ? ' is' : 's are'} omitted from print (image memory budget).</p>}
+                    <h2 data-officeview-print-sheet-title="">{unit.name || t('sheet.unnamed', { n: index + 1 })}</h2>
+                    {unit.page.refusal?.length ? <p lang={interfaceLocale}>{tooLargeText(coreText)}</p> : null}
+                    {unit.refusedImages > 0 && <p lang={interfaceLocale}>{t('sheet.printPictures', { name: unit.name || t('sheet.unnamed', { n: index + 1 }), n: unit.refusedImages })}</p>}
                     <canvas ref={el => { printRefs.current[index] = el }} style={{ display: 'block', width: unit.page.spec.widthPx, maxWidth: '100%', height: 'auto' }} />
                   </div>
-                : <p key={index} style={index > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : undefined}>Sheet “{unit.name}” is omitted from print: it exceeds the print memory budget.</p>)}
+                : <p key={index} lang={interfaceLocale} style={index > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : undefined}>{t('sheet.printOmitted', { name: unit.name || t('sheet.unnamed', { n: index + 1 }) })}</p>)}
             </div>
           </div>
         )}
@@ -4224,16 +4216,16 @@ const DOCKED_RESET = `${buttonCls('ghost', 'sm')} ov:shrink-0 ov:tabular-nums`
 const NARROW_PANE_PX = 600
 /** On a coarse pointer below this pane width (CSS px) the zoom controls move into More sheet actions (S2-R11). */
 const MENU_ZOOM_PANE_PX = 480
-const ADDRESS_SPACES = [{ value: 'display', label: 'Displayed cell' }, { value: 'source', label: 'Original cell' }] as const
 /** The zoom controls as a toolbar group (same names and test id as the floating
  * cluster); 44px targets on a coarse pointer (spec §9.3). */
 function DockedZoomControls({ zoom, onIn, onOut, onReset, atFit, touch }: { zoom: number; onIn: () => void; onOut: () => void; onReset: () => void; atFit: boolean; touch: boolean }): ReactElement {
+  const t = useText(controlWords), said = useContext(TextContext)
   const side = touch ? 44 : 28
   const btn: CSSProperties = { minWidth: side, minHeight: side }
-  return <div role="group" aria-label="Zoom" data-testid="officeview-zoom-controls" data-officeview-ui="sheet-zoom" className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
-    <button type="button" onClick={onOut} aria-label="Zoom out" disabled={atFit} className={DOCKED} style={btn}><Icon icon={Minus} name="minus" size={14} /></button>
-    <button type="button" onClick={onReset} aria-label="Reset zoom" className={DOCKED_RESET} style={btn}><Tick k={Math.round(zoom * 100)}>{Math.round(zoom * 100)}%</Tick></button>
-    <button type="button" onClick={onIn} aria-label="Zoom in" className={DOCKED} style={btn}><Icon icon={Plus} name="plus" size={14} /></button>
+  return <div role="group" aria-label={t('controls.zoom')} data-testid="officeview-zoom-controls" data-officeview-ui="sheet-zoom" className="ov:flex ov:items-center ov:gap-0.5 ov:shrink-0">
+    <button type="button" onClick={onOut} aria-label={t('controls.zoomOut')} disabled={atFit} className={DOCKED} style={btn}><Icon icon={Minus} name="minus" size={14} /></button>
+    <button type="button" onClick={onReset} aria-label={t('controls.zoomReset')} className={DOCKED_RESET} style={btn}><Tick k={Math.round(zoom * 100)}>{said?.f.percent(zoom)}</Tick></button>
+    <button type="button" onClick={onIn} aria-label={t('controls.zoomIn')} className={DOCKED} style={btn}><Icon icon={Plus} name="plus" size={14} /></button>
   </div>
 }
 
@@ -4275,11 +4267,11 @@ function sizeCanvas(canvas: HTMLCanvasElement, width: number, height: number): v
 }
 
 /** Status qualifiers retained with a published find page (§§10.4, 11.4). */
-function findNote(page: FindPublication): string | undefined {
+function findNote(t: T<typeof sheetText>, page: FindPublication): string | undefined {
   const notes: string[] = []
-  if (page.unavailableCount > 0) notes.push(`${page.unavailableCount} value${page.unavailableCount === 1 ? '' : 's'} unavailable`)
-  if (page.failures.length) notes.push(`${page.failures.length} source failure${page.failures.length === 1 ? '' : 's'}; retry may help`)
-  else if (page.incomplete.length) notes.push('some sheets still loading')
+  if (page.unavailableCount > 0) notes.push(t('sheet.findValues', { n: page.unavailableCount }))
+  if (page.failures.length) notes.push(t('sheet.findFailures', { n: page.failures.length }))
+  else if (page.incomplete.length) notes.push(t('sheet.findLoading'))
   return notes.length ? notes.join('; ') : undefined
 }
 
@@ -4296,9 +4288,17 @@ function usedBody(sheet: XlsxSheet): SourceRowInterval | null {
 
 /** The status-line saved-values notice: with nothing affected, the policy
  * statement alone (no "0 formulas … (file too large)"). */
-function savedValuesNotice(status: { formulas: number | undefined; message: string | undefined } | undefined): string | undefined {
+function savedValuesMessage(status: { formulas: number | undefined; message: string | undefined } | undefined): string | undefined {
   return status?.message !== undefined && status.formulas === 0 ? SAVED_VALUES_STATUS : status?.message
 }
+/** That notice in the reader's language. A worker sends the count and the cause only inside its English sentence. */
+function savedValuesText(source: TextSource | undefined, message: string): string {
+  const t = say(source, sheetText)
+  if (message === SAVED_VALUES_STATUS) return t('sheet.savedValues')
+  const [, n, cause] = /— (\d+) formulas? not recalculated \((file too large|formula evaluation limit)\)/.exec(message) ?? []
+  return n ? loaderNotice(source, { id: cause === 'file too large' ? 'errors.savedValues' : 'errors.savedValuesLimit', args: { n: Number(n) } }, message) : t('sheet.notice', { detail: message })
+}
+const tooLargeText = (t: T<typeof core>): string => `${t('core.tooLargeWhy')} ${t('core.tooLargeFix')}`
 
 /** 1-based label of the last display row a window shows (its row-gutter width). */
 function lastVisibleRowLabel(metrics: ProjectedSheetMetrics, window: ScrollWindow, height: number): number {

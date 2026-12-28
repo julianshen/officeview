@@ -19,6 +19,8 @@ import type { ViewportSize } from '../../xlsx/view/scrollWindow'
 import { TEXT_OVERFLOW_REACH_CSS, type SheetGeometry } from '../../xlsx/view/viewport'
 import { clampSize } from '../../xlsx/view/axisSizes'
 import { MoveVertical, MoveHorizontal } from 'lucide-react'
+import { sheet as sheetText } from '../../i18n/en/sheet'
+import { useText } from '../../i18n/react'
 import { Icon } from '../Icon'
 import { GRID_HEADER_SIZE, gridHeaderBox, viewportHeaderBox } from './GridHeaders'
 
@@ -93,6 +95,7 @@ const placed = (box: HandleBox): CSSProperties => ({ left: 0, top: 0, transform:
  * it, which cancels a drag in progress (never resizing another sheet). */
 export function ResizeHandles(props: ResizeHandlesProps): ReactElement {
   const { projection, window: scroll, viewport, headerHeight, touch } = props
+  const t = useText(sheetText)
   const [drag, setDrag] = useState<Drag | null>(null)
   const dragRef = useRef<Drag | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
@@ -149,11 +152,11 @@ export function ResizeHandles(props: ResizeHandlesProps): ReactElement {
     cleanup.current = stop
   }
   const handle = (kind: 'row' | 'column', index: number, slot: number, box: HandleBox, extra: CSSProperties = {}) => {
-    const label = kind === 'row' ? `Resize row ${slot + 1}` : `Resize column ${columnToLetters(index)}`
+    const label = kind === 'row' ? t('sheet.resizeRow', { name: String(slot + 1) }) : t('sheet.resizeColumn', { name: columnToLetters(index) })
     return (
       <div key={`${kind}:${slot}`} aria-hidden="true" data-officeview-ui="resize-handle" {...(kind === 'row' ? { 'data-resize-row': slot } : { 'data-resize-column': index })}
         aria-label={label}
-        title={kind === 'row' ? 'Drag to resize the row; double-click to fit' : 'Drag to resize the column; double-click to fit'}
+        title={t(kind === 'row' ? 'sheet.resizeRowHint' : 'sheet.resizeColumnHint')}
         onPointerDown={event => begin(event, kind, index, slot)}
         onClick={event => event.stopPropagation()}
         onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); props.onResize({ kind, index, fit: true }) }}
@@ -201,7 +204,7 @@ export function ResizeHandles(props: ResizeHandlesProps): ReactElement {
   if (drag?.moved) {
     const box = gridHeaderBox(projection, scroll, drag.kind, drag.kind === 'row' ? drag.slot : drag.index)
     const at = (drag.kind === 'row' ? box.y : box.x) + drag.size * scroll.zoom
-    const label = `${drag.kind === 'row' ? 'Height' : 'Width'}: ${drag.size} px`
+    const label = t(drag.kind === 'row' ? 'sheet.dragHeight' : 'sheet.dragWidth', { px: drag.size })
     const fixed = drag.kind === 'row' ? pinnedRow(drag.slot) : pinnedColumn(drag.index)
     const min = fixed ? 0 : drag.kind === 'row' ? pinnedCss.y : pinnedCss.x
     const max = drag.kind === 'row' ? viewport.height : viewport.width

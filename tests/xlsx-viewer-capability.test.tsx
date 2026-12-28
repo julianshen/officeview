@@ -119,7 +119,7 @@ describe('Esc cancels a pending copy (spec §9.3 fall-through)', () => {
     act(() => cancel.focus())
     fireEvent.keyDown(cancel, { key: 'Escape' })
     await waitFor(() => expect(ui.queryByRole('button', { name: 'Cancel copy' })).toBeNull(), { timeout: 2000 })
-    expect(ui.container.textContent).toMatch(/Copy cancelled\./)
+    expect(ui.container.textContent).toMatch(/Copy canceled\./)
   })
 })
 
