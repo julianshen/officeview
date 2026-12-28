@@ -94,7 +94,7 @@ it('reviews a filter-only table without an edit, sends no hidden value and prese
   const { snapshot, overlay } = await setup()
   expect(overlay.size).toBe(0)
   const review = snapshot.reviewDependent(addr('E1'),overlay)
-  expect(review.filtered).toEqual({ operations: ['SUM'], visible: 2, total: 3 })
+  expect(review.filtered).toEqual({ sheet: 0, operations: ['SUM'], visible: 2, total: 3 })
   expect(review.addresses).toEqual(['D1','E1'])
   expect(review.tableInputs).toEqual(['Orders[Posted] (B2:B4)'])
   const w = wire(review.encode)

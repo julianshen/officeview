@@ -1200,7 +1200,7 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 - For a numeric output that depends on a custom formula, select the output, choose **Choose a macro**, then **Review formula chain**. Check the worksheet, cells, functions and limits before choosing **Calculate chain once**. If C2 is `A2*B2`, D2 is `AddFee(C2)` and E2 is `SUM(C2:D2)`, confirming E2 updates C2, D2 and E2 together. A failure keeps the previous view. Nothing else recalculates.
 - After a Sub edits an input, select a dependent numeric formula and choose **Review dependent formula**. Review the edited inputs and all formula cells to update, then choose **Recalculate once**. For example, after a Sub writes 254 to C2, a saved result of −99 for `D2=C2*2` stays visible until you confirm. The result then becomes 508. This action sends no VBA source. Use **Review formula chain** for formulas that call custom functions.
 - To update several formulas together, enter addresses such as `C2:D2, F2` in **Dependent formulas on this sheet** and choose **Review batch**. Without a filter, each output must depend on at least one edited input. Check the outputs and their shared prerequisites, then choose **Recalculate once**. If any calculation fails, all previous values stay in place. See [batch limits and examples](validation/vba-native/2026-12-28/V16.md).
-- With a procedure filter active, select a visible formula such as `=SUBTOTAL(109,Orders[Posted])` or a formula that uses its result. Choose **Review filtered formula** or **Review batch**, check the visible row count and outputs, then choose **Recalculate once**. Every requested output must depend on a subtotal over one complete data column on the filtered sheet. This sends no VBA source. **Clear filter** restores the earlier formula results and keeps procedure edits. See [filtered formula limits](validation/vba-native/2026-12-28/V20.md).
+- With a procedure filter active, select a visible formula such as `=SUBTOTAL(109,Orders[Posted])` or a formula that uses its result. Choose **Review filtered formula** or **Review batch**, check the visible row count and outputs, then choose **Recalculate once**. Every requested output must depend on a subtotal over one complete data column on the filtered sheet. The outputs can be on a [separate dashboard](validation/vba-native/2026-12-29/V22.md). For example, select `=SUBTOTAL(109,Data!B2:B4)` on the dashboard and verify the source and destination sheets before confirming. This sends no VBA source. **Clear filter** restores the earlier formula results and keeps procedure edits. See [filtered formula limits](validation/vba-native/2026-12-28/V20.md).
 - Changes are private to the current view. Applying or resetting results preserves the sheet, selection, zoom and scroll position, including at the edges of a small viewer. Other formulas and charts may be stale. **Reset to saved values**, closing the view or revoking opt-in discards changes. Printing is disabled while changes are visible. The original file is unchanged.
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
@@ -1236,6 +1236,15 @@ End Sub
 ```
 
 Each rectangle can span up to 4,096 cells. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
+
+Use [numeric or blank criteria](validation/vba-native/2026-12-29/V21.md) to select unpaid orders from 100 up to, but excluding, 500. Here column B is blank when payment is pending. Use `"<>"` instead to select nonblank entries.
+
+```vb
+Sub Unpaid()
+    Range("A1:B6").AutoFilter 1, ">=100", Operator:=xlAnd, Criteria2:="<500"
+    Range("A1:B6").AutoFilter 2, "="
+End Sub
+```
 
 Use `ActiveSheet.ShowAllData` in the procedure to restore ordinary range access. After a run, choose **Clear filter** to keep your edits or **Reset to saved values** to discard them. See [supported layouts and limits](validation/vba-native/2026-12-28/V14.md).
 

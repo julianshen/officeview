@@ -157,6 +157,41 @@ export async function sortFilterChecks(check, sub) {
     { workbook: [['Data', [[1, 1, 0, 'N'], [2, 1, 1, 7], [3, 1, 1, 8]]]] })
   // The rectangle sets the header row and the first field.
   await check(sub('Range("B2:B6").AutoFilter 1, 2'), done({ filter: [0, 1, 1, 5, 1, 3] }), book(sales))
+  // Numeric boundaries, blank fields and reapplication. Row indexes in
+  // the response are zero-based, including the header at index 0.
+  const amounts = [['Amount', 'Status'], [-5, 'Paid'], [0, 'Paid'], [null, 'Pending'],
+    [99.5, null], [100, 'paid'], [499.99, null], [500, 'Open']]
+  const by = 'Range("A1:B8").AutoFilter '
+  const selection = (...hidden) => done({ filter: [0, 0, 0, 7, 1, ...hidden] })
+  for (const [criterion, ...hidden] of [
+    ['>=100', 1, 2, 3, 4], ['>100', 1, 2, 3, 4, 5], ['<100', 3, 5, 6, 7],
+    ['<=99.5', 3, 5, 6, 7], ['=-5', 2, 3, 4, 5, 6, 7], ['<>0', 2, 3],
+    ['=', 1, 2, 4, 5, 6, 7], ['<>', 3], ['<0', 2, 3, 4, 5, 6, 7],
+    ['>500', 1, 2, 3, 4, 5, 6, 7],
+  ]) await check(sub(by + '1, "' + criterion + '"'), selection(...hidden), book(amounts))
+  const middle = by + 'Field:=1, Criteria1:=">=100", Operator:=xlAnd, Criteria2:="<500"\n'
+  await check(sub(middle), selection(1,2,3,4,7), book(amounts))
+  await check(sub(middle + by + '2, "paid"'), selection(1,2,3,4,6,7), book(amounts))
+  await check(sub(middle + by + '2, "="'), selection(1,2,3,4,5,7), book(amounts))
+  await check(sub(middle + by + '1, "="'), selection(1,2,4,5,6,7), book(amounts))
+  await check(sub(middle + 'ActiveSheet.ShowAllData\n' + by + '2, "<>"'), selection(4,6), book(amounts))
+  await check(sub(by + '1, "<0", Operator:=xlOr, Criteria2:="="'), selection(2,4,5,6,7), book(amounts))
+  await check(sub(by + '1, ">", Operator:=xlOr, Criteria2:="="'), unsupported('filter criterion'), book(amounts))
+  await check(sub(by + '1, 0, Operator:=xlOr, Criteria2:=">=500"'), selection(1,3,4,5,6), book(amounts))
+  await check(sub(by + '2, "=", Operator:=xlOr, Criteria2:="Open"'), selection(1,2,3,5), book(amounts))
+  await check(sub('Dim q As String\nq = "<=" & "0"\n' + by + '1, q'), selection(3,4,5,6,7), book(amounts))
+  await check(sub('Dim n As Double\n' + middle + 'n = WorksheetFunction.Subtotal(109, Range("A2:A8"))\n' +
+    'ActiveSheet.ShowAllData\nRange("D1").Value2 = n'), done({changes: [[0,0,3,599.99]]}), book(amounts))
+  const presenceRows = [['Label'], [null], [''], [' '], [false], ['東京'], [0]]
+  await check(sub('Range("A1:A7").AutoFilter 1, "="'), done({filter: [0,0,0,6,0,3,4,5,6]}), book(presenceRows))
+  await check(sub('Range("A1:A7").AutoFilter 1, "<>"'), done({filter: [0,0,0,6,0,1,2]}), book(presenceRows))
+  for (const bad of ['> 7', '><', '>=5%', '>$5', '<1/2', '<1,000', '>1e3', '>=2*', '==2', '>=', '>Jan 5'])
+    await check(sub(by + '1, "' + bad + '"'), unsupported('filter criterion'), book(amounts))
+  await check(sub('On Error Resume Next\nRange("C1").Value = 3\nMsgBox "discard"\n' +
+    middle + by + '2, "Paid", Operator:=xlOr, Criteria2:=">=2"'), unsupported('filter value'), book(amounts))
+  await check(sub(middle), unsupported('filter value'), book([...amounts.slice(0,7), ['500','Paid']]))
+  await check(sub(middle), unsupported('filter format'), book(amounts.slice(0,7), [[8,1,DATE,500]]))
+  await check(sub(middle), unsupported('unavailable cell'), book(amounts.slice(0,7), [[8,1,2,null]]))
   // Apply new fields cumulatively, replace a field's previous predicate,
   // and drop all predicates on ShowAllData. Hidden indices are zero-based.
   const east = 'Range("A1:B6").AutoFilter 1, "East"\n'

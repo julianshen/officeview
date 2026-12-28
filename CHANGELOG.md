@@ -12,6 +12,10 @@ in git history.
 
 ### Added
 
+- Review filtered subtotals on a separate Excel dashboard and recalculate related formulas on both sheets in one confirmed action.
+
+- Filter Excel rows by numeric comparisons, blanks or nonblanks in a confirmed procedure. Combine thresholds on one field or narrow the results across several fields.
+
 - Review and recalculate visible SUBTOTAL formulas and their dependents while a procedure filter is active. Clearing the filter restores the previous formula results and keeps procedure edits.
 
 - Excel procedures can use `WorksheetFunction.Subtotal` to sum, count, average or find the minimum and maximum of a visible data column.
@@ -94,6 +98,7 @@ in git history.
 
 - **Sort dialog on a phone:** the direction box is wide enough to read. It showed only the first letter or two, so ascending and descending looked alike. OK and Cancel stay in view with many levels. In a longer language or a wider font the box moves to its own line instead of cutting its words off.
 - **Selected cell under the zoom pill:** in the spreadsheet viewer, the cell you go to, step to or find in the bottom-right corner scrolls clear of the horizontal zoom pill again. A narrow window, where the zoom controls are in the toolbar, no longer keeps that corner empty.
+- **Pivot buttons in large workbooks:** collapsing or expanding a pivot item from the keyboard keeps the focus on the button used. It was lost while the background worker's new view loaded. In every viewer, a tooltip that is open when its control is renamed shows the new name: "Expand East" after a collapse, not "Collapse East".
 - **Streamed documents:** the line "Text unavailable." now goes away once a paragraph that could not be read has been read.
 - `<OfficeFile>` and `useOfficeFile` report an error when a `data` promise rejects with `undefined` or `null`. They stayed on loading for ever.
 - The isolated VBA worker now disables two additional legacy synchronous filesystem APIs before accepting input.

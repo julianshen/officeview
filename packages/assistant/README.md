@@ -476,6 +476,8 @@ and the glove carries the ink on the bubble, so changing one alone can drop the 
 
 Without `theme` or `accent` props the assistant follows a viewer: the one it is mounted in, else the one beside it (the nearest viewer under any of its ancestors, which is the documented layout). It takes that viewer's theme and accent, a custom accent's colours included, and follows what the reader picks in the viewer's Appearance popover, so the cue marks, the send button and the focus rings match without any token being set.
 
+Accents need an officeview newer than 0.14.0. With 0.13.0 or 0.14.0 the assistant still follows the viewer's theme, but `accent` and `customAccent` change nothing, and the pencil's marks take the viewer's grey focus-ring colour. Set `--ov-assistant-accent` to colour them.
+
 ### Accessibility
 
 - Everything works from the keyboard. The pencil button has a name and `aria-expanded`. Opening the popover focuses the
