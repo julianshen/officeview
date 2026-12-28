@@ -290,10 +290,11 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {chain.hasTextLookup && <p>Text comparisons ignore ASCII case and preserve spaces and leading zeros.
             {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
-          {!!chain.inputs.length && <p>Read-only inputs: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
+          {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
           {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
             {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
             {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}
+            {!!chain.subtotalInputs.length && <> Recalculate visible input formulas in {addressList(chain.subtotalInputs)} before taking the subtotal.</>}
             {' '}Hidden rows, blanks, saved text and Booleans are skipped. No VBA source is sent.
             Clearing the filter restores earlier formula values and keeps procedure edits.</p> :
           chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :

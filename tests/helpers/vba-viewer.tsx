@@ -161,8 +161,23 @@ const dashboard = buildVbaCase({
     'ordersRange.AutoFilter 2, "<>"', 'End Sub',
   ].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard]).then(async files => {
+const lineTotals = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'SelectLines', target: { button: 'Select lines' },
+  input: { A1: 'Price', B1: 'Quantity', C1: 'Total', A2: 1, B2: 3, C2: -11,
+    A3: 500, B3: 9, C3: -12, A4: 8, B4: 5, C4: -13 },
+  formulas: { C2: 'A2*B2', C3: '1/0', C4: 'A4*B4' },
+  lines: {
+    name: 'Dashboard', input: { A3: -21, B3: -22, C3: -23 },
+    formulas: { A3: 'SUBTOTAL(109,Data!C2:C4)', B3: 'SUBTOTAL(101,Data!C2:C4)', C3: 'B3/0' },
+    outputs: ['A3', 'B3'], expected: { A3: 46, B3: 23, C3: -23 },
+  },
+  source: [
+    'Sub SelectLines()', 'Range("A2").Value2 = 2', 'Range("A1:C4").AutoFilter 1, "<500"', 'End Sub',
+  ].join('\r\n'),
+})
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

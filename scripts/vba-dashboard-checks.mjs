@@ -24,12 +24,18 @@ export async function dashboardChecks(check, sub) {
     const prices = selected.map(r => rows[r - 1][2])
     const sum = prices.reduce((a, b) => a + b)
     const column = rows.slice(1).map((row, i) => selected.includes(i + 2) ? num(row[2]) : ignored)
+    const products = selected.map(r => rows[r - 1][2] * rows[r - 1][3])
+    const formulas = selected.map(r => [num(rows[r - 1][2]), num(rows[r - 1][3]), [5]])
+    const calculated = rows.slice(1).map((_, i) => selected.includes(i + 2) ? ref(selected.indexOf(i + 2)) : ignored)
     const chain = codes.map(code => [...column, [8,column.length,1], [21,code]])
-    chain.push([ref(1),num(2),[5]])
-    await check('', results => {
-      assert.deepEqual(results, [sum, sum, prices.length, Math.max(...prices), Math.min(...prices), sum * 2])
-      observations.push({ sheet, visible: selected, results })
-    }, { chain, batch: chain.map((_, i) => i) })
+    chain.push([ref(formulas.length + 1),num(2),[5]], [...calculated, [8,calculated.length,1], [21,109]])
+    await check('', reply => {
+      const results = reply.slice(formulas.length)
+      assert.deepEqual(reply.slice(0, formulas.length), products)
+      assert.deepEqual(results, [sum, sum, prices.length, Math.max(...prices), Math.min(...prices), sum * 2,
+        products.reduce((a, b) => a + b)])
+      observations.push({ sheet, visible: selected, results, products: reply.slice(0, formulas.length) })
+    }, { chain: [...formulas, ...chain], batch: chain.map((_, i) => i + formulas.length) })
   }
   return observations
 }

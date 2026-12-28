@@ -19,7 +19,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
   const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
   const count = input.uint()
   if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
-  const ends = s.words(count), used = s.words(count)
+  const ends = s.words(count), used = s.words(count), usesSubtotal = s.words(count)
   if (kind === BATCH) {
     const outputs = input.uint()
     if (outputs < 2 || outputs > count) s.fail('Unsupported', 'batch outputs')
@@ -86,6 +86,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         const ref = input.uint()
         if (ref >= cell) s.fail('Unsupported', 'chain reference')
         used[ref] = 1
+        if (usesSubtotal[ref]) usesSubtotal[cell] = 1
         arg[n] = ref
       } else if (op === ChainOp.Range) {
         const height = input.uint(), width = input.uint()
@@ -146,11 +147,12 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         if (!depth) s.fail('Unsupported', 'chain operands')
         const tag = ranges[--depth]
         if (tag <= 0 || cols[tag] !== 1 || arg[tag]) s.fail('Unsupported', 'subtotal operands')
-        // Only literal numbers and ignored positions. Never use a
-        // formula result as a subtotal input, even on a malformed stream.
+        // Earlier numeric formulas are valid inputs unless they depend
+        // on a subtotal, including through intermediate formula cells.
+        usesSubtotal[cell] = 1
         for (let i = tag - rows[tag]; i < tag; i++) {
           s.spend(0)
-          if (code[i] === ChainOp.Ref) s.fail('Unsupported', 'subtotal input')
+          if (code[i] === ChainOp.Ref && usesSubtotal[arg[i]]) s.fail('Unsupported', 'subtotal input')
         }
         unclaimed -= proc[tag]
         proc[n] = fn

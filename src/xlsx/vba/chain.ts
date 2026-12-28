@@ -56,6 +56,7 @@ export interface TableInput {
 export interface Chain {
   outputs?: number[]
   cells: { cell: Address; ops: Op[] }[]
+  subtotalInputs?: Address[]
   externalInputs?: Address[]
   tableInputs?: TableInput[]
 }
@@ -181,6 +182,7 @@ export function planChain(
   // cached read by another output must still count for both formulas.
   const directlyEdited = new Set<Op[]>()
   const affected: boolean[] = []
+  const subtotalInputs = new Set<number>()
   const visiting = new Set<string>()
   const readCache = new Map<string, CellInfo | undefined>()
   let discoveredFormulas = 0
@@ -728,9 +730,13 @@ export function planChain(
           continue
         }
         const cell = { sheet: targetSheet, row, col: c0 }
-        // Do not count nested subtotal results or trust formula caches.
-        if (readCell(cell)?.formula !== undefined) unsupported('subtotal input')
         emitCellRef(cell, ops, depth, sheet, 'summaryRange')
+        const input = ops[ops.length - 1]
+        if (input.kind === 'ref') {
+          // A subtotal anywhere in this prerequisite would double count.
+          if (affected[input.index]) unsupported('subtotal input')
+          subtotalInputs.add(input.index)
+        }
       }
       pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
         last: { sheet: targetSheet, row: r1, col: c0 } })
@@ -1186,6 +1192,7 @@ export function planChain(
 
   const result: Chain = { cells }
   if (additional.length) result.outputs = [...outputs].sort((a, b) => a - b)
+  if (subtotalInputs.size) result.subtotalInputs = [...subtotalInputs].map(index => cells[index].cell)
   if (externalInputs.length) result.externalInputs = externalInputs
   if (tableInputs.length) result.tableInputs = tableInputs
   return result

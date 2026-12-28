@@ -205,7 +205,7 @@ export class WorkbookSnapshot {
     // Match ASCII case without conflating different Unicode sheet names.
     const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
     const sheets = new Map(names?.map((name, i) => [fold(name), i]))
-    const { cells, outputs, externalInputs = [], tableInputs = [] } = planChain(target, cell => {
+    const { cells, outputs, subtotalInputs = [], externalInputs = [], tableInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
       const input = dependent && !!change && source?.formula === undefined
@@ -294,7 +294,7 @@ export class WorkbookSnapshot {
     }
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
-      dependent, edited: compact(edited),
+      dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
       filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
         total: filter.bottom - filter.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
