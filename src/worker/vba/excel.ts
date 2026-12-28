@@ -3,7 +3,7 @@ import { checkVectors, exactLookup, indexValue, xlookup } from './lookup'
 import { worksheetRound } from './rounding'
 import { Kind, Scalars } from './scalars'
 import { LIMIT, Syntax, Tag } from './syntax'
-import { STACK, type Adapter } from './program'
+import { LOCALS, STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterText, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
@@ -35,8 +35,8 @@ const HAS_HEADER = 8, KEY_COUNT_SHIFT = 4
 const FILTER_AND = 1, FILTER_OR = 2
 const MOVING = DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2, RECEIVER_FILTER = 3, RECEIVER_VISIBLE = 4
-// The target table is independent of scalar storage. Use two 64-slot
-// bands below the expression stack, private to the current call frame.
+// The target table is independent of scalar storage. Saved Range locals
+// use offsets 1..LOCALS-1, disjoint from the two block bands and the stack.
 const CAPTURE_OFFSET = STACK - LIMIT.depth, EACH_OFFSET = CAPTURE_OFFSET - LIMIT.depth
 const TARGET_SLOTS = 35000
 const HASH = 16384, FIRST = TARGET_SLOTS
@@ -213,11 +213,22 @@ export class Excel implements Adapter {
     if (col > e[at + 3]) e[at + 3] = col
   }
   private slotOf(base: number, offset: number, stmt: number, t: number) {
+    if (stmt < 0) {
+      if (-stmt >= LOCALS || base - stmt >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
+      return base - stmt
+    }
     const depth = this.s.depth[stmt]
     if (depth < 1 || depth > LIMIT.depth) this.s.fail('Limit', 'block depth', t)
     const slot = base + offset + depth - 1
     if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
     return slot
+  }
+  // Row zero is never a valid worksheet coordinate.
+  clearRange(slot: number) {
+    this.target.fill(0, slot * 5, slot * 5 + 5)
+  }
+  isNothing(slot: number) {
+    return this.target[slot * 5 + 1] === 0
   }
   private resolveSheet(slot: number, t: number) {
     const v = this.v
@@ -266,7 +277,7 @@ export class Excel implements Adapter {
         return SHEET_OP | QUALIFIED
       }
       const ref = reference(node)
-      if (ref && this.receiver[ref] === RECEIVER_SHEET) {
+      if (ref > 0 && this.receiver[ref] === RECEIVER_SHEET) {
         this.source[owner] = ref
         return SHEET_OP | REF_SHEET
       }
@@ -365,7 +376,7 @@ export class Excel implements Adapter {
         return DERIVED
       }
       const ref = reference(node)
-      if (ref && this.receiver[ref] === RECEIVER_RANGE) {
+      if (ref < 0 || (ref && this.receiver[ref] === RECEIVER_RANGE)) {
         this.source[owner] = ref
         return REF_RANGE
       }
@@ -388,12 +399,12 @@ export class Excel implements Adapter {
     }
     if (capture) {
       if (write || invoke) return 0
-      const tag = s.tag[capture]
+      const tag = capture < 0 ? Tag.Set : s.tag[capture]
       const isEach = tag === Tag.Each, isWith = tag === Tag.With
-      if (!isEach && !isWith) return 0
+      if (!isEach && !isWith && capture >= 0) return 0
       if (isEach && s.tag[id] === Tag.Call && s.tag[s.a[id]] === Tag.Member && name(s.a[id]) === 'specialcells') {
         const source = s.a[s.a[id]], arg = s.b[id]
-        if (s.tag[source] !== Tag.Call || name(s.a[source]) !== 'range' ||
+        if (((s.tag[source] !== Tag.Call || name(s.a[source]) !== 'range') && reference(source) >= 0) ||
             !ungroupedName(arg) || name(arg) !== 'xlcelltypevisible' || s.next[arg]) return 0
         const flags = bindRange(id, source)
         if (!flags) return 0
@@ -403,7 +414,7 @@ export class Excel implements Adapter {
       }
       const rangeFlags = bindRange(id, id)
       if (rangeFlags) {
-        this.receiver[capture] = RECEIVER_RANGE
+        if (capture > 0) this.receiver[capture] = RECEIVER_RANGE
         this.dest[id] = capture
         return CAPTURE | (isEach ? EACH : 0) | rangeFlags
       }
@@ -434,7 +445,7 @@ export class Excel implements Adapter {
     const rangeArgument = (node: number, kind = RECEIVER_RANGE) => {
       // A leading dot in a Sort or AutoFilter statement can supply a
       // captured With range. bindRange checks the captured receiver kind.
-      if (!rangeOperand(node) && s.tag[node] !== Tag.WithRef) return false
+      if (!rangeOperand(node) && s.tag[node] !== Tag.WithRef && reference(node) >= 0) return false
       this.receiver[node] = kind
       argument(node)
       return true
@@ -584,7 +595,7 @@ export class Excel implements Adapter {
     if (!mode) return 0
     if ((mode & (READ | WRITE)) && ungroupedName(ref)) {
       const source = reference(ref)
-      if (this.receiver[source] === RECEIVER_VISIBLE) {
+      if (source > 0 && this.receiver[source] === RECEIVER_VISIBLE) {
         this.source[id] = source
         return mode | REF_RANGE
       }
@@ -626,7 +637,15 @@ export class Excel implements Adapter {
       [sheet, r, c, lastRow, lastCol] = this.target.subarray(arg * 5, arg * 5 + 5)
       arg++
     } else if (op & REF_RANGE) {
-      const from = this.slotOf(base, CAPTURE_OFFSET, this.source[id], t) * 5
+      const source = this.slotOf(base, CAPTURE_OFFSET, this.source[id], t)
+      if (this.source[id] < 0 && this.isNothing(source)) {
+        // Set a = b copies Nothing too. Navigation and all other uses
+        // dereference b and must fail before its coordinates can be used.
+        if (op === (CAPTURE | REF_RANGE) && this.dest[id] < 0)
+          return this.clearRange(this.slotOf(base, CAPTURE_OFFSET, this.dest[id], t))
+        s.fail('Runtime', 'range not set', t)
+      }
+      const from = source * 5
       sheet = this.target[from]
       r = this.target[from + 1]
       c = this.target[from + 2]
@@ -684,7 +703,7 @@ export class Excel implements Adapter {
     // AutoFilter can resolve the same rectangle again. Never admit a
     // navigation step that reads cells just because its result is filtered.
     const filtering = this.receiver[id] === RECEIVER_FILTER && !(op & (END | FIND | REGION))
-    const visible = !!(op & REF_RANGE) && this.receiver[this.source[id]] === RECEIVER_VISIBLE
+    const visible = !!(op & REF_RANGE) && this.source[id] > 0 && this.receiver[this.source[id]] === RECEIVER_VISIBLE
     const capturing = !!(op & EACH) && this.receiver[this.dest[id]] === RECEIVER_VISIBLE
     if (visible) this.checkCursor(this.source[id], base, t)
     else if (!filtering && !capturing) this.unfiltered(sheet, t)
@@ -728,7 +747,13 @@ export class Excel implements Adapter {
         const major = Math.floor(index / width), minor = index % width
         return this.equals(sheet, r + (op & VERTICAL ? minor : major), c + (op & VERTICAL ? major : minor), what, !!(op & MATCH_CASE), t)
       })
-      if (hit < 0) s.fail('Runtime', 'search result', t)
+      if (hit < 0) {
+        // Only a terminal Find assigned directly to a Range local may
+        // return Nothing. An intermediate step still requires a rectangle.
+        if ((op & CAPTURE) && this.dest[id] < 0)
+          return this.clearRange(this.slotOf(base, CAPTURE_OFFSET, this.dest[id], t))
+        s.fail('Runtime', 'search result', t)
+      }
       const major = Math.floor(hit / width), minor = hit % width
       r = lastRow = r + (op & VERTICAL ? minor : major)
       c = lastCol = c + (op & VERTICAL ? major : minor)

@@ -1199,6 +1199,7 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 - For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
 - For a numeric output that depends on a custom formula, select the output, choose **Choose a macro**, then **Review formula chain**. Check the worksheet, cells, functions and limits before choosing **Calculate chain once**. If C2 is `A2*B2`, D2 is `AddFee(C2)` and E2 is `SUM(C2:D2)`, confirming E2 updates C2, D2 and E2 together. A failure keeps the previous view. Nothing else recalculates.
 - After a Sub edits an input, select a dependent numeric formula and choose **Review dependent formula**. Review the edited inputs and all formula cells to update, then choose **Recalculate once**. For example, after a Sub writes 254 to C2, a saved result of −99 for `D2=C2*2` stays visible until you confirm. The result then becomes 508. This action sends no VBA source. Use **Review formula chain** for formulas that call custom functions.
+- To update several formulas together, enter addresses such as `C2:D2, F2` in **Dependent formulas on this sheet** and choose **Review batch**. Each output must depend on at least one edited input. Check the outputs and their shared prerequisites, then choose **Recalculate once**. If any calculation fails, all previous values stay in place. Clear an active filter first. See [batch limits and examples](validation/vba-native/2026-12-28/V16.md).
 - Changes are private to the current view. Applying or resetting results preserves the sheet, selection, zoom and scroll position, including at the edges of a small viewer. Other formulas and charts may be stale. **Reset to saved values**, closing the view or revoking opt-in discards changes. Printing is disabled while changes are visible. The original file is unchanged.
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
@@ -1269,7 +1270,26 @@ Sub DispatchOrder()
 End Sub
 ```
 
-`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run.
+`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run unless you assign the result directly to a Range variable with `Set`.
+
+**Handle a missing order.** A local Range starts as `Nothing`. Save a search result and test it before using the cell. This version records a missing order in E2 instead of stopping.
+
+```vb
+Sub CheckOrder()
+    Dim codes As Range
+    Dim hit As Range
+    Set codes = Range("A2:A5")
+    Set hit = codes.Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)
+    If hit Is Nothing Then
+        Range("E2").Value2 = "Missing"
+    Else
+        hit.Offset(0, 1).Value2 = "Sent"
+    End If
+    Set hit = Nothing
+End Sub
+```
+
+`Set other = hit` copies the reference. Both variables see later edits to those cells. Clearing or reassigning one variable leaves the other intact. Test `Is Nothing` or `Not … Is Nothing` as the entire condition of an `If` or `ElseIf`. Using an unset Range stops the run even under `On Error Resume Next`. Keep a separate variable for each loop cursor. See [Range locals](validation/vba-native/2026-12-28/V15.md).
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 

@@ -138,16 +138,16 @@ jobs:
 
   # The stream server suite (bun test), media tests included (sandboxed ffmpeg, required).
   # Its own job since it took most of the `check` job's 25 minutes (~22 min together). Stage 4c (PR #115):
-  # one runner reached the 25-minute limit (about 24 min on main after 4b), so `--shard` splits it by file
-  # across two runners, as the vitest suite is split below. The limit is unchanged.
+  # one runner reached the 25-minute limit (about 24 min on main after 4b), so it is split by file. bun's `--shard`
+  # left one of two runners 23 of the 30 minutes of test time, so scripts/server-test-shard.ts splits by measured time.
   server:
-    name: stream server tests (shard ${{ matrix.shard }}/2)
+    name: stream server tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -210,7 +210,7 @@ jobs:
           key: ${{ steps.corpus-cache.outputs.cache-primary-key }}
 
       - name: Stream server test suite (sandboxed ffmpeg, required)
-        run: cd server && OV_MEDIA_REQUIRED=1 bun test --shard=${{ matrix.shard }}/2
+        run: OV_MEDIA_REQUIRED=1 bun scripts/server-test-shard.ts ${{ matrix.shard }} 3
 
   # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
   # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each

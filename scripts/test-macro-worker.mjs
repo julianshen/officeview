@@ -1,3 +1,4 @@
+import { rangeLocalChecks } from './vba-range-local-checks.mjs'
 import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
@@ -58,17 +59,21 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, dependent, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, dependent, batch, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   document.getElementById('cancel').onclick = () => controller.abort()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
-      w.write(dependent ? 3 : chain ? 2 : +pure); w.write(epoch)
+      w.write(batch ? 4 : dependent ? 3 : chain ? 2 : +pure); w.write(epoch)
       if (!chain) { w.write(0); w.string(name) }
-      if (dependent && !source) w.write(0)
+      if ((dependent || batch) && !source) w.write(0)
       else { w.write(1); w.string(source, 1048576) }
       if (chain) {
         w.write(chain.length)
+        if (batch) {
+          w.write(batch.length)
+          for (const index of batch) w.write(index)
+        }
         for (const ops of chain) {
           w.write(ops.length)
           for (const [kind, arg, count, module = 0] of ops) {
@@ -191,6 +196,7 @@ try {
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
   await errorChecks(check, sub)
+  await rangeLocalChecks(check, sub)
   await stringChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)
@@ -306,6 +312,29 @@ try {
   await check('', 'MacroUnsupportedError (dependent function', { dependent: true,
     chain: [[[0, 1], [0, 0], [6]], [[1, 0], [2, 'Helper', 1]]] })
   await check('', 'MacroRuntimeError (division by zero', { dependent: true, chain: [[[0, 1], [0, 0], [6]]] })
+  // Batch outputs may share prerequisites or feed later outputs. The
+  // reply still contains every planned cell, in formula order.
+  const independent = [[[0, 2]], [[0, 3]]]
+  await check('', [2, 3], { batch: [0, 1], chain: independent })
+  await check('', 'MacroUnsupportedError (unused formula', { dependent: true, chain: independent })
+  const indexes = Array.from({ length: 128 }, (_, i) => i)
+  await check('', indexes, { batch: indexes, chain: indexes.map(i => [[0, i]]) })
+  await check('', 'MacroLimitError (chain cells', { batch: [0, 128], chain: Array(129).fill([[0, 1]]) })
+  const shared = [...dependent.chain, [[1, 0], [0, 2], [6]]]
+  await check('', [508, 509, 254], { batch: [1, 2], chain: shared })
+  await check('', [508, 509, 254], { batch: [0, 1, 2], chain: shared })
+  await check(sub('MsgBox "discard"'), 'MacroSyntaxError (invalid message', { batch: [1, 2], chain: shared })
+  for (const batch of [[], [2], [0, 1, 2, 3]])
+    await check('', 'MacroUnsupportedError (batch outputs', { batch, chain: shared })
+  for (const batch of [[1, 1, 2], [2, 1], [1, 3]])
+    await check('', 'MacroUnsupportedError (batch index', { batch, chain: shared })
+  for (const batch of [[0, 2], [0, 1]])
+    await check('', 'MacroUnsupportedError (unused formula', { batch, chain: shared })
+  const divideByZero = [[0, 1], [0, 0], [6]]
+  await check('', 'MacroUnsupportedError (dependent function', { batch: [0, 1],
+    chain: [divideByZero, [[1, 0], [2, 'Helper', 1]]] })
+  await check('', 'MacroUnsupportedError (chain reference', { batch: [0, 1], chain: [[[1, 1]], [[0, 2]]] })
+  await check('', 'MacroRuntimeError (division by zero', { batch: [0, 1], chain: [[[0, 2]], divideByZero] })
   await caseChecks(check, sub)
   await currencyChecks(check, sub)
   await variantChecks(check, sub)
