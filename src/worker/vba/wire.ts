@@ -34,6 +34,9 @@ export function isTableColumn(name: string) {
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
 export const DEPENDENT = 3
+// Like DEPENDENT, with a count and sorted zero-based output indexes
+// between the formula count and the first postfix stream.
+export const BATCH = 4
 export const summaryKinds = ['average', 'min', 'max', 'count'] as const
 export type SummaryKind = typeof summaryKinds[number]
 export const MAX_SUMMARY_RANGES = 30

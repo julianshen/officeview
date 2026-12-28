@@ -6,7 +6,7 @@ import type { ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
-import { CHAIN, DEPENDENT, chainLimits } from '../../worker/vba/wire'
+import { BATCH, CHAIN, DEPENDENT, chainLimits } from '../../worker/vba/wire'
 import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type ProcedureChoice } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
@@ -87,6 +87,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const [source, setSource] = useState<Source>()
   const [cursor, setCursor] = useState<Cursor>({ sheet: 0 })
   const [selection, select] = useState<number | ReturnType<WorkbookSnapshot['reviewChain']>>()
+  const [batch, setBatch] = useState('')
   const [status, setStatus] = useState('')
   const [messages, setMessages] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -106,6 +107,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     stop()
     setBusy(false)
     select(undefined)
+    setBatch('')
     setCursor({ sheet, cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
   }, [stop])
   const filter = source?.snapshot.filter(overlay)
@@ -116,12 +118,15 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const chain = typeof selection === 'object' ? selection : undefined
   const hasEdits = useMemo(() => source && [...overlay.values()].some(cell => !source.snapshot.hasFormula(cell)), [source, overlay])
   const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
-  function reviewChain(dependent = false) {
-    if (!source || !cursor.cell || busy || state.current.current) return
+  function reviewChain(mode: 'chain' | 'dependent' | 'batch') {
+    if (!source || busy || state.current.current) return
     select(undefined)
     setStatus('')
     try {
-      select(dependent ? source.snapshot.reviewDependent(cursor.cell, overlay) : source.snapshot.reviewChain(cursor.cell, overlay, source.choices))
+      if (mode === 'batch') select(source.snapshot.reviewBatch(cursor.sheet, batch, overlay))
+      else if (cursor.cell) select(mode === 'dependent'
+        ? source.snapshot.reviewDependent(cursor.cell, overlay)
+        : source.snapshot.reviewChain(cursor.cell, overlay, source.choices))
     } catch (e) {
       setStatus(e instanceof Error && /^Macro(Unsupported|Limit)Error/.test(e.message) ? e.message : 'MacroUnsupportedError (formula chain)')
     }
@@ -195,7 +200,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     select(undefined)
     try {
       const result = await dispatchOnce(event.nativeEvent, true, { document, overlay: version, run: ++live.run }, controller.signal, w => {
-        w.write(action.chain ? (action.chain.dependent ? DEPENDENT : CHAIN) : Number(action.chosen.fn))
+        if (action.chain) w.write(action.chain.outputs ? BATCH : action.chain.dependent ? DEPENDENT : CHAIN)
+        else w.write(Number(action.chosen.fn))
         w.write(Number(source.snapshot.date1904))
         if (!action.chain) {
           w.write(action.chosen.index)
@@ -233,6 +239,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   }
   function reset() {
     stop()
+    setBatch('')
     publish(empty)
     select(undefined)
     setBusy(false)
@@ -250,11 +257,18 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {source.choices.map((choice, i) => choice.fn && choice.name.toLowerCase() !== formula?.name.toLowerCase() ? null :
             <option key={i} value={i}>{source.modules[choice.index].name}.{choice.name}</option>)}
         </select></label>
-        {canReview && !chain && <button type="button" disabled={busy} onClick={() => reviewChain()}>Review formula chain</button>}
+        {canReview && !chain && <button type="button" disabled={busy} onClick={() => reviewChain('chain')}>Review formula chain</button>}
         {canReview && !chain && hasEdits && <button type="button" disabled={busy}
-          onClick={() => reviewChain(true)}>Review dependent formula</button>}
+          onClick={() => reviewChain('dependent')}>Review dependent formula</button>}
+        {hasEdits && selection === undefined && !busy && <div>
+          <label>Dependent formulas on this sheet <input value={batch} maxLength={2048} placeholder="D2:F2, H2"
+            onChange={e => setBatch(e.target.value)} /></label>
+          <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('batch')}>Review batch</button>
+        </div>}
         {chain && <div>
-          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · Output {addressList(chain.addresses.slice(-1))}</p>
+          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {chain.outputs
+            ? <>Outputs {addressList(chain.outputs)}</>
+            : <>Output {addressList(chain.addresses.slice(-1))}</>}</p>
           <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
           {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
           {!!chain.lookups.length && <p>{chain.lookups.join(' and ')} use{chain.lookups.length === 1 ? 's' : ''} the first exact match. A missing key cancels the calculation.</p>}
@@ -280,6 +294,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>}
           <p>One run, up to {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations, 100,000 steps, 16 MiB and 2 seconds.</p>
+          {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>Edit batch</button>}
           <button type="button" disabled={busy} onClick={run}>{chain.dependent ? 'Recalculate once' : 'Calculate chain once'}</button>
         </div>}
         {chosen && invocation && <div>

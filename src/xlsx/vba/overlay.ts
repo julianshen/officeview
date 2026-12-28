@@ -4,7 +4,7 @@ import { isClockSensitive } from '../view/values'
 import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
-import { planChain } from './chain'
+import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
 import { aggregateKinds, roundingKinds, summaryKinds, ChainOp, ROW_OPERATIONS_DISABLED, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
@@ -173,7 +173,13 @@ export class WorkbookSnapshot {
     return this.reviewChain(target, overlay, [], true)
   }
 
-  reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent = false) {
+  reviewBatch(sheet: number, text: string, overlay: Overlay) {
+    const [first, ...others] = batchTargets(sheet, text)
+    return this.reviewChain(first!, overlay, [], true, others)
+  }
+
+  reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent = false,
+    additional: readonly Address[] = []) {
     requireValid(!this.filter(overlay))
     const edited: Address[] = []
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
@@ -181,15 +187,16 @@ export class WorkbookSnapshot {
     // Match ASCII case without conflating different Unicode sheet names.
     const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
     const sheets = new Map(names?.map((name, i) => [fold(name), i]))
-    const { cells, externalInputs = [], tableInputs = [] } = planChain(target, cell => {
+    const { cells, outputs, externalInputs = [], tableInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
-      if (dependent && change && source?.formula === undefined) edited.push(cell)
+      const input = dependent && !!change && source?.formula === undefined
+      if (input) edited.push(cell)
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
         throw new Error('MacroUnsupportedError (volatile formula)')
       return {
         value: change ? change.value : source!.value, formula: source?.formula,
-        error: source?.valueIsError, date: this.dates.has(id),
+        edited: input, error: source?.valueIsError, date: this.dates.has(id),
         writtenText: source?.formula === undefined && typeof change?.value === 'string',
       }
     }, name => {
@@ -211,7 +218,7 @@ export class WorkbookSnapshot {
       if (index < 0) return
       const col = table.first.col + index
       return { first: { ...table.first, row: table.first.row + 1, col }, last: { ...table.last, col } }
-    }, dependent)
+    }, dependent, additional)
     if (dependent && !edited.length) throw new Error('MacroUnsupportedError (no edited input)')
     const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
     const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
@@ -269,6 +276,7 @@ export class WorkbookSnapshot {
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       dependent, edited: compact(edited),
+      outputs: outputs?.map(index => address(cells[index].cell)),
       addresses: cells.map(({ cell }) => address(cell)),
       summaries: [...summaries],
       rounding: [...rounding].map(([fn, cells]) => ({ fn, cells: [...cells] })),
@@ -278,6 +286,10 @@ export class WorkbookSnapshot {
       functions: [...functions.values()],
       encode(w: Wire) {
         w.write(cells.length)
+        if (outputs) {
+          w.write(outputs.length)
+          for (const index of outputs) w.write(index)
+        }
         for (const { ops } of cells) {
           w.write(ops.length)
           for (const op of ops) {

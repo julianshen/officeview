@@ -98,8 +98,16 @@ const rows = buildVbaCase({
     'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
   ].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels]).then(async files => {
+// Two outputs share B2. E2 fails at evaluation and F2 is unrelated.
+const batch = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'SetUnits', target: { button: 'Set units' },
+  input: { A2: 3, B2: -1, C2: -2, D2: -3, E2: -4, F2: -5 },
+  formulas: { B2: 'A2*10', C2: 'B2+5', D2: 'B2-5', E2: 'A2/0', F2: '10+1' },
+  source: 'Sub SetUnits()\r\nRange("A2").Value2 = 7\r\nEnd Sub',
+})
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

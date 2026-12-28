@@ -6,7 +6,7 @@ import { Program } from './program'
 import { worksheetRound } from './rounding'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, chainLimits, ChainOp, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -14,11 +14,24 @@ const TEXT_BASE = 35000
 
 // Calculate only a host-approved formula closure. No addresses, workbook
 // adapter, messages or mutable sheet data cross this entry point.
-export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire, dependent: boolean) {
+export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire,
+  kind: typeof CHAIN | typeof DEPENDENT | typeof BATCH) {
   const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
   const count = input.uint()
   if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
   const ends = s.words(count), used = s.words(count)
+  if (kind === BATCH) {
+    const outputs = input.uint()
+    if (outputs < 2 || outputs > count) s.fail('Unsupported', 'batch outputs')
+    let previous = -1
+    for (let i = 0; i < outputs; i++) {
+      s.spend(0)
+      const index = input.uint()
+      if (index <= previous || index >= count) s.fail('Unsupported', 'batch index')
+      used[index] = 1
+      previous = index
+    }
+  } else used[count - 1] = 1
   const code = s.words(chainLimits.ops), arg = s.words(chainLimits.ops), proc = s.words(chainLimits.ops)
   function numbers(length: number) {
     const words = s.words(length * 2 + 1)
@@ -215,7 +228,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         }
       } else if (op === ChainOp.Call) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
-        if (dependent) s.fail('Unsupported', 'dependent function')
+        if (kind !== CHAIN) s.fail('Unsupported', 'dependent function')
         udfCalls++
         const module = input.uint(), name = input.text(255), argc = input.uint()
         if (module >= s.modules || !/^[a-z][a-z0-9_]*$/i.test(name)) s.fail('Unsupported', 'chain entry')
@@ -247,10 +260,10 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     if (depth !== 1 || ranges[0]) s.fail('Unsupported', 'chain result')
   }
   input.done()
-  if (!dependent && !udfCalls) s.fail('Unsupported', 'chain function')
-  // Backward-only references and no unused intermediates guarantee that
-  // every formula belongs to the closure of the final output.
-  for (let i = 0; i < count - 1; i++) if (!used[i]) s.fail('Unsupported', 'unused formula')
+  if (kind === CHAIN && !udfCalls) s.fail('Unsupported', 'chain function')
+  // Every non-output must be referenced by a later formula. With only
+  // backward references, following consumers always reaches an output.
+  for (let i = 0; i < count; i++) if (!used[i]) s.fail('Unsupported', 'unused formula')
   const deny = (): never => s.fail('Unsupported', 'function effects')
   const effects: Effects = {
     message: deny, member: deny, clearRange: deny, isNothing: deny, advance: deny, assign: deny, load: deny, store: deny, copy: deny,
