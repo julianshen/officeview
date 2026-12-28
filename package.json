@@ -69,6 +69,7 @@
     "test:watch": "vitest",
     "test:macros": "node scripts/test-macro-worker.mjs && node scripts/test-macro-viewer.mjs",
     "test:excel:precision": "bun scripts/test-excel-precision.ts",
+    "test:macros:edges": "bun scripts/test-vba-edges.ts",
     "test:macros:business": "bun scripts/test-vba-business.ts",
     "test:macros:reference": "bun scripts/test-vba-reference.ts",
     "test:macros:native": "bun scripts/vba-native.ts",

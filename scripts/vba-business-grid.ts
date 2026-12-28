@@ -1,9 +1,6 @@
 // Independent worksheet controls. Only literal inputs and the formulas below can
 // enter the generated XLSX. No VBA or cached output is copied. All formulas are defined here.
-import JSZip from 'jszip'
-import { buildXlsx, type XlsxCellSpec } from '../src/testdata/ooxml-builders'
-import { OfficePackage } from '../src/core/zip'
-import { parseXlsx } from '../src/xlsx/parse'
+import { controlBook, readControlBook } from './vba-control-book'
 import { VBA_CASES, type VbaCase } from '../tests/helpers/vba-cases'
 import { suite } from './vba-reference'
 import { digest } from './excel-precision-grid'
@@ -137,52 +134,8 @@ export function businessGrid() {
   return grid
 }
 
-export async function businessBook() {
-  const strings: string[] = []
-  const rows = new Map<number, XlsxCellSpec[]>()
-  for (const { ref, formula, literal } of businessGrid()) {
-    const r = Number(ref.slice(1))
-    const cell: XlsxCellSpec = formula ? { ref, formula }
-      : typeof literal === 'string' ? { ref, t: 's', v: strings.push(literal) - 1 }
-      : typeof literal === 'boolean' ? { ref, t: 'b', v: Number(literal) } : { ref, v: literal }
-    rows.set(r, [...rows.get(r) ?? [], cell])
-  }
-  const sheet = { name: 'Data', rows: [...rows].sort(([a], [b]) => a - b)
-    .map(([r, cells]) => ({ r, cells: cells.sort((a, b) => a.ref.charCodeAt(0) - b.ref.charCodeAt(0)) })) }
-  const zip = await JSZip.loadAsync(await buildXlsx([sheet], strings))
-  zip.forEach((_, file) => { file.date = new Date(Date.UTC(2026, 0, 1)) })
-  return zip.generateAsync({ type: 'uint8array' })
-}
-
-export async function readBusinessBook(bytes: Uint8Array, saved: boolean) {
-  const doc = await parseXlsx(await OfficePackage.load(bytes), { valuePolicy: 'cached' })
-  const [sheet] = doc.sheets
-  if (doc.macros?.length || doc.sheets.length !== 1 || sheet.name !== 'Data' || doc.semantics?.dateSystem !== '1900')
-    throw Error('unexpected workbook')
-  const all = sheet.rows.flatMap(row => row.cells)
-  const cells = new Map(all.map(cell => [cell.ref, cell]))
-  if (all.length !== cells.size) throw Error('duplicate cell')
-  const values: Value[] = []
-  for (const { ref, literal, formula } of businessGrid()) {
-    const cell = cells.get(ref)
-    if (!cell || cell.sharedFormula || cell.valueIsError || cell.formula !== formula)
-      throw Error('invalid ' + ref + ' expected ' + formula + ' got ' + cell?.formula + ' value ' + cell?.value)
-    cells.delete(ref)
-    if (formula === undefined) {
-      if (literal !== cell.value) throw Error('input changed ' + ref)
-    } else if (!saved) {
-      if (cell.hasCachedValue || cell.value != null) throw Error('seeded output ' + ref)
-    } else {
-      const v = cell.value
-      if (!cell.hasCachedValue || v == null || (typeof v === 'number' && !Number.isFinite(v))) throw Error('missing cache ' + ref)
-      if (ref === 'Z1') {
-        if (v !== 42) throw Error('wrong sentinel')
-      } else values.push(v)
-    }
-  }
-  if (cells.size) throw Error('unexpected cells')
-  return values
-}
+export const businessBook = () => controlBook(businessGrid())
+export const readBusinessBook = (bytes: Uint8Array, saved: boolean) => readControlBook(businessGrid(), bytes, saved)
 
 export async function captureBusiness(bytes: Uint8Array, excel: string) {
   if (!excel.trim()) throw Error('missing version')

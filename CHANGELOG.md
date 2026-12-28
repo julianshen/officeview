@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Added an offline comparison of 37 isolated worker cases with macro-free Excel worksheet controls covering row order, visibility, lookup, rounding and conversion.
+
 - Confirmed Excel procedures can sort a single fixed table, filter its rows and edit the visible cells of a data column. Table headers remain read-only.
 
 - Excel procedures can keep Range references in local variables, release them with `Set … = Nothing` and handle a missing `Find` result with `Is Nothing`.

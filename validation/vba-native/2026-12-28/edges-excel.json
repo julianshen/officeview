@@ -1,0 +1,265 @@
+{
+  "excel": "16.118.1",
+  "manifestSha256": "998479f6cfce4d075125dc5d7918d1e77e3e24c632bace95757ca51d1bc4066a",
+  "inputSha256": "f3b9baab58d684945237375b465cab809147b54063655295fd8b2428c962c328",
+  "savedSha256": "ae7d40924789a39b01c1068fbfca1847a4accd67d045c4e901ca6e22f0045f76",
+  "results": [
+    {
+      "id": "number-up",
+      "values": [
+        4,
+        6,
+        1,
+        5,
+        2,
+        3
+      ]
+    },
+    {
+      "id": "number-down",
+      "values": [
+        2,
+        3,
+        1,
+        5,
+        6,
+        4
+      ]
+    },
+    {
+      "id": "folded-ties",
+      "values": [
+        2,
+        3,
+        5,
+        6,
+        1,
+        4
+      ]
+    },
+    {
+      "id": "two-keys",
+      "values": [
+        5,
+        2,
+        3,
+        6,
+        4,
+        1
+      ]
+    },
+    {
+      "id": "three-keys",
+      "values": [
+        3,
+        2,
+        5,
+        6,
+        1,
+        4
+      ]
+    },
+    {
+      "id": "mixed-up",
+      "values": [
+        4,
+        1,
+        2,
+        5,
+        6,
+        3
+      ]
+    },
+    {
+      "id": "mixed-down",
+      "values": [
+        5,
+        6,
+        2,
+        1,
+        4,
+        3
+      ]
+    },
+    {
+      "id": "case",
+      "values": [
+        22
+      ]
+    },
+    {
+      "id": "zero",
+      "values": [
+        32
+      ]
+    },
+    {
+      "id": "negative",
+      "values": [
+        8
+      ]
+    },
+    {
+      "id": "intersection",
+      "values": [
+        16
+      ]
+    },
+    {
+      "id": "either",
+      "values": [
+        41
+      ]
+    },
+    {
+      "id": "none",
+      "values": [
+        0
+      ]
+    },
+    {
+      "id": "first-folded",
+      "values": [
+        3
+      ]
+    },
+    {
+      "id": "leading-zero",
+      "values": [
+        1
+      ]
+    },
+    {
+      "id": "text-seven",
+      "values": [
+        2
+      ]
+    },
+    {
+      "id": "negative-key",
+      "values": [
+        4
+      ]
+    },
+    {
+      "id": "duplicate-key",
+      "values": [
+        2
+      ]
+    },
+    {
+      "id": "lookup-left",
+      "values": [
+        30
+      ]
+    },
+    {
+      "id": "fallback",
+      "values": [
+        -7
+      ]
+    },
+    {
+      "id": "last-position",
+      "values": [
+        0
+      ]
+    },
+    {
+      "id": "decimal-tie",
+      "values": [
+        1.01
+      ]
+    },
+    {
+      "id": "negative-tie",
+      "values": [
+        -2.68
+      ]
+    },
+    {
+      "id": "product-tie",
+      "values": [
+        440
+      ]
+    },
+    {
+      "id": "addition",
+      "values": [
+        0.3
+      ]
+    },
+    {
+      "id": "product",
+      "values": [
+        435
+      ]
+    },
+    {
+      "id": "negative-tens",
+      "values": [
+        -130
+      ]
+    },
+    {
+      "id": "negative-truncation",
+      "values": [
+        -120
+      ]
+    },
+    {
+      "id": "even-tie",
+      "values": [
+        2
+      ]
+    },
+    {
+      "id": "odd-tie",
+      "values": [
+        4
+      ]
+    },
+    {
+      "id": "negative-even",
+      "values": [
+        -2
+      ]
+    },
+    {
+      "id": "negative-odd",
+      "values": [
+        -4
+      ]
+    },
+    {
+      "id": "int-min",
+      "values": [
+        -32768
+      ]
+    },
+    {
+      "id": "int-upper",
+      "values": [
+        32767
+      ]
+    },
+    {
+      "id": "long-min",
+      "values": [
+        -2147483648
+      ]
+    },
+    {
+      "id": "long-upper",
+      "values": [
+        2147483647
+      ]
+    },
+    {
+      "id": "zero-tie",
+      "values": [
+        0
+      ]
+    }
+  ]
+}

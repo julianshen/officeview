@@ -44,9 +44,16 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
-  const bytes = kind === 'business' ? await businessBook() : kind === 'precision' ? await precisionBook() : await probeBook('excel')
-  if (kind === 'business') await readBusinessBook(bytes, false)
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
+  let bytes: Uint8Array
+  if (kind === 'edges') {
+    const { edgeBook, readEdgeBook } = await import('./vba-edge-grid')
+    bytes = await edgeBook()
+    await readEdgeBook(bytes, false)
+  } else if (kind === 'business') {
+    bytes = await businessBook()
+    await readBusinessBook(bytes, false)
+  } else bytes = kind === 'precision' ? await precisionBook() : await probeBook('excel')
   const excel = existsSync('/Applications/Microsoft Excel.app') ? '/Applications/Microsoft Excel.app' : 'Microsoft Excel'
   // Asking a closed Excel for its workbooks would start it.
   const running = osa(['application "' + excel + '" is running'])

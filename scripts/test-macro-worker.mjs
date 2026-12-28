@@ -4,6 +4,7 @@ import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
 import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
+import { edgeChecks, recordEdges } from './vba-edge-checks.mjs'
 import { integerChecks } from './vba-integer-checks.mjs'
 import { sortFilterChecks } from './vba-sort-filter-checks.mjs'
 import { sandboxChecks } from './vba-sandbox-checks.mjs'
@@ -189,11 +190,13 @@ try {
     await page.waitForFunction(() => !!document.querySelector('output').textContent)
     const result = await output.textContent()
     if (typeof expected === 'string') assert.ok(result.startsWith(expected), expected + ' vs ' + result)
+    else if (typeof expected === 'function') expected(JSON.parse(result))
     else assert.deepEqual(JSON.parse(result), expected)
     tests++
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
+  const edges = await edgeChecks(check, sub)
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
   await errorChecks(check, sub)
@@ -359,6 +362,7 @@ try {
   assert.equal(page.url(), origin + '/')
   assert.deepEqual(await storage(), before)
   assert.deepEqual(unexpected, [])
+  recordEdges(edges, worker, browser.version())
   console.log(tests, 'isolated worker checks passed')
 } finally {
   await browser?.close()
