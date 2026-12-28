@@ -25,6 +25,7 @@ const { boom, calls } = vi.hoisted(() => ({
 vi.mock('../../src/pptx/types', boom('pptx/types'))
 vi.mock('../../src/core/zip', boom('core/zip'))
 vi.mock('../../src/core/package-sniff', boom('core/package-sniff'))
+vi.mock('../../src/core/content-kind', boom('core/content-kind'))
 vi.mock('../../src/slideshow/read/store', boom('read/store'))
 vi.mock('../../src/slideshow/read/deck', boom('read/deck'))
 vi.mock('../../src/slideshow/prepare/index', boom('prepare/index'))
@@ -51,7 +52,7 @@ import { StreamSession } from '../../src/stream/remote/session'
 import { clockNow, elements, flush, it, mediaDoc, mediaEnds, mediaFixture, run, setUp, show, showWorkspace, tearDown, type MediaDoc } from './remote-show-media-rig'
 
 const THROW_ON_IMPORT = [
-  '../../src/pptx/types', '../../src/core/zip', '../../src/core/package-sniff',
+  '../../src/pptx/types', '../../src/core/zip', '../../src/core/package-sniff', '../../src/core/content-kind',
   '../../src/slideshow/read/store', '../../src/slideshow/read/deck', '../../src/slideshow/prepare/index',
   '../../src/slideshow/render/raster', '../../src/slideshow/render/plan', '../../src/slideshow/render/backend',
   '../../src/slideshow/morph/match', '../../src/slideshow/player/stage', '../../src/slideshow/player/session', '../../src/slideshow/player/text-builds', '../../src/slideshow/player/hit-test',
