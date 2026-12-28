@@ -1,5 +1,6 @@
 import { ArrayOp, LOCALS, type Program } from './program'
 import { Kind, type Scalars } from './scalars'
+import { join, split } from './strings'
 import { LIMIT, Tag } from './syntax'
 
 // Slots 57344..65535 are above the worksheet's last sheet name. Calls
@@ -118,6 +119,13 @@ export class LocalArrays {
     this.resize(frame, decl, t, false, 1, rows, 1, cols, true)
     return this.start[frame * LOCALS + this.program.slot[decl]]
   }
+  split(frame: number, stmt: number, first: number) {
+    const { s, array, count, slot } = this.program, decl = array[stmt], rhs = s.b[stmt], t = s.token[s.a[rhs]]
+    split(this.values, first, t, count[rhs], size => {
+      this.resize(frame, decl, t, false, 0, size - 1, 0, -1, false)
+      return this.start[frame * LOCALS + slot[decl]]
+    })
+  }
   // Pass the storage of a two-dimensional array to one synchronous transfer.
   matrix(frame: number, decl: number, t: number, use: (start: number, rows: number, cols: number) => void) {
     const id = this.allocated(frame, decl, t), d = 2 * id
@@ -137,6 +145,11 @@ export class LocalArrays {
   operation(frame: number, node: number, slot: number, t: number) {
     const { s, array, count } = this.program, op = s.flags[node]
     const id = this.allocated(frame, array[node], t), rank = this.hasSecondDimension(id) ? 2 : 1
+    if (op === ArrayOp.Join) {
+      if (rank !== 1) s.fail('Runtime', 'array rank', t)
+      join(this.values, slot, t, count[node], this.start[id], this.size[id])
+      return 0
+    }
     if (op === ArrayOp.Lower || op === ArrayOp.Upper) {
       const n = count[node] ? this.integer(slot, s.next[s.b[node]], t, 'array index type') : 1
       if (n < 1 || n > rank) s.fail('Runtime', 'array dimension', t)

@@ -48,6 +48,22 @@ if (observing.__ovVbaObserve) {
 }
 
 const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as const
+// A button exercises the string functions together, independently of
+// the pinned business reference set.
+const labels = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'CleanLabels', target: { button: 'Clean labels' },
+  input: { A2: 'sku_07:Paid', B2: 'pending', C2: -1 }, formulas: {},
+  source: [
+    'Sub CleanLabels()', 'Dim fields() As String',
+    'fields = Split(Range("A2").Value2, ":")',
+    'fields(0) = UCase(Replace(fields(0), "_", "-"))',
+    'fields(1) = LCase(fields(1))',
+    'Range("B2").Value2 = Join(fields, "/")',
+    'Range("C2").Value2 = InStr(fields(0), "-")',
+    'End Sub',
+  ].join('\r\n'),
+})
 // Separate from the recorded business cases. Sort two columns, then
 // filter without any writes so Reset must work even for a filter alone.
 const rows = buildVbaCase({
@@ -57,8 +73,8 @@ const rows = buildVbaCase({
   source: ['Sub Arrange()', 'Range("A1:B4").Sort Key1:=Range("A2"), Order1:=xlAscending, Header:=xlYes',
     'End Sub', 'Sub OnlySeven()', 'Call Range("A1:B4").AutoFilter(Field:=1, Criteria1:=7)', 'End Sub'].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'arrange']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), rows]).then(async files => {
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'arrange', 'labels']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), rows, labels]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())
