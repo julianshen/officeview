@@ -2636,6 +2636,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     setPivotController(controller)
     return () => {
       controller.dispose()
+      heldPivots.current = null   // they carry this controller's changes, which go with its sessions
       pivotHost.current.restore()
       setPivotController(current => current === controller ? null : current)
     }
