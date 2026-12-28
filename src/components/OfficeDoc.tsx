@@ -1089,7 +1089,7 @@ const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: str
 // Loaded only when a host opts in for a spreadsheet (or a worker-backed shell
 // needs it); the legacy path never pulls it. On failure: a visible status, never
 // the legacy renderer (a worker-backed shell has no resident rows).
-const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string }) => <SheetStatus theme={p.theme} accent={p.accent} customAccent={p.customAccent} say="core.sheetFailed" /> as never })))
+const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string }) => <SheetStatus {...p} say="core.sheetFailed" /> as never })))
 
 // The toolbar, status line, page tracking and word count (spec §6.10). Key
 // handlers and zoom state stay here, eager.
@@ -1137,7 +1137,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...pr
   }), [sheet, remote, link])
   const macros = !remote && macroNotice && !!document.macros?.length
   const read = !remote && macroNotice && projectReader(document)
-  const loading = <SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} say="core.sheetLoading" />
+  const loading = <SheetStatus {...props} say="core.sheetLoading" />
   // One tree with fixed places, so nothing below is mounted again when the text or the macro line changes.
   return <TextContext.Provider value={text}>
     {/* The page views' macro line (the sheet and remote views show their own): here, not in <OfficeFile>, so a
