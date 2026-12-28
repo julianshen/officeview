@@ -6,7 +6,7 @@ import { Parser } from './parser'
 import { Program } from './program'
 import { interpret } from './machine'
 import { Kind, Scalars } from './scalars'
-import { ARENA, CHAIN, REQUEST, REPLY, VERSION, Wire } from './wire'
+import { ARENA, BATCH, CHAIN, DEPENDENT, REQUEST, REPLY, VERSION, Wire } from './wire'
 
 const scope = globalThis as unknown as {
   postMessage(message: ArrayBuffer, transfer: ArrayBuffer[]): void
@@ -43,15 +43,17 @@ function execute(memory: ArrayBuffer) {
   output.write(VERSION)
   for (let i = 0; i < 3; i++) output.write(input.uint()) // run, document, overlay
   const kind = input.uint(), epoch = input.uint()
-  const index = kind === CHAIN ? 0 : input.uint(), name = kind === CHAIN ? '' : input.text(255)
-  if (kind > CHAIN || (kind !== CHAIN && !/^[a-z][a-z0-9_]*$/i.test(name))) throw new Error('entry')
+  const dependent = kind === DEPENDENT || kind === BATCH
+  const chain = kind === CHAIN || dependent
+  const index = chain ? 0 : input.uint(), name = chain ? '' : input.text(255)
+  if (kind > BATCH || (!chain && !/^[a-z][a-z0-9_]*$/i.test(name))) throw new Error('entry')
   const count = input.uint()
-  if (count > LIMIT.modules || index >= count) throw new Error('modules')
+  if (dependent ? count !== 0 : count > LIMIT.modules || index >= count) throw new Error('modules')
   const parser = new Parser(s)
   for (let i = 0; i < count; i++) parser.module(input.data(LIMIT.source))
   if (epoch > 1) s.fail('Protection', 'date system')
   const values = new Scalars(s, epoch === 1)
-  if (kind === CHAIN) return calculateChain(s, values, input, output)
+  if (chain) return calculateChain(s, values, input, output, kind)
   const argc = input.uint()
   if (argc > 64) s.fail('Unsupported', 'argument count')
   for (let a = 0; a < argc; a++) {
@@ -75,6 +77,8 @@ function execute(memory: ArrayBuffer) {
       output.string(text, 1024)
     },
     member(id, op, slot, base) { excel!.member(id, op, slot, base) },
+    clearRange(slot) { excel!.clearRange(slot) },
+    isNothing(slot) { return excel!.isNothing(slot) },
     advance(start, base, index) { return excel!.advance(start, base, index) },
     assign(target, source, t) { excel!.assign(target, source, t) },
     load(target, op, t, allocate) { excel!.load(target, op, t, allocate) },

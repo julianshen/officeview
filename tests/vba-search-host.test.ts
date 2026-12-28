@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
-import { CURRENCY_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, Wire } from '../src/worker/vba/wire'
+import { sheetCellCount, SORT_UNSAFE, CURRENCY_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, Wire } from '../src/worker/vba/wire'
 import { VBA_CASES, buildVbaCase } from './helpers/vba-cases'
 
 const bytes = buildVbaCase(VBA_CASES.find(item => item.id === 'B17-ordinary')!)
@@ -27,7 +27,7 @@ async function pack(code: string | number, asDefault = false) {
   expect(r.uint()).toBe(1)
   const active = r.uint()
   expect(r.text()).toBe('Data')
-  const cells = Array.from({ length: r.uint() }, () => [r.uint(), r.uint(), r.uint(), r.value()])
+  const cells = Array.from({ length: sheetCellCount(r.uint()) }, () => [r.uint(), r.uint(), r.uint() & ~SORT_UNSAFE, r.value()])
   r.done()
   return { active, cells }
 }

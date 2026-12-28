@@ -7,9 +7,12 @@ import type { CanvasColors } from './canvasColors'
  *  - IntersectionObserver-based lazy rendering (only visible pages paint)
  *  - touch scrolling is native (overflow scroll), no custom gesture code needed
  */
-import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref, type RefObject } from 'react'
-import { projectReader, type ProjectReader } from '../core/vba/access'
-import { MACRO_NOTICE } from '../core/macros'
+import { forwardRef, lazy, Suspense, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref, type RefObject } from 'react'
+import { projectReader } from '../core/vba/access'
+import { core } from '../i18n/en/core'
+import { TextContext, useTextSource, warnChunk } from '../i18n/react'
+import { say } from '../i18n/say'
+import type { ViewerMessages } from '../i18n/types'
 import { getPaintables, type PageSpec, type Paintable, type PaintableArray } from '../render/paint'
 import type { WatermarkOptions } from '../core/watermark'
 import type { FallbackFontsOptions } from '../core/fonts/fallback'
@@ -64,6 +67,19 @@ export interface OfficeDocProps {
   pageGapPx?: number
   className?: string
   style?: CSSProperties
+  /**
+   * Experimental. The language of the viewer's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN',
+   * 'zh-TW', 'zh-HK', 'ja', 'ko', 'de' or 'es'. A nearby tag uses the closest of these; any other uses American
+   * English, with one console warning. The document's content and the numbers and dates in cells do not change. Not
+   * translated yet: the spreadsheet viewer's own menus and dialogs, chart descriptions and the slideshow. The language
+   * loads on demand: until it is ready the toolbar's place stays empty, for at most 3 seconds.
+   */
+  locale?: string
+  /**
+   * Experimental. The host's own text for some messages, by id, used before the language's. Ids and arguments may
+   * change in any release.
+   */
+  messages?: Partial<ViewerMessages>
   /** Show the zoom control cluster (default true). */
   showZoomControls?: boolean
   /** Show the in-viewer search bar (default true). */
@@ -231,6 +247,7 @@ function paintHighlights(ctx: CanvasRenderingContext2D, overlay: SearchOverlay, 
 function PageCanvas({
   spec,
   paint,
+  words,
   displayWidth,
   gap,
   baseScale,
@@ -241,6 +258,7 @@ function PageCanvas({
 }: {
   spec: PageSpec
   paint: (ctx: CanvasRenderingContext2D) => void
+  words?: () => string[]
   displayWidth: number
   gap: number
   /** device scale at fit (devicePixelRatio, capped). */
@@ -255,6 +273,7 @@ function PageCanvas({
   overlay?: SearchOverlay
 }): ReactElement {
   const ref = useRef<HTMLCanvasElement | null>(null)
+  const t = say(useContext(TextContext), core), said = words?.().join()
   const [visible, setVisible] = useState(true)
 
   // Only pages the user can actually see get the high-resolution backing
@@ -302,7 +321,7 @@ function PageCanvas({
     paint(ctx)
     if (overlay) paintHighlights(ctx, overlay, overlay.colors)
     // overlay.key changes whenever the match set or active match changes
-  }, [paint, backingW, backingH, spec.widthPx, overlay?.key])
+  }, [paint, backingW, backingH, spec.widthPx, overlay?.key, said])
 
   return (
     <canvas
@@ -316,7 +335,7 @@ function PageCanvas({
         marginBottom: gap,
         touchAction: 'pan-y',
       }}
-      aria-label={`page ${spec.widthPx}x${spec.heightPx}`}
+      aria-label={t('core.page', { w: spec.widthPx, h: spec.heightPx })}
     />
   )
 }
@@ -352,6 +371,10 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   __presentSource,
 }: OfficeDocProps & { document: LocalDocSource }, ref: Ref<OfficeViewerHandle>): ReactElement {
   const instance = useId()
+  const text = useContext(TextContext)
+  // Pages read the text as they are painted, so a language change never lays the document out again.
+  const words = useRef(text)
+  words.current = text
   // The host's props where given, else the reader's stored choice.
   const look = useAppearance(hostTheme, hostAccent, hostCustomAccent)
   const { theme, accent, customAccent } = look
@@ -362,7 +385,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const hostRef = useRef<HTMLDivElement>(null)
   const epoch = useRef<AbortController>(null)
   const gen = useRef(0)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(''), showFailed = notice == core['core.showFailed']
   useLayoutEffect(() => {
     const c = epoch.current = new AbortController()
     gen.current++
@@ -374,7 +397,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const present = (opts?: PresentOptions) => {
     setNotice('')
     const run = startPresent({
-      doc: document, host: hostRef.current!, opts, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
+      doc: document, host: hostRef.current!, opts, text, platform: __presentPlatform, generation: gen.current, source: __presentSource, allow: allowPresent, motion: slideShowMotion, watermark, allowCopy, officeMath, signal: epoch.current!.signal,
       callbacks: { onStart: (s) => shown(s, onSlideShowStart), onEnd: () => shown(null, onSlideShowEnd), onSlideChange: onSlideShowSlideChange, onDiagnostic: onSlideShowDiagnostic },
     })
     run.catch((e) => e.code == 'load-failed' && setNotice(e.message))
@@ -414,7 +437,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     setPages([])
     commit(IDENTITY)
     pending.current = 0
-    const loading = getPaintables(document, { signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+    const loading = getPaintables(document, { text: () => words.current, signal: abort.signal, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
     // The search index sets its text the way these pages did: with the shaper, or without it when it did not load.
     displayShaped.current = { owner, shaped: shaping ? loading.then(p => !shapingUnavailable(p), () => undefined) : Promise.resolve(false) }
     loading.then(p => {
@@ -758,7 +781,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
         // Text the index measures one way and the page draws another puts highlights and clicks off the glyphs,
         // so the index follows what the display got: no shaper there, none here; a shaper there, one more try here.
         const shaped = shaping ? (displayShaped.current?.owner === owner ? await displayShaped.current.shaped : undefined) : false
-        const load = () => getPaintables(document, { ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping && shaped !== false ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
+        const load = () => getPaintables(document, { text: () => words.current, ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(shaping && shaped !== false ? { shaping } : {}), ...(officeMath ? { officeMath } : {}) })
         let paintables = fallback = await load()
         if (shaped && shapingUnavailable(paintables)) {
           paintables.dispose()
@@ -979,20 +1002,22 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   // A docked spine's room is the wrapper's left padding (the host's `style` lands on the pages container and cannot
   // undo it); the chrome's own full-width rows reach back over it.
   const room = spine.docked ? SPINE_WIDTH : undefined, over = room && -room
+  const placeholder = showToolbar && <div data-testid="officeview-toolbar-placeholder" className={SLOT} style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'], marginLeft: over }} />
   return (
-    <div ref={wrapperRef} {...themeRootProps(theme, instance, accent)} style={{ ...accentVars(accent, customAccent), paddingLeft: room }} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
+    <div ref={wrapperRef} {...themeRootProps(theme, instance, accent)} data-ov-locale={text?.tag} style={{ ...accentVars(accent, customAccent), paddingLeft: room }} className="ov:relative ov:flex ov:flex-col ov:min-h-0"
       data-ov-print={allowPrint} onKeyDown={onKeyDown}>
       {/* The lazy chrome also owns printing with showToolbar=false (if its
           chunk fails, pages render without chrome, Find or print). Fixed
-          placeholders reserve visible chrome without shifting pages (§6.10). */}
-      <Suspense fallback={showToolbar && <div data-testid="officeview-toolbar-placeholder" className={SLOT} style={{ height: PAGED_TOOLBAR_HEIGHT[compact ? 'compact' : 'regular'], marginLeft: over }} />}>
-        <PagedChrome {...chrome} />
+          placeholders reserve visible chrome without shifting pages (§6.10).
+          The chrome shows the same placeholder until its language is ready. */}
+      <Suspense fallback={placeholder}>
+        <PagedChrome {...chrome} placeholder={placeholder} />
       </Suspense>
       <div
         ref={containerRef}
         className={className}
         role="region"
-        aria-label="Document viewer"
+        aria-label={say(text, core)('core.viewer')}
         data-officeview-root=""
         tabIndex={0}
         onDoubleClick={onDoubleClick}
@@ -1034,6 +1059,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
               key={i}
               spec={p.spec}
               paint={p.paint}
+              words={p.words}
               displayWidth={displayWidth}
               gap={pageGapPx}
               baseScale={dpr * naturalWidth / displayWidth}
@@ -1048,7 +1074,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
           slide show and hosts find it there); the wrapper's left padding is the docked spine's room. */}
       {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
-      {notice && <div role="alert" data-officeview-notice="" style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{notice}</div>}
+      {notice && <div role="alert" data-officeview-notice="" lang={showFailed ? text?.tag : undefined} style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{showFailed ? say(text, core)('core.showFailed') : notice}</div>}
       {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
       {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ marginLeft: over, height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />
@@ -1058,13 +1084,12 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
 
 // A chunk that fails to load (a redeploy removed it, a CSP blocks it) warns
 // once and degrades inside the viewer rather than unmounting the host.
-const warnChunk = (e: unknown) => console.warn('[officeview] chunk not loaded', e)
 /** The sheet viewer's loading or failure status, inside its own theme root. */
-const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string; text: string }) => { const l = useAppearance(p.theme, p.accent, p.customAccent); return <div {...themeRootProps(l.theme, useId(), l.accent)} style={accentVars(l.accent, l.customAccent)}><div role="status" data-officeview-root="" style={{ padding: 16 }}>{p.text}</div></div> }
+const SheetStatus = (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string; say: 'core.sheetLoading' | 'core.sheetFailed' }) => { const l = useAppearance(p.theme, p.accent, p.customAccent), s = useContext(TextContext); return <div {...themeRootProps(l.theme, useId(), l.accent)} data-ov-locale={s?.tag} style={accentVars(l.accent, l.customAccent)}><div role="status" data-officeview-root="" lang={s?.tag} style={{ padding: 16 }}>{say(s, core)(p.say)}</div></div> }
 // Loaded only when a host opts in for a spreadsheet (or a worker-backed shell
 // needs it); the legacy path never pulls it. On failure: a visible status, never
 // the legacy renderer (a worker-backed shell has no resident rows).
-const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string }) => <SheetStatus theme={p.theme} accent={p.accent} customAccent={p.customAccent} text="Spreadsheet viewer could not load. Reload to retry." /> as never })))
+const InteractiveSheetDoc = lazy(() => import('./xlsx/InteractiveSheetDoc').catch((e) => (warnChunk(e), { default: (p: { theme?: ThemeMode; accent?: Accent; customAccent?: string }) => <SheetStatus {...p} say="core.sheetFailed" /> as never })))
 
 // The toolbar, status line, page tracking and word count (spec §6.10). Key
 // handlers and zoom state stay here, eager.
@@ -1087,20 +1112,12 @@ const IDENTITY: Transform = { zoom: 1, panX: 0, panY: 0 }
 const RemoteDocView = lazy(() => import('./remote/RemoteDocView').catch((e) => (warnChunk(e), { default: () => null as never })))
 export type LocalDocSource = Exclude<OfficeDocSource, import('../stream/remote/remote-doc').RemoteOfficeDoc>
 
-const MacroSource = lazy(() => import('./MacroSource').catch(() => ({ default: () => <p role="status">VBA source viewer unavailable.</p> })))
+/** Holds the macro button's place while its code loads, and when it cannot. */
+const macroPlace = <button type="button" style={{ visibility: 'hidden' }}>M</button>
+const MacroPanel = lazy(() => import('./MacroPanel').catch((e) => (warnChunk(e), { default: () => macroPlace as never })))
 
-function MacroPanel({ read, copy }: { read: ProjectReader; copy: boolean }) {
-  // A new document never shows a previous document's source, even for one commit.
-  const [active, setActive] = useState<ProjectReader>()
-  const open = active === read
-  if (active && !open) setActive(undefined)
-  return <div>
-    <button type="button" aria-expanded={open} onClick={() => setActive(() => open ? undefined : read)}>Macros</button>
-    {open && <Suspense fallback={<p role="status">Loading VBA source viewer…</p>}><MacroSource read={read} copy={copy} /></Suspense>}
-  </div>
-}
-
-export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
+export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...props }: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
+  const text = useTextSource(locale, messages)
   const { interactiveSheets = false, document: source, macroNotice = true, allowMacroExecution = false, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
   const document = source as LocalDocSource
@@ -1120,30 +1137,21 @@ export const OfficeDoc = forwardRef(function OfficeDoc(props: OfficeDocProps, re
     present: (o) => remoteStart.current?.(o) ?? Promise.reject(new SlideShowError('not-presentable')),
     controller: () => link.c ??= (remote ? import('./controller/remote').then((m) => m.createRemoteController(link.ref, host)) : import('./controller/sheet').then((m) => m.createSheetController(link.ref as RefObject<SheetBridge | null>, host))).catch((e) => { link.c = null; throw e }),
   }), [sheet, remote, link])
-  if (remote) return <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
-  const read = macroNotice && projectReader(document)
-  const panel = read && <MacroPanel read={read} copy={rest.allowCopy !== false} />
-  if (sheet) {
-    return (
-      <>
-        {panel}
-        <Suspense fallback={<SheetStatus theme={props.theme} accent={props.accent} customAccent={props.customAccent} text="Loading spreadsheet viewer…" />}>
-          <InteractiveSheetDoc doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
-        </Suspense>
-      </>
-    )
-  }
-  const legacy = <LegacyOfficeDoc ref={ref} document={document} {...rest} />
-  // The page views' macro line (the sheet and remote views above show their own): here, not in <OfficeFile>, so a
-  // host that renders an already parsed document sees it too.
-  if (!macroNotice || !document.macros?.length) return legacy
-  return (
-    <>
-      <div role="status" data-officeview-notice="" data-officeview-macro-notice="">{MACRO_NOTICE}</div>
-      {panel}
-      {legacy}
-    </>
-  )
+  const macros = !remote && macroNotice && !!document.macros?.length
+  const read = !remote && macroNotice && projectReader(document)
+  const loading = <SheetStatus {...props} say="core.sheetLoading" />
+  // One tree with fixed places, so nothing below is mounted again when the text or the macro line changes.
+  return <TextContext.Provider value={text}>
+    {/* The page views' macro line (the sheet and remote views show their own): here, not in <OfficeFile>, so a
+        host that renders an already parsed document sees it too. It and the button keep their place while they load. */}
+    {macros && !sheet && <div role="status" data-officeview-notice="" data-officeview-macro-notice="" lang={text?.tag}>{say(text, core)('core.macros') || '\xa0'}</div>}
+    {read && <Suspense fallback={macroPlace}><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
+    {remote ? <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
+      : sheet ? <Suspense fallback={loading}>
+        <InteractiveSheetDoc placeholder={loading} doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+      </Suspense>
+        : <LegacyOfficeDoc ref={ref} document={document} {...rest} />}
+  </TextContext.Provider>
 })
 
 export default OfficeDoc

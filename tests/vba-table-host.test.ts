@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
-import { TABLES, Wire } from '../src/worker/vba/wire'
+import { sheetCellCount, TABLES, Wire } from '../src/worker/vba/wire'
 import { VBA_CASES, buildVbaCase } from './helpers/vba-cases'
 
 const bytes = buildVbaCase(VBA_CASES.find(item => item.id === 'F17-ordinary')!)
@@ -31,7 +31,7 @@ function pack(snapshot: WorkbookSnapshot, overlay: Overlay = new Map()) {
   const r = new Wire(w.bytes, true)
   expect([r.uint(), r.uint(), r.text()]).toEqual([1, 0, 'Data'])
   const grid = []
-  for (let i = r.uint(); i; i--) grid.push([r.uint(), r.uint(), r.uint(), r.value()])
+  for (let i = sheetCellCount(r.uint()); i; i--) grid.push([r.uint(), r.uint(), r.uint(), r.value()])
   return { grid, r }
 }
 

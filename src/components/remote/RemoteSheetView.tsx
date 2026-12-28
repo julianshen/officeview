@@ -6,7 +6,7 @@
  * - **One shell per stream.** The viewer keys its mount on the identity of both its document and its source, so both
  *   are held per `RemoteOfficeDoc` (a WeakMap): a parent re-render never remounts the viewer or drops its tiles. The
  *   source is closed when the session ends, never on unmount (StrictMode's simulated unmount would close it for good).
- * - **No text, no copy, no find, no selection** (R6): the viewer shows positions only, and says `TEXT_UNAVAILABLE` once.
+ * - **No text, no copy, no find, no selection** (R6): the viewer shows positions only, and says so once (`stream.textOff`).
  * - **Stage 4b** (`manifest.sheetView === 1`): the viewer selects, resizes and fits as local mode does; search is always
  *   on, copy follows `can.copy` and the grid's text follows `caps.a11y` (both re-read on every manifest change), each
  *   answered by the server (S4 §6.7, P10, P15).
@@ -15,16 +15,17 @@
  * - **Print** is the server's static per-sheet units through `RemoteOfficeDoc.print` (the Stage 3b flow; the range
  *   picker counts sheets), started from the viewer's toolbar or Ctrl/Cmd+P; the viewer's screen never prints.
  */
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from 'react'
+import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from 'react'
 import InteractiveSheetDoc, { type SheetFrameStats } from '../xlsx/InteractiveSheetDoc'
 import { StreamWorkbook, streamShellDoc } from '../xlsx/streamWorkbook'
 import type { XlsxDocument } from '../../xlsx/types'
 import type { RemoteOfficeDoc } from '../../stream/remote/remote-doc'
 import type { Accent, ThemeMode } from '../theme'
 import { useRemotePrint } from './RemotePrint'
-import { REMOTE_ALERT_CLS, SESSION_ENDED, TEXT_UNAVAILABLE } from './textUnavailable'
+import { REMOTE_ALERT_CLS, WORDS } from './notices'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
 import { copyFailure } from './RemoteText'
+import { TextContext, useText } from '../../i18n/react'
 import type { RemoteBridge } from '../controller/remoteBridge'
 import type { SheetBridge } from '../controller/sheetBridge'
 
@@ -70,6 +71,7 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
   const { document: doc, theme, accent, customAccent, className, style, background, allowPrint = true, title, showToolbar, showAppearance, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true } = props
+  const t = useText(WORDS), tag = useContext(TextContext)?.tag
   const shell = streamShellFor(doc)
   const root = useRef<HTMLDivElement | null>(null)
   const print = useRemotePrint(doc, { allowPrint, themeRoot: root, noun: 'sheets', placement: 'toolbar', ...(title !== undefined ? { title } : {}) })
@@ -90,11 +92,11 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
   const a11y = sheetView ? doc.manifest.caps.a11y : 'off'
   return (
     <div ref={root} data-ov-remote-sheet="" className={className} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, ...style }}>
-      {ended ? <div role="alert" data-stream-error={ended} className={REMOTE_ALERT_CLS}>{SESSION_ENDED}</div> : null}
+      {ended ? <div role="alert" data-stream-error={ended} lang={tag} className={REMOTE_ALERT_CLS}>{t('stream.ended')}</div> : null}
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(accent !== undefined ? { accent } : {})} {...(customAccent !== undefined ? { customAccent } : {})} {...(title !== undefined ? { title } : {})} {...(showToolbar !== undefined ? { showToolbar } : {})} {...(showAppearance !== undefined ? { showAppearance } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
-        remoteChrome={{ textUnavailable: TEXT_UNAVAILABLE, macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
+        remoteChrome={{ textUnavailable: t('stream.textOff'), macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => copyFailure(e, doc.manifest.caps.copy)(t), a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>
   )
 }

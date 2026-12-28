@@ -10,7 +10,8 @@
  *  - unwraps the `@layer properties { @supports … { *, ::before, … } }` --tw-*
  *    fallback into one unlayered, scoped rule placed before the utilities;
  *  - appends `:is([data-ov-theme-root], [data-ov-theme-root] *)` to the
- *    leading class of every `.ov\:` utility selector (before any pseudo-element);
+ *    leading class of every `.ov\:` utility selector, or to the leading `:is()`
+ *    that wraps a group/peer utility (before any pseudo-element);
  *  - throws if any selector could still match outside the theme root
  *    (isScopedSelector).
  */
@@ -21,6 +22,7 @@ export const THEME_ROOT = '[data-ov-theme-root]'
 const SCOPE = `:is(${THEME_ROOT}, ${THEME_ROOT} *)`
 const FALLBACK_SELECTORS = [THEME_ROOT, `${THEME_ROOT} *`, `${THEME_ROOT} ::before`, `${THEME_ROOT} ::after`]
 const UTILITY_PREFIX = '.ov\\:'
+const UTILITY_CLASS_PREFIX = 'ov:'
 
 /** True for the officeview stylesheet entry, with or without a Vite `?query`
  * or `#hash`, on POSIX or Windows paths. */
@@ -120,11 +122,34 @@ export function isScopedSelector(selector: string): boolean {
   return ast.nodes.length > 0 && ast.nodes.every(scopedComplex)
 }
 
+/** Whether the element a complex selector matches must carry an `ov:` utility
+ * class, directly or through an :is() whose every argument requires one. */
+function targetsUtility(selector: selectorParser.Selector): boolean {
+  const target = selector.split((n) => selectorParser.isCombinator(n)).pop() ?? []
+  return target.some((n) => (selectorParser.isClassName(n) && n.value.startsWith(UTILITY_CLASS_PREFIX)) || wrapsUtility(n))
+}
+
+/** `:is(:where(.ov\:group):hover .ov\:group-hover\:flex)`: how Tailwind emits
+ * group-* and peer-* utilities since 4.3.4. */
+function wrapsUtility(node: selectorParser.Node | undefined): node is selectorParser.Pseudo {
+  return node !== undefined && selectorParser.isPseudo(node) && node.value === ':is'
+    && node.nodes.length > 0 && node.nodes.every(targetsUtility)
+}
+
 function scopeSelector(selector: string): string {
   if (isScopedSelector(selector)) return selector
-  if (!selector.startsWith(UTILITY_PREFIX)) return selector
-  const end = classNameEnd(selector, 1)
-  return selector.slice(0, end) + SCOPE + selector.slice(end)
+  if (selector.startsWith(UTILITY_PREFIX)) {
+    const end = classNameEnd(selector, 1)
+    return selector.slice(0, end) + SCOPE + selector.slice(end)
+  }
+  if (!selector.startsWith(':is(')) return selector
+  const [first, ...rest] = selectorParser().astSync(selector).first.nodes
+  return wrapsUtility(first) ? `${first}${SCOPE}${rest.join('')}` : selector
+}
+
+function isUtilitySelector(selector: string): boolean {
+  return selector.startsWith(UTILITY_PREFIX)
+    || (selector.startsWith(':is(') && wrapsUtility(selectorParser().astSync(selector).first.first))
 }
 
 function insideKeyframes(rule: Rule): boolean {
@@ -178,7 +203,7 @@ function transform(root: Root): void {
 }
 
 function containsUtility(node: postcss.ChildNode): boolean {
-  if (node.type === 'rule') return node.selectors.some((s) => s.startsWith(UTILITY_PREFIX))
+  if (node.type === 'rule') return node.selectors.some(isUtilitySelector)
   if (node.type === 'atrule') return (node.nodes ?? []).some(containsUtility)
   return false
 }

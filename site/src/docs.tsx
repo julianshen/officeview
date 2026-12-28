@@ -227,7 +227,7 @@ yarn add officeview
 bun add officeview`}</Code>
         <p>
           React 18 or later is a peer dependency. The package is ESM-only and ships TypeScript declarations. The
-          toolbar uses {c('lucide-react')} and {c('motion')} (pinned to {c('14.4.0')}), both loaded in lazy chunks.
+          toolbar uses {c('lucide-react')} and {c('motion')} (pinned to {c('15.0.3')}), both loaded in lazy chunks.
         </p>
         <Table
           head={['Import', 'What it is']}

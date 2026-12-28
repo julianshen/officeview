@@ -1,7 +1,11 @@
+import { rangeLocalChecks } from './vba-range-local-checks.mjs'
+import { stringChecks } from './vba-string-checks.mjs'
+import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
 import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
 import { integerChecks } from './vba-integer-checks.mjs'
+import { sortFilterChecks } from './vba-sort-filter-checks.mjs'
 import { sandboxChecks } from './vba-sandbox-checks.mjs'
 import { summaryChainChecks } from './vba-summary-chain-checks.mjs'
 import { summarySubChecks } from './vba-summary-sub-checks.mjs'
@@ -55,16 +59,21 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, chain, dependent, batch, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   document.getElementById('cancel').onclick = () => controller.abort()
   try {
     const result = dispatchOnce(event, enabled, {run: ++run, document: 7, overlay: 0}, controller.signal, w => {
-      w.write(chain ? 2 : +pure); w.write(epoch)
+      w.write(batch ? 4 : dependent ? 3 : chain ? 2 : +pure); w.write(epoch)
       if (!chain) { w.write(0); w.string(name) }
-      w.write(1); w.string(source, 1048576)
+      if ((dependent || batch) && !source) w.write(0)
+      else { w.write(1); w.string(source, 1048576) }
       if (chain) {
         w.write(chain.length)
+        if (batch) {
+          w.write(batch.length)
+          for (const index of batch) w.write(index)
+        }
         for (const ops of chain) {
           w.write(ops.length)
           for (const [kind, arg, count, module = 0] of ops) {
@@ -85,8 +94,8 @@ document.querySelector('button').onclick = async event => {
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
         w.write(workbook.length); w.write(active)
-        for (const [name, cells] of workbook) {
-          w.string(name); w.write(cells.length)
+        for (const [name, cells, unsafe] of workbook) {
+          w.string(name); w.write(cells.length + (unsafe ? 0x80000000 : 0))
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
         }
         if (tables) {
@@ -126,8 +135,14 @@ document.querySelector('button').onclick = async event => {
     const value = r.value()
     const changes = []
     for (let n = r.uint(); n; n--) changes.push([r.uint(), r.uint(), r.uint(), r.value()])
+    let filter
+    if (r.remaining) {
+      if (r.uint() !== 1) throw Error('filter count')
+      filter = Array.from({length: 5}, () => r.uint())
+      for (let n = r.uint(); n; n--) filter.push(r.uint())
+    }
     r.done()
-    output.textContent = JSON.stringify({messages, value, ...(changes.length ? {changes} : {})})
+    output.textContent = JSON.stringify({messages, value, ...(changes.length ? {changes} : {}), ...(filter ? {filter} : {})})
   } catch (e) { output.textContent = e.message }
 }
 </script>`
@@ -180,6 +195,9 @@ try {
   await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
+  await errorChecks(check, sub)
+  await rangeLocalChecks(check, sub)
+  await stringChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)
   await summaryChainChecks(check)
@@ -285,6 +303,38 @@ try {
     await check('Sub ' + name + '()\nEnd Sub', 'MacroForbiddenError', { name })
   }
   await check(sub('MsgBox "<b>text</b>"'), { messages: ['<b>text</b>'], value: null })
+  await sortFilterChecks(check, sub)
+  // A dependent recalculation has no modules. Its entire plan is checked
+  // before evaluation, even if an earlier cell would divide by zero.
+  const dependent = { dependent: true, chain: [[[0, 254], [0, 2], [5]], [[1, 0], [0, 1], [19]]] }
+  await check('', [508, 509], dependent)
+  await check(sub('MsgBox "discard"'), 'MacroSyntaxError (invalid message', dependent)
+  await check('', 'MacroUnsupportedError (dependent function', { dependent: true,
+    chain: [[[0, 1], [0, 0], [6]], [[1, 0], [2, 'Helper', 1]]] })
+  await check('', 'MacroRuntimeError (division by zero', { dependent: true, chain: [[[0, 1], [0, 0], [6]]] })
+  // Batch outputs may share prerequisites or feed later outputs. The
+  // reply still contains every planned cell, in formula order.
+  const independent = [[[0, 2]], [[0, 3]]]
+  await check('', [2, 3], { batch: [0, 1], chain: independent })
+  await check('', 'MacroUnsupportedError (unused formula', { dependent: true, chain: independent })
+  const indexes = Array.from({ length: 128 }, (_, i) => i)
+  await check('', indexes, { batch: indexes, chain: indexes.map(i => [[0, i]]) })
+  await check('', 'MacroLimitError (chain cells', { batch: [0, 128], chain: Array(129).fill([[0, 1]]) })
+  const shared = [...dependent.chain, [[1, 0], [0, 2], [6]]]
+  await check('', [508, 509, 254], { batch: [1, 2], chain: shared })
+  await check('', [508, 509, 254], { batch: [0, 1, 2], chain: shared })
+  await check(sub('MsgBox "discard"'), 'MacroSyntaxError (invalid message', { batch: [1, 2], chain: shared })
+  for (const batch of [[], [2], [0, 1, 2, 3]])
+    await check('', 'MacroUnsupportedError (batch outputs', { batch, chain: shared })
+  for (const batch of [[1, 1, 2], [2, 1], [1, 3]])
+    await check('', 'MacroUnsupportedError (batch index', { batch, chain: shared })
+  for (const batch of [[0, 2], [0, 1]])
+    await check('', 'MacroUnsupportedError (unused formula', { batch, chain: shared })
+  const divideByZero = [[0, 1], [0, 0], [6]]
+  await check('', 'MacroUnsupportedError (dependent function', { batch: [0, 1],
+    chain: [divideByZero, [[1, 0], [2, 'Helper', 1]]] })
+  await check('', 'MacroUnsupportedError (chain reference', { batch: [0, 1], chain: [[[1, 1]], [[0, 2]]] })
+  await check('', 'MacroRuntimeError (division by zero', { batch: [0, 1], chain: [[[0, 2]], divideByZero] })
   await caseChecks(check, sub)
   await currencyChecks(check, sub)
   await variantChecks(check, sub)
@@ -292,12 +342,12 @@ try {
   await check(sub('Dim rates(1 To 3) As Long\nrates(1) = 2'), { messages: [], value: null })
   await check(sub('Abs(1) = 2'), 'MacroUnsupportedError')
   // Transport-only fixtures have empty input and contain no interpreter.
-  // Reject a truncated reply, a previous run and a v5 reply with the correct stamp.
+  // Reject a truncated reply, a previous run and a v6 reply with the correct stamp.
   transportFixture = 'self.onmessage = () => postMessage(new ArrayBuffer(8))'
   await check('', 'MacroProtocolError')
-  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,6,1,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = () => { const b = new ArrayBuffer(262144); new Uint32Array(b).set([32,7,1,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
-  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,5,run,7,0,0,0,0]); postMessage(b,[b]) }'
+  transportFixture = 'self.onmessage = e => { const b = new ArrayBuffer(262144), run = new Uint32Array(e.data, 12*1024*1024, 3)[2]; new Uint32Array(b).set([32,6,run,7,0,0,0,0]); postMessage(b,[b]) }'
   await check('', 'MacroStaleError')
   transportFixture = undefined
   await page.evaluate(() => { window.Worker = undefined })

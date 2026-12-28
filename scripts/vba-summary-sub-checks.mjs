@@ -71,7 +71,7 @@ export async function summarySubChecks(check) {
   await run(call('Count(Range("A1:A2"))'), found(1), book(['7'], [1]))
   await run('Range("A1").Value = 7\n' + call('Average(Range("A1:A2"))'), edit([0, 0, 0, 7], [0, 0, 7, 4]), written)
   await run('Range("A1").ClearContents\n' + call('Count(Range("A1:A2"))'), edit([0, 0, 0, null], [0, 0, 7, 1]), written)
-  for (const [state, value] of [[16, 7], [17, '7'], [18, '7'], [64, '7']])
+  for (const [state, value] of [[16, 7], [17, '7'], [18, '7'], [128, '7']])
     await run(call('Count(Range("A1:A2"))'), 'MacroProtectionError (cell state', { workbook: [['Data', [[1, 1, state, value]]]] })
 
   // No numbers: Min/Max/Count yield 0; Average fails with division by zero and rolls back staged effects.

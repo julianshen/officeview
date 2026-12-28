@@ -56,14 +56,13 @@ it.each([
 
 it.each([['Set q = New Collection', 1], ['Set q = Nothing', 0], ['SET q=new COLLECTION', 1]])('parses %s', (body, created) => {
   const { s, id } = first(body)
-  expect([s.tag[id], s.word(s.token[id]), s.raw(s.a[id]), s.b[id], s.c[id], s.flags[id]]).toEqual([Tag.CollectionSet, 'set', 'q', 0, 0, created])
+  expect([s.tag[id], s.word(s.token[id]), s.raw(s.a[id]), s.b[id], s.c[id], s.flags[id]]).toEqual([Tag.Set, 'set', 'q', 0, 0, created])
   expect(s.tag[s.next[id]]).toBe(Tag.End)
 })
 
 it.each([
-  'Set q = r', 'Set q = New Dictionary', 'Set q = New', 'Set q = Collection', 'Set q = CreateThing("x")', 'Set q = (Nothing)',
+  'Set q = New Dictionary', 'Set q = New', 'Set q = (Nothing)',
   'Set q = (New Collection)', 'Set q = Empty', 'Set q =', 'Set q', 'Set', 'Set q(1) = Nothing', 'Set q.Item = Nothing', 'Set a.b = New Collection',
-  'Set c = Range("A1")',
 ])('refuses the object assignment %s', body => {
   expect(refusal(sub(body))).toEqual({ name: 'MacroUnsupportedError statement', text: 'Set' })
 })
@@ -82,7 +81,6 @@ it.each([
   ['Dim New As Long', 'MacroSyntaxError identifier'],
   ['Dim Nothing As Long', 'MacroSyntaxError identifier'],
   ['x = q.New', 'MacroSyntaxError identifier'],
-  ['If q Is Nothing Then\nEnd If', 'MacroSyntaxError then'],
 ])('refuses %s', (body, expected) => {
   expect(failure(body)).toBe(expected)
 })

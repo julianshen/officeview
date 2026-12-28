@@ -8,9 +8,11 @@
  * (copy allowed): with copy off no document text reaches the DOM, and a match
  * reads "Page 3, match 2".
  */
-import { useLayoutEffect, useRef, type ReactElement } from 'react'
+import { useContext, useLayoutEffect, useRef, type ReactElement } from 'react'
 import { X } from 'lucide-react'
 import type { SearchMatch } from '../../core/search'
+import { paged } from '../../i18n/en/paged'
+import { TextContext, useText } from '../../i18n/react'
 import { Icon } from '../Icon'
 import { buttonCls, focusRing, iconButtonCls, inspectorCls } from '../ui/kit'
 import type { PagedKind } from './PagedStatus'
@@ -45,6 +47,7 @@ function excerpt(text: string, start: number): string {
 }
 
 export function FindInspector({ top, kind, matches, active, indexing, snippet, onPick, onPrev, onNext, onClose, onResize }: FindInspectorProps): ReactElement {
+  const t = useText(paged), tag = useContext(TextContext)?.tag, slides = kind === 'slides'
   const list = useRef<HTMLDivElement | null>(null)
   const card = useRef<HTMLElement | null>(null)
   const resized = useRef(onResize)
@@ -56,7 +59,6 @@ export function FindInspector({ top, kind, matches, active, indexing, snippet, o
     ro.observe(el)
     return () => { ro.disconnect(); resized.current?.() }
   }, [])
-  const unit = kind === 'slides' ? 'Slide' : 'Page'
   const count = matches.length
   const first = Math.max(0, Math.min(active - Math.floor(WINDOW / 2), count - WINDOW))
   const shown = matches.slice(first, first + WINDOW)
@@ -77,7 +79,8 @@ export function FindInspector({ top, kind, matches, active, indexing, snippet, o
     <section
       ref={card}
       role="region"
-      aria-label="Find results"
+      lang={tag}
+      aria-label={t('paged.findResults')}
       data-officeview-ui="find-inspector"
       data-officeview-chrome=""
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }}
@@ -85,22 +88,24 @@ export function FindInspector({ top, kind, matches, active, indexing, snippet, o
       className={`${inspectorCls} ov:absolute ov:right-3 ov:z-6 ov:flex ov:flex-col ov:gap-2 ov:max-h-[min(420px,calc(100%-160px))]`}
     >
       <header className="ov:flex ov:items-center ov:gap-2">
-        <h2 className="ov:m-0 ov:grow ov:text-base ov:font-semibold ov:text-text">Find</h2>
+        <h2 className="ov:m-0 ov:grow ov:text-base ov:font-semibold ov:text-text">{t('paged.find')}</h2>
         <span data-testid="officeview-find-count" className="ov:shrink-0 ov:rounded-item ov:bg-accent-pale ov:px-2 ov:py-0.5 ov:text-xs ov:font-medium ov:text-text ov:tabular-nums">
-          {indexing ? 'Indexing…' : count === 0 ? 'No matches' : `${count} ${count === 1 ? 'match' : 'matches'}`}
+          {indexing ? t('paged.findIndexing') : count === 0 ? t('paged.findNone') : t('paged.findCount', { n: count })}
         </span>
-        <button type="button" aria-label="Close Find results" onClick={onClose} className={`${iconButtonCls} ov:shrink-0`}><Icon icon={X} name="x" /></button>
+        <button type="button" aria-label={t('paged.findClose')} onClick={onClose} className={`${iconButtonCls} ov:shrink-0`}><Icon icon={X} name="x" /></button>
       </header>
       {count > 0 && (
         <div ref={list} role="list" className="ov:flex ov:flex-col ov:gap-0.5 ov:min-h-0 ov:overflow-y-auto">
           {shown.map((m, k) => {
             const i = first + k
-            const text = snippet?.(m)
+            const text = snippet?.(m), n = m.pageIndex + 1
             return (
               <div role="listitem" key={i}>
                 <button type="button" aria-current={i === active ? 'true' : undefined} onClick={() => onPick(i)} className={ROW}>
-                  <span className="ov:shrink-0 ov:text-muted ov:tabular-nums ov:font-(family-name:--ov-font-mono) ov:text-xs">{unit[0].toLowerCase()}.{m.pageIndex + 1}</span>
-                  <span className="ov:min-w-0 ov:truncate">{text ? excerpt(text, m.start) : `${unit} ${m.pageIndex + 1}, match ${ordinal(i)}`}</span>
+                  <span className="ov:shrink-0 ov:text-muted ov:tabular-nums ov:font-(family-name:--ov-font-mono) ov:text-xs">{slides ? t('paged.findSlide', { n }) : t('paged.findPage', { n })}</span>
+                  {text
+                    ? <span lang={tag && ''} className="ov:min-w-0 ov:truncate">{excerpt(text, m.start)}</span>
+                    : <span className="ov:min-w-0 ov:truncate">{slides ? t('paged.slideMatch', { n, match: ordinal(i) }) : t('paged.pageMatch', { n, match: ordinal(i) })}</span>}
                 </button>
               </div>
             )
@@ -108,8 +113,8 @@ export function FindInspector({ top, kind, matches, active, indexing, snippet, o
         </div>
       )}
       <footer className="ov:flex ov:gap-2">
-        <button type="button" onClick={onPrev} disabled={count === 0} className={`${buttonCls('outline')} ov:grow ov:basis-0`}>Previous</button>
-        <button type="button" onClick={onNext} disabled={count === 0} className={`${buttonCls('default')} ov:grow ov:basis-0`}>Next</button>
+        <button type="button" onClick={onPrev} disabled={count === 0} className={`${buttonCls('outline')} ov:grow ov:basis-0`}>{t('paged.prev')}</button>
+        <button type="button" onClick={onNext} disabled={count === 0} className={`${buttonCls('default')} ov:grow ov:basis-0`}>{t('paged.next')}</button>
       </footer>
     </section>
   )

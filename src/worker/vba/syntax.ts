@@ -23,7 +23,8 @@ export enum Tag {
   Each, With, EndWith, WithRef,
   Dynamic, ReDim, Bounds, Erase,
   Date,
-  CollectionSet,
+  Set, IsNothing,
+  Label, OnError, Resume,
 }
 // Stored in a parameter's flags.
 export enum ParamMode { ByVal, Optional, ByRef }
@@ -48,7 +49,11 @@ export enum ParamMode { ByVal, Optional, ByRef }
 // ReDim: a = name, b = first Bounds, flags = 1 for Preserve. Erase: a = name.
 // Bounds: a, b = lower and upper expressions, next = second Bounds.
 // Collection Local: b = Collection token, c = 0, flags = 1 for As New.
-// CollectionSet: a = name token, flags = 1 for New Collection, 0 for Nothing.
+// Set: a = name token, b = range expression, or 0 for Nothing / New Collection
+// (flags = 1 for New Collection). IsNothing: a = name token, flags = 1 for Not.
+// Range Local: flags = 1 after binding if reserved as a For Each cursor.
+// Label: a = name token. OnError, Resume: flags = OnError or ResumeAt mode,
+// a = label name token and jump = its Label when the mode names one.
 // Date: a = year, b = month, c = day, as values of a valid Gregorian date.
 // Parameter: c = default literal, flags = ParamMode. Name: flags = 1 if grouped,
 // which makes an argument a value rather than a variable reference.

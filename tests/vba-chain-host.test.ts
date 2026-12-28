@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
-import { ChainOp, Wire, WRITTEN_TEXT, type Value } from '../src/worker/vba/wire'
+import { sheetCellCount, ChainOp, Wire, WRITTEN_TEXT, type Value } from '../src/worker/vba/wire'
 import { buildVbaCase, VBA_CASES } from './helpers/vba-cases'
 
 const fee = VBA_CASES.find(c => c.id === 'F13-ordinary')!
@@ -71,7 +71,7 @@ describe('worksheet chain consent and output validation', () => {
     function records(overlay: Overlay) {
       const sub = wire(w => snapshot.encode(w, overlay, 0))
       expect([sub.uint(), sub.uint(), sub.text()]).toEqual([1, 0, 'Data'])
-      const cells = Array.from({ length: sub.uint() }, () => [sub.uint(), sub.uint(), sub.uint(), sub.value()])
+      const cells = Array.from({ length: sheetCellCount(sub.uint()) }, () => [sub.uint(), sub.uint(), sub.uint(), sub.value()])
       sub.done()
       return cells
     }

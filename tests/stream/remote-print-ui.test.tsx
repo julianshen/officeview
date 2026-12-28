@@ -215,7 +215,7 @@ describe('remote print: notices', () => {
   it('a notice from the print surface is shown', async () => {
     const doc = fakeDoc()
     pr.printRasters.mockImplementationOnce(async (...a: unknown[]) => {
-      (a[2] as { onNotice(t: string): void }).onNotice('This document is too large to print from the viewer.'); return null
+      (a[2] as { onNotice(problem: string): void }).onNotice('too-large'); return null
     })
     const v = view(doc)
     fireEvent.click(printBtn(v)!)

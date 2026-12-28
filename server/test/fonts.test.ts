@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { cpSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { createCanvas, GlobalFonts, type FontKey } from '@napi-rs/canvas'
 import { createRecorder } from '../../src/stream/record/recorder'
 import { verifyPack } from '../../scripts/stream-s1/fontpack-lock'
 import { faceFor, facesUsed, loadPack, PACK_DIR, parseFont, pinFonts, pinFontString, registerPack, requiredFacesOf, unitNeedsRaster } from '../src/fonts'
@@ -37,6 +37,23 @@ describe('pinned font pack', () => {
     expect(draw('bold 20px Calibri').equals(draw('bold 20px Carlito'))).toBe(true)
     expect(draw('italic 20px "Times New Roman"').equals(draw('italic 20px "Liberation Serif"'))).toBe(true)
     expect(draw('bold 20px Calibri').equals(draw('20px Calibri'))).toBe(false)
+  })
+
+  it('every family and alias draws each weight and style with its own file', () => {
+    registerPack(GlobalFonts)
+    const draw = (font: string) => { const c = createCanvas(260, 40), x = c.getContext('2d'); x.font = font; x.fillText('Hamburgefonstiv', 2, 30); return Buffer.from(x.getImageData(0, 0, 260, 40).data) }
+    const wrong: string[] = [], keys: FontKey[] = []
+    try {
+      for (const face of pack.faces) {
+        const alone = `only-${face.id}`, key = GlobalFonts.registerFromPath(join(PACK_DIR, face.file), alone)
+        if (!key) throw new Error(`could not register ${face.file}`)
+        keys.push(key)
+        const expected = draw(`20px "${alone}"`)
+        const names = [face.family, ...Object.keys(pack.aliases).filter((alias) => pack.aliases[alias] === face.family)]
+        for (const name of names) if (!draw(`${face.style} ${face.weight} 20px "${name}"`).equals(expected)) wrong.push(`${name} ${face.weight} ${face.style}`)
+      }
+    } finally { GlobalFonts.removeBatch(keys) }
+    expect(wrong).toEqual([])
   })
 
   it('pins alias names even when a system face of that name exists', () => {

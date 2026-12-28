@@ -48,8 +48,66 @@ if (observing.__ovVbaObserve) {
 }
 
 const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as const
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id)]
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase)]).then(async files => {
+// A button exercises the string functions together, independently of
+// the pinned business reference set.
+const labels = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'CleanLabels', target: { button: 'Clean labels' },
+  input: { A2: 'sku_07:Paid', B2: 'pending', C2: -1 }, formulas: {},
+  source: [
+    'Sub CleanLabels()', 'Dim fields() As String',
+    'fields = Split(Range("A2").Value2, ":")',
+    'fields(0) = UCase(Replace(fields(0), "_", "-"))',
+    'fields(1) = LCase(fields(1))',
+    'Range("B2").Value2 = Join(fields, "/")',
+    'Range("C2").Value2 = InStr(fields(0), "-")',
+    'End Sub',
+  ].join('\r\n'),
+})
+// A missing second key must clear the first hit without losing its edit.
+const orders = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'Ship', target: { button: 'Check orders' },
+  input: { A2: 'RED', A3: 'BLUE', B2: 'open', B3: 'open', C2: 'pending' }, formulas: {},
+  source: [
+    'Sub Ship()', 'Dim keys As Range', 'Dim hit As Range',
+    'Set keys = Range("A2:A3")',
+    'Set hit = keys.Find("blue", Range("A3"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)',
+    'If Not hit Is Nothing Then', 'hit.Offset(0, 1).Value = "sent"', 'End If',
+    'Set hit = keys.Find("green", Range("A3"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)',
+    'If hit Is Nothing Then', 'Range("C2").Value = "missing"', 'End If', 'End Sub',
+  ].join('\r\n'),
+})
+// Separate from the recorded business cases. Keep tied regions together,
+// then exercise filter-only reset and clearing a filter after visible edits.
+const rows = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'Arrange', target: { button: 'Sort rows' },
+  input: {
+    A1: 'Amount', B1: 'Code', C1: 'Region',
+    A2: 9, B2: 'C', C2: 'West', A3: 4, B3: 'A', C3: 'East', A4: 7, B4: 'B', C4: 'East',
+  }, formulas: {},
+  source: [
+    'Sub Arrange()',
+    'Range("A1:C4").Sort Range("C2"), xlAscending, Key2:=Range("A2"), Order2:=xlDescending, Header:=xlYes',
+    'End Sub', 'Sub OnlySeven()', 'Range("A1:C4").AutoFilter 1, 7', 'End Sub',
+    'Sub AdjustVisible()', 'Dim cell As Range',
+    'Range("A1:C4").AutoFilter 3, "East"',
+    'Range("A1:C4").AutoFilter 2, "B", Operator:=xlOr, Criteria2:="C"',
+    'For Each cell In Range("A2:A4").SpecialCells(xlCellTypeVisible)',
+    'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
+  ].join('\r\n'),
+})
+// Two outputs share B2. E2 fails at evaluation and F2 is unrelated.
+const batch = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'SetUnits', target: { button: 'Set units' },
+  input: { A2: 3, B2: -1, C2: -2, D2: -3, E2: -4, F2: -5 },
+  formulas: { B2: 'A2*10', C2: 'B2+5', D2: 'B2-5', E2: 'A2/0', F2: '10+1' },
+  source: 'Sub SetUnits()\r\nRange("A2").Value2 = 7\r\nEnd Sub',
+})
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

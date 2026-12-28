@@ -4,8 +4,11 @@
 export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
-// v6 requires currency format evidence for procedure reads.
-export const VERSION = 6
+// v7 adds sort eligibility, filtered row replies and formula-only requests.
+export const VERSION = 7
+export const SORT_UNSAFE = 64
+export const ROW_OPERATIONS_DISABLED = 0x80000000 // high bit of sheet cell count
+export const sheetCellCount = (word: number) => word & ~ROW_OPERATIONS_DISABLED
 export const CURRENCY_CELL = 32
 export const DEFAULT_CURRENCY = 1 << 17
 export const DATE_CELL = 4
@@ -30,6 +33,10 @@ export function isTableColumn(name: string) {
 
 // Additional request kind. Older workers reject unknown kinds.
 export const CHAIN = 2
+export const DEPENDENT = 3
+// Like DEPENDENT, with a count and sorted zero-based output indexes
+// between the formula count and the first postfix stream.
+export const BATCH = 4
 export const summaryKinds = ['average', 'min', 'max', 'count'] as const
 export type SummaryKind = typeof summaryKinds[number]
 export const MAX_SUMMARY_RANGES = 30

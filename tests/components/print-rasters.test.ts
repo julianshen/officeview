@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRINT_JOB_MAX_BLOB_BYTES, PRINT_MAX_AXIS, printRasters } from '../../src/components/paged/printDocument'
 
-const TOO_LARGE = 'This document is too large to print from the viewer.'
-const FAILED = 'The document could not be printed. Please try again.'
+const TOO_LARGE = 'too-large'
+const FAILED = 'failed'
 const letter = {widthPx: 816, heightPx: 1056}
 const a5 = {widthPx: 600, heightPx: 800}
 const png = (size = 3) => {

@@ -21,7 +21,7 @@ export function fakePaintables(pages: readonly FakePage[]): PaintableArray {
 export function mockViewerLayout(size: { width: number; height: number }): () => void {
   const proto = HTMLElement.prototype
   const saved = ['clientWidth', 'clientHeight'].map((k) => [k, Object.getOwnPropertyDescriptor(proto, k)] as const)
-  const isRegion = (el: HTMLElement) => el.getAttribute?.('aria-label') === 'Document viewer'
+  const isRegion = (el: HTMLElement) => el.getAttribute?.('aria-label') === 'Document viewer' || !!el.hasAttribute?.('data-officeview-root')
   Object.defineProperty(proto, 'clientWidth', { configurable: true, get(this: HTMLElement) { return isRegion(this) ? size.width : 0 } })
   Object.defineProperty(proto, 'clientHeight', { configurable: true, get(this: HTMLElement) { return isRegion(this) ? size.height : 0 } })
   return () => { for (const [k, d] of saved) { if (d) Object.defineProperty(proto, k, d); else delete (proto as unknown as Record<string, unknown>)[k] } }

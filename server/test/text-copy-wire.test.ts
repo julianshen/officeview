@@ -70,6 +70,15 @@ async function localIndex(bytes: Uint8Array) {
   host.drop(o.docKey)
   return index
 }
+/** The lines of `local`'s first page that the server serves in full. */
+async function fullLines(bytes: Uint8Array, local: Awaited<ReturnType<typeof localIndex>>): Promise<number[]> {
+  const host = new DocumentHost()
+  const o = await host.open('full', bytes, 'visible-only')
+  host.text(o.docKey, { op: 'prepare', unit: 0 })
+  const served = new Map(host.servedUnit(o.docKey, 0)!.lines.map((line) => [line.spans[0]!.y, line.text]))
+  host.drop(o.docKey)
+  return local.pages[0]!.lines.flatMap((line, i) => served.get(line.spans[0]!.y) === line.text ? [i] : [])
+}
 const wholeText = (index: Awaited<ReturnType<typeof localIndex>>) => {
   const last = index.pages.length - 1, lines = index.pages[last]!.lines
   return textForRange(index, { start: { pageIndex: 0, lineIndex: 0, charIndex: 0 }, end: { pageIndex: last, lineIndex: lines.length - 1, charIndex: lines[lines.length - 1]!.text.length } })
@@ -199,18 +208,33 @@ describe('select and copy over the wire', () => {
       expect(r.text).toBe(wholeText(await localIndex(mixed)))
       stop()
     }
-    // poi-rtl.docx withholds 12 spans on its first lines (fail closed), so it is
-    // compared over its fully served lines 2..5, through the same points.
-    const rtl = corpus('poi-rtl.docx'), local = await localIndex(rtl)
-    const { c, m, stop } = await session({ doc: rtl, policy: { copy: 'full' } })
-    const lineY = (i: number) => { const s = local.pages[0]!.lines[i]!.spans[0]!; return s.y - s.fontSize / 3 }
-    const anchor: UnitPoint = { unit: 0, x: 1, y: lineY(2) }, focus: UnitPoint = { unit: 0, x: m.units.list[0]!.w - 1, y: lineY(5) }
-    const hit = (p: UnitPoint) => hitTest(local, 0, p.x, p.y, { strict: false })!
-    const expected = textForRange(local, normalizeRange(hit(anchor), hit(focus)))
-    for (const i of [3, 4]) expect(expected).toContain(local.pages[0]!.lines[i]!.text)
-    expect(expected).not.toContain(local.pages[0]!.lines[0]!.text)
-    expect(await copy(c, 20, { anchor, focus })).toMatchObject({ text: expected })
-    stop()
+    /** Copies lines `from`..`to` of `local` whole: from the edge where the first begins to the edge where the last ends. */
+    const sameCopy = async (s: Awaited<ReturnType<typeof session>>, local: Awaited<ReturnType<typeof localIndex>>, reqId: number, from: number, to: number, paragraph: 'ltr' | 'rtl') => {
+      const lines = local.pages[0]!.lines, right = s.m.units.list[0]!.w - 1
+      const at = (i: number, x: number): UnitPoint => { const span = lines[i]!.spans[0]!; return { unit: 0, x, y: span.y - span.fontSize / 3 } }
+      const anchor = at(from, paragraph === 'rtl' ? right : 1), focus = at(to, paragraph === 'rtl' ? 1 : right)
+      const hit = (p: UnitPoint) => hitTest(local, 0, p.x, p.y, { strict: false })!
+      const expected = textForRange(local, normalizeRange(hit(anchor), hit(focus)))
+      for (const line of lines.slice(from, to + 1)) expect(expected).toContain(line.text.trim())
+      expect(await copy(s.c, reqId, { anchor, focus })).toMatchObject({ text: expected })
+    }
+    // Hebrew text that wraps in a left-to-right paragraph: its letters keep clear of their neighbours in every platform's font, so all of it is served.
+    {
+      const long = Array.from({ length: 12 }, () => 'שלום לכל מי שקורא את המסמך הזה').join(' ')
+      const doc = await buildDocx([{ runs: [{ text: long }] }]), local = await localIndex(doc), s = await session({ doc, policy: { copy: 'full' } })
+      expect(local.pages[0]!.lines.length).toBeGreaterThan(3)
+      expect((await copy(s.c, 15, { all: true })).text).toBe(long)
+      await sameCopy(s, local, 16, 1, 2, 'ltr')
+      s.stop()
+    }
+    // A real Arabic document. The platform's font decides which words' ink meets a neighbour's and is withheld (fail
+    // closed), so each stretch of lines served in full here is compared.
+    const rtl = corpus('poi-rtl.docx'), local = await localIndex(rtl), full = await fullLines(rtl, local)
+    const stretches = full.filter((i) => !full.includes(i - 1)).map((from) => { let to = from; while (full.includes(to + 1)) to++; return [from, to] as const })
+    expect(stretches.length).toBeGreaterThan(0)
+    const s = await session({ doc: rtl, policy: { copy: 'full' } })
+    for (const [i, [from, to]] of stretches.entries()) await sameCopy(s, local, 20 + i, from, to, 'rtl')
+    s.stop()
   }, 60_000)
 
   test('a refused copy sends no copy-result and writes no audit row', async () => {

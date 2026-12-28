@@ -1,5 +1,6 @@
 import { currencyLiteral, fromNumber } from './currency'
 import { LIMIT, ParamMode, Syntax, Tag } from './syntax'
+import { ErrOp } from './errors'
 import { InputOp, type RangeInputs } from './rangeInputs'
 import { Kind, numberKind, scalar } from './scalars'
 
@@ -7,20 +8,29 @@ export const STRIDE = 1024
 export const LOCALS = 256
 export const STACK = 512
 export enum CollectionOp { Count, Item, Add, Remove }
-export enum ArrayOp { Read, Write, Lower, Upper }
-// Flags of an Assign that moves a rectangle instead of one scalar.
-export enum Transfer { None, Load, Store, Copy }
+export enum ArrayOp { Read, Write, Lower, Upper, Join }
+// Flags of an Assign that moves an array instead of one scalar.
+export enum Transfer { None, Load, Store, Copy, Split }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
   ['lbound', 1], ['ubound', 1],
   ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['cint', 1], ['clng', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
+  ['ucase', 1], ['lcase', 1], ['instr', 2], ['replace', 3], ['split', 1], ['join', 1],
 ])
+function signature(name: string, count: number) {
+  const min = builtins.get(name)
+  if (!min || count < min) return false
+  const optional = name === 'replace' || name === 'split' ? 2 : ['mid', 'round', 'instr', 'join'].includes(name) ? 1 : 0
+  return count <= min + optional
+}
 export interface Adapter {
   // A declared identifier must never silently acquire a host capability.
   reserves(name: string): boolean
   // Return a positive closed operation ID and append only the arguments.
+  // Captures and references are positive With/Each nodes or negative local
+  // offsets. Zero never names storage.
   bind(id: number, write: boolean, invoke: boolean, argument: (id: number) => void,
     capture: number, reference: (node: number) => number): number
   // Turn a bound range read into one that also keeps its rectangle for a
@@ -44,6 +54,8 @@ export class Program {
   readonly input: Int32Array
   readonly callee: Int32Array
   readonly member: Int32Array
+  // ErrOp of a bound member of Err.
+  readonly err: Int32Array
   readonly begin: Int32Array
   readonly after: Int32Array
   readonly params: Int32Array
@@ -77,6 +89,7 @@ export class Program {
     this.input = table()
     this.callee = table()
     this.member = table()
+    this.err = table()
     this.begin = table()
     this.after = table()
     this.params = table()
@@ -104,7 +117,7 @@ export class Program {
     return 0
   }
   private reserved(name: string) {
-    return builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox'].includes(name) || this.adapter?.reserves(name)
+    return builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox', 'err'].includes(name) || this.adapter?.reserves(name)
   }
   private declare(id: number) {
     const s = this.s, t = s.a[id]
@@ -133,8 +146,7 @@ export class Program {
       this.hasIndexedLocals = true
       this.collection[id] = id
     } else if (s.tag[id] === Tag.Local && s.word(s.b[id]) === 'range') {
-      // Range locals have no scalar representation. Only a bound Each
-      // provides coordinates, and only inside its lexical body.
+      // A pure procedure can use a Range only as a snapshot cursor.
       if (!this.hasInputs && (!this.adapter || this.pure)) s.fail('Unsupported', 'range variable', t)
     } else if (s.tag[id] === Tag.Parameter && s.word(s.b[id]) === 'range') {
       // Only a formula chain supplies snapshots.
@@ -252,9 +264,19 @@ export class Program {
         if (s.word(s.b[a]) === 'range') this.input[a] = position
         if (s.c[a]) this.checkDefault(a)
       }
+      let firstEach = 0
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) {
         s.spend(s.token[i])
         if (s.tag[i] === Tag.Local) this.declare(i)
+        if (s.tag[i] === Tag.Each && !firstEach) firstEach = i
+      }
+      // Reserve cursors for the entire procedure, even before the loop or
+      // in a handler. A cursor must never fall back to a saved local target.
+      for (let i = firstEach; i && i !== s.jump[p]; i = s.next[i]) {
+        s.spend(s.token[i])
+        if (s.tag[i] !== Tag.Each) continue
+        const slot = this.slot[i] = this.local(s.token[s.a[i]])
+        if (this.rangeLocal(slot)) s.flags[this.declarations[slot]] = 1
       }
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) this.statement(i)
     }
@@ -278,11 +300,17 @@ export class Program {
   private statement(i: number) {
     const s = this.s, tag = s.tag[i], t = s.token[i]
     this.last = 0
-    if (tag === Tag.CollectionSet) {
+    if (tag === Tag.Set) {
       const slot = this.local(s.a[i]), decl = this.collection[this.declarations[slot]]
-      if (!decl) s.fail('Unsupported', 'collection target', s.a[i])
-      if (this.traversals[slot]) s.fail('Unsupported', 'collection in use', s.a[i])
-      this.collection[i] = decl
+      if (decl && !s.b[i]) {
+        if (this.traversals[slot]) s.fail('Unsupported', 'collection in use', s.a[i])
+        this.collection[i] = decl
+      } else {
+        if (s.flags[i]) s.fail('Unsupported', 'collection target', s.a[i])
+        if (!this.rangeLocal(slot)) s.fail('Unsupported', 'range target', s.a[i])
+        this.slot[i] = slot
+        if (s.b[i]) this.expression(i, s.b[i])
+      }
     } else if (tag === Tag.ReDim || tag === Tag.Erase) {
       const slot = this.local(s.a[i]), decl = this.array[this.declarations[slot]]
       if (!decl || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
@@ -296,10 +324,9 @@ export class Program {
         this.expression(i, s.b[d])
       }
     } else if (tag === Tag.Each) {
-      const variable = this.local(s.token[s.a[i]]), decl = this.declarations[variable]
+      const variable = this.slot[i], decl = this.declarations[variable]
       if (s.tag[decl] !== Tag.Local || this.array[decl] || this.collection[decl] || this.iterators[variable])
         s.fail('Unsupported', 'For Each variable', t)
-      this.slot[i] = variable
       const source = s.b[i]
       if (this.locals[decl] === Kind.Variant) {
         const slot = s.tag[source] === Tag.Name && !s.flags[source] ? this.local(s.token[source]) : 0
@@ -321,6 +348,23 @@ export class Program {
       this.expression(i, s.a[i])
     } else if (tag === Tag.Assign) {
       const lhs = s.a[i], rhs = s.b[i]
+      // Split has no scalar representation. Evaluate just its arguments
+      // before replacing the destination, which they may themselves read.
+      if (s.tag[rhs] === Tag.Call && s.tag[s.a[rhs]] === Tag.Name && s.word(s.token[s.a[rhs]]) === 'split') {
+        const slot = this.bare(lhs), decl = this.array[this.declarations[slot]]
+        if (!decl || this.locals[decl] !== Kind.String || s.tag[s.c[decl]] !== Tag.Dynamic)
+          s.fail('Unsupported', 'Split target', t)
+        if (this.traversals[slot]) s.fail('Unsupported', 'array in use', t)
+        for (let a = s.b[rhs]; a; a = s.next[a]) {
+          s.spend(s.token[a])
+          this.count[rhs]++
+        }
+        if (!signature('split', this.count[rhs])) s.fail('Unsupported', 'built-in signature', s.token[s.a[rhs]])
+        for (let a = s.b[rhs]; a; a = s.next[a]) this.expression(i, a)
+        this.array[i] = decl
+        s.flags[i] = Transfer.Split
+        return
+      }
       if (s.tag[lhs] === Tag.Member) {
         const source = this.matrix(rhs)
         if (source) {
@@ -393,11 +437,16 @@ export class Program {
     const decl = this.array[this.declarations[this.local(s.token[node])]], shape = s.c[decl]
     return decl && this.locals[decl] === Kind.Variant && (s.tag[shape] === Tag.Dynamic || s.next[shape]) ? decl : 0
   }
+  private rangeLocal(slot: number) {
+    const s = this.s, decl = this.declarations[slot]
+    return !this.pure && s.tag[decl] === Tag.Local && !s.flags[decl] && s.word(s.b[decl]) === 'range'
+  }
   private reference(node: number) {
     const s = this.s
     if (s.tag[node] === Tag.WithRef) return s.a[node]
     if (s.tag[node] !== Tag.Name || s.flags[node]) return 0
     const slot = this.local(s.token[node])
+    if (this.rangeLocal(slot)) return -slot
     return slot && !this.locals[this.declarations[slot]] ? this.iterators[slot] : 0
   }
   // The bare variable a node names, or zero.
@@ -440,6 +489,16 @@ export class Program {
       return bound(input, InputOp.Cell)
     }
     return false
+  }
+  private errOp(id: number, write: boolean, invoke: boolean): ErrOp | 0 {
+    const s = this.s
+    const member = invoke && s.tag[id] === Tag.Call && !s.b[id] ? s.a[id] : id, base = s.a[member]
+    if (s.tag[member] !== Tag.Member || s.tag[base] !== Tag.Name || s.flags[base] || s.word(s.token[base]) !== 'err') return 0
+    const name = s.word(s.token[member])
+    if (invoke && name === 'clear') return ErrOp.Clear
+    if (!invoke && !write && name === 'number') return ErrOp.Number
+    if (!invoke && !write && name === 'description') return ErrOp.Description
+    return s.fail('Unsupported', 'Err member', s.token[member])
   }
   isInteger(id: number) {
     return this.locals[id] === Kind.Integer
@@ -488,19 +547,26 @@ export class Program {
         if (count >= args.length) s.fail('Limit', 'arguments', t)
         args[count++] = a
       }
-      const capture = id === root && (s.tag[stmt] === Tag.With || s.tag[stmt] === Tag.Each)
-      if (capture) {
+      const capture = id === root && (s.tag[stmt] === Tag.With || s.tag[stmt] === Tag.Each || s.tag[stmt] === Tag.Set)
+      if (tag === Tag.IsNothing) {
+        const slot = this.local(s.a[id])
+        if (!this.rangeLocal(slot)) s.fail('Unsupported', 'range test', s.a[id])
+        this.slot[id] = slot
+      } else if (capture) {
         // Only the adapter can bind a receiver. Its scalar arguments
         // still go through ordinary validation, including helper calls.
-        const op = this.pure ? 0 : this.adapter?.bind(id, false, false, argument, stmt, node => this.reference(node)) ?? 0
-        if (op <= 0) s.fail('Unsupported', s.tag[stmt] === Tag.With ? 'With receiver' : 'For Each source', t)
+        const target = s.tag[stmt] === Tag.Set ? -this.slot[stmt] : stmt
+        const op = this.pure ? 0 : this.adapter?.bind(id, false, false, argument, target, node => this.reference(node)) ?? 0
+        if (op <= 0) s.fail('Unsupported', target < 0 ? 'range source' : s.tag[stmt] === Tag.With ? 'With receiver' : 'For Each source', t)
         this.member[id] = op
+      } else if ((this.err[id] = this.errOp(id, write && id === root, invoke))) {
+        s.spend(t)
       } else if (tag === Tag.Binary || tag === Tag.Unary) {
         argument(s.a[id])
         if (tag === Tag.Binary) argument(s.b[id])
       } else if (this.hasInputs && tag === Tag.Member && !invoke && !(write && id === root) && this.read(id, argument)) {
         s.spend(t)
-      } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name) {
+      } else if (tag === Tag.Call || tag === Tag.Member || tag === Tag.Name || tag === Tag.WithRef) {
         const target = tag === Tag.Call ? s.a[id] : id
         const nt = s.token[target], name = s.word(nt)
         const simple = s.tag[target] === Tag.Name
@@ -534,8 +600,14 @@ export class Program {
           this.array[id] = array
           s.flags[id] = store ? ArrayOp.Write : ArrayOp.Read
         } else if (local && tag === Tag.Name && !invoke) {
-          if (!this.locals[this.declarations[local]]) s.fail('Unsupported', 'range value', nt)
-          this.slot[id] = local
+          if (this.locals[this.declarations[local]]) this.slot[id] = local
+          else {
+            // Only an adapter-designated rectangle operand can consume a
+            // bare local. In particular it is never passed as a scalar.
+            const op = this.rangeLocal(local) ? this.adapter?.bind(id, false, false, argument, 0, node => this.reference(node)) ?? 0 : 0
+            if (op <= 0) s.fail('Unsupported', 'range value', nt)
+            this.member[id] = op
+          }
         } else if (proc || (simple && (builtins.has(name) || ['date', 'time', 'now', 'timer', 'msgbox'].includes(name)))) {
           if (tag === Tag.Call) for (let a = s.b[id]; a; a = s.next[a]) argument(a)
           if (proc) {
@@ -545,6 +617,16 @@ export class Program {
             count = this.bindArguments(proc, count)
             this.enqueue(proc)
             this.callee[id] = proc
+          } else if (name === 'split') s.fail('Unsupported', 'Split target', nt)
+          else if (name === 'join') {
+            if (invoke || !signature(name, count)) s.fail('Unsupported', 'built-in signature', nt)
+            const decl = this.array[this.declarations[this.bare(args[0])]]
+            if (!decl || this.locals[decl] !== Kind.String || s.next[s.c[decl]])
+              s.fail('Unsupported', 'Join source', nt)
+            this.array[id] = decl
+            s.flags[id] = ArrayOp.Join
+            // Only the separator is a scalar operand.
+            if (--count) args[0] = args[1]
           } else if (name === 'lbound' || name === 'ubound') {
             const arg = s.b[id]
             const slot = s.tag[arg] === Tag.Name && !s.flags[arg] ? this.local(s.token[arg]) : 0
@@ -567,7 +649,7 @@ export class Program {
             count = 0
           } else if (name === 'msgbox') {
             if (!invoke || this.pure || s.c[this.proc] || count !== 1) s.fail('Forbidden', 'MsgBox context', nt)
-          } else if (invoke || (count !== builtins.get(name) && !(name === 'mid' && count === 3) && !(name === 'round' && count === 2)))
+          } else if (invoke || !signature(name, count))
             s.fail('Unsupported', 'built-in signature', nt)
         } else {
           if (!this.adapter || this.pure) s.fail('Unsupported', 'unbound member', nt)

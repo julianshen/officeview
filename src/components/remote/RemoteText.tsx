@@ -7,15 +7,17 @@
  * is the visually-hidden screen-reader layer (Task 8), and only when the
  * server grants `can.textA11y` (`RemoteOfficeDoc.a11y`).
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { copyText } from '../../core/clipboard'
 import type { HighlightRect } from '../../core/overlay'
+import { TextContext, useText } from '../../i18n/react'
 import type { Manifest } from '../../stream/manifest'
 import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../stream/remote/remote-doc'
 import { TEXT_LIMITS } from '../../stream/remote/text-wire'
 import { MAX_QUERY_UNITS } from '../controller/remoteBridge'
 import { SearchBar } from '../viewerControls'
 import { createFindStore, shownFor, visitFor, type FindAnswer, type FindOwner } from './findStore'
+import { WORDS, type Line } from './notices'
 
 /** A drag issues at most one `select` per this many ms (≤ 5 per second); the final position is always sent. */
 export const SELECT_INTERVAL_MS = 200
@@ -24,35 +26,38 @@ export const SEARCH_DEBOUNCE_MS = 200
 /** Pointer travel (CSS px) below which a press is a click, not a drag. */
 const DRAG_SLOP_PX = 3
 
+const COPY_FAILED: Line = (t) => t('stream.copyFailed')
 /** The status-region message for a refused or failed copy. */
-export function copyFailure(e: unknown, caps: Manifest['caps']['copy']): string {
+export function copyFailure(e: unknown, caps: Manifest['caps']['copy']): Line {
   const { code, limit } = (e ?? {}) as { code?: unknown; limit?: unknown }
   const n = typeof limit === 'number' ? limit : undefined
   if (code === 'copy-too-large') {
     // A paragraph cap states its limit; the 4 MiB byte cap (or no paragraph cap) does not.
-    return caps?.maxParagraphs != null && n !== undefined && n !== TEXT_LIMITS.copyBytes ? `Selection too large to copy (limit: ${n} paragraphs).` : 'Selection too large to copy.'
+    return caps?.maxParagraphs != null && n !== undefined && n !== TEXT_LIMITS.copyBytes ? (t) => t('stream.copyLimit', { n }) : (t) => t('stream.copyTooLarge')
   }
-  if (code === 'copy-quota-exhausted' && n !== undefined) return `Copy limit for this session reached (${n} paragraphs).`
-  if (code === 'rate-limited') return 'Too many requests. Try again shortly.'
-  if (code === 'copy-timeout') return 'This selection took too long to copy. Try a smaller selection.'
-  return 'Copy failed.'
+  if (code === 'copy-quota-exhausted' && n !== undefined) return (t) => t('stream.copyQuota', { n })
+  if (code === 'rate-limited') return (t) => t('stream.busy')
+  if (code === 'copy-timeout') return (t) => t('stream.copySlow')
+  return COPY_FAILED
 }
 
-const A11Y_UNAVAILABLE = 'Text unavailable.'
+/** One shared line, so a later answer can tell that it is the one showing. */
+const TEXT_FAILED: Line = (t) => t('stream.textFailed')
 /** A unit whose a11y fetch failed while it stays in view is retried once after this long. */
 export const A11Y_RETRY_MS = 5000
 /** The status-region message for a refused or failed a11y request. */
-export function a11yFailure(e: unknown): string {
+export function a11yFailure(e: unknown): Line {
   const { code, limit } = (e ?? {}) as { code?: unknown; limit?: unknown }
-  return code === 'copy-quota-exhausted' && typeof limit === 'number' ? `Copy limit for this session reached (${limit} paragraphs).` : A11Y_UNAVAILABLE
+  return code === 'copy-quota-exhausted' && typeof limit === 'number' ? (t) => t('stream.copyQuota', { n: limit }) : TEXT_FAILED
 }
 
-/** A failed search: the session's code (for the controller) and the bar's words. */
-const searchFailure = (e: unknown): { code: string; message: string } => {
+/** A failed search, by the session's code. */
+const searchFailure = (e: unknown): { code: string } => {
   const code = (e as { code?: unknown } | undefined)?.code
-  const message = code === 'rate-limited' ? 'too many requests' : code === 'text-unavailable' ? 'search unavailable' : 'search failed'
-  return { code: typeof code === 'string' ? code : 'search-failed', message }
+  return { code: typeof code === 'string' ? code : 'search-failed' }
 }
+const searchLine = (code: string): Line => (t) => code === 'rate-limited' ? t('stream.searchBusy')
+  : code === 'text-unavailable' ? t('stream.searchOff') : code === 'query-too-long' ? t('stream.searchTooLong') : t('stream.searchFailed')
 
 const isAbort = (e: unknown) => (e as { name?: unknown } | undefined)?.name === 'AbortError'
 const inField = (t: EventTarget) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable]')
@@ -119,6 +124,7 @@ interface A11yState { mode: A11yMode; units: ReadonlyMap<number, ReadonlyArray<s
  * unit wrappers (`[data-unit-wrap]`) are found inside it.
  */
 export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement | null>): RemoteText {
+  const t = useText(WORDS), tag = useContext(TextContext)?.tag
   // A resume may replace the manifest (R3: copy and a11y may change): re-render and re-derive.
   const [, setManifestRev] = useState(0)
   useEffect(() => doc.onManifestChange?.(() => setManifestRev((n) => n + 1)), [doc])
@@ -158,8 +164,8 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     const answer = (a: FindAnswer<RemoteSearchHit>) => store.answer(visit, rev, a)
     answer({ failure: undefined })
     if (!open || query === '') { answer({ hits: [], done: undefined, settled: rev }); return }
-    if (query.length > MAX_QUERY_UNITS) { answer({ hits: [], done: undefined, failure: { code: 'query-too-long', message: 'query too long' }, settled: rev }); return }
-    const t = searchTimer.current = setTimeout(() => {
+    if (query.length > MAX_QUERY_UNITS) { answer({ hits: [], done: undefined, failure: { code: 'query-too-long' }, settled: rev }); return }
+    const timer = searchTimer.current = setTimeout(() => {
       searchTimer.current = undefined
       const ac = new AbortController()
       searchAc.current = ac
@@ -169,7 +175,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       doc.search(query, { ...(cs ? { caseSensitive: true } : {}), signal: ac.signal, onHits: (h) => { if (!ac.signal.aborted) answer({ hits: [...h].sort((a, b) => a.unit - b.unit) }) } })
         .then((d) => { if (!ac.signal.aborted) answer({ done: d, settled: rev }) }, (e) => { if (!ac.signal.aborted && !isAbort(e)) answer({ failure: searchFailure(e), settled: rev }) })
     }, SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(t)
+    return () => clearTimeout(timer)
   }, [store, visit, doc, open, query, cs, rev])
   useEffect(() => {
     if (open && grab.current) inputRef.current?.focus()
@@ -224,7 +230,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
 
   // ── selection ──
   const [sel, setSel] = useState<RemoteSearchHit[]>([])
-  const [message, setMessage] = useState<string>()
+  const [message, setMessage] = useState<Line>()
   const range = useRef<RemoteRange | undefined>(undefined)
   /** Bumped by every select sent, a cleared selection and the end of a view
    * lifetime: only the newest select answer draws (a drag keeps live feedback). */
@@ -359,12 +365,14 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
         if (!live()) return
         // The helper re-checks before the native write and before its fallback.
         const out = await copyText(text, { allowed: live, signal: lifetime.signal })
-        if (live()) setMessage(out === 'failed' ? 'Copy failed.' : undefined)
+        if (live()) setMessage(() => (out === 'failed' ? COPY_FAILED : undefined))
       },
-      (e) => { if (live()) setMessage(copyFailure(e, doc.manifest.caps.copy)) },
+      (e) => { if (live()) setMessage(() => copyFailure(e, doc.manifest.caps.copy)) },
     ).finally(settle)
   }
 
+  /** Text that could not be read has now been read: its notice goes, any other stays. */
+  const textArrived = () => setMessage((m: Line | undefined) => (m === TEXT_FAILED ? undefined : m))
   const a11yRequest = (p: A11yPeriod, i: number) => {
     if (p.mode === 'off' || p.signal.aborted || p.asked.has(i)) return
     p.asked.add(i)
@@ -372,13 +380,13 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
       (ps) => {
         if (p.signal.aborted) return
         setA11yState((s) => (s.mode !== p.mode ? s : { ...s, units: new Map(s.units).set(i, ps.map((x) => (p.mode === 'unit' ? x.text ?? '' : undefined))) }))
-        setMessage((m) => (m === A11Y_UNAVAILABLE ? undefined : m))
+        textArrived()
       },
       (e) => {
         if (p.signal.aborted) return
         // The layer stays empty; the next visibility retries, and a unit that stays in view once more after A11Y_RETRY_MS.
         p.asked.delete(i)
-        setMessage(a11yFailure(e))
+        setMessage(() => a11yFailure(e))
         if (!shownUnits().has(i) || p.retried.has(i) || p.timers.has(i)) return
         p.retried.add(i)
         p.timers.set(i, setTimeout(() => { p.timers.delete(i); if (shownUnits().has(i)) a11yRequest(p, i) }, A11Y_RETRY_MS))
@@ -418,13 +426,14 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     // Once per paragraph: an activation while the read is in flight, or after it landed, sends nothing.
     if (!p || p.mode !== 'focused' || p.signal.aborted || p.reading.has(key)) return
     p.reading.add(key)
-    const failed = (e: unknown) => { if (p.signal.aborted) return; p.reading.delete(key); setMessage(a11yFailure(e)) }
+    const failed = (e: unknown) => { if (p.signal.aborted) return; p.reading.delete(key); setMessage(() => a11yFailure(e)) }
     Promise.resolve().then(() => doc.a11y(i, k)).then((ps) => {
       if (p.signal.aborted) return
       const text = ps[k]?.text
       if (text === undefined) return failed(undefined)
       if (typeof document !== 'undefined' && document.activeElement === button) focusAfter.current = key
       setA11yState((s) => (s.mode !== p.mode ? s : { ...s, texts: new Map(s.texts).set(key, text) }))
+      textArrived()
     }, failed)
   }
   const layer = (i: number): ReactElement | null => {
@@ -433,12 +442,12 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     const current = a11yState.mode === a11yMode
     const ps = current ? a11yState.units.get(i) ?? [] : []
     return (
-      <div data-a11y-layer="" data-ov-remote-chrome="" role="group" aria-label={`Page ${i + 1}`} style={SR_ONLY}>
-        {a11yMode === 'unit' ? ps.map((t, k) => <p key={k}>{t}</p>) : ps.map((_, k) => {
+      <div data-a11y-layer="" data-ov-remote-chrome="" role="group" lang={tag} aria-label={t('stream.page', { n: i + 1 })} style={SR_ONLY}>
+        {a11yMode === 'unit' ? ps.map((text, k) => <p key={k} lang={tag && ''}>{text}</p>) : ps.map((_, k) => {
           const key = `${i}:${k}`, text = a11yState.texts.get(key)
           return text === undefined
-            ? <button key={k} type="button" onClick={(e) => a11yRead(i, k, e.currentTarget)}>{`Paragraph ${k + 1} of ${ps.length}. Press Enter to read.`}</button>
-            : <p key={k} tabIndex={0} ref={(el) => { if (el && focusAfter.current === key) { focusAfter.current = undefined; el.focus() } }}>{text}</p>
+            ? <button key={k} type="button" onClick={(e) => a11yRead(i, k, e.currentTarget)}>{t('stream.paragraph', { n: k + 1, total: ps.length })}</button>
+            : <p key={k} lang={tag && ''} tabIndex={0} ref={(el) => { if (el && focusAfter.current === key) { focusAfter.current = undefined; el.focus() } }}>{text}</p>
         })}
       </div>
     )
@@ -462,14 +471,14 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const bar = open ? (
     <SearchBar inputRef={inputRef} query={query} onQuery={(q) => edit(q, false, 'person')} count={count} active={current} indexing={false}
       onPrev={() => step(-1)} onNext={() => step(1)}
-      {...(done?.truncated ? { countLabel: `${done.total}+` } : {})} {...(failure ? { failure: failure.message } : {})} />
+      {...(done?.truncated ? { countLabel: `${done.total}+` } : {})} {...(failure ? { failure: searchLine(failure.code)(t) } : {})} />
   ) : null
 
   const byUnit = new Map<number, UnitBoxes>()
   const at = (u: number) => { let b = byUnit.get(u); if (!b) byUnit.set(u, b = { hits: [], active: [], sel: [] }); return b }
   hits.forEach((h, k) => { const b = at(h.unit); for (const r of h.rects) { b.hits.push(r); if (k === current) b.active.push(r) } })
   for (const s of sel) at(s.unit).sel.push(...s.rects)
-  return { bar, find, message, onKeyDown, onPointerDown, boxes: (i) => byUnit.get(i) ?? NO_BOXES, a11yVisible, layer }
+  return { bar, find, message: message?.(t), onKeyDown, onPointerDown, boxes: (i) => byUnit.get(i) ?? NO_BOXES, a11yVisible, layer }
 }
 
 const pct = (v: number, of: number) => `${(v * 100) / of}%`

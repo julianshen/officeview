@@ -8,11 +8,11 @@ import type { DocxMathBox, DocxMathContext, DocxMathLayout } from './math-types'
 import { blocksHaveMath, documentParagraphs } from './math-blocks'
 import { wordDrawnEquationText } from './math-text'
 import type { XmlNode } from '../core/xml'
-import { PAGE_BREAK, type DocxBlock, type DocxDocument, type DocxFloating, type DocxImage, type DocxInline, type DocxMath, type DocxParagraph, type DocxSection, type DocxTable, type DocxTableCell, type DocxTableRow, type DocxTextRun, type TableCellBorder } from './types'
+import { PAGE_BREAK, firstLineWithoutMarker, type DocxBlock, type DocxDocument, type DocxFloating, type DocxImage, type DocxInline, type DocxListMarkerFormat, type DocxMath, type DocxParagraph, type DocxSection, type DocxTable, type DocxTableCell, type DocxTableRow, type DocxTextRun, type TableCellBorder } from './types'
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
-import { fontFamilyCss } from './styles'
-import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianBreakable, isEastAsianText, scriptStretches } from './east-asian'
+import { fontFamilyCss, hasComplexScript } from './styles'
+import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianBreakable, isEastAsianScript, isEastAsianText, scriptStretches } from './east-asian'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -128,8 +128,11 @@ export interface LineBox {
   contentWidthPx: number
   /** The width of a closing mark standing past the right margin at the line's end (`w:overflowPunct`): part of `widthPx`, outside what is aligned. */
   hangPx?: number
-  /** List marker drawn in the left gutter (first line only). */
-  marker?: { text: string; widthPx: number }
+  /**
+   * List marker drawn before the text (first line only): `widthPx` from its left edge to the text's. `pieces` are its
+   * stretches of one font, side by side; without them it takes the look of the line's first run.
+   */
+  marker?: { text: string; widthPx: number; pieces?: { text: string; style: RunStyle; widthPx: number }[]; color?: string }
   inlineImages?: Array<{ image: DocxImage; xPx: number; yPx: number; widthPx: number; heightPx: number; clip?: ImageBox['clip'] }>
   baselinePx?: number
   logical?: LogicalTextRange
@@ -286,8 +289,8 @@ function defaultRunStyle(defaults: { fontFamily: string; fontSizePt: number }): 
   return { fontFamily: defaults.fontFamily, fontSizePt: defaults.fontSizePt, bold: false, italic: false }
 }
 
-/** The document's default run style; `openType` false when its settings turn OpenType features off. */
-type LayoutDefaults = { fontFamily: string; fontSizePt: number; openType?: boolean; expandLineBreaks?: boolean }
+/** The document's default run style and tab distance; `openType` false when its settings turn OpenType features off. */
+type LayoutDefaults = { fontFamily: string; fontSizePt: number; openType?: boolean; tabStopTwips?: number; expandLineBreaks?: boolean }
 
 function runStyleOf(run: DocxTextRun, defaults: LayoutDefaults): RunStyle {
   const baseSize = run.fontSizePt ?? defaults.fontSizePt
@@ -502,12 +505,48 @@ function tokenize(para: DocxParagraph, defaults: { fontFamily: string; fontSizeP
   return tokens
 }
 
+/** A list marker in stretches of one font: Word takes the font of each character by its script. */
+function markerPieces(text: string, format: DocxListMarkerFormat, measure: MeasureFn, defaults: LayoutDefaults): { text: string; style: RunStyle; widthPx: number }[] {
+  const fonts = format.run.runFonts, style = runStyleOf({ text, ...format.run }, defaults)
+  const pieces: { text: string; style: RunStyle; widthPx: number }[] = []
+  for (const ch of text) {
+    const family = (hasComplexScript(ch) && fonts?.cs ? fonts.cs : isEastAsianScript(ch.codePointAt(0)!) || (format.eastAsianMarks && ch > '\u00ff') ? fonts?.eastAsia : ch < '\u0080' ? fonts?.ascii ?? fonts?.hAnsi : fonts?.hAnsi ?? fonts?.ascii) ?? style.fontFamily
+    const last = pieces[pieces.length - 1]
+    if (last?.style.fontFamily === family) last.text += ch
+    else pieces.push({ text: ch, style: { ...style, fontFamily: family }, widthPx: 0 })
+  }
+  for (const piece of pieces) piece.widthPx = measure(piece.text, piece.style)
+  return pieces
+}
+
 /**
- * A list marker sits in the gutter: its width, reserved so wrapped lines align with the first line (Word's hanging
- * indent).
+ * Where a paragraph's first line starts, from its left indent, and the list marker before it. As in Word the marker
+ * stands at the first line's own start (the left indent less its hanging part) and is part of the line: the text
+ * follows after a tab, which goes to the left indent, or to the next default tab stop when the marker reaches past it.
+ */
+function firstLineStart(para: DocxParagraph, measure: MeasureFn, defaults: LayoutDefaults): { indent: number; marker?: LineBox['marker'] } {
+  const start = twipsToPx(para.indentFirstLineTwips ?? 0), format = para.listMarkerFormat
+  // the marker of a right-to-left item stands in a gutter beside the text, which takes the place of the hanging part
+  if (para.listMarker && format && para.bidi) return { indent: Math.max(0, start) }
+  if (!para.listMarker || !format || continuedParts.has(para)) return { indent: start }
+  const pieces = markerPieces(para.listMarker, format, measure, defaults)
+  const width = pieces.reduce((sum, piece) => sum + piece.widthPx, 0)
+  const from = start - (format.align === 'right' ? width : format.align === 'center' ? width / 2 : 0), to = from + width
+  let indent = to
+  if (format.suffix === 'space') indent += measure(' ', pieces[pieces.length - 1].style)
+  else if (!format.suffix) {
+    const left = twipsToPx(para.indentLeftTwips ?? 0), stop = twipsToPx(defaults.tabStopTwips ?? 720)
+    indent = to < 0 ? 0 : (Math.floor((left + to) / stop + 1e-6) + 1) * stop - left
+  }
+  return { indent, marker: { text: para.listMarker, widthPx: indent - from, pieces, ...(format.run.color ? { color: format.run.color } : {}) } }
+}
+
+/**
+ * The gutter of a list marker whose format is not known: its width, reserved so wrapped lines align with the first
+ * line. A marker with a format stands in the paragraph's indents instead (`firstLineStart`).
  */
 function markerGutterOf(para: DocxParagraph, measure: MeasureFn, defaults: { fontFamily: string; fontSizePt: number }): number {
-  if (!para.listMarker) return 0
+  if (!para.listMarker || (para.listMarkerFormat && !para.bidi)) return 0
   const markerStyle: RunStyle = {
     fontFamily: para.runs[0]?.fontFamily ?? defaults.fontFamily,
     fontSizePt: para.runs[0]?.fontSizePt ?? defaults.fontSizePt,
@@ -571,7 +610,7 @@ function layoutParagraph(
   const { contentX, contentWidth, startY, defaults } = opts
   const indentLeft = twipsToPx(para.indentLeftTwips ?? 0)
   const indentRight = twipsToPx(para.indentRightTwips ?? 0)
-  const firstLineIndent = twipsToPx(para.indentFirstLineTwips ?? 0)
+  const { indent: firstLineIndent, marker: placedMarker } = firstLineStart(para, measure, defaults)
   const markerGutter = markerGutterOf(para, measure, defaults)
   const fullUsable = contentWidth - indentLeft - indentRight - markerGutter
   // Nothing is laid out, but the paragraph's text still takes its place in a shared source.
@@ -791,12 +830,23 @@ function layoutParagraph(
       textDescent = Math.max(textDescent, m.below)
       maxSize = Math.max(maxSize, seg.style.fontSizePt)
     }
-    for (const style of segs.length ? segs.filter(seg => !drawnInMathFont(seg)).map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]) {
+    const textStyles = segs.length ? segs.filter(seg => !drawnInMathFont(seg)).map(seg => seg.style) : inlineImages.length ? [] : collapsedSpaceStyles.length ? collapsedSpaceStyles : [breakStyle ?? markStyle]
+    for (const style of textStyles) {
       const m = lineMetrics(style, measure)
       if (!m.estimated) estimated = false
       textTop = Math.max(textTop, m.gap + m.ascent)
       textDescent = Math.max(textDescent, m.descent)
       maxSize = Math.max(maxSize, style.fontSizePt)
+    }
+    // A list marker larger than the text of its line counts as text of its size there, so it stays inside the line.
+    // One no larger sizes nothing, whatever its font, and exact spacing keeps the text's baseline.
+    const textSize = maxSize || markStyle.fontSizePt
+    const tallMarker = firstLine && !exact ? placedMarker?.pieces?.filter(piece => piece.style.fontSizePt > textSize) ?? [] : []
+    for (const { style } of tallMarker) {
+      const m = lineMetrics(style, measure)
+      if (!m.estimated) estimated = false
+      textTop = Math.max(textTop, m.gap + m.ascent)
+      textDescent = Math.max(textDescent, m.descent)
     }
     // An inline picture sits on the text baseline, with the text's descent kept below it (as in Word) so descenders
     // and the next line never collide with it.
@@ -813,7 +863,7 @@ function layoutParagraph(
       above = inlineImages.length ? h : maxSize * EXACT_BASELINE_EM
     } else if (rule === 'atLeast' && estimated) {
       // the original rule: the 0.9 share of the minimum, on the text's own baseline
-      h = Math.max(sizedSegs || inlineImages.length ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
+      h = Math.max(sizedSegs || inlineImages.length || tallMarker.length ? natural : 0, twipsToPx(para.lineSpacing!.value) * ESTIMATED_PARAGRAPH_SHARE)
       above = naturalAbove
     } else if (rule === 'atLeast') {
       h = Math.max(twipsToPx(para.lineSpacing!.value), natural)
@@ -822,7 +872,7 @@ function layoutParagraph(
       const mult = rule === 'auto' ? para.lineSpacing!.value / 240 : 1
       if (estimated) {
         // the original rule: a line without text (a tab alone sizes nothing) is the paragraph share alone
-        h = Math.max(sizedSegs || inlineImages.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
+        h = Math.max(sizedSegs || inlineImages.length || tallMarker.length ? natural : 0, estimatedParagraphSizePt() * ESTIMATED_LINE_PX_PER_PT * mult * ESTIMATED_PARAGRAPH_SHARE)
       } else {
         h = Math.max(natural, (textTop + textDescent) * mult)
         below = (h - natural) * (1 - AUTO_EXTRA_ABOVE)
@@ -870,7 +920,7 @@ function layoutParagraph(
     // A placed display equation line starts where the package measured from: the usable width it was given leaves
     // no room for a first-line or hanging indent, so that indent does not apply to it.
     const lineIndent = indentLeft + (firstLine && !displayPlaced ? firstLineIndent : 0) + markerGutter
-    const marker = firstLine && para.listMarker && !continuedParts.has(para) ? { text: para.listMarker, widthPx: markerGutter } : undefined
+    const marker = !firstLine ? undefined : placedMarker ?? (para.listMarker && !continuedParts.has(para) ? { text: para.listMarker, widthPx: markerGutter } : undefined)
     // A closing mark standing past the margin (`w:overflowPunct`) is outside what is aligned and justified: the text
     // before it is set to the margin, and the mark follows it.
     const ending = segs[segs.length - 1]
@@ -1351,7 +1401,7 @@ function layoutParagraph(
       // advance to next 0.5in tab stop relative to indent
       const tabWidth = TAB_STOP_PX
       const cur =
-        lineX - contentX + (firstLine ? indentLeft + twipsToPx(para.indentFirstLineTwips ?? 0) : indentLeft) + width
+        lineX - contentX + (firstLine ? indentLeft + firstLineIndent : indentLeft) + width
       const next = Math.floor(cur / tabWidth) * tabWidth + tabWidth
       const w = Math.max(0, next - cur)
       segs.push({ text: ' ', run: token.run, style: token.style, widthPx: w, penOffset: width, logical: rangeOf(token.sourceStart, 1) })
@@ -1616,7 +1666,7 @@ function isEmptyParagraph(para: DocxParagraph): boolean {
 function layoutDocxPass(document: DocxDocument, measure: MeasureFn, totalPages: number, reservations: Map<string, { top: number; bottom: number }>, math: DocxMathContext | undefined): PageLayout[] {
   const pages: PageLayout[] = []
   // `openType` rides the defaults to wherever a run's style is built; only shaped text reads it.
-  const defaults: LayoutDefaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt, ...(document.openTypeFeatures === false ? { openType: false } : {}), ...(document.expandLineBreaks === false ? { expandLineBreaks: false } : {}) }
+  const defaults: LayoutDefaults = { fontFamily: document.defaultFontFamily, fontSizePt: document.defaultFontSizePt, ...(document.openTypeFeatures === false ? { openType: false } : {}), ...(document.defaultTabStopTwips ? { tabStopTwips: document.defaultTabStopTwips } : {}), ...(document.expandLineBreaks === false ? { expandLineBreaks: false } : {}) }
   const docImages = collectDocImages(document)
   const imageIndex = new Map(docImages.map((img, i) => [img, i]))
   let previousEndY = 0
@@ -2889,7 +2939,20 @@ export function renderPages(
             record('', line.xPx, baseline, 0, line.logical)
           }
           // list marker sits left of the (indented) text
-          if (line.marker) {
+          if (line.marker?.pieces) {
+            const { text, pieces, color, widthPx } = line.marker, itemSource = line.segs.find(seg => seg.logical)?.logical?.source ?? line.logical?.source
+            let at = x - widthPx
+            ctx.fillStyle = color ? resolveColor(color) : '#000000'
+            const inked = pieces.reduce((sum, piece) => sum + piece.widthPx, 0)
+            for (const piece of pieces) {
+              const font = fontCss(piece.style, resolveFamily)
+              if (font !== lastFont) { ctx.font = font; lastFont = font }
+              // as below, search and copy see the marker as a line of its own
+              if (record && itemSource) { record(text.trimEnd(), at, baseline, inked, undefined, itemSource); break }
+              drawText(piece.text, piece.style, at, baseline, line.bidi)
+              at += piece.widthPx
+            }
+          } else if (line.marker) {
             const markerStyle: RunStyle = {
               fontFamily: seg0Font(line),
               fontSizePt: seg0Size(line),
@@ -3830,7 +3893,7 @@ function layoutVerticalCellParagraphs(
       ...bodyPara,
       marginLeftEmu: (source.indentLeftTwips ?? 0) * EMU_PER_TWIP,
       marginRightEmu: (source.indentRightTwips ?? 0) * EMU_PER_TWIP,
-      indentEmu: (source.indentFirstLineTwips ?? 0) * EMU_PER_TWIP
+      indentEmu: firstLineWithoutMarker(source) * EMU_PER_TWIP
     }
     bodyParagraphs[bodyIndex] = withIndents
   }

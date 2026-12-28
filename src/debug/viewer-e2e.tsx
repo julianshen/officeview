@@ -22,6 +22,7 @@
  *   accent=<key>  the accent (default red); customAccent=<#RRGGBB> with accent=custom.
  *                 window.__viewerE2E.setAppearance({ theme, accent, customAccent })
  *                 changes them at run time (no remount)
+ *   locale=<tag>  the interface language; marked=1 shows every message in the test language (marked.ts)
  *   background=<css colour>  the background prop (default: the backdrop token)
  *   paged=1       with worker=1: debug-only admission override (forcePaged.ts).
  *                 The page loads through loadOfficeSource with the object cell
@@ -46,6 +47,7 @@ import { loadOfficeSource, type AnyDoc } from '../components/loadOfficeSource'
 import { openPagedWorkbook } from '../components/xlsx/pagedWorkbook'
 import { pagedWorkbookOf } from '../components/pagedDocument'
 import { FORCE_PAGED_LIMITS } from './forcePaged'
+import { marked } from './marked'
 import type { SheetFrameStats } from '../components/xlsx/InteractiveSheetDoc'
 import type { MainMemoryLedger } from '../xlsx/view/mainLedger'
 // The library loads these on demand. The harness server only serves modules it
@@ -55,6 +57,7 @@ import '../components/largeSource'
 import '../core/zip'
 import '../components/xlsx/pagedWorkbook'
 import '../components/xlsx/InteractiveSheetDoc'
+import '../i18n/load'
 
 interface Appearance { theme?: 'light' | 'dark' | 'system'; accent?: Accent; customAccent?: string }
 interface CommandRecord { kind: string; op?: string; at: number }
@@ -88,6 +91,7 @@ declare global {
 const params = new URLSearchParams(window.location.search)
 // `?cfev=1`: the Stage 5 evidence seam (src/debug/cfEvidence.ts); the page and, through its Worker name, every viewer worker hold it.
 if (params.get('cfev') === '1') installCfEvidence()
+const language = { ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(params.get('marked') === '1' ? { messages: marked } : {}) }
 const state: ViewerE2E = {
   loaded: false,
   error: null,
@@ -201,6 +205,7 @@ function E2EPage(): JSX.Element {
       showSearch
       showToolbar={toolbar}
       {...appearance}
+      {...language}
       {...(params.get('background') ? { background: params.get('background')! } : {})}
       allowCopy={params.get('copy') !== '0'}
       {...(factory ? { viewerWorker: factory } : {})}
@@ -251,6 +256,7 @@ function ForcedPagedDoc({ blob, internal }: { blob: Blob | null; internal: Recor
       document={doc}
       interactiveSheets
       showSearch
+      {...language}
       allowCopy={params.get('copy') !== '0'}
       style={{ flex: '1 1 auto', minHeight: 0 }}
       {...internal}

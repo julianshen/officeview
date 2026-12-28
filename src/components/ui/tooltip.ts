@@ -49,6 +49,8 @@ export function useTooltips(inside: RefObject<Element | null>): void {
       card.setAttribute('data-officeview-ui', 'tooltip')
       card.setAttribute('aria-hidden', 'true')
       card.className = CARD
+      const said = el.closest('[lang]')
+      if (said && root.contains(said)) card.setAttribute('lang', said.getAttribute('lang')!)
       card.append(Object.assign(doc.createElement('span'), { textContent: title }))
       const keys = el.getAttribute('aria-keyshortcuts')
       if (keys) card.append(Object.assign(doc.createElement('span'), { textContent: keysText(keys), className: KEYS }))

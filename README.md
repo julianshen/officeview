@@ -52,7 +52,7 @@ theme root, so it never restyles the host page. When the stylesheet is missing,
 the viewer logs `[officeview] style.css not loaded` once per page.
 
 **Dependencies.** The chrome uses `lucide-react` for icons and
-`motion` (pinned to `14.4.0`) for animation, both loaded only in lazy chunks.
+`motion` (pinned to `15.0.3`) for animation, both loaded only in lazy chunks.
 Because the pin is exact, a host that also depends on a different `motion`
 version will ship two copies of it.
 
@@ -1198,9 +1198,45 @@ Use the same props with `OfficeDoc` and a locally parsed workbook. The warning s
 - Choose **Choose a macro** and select a public standard-module Sub without parameters, or click a supported bound shape or button. You can click any visible part of a bound shape, even across frozen panes or after resizing rows and columns. Check the workbook, sheet and procedure, then choose **Run once**.
 - For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
 - For a numeric output that depends on a custom formula, select the output, choose **Choose a macro**, then **Review formula chain**. Check the worksheet, cells, functions and limits before choosing **Calculate chain once**. If C2 is `A2*B2`, D2 is `AddFee(C2)` and E2 is `SUM(C2:D2)`, confirming E2 updates C2, D2 and E2 together. A failure keeps the previous view. Nothing else recalculates.
+- After a Sub edits an input, select a dependent numeric formula and choose **Review dependent formula**. Review the edited inputs and all formula cells to update, then choose **Recalculate once**. For example, after a Sub writes 254 to C2, a saved result of −99 for `D2=C2*2` stays visible until you confirm. The result then becomes 508. This action sends no VBA source. Use **Review formula chain** for formulas that call custom functions.
+- To update several formulas together, enter addresses such as `C2:D2, F2` in **Dependent formulas on this sheet** and choose **Review batch**. Each output must depend on at least one edited input. Check the outputs and their shared prerequisites, then choose **Recalculate once**. If any calculation fails, all previous values stay in place. Clear an active filter first. See [batch limits and examples](validation/vba-native/2026-12-28/V16.md).
 - Changes are private to the current view. Applying or resetting results preserves the sheet, selection, zoom and scroll position, including at the edges of a small viewer. Other formulas and charts may be stale. **Reset to saved values**, closing the view or revoking opt-in discards changes. Printing is disabled while changes are visible. The original file is unchanged.
 
 The initial subset accepts a single unlocked project in a resident, interactive XLSM or XLTM. It supports typed scalar locals and parameters, direct calls, block conditionals and loops, a few math and string functions, informational MsgBox, Worksheets, ActiveSheet, Range and Cells. Range addresses and worksheet selectors must be literals. Only visible, unrotated top-level DrawingML shapes and pictures or absolute-position VML buttons with simple local bindings are candidates. Ambiguous binding attributes are excluded. Protected or hidden sheets, hidden rows or columns, merges, pivots, time formats, copy restrictions, cached-only, paged and streamed workbooks are excluded. Limits include 10,000 input cells, 1,000 writes, 100,000 steps and two seconds per run. Unsupported operations stop the run without publishing partial changes.
+
+**Cleaning text.** To turn `sku_07:Paid` in A2 into `SKU-07/paid` in B2, split the label into fields, normalize each field and join them again.
+
+```vb
+Sub CleanLabels()
+    Dim fields() As String
+    If InStr(Range("A2").Value2, ":") > 0 Then
+        fields = Split(Range("A2").Value2, ":", 2)
+        fields(0) = UCase(Replace(fields(0), "_", "-"))
+        fields(1) = LCase(fields(1))
+        Range("B2").Value2 = Join(fields, "/")
+    End If
+End Sub
+```
+
+Case conversion accepts ASCII. Searches are case-sensitive. `Split` requires a nonempty input and a dynamic String array. `Join` accepts a one-dimensional String array. See [string functions and limits](validation/vba-native/2026-12-28/V11.md).
+
+**Sorting and filtering rows.** Include every column of a record in the sort rectangle. Specify one to three keys, their sort directions and an explicit header choice. This example sorts orders by region and then amount, selects paid or pending orders in the East region and adds one to each visible quantity.
+
+```vb
+Sub AdjustOrders()
+    Dim cell As Range
+    Range("A1:D20").Sort Key1:=Range("A2"), Order1:=xlAscending, Key2:=Range("B2"), Order2:=xlDescending, Header:=xlYes
+    Range("A1:D20").AutoFilter Field:=1, Criteria1:="East"
+    Range("A1:D20").AutoFilter Field:=3, Criteria1:="Paid", Operator:=xlOr, Criteria2:="Pending"
+    For Each cell In Range("D2:D20").SpecialCells(xlCellTypeVisible)
+        cell.Value2 = cell.Value2 + 1
+    Next cell
+End Sub
+```
+
+Each rectangle can span up to 4,096 cells. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
+
+Use `ActiveSheet.ShowAllData` in the procedure to restore ordinary range access. After a run, choose **Clear filter** to keep your edits or **Reset to saved values** to discard them. See [supported layouts and limits](validation/vba-native/2026-12-28/V14.md).
 
 **Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
 
@@ -1234,7 +1270,26 @@ Sub DispatchOrder()
 End Sub
 ```
 
-`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run.
+`End` starts at one cell and takes `xlUp`, `xlDown`, `xlToLeft` or `xlToRight`. Use `.Row` and `.Column` for one-based coordinates. `Find` searches 2–4,096 cells, starting after a specified cell and wrapping once. Supply all nine arguments as above. You can switch to `xlByColumns`, `xlPrevious` and case-sensitive matching. The last two flags must be false. Use a nonempty whole-cell key of up to 255 printable ASCII characters. Wildcards, escape characters, formatted numeric searches and implicit search settings are unsupported. The first match wins. A miss stops the run unless you assign the result directly to a Range variable with `Set`.
+
+**Handle a missing order.** A local Range starts as `Nothing`. Save a search result and test it before using the cell. This version records a missing order in E2 instead of stopping.
+
+```vb
+Sub CheckOrder()
+    Dim codes As Range
+    Dim hit As Range
+    Set codes = Range("A2:A5")
+    Set hit = codes.Find(Range("C2").Value2, Range("A5"), xlValues, xlWhole, xlByRows, xlNext, False, False, False)
+    If hit Is Nothing Then
+        Range("E2").Value2 = "Missing"
+    Else
+        hit.Offset(0, 1).Value2 = "Sent"
+    End If
+    Set hit = Nothing
+End Sub
+```
+
+`Set other = hit` copies the reference. Both variables see later edits to those cells. Clearing or reassigning one variable leaves the other intact. Test `Is Nothing` or `Not … Is Nothing` as the entire condition of an `If` or `ElseIf`. Using an unset Range stops the run even under `On Error Resume Next`. Keep a separate variable for each loop cursor. See [Range locals](validation/vba-native/2026-12-28/V15.md).
 
 Search plain text only. A visited number, Boolean, non-ASCII string or potentially hidden or decorated text stops the search. The check uses parsed cell formats, including built-in accounting formats. It cannot account for conditional display formats, inherited row or column styles on new cells or discarded oversized format codes. Procedures reserve `Rows`, `Columns`, `Application`, `WorksheetFunction` and the ten `xl` constants used for navigation and search.
 
@@ -1244,7 +1299,7 @@ For example, a range containing 0, a blank, the label `pending` and 10 has two n
 
 - Pass 1–30 ranges, each up to 1,024 cells. Shapes can differ. Repeated cells count each time. Scalar arguments and expressions in place of ranges are unsupported.
 - Date-formatted cells, unavailable values and errors stop the calculation, even for COUNT. Text entered by a Sub also stops it because Excel may convert the entry. This includes an empty string. Use `ClearContents` for a blank, or reset to the saved state.
-- All four worksheet methods return `Double`. Assigning a result to an Integer or Long rounds it to a whole number. Deploy the viewer and worker together for protocol v6.
+- All four worksheet methods return `Double`. Assigning a result to an Integer or Long rounds it to a whole number. Deploy the viewer and worker together for protocol v7.
 
 **Rounding an invoice.** To round an amount in A2 to the number of places in B2, a confirmed procedure can use `Range("C2").Value2 = WorksheetFunction.Round(Range("A2").Value2, Range("B2").Value2)`. A reviewed formula chain can use `=ROUND(A2,B2)` in C2 and pass the result to a local VBA function. The review lists the cells and rounding rules.
 
@@ -1295,7 +1350,7 @@ Sub MinimumPaid()
 End Sub
 ```
 
-A matching zero counts toward an average. If no rows match, an average cancels the entire run with a division-by-zero error. Sums, counts, minimums and maximums return zero for an empty match. Formula calls to these eight functions use the built-ins even if a workbook has a VBA function with the same name.
+A matching zero counts toward an average. If no rows match, an average fails. A procedure can handle that worksheet failure as error 1004. Sums, counts, minimums and maximums return zero for an empty match. Formula calls to these eight functions use the built-ins even if a workbook has a VBA function with the same name.
 
 Use up to eight conditions with equally shaped ranges of up to 1,024 cells each. Values to sum, average or compare for a minimum or maximum must be numeric. Each criteria range must contain either all numbers or all plain text. Numeric comparisons support `=`, `<>`, `<`, `>`, `<=` and `>=`. A criterion like `"007"` means the number 7. For identifier lookups that preserve leading zeros, use exact `MATCH` or `VLOOKUP`. Text equality and inequality ignore ASCII case and preserve spaces. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Blanks, errors, dates, Booleans, mixed ranges and ambiguous criteria such as `"1/2"` stop the calculation. Deploy the viewer and worker together.
 
@@ -1311,7 +1366,7 @@ End Sub
 ```
 
 - For product codes, store the search key and every entry in the lookup vector or first column as text. `sku-1` matches `SKU-1`. Spaces and leading zeros matter, so `007` and `7` are distinct. Use 1–255 printable ASCII characters without `*`, `?` or `~`. Formula chains accept a quoted key or a reference to a plain text cell. They cannot use a formula's cached text. The view preserves text written to General cells, which can differ from Excel's automatic conversions.
-- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key cancels the run unless `XLOOKUP` has a numeric fallback.
+- For numeric keys, use an entirely numeric range. For either key type, every additional column must be numeric, including unused columns. The entire range is checked even after a hit. Blanks, dates, errors, mixed key types and approximate matches are unsupported. A missing key fails the lookup unless `XLOOKUP` has a numeric fallback.
 - For `MATCH`, use an explicit zero for the match mode. For `VLOOKUP`, use `FALSE` or zero for the final argument. The return column must be a positive integer literal and the result must be numeric. Whole procedure results in the signed 32-bit range use `Long`, so you can pass a position to `Offset`. Other results use `Double`. Integer arithmetic can overflow.
 - Each range has a 1,024-cell limit. Formula chains share their 32 calls between lookups, rounding, range statistics, SUMPRODUCT, conditional calculations and VBA functions. Long strings can exhaust the work budget sooner. Deploy the viewer and worker together.
 
@@ -1372,6 +1427,24 @@ End Function
 Use a single-sheet A1 rectangle, fixed name or table column with up to 1,024 numeric cells. Each cell counts toward the chain’s 2,048 operations. Blank, text, Boolean and date-formatted inputs are unsupported in these rectangles. The function receives a snapshot in row order and can read `.Count`, `.Rows.Count`, `.Columns.Count` and `.Cells(row, column).Value2` using one-based Long indices. A single cell also supports `.Value` and `.Value2`. Both properties read the raw number, including in currency-formatted cells. Use `CCur(cell.Value2)` to round an amount to four decimal places. Whole numbers within the signed 32-bit range are Longs, so Long arithmetic can overflow. Other values are Doubles.
 
 The range cannot be modified, passed to another procedure or used to access the rest of the workbook. Deploy the viewer and worker together.
+
+**Handling a failed calculation.** A procedure can recover from selected runtime errors. This example stores the error number if the division fails. No sheet write happens until the procedure handles the failure or computes the result.
+
+```vb
+Sub UnitPrice()
+    Dim price As Double
+    On Error GoTo Failed
+    price = Range("A2").Value2 / Range("B2").Value2
+    Range("C2").Value2 = price
+    Exit Sub
+Failed:
+    Range("C2").Value2 = Err.Number
+End Sub
+```
+
+Use `On Error Resume Next` for an assignment or call, then check `Err.Number` immediately. `Err.Clear` clears the error and `On Error GoTo 0` disables the local handler. A handler can use `Resume`, `Resume Next` or `Resume label`. Labels must stand alone outside nested blocks. The names `Err` and `Resume` are reserved.
+
+The [recovery rules](validation/vba-native/2026-12-28/V12.md) cover overflow (6), array access (9), division by zero (11) and selected worksheet failures (1004). Recovery keeps earlier completed edits within the current run. A failed run discards all its edits and messages. Protection, limits and unsupported operations always stop execution.
 
 **Integer arithmetic and conversions.** You can declare local variables, array elements, parameters and function results `As Integer` (−32768 to 32767). Small whole-number literals, Integer variables and `CInt` results retain their 16-bit limit through unary signs, `Abs`, `Int`, `Fix`, addition, subtraction and multiplication. Each intermediate result must fit. For example, [Microsoft’s overflow example](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/overflow-error-6) fails at `2000 * 365` even when assigned to a Long. Use `CLng(2000) * 365` to compute 730000. The `&` Long suffix remains unsupported.
 
@@ -1474,7 +1547,7 @@ End Function
 
 Plain `ReDim` resets the elements and can change between one and two dimensions. `ReDim Preserve` can allocate the array initially. After that, it can change only the final upper bound. Growing adds default values. Shrinking discards the removed elements. `Erase` releases a dynamic array or restores a fixed array’s default values without changing its bounds.
 
-Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. Arrays can hold Integer, Long, Double, Currency, Date, String, Boolean or Variant values. Use Long indices and dimension numbers. A reversed bound, bad subscript or access before allocation cancels the action. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
+Fixed and dynamic arrays share a limit of 4,096 live elements per procedure call and 8,192 across active calls. Arrays can hold Integer, Long, Double, Currency, Date, String, Boolean or Variant values. Use Long indices and dimension numbers. A reversed bound cancels the action. A bad subscript or access before allocation can raise error 9. You can pass one element by value. Array arguments, references to elements, implicit declarations and type changes are unsupported.
 
 Use `For Each` with a local `Variant` to visit an allocated array in a confirmed procedure or formula function. For two dimensions the first index advances fastest. The loop copies each element. You can change the copy. Writing, resizing or erasing the array during traversal is unsupported.
 

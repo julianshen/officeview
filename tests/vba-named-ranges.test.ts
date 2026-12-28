@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { asVariant } from '../src/testdata/macro-fixtures'
 import { buildXlsx } from '../src/testdata/ooxml-builders'
-import { Wire, isRangeName } from '../src/worker/vba/wire'
+import { sheetCellCount, Wire, isRangeName } from '../src/worker/vba/wire'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
 
@@ -24,7 +24,7 @@ function encoded(snapshot: WorkbookSnapshot) {
   snapshot.encode(w, new Map(), 0)
   w.finish()
   const r = new Wire(w.bytes, true)
-  expect([r.uint(), r.uint(), r.text(), r.uint(), r.text(), r.uint()]).toEqual([2, 0, 'Data', 0, "Bob's Sales", 0])
+  expect([r.uint(), r.uint(), r.text(), sheetCellCount(r.uint()), r.text(), sheetCellCount(r.uint())]).toEqual([2, 0, 'Data', 0, "Bob's Sales", 0])
   const ranges = []
   if (r.remaining) for (let i = r.uint(); i; i--) {
     ranges.push([r.uint(), r.text(), r.uint(), r.uint(), r.uint(), r.uint()])

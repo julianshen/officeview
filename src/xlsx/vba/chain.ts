@@ -50,13 +50,15 @@ export interface TableInput {
   last: Address
 }
 
+// A batch identifies the requested outputs separately from prerequisites.
 export interface Chain {
+  outputs?: number[]
   cells: { cell: Address; ops: Op[] }[]
   externalInputs?: Address[]
   tableInputs?: TableInput[]
 }
 
-export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean; writtenText?: boolean }
+export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean; writtenText?: boolean; edited?: boolean }
 export type NamedRange = { first: Address; last: Address }
 
 const MAX_DEPTH = 32
@@ -106,6 +108,26 @@ function parseA1OnSheet(token: string, sheet: number): Address | undefined {
   return { sheet, row, col }
 }
 
+// Restrict user-entered output lists to the current sheet. Bound the
+// expansion before enumerating even a single row of a large rectangle.
+export function batchTargets(sheet: number, text: string): Address[] {
+  if (text.length > 2048) limit('output list')
+  const targets: Address[] = []
+  for (const part of text.split(',')) {
+    const ends = part.trim().split(':')
+    const first = parseA1OnSheet(ends[0]!, sheet)
+    const last = ends.length === 1 ? first : parseA1OnSheet(ends[1]!, sheet)
+    if (!first || !last || ends.length > 2 || first.row > last.row || first.col > last.col)
+      unsupported('output addresses')
+    if ((last.row - first.row + 1) * (last.col - first.col + 1) > chainLimits.cells - targets.length)
+      limit('formula cells')
+    for (let row = first.row; row <= last.row; row++)
+      for (let col = first.col; col <= last.col; col++) targets.push({ sheet, row, col })
+  }
+  if (targets.length < 2) unsupported('select at least two outputs')
+  return targets
+}
+
 function isDigit(ch: string): boolean {
   return ch >= '0' && ch <= '9'
 }
@@ -117,7 +139,7 @@ function isSpace(ch: string): boolean {
 /**
  * Plan a bounded topological DAG of numeric formula precedents
  * (including pure VBA UDF calls and optional same-workbook cross-sheet inputs)
- * for a single target output cell.
+ * for one target or a reviewed batch on one sheet.
  * Does not evaluate any formula or invoke any macro.
  */
 export function planChain(
@@ -128,6 +150,8 @@ export function planChain(
   isRange?: (module: number, name: string, index: number) => boolean,
   resolveSheet?: (name: string) => number | undefined,
   table?: (name: string, column: string) => NamedRange | undefined,
+  dependent = false,
+  additional: readonly Address[] = [],
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -140,6 +164,18 @@ export function planChain(
   const tableInputs: TableInput[] = []
   const tableInputKeys = new Set<string>()
   const plannedIndex = new Map<string, number>()
+  // Count a shared precedent's entire path at each use. Otherwise selecting
+  // the shallow output first can make a deeper one appear within bounds.
+  const nestedDepth: number[] = []
+  let peak = 0
+  function checkDepth(depth: number) {
+    if (depth > MAX_DEPTH) limit('recursion depth')
+    peak = Math.max(peak, depth)
+  }
+  // Track edited leaves on the formula that actually consumed them. A
+  // cached read by another output must still count for both formulas.
+  const directlyEdited = new Set<Op[]>()
+  const affected: boolean[] = []
   const visiting = new Set<string>()
   const readCache = new Map<string, CellInfo | undefined>()
   let discoveredFormulas = 0
@@ -243,6 +279,7 @@ export function planChain(
 
     const existing = plannedIndex.get(k)
     if (existing !== undefined) {
+      checkDepth(depth + 1 + nestedDepth[existing])
       pushOp(ops, { kind: 'ref', index: existing })
       return
     }
@@ -254,6 +291,7 @@ export function planChain(
       return
     }
     if (info?.error) unsupported('error input')
+    if (info?.edited) directlyEdited.add(ops)
     if (use === 'summaryRange' && info?.writtenText) unsupported('summary text')
     const value = info ? info.value : null
     const ignored = use === 'summaryRange' && (value === null || typeof value === 'string' || typeof value === 'boolean')
@@ -281,7 +319,7 @@ export function planChain(
   }
 
   function planFormulaCell(cell: Address, rawFormula: string, depth: number): number {
-    if (depth > MAX_DEPTH) limit('recursion depth')
+    checkDepth(depth)
     const k = cellKey(cell)
     const existing = plannedIndex.get(k)
     if (existing !== undefined) return existing
@@ -294,6 +332,8 @@ export function planChain(
 
     const src = rawFormula.startsWith('=') ? rawFormula.slice(1) : rawFormula
     const ops: Op[] = []
+    const parentPeak = peak
+    peak = depth
     visiting.add(k)
     try {
       parseExpressionSource(src, cell.sheet, ops, depth)
@@ -301,9 +341,13 @@ export function planChain(
       visiting.delete(k)
     }
 
+    nestedDepth.push(peak - depth)
+    peak = Math.max(peak, parentPeak)
     const index = cells.length
     cells.push({ cell: { sheet: cell.sheet, row: cell.row, col: cell.col }, ops })
     plannedIndex.set(k, index)
+    if (additional.length)
+      affected.push(directlyEdited.has(ops) || ops.some(op => op.kind === 'ref' && affected[op.index]))
     return index
   }
 
@@ -323,7 +367,7 @@ export function planChain(
     // A plain cell can supply text as a key or criterion. Nested expressions
     // and arithmetic keep the ordinary numeric grammar.
     function parseAdditive(depth: number, use: KeyUse = 'scalar', wholeFormula = false): void {
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       parseMultiplicative(depth, use)
       while (true) {
         const ch = peek()
@@ -352,7 +396,7 @@ export function planChain(
     }
 
     function parseUnary(depth: number, use: KeyUse = 'scalar'): void {
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       const ch = peek()
       if (ch === '-') {
         pos++
@@ -650,7 +694,7 @@ export function planChain(
 
     function parseAggregate(kind: AggregateKind, depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       if (peek() === ')') unsupported('aggregate arguments')
 
@@ -705,7 +749,7 @@ export function planChain(
 
     function parseMatch(depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const ch = peek()
       if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
@@ -725,7 +769,7 @@ export function planChain(
 
     function parseVlookup(depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const ch = peek()
       if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
@@ -767,7 +811,7 @@ export function planChain(
     // The worker checks the positions, because they can depend on other results.
     function parseIndex(depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const { width } = parseRangeArg(depth)
       let argc = 1
@@ -798,7 +842,7 @@ export function planChain(
 
     function parseXlookup(depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const ch = peek()
       if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
@@ -832,7 +876,7 @@ export function planChain(
     // One or more plain ranges. SUMPRODUCT needs them all to have one shape.
     function parseRangeList(fn: 'sumproduct' | SummaryKind, depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       const owner = fn.toUpperCase()
       if (peek() === ')') unsupported(`${owner} arguments`)
@@ -858,7 +902,7 @@ export function planChain(
     // The worker checks the digits, because they can depend on other results.
     function parseRounding(fn: RoundingKind, depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (++totalCalls > chainLimits.calls) limit('UDF calls')
       for (const end of [',', ')']) {
         const ch = peek()
@@ -872,7 +916,7 @@ export function planChain(
 
     function parseSum(depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       if (peek() === ')') unsupported('empty SUM')
       let argCount = 0
       let termCount = 0
@@ -905,7 +949,7 @@ export function planChain(
 
     function parseCall(name: string, depth: number): void {
       // '(' already consumed.
-      if (depth > MAX_DEPTH) limit('recursion depth')
+      checkDepth(depth)
       const upper = name.toUpperCase()
       if (upper === 'SUM') {
         parseSum(depth)
@@ -1074,18 +1118,27 @@ export function planChain(
     }
   }
 
-  const targetInfo = readCell(target)
-  if (!targetInfo || targetInfo.formula === undefined) {
-    unsupported('target formula')
+  if (additional.length && !dependent) unsupported('batch mode')
+  if (additional.length >= chainLimits.cells) limit('formula cells')
+  const outputs = new Set<number>()
+  for (const output of [target, ...additional]) {
+    if (!Object.is(output.sheet, target.sheet) || !isValidCoordinate(output.row, output.col))
+      unsupported('target coordinate')
+    const info = readCell(output)
+    if (info?.formula === undefined) unsupported('target formula')
+    const index = planFormulaCell(output, info.formula, 1)
+    if (outputs.has(index)) unsupported('duplicate output')
+    if (additional.length && !affected[index]) unsupported('no edited input')
+    outputs.add(index)
   }
 
-  planFormulaCell(target, targetInfo.formula, 1)
-
-  if (udfCalls < 1) {
+  if (dependent && udfCalls) unsupported('dependent function')
+  if (!dependent && udfCalls < 1) {
     unsupported('no UDF in chain')
   }
 
   const result: Chain = { cells }
+  if (additional.length) result.outputs = [...outputs].sort((a, b) => a - b)
   if (externalInputs.length) result.externalInputs = externalInputs
   if (tableInputs.length) result.tableInputs = tableInputs
   return result

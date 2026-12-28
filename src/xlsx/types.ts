@@ -18,6 +18,7 @@ import type {
 import type { DeclaredSheetFilters } from './view/declaredFilters'
 import type { RegionStyleLayer } from './tableStyles/regionLayer'
 import type { TableStyleSource } from './tableStyles/model'
+import type { TextRef } from '../i18n/types'
 
 export interface XlsxDrawingSource { partPath: string; treePath: string; element: string; id?: string; name?: string; referenceId?: string; representation: 'native' | 'choice' | 'fallback'; reason?: string; emptySelection?: boolean; /** An authored fallback's original feature (spec 6.6). */ feature?: 'chart' | 'ChartEx' | 'slicer' | 'timeline' }
 export interface XlsxDrawing extends SceneNode<PptxTextBody, SceneImage> {
@@ -238,8 +239,8 @@ export interface XlsxDocument {
   macros?: MacroInfo[]
   fontDiagnostics?: FontDiagnostic[]
   /** Formula-evaluation diagnostics (unsupported constructs reached while a
-   * recalculation ran; cached values retained). Deduped by feature+message. */
-  diagnostics?: Array<{ kind: string; feature: string; message: string }>
+   * recalculation ran; cached values retained). Deduped by feature+message. `text` names a load notice's message. */
+  diagnostics?: Array<{ kind: string; feature: string; message: string; text?: TextRef }>
   /** B0 workbook metadata (original order/identities, names, tables, settings). */
   workbookSheets?: WorkbookSheetIdentity[]
   definedNames?: DefinedNameMetadata[]
