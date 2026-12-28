@@ -117,6 +117,9 @@ column has one.
 | Go To | 定位 | 到 | | ジャンプ | 이동 | Gehe zu | Ir a |
 | sort level | 条件 | 層級 | | レベル | 기준 | Ebene | nivel |
 | condition | 条件 | 條件 | | 条件 | 조건 | Bedingung | condición |
+| operator (of a condition) | 运算符 | 運算子 | | 演算子 | 연산자 | Operator | operador |
+| period (of dates) | 期间 | 期間 | | 期間 | 기간 | Zeitraum | período |
+| case sensitive | 区分大小写 | 區分大小寫 | | 大文字と小文字を区別する | 대/소문자 구분 | Groß-/Kleinschreibung beachten | distinguir mayúsculas de minúsculas |
 | select all | 全选 | 全選 | | すべて選択 | 모두 선택 | Alles auswählen | seleccionar todo |
 | blanks (in a filter list) | (空白) | (空格) | | (空白セル) | (필드 값 없음) | (Leere) | (Vacías) |
 | wildcard | 通配符 | 萬用字元 | | ワイルドカード | 와일드카드 | Platzhalterzeichen | carácter comodín |

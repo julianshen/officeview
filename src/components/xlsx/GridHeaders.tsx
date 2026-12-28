@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
-import type { GridSelection, ScrollWindow, SortSpec, FilterSpec, ColumnRule, TypedCondition } from '../../xlsx/view/contracts'
+import type { GridSelection, ScrollWindow, SortSpec, FilterSpec, ColumnRule } from '../../xlsx/view/contracts'
 import type { ProjectedSheetMetrics } from '../../xlsx/view/projection'
 import { columnToLetters } from '../../xlsx/view/coordinates'
 import { logicalToViewport, type ViewportSize } from '../../xlsx/view/scrollWindow'
@@ -9,7 +9,7 @@ import { sheet } from '../../i18n/en/sheet'
 import { TextContext, useText } from '../../i18n/react'
 import type { T } from '../../i18n/types'
 import { useControlMedia } from './controlMedia'
-import type { Announce, SheetLine, SheetNotice } from './sheetWords'
+import { OPERATORS, PRESETS, type Announce, type SheetLine, type SheetNotice } from './sheetWords'
 
 import { ArrowUpDown, ArrowUp, ArrowDown, Loader2, Filter, Ellipsis, ArrowUpLeft } from 'lucide-react'
 import { Icon } from '../Icon'
@@ -101,14 +101,6 @@ export function cellSelected(ranges: readonly SelectionPart[], at: { row: number
   }
   return unknown ? undefined : false
 }
-const OPERATORS: Record<Exclude<Extract<TypedCondition, { op: string }>['op'], 'between'>, `sheet.op${string}` & keyof typeof sheet> = {
-  gt: 'sheet.opGt', gte: 'sheet.opGte', lt: 'sheet.opLt', lte: 'sheet.opLte', eq: 'sheet.opEq', neq: 'sheet.opNeq', contains: 'sheet.opContains',
-  'not-contains': 'sheet.opNotContains', begins: 'sheet.opBegins', ends: 'sheet.opEnds', before: 'sheet.opBefore', after: 'sheet.opAfter',
-}
-const PRESETS = {
-  today: 'sheet.presetToday', yesterday: 'sheet.presetYesterday', tomorrow: 'sheet.presetTomorrow',
-  thisWeek: 'sheet.presetThisWeek', thisMonth: 'sheet.presetThisMonth', thisYear: 'sheet.presetThisYear',
-} as const
 export function columnRuleDescription(rule: ColumnRule, t: T<typeof sheet>): string {
   if (rule.kind === 'compound') return boundedSelectionText(t(rule.connective === 'and' ? 'sheet.ruleBoth' : 'sheet.ruleEither', { first: columnRuleDescription(rule.first, t), second: columnRuleDescription(rule.second, t) }))
   if (rule.kind === 'values') return rule.selection.mode === 'allExcept' ? t('sheet.ruleExcept', { n: rule.selection.excluded.count }) : rule.selection.mode === 'include' ? t('sheet.ruleIncluded', { n: rule.selection.keys.count }) : t('sheet.ruleAll')

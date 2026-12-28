@@ -13,7 +13,8 @@ import type { TilesRequest, TilesResult } from '../src/stream/remote/sheet-chann
 import type { SheetOrder, StreamSheetLayout, ValuesPage, WireRange } from '../src/stream/sheet-wire'
 import type { OperationRefusal } from '../src/xlsx/view/contracts'
 import { cellId, cellIdToCoordinate } from '../src/xlsx/view/coordinates'
-import { failureText } from '../src/components/xlsx/controlUi'
+import { failureNotice } from '../src/components/xlsx/sheetWords'
+import { inEnglish } from './helpers/sheet-words'
 
 const spies = vi.hoisted(() => ({ valueIndex: 0, valueIndexCache: 0, documentSession: 0 }))
 vi.mock('../src/xlsx/view/valueIndex', async (importOriginal) => {
@@ -198,9 +199,9 @@ describe('stream sort and filter menus (P16)', { timeout: 30_000 }, () => {
     })
     const v = view(doc)
     fireEvent.click(await v.findByRole('button', { name: /^Cycle sort column B/ }, { timeout: 20_000 }))
-    await waitFor(() => expect(statusText(v)).toContain(failureText({ kind: 'refused', refusal: merge })))
+    await waitFor(() => expect(statusText(v)).toContain(inEnglish(failureNotice({ kind: 'refused', refusal: merge }))))
     fireEvent.click(v.getByRole('button', { name: /^Cycle sort column B/ }))
-    await waitFor(() => expect(statusText(v)).toContain(failureText({ kind: 'refused', refusal: outside })))
+    await waitFor(() => expect(statusText(v)).toContain(inEnglish(failureNotice({ kind: 'refused', refusal: outside }))))
     expect(ops.sort).toHaveBeenCalledTimes(1)
     // A values filter whose list went stale: the list is fetched again and the dropdown says so.
     const dialog = await openFilter(v, 'D')
@@ -299,7 +300,7 @@ describe('stream sort and filter menus (P16)', { timeout: 30_000 }, () => {
     await waitFor(() => expect(rendered(10)).toBe(false))
     expect(rendered(3)).toBe(true)
     fireEvent.click(v.getByRole('button', { name: /^Cycle sort column B/ }))
-    await waitFor(() => expect(statusText(v)).toContain(failureText({ kind: 'refused', refusal: merge })))
+    await waitFor(() => expect(statusText(v)).toContain(inEnglish(failureNotice({ kind: 'refused', refusal: merge }))))
     await waitFor(() => expect(ops.order).toHaveBeenCalledTimes(1))
     await act(async () => { await new Promise(r => setTimeout(r, 50)) })
     expect([rendered(3), rendered(10)]).toEqual([true, false])

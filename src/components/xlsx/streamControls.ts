@@ -19,19 +19,16 @@ import { canonicalSearchKey, type ColumnClassification, type FilterContext } fro
 import type { DetectedRange } from '../../xlsx/view/rangeDetection'
 import type { ValueIndexIdentity } from '../../xlsx/view/valueIndex'
 import { VALUE_LIST_LIMITS, type ValuesPage, type WireDetection, type WireFilterSpec, type WireRange, type WireRule } from '../../stream/sheet-wire'
-import { sameControlOwner, sameFilterRange, type ControlProgress, type ControlResult, type ControlSnapshot, type ControlsClient, type DraftPage, type DraftQuery, type ValueDraftAction, type ValuesDraftPort } from './controlsClient'
+import { sameControlOwner, sameFilterRange, TYPED_CONDITIONS_UNAVAILABLE, type ControlProgress, type ControlResult, type ControlSnapshot, type ControlsClient, type DraftPage, type DraftQuery, type ValueDraftAction, type ValuesDraftPort } from './controlsClient'
 import type { RemoteCommit } from '../../worker/viewerRemoteSource'
 import type { ViewerControls } from './viewerControlsClient'
 import type { StreamWorkbook } from './streamWorkbook'
 import { wireSelection } from './streamText'
-import { TYPED_CONDITIONS_UNAVAILABLE } from './FilterDropdown'
 
 /** P16: a value-list search is sent this long after the last keystroke. */
 export const STREAM_SEARCH_SETTLE_MS = 250
 /** P15: a `stale-filter-values` refusal; the list is fetched again. */
-export const STREAM_VALUES_CHANGED = 'Values changed; review the list and try again.'
-/** P15: a values rule past 4,096 intervals each way. */
-export const STREAM_TOO_MANY_VALUES = 'Too many values selected for this viewing mode.'
+const STREAM_VALUES_CHANGED = { reason: 'invalid-rule', message: 'Values changed; review the list and try again.' } as const
 /** The dropdown pages its list 200 entries at a time (`FilterDropdown`). */
 const DRAFT_PAGE = 200
 const LOADING: ColumnClassification = Object.freeze({ kind: 'loading', hasNumeric: false })
@@ -181,7 +178,7 @@ export function streamControls(o: StreamControlsOptions): ViewerControls {
       while (l.loaded < Math.min(want, l.total) && l.cursor) {
         const page = await more(l.cursor, input)
         check(input)
-        if (page.list !== l.list) throw Object.assign(new Error(STREAM_VALUES_CHANGED), { code: 'stale-filter-values' })
+        if (page.list !== l.list) throw Object.assign(new Error(STREAM_VALUES_CHANGED.message), { code: 'stale-filter-values' })
         take(page, l)
         l.loaded += page.items.length
         l.cursor = page.cursor
@@ -227,7 +224,7 @@ export function streamControls(o: StreamControlsOptions): ViewerControls {
     }
     const read = async (q: DraftQuery, input: AbortSignal, progress?: (value: ControlProgress) => void): Promise<DraftPage> => {
       check(input)
-      progress?.({ completed: 0, total: 1, message: 'Loading all values' })
+      progress?.({ completed: 0, total: 1, step: 'loading-values' })
       await load(input)
       check(input)
       const text = canonicalSearchKey(q.text, context().locale) ? q.text : ''
@@ -291,7 +288,7 @@ export function streamControls(o: StreamControlsOptions): ViewerControls {
         // P15: the smaller of the two (fewer intervals, then fewer ids; a tie goes as exclude).
         const smaller = included.length !== excluded.length ? included.length < excluded.length : on < n - on
         const mode = smaller ? 'include' : 'exclude', ids = smaller ? included : excluded
-        if (ids.length > VALUE_LIST_LIMITS.intervals) throw new Error(STREAM_TOO_MANY_VALUES)
+        if (ids.length > VALUE_LIST_LIMITS.intervals) throw new Error('Too many values selected for this viewing mode.')
         const rule = valuesPlaceholder(blanks)
         drafted.set(rule, { kind: 'values', list: l.list, mode, ids, blanks })
         return rule
@@ -308,7 +305,7 @@ export function streamControls(o: StreamControlsOptions): ViewerControls {
     return port
   }
 
-  const progressOf = (progress?: (value: ControlProgress) => void) => progress ? (completed: number, total: number) => progress({ completed, total, message: 'Applying' }) : undefined
+  const progressOf = (progress?: (value: ControlProgress) => void) => progress ? (completed: number, total: number) => progress({ completed, total, step: 'applying' }) : undefined
   const outcome = async (run: () => Promise<RemoteCommit>, lease?: ValuesDraftPort): Promise<ControlResult> => {
     let result: RemoteCommit
     try { result = await run() } catch (error) {
@@ -317,7 +314,7 @@ export function streamControls(o: StreamControlsOptions): ViewerControls {
         // The list the draft named is gone: fetch it again, so the dropdown shows the new one.
         const relist = lease ? relists.get(lease) : undefined
         if (relist) await relist().catch(() => {})
-        return { kind: 'refused', refusal: { reason: 'invalid-rule', message: STREAM_VALUES_CHANGED } }
+        return { kind: 'refused', refusal: STREAM_VALUES_CHANGED }
       }
       throw error
     }
@@ -343,7 +340,7 @@ export function streamControls(o: StreamControlsOptions): ViewerControls {
         if (!w && same && before!.columns.get(col) === rule) w = { kind: 'committed' }
         if (!w) {
           if (rule.kind === 'values') return { kind: 'refused', refusal: { reason: 'invalid-rule', message: 'A values filter needs its value list on a streamed sheet.' } }
-          if (!stream.typedFilters && typedRule(rule)) return { kind: 'refused', refusal: { reason: 'unsupported', message: TYPED_CONDITIONS_UNAVAILABLE } }
+          if (!stream.typedFilters && typedRule(rule)) return { kind: 'refused', refusal: TYPED_CONDITIONS_UNAVAILABLE }
           w = rule
         }
         if (w.kind !== 'committed') changed = true

@@ -3,9 +3,9 @@ import { sheet } from '../../i18n/en/sheet'
 import { sheetErrorId } from '../../i18n/sheetErrors'
 import { EN, say } from '../../i18n/say'
 import type { T, TextRef, TextSource } from '../../i18n/types'
-import type { OperationRefusal } from '../../xlsx/view/contracts'
+import type { OperationRefusal, TypedCondition } from '../../xlsx/view/contracts'
 import { boundedSelectionText, type CellPlace, type SelectionNews } from '../../xlsx/view/selection'
-import type { ControlResult, ControlSnapshot } from './controlsClient'
+import type { ControlProgress, ControlResult, ControlSnapshot } from './controlsClient'
 
 /** Words a notice as it renders, so a language change rewords what is on screen. */
 export type SheetLine = (t: T<typeof sheet>) => string
@@ -72,6 +72,21 @@ export function extendedNotice(at: CellPlace, text: string | undefined, { kind, 
     return more ? t('sheet.moreRanges', { text: selected, n: more }) : selected
   } }
 }
+
+export const OPERATORS: Record<Extract<TypedCondition, { op: string }>['op'], `sheet.op${string}` & keyof typeof sheet> = {
+  gt: 'sheet.opGt', gte: 'sheet.opGte', lt: 'sheet.opLt', lte: 'sheet.opLte', eq: 'sheet.opEq', neq: 'sheet.opNeq', between: 'sheet.opBetween', contains: 'sheet.opContains',
+  'not-contains': 'sheet.opNotContains', begins: 'sheet.opBegins', ends: 'sheet.opEnds', before: 'sheet.opBefore', after: 'sheet.opAfter',
+}
+export const PRESETS = {
+  today: 'sheet.presetToday', yesterday: 'sheet.presetYesterday', tomorrow: 'sheet.presetTomorrow',
+  thisWeek: 'sheet.presetThisWeek', thisMonth: 'sheet.presetThisMonth', thisYear: 'sheet.presetThisYear',
+} as const
+const STEPS = {
+  'loading-values': 'sheet.stepLoading', preparing: 'sheet.stepPreparing', searching: 'sheet.stepSearching',
+  sorting: 'sheet.stepSorting', filtering: 'sheet.stepFiltering', applying: 'sheet.stepApplying',
+} as const
+/** How far a sort or a filter has come. */
+export const progressNotice = ({ step, completed: n, total }: ControlProgress): SheetNotice => ({ id: STEPS[step], line: (t) => t(STEPS[step], { n, total }) })
 
 /** One column or row, by the name its header shows. */
 export interface AxisLine { column: boolean; name: string }

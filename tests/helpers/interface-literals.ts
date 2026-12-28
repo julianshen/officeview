@@ -47,6 +47,8 @@ export function interfaceLiterals(file: string, source: string): { line: number;
     if (ts.isJsxText(node)) { const text = node.text.replace(/\s+/g, ' ').trim(); if (WORD.test(text)) add(node, text); return }
     if (ts.isJsxAttribute(node)) { if (!STYLED.has(nameOf(node.name))) inside(node.initializer, SPOKEN.has(nameOf(node.name))); return }
     if (ts.isPropertyAssignment(node)) { inside(node.initializer, SPOKEN.has(nameOf(node.name))); return }
+    // A refusal's message is an answer in English, like `Error.message`; `sheetWords.ts` words it for a reader.
+    if (ts.isObjectLiteralExpression(node) && node.properties.some((p) => nameOf(p.name) === 'reason')) { node.properties.forEach((p) => { if (nameOf(p.name) !== 'message') inside(p) }); return }
     // `Error.message` and diagnostics stay in English; `src/i18n/load.ts` words an error for a reader.
     if (ts.isThrowStatement(node)) return
     if (ts.isNewExpression(node) && /(?:Error|^ImportRefusal)$/.test(node.expression.getText(tree))) return
@@ -93,12 +95,7 @@ export const WAITING: readonly string[] = [
   'packages/assistant/src/ui/StepLine.tsx',
   'packages/assistant/src/ui/session.ts',
   'packages/assistant/src/ui/steps.ts',
-  'src/components/xlsx/ConditionEditor.tsx',
-  'src/components/xlsx/FilterDropdown.tsx',
   'src/components/xlsx/MacroSheet.tsx',
-  'src/components/xlsx/SortDialog.tsx',
-  'src/components/xlsx/controlUi.ts',
-  'src/components/xlsx/controlsClient.ts',
   'src/components/xlsx/pivot/PivotButtonLayer.tsx',
   'src/components/xlsx/pivot/PivotFieldList.tsx',
   'src/components/xlsx/pivot/PivotFieldMenu.tsx',
@@ -109,9 +106,7 @@ export const WAITING: readonly string[] = [
   'src/components/xlsx/pivot/TimelineLayer.tsx',
   'src/components/xlsx/pivot/pivotClient.ts',
   'src/components/xlsx/sheetTiles.ts',
-  'src/components/xlsx/streamControls.ts',
   'src/components/xlsx/streamWorkbook.ts',
-  'src/components/xlsx/viewerControlsClient.ts',
   'src/components/xlsx/workerViewport.ts',
   'src/slideshow/player/a11y.tsx',
   'src/slideshow/player/corner-menu.ts',
