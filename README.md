@@ -1237,6 +1237,15 @@ End Sub
 
 Each rectangle can span up to 4,096 cells. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
 
+Use [numeric or blank criteria](validation/vba-native/2026-12-29/V21.md) to select unpaid orders from 100 up to, but excluding, 500. Here column B is blank when payment is pending. Use `"<>"` instead to select nonblank entries.
+
+```vb
+Sub Unpaid()
+    Range("A1:B6").AutoFilter 1, ">=100", Operator:=xlAnd, Criteria2:="<500"
+    Range("A1:B6").AutoFilter 2, "="
+End Sub
+```
+
 Use `ActiveSheet.ShowAllData` in the procedure to restore ordinary range access. After a run, choose **Clear filter** to keep your edits or **Reset to saved values** to discard them. See [supported layouts and limits](validation/vba-native/2026-12-28/V14.md).
 
 **Visible subtotals.** A procedure can calculate over one complete data column while its filter is active. Clear the filter before writing to the same sheet. For example, with a header on row 1 and status in column A, this procedure sums amounts in the visible rows.

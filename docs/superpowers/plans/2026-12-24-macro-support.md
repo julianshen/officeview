@@ -50,6 +50,7 @@ Four date analogues are reported separately.
 [V18](../../../validation/vba-native/2026-12-28/V18.md) records 37 macro-free Excel controls alongside worker results. Native VBA comparisons remain pending.
 [V19](../../../validation/vba-native/2026-12-28/V19.md) adds visible-column subtotals to procedures and compares them with a filtered Excel worksheet.
 [V20](../../../validation/vba-native/2026-12-28/V20.md) adds separately confirmed formula recalculation over visible rows.
+[V21](../../../validation/vba-native/2026-12-29/V21.md) adds numeric comparisons and blank checks to procedure filters.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

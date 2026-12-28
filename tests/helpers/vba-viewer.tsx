@@ -98,6 +98,17 @@ const rows = buildVbaCase({
     'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
   ].join('\r\n'),
 })
+const criteria = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'Unpaid', target: { button: 'Filter unpaid orders' },
+  input: { A1: 'Amount', B1: 'Paid', A2: 99, A3: 100, A4: 150, B4: 'Yes', A5: 499, A6: 500 },
+  formulas: {},
+  source: [
+    'Sub Unpaid()',
+    'Range("A1:B6").AutoFilter 1, ">=100", Operator:=xlAnd, Criteria2:="<500"',
+    'Range("A1:B6").AutoFilter 2, "="', 'End Sub',
+  ].join('\r\n'),
+})
 // Two outputs share B2. E2 fails at evaluation and F2 is unrelated.
 const batch = buildVbaCase({
   ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
@@ -132,8 +143,8 @@ const subtotalTable = buildVbaCase({
     'ActiveSheet.ShowAllData', 'Range("D2").Value2 = n', 'End Sub',
   ].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable]).then(async files => {
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())
