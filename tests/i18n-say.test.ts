@@ -36,6 +36,11 @@ describe('formatting for the language', () => {
     expect(fmt('ja').plural(1, { other: '1 件' })).toBe('1 件')
     expect(fmt('en-US').list(['a', 'b', 'c'])).toBe('a, b, and c')
   })
+  it('rounds a percentage as the zoom always was', () => {
+    // 1224 / 960 * 100 is 127.49999999999999, where Intl alone says 128%.
+    expect(['en-US', 'ja'].map((tag) => fmt(tag).percent(1224 / 960))).toEqual(['127%', '127%'])
+    expect(fmt('de').percent(1224 / 960)).toBe('127\u00a0%')
+  })
   it('writes a time as hours and minutes', () => {
     const at = new Date(2026, 11, 28, 15, 4, 59)
     expect(fmt('de').time(at)).toBe('15:04')

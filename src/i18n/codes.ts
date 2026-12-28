@@ -31,9 +31,12 @@ const STREAM: Partial<Record<StreamErrorCode, Id>> = {
 }
 const CODES = new Map<unknown, Partial<Record<string, Id | null>>>([['ImportRefusal', PACKAGE], ['PackageError', PACKAGE], ['StreamSessionError', STREAM]])
 
-/** The message of one of our own errors, found by its code. A host's error may use the same codes, so the name counts too. */
-export function codeText(e: unknown): TextRef | undefined {
-  const { name, code, message } = (e ?? {}) as { name?: unknown; code?: string; message?: unknown }
+/**
+ * The message of one of our own errors, found by its code. A host's error may use the same codes, so the name counts
+ * too. `raw` is the English of the error, which a host may have rejected with something other than text in it.
+ */
+export function codeText(e: unknown, raw: string): TextRef | undefined {
+  const { name, code } = (e ?? {}) as { name?: unknown; code?: string }
   const id = code && CODES.get(name)?.[code]
-  return id ? { id, args: { raw: message } } : undefined
+  return id ? { id, args: { raw } } : undefined
 }

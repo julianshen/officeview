@@ -116,6 +116,12 @@ describe('an error raised while opening a file', () => {
     expect((await load('de')).error('odd')).toBe('Diese Datei konnte nicht geöffnet werden. (odd)')
     expect((await load('en-US')).error(new Error('odd'))).toBe('odd')
   })
+  it.each([undefined, 'en-GB', 'de'])('is a text even when its message is not one (locale %s)', async (locale) => {
+    for (const [name, code] of [['PackageError', 'quota'], ['StreamSessionError', 'connect-failed']]) {
+      const said = (await load(locale))!.error({ name, code, message: { detail: 'full' } })
+      expect(typeof said, `${name} ${code}: ${JSON.stringify(said)}`).toBe('string')
+    }
+  })
   it('is worded from the id it carries, before its English message', async () => {
     const e = Object.assign(new Error('HTTP 404 while downloading the document'), { text: { id: 'errors.openDocument', args: { kind: 'chart' } } })
     expect((await load('de')).error(e)).toContain('OpenDocument-Typ (chart)')

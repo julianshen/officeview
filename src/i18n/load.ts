@@ -67,7 +67,7 @@ const loaded = (source: TextSource): Loaded => ({
   ...source,
   error(e, over) {
     const message = e instanceof Error ? e.message : String(e)
-    const ref = ownText(e) ?? codeText(e) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
+    const ref = ownText(e) ?? codeText(e, message) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
     return named({ ...source, over }, ref, message)
   },
   notices: (doc, over) => documentNotices(doc, (d) => d.text ? named({ ...source, over }, d.text, d.message) : d.message),
