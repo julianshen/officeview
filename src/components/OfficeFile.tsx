@@ -10,7 +10,7 @@ import type { ByteSource, HttpSource, Progress, ProtectionListener, ProtectionPo
 import { mergeWatermark, type WatermarkOptions } from '../core/watermark'
 import type { PackageErrorCode } from '../core/package-error'
 import { documentNotices, loadOfficeSource, type AnyDoc } from './loadOfficeSource'
-import { useLanguage } from '../i18n/react'
+import { textLoader, useLanguage } from '../i18n/react'
 import type { Loaded } from '../i18n/load'
 import type { ViewerMessages } from '../i18n/types'
 import type { MacroInfo } from '../core/macros'
@@ -133,7 +133,7 @@ export function useOfficeFile(
     }))
     // Shows a message at once, or, when the host set a language or its own text, once that text is ready.
     const worded = (show: (text?: Loaded | null) => void) => {
-      if (latest.current.locale || latest.current.messages) hold(() => (x?: Loaded | null) => { if (!cancelled) show(x) })
+      if (latest.current.locale || latest.current.messages) hold(() => (x?: Loaded | null) => { if (!cancelled) show(x ?? textLoader.english) })
       else show()
     }
     const load = (src: ByteSource | StreamSource): Promise<AnyDoc | RemoteOfficeDoc> => isStreamSource(src) ? openRemote(src) : loadLocal(src)

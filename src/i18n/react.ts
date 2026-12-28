@@ -9,8 +9,8 @@ export const TextContext = createContext<TextSource | undefined>(EN)
 /** A chunk that fails to load warns once; the viewer goes on without it. */
 export const warnChunk = (e: unknown) => console.warn('[officeview] chunk not loaded', e)
 
-/** @internal Tests stall or fail the language file through this. */
-export const textLoader = { load: () => import('./load') }
+/** @internal Tests stall or fail the language file through this. `english` words messages while a language is missing. */
+export const textLoader: { load: () => Promise<typeof import('./load')>, english?: Loaded } = { load: () => import('./load') }
 
 /**
  * Loads a language for what is `wanted`, again when either changes. `got` receives it, or null when it cannot be loaded.
@@ -25,7 +25,7 @@ export function useLanguage(waiting: unknown, wanted: unknown, locale: string | 
   }, [waiting])
   useEffect(() => {
     let live = true
-    if (wanted) void textLoader.load().then((m) => m.load(locale)).catch(warnChunk).then((x) => { if (live) got(x || null) })
+    if (wanted) void textLoader.load().then((m) => (textLoader.english = m.english, m.load(locale))).catch(warnChunk).then((x) => { if (live) got(x || null) })
     return () => { live = false }
   }, [wanted, locale])
 }

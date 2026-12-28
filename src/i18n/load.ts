@@ -59,17 +59,22 @@ function ownText(e: unknown): TextRef | undefined {
   return typeof ref?.id === 'string' && Object.keys(errors).includes(ref.id) ? ref as TextRef : undefined
 }
 
-/** Loads one language. Without a locale it is English, with no tag. */
+const loaded = (source: TextSource): Loaded => ({
+  ...source,
+  error(e, over) {
+    const message = e instanceof Error ? e.message : String(e)
+    const ref = ownText(e) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
+    return named({ ...source, over }, ref, message)
+  },
+  notices: (doc, over) => documentNotices(doc, (d) => d.text ? named({ ...source, over }, d.text, d.message) : d.message),
+})
+
+/** English, with no tag: for a viewer without a locale, or one whose language stalls or fails. */
+export const english = loaded(EN)
+
+/** Loads one language. */
 export async function load(locale?: string): Promise<Loaded> {
-  const tag = locale ? supported(locale) : undefined
-  const source: TextSource = tag ? { tag, table: await TABLES[tag](), f: fmt(tag) } : EN
-  return {
-    ...source,
-    error(e, over) {
-      const message = e instanceof Error ? e.message : String(e)
-      const ref = ownText(e) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
-      return named({ ...source, over }, ref, message)
-    },
-    notices: (doc, over) => documentNotices(doc, (d) => d.text ? named({ ...source, over }, d.text, d.message) : d.message),
-  }
+  if (!locale) return english
+  const tag = supported(locale)
+  return loaded({ tag, table: await TABLES[tag](), f: fmt(tag) })
 }

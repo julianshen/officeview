@@ -185,6 +185,33 @@ describe('a file that does not open', () => {
   })
 })
 
+describe('the host text without the language', () => {
+  const messages: ComponentProps<typeof OfficeFile>['messages'] = { 'errors.notOffice': () => 'Not one of ours', 'errors.maybeDamaged': 'Ask for a new copy' }
+  /** The language code is here, but the language itself is not. */
+  const without = (load: () => Promise<never>) => { textLoader.load = async () => ({ ...await realLoad(), load }) }
+
+  it('is used when the language cannot be loaded', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    without(() => Promise.reject(new Error('404')))
+    const ui = render(<OfficeFile data={junk} locale="de" messages={messages} />)
+    const alert = await ui.findByRole('alert')
+    expect(alert.textContent).toBe('Not one of ours')
+    expect(alert.hasAttribute('lang')).toBe(false)
+    cleanup()
+    const opened = render(<OfficeFile data={damaged()} locale="de" messages={messages} />)
+    expect(await opened.findByText('Ask for a new copy')).toBeTruthy()
+  })
+
+  it('is used after 3 seconds when the language stalls', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    without(() => new Promise(() => {}))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const ui = render(<OfficeFile data={junk} locale="de" messages={messages} />)
+    await pass(3500)
+    expect((await ui.findByRole('alert')).textContent).toBe('Not one of ours')
+  })
+})
+
 describe('load notices', () => {
   it('arrive in the language after the document, without mounting the viewer again', async () => {
     const release = held()
