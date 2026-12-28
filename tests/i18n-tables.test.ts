@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { core } from '../src/i18n/en/core'
-import { errors } from '../src/i18n/en/errors'
+import { english } from '../src/debug/marked'
 import { fmt } from '../src/i18n/fmt'
 import de from '../src/i18n/locales/de'
 import enGB from '../src/i18n/locales/en-GB'
@@ -12,6 +11,7 @@ import zhHK from '../src/i18n/locales/zh-HK'
 import zhTW from '../src/i18n/locales/zh-TW'
 import { resolveLocale } from '../src/i18n/resolve'
 import type { Fmt, ViewerMessages } from '../src/i18n/types'
+import { SAMPLES, type FnKeys } from './helpers/i18n-samples'
 
 it.each([
   ['en', 'en-US'], ['en-US', 'en-US'], ['en-PH', 'en-US'], ['en-GB', 'en-GB'], ['en-AU', 'en-GB'], ['en-NZ', 'en-GB'],
@@ -29,19 +29,6 @@ it.each([
   ['zh-Hant-HK-u-nu-hanidec', 'zh-HK'], ['de-t-en-gb', 'de'], ['x-en-gb', undefined],
 ])('%s is %s, whatever its extensions say', (tag, want) => { expect(resolveLocale(tag)).toBe(want) })
 
-type FnKeys = { [K in keyof ViewerMessages]: ViewerMessages[K] extends string ? never : K }[keyof ViewerMessages]
-/** One sample for each message with arguments. Numbers stay under 1,000, so no separator hides them. */
-const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
-  'core.page': { w: 816, h: 999 },
-  'core.tooLarge': { name: 'Data' },
-  'errors.open': { detail: 'DETAIL' },
-  'errors.notOffice': { raw: 'RAW' },
-  'errors.damaged': { raw: 'RAW' },
-  'errors.openDocument': { kind: 'spreadsheet' },
-  'errors.notOpened': { detail: 'DETAIL' },
-  'errors.download': { status: 'HTTP 404' },
-}
-const english: ViewerMessages = { ...core, ...errors }
 const TABLES: Record<string, Partial<ViewerMessages>> = { 'en-US': english, 'en-GB': enGB, 'zh-CN': zhCN, 'zh-TW': zhTW, 'zh-HK': zhHK, ja, ko, de, es }
 
 function text(table: Partial<ViewerMessages>, tag: string, key: string): string {
