@@ -1,0 +1,58 @@
+{
+  "rows": [
+    ["Id","Region","Units","Code","Mixed","Weight"],
+    [1,"West",10,"007",2,1],
+    [2,"east",30,"7","10",2],
+    [3,"East",30,"Apple",null,4],
+    [4,"West",-5,"apple",-1,8],
+    [5,"East",10,"APPLE","A",16],
+    [6,"North",0,"Banana","a",32]
+  ],
+  "sorts": [
+    {"id":"number-up","keys":[3],"order":[4,6,1,5,2,3]},
+    {"id":"number-down","keys":[-3],"order":[2,3,1,5,6,4]},
+    {"id":"folded-ties","keys":[2],"order":[2,3,5,6,1,4]},
+    {"id":"two-keys","keys":[2,3],"order":[5,2,3,6,4,1]},
+    {"id":"three-keys","keys":[2,-3,-1],"order":[3,2,5,6,1,4]},
+    {"id":"mixed-up","keys":[5],"order":[4,1,2,5,6,3]},
+    {"id":"mixed-down","keys":[-5],"order":[5,6,2,1,4,3]}
+  ],
+  "filters": [
+    {"id":"case","fields":[[2,"EAST"]],"mask":22},
+    {"id":"zero","fields":[[3,0]],"mask":32},
+    {"id":"negative","fields":[[3,-5]],"mask":8},
+    {"id":"intersection","fields":[[2,"East"],[3,10]],"mask":16},
+    {"id":"either","fields":[[2,"West","North"]],"mask":41},
+    {"id":"none","fields":[[2,"South"]],"mask":0}
+  ],
+  "lookups": [
+    {"id":"first-folded","formula":"MATCH(\"apple\",$D$2:$D$7,0)","expected":3},
+    {"id":"leading-zero","formula":"MATCH(\"007\",$D$2:$D$7,0)","expected":1},
+    {"id":"text-seven","formula":"MATCH(\"7\",$D$2:$D$7,0)","expected":2},
+    {"id":"negative-key","formula":"MATCH(-5,$C$2:$C$7,0)","expected":4},
+    {"id":"duplicate-key","formula":"MATCH(30,$C$2:$C$7,0)","expected":2},
+    {"id":"lookup-left","formula":"XLOOKUP(\"APPLE\",$D$2:$D$7,$C$2:$C$7)","expected":30},
+    {"id":"fallback","formula":"XLOOKUP(\"Pear\",$D$2:$D$7,$C$2:$C$7,-7)","expected":-7},
+    {"id":"last-position","formula":"INDEX($C$2:$C$7,6)","expected":0}
+  ],
+  "rounding": [
+    {"id":"decimal-tie","formula":"ROUND(1.005,2)","expected":1.01},
+    {"id":"negative-tie","formula":"ROUND(-2.675,2)","expected":-2.68},
+    {"id":"product-tie","formula":"ROUND(4.35*100,-1)","expected":440},
+    {"id":"addition","formula":"ROUNDUP(0.1+0.2,1)","expected":0.3},
+    {"id":"product","formula":"ROUNDDOWN(4.35*100,0)","expected":435},
+    {"id":"negative-tens","formula":"ROUNDUP(-121,-1)","expected":-130},
+    {"id":"negative-truncation","formula":"ROUNDDOWN(-129,-1)","expected":-120}
+  ],
+  "conversions": [
+    {"id":"even-tie","fn":"CInt","value":2.5,"expected":2},
+    {"id":"odd-tie","fn":"CInt","value":3.5,"expected":4},
+    {"id":"negative-even","fn":"CLng","value":-2.5,"expected":-2},
+    {"id":"negative-odd","fn":"CLng","value":-3.5,"expected":-4},
+    {"id":"int-min","fn":"CInt","value":-32768.5,"expected":-32768},
+    {"id":"int-upper","fn":"CInt","value":32767.49,"expected":32767},
+    {"id":"long-min","fn":"CLng","value":-2147483648.5,"expected":-2147483648},
+    {"id":"long-upper","fn":"CLng","value":2147483647.49,"expected":2147483647},
+    {"id":"zero-tie","fn":"CInt","value":-0.5,"expected":0}
+  ]
+}
