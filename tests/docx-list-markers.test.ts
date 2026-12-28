@@ -132,6 +132,14 @@ describe('what a list marker looks like', () => {
     expect(fonts((await open(item('字'), level(HANGING, 'decimal', 'अनुच्छेद %1'))).lines[0])).toEqual([['अनुच्छेद', 'LatinHigh'], [' 1', 'Latin']])
   })
 
+  it('keeps the fonts of the other scripts when the paragraph mark names one', async () => {
+    const mark = (fonts: string) => ({ pPr: `<w:rPr><w:rFonts ${fonts}/></w:rPr>` })
+    const latin = await open(item('字', mark('w:ascii="LatinOverride"')), level(HANGING, 'decimal', '第%1條'))
+    expect(fonts(latin.lines[0])).toEqual([['第', 'Kai'], ['1', 'LatinOverride'], ['條', 'Kai']])
+    const eastAsian = await open(item('字', mark('w:eastAsia="Ming"')), level(HANGING, 'decimal', '第%1條'))
+    expect(fonts(eastAsian.lines[0])).toEqual([['第', 'Ming'], ['1', 'Latin'], ['條', 'Ming']])
+  })
+
   it("shows Word's symbol font bullets as the characters they look like", async () => {
     const bullet = async (font: string, code: string) => (await open(item('字'), level(`${HANGING}<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:hint="default"/></w:rPr>`, 'bullet', code))).lines[0]
     expect(fonts(await bullet('Symbol', '\uf0b7'))).toEqual([['•', 'LatinHigh']])
