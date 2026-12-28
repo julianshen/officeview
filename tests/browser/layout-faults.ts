@@ -81,6 +81,14 @@ export function layoutFaults(page: Page): Promise<string[]> {
         if (b) items.push({ el, box: b, name, layer: el.closest(LAYER), scroller: scrollerOf(el, root) })
       }
       for (const el of root.querySelectorAll(CONTROL)) if (!inHeader(el) && !unseen(el)) add(el, plain(el.getBoundingClientRect()), label(el))
+      // A closed list shows only the choice made: too narrow, and two choices can look the same.
+      const ruler = document.createElement('canvas').getContext('2d')!
+      for (const el of root.querySelectorAll('select')) {
+        if (unseen(el)) continue
+        const css = getComputedStyle(el), room = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+        ruler.font = css.font
+        for (const { text } of el.options) if (ruler.measureText(text).width > room + SLACK) faults.add(`cut off: "${text}" in ${label(el)}`)
+      }
 
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let node = walk.nextNode(); node; node = walk.nextNode()) {

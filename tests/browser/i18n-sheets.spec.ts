@@ -65,7 +65,7 @@ for (const { size, use } of SCREENS) test.describe(size, () => {
     const faults: Record<string, string[]> = {}
     await open(page, lang)
     await states(page, lang, async (state) => {
-      const found = (await shortened(page)).filter((text) => text.whole).map(({ text }) => text)
+      const found = [...(await shortened(page)).filter((text) => text.whole).map(({ text }) => text), ...(await layoutFaults(page)).filter((fault) => fault.startsWith('cut off'))]
       if (found.length) faults[state] = found
     })
     expect(faults).toEqual({})
