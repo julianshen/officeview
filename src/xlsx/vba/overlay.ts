@@ -193,10 +193,15 @@ export class WorkbookSnapshot {
   reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent = false,
     additional: readonly Address[] = []) {
     const filter = this.filters.get(overlay)
-    if (filter) requireValid(dependent && target.sheet === filter.sheet && !filter.hidden.includes(target.row))
+    if (filter) requireValid(dependent && (target.sheet !== filter.sheet || !filter.hidden.includes(target.row)))
     const edited: Address[] = []
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
     const names = admittedSheetNames(this.doc), tables = this.currentTables(overlay)
+    // A table reference bypasses sheet-name lookup, and an entirely
+    // hidden column has no disclosed inputs. Verify both identities even then.
+    const dashboard = !!filter && filter.sheet !== target.sheet
+    if (dashboard && (!names?.[filter.sheet] || !names[target.sheet]))
+      throw new Error('MacroUnsupportedError (sheet reference)')
     // Match ASCII case without conflating different Unicode sheet names.
     const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
     const sheets = new Map(names?.map((name, i) => [fold(name), i]))
@@ -233,7 +238,7 @@ export class WorkbookSnapshot {
       return { first: { ...table.first, row: table.first.row + 1, col }, last: { ...table.last, col } }
     }, dependent, additional, filter)
     if (!filter && dependent && !edited.length) throw new Error('MacroUnsupportedError (no edited input)')
-    const cross = externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
+    const cross = dashboard || externalInputs.length > 0 || cells.some(c => c.cell.sheet !== target.sheet)
     const local = (cell: Address) => columnToLetters(cell.col) + (cell.row + 1)
     const address = (cell: Address) => cross
       ? "'" + names![cell.sheet].replace(/'/g, "''") + "'!" + local(cell)
@@ -290,7 +295,7 @@ export class WorkbookSnapshot {
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
       dependent, edited: compact(edited),
-      filtered: filter && { operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
+      filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
         total: filter.bottom - filter.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
       addresses: cells.map(({ cell }) => address(cell)),

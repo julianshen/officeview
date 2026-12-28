@@ -117,7 +117,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const chosen = typeof selection === 'number' ? source?.choices[selection] : undefined
   const chain = typeof selection === 'object' ? selection : undefined
   const hasEdits = useMemo(() => source && [...overlay.values()].some(cell => !source.snapshot.hasFormula(cell)), [source, overlay])
-  const canCalculate = filter ? filter.sheet === cursor.sheet : hasEdits
+  const canCalculate = !!filter || hasEdits
   const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
   function reviewChain(mode: 'chain' | 'dependent' | 'batch') {
     if (!source || busy || state.current.current) return
@@ -291,8 +291,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
             {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>Read-only inputs: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
-          {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows.
-            Hidden rows, blanks, saved text and Booleans are skipped. No VBA source is sent.
+          {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
+            {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
+            {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}
+            {' '}Hidden rows, blanks, saved text and Booleans are skipped. No VBA source is sent.
             Clearing the filter restores earlier formula values and keeps procedure edits.</p> :
           chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
@@ -313,7 +315,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       </>}
       {busy && <button type="button" onClick={() => { stop(); setBusy(false); setStatus('Cancelled.') }}>Cancel</button>}
       {filter && <>
-        <p>Filtered <bdi>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Clear the filter to show all rows, keep procedure edits and discard filtered calculations.</p>
+        <p>Filtered <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Clear the filter to show all rows, keep procedure edits and discard filtered calculations.</p>
         <button type="button" disabled={busy} onClick={clearFilter}>Clear filter</button>
       </>}
       {(overlay.size > 0 || filter) && <>

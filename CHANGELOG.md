@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Review filtered subtotals on a separate Excel dashboard and recalculate related formulas on both sheets in one confirmed action.
+
 - Filter Excel rows by numeric comparisons, blanks or nonblanks in a confirmed procedure. Combine thresholds on one field or narrow the results across several fields.
 
 - Review and recalculate visible SUBTOTAL formulas and their dependents while a procedure filter is active. Clearing the filter restores the previous formula results and keeps procedure edits.

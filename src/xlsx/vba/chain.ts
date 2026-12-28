@@ -161,7 +161,7 @@ export function planChain(
     unsupported('target coordinate')
   }
 
-  if (filter && (!dependent || filter.sheet !== target.sheet)) unsupported('filtered sheet')
+  if (filter && !dependent) unsupported('filtered sheet')
   const hidden = new Set(filter?.hidden)
   const cells: { cell: Address; ops: Op[] }[] = []
   const externalInputs: Address[] = []
@@ -192,7 +192,10 @@ export function planChain(
   function readCell(cell: Address): CellInfo | undefined {
     // Only SUBTOTAL can span a hidden row. It emits an ignored marker
     // before reaching this function, so the hidden value is never read.
-    if (filter && (cell.sheet !== filter.sheet || hidden.has(cell.row))) unsupported('filtered input')
+    // A dashboard may share row numbers with the filtered source. Limit
+    // the plan to these two tabs and apply visibility only on the source.
+    if (filter && (cell.sheet === filter.sheet ? hidden.has(cell.row) : cell.sheet !== target.sheet))
+      unsupported('filtered input')
     const k = cellKey(cell)
     if (readCache.has(k)) return readCache.get(k)
     const info = read(cell)
@@ -724,12 +727,13 @@ export function planChain(
           pushOp(ops, { kind: 'ignored' })
           continue
         }
-        const cell = { sheet, row, col: c0 }
+        const cell = { sheet: targetSheet, row, col: c0 }
         // Do not count nested subtotal results or trust formula caches.
         if (readCell(cell)?.formula !== undefined) unsupported('subtotal input')
         emitCellRef(cell, ops, depth, sheet, 'summaryRange')
       }
-      pushOp(ops, { kind: 'range', first: { sheet, row: r0, col: c0 }, last: { sheet, row: r1, col: c0 } })
+      pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
+        last: { sheet: targetSheet, row: r1, col: c0 } })
       pushOp(ops, { kind: 'subtotal', code })
     }
 
