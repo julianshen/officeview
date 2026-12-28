@@ -141,6 +141,17 @@ describe('charts on a page', () => {
     expect(await used(true)).toBeGreaterThan(await used(false) + 3 * 200)
     expect(await needs(true)).toBeGreaterThan(await needs(false))
   })
+  it('without room for facts, still waits for the pictures drawn on the charts', async () => {
+    const context = documentChartContext('desktop'), source = page(3)
+    const image = { data: new Uint8Array(8), mime: 'image/png' }
+    const collect = () => source.collect().map((placed) => ({ ...placed, chart: { ...placed.chart, userShapes: { images: [image], anchors: [] } as never } }))
+    let asked = 0
+    const clock = { after: () => { asked++; return { done: Promise.resolve(), cancel: () => {} } } }
+    context.workspace.reserve(context.workspace.limit - context.workspace.used - (await needs(true)) + 1, 'filler')
+    const made = await prepareChartPaintables(context, { ...source, collect }, { facts: true, clock: clock as never })
+    expect(asked).toBe(1)
+    expect(made.page(0).charts[0]).toMatchObject({ notice: true })
+  })
   it('without room for facts, leaves the facts and the descriptions out together', async () => {
     const context = documentChartContext('desktop')
     context.workspace.reserve(context.workspace.limit - context.workspace.used - (await needs(true)) + 1, 'filler')

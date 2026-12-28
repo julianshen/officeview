@@ -137,14 +137,19 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
       // Admission before construction: placements, one description's working set and the worst-case retention
       // (the page record, its entries and strings, the summary note and its diagnostic).
       const ask = PAGE_BYTES + RECORD_BYTES + bound * PLACED_BYTES
-        + (describe ? DESCRIPTION_WORK_BYTES + listed * (ENTRY_BYTES + MAP_BYTES + 2 * CHART_DESCRIPTION_LIMIT + (keepFacts ? CHART_FACTS_BYTES : 0)) + NOTICE_BYTES + DIAGNOSTIC_BYTES + 2 * 160 : 0)
-      if (!workspace.reserve(ask, work)) {
-        if (!describe) continue
+        + (describe ? DESCRIPTION_WORK_BYTES + listed * (ENTRY_BYTES + MAP_BYTES + 2 * CHART_DESCRIPTION_LIMIT) + NOTICE_BYTES + DIAGNOSTIC_BYTES + 2 * 160 : 0)
+      const factsAsk = keepFacts ? listed * CHART_FACTS_BYTES : 0
+      const refuse = () => {
         const reason = `Chart descriptions for this ${source.pages > 1 ? 'page' : 'document'} could not be kept in memory (${bound} ${bound === 1 ? 'chart' : 'charts'}).`
         // A charged record keeps the true total; otherwise the static notice still makes the omission readable.
         if (workspace.reserve(RECORD_BYTES, retained)) stored.set(page, { charts: REFUSED_LIST, total: bound })
         else unrecordedRefusals = true
         diagnose(page, 'chart-description-refused', reason)
+      }
+      // Without room for the facts the page lists no chart, but its pictures are still prepared.
+      const listing = workspace.reserve(ask + factsAsk, work)
+      if (!listing && !(factsAsk && workspace.reserve(ask, work))) {
+        if (describe) refuse()
         continue
       }
       const placed = source.collect(page).slice(0, bound)
@@ -155,6 +160,11 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
       if (images && workspace.reserve(PENDING_BYTES, waiting)) {
         pending.push(Promise.all(placed.filter(p => p.chart.userShapes?.images.length).map(p => chartUserShapesReady(p.chart, workspace).catch(() => {}))).then(() => true))
         pendingPages.push(page)
+      }
+      if (!listing) {
+        workspace.release(work)
+        if (total) refuse()
+        continue
       }
       const charts: PaintableChart[] = []
       let exact = RECORD_BYTES
@@ -181,7 +191,7 @@ export async function prepareChartPaintables(context: ChartDocumentContext, sour
       // Reconcile: keep the exact retained bytes (record, entries, strings, diagnostic), refund the transient rest.
       // A page that turned out to hold no chart stores no record.
       if (!total) exact -= RECORD_BYTES
-      if (exact > 0) workspace.transfer(work, retained, Math.min(exact, ask))
+      if (exact > 0) workspace.transfer(work, retained, Math.min(exact, ask + factsAsk))
       workspace.release(work)
       if (total) stored.set(page, { charts, total })
     }
