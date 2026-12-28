@@ -2549,6 +2549,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   /** Whether any sheet of a resident saved-values-only workbook has a formula outside its pivots (computed once). */
   const cachedFormulaFlagRef = useRef<boolean | undefined>(undefined)
   const cachedFormulaFlag = () => cachedFormulaFlagRef.current ??= doc.sheets.some((candidate, index) => markPagedDependentsStale(new Set(), index, candidate, pivotRectsOf(candidate.pivotTables ?? [])).size > 0)
+  /** The active paged sheet's pivot definitions as last shown, for the time its pivot display is being read again. */
+  const heldPivots = useRef<{ remote: NonNullable<typeof remote>; sheetId: string; defs: NonNullable<XlsxSheet['pivotTables']> } | null>(null)
+  const pivotDisplayPending = (sheetId: string) => {
+    if (!remote?.layout(sheetId).hasPivotDisplay) return false
+    const { state } = remote.pivotDisplay(sheetId)
+    return state === 'waiting' || state === 'loading'
+  }
   /** Installs a committed pivot change (spec §7.9): 1. the sheet's live definition; 2. its region styles rebuilt;
    * 3. the overlay on the source store (resident), which 4. bumps the store's valueGen (tiles, find, copy and the
    * geometry re-key); 5. the sheet's tiles dropped. The paged path's overlay is the worker's (Task 27). */
@@ -2559,6 +2566,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (remote) {
       const defs = [...(sheet?.pivotTables ?? [])]
       defs[commit.pivot] = commit.def
+      const held = heldPivots.current
+      if (held?.remote === remote && held.sheetId === sheetId) heldPivots.current = { ...held, defs: held.defs.map((def, index) => index === commit.pivot ? commit.def : def) }
       if (sheet) setPagedDependentNoticeSheets(current => markPagedDependentsStale(current, commit.sheetId, sheet, pivotRectsOf(defs), remote.hasFormulaCellsOutsidePivots ?? false))
       // §7.8 (Task 29): autofit once the worker's new pivot display (its styles) has arrived; the old styles now.
       const shownEntry = entries.get(sheetId)
@@ -3025,7 +3034,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const fontNotices = fontNotice(assets && assets.sheetId === activeSheetId ? assets.lease.fontDiagnostics : [])
   // Pivots on the active sheet (Task 28): load-time pivot-* diagnostics, and one notice per pivot not interactive.
   const activeIndex = sheetIds.indexOf(activeSheetId)
-  const activePivots = entry?.sheet.pivotTables
+  // A worker commit withdraws the sheet's pivot display until its new one is read. The controls stay on the definitions
+  // shown before it, with each commit's own put in (installPivot), so a used button keeps its element and its focus.
+  const displayedPivots = entry?.sheet.pivotTables
+  if (displayedPivots) heldPivots.current = remote ? { remote, sheetId: activeSheetId, defs: displayedPivots } : null
+  else if (heldPivots.current && !(heldPivots.current.remote === remote && heldPivots.current.sheetId === activeSheetId && pivotDisplayPending(activeSheetId))) heldPivots.current = null
+  const activePivots = displayedPivots ?? heldPivots.current?.defs
   const firstFieldListPivot = Math.max(0, activePivots?.findIndex(def => !def.disableFieldList) ?? 0)
   const activePivotDataCell = useMemo(() => {
     const at = selection.active

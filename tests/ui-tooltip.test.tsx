@@ -21,6 +21,12 @@ function Host({ mounted = true }: { mounted?: boolean }) {
     </div>
   )
 }
+function Toggle({ open }: { open: boolean }) {
+  const ref = useRef<HTMLButtonElement | null>(null)
+  useTooltips(ref)
+  const name = `${open ? 'Collapse' : 'Expand'} East`
+  return <button ref={ref} type="button" aria-label={name} title={name} />
+}
 const card = () => document.querySelector<HTMLElement>('[data-officeview-ui=tooltip]')
 
 beforeEach(() => vi.useFakeTimers())
@@ -47,6 +53,38 @@ describe('useTooltips', () => {
     expect(card()).toBeNull()
     expect(find.getAttribute('title')).toBe('Find in document')
     expect(find.hasAttribute('data-ov-title')).toBe(false)
+  })
+
+  it('focus on a control whose card already shows from hover keeps the card', () => {
+    const ui = render(<Host />)
+    const print = ui.getByRole('button', { name: 'Print' })
+    fireEvent.pointerOver(print, { pointerType: 'mouse' })
+    vi.advanceTimersByTime(400)
+    vi.spyOn(print, 'matches').mockReturnValue(true)
+    fireEvent.focusIn(print)
+    expect(card()!.textContent).toBe('Print')
+    expect(print.hasAttribute('title')).toBe(false)
+  })
+
+  it('a control renamed while its card shows gets a card with the new title, which is the one restored', async () => {
+    const toggle = (open: boolean) => <div data-ov-theme-root=""><Toggle open={open} /></div>
+    const ui = render(toggle(true))
+    const button = ui.getByRole('button')
+    fireEvent.pointerOver(button, { pointerType: 'mouse' })
+    vi.advanceTimersByTime(400)
+    expect(card()!.textContent).toBe('Collapse East')
+    ui.rerender(toggle(false))
+    await Promise.resolve()
+    expect([...document.querySelectorAll('[data-officeview-ui=tooltip]')].map((c) => c.textContent)).toEqual(['Expand East'])
+    expect(button.hasAttribute('title')).toBe(false)
+    fireEvent.pointerOut(button, { pointerType: 'mouse' })
+    expect(card()).toBeNull()
+    expect(button.getAttribute('title')).toBe('Expand East')
+    // The card is gone: a later rename shows none.
+    ui.rerender(toggle(true))
+    await Promise.resolve()
+    expect(card()).toBeNull()
+    expect(button.getAttribute('title')).toBe('Collapse East')
   })
 
   it('leaving before the delay shows nothing; a press, Escape and blur hide it', () => {
