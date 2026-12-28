@@ -4,6 +4,10 @@ The words the viewer's interface uses in each language. They follow Microsoft Of
 they know from Word, Excel and PowerPoint. Look here before translating a message, and add a term here before using a new
 one. No native speaker has reviewed this list yet.
 
+To check a translation, make the sheets with `bun scripts/i18n-review.ts <folder>`. There is one CSV file for each
+language, with every message in English and in translation and the place where it is read. Excel and Numbers open them.
+Send changes back by the message's key. The sheets are made from the source, so do not commit them.
+
 `en-GB` differs from `en-US` in spelling only (colour, centre, cancelled). `zh-HK` uses the `zh-TW` word unless its own
 column has one.
 

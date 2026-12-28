@@ -1,0 +1,89 @@
+/**
+ * Sheets for people who check a translation of the viewer's interface: one CSV file for each language.
+ *
+ *   bun scripts/i18n-review.ts <folder>
+ *
+ * The sheets are made from the message tables, so make new ones instead of keeping them.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { english } from '../src/debug/marked'
+import { fmt } from '../src/i18n/fmt'
+import de from '../src/i18n/locales/de'
+import enGB from '../src/i18n/locales/en-GB'
+import es from '../src/i18n/locales/es'
+import ja from '../src/i18n/locales/ja'
+import ko from '../src/i18n/locales/ko'
+import zhCN from '../src/i18n/locales/zh-CN'
+import zhHK from '../src/i18n/locales/zh-HK'
+import zhTW from '../src/i18n/locales/zh-TW'
+import type { Fmt, ViewerMessages } from '../src/i18n/types'
+import { SAMPLES, type FnKeys } from '../tests/helpers/i18n-samples'
+
+type Key = keyof ViewerMessages
+type AreaOf<K> = K extends `${infer A}.${string}` ? A : never
+
+const TABLES = { 'zh-CN': zhCN, 'zh-TW': zhTW, 'zh-HK': zhHK, ja, ko, de, es, 'en-GB': enGB } satisfies Record<string, Partial<ViewerMessages>>
+type ReviewLocale = keyof typeof TABLES
+export const LOCALES = Object.keys(TABLES) as ReviewLocale[]
+
+/** Where a reader meets the messages of each area. */
+const WHERE: Record<AreaOf<Key>, string> = {
+  core: 'Shown while a file opens, and in place of a sheet that is too large',
+  controls: 'Search, zoom, print and the Appearance card, on every kind of file',
+  paged: 'Page toolbar, status line and thumbnails',
+  stream: 'Pages streamed from a server: search, copy and print',
+  macros: 'The panel that shows the macros of a file',
+  errors: 'A file that does not open, and notices about one that does',
+}
+/** Values that read better in a sentence than the ones the tests use. */
+const VALUES = {
+  'controls.noMatches': {},
+  'controls.matchOf': { n: 2, total: 14 },
+  'errors.open': { detail: 'technical message' },
+} satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
+
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open'
+/** In English these show the technical message as it is. This is what the translations say in its place. */
+const MEANING: Record<Technical, string> = {
+  'errors.open': 'This file could not be opened. (technical message)',
+  'errors.notOffice': 'This file could not be opened. It may not be an Office file, may have a password, or may be damaged.',
+  'errors.damaged': 'This file could not be opened because it is damaged or incomplete.',
+  'errors.tooLarge': 'This file is too large or too complex to open.',
+  'errors.needsStorage': 'Opening this file needs browser storage, which is not available.',
+  'errors.storageFull': 'This file needs more browser storage than is free.',
+  'errors.sessionEnded': 'This session has ended.',
+  'errors.connectFailed': 'The document server cannot be reached.',
+  'errors.accessRefused': 'You do not have access to this document.',
+  'errors.serverBusy': 'The document server is busy. Try again shortly.',
+  'errors.streamFormat': 'The document server cannot show this kind of file.',
+}
+
+function say(table: Partial<ViewerMessages>, tag: string, key: Key): string {
+  const message = table[key] as string | ((args: unknown, f: Fmt) => string)
+  return typeof message === 'string' ? message : message({ ...SAMPLES, ...VALUES }[key as FnKeys], fmt(tag))
+}
+
+/** The rows of one language's sheet, its heading first. A partial table lists only its own messages. */
+export function rows(tag: ReviewLocale): string[][] {
+  const table: Partial<ViewerMessages> = TABLES[tag]
+  return [['Key', 'English', 'Translation', 'Where'], ...(Object.keys(table) as Key[]).map((key) =>
+    [key, MEANING[key as Technical] ?? say(english, 'en-US', key), say(table, tag, key), WHERE[key.split('.')[0] as AreaOf<Key>]])]
+}
+
+/** CSV text that Excel opens as UTF-8. */
+export function csv(table: readonly (readonly string[])[]): string {
+  const cell = (text: string) => /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  return `\uFEFF${table.map((row) => `${row.map(cell).join(',')}\r\n`).join('')}`
+}
+
+if (import.meta.main) {
+  const folder = process.argv[2]
+  if (!folder) {
+    console.error('usage: bun scripts/i18n-review.ts <folder>')
+    process.exit(1)
+  }
+  mkdirSync(folder, { recursive: true })
+  for (const tag of LOCALES) writeFileSync(join(folder, `${tag}.csv`), csv(rows(tag)))
+  console.log(`${LOCALES.length} sheets in ${resolve(folder)}`)
+}
