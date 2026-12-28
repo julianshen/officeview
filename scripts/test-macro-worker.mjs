@@ -1,3 +1,4 @@
+import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
 import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
@@ -180,6 +181,7 @@ try {
   await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)
+  await errorChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)
   await summaryChainChecks(check)

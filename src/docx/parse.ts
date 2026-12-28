@@ -8,7 +8,7 @@ import type { ChartDocumentContext } from '../charts/context'
 import { loadDocxEmbeddedFonts } from '../core/fonts/docx'
 import { sniffImageMime } from '../core/images'
 import { attrs, elementChildren, getChildren, orderedChildren, orderedElementNamespaceUri, textOf, type XmlNode } from '../core/xml'
-import { applyParagraphDefaults, authoredCategories, issueCategory, paragraphRunDefaults, readRunProperties, readTheme, styleChain, styleContext, type DocxStyleContext, type ParagraphStyleLayers } from './styles'
+import { applyParagraphDefaults, authoredCategories, hasComplexScript, issueCategory, paragraphRunDefaults, readRunProperties, readTheme, styleChain, styleContext, type DocxStyleContext, type ParagraphStyleLayers } from './styles'
 import { choiceCards, loadDrawingParts, wordDrawingSelections } from './drawing'
 import { findSvgBlip, looksLikeSvg, scanSelfContainedSvg, svgCandidate, svgStateCandidate, type ImageSelection, type SvgCandidate, type SvgVerdict } from '../core/svg'
 import { attemptedMalformedRelationshipIssue, isExhausted, malformedRelationshipAttempt, markExhausted, reserveDrawingContent } from '../drawing/content'
@@ -18,7 +18,7 @@ import { parseVmlContainer, type VmlNode } from '../drawing/vml'
 import { OFFICE_MATH_NS, equationRPr, ommlLinearText, symbolText } from './math-text'
 
 import { PAGE_BREAK } from './types'
-import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxInline, DocxMath, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
+import type { DocxBlock, DocxComment, DocxDocument, DocxDrawing, DocxInline, DocxListMarkerFormat, DocxMath, DocxDrawingShape, DocxFloating, DocxImage, DocxNote, DocxParagraph, DocxSection, DocxTable, DocxTableCell, DocxTableCellMargins, DocxTableBorders, DocxTableRow, DocxTextRun, ParagraphAlign } from './types'
 
 /** An `oMath` or `oMathPara` in the Office Math namespace (a node from a reader that does not record namespaces counts). */
 function isOfficeMath(name: string, node: XmlNode): boolean {
@@ -226,7 +226,7 @@ function parseRun(r: XmlNode, inherited?: Partial<DocxTextRun>, context?: Paragr
     const hAnsiFont = fonts.hAnsi ?? inherited?.runFonts?.hAnsi ?? theme?.fonts.get(fonts.hAnsiTheme)
     const isRtl = getChildren(rPr, 'rtl').length > 0 || getChildren(rPr, 'cs').length > 0
     const hasEaText = /(?:[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\uff00-\uffef\u4e00-\u9faf\u3400-\u4dbf\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]|[\uD840-\uD869][\uDC00-\uDFFF])/u.test(run.text)
-    const hasCsText = /[\u0590-\u05ff\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u0780-\u07bf\u08a0-\u08ff\u0900-\u097f\u0e00-\u0e7f]/u.test(run.text)
+    const hasCsText = hasComplexScript(run.text)
 
     if (fonts.hint === 'eastAsia' && eaFont) {
       run.fontFamily = eaFont
@@ -250,7 +250,29 @@ interface NumberingLevel {
   lvlText: string
   start: number
   indentLeftTwips?: number
-  hangingTwips?: number
+  /** The level's paragraph settings: its indents stand between the paragraph's style and its own. */
+  pPr?: XmlNode
+  /** The level's run settings, laid over the paragraph mark's. */
+  rPr?: XmlNode
+  /** The bullet comes from a symbol font and `lvlText` holds its Unicode likeness, so that font is not used. */
+  fromSymbolFont?: true
+  suffix?: 'space' | 'nothing'
+  align?: 'center' | 'right'
+}
+
+/**
+ * The bullets Word's own list galleries take from its symbol fonts, by their code in the font: such a code means
+ * nothing in any other font, and the font is seldom there.
+ */
+const SYMBOL_BULLETS: Record<string, Record<number, string>> = {
+  symbol: { 0xb7: '\u2022' },
+  wingdings: { 0x6c: '\u25cf', 0x6e: '\u25a0', 0x71: '\u2751', 0x75: '\u25c6', 0x76: '\u2756', 0x77: '\u25c6', 0xa7: '\u25aa', 0xa8: '\u25fb', 0xb2: '\u2727', 0xd8: '\u27a2', 0xe0: '\u2192', 0xe8: '\u2794', 0xfc: '\u2713' },
+}
+function symbolBullet(lvlText: string, rPr: XmlNode | undefined): string | undefined {
+  const fonts = attrs(getChildren(rPr, 'rFonts')[0])
+  const map = SYMBOL_BULLETS[String(fonts.hAnsi ?? fonts.ascii ?? '').toLowerCase()]
+  const code = lvlText.length === 1 ? lvlText.charCodeAt(0) : 0
+  return map?.[code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code]
 }
 
 interface NumberingState {
@@ -273,13 +295,21 @@ function parseNumbering(root: XmlNode): NumberingState {
       const la = attrs(lvl)
       const lvlText = attrs(getChildren(lvl, 'lvlText')[0]).val as string | undefined
       const startVal = attrs(getChildren(lvl, 'start')[0]).val
-      const ind = attrs(getChildren(getChildren(lvl, 'pPr')[0], 'ind')[0])
+      const pPr = getChildren(lvl, 'pPr')[0], rPr = getChildren(lvl, 'rPr')[0]
+      const ind = attrs(getChildren(pPr, 'ind')[0])
+      const numFmt = (attrs(getChildren(lvl, 'numFmt')[0]).val as string) ?? 'decimal'
+      const suffix = attrs(getChildren(lvl, 'suff')[0]).val, align = attrs(getChildren(lvl, 'lvlJc')[0]).val
+      const symbol = numFmt === 'bullet' && lvlText ? symbolBullet(lvlText, rPr) : undefined
       levels[Number(la.ilvl ?? levels.length)] = {
-        numFmt: (attrs(getChildren(lvl, 'numFmt')[0]).val as string) ?? 'decimal',
-        lvlText: lvlText ?? '%1.',
+        numFmt,
+        lvlText: symbol ?? lvlText ?? '%1.',
         start: startVal !== undefined ? parseInt(startVal, 10) || 1 : 1,
         indentLeftTwips: twips(ind.left ?? ind.start),
-        hangingTwips: twips(ind.hanging),
+        pPr,
+        rPr,
+        ...(symbol ? { fromSymbolFont: true as const } : {}),
+        ...(suffix === 'space' || suffix === 'nothing' ? { suffix } : {}),
+        ...(align === 'center' ? { align } : align === 'right' || align === 'end' ? { align: 'right' as const } : {}),
       }
     }
     abstracts.set(id, levels)
@@ -336,7 +366,7 @@ function renderLvlText(lvlText: string, counters: number[], levels: NumberingLev
  * counters. Counters live on the parse-time state so a marker is stable even
  * if layout re-runs (e.g. table chunking).
  */
-function resolveListMarker(pPr: XmlNode | undefined, state: NumberingState | undefined): { marker?: string; level?: number; indentTwips?: number } {
+function resolveListMarker(pPr: XmlNode | undefined, state: NumberingState | undefined): { marker?: string; level?: number; definition?: NumberingLevel } {
   if (!pPr || !state) return {}
   const numPr = getChildren(pPr, 'numPr')[0]
   if (!numPr) return {}
@@ -359,7 +389,23 @@ function resolveListMarker(pPr: XmlNode | undefined, state: NumberingState | und
   return {
     marker: marker || undefined,
     level,
-    indentTwips: lvl.indentLeftTwips,
+    definition: lvl,
+  }
+}
+
+/**
+ * How Word sets an item's marker: in the paragraph mark's formatting with the level's laid over it. The text of the
+ * item has no say, whatever its first run looks like (measured in Word for Mac).
+ */
+function listMarkerFormat(level: NumberingLevel, mark: Partial<DocxTextRun>, markRPr: XmlNode | undefined, theme: DocxStyleContext['theme'] | undefined): DocxListMarkerFormat {
+  const { fontFamily, runFonts, ...own } = readRunProperties(level.rPr, theme)
+  const fonts = level.fromSymbolFont ? {} : { ...(fontFamily ? { fontFamily } : {}), runFonts: { ...mark.runFonts, ...runFonts } }
+  const hint = attrs(getChildren(level.rPr, 'rFonts')[0]).hint ?? attrs(getChildren(markRPr, 'rFonts')[0]).hint
+  return {
+    run: { ...mark, ...own, ...fonts },
+    ...(hint === 'eastAsia' ? { eastAsianMarks: true as const } : {}),
+    ...(level.suffix ? { suffix: level.suffix } : {}),
+    ...(level.align ? { align: level.align } : {}),
   }
 }
 
@@ -379,10 +425,8 @@ export function parseParagraph(
   if (list.marker) {
     paragraph.listMarker = list.marker
     paragraph.listLevel = list.level
-    // numbering levels carry their own indent; it wins over the paragraph's
-    if (list.indentTwips !== undefined && paragraph.indentLeftTwips === undefined) {
-      paragraph.indentLeftTwips = list.indentTwips
-    }
+    // numbering levels carry their own indent, between the style's and the paragraph's (`applyParagraphDefaults`)
+    paragraph.indentLeftTwips = list.definition?.indentLeftTwips
   }
   if (pPr) {
     const ind = attrs(pPr['ind'] as XmlNode | undefined)
@@ -427,6 +471,7 @@ export function parseParagraph(
   const inheritedIssues: import('../drawing/text-parse').TextAppearanceIssue[] = []
   const inherited = paragraphRunDefaults(p, context?.styles, context?.tableLayers, inheritedIssues)
   paragraph.paragraphMark = { ...inherited, ...readRunProperties(getChildren(pPr, 'rPr')[0], context?.styles.theme, appearanceIssues) }
+  if (list.marker && list.definition) paragraph.listMarkerFormat = listMarkerFormat(list.definition, paragraph.paragraphMark, getChildren(pPr, 'rPr')[0], context?.styles.theme)
   const addRun = (run: FieldAwareRun) => {
     paragraph.runs.push(run)
     inline.push({ kind: 'text', run })
@@ -720,7 +765,7 @@ export function parseParagraph(
     const retained = new Set(paragraph.runs)
     paragraph.inline = inline.flatMap((item): DocxInline[] => item.kind === 'image' || retained.has(item.run) ? [item] : textless.has(item.run) ? [{ kind: 'math', run: item.run }] : [])
   }
-  applyParagraphDefaults(paragraph, p, context?.styles, context?.tableLayers)
+  applyParagraphDefaults(paragraph, p, context?.styles, context?.tableLayers, list.marker ? list.definition?.pPr : undefined)
   // A paragraph holding only a display equation is aligned by m:oMathParaPr/m:jc, else by a direct w:jc, else
   // centred, after the style cascade (which would otherwise resolve no authored alignment to start).
   const content = orderedChildren(p).filter(([name]) => name !== '#text' && name !== 'pPr')
@@ -1495,7 +1540,7 @@ async function loadCommentsPart(
   }
 }
 
-async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; expandLineBreaks?: false }> {
+async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: string; target: string }>): Promise<{ autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; defaultTabStopTwips?: number; expandLineBreaks?: false }> {
   try {
     const rel = [...docRels.values()].find(r => r.type.endsWith('/settings'))
     const defaultPath = 'word/settings.xml'
@@ -1506,7 +1551,7 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     const part = await pkg.xml(path)
     if (!part) return {}
     const autoHyphen = getChildren(part, 'autoHyphenation')[0]
-    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; expandLineBreaks?: false } = {}
+    const out: { autoHyphenation?: boolean; mathPr?: XmlNode; compatibilityMode?: number; openTypeFeatures?: false; defaultTabStopTwips?: number; expandLineBreaks?: false } = {}
     if (autoHyphen) out.autoHyphenation = !['0', 'false', 'off'].includes(attrs(autoHyphen).val as string)
     const compat = getChildren(getChildren(part, 'compat')[0], 'compatSetting').map(attrs)
       .filter(a => a.uri === 'http://schemas.microsoft.com/office/word')
@@ -1514,6 +1559,8 @@ async function loadSettings(pkg: OfficePackage, docRels: Map<string, { type: str
     if (mode !== undefined && /^\s*\d+\s*$/.test(mode)) out.compatibilityMode = Number(mode)
     const openType = compat.find(a => a.name === 'enableOpenTypeFeatures')?.val
     if (openType !== undefined && ['0', 'false', 'off'].includes(String(openType).trim())) out.openTypeFeatures = false
+    const tabStop = Number(attrs(getChildren(part, 'defaultTabStop')[0]).val)
+    if (tabStop > 0) out.defaultTabStopTwips = tabStop
     const unexpanded = getChildren(getChildren(part, 'compat')[0], 'doNotExpandShiftReturn')[0]
     if (unexpanded && !['0', 'false', 'off'].includes(attrs(unexpanded).val as string)) out.expandLineBreaks = false
     // The ordered reader records namespaces on every element, which the OMML package needs to recognise m:mathPr's children.
@@ -1719,6 +1766,7 @@ export async function parseDocx(pkg: OfficePackage, options: ParseDocxOptions = 
     autoHyphenation: settings.autoHyphenation,
     compatibilityMode: settings.compatibilityMode,
     ...(settings.openTypeFeatures === false ? { openTypeFeatures: false as const } : {}),
+    ...(settings.defaultTabStopTwips ? { defaultTabStopTwips: settings.defaultTabStopTwips } : {}),
     ...(settings.expandLineBreaks === false ? { expandLineBreaks: false as const } : {}),
     mathPr: settings.mathPr,
   }
