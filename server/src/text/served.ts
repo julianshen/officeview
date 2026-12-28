@@ -200,11 +200,12 @@ export function sanitizeSpans(served: TextSpan[]): TextSpan[] {
       } else segments.push({ start, end, members: [i] })
     }
     segments.forEach((seg, k) => {
-      // Fractional order keeps a paragraph's segments in source order among
-      // its scope (spansToLines sorts a scope's lines by order, then start).
+      // A shared scope and fractional order keep a paragraph's segments in
+      // source order (spansToLines sorts a scope's lines by order, then start);
+      // a paragraph recorded without a scope is a scope of its own.
       const fresh: LogicalTextSource = {
         text: source.text.slice(seg.start, seg.end),
-        ...(source.scope ? { scope: source.scope } : {}),
+        scope: source.scope ?? originOf(source),
         order: (source.order ?? 0) + k / (segments.length + 1),
       }
       for (const i of seg.members) {
@@ -239,6 +240,7 @@ function spanBytes(s: TextSpan): number {
   const v = s.placement?.visual
   if (v) n += 16 * (v.polygon.length + (v.clusters?.length ?? 0) + (v.bands?.length ?? 0) * 2 + (v.cells?.length ?? 0) * 4 + (v.tris?.length ?? 0) * 3)
   if (s.placement?.clip) n += 16 * s.placement.clip.length
+  n += 8 * (s.placement?.edges?.length ?? 0)
   if (s.logical) n += 8 * (s.logical.graphemeBoundaries?.length ?? 0)
   return n
 }
@@ -257,11 +259,52 @@ export function servedBytes(lines: IndexLine[]): number {
   return lines.reduce((n, line) => n + 64 + line.text.length * 2, 0) + spansBytes(lines.flatMap((l) => l.spans))
 }
 
-/** Join + sanitise + line building for one unit. */
+/** The spans of the painted lines that read against their baseline's direction (right-to-left lines). */
+function againstBaseline(spans: TextSpan[]): Set<TextSpan> {
+  const out = new Set<TextSpan>()
+  for (const line of spansToLines(spans)) {
+    const drawn = line.spans.filter((s) => s.text.length > 0)
+    const first = drawn[0], last = drawn[drawn.length - 1]
+    if (!first || !last || first === last || first.logical?.flow === 'vertical') continue
+    const m = first.placement?.transform
+    if ((last.x - first.x) * (m?.a ?? 1) + (last.y - first.y) * (m?.b ?? 0) < 0) for (const s of drawn) out.add(s)
+  }
+  return out
+}
+
+const RIGHT_TO_LEFT_LETTER = /(?=\p{L})[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
+/** A Latin word or a number: its units run left to right on a right-to-left line too. */
+const runsLeftToRight = (text: string) => /[\p{L}\p{N}]/u.test(text) && !RIGHT_TO_LEFT_LETTER.test(text)
+
+/** Left-to-right spans that are alone in their piece of a right-to-left line (`caretPast`). */
+const loneOnReversedLine = new WeakSet<TextSpan>()
+
+/** `span`, alone in its piece of a right-to-left line, with its units placed from the far end of its band unless they run left to right. */
+function onReversedLine(span: TextSpan): TextSpan {
+  const p = span.placement, n = span.text.length
+  if (!p || p.edges || p.visual) return span
+  if (runsLeftToRight(span.text)) { loneOnReversedLine.add(span); return span }
+  const edges = Array.from({ length: n * 2 }, (_, i) => p.width * (1 - Math.ceil(i / 2) / n))
+  return carry(span, { ...span, placement: { ...p, edges } })
+}
+
+/**
+ * Join + sanitise + line building for one unit. A line's direction shows in the
+ * order of its spans, so a piece of a right-to-left line left with one span (a
+ * withheld word or an inline picture splits a line) would read left to right.
+ * A right-to-left span is given unit edges; a left-to-right one keeps its units
+ * and takes the line's direction only past its ends (`caretPast`).
+ */
 export function buildServedUnit(spans: TextSpan[], runs: RunDetail[], scale = 1): ServedUnit {
   const causes = emptyCauses()
   const { served, withheld } = joinSpans(spans, runs, scale, causes)
-  const lines = spansToLines(sanitizeSpans(served))
+  const clean = sanitizeSpans(served)
+  const against = againstBaseline(spans)
+  const reversed = new Set(clean.filter((_, i) => against.has(served[i]!)))
+  const lines = spansToLines(clean).map((line) => {
+    const drawn = line.spans.filter((s) => s.text.length > 0)
+    return drawn.length === 1 && reversed.has(drawn[0]!) ? { ...line, spans: line.spans.map((s) => s === drawn[0] ? onReversedLine(s) : s) } : line
+  })
   return { lines, served: served.length, withheld, bytes: servedBytes(lines), causes }
 }
 
@@ -378,6 +421,17 @@ function joinContinued(index: TextIndex): TextIndex {
 
 const endOf = (lines: IndexLine[], unit: number): CaretPos => ({ pageIndex: unit, lineIndex: Math.max(0, lines.length - 1), charIndex: lines[lines.length - 1]?.text.length ?? 0 })
 const startOf = (unit: number): CaretPos => ({ pageIndex: unit, lineIndex: 0, charIndex: 0 })
+
+/** `hit`, for a point past an end of a left-to-right span alone in its piece of
+ * a right-to-left line: the line reaches the span's start from its far end. */
+function caretPast(line: IndexLine | undefined, hit: CaretPos, { x, y }: UnitPoint): CaretPos {
+  const span = line?.spans.find((s) => loneOnReversedLine.has(s))
+  if (!line || !span) return hit
+  const p = span.placement!, m = p.transform
+  const along = (m.d * (x - m.e) - m.c * (y - m.f)) / (m.a * m.d - m.b * m.c) - p.x
+  if (along < 0) return { ...hit, charIndex: line.text.length }
+  return along > p.width ? { ...hit, charIndex: 0 } : hit
+}
 
 // ── Bounded search (final fix, item 2) ─────────────────────────────────────
 // The library's findMatches builds every match of the index, rects included,
@@ -590,8 +644,10 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
     sel = last === undefined ? { start: startOf(0), end: startOf(0) } : { start: startOf(needed[0]!), end: endOf(units.get(last)!.lines, last) }
   } else {
     const before = r.anchor.unit !== r.focus.unit ? r.anchor.unit < r.focus.unit : r.anchor.y < r.focus.y || (r.anchor.y === r.focus.y && r.anchor.x <= r.focus.x)
-    const resolve = (p: UnitPoint, isStart: boolean): CaretPos =>
-      hitTest(index, p.unit, p.x, p.y, { strict: false }) ?? (isStart ? startOf(p.unit) : endOf(units.get(p.unit)!.lines, p.unit))
+    const resolve = (p: UnitPoint, isStart: boolean): CaretPos => {
+      const lines = units.get(p.unit)!.lines, hit = hitTest(index, p.unit, p.x, p.y, { strict: false })
+      return hit ? caretPast(lines[hit.lineIndex], hit, p) : isStart ? startOf(p.unit) : endOf(lines, p.unit)
+    }
     sel = normalizeRange(resolve(r.anchor, before), resolve(r.focus, !before))
   }
   const paragraphs = paragraphsIn(index, sel)
