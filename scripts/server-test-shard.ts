@@ -1,10 +1,10 @@
 /**
- * The server test files one CI runner runs: `bun scripts/server-test-shard.ts <shard> <count>`, one path a line,
- * relative to `server/`. `bun test --shard` deals files out by name, which put 1383 of 1788 s on one of two runners;
- * this puts each file, slowest first, on the runner with the least time so far.
+ * Runs one CI runner's share of the server tests: `bun scripts/server-test-shard.ts <shard> <count>`.
+ * `bun test --shard` deals files out by name, which put 1383 of 1788 s on one of two runners; this puts each file,
+ * slowest first, on the runner with the least time so far.
  */
+import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Seconds in CI of the files that take 15 s or more (run 52252234208, 2026-12-28). Only the balance depends on them. */
@@ -39,13 +39,12 @@ export const SECONDS: Readonly<Record<string, number>> = {
   'test/sheet-sort-corpus.test.ts': 16,
 }
 /** The mean of the other files. */
-const OTHER_SECONDS = 2
+const OTHER_SECONDS = 2.5
 
-/** Every file `bun test` finds in `server/`. */
+/** Every file `bun test` finds in the `server` folder. */
 export function serverTestFiles(server: string): string[] {
-  return readdirSync(join(server, 'test'), { recursive: true, encoding: 'utf8' })
-    .map((file) => `test/${file.replaceAll('\\', '/')}`)
-    .filter((file) => /[._](test|spec)\.[cm]?[jt]sx?$/.test(file))
+  return readdirSync(server, { recursive: true, encoding: 'utf8' })
+    .filter((file) => /[._](test|spec)\.[cm]?[jt]sx?$/i.test(file) && !file.split('/').includes('node_modules'))
     .sort()
 }
 
@@ -64,7 +63,9 @@ export function balance(files: readonly string[], count: number): string[][] {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [shard, count] = process.argv.slice(2).map(Number)
   if (!Number.isInteger(shard) || !Number.isInteger(count) || !(shard! >= 1 && shard! <= count!)) throw new Error('usage: server-test-shard.ts <shard> <count>, 1 <= shard <= count')
-  const files = balance(serverTestFiles(fileURLToPath(new URL('../server', import.meta.url))), count!)[shard! - 1]!
+  const server = fileURLToPath(new URL('../server', import.meta.url))
+  const files = balance(serverTestFiles(server), count!)[shard! - 1]!
   if (!files.length) throw new Error(`shard ${shard}/${count} has no test files`)
-  console.log(files.map((file) => `./${file}`).join('\n'))
+  console.log(`server tests ${shard}/${count}: ${files.length} files`)
+  process.exit(spawnSync('bun', ['test', ...files.map((file) => `./${file}`)], { cwd: server, stdio: 'inherit' }).status ?? 1)
 }

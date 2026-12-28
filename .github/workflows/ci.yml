@@ -139,7 +139,7 @@ jobs:
   # The stream server suite (bun test), media tests included (sandboxed ffmpeg, required).
   # Its own job since it took most of the `check` job's 25 minutes (~22 min together). Stage 4c (PR #115):
   # one runner reached the 25-minute limit (about 24 min on main after 4b), so it is split by file. bun's `--shard`
-  # left one of two runners 23 of the 30 minutes, so scripts/server-test-shard.ts splits by measured time.
+  # left one of two runners 23 of the 30 minutes of test time, so scripts/server-test-shard.ts splits by measured time.
   server:
     name: stream server tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
@@ -210,9 +210,7 @@ jobs:
           key: ${{ steps.corpus-cache.outputs.cache-primary-key }}
 
       - name: Stream server test suite (sandboxed ffmpeg, required)
-        run: |
-          files=$(bun scripts/server-test-shard.ts ${{ matrix.shard }} 3)
-          cd server && OV_MEDIA_REQUIRED=1 bun test $files
+        run: OV_MEDIA_REQUIRED=1 bun scripts/server-test-shard.ts ${{ matrix.shard }} 3
 
   # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
   # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each
