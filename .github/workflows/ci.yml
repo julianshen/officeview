@@ -212,9 +212,6 @@ jobs:
       - name: Stream server test suite (sandboxed ffmpeg, required)
         run: OV_MEDIA_REQUIRED=1 bun scripts/server-test-shard.ts ${{ matrix.shard }} 3
 
-  # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
-  # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each
-  # shard runs roughly a third of the files. Pixel-golden suites stay excluded (see the note above).
   server-cjk:
     name: Chinese, Japanese and Korean glyphs (Noto)
     runs-on: ubuntu-latest
@@ -255,6 +252,9 @@ jobs:
         env: { OV_CJK_REQUIRED: '1', LANG: en_US.UTF-8 }
         run: bun test ./test/cjk-glyphs.test.ts
 
+  # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
+  # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each
+  # shard runs roughly a third of the files. Pixel-golden suites stay excluded (see the note above).
   test:
     name: test (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest

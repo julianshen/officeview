@@ -60,6 +60,45 @@ and hourly); token counters are never reset.
 - **Fonts.** `fontpack/` (20 OFL faces, `pack.json` pins their hashes);
   Calibri/Cambria/Arial/Helvetica/Times New Roman/Courier New are painted
   with their metric-compatible pack faces. Verify: `bun scripts/stream-s1/fontpack-lock.ts`.
+  The pack has no Chinese, Japanese or Korean glyphs: see the next section.
+
+## Chinese, Japanese and Korean text
+
+Install Noto CJK where the server runs. On Debian or Ubuntu:
+
+```bash
+apt-get install -y fonts-noto-cjk
+```
+
+Without it these characters are drawn as empty boxes, unless the host has
+another font with them. The image grows by about 115 MB.
+
+- **Style.** Text in a font the server knows as a serif one (SimSun, MS Mincho,
+  PMingLiU, Batang and similar, by English or native name) is drawn in Noto
+  Serif CJK, and in a sans one in Noto Sans CJK. The named font itself is used
+  if the host has it. Latin letters do not change. The list is in
+  `src/cjk-fonts.ts`.
+- **Regional shapes.** The same character can look different in China, Taiwan,
+  Hong Kong, Japan and Korea. The first of these that names a region decides:
+  1. in PowerPoint, the language of the text run, when it is one of these;
+  2. the font named for the text;
+  3. the file's default Asian font (Word styles or theme, Excel's first font);
+  4. the server's language: `LC_ALL`, or else `LANG`;
+  5. the file's language settings.
+- **`LANG` is part of the layout fingerprint.** Set it to the language of most
+  of your readers, for example `LANG=ja_JP.UTF-8`, and keep it: after a change
+  `trace` renders older marked pages differently. `en_US.UTF-8` and `C` count
+  as the same, because neither names a region.
+- **Relaxed sessions** get such pages as images, because the font pack that the
+  browser draws with has no glyphs for them.
+- **Limits.** Word's language per run is not read, so Japanese text set in
+  Calibri in a file with no Asian default follows `LANG`. Speaker notes are
+  drawn as plain text in one font, so their regional shapes follow `LANG`. Kaiti and similar
+  brush styles are drawn as serif.
+
+Tests: `test/cjk-*.test.ts`. The one with real glyphs, `cjk-glyphs.test.ts`,
+runs only with `OV_CJK_REQUIRED=1` (CI job `server-cjk`). Results:
+`docs/validation/server-cjk-fonts.md`.
 
 ## Forensic mark (Stage 2a)
 
@@ -639,7 +678,9 @@ mode's).
 **Fonts.** The show path (layers, keyframes, Morph assets) resolves fonts
 through the pinned pack only (`showBackend`). An alias (`Calibri`, `Calibri
 Light`, `Arial`, …) pins to its pack face, and a generic to its pack family. An
-unknown family falls back to Liberation Sans, never a host face. Units, print
+unknown family falls back to Liberation Sans, never a host face. The one
+exception is Chinese, Japanese and Korean text, which the pack cannot draw: it
+uses Noto CJK from the host. Units, print
 and notes get the new `Calibri Light` alias, but still pin aliases only, so
 an unknown family there can still reach a host face. That is a follow-up.
 
