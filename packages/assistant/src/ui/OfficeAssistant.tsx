@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import type { OfficeViewerHandle } from 'officeview'
 import type { DocumentToolsLimits } from '../types'
+import { keepClear } from './clearance'
 import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
 import { createAssistantSession, type AssistantSession, type InShow, type SlideshowPrompt } from './session'
@@ -282,6 +283,14 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
     focusWasInside.current = false
     wasShown.current = shown
   }, [floating, shown, session])
+
+  const hasButton = floating && showLayer === null
+  useClientLayoutEffect(() => {
+    const root = rootRef.current
+    const button = launcherRef.current
+    if (!hasButton || !root || !button) return undefined
+    return keepClear(root, button, () => followed(root, 'data-ov-instance'))
+  }, [hasButton])
 
   const pinned = useRef(true)
   useEffect(() => {
