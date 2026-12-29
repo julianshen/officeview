@@ -20,6 +20,7 @@ import { mockViewerLayout } from '../../../tests/helpers/paged-viewer'
 import { afterTrackingFrame, withTrackingFrames } from '../../../tests/helpers/tracking-frames'
 import { FIRST_PAINT_TEST, FIRST_PAINT_WAIT } from '../../../tests/helpers/viewer-timing'
 import { createDocumentTools } from '../src/index'
+import { CONTROLS } from '../src/ui/clearance'
 import type { DocumentToolsOptions } from '../src/index'
 
 const FILLER = 'Filler line to push the text onto a second page of the document.'
@@ -64,6 +65,23 @@ async function mountDoc(props: Record<string, unknown>, ready: (container: HTMLE
 }
 
 const pagesPainted = (min: number) => (container: HTMLElement) => expect(container.querySelectorAll('canvas').length).toBeGreaterThanOrEqual(min)
+
+describe('the controls the floating button stays clear of', () => {
+  const marked = (container: HTMLElement) => [...container.querySelectorAll(CONTROLS)]
+  const inside = (container: HTMLElement, name: string) => marked(container).some((el) => el.matches(`[aria-label="${name}"]`) || el.querySelector(`[aria-label="${name}"]`))
+
+  test('a page viewer marks its dock and its zoom controls', FIRST_PAINT_TEST, async () => {
+    const { ui } = await mountDoc({ document: await foxDoc() }, pagesPainted(2))
+    await waitFor(() => expect(inside(ui.container, 'Next page')).toBe(true), FIRST_PAINT_WAIT)
+    expect(inside(ui.container, 'Zoom in')).toBe(true)
+  })
+
+  test('an interactive sheet marks its worksheet tabs and its zoom controls', FIRST_PAINT_TEST, async () => {
+    const { ui } = await mountDoc({ document: await book(), interactiveSheets: true }, (container) => expect(container.querySelector('[role=tab]')).toBeTruthy())
+    expect(marked(ui.container)).toContain(ui.container.querySelector('[role=tab]'))
+    expect(inside(ui.container, 'Zoom in')).toBe(true)
+  })
+})
 
 describe('a docx', () => {
   test('get_outline, get_text, search, show_match and go_to answer from the real controller', FIRST_PAINT_TEST, async () => {

@@ -827,3 +827,78 @@ describe('fix round 1', () => {
     expect(line.querySelector('.ov-assistant-glyph')?.textContent).toBe('✓')
   })
 })
+
+describe('clear of the viewer\'s controls', () => {
+  /** jsdom lays nothing out: elements get the box their `data-box` names, and the button follows its lift. */
+  function layout() {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('ov-assistant-floating')) return new DOMRect(0, 0, 1300, 800)
+      if (this.classList.contains('ov-assistant-launcher')) return new DOMRect(1220, 720 - liftOf(this.closest('.ov-assistant-floating')!), 64, 64)
+      const [x = 0, y = 0, w = 0, h = 0] = (this.getAttribute('data-box') ?? '').split(' ').map(Number)
+      return new DOMRect(x, y, w, h)
+    })
+  }
+  const liftOf = (root: Element) => parseFloat((root as HTMLElement).style.getPropertyValue('--ov-assistant-lift')) || 0
+  const root = () => document.querySelector<HTMLElement>('.ov-assistant-floating')!
+  const pill = <div data-testid="officeview-zoom-controls" data-box="1003 748 285 40" />
+  function Host({ chrome }: { chrome: React.ReactNode }) {
+    return (
+      <div>
+        <div data-ov-theme-root="" data-ov-instance="v" data-ov-theme="light">{chrome}</div>
+        <OfficeAssistant viewer={VIEWER.ref} agent={says('a')} />
+      </div>
+    )
+  }
+  const VIEWER = fakeViewer()
+
+  it('rises when the viewer\'s lazy chrome arrives and returns to the corner when it goes', async () => {
+    layout()
+    const { rerender } = await mount(<Host chrome={null} />)
+    expect(liftOf(root())).toBe(0)
+    rerender(<Host chrome={pill} />)
+    await waitFor(() => expect(liftOf(root())).toBe(44))
+    rerender(<Host chrome={null} />)
+    await waitFor(() => expect(liftOf(root())).toBe(0))
+  })
+
+  it('clears the controls of the viewer it is mounted in, not those of another one', async () => {
+    layout()
+    await mount(
+      <div>
+        <div data-ov-theme-root="" data-ov-instance="other"><div data-testid="officeview-zoom-controls" data-box="1003 700 285 40" /></div>
+        <div data-ov-theme-root="" data-ov-instance="mine">
+          {pill}
+          <OfficeAssistant viewer={VIEWER.ref} agent={says('a')} />
+        </div>
+      </div>,
+    )
+    expect(liftOf(root())).toBe(44)
+  })
+
+  it('does not measure again when the viewer changes something else', async () => {
+    layout()
+    const { rerender } = await mount(<Host chrome={<>{pill}<div /></>} />)
+    await waitFor(() => expect(liftOf(root())).toBe(44))
+    const measured = vi.mocked(Element.prototype.getBoundingClientRect).mock.calls.length
+    rerender(<Host chrome={<>{pill}<div><p>a cell</p></div></>} />)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(vi.mocked(Element.prototype.getBoundingClientRect).mock.calls.length).toBe(measured)
+  })
+
+  it('keeps the lift when the accent changes, and works without ResizeObserver', async () => {
+    layout()
+    vi.stubGlobal('ResizeObserver', undefined)
+    const ui = (accent: string) => (
+      <div>
+        <div data-ov-theme-root="" data-ov-instance="v">{pill}</div>
+        <OfficeAssistant viewer={VIEWER.ref} agent={says('a')} accent="custom" customAccent={accent} />
+      </div>
+    )
+    const { rerender } = await mount(ui('#112233'))
+    expect(liftOf(root())).toBe(44)
+    rerender(ui('#445566'))
+    expect(root().style.getPropertyValue('--ov-accent')).toBe('#445566')
+    expect(liftOf(root())).toBe(44)
+  })
+})

@@ -3,7 +3,8 @@
 import { GlobalFonts } from '@napi-rs/canvas'
 import { napiBackend } from '../../scripts/stream-s1/napi-backend'
 import type { CanvasBackend, CanvasLike } from '../../src/core/canvas-backend'
-import { loadPack, pinFonts, registerPack } from './fonts'
+import { cjkScripts, type CjkScript } from './cjk-fonts'
+import { loadPack, pinFonts, registerPack, resetPinned } from './fonts'
 import type { Pack } from '../../scripts/stream-s1/fontpack-lock'
 
 /** A canvas whose 2-D context view pins fonts: alias families always; with `packOnly`, every family (Task 14). */
@@ -18,6 +19,18 @@ export function pinCanvas<T extends CanvasLike>(canvas: T, pack: Pack, pin: { pa
     let view = cache.get(kind)
     if (!view) { view = pinFonts(ctx, pack, pin); cache.set(kind, view) }
     return view
+  }
+  // Resizing clears the context's state, so the view starts over with it.
+  for (const side of ['width', 'height'] as const) {
+    let owner: object | null = canvas
+    while (owner && !Object.getOwnPropertyDescriptor(owner, side)) owner = Object.getPrototypeOf(owner) as object | null
+    const own = owner && Object.getOwnPropertyDescriptor(owner, side)
+    if (!own?.get || !own.set) continue
+    Object.defineProperty(canvas, side, {
+      configurable: true, enumerable: true,
+      get: () => own.get!.call(canvas) as number,
+      set: (value: number) => { own.set!.call(canvas, value); for (const view of cache.values()) resetPinned(view) },
+    })
   }
   return canvas
 }
@@ -35,4 +48,27 @@ export function serverBackend(pack: Pack = loadPack()): CanvasBackend {
  */
 export function showBackend(backend: CanvasBackend, pack: Pack = loadPack()): CanvasBackend {
   return { ...backend, name: `${backend.name}+pack-only`, createCanvas: (w, h) => pinCanvas(backend.createCanvas(w, h), pack, { packOnly: true }) }
+}
+
+/** Two characters of each script: on a host without the script both are the same empty box. */
+const SCRIPT_PAIRS: Readonly<Record<CjkScript, readonly [string, string]>> = { han: ['直', '骨'], kana: ['あ', 'の'], hangul: ['한', '국'] }
+const scriptsDrawn = new WeakMap<CanvasBackend, Map<CjkScript, boolean>>()
+/** Whether this host has glyphs for the Chinese, Japanese and Korean characters of `text`, script by script. */
+export function drawsCjk(backend: CanvasBackend, text: string): boolean {
+  let known = scriptsDrawn.get(backend)
+  if (!known) scriptsDrawn.set(backend, known = new Map())
+  for (const script of cjkScripts(text)) {
+    let draws = known.get(script)
+    if (draws === undefined) {
+      const [a, b] = SCRIPT_PAIRS[script].map((ch) => {
+        const ctx = backend.createCanvas(40, 40).getContext('2d')!
+        ctx.font = '24px "Carlito"'
+        ctx.fillText(ch, 6, 30)
+        return Bun.hash(ctx.getImageData(0, 0, 40, 40).data)
+      })
+      known.set(script, draws = a !== b)
+    }
+    if (!draws) return false
+  }
+  return true
 }

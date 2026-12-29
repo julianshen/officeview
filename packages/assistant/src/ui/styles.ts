@@ -130,6 +130,10 @@ const PENCIL_CSS = `
  * The assistant's stylesheet. Every rule is scoped under `.ov-assistant`; colours come from the viewer's
  * `--ov-color-*` tokens on the assistant's own theme root, with the light defaults as fallbacks. Control rules use two
  * classes so they win over officeview.css's `[data-ov-theme-root] :is(button, textarea)` reset whatever the order.
+ *
+ * The floating button and popover are layered separately. The button is above the pages (up to 3 in the viewer) and below
+ * the viewer's dock (5), whose menus open into the button's corner; the popover is above all of the viewer's chrome.
+ * `--ov-assistant-lift` is how far the button is raised to clear the viewer's controls (see clearance.ts).
  */
 export const ASSISTANT_CSS = `
 .ov-assistant.ov-assistant-root {
@@ -154,7 +158,6 @@ export const ASSISTANT_CSS = `
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 20;
 }
 .ov-assistant.ov-assistant-docked {
   display: flex;
@@ -164,8 +167,9 @@ export const ASSISTANT_CSS = `
 }
 .ov-assistant .ov-assistant-launcher {
   position: absolute;
+  z-index: 4;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(16px + var(--ov-assistant-lift, 0px));
   width: 64px;
   height: 64px;
   display: inline-flex;
@@ -184,10 +188,11 @@ export const ASSISTANT_CSS = `
 }
 .ov-assistant .ov-assistant-popover {
   position: absolute;
+  z-index: 20;
   right: 16px;
-  bottom: 92px;
+  bottom: calc(92px + var(--ov-assistant-lift, 0px));
   width: min(360px, calc(100% - 32px));
-  height: min(520px, 70%);
+  height: min(520px, 70%, calc(100% - 108px - var(--ov-assistant-lift, 0px)));
   pointer-events: auto;
   border: 1px solid var(--ov-color-border, #d9d9d9);
   border-radius: var(--ov-radius-panel, 10px);

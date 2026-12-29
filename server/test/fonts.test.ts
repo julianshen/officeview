@@ -105,6 +105,16 @@ describe('pinned font pack', () => {
     expect(unitNeedsRaster({ faces: ['carlito-bold'], unpinned: [] }, [])).toBe(false)
   })
 
+  it('text no pack font can draw is not pinned', () => {
+    const use = (text: string, host = true) => facesUsed(record((ctx) => { ctx.font = '12pt Calibri'; for (const t of text.split('|')) ctx.fillText(t, 1, 20) }), pack, (t) => host && !t.includes('한'))
+    expect(use('直接')).toEqual({ faces: [], unpinned: ['12pt Calibri'] })
+    // A host that cannot draw it either leaves the text to the reader's browser.
+    expect(use('直接', false)).toEqual({ faces: ['carlito-regular'], unpinned: [] })
+    // One text it cannot draw keeps the whole page as text: an image would show that one as boxes.
+    expect(use('直接|한국')).toEqual({ faces: ['carlito-regular'], unpinned: [] })
+    expect(use('Größe')).toEqual({ faces: ['carlito-regular'], unpinned: [] })
+  })
+
   it('requiredFaces carries identity only', () => {
     const r = requiredFacesOf(['carlito-bold'], pack)
     expect(r).toEqual([{ id: 'carlito-bold', hash: pack.faces.find((f) => f.id === 'carlito-bold')!.hash96, alias: 'Calibri,Calibri Light' }])

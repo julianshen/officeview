@@ -292,9 +292,13 @@ the show then covers the assistant until it ends.
 ### Host rules
 
 - **Floating needs a positioned box.** The floating pencil sits in the bottom-right corner of the nearest positioned
-  ancestor, and the popover opens above it (`min(360px, 100% - 32px)` wide, `min(520px, 70%)` of the box tall). Wrap
-  the viewer and the assistant in a `position: relative` box. A docked assistant is a column you place; it fills its
-  container's height.
+  ancestor, and the popover opens above it (`min(360px, 100% - 32px)` wide, `min(520px, 70%)` of the box tall, less when
+  the box is short). Where the viewer has controls in that corner (its dock, zoom controls or worksheet tabs), the
+  pencil rises to just above them, and the popover with it. Wrap the viewer and the assistant in a
+  `position: relative` box. A docked assistant is a column you place; it fills its container's height.
+- **Layers.** The pencil has `z-index: 4`, so the viewer's menus and dialogs open over it, and the popover has 20. A
+  `z-index` on the assistant's `className` raises both over your own content, but the pencil then covers the viewer's
+  menus too.
 - **Pass the same `theme` to both.** The viewer sets its theme on its own root, which a sibling does not inherit. The
   assistant root is its own theme root: it takes `theme`, or copies the nearest ancestor's `data-ov-theme`, else uses
   `system`.
