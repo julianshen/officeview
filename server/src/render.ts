@@ -44,6 +44,8 @@ import type { Asset } from '../../src/stream/ops'
 import { UNIT_RASTER_DECODED_CAP } from '../../src/stream/raster'
 import { serverBackend } from './backend'
 import { facesUsed, loadPack, pinFonts } from './fonts'
+import { inDocument, readCjkDefaults } from './cjk-document'
+import { CJK_TABLE_VERSION, serverLanguage, type CjkDefaults } from './cjk-fonts'
 import { admit, projectPackage, type PolicyDiagnostic } from './policy'
 import { hiddenSlideUnits } from './policy/pptx'
 import { pptxPackageHandle } from '../../src/pptx/parse'
@@ -162,7 +164,8 @@ export interface HostOptions {
   mathFontPath?: string
 }
 
-/** §9.3 layoutFingerprint inputs: officeview + backend versions, the font set, locale, policy, and (only with `officeMath`)
+/** §9.3 layoutFingerprint inputs: officeview + backend versions, the font set, the table of Asian fonts and the server's
+ * language (which draws Asian text the file says nothing about), locale, policy, and (only with `officeMath`)
  * the math font (`omml:unavailable` when it cannot be read). `math`: the outcome the caller paints with, when it has one. */
 export function layoutFingerprint(contentPolicyId: string, options: HostOptions = {}, math?: MathFontOutcome): string {
   const pack = loadPack()
@@ -171,7 +174,8 @@ export function layoutFingerprint(contentPolicyId: string, options: HostOptions 
   h.update(`@napi-rs/canvas@${versionOf(resolve(root, 'node_modules/@napi-rs/canvas/package.json'))}\n`)
   h.update(`pack@${pack.version}:${pack.faces.map((f) => `${f.id}=${f.hash96}`).join(',')}\n`)
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
-  h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/1\n`)
+  h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/2\n`)
+  h.update(`cjk=${CJK_TABLE_VERSION};lang=${serverLanguage() ?? 'none'}\n`)
   h.update(`locale=en-US\npolicy=${contentPolicyId}\n`)
   if (options.officeMath) h.update(`omml:${(math ?? mathFontAt(options.mathFontPath ?? bundledMathFontPath())).id}\n`)
   return h.digest('hex')
@@ -183,7 +187,7 @@ export function layoutFingerprint(contentPolicyId: string, options: HostOptions 
  * original, which holds withheld content), its metadata store and the show-plan caches. `anim` (D5): the shown
  * units with timing, a transition or both.
  */
-export interface OpenDoc { key: string; docRef: string; /** The upload carries macros (a VBA project or an Excel 4.0 macro sheet), read from the original package: `visible-only` strips them before the parse. They are never run. */ macros?: true; /** With `officeMath`: the math font outcome the entry's fingerprint was computed from; every paintables build of the entry paints with it, also a deferred one. */ mathFont?: MathFontOutcome; show?: ShowDoc; /** Piece 5 (D21): the probe table, over the projected package. */ media: DocMediaTable; anim: number[]; morph: number[]; /** Piece 5 (D19): the shown units whose plan ships an audio record or a transition sound. */ mediaUnits: number[]; /** Absent until built: an XLSX entry opened first in tiles mode builds them on its first units use (R5). */ paintables?: PaintableArray; /** The single in-flight lazy build of `paintables`. */ paintablesBuild?: Promise<PaintableArray>; /** Stage 4a (R5): an XLSX entry's projected parse (engine values), retained for the paintables. Absent on an entry a tiles open created until its first units use builds it from `projectedPkg` (Part A, A2). */ parsed?: XlsxDocument; /** Part A (A2): the projected package, held only while `parsed` is unbuilt on an XLSX entry a tiles open created; the lazy engine parse reads it, and `buildParsed` (or `drop`) clears it. */ projectedPkg?: OfficePackage; /** The single in-flight build of `parsed` from `projectedPkg`. */ parsedBuild?: Promise<XlsxDocument>; /** Stage 4a (F1): the projected package's saved-values parse (`valuePolicy 'cached'`), built by a tiles-mode open; every sheet snapshot reads it, never `parsed`. */ savedParse?: XlsxDocument; /** The single in-flight build of `savedParse` for a tiles open joining a units-created entry. */ savedParseBuild?: Promise<XlsxDocument>; /** Sheet snapshots by `sheetIndex|day|timeZone`, one promise each, released on `drop`. */ snapshots?: Map<string, Promise<SheetSnapshot>>; /** Each saved-parse sheet's coverage and blanked copy, computed once (clock-free) and shared by every snapshot's view. */ servable?: Map<number, ServableSheet>; /** One bounded text-layout cache per snapshot key, shared by its tiles (a layout is a pure function of its key). */ tileLayouts?: Map<string, LayoutCache>; /** Stage 4b: the snapshot geometries at session sizes, by `snapshot key|sha256(sizes)`, at most `SIZED_GEOMETRIES` (LRU), released on `drop`. */ sizedGeometries?: Map<string, SheetGeometryResult>; /** Stage 4b: text views by `snapshot key|sha256(sizes)`, at most `TEXT_VIEWS` (LRU). */ textViews?: Map<string, TextViewEntry>; /** Stage 4b: the formatting budget every text view of the entry reserves from. */ textBudget?: FormatBudget; /** Stage 4c: `sheet-view` ports by `sheetIndex|day|timeZone`, at most `SHEET_VIEW_PORTS` (LRU). */ viewPorts?: Map<string, SheetViewEntry>; /** Stage 4c: derived views by `port key|canonical hash`, at most `DERIVED_VIEWS` (LRU). */ derivedViews?: Map<string, DerivedView>; /** Stage 4a: an XLSX entry's projected (visible) sheet names in tab order. */ sheets?: readonly string[]; units: UnitSize[]; hidden: number[]; raw: Array<{ widthPx: number; heightPx: number }>; fingerprint: string; contentPolicyId: string; diagnostics: PolicyDiagnostic[]; format: 'docx' | 'xlsx' | 'pptx'; notes?: { pkg: OfficePackage; slideParts: readonly string[] } }
+export interface OpenDoc { key: string; docRef: string; /** The file's default Asian font and language settings, in force for every layout and paint of it. */ cjk: CjkDefaults; /** The upload carries macros (a VBA project or an Excel 4.0 macro sheet), read from the original package: `visible-only` strips them before the parse. They are never run. */ macros?: true; /** With `officeMath`: the math font outcome the entry's fingerprint was computed from; every paintables build of the entry paints with it, also a deferred one. */ mathFont?: MathFontOutcome; show?: ShowDoc; /** Piece 5 (D21): the probe table, over the projected package. */ media: DocMediaTable; anim: number[]; morph: number[]; /** Piece 5 (D19): the shown units whose plan ships an audio record or a transition sound. */ mediaUnits: number[]; /** Absent until built: an XLSX entry opened first in tiles mode builds them on its first units use (R5). */ paintables?: PaintableArray; /** The single in-flight lazy build of `paintables`. */ paintablesBuild?: Promise<PaintableArray>; /** Stage 4a (R5): an XLSX entry's projected parse (engine values), retained for the paintables. Absent on an entry a tiles open created until its first units use builds it from `projectedPkg` (Part A, A2). */ parsed?: XlsxDocument; /** Part A (A2): the projected package, held only while `parsed` is unbuilt on an XLSX entry a tiles open created; the lazy engine parse reads it, and `buildParsed` (or `drop`) clears it. */ projectedPkg?: OfficePackage; /** The single in-flight build of `parsed` from `projectedPkg`. */ parsedBuild?: Promise<XlsxDocument>; /** Stage 4a (F1): the projected package's saved-values parse (`valuePolicy 'cached'`), built by a tiles-mode open; every sheet snapshot reads it, never `parsed`. */ savedParse?: XlsxDocument; /** The single in-flight build of `savedParse` for a tiles open joining a units-created entry. */ savedParseBuild?: Promise<XlsxDocument>; /** Sheet snapshots by `sheetIndex|day|timeZone`, one promise each, released on `drop`. */ snapshots?: Map<string, Promise<SheetSnapshot>>; /** Each saved-parse sheet's coverage and blanked copy, computed once (clock-free) and shared by every snapshot's view. */ servable?: Map<number, ServableSheet>; /** One bounded text-layout cache per snapshot key, shared by its tiles (a layout is a pure function of its key). */ tileLayouts?: Map<string, LayoutCache>; /** Stage 4b: the snapshot geometries at session sizes, by `snapshot key|sha256(sizes)`, at most `SIZED_GEOMETRIES` (LRU), released on `drop`. */ sizedGeometries?: Map<string, SheetGeometryResult>; /** Stage 4b: text views by `snapshot key|sha256(sizes)`, at most `TEXT_VIEWS` (LRU). */ textViews?: Map<string, TextViewEntry>; /** Stage 4b: the formatting budget every text view of the entry reserves from. */ textBudget?: FormatBudget; /** Stage 4c: `sheet-view` ports by `sheetIndex|day|timeZone`, at most `SHEET_VIEW_PORTS` (LRU). */ viewPorts?: Map<string, SheetViewEntry>; /** Stage 4c: derived views by `port key|canonical hash`, at most `DERIVED_VIEWS` (LRU). */ derivedViews?: Map<string, DerivedView>; /** Stage 4a: an XLSX entry's projected (visible) sheet names in tab order. */ sheets?: readonly string[]; units: UnitSize[]; hidden: number[]; raw: Array<{ widthPx: number; heightPx: number }>; fingerprint: string; contentPolicyId: string; diagnostics: PolicyDiagnostic[]; format: 'docx' | 'xlsx' | 'pptx'; notes?: { pkg: OfficePackage; slideParts: readonly string[] } }
 /** Piece 5 (D22): a unit's AUDIO uses (an audio node, a `p:sndTgt` sound, a transition sound) and their probed entries.
  * Video nodes are never listed. `spid`: the shape an audio node plays on (none for a sound). */
 /** Fix round 1: derived from `slideAudioUses`, the same definition as the plan's records. `identity`: what the plan's
@@ -288,6 +292,9 @@ function boundedBudget(max: number): FormatBudget {
   }
 }
 
+/** The jobs that lay out, measure or paint a document; each takes its key first. */
+const DRAWING_JOBS = ['render', 'text', 'renderTile', 'sheetSnapshot', 'sheetText', 'sheetView', 'sheetViewPrep', 'sheetLayout', 'showPlan', 'showTrack', 'showMorph', 'showMorphReference', 'notes'] as const
+
 export class DocumentHost {
   readonly backend: CanvasBackend
   private docs = new Map<string, OpenDoc>()
@@ -309,6 +316,12 @@ export class DocumentHost {
   constructor(backend = serverBackend(), servedCacheBytes?: number, options: HostOptions = {}) {
     this.backend = backend; installCanvasBackend(gateBackend(backend)); this.served = new ServedCache(servedCacheBytes)
     this.configure(options)
+    for (const job of DRAWING_JOBS) this.scopeJob(job)
+  }
+  /** Runs a job inside its document's scope, so all it lays out and paints, on any context, uses that file's defaults. */
+  private scopeJob(job: (typeof DRAWING_JOBS)[number]): void {
+    const run = this[job] as (docKey: string, ...rest: unknown[]) => unknown
+    Object.defineProperty(this, job, { configurable: true, writable: true, value: (docKey: string, ...rest: unknown[]) => inDocument(this.docs.get(docKey)?.cjk, () => run.call(this, docKey, ...rest)) })
   }
   /** Sets the host's render options (a pool worker's init sets them before its first open: the fingerprint is part of every document's key). */
   configure(options: HostOptions): void {
@@ -368,7 +381,9 @@ export class DocumentHost {
       if (!lazy) this.engineParses++
       const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
-      const paintables = lazy ? undefined : await getPaintables(parsed, this.paintOptionsWith(math))
+      // Read while the parse's own reads of these parts are cached (`dropCache` below).
+      const cjk = await readCjkDefaults(projected.pkg, admitted.format)
+      const paintables = lazy ? undefined : await inDocument(cjk, () => getPaintables(parsed, this.paintOptionsWith(math)))
       this.parses++
       if (paintables) this.paintablesBuilt++
       const raw = paintables ? paintables.map((p) => ({ widthPx: p.spec.widthPx, heightPx: p.spec.heightPx })) : xlsx!.sheets.map(staticSheetSpec)
@@ -415,7 +430,7 @@ export class DocumentHost {
           mediaUnits.length = 0
         }
       }
-      const opened = { key, docRef, ...(macros ? { macros: true as const } : {}), ...(math ? { mathFont: math } : {}), ...(paintables ? { paintables } : {}), ...(xlsx ? { ...(lazy ? { projectedPkg: projected.pkg } : { parsed: xlsx }), sheets: Object.freeze(xlsx.sheets.map((s) => s.name)) } : {}), ...(savedParse ? { savedParse } : {}), raw, hidden, anim, morph, mediaUnits, ...(notes ? { notes } : {}), ...(show ? { show } : {}), units, fingerprint, contentPolicyId: projected.contentPolicyId, diagnostics: projected.diagnostics, format: admitted.format } as Omit<OpenDoc, 'media'> as OpenDoc
+      const opened = { key, docRef, cjk, ...(macros ? { macros: true as const } : {}), ...(math ? { mathFont: math } : {}), ...(paintables ? { paintables } : {}), ...(xlsx ? { ...(lazy ? { projectedPkg: projected.pkg } : { parsed: xlsx }), sheets: Object.freeze(xlsx.sheets.map((s) => s.name)) } : {}), ...(savedParse ? { savedParse } : {}), raw, hidden, anim, morph, mediaUnits, ...(notes ? { notes } : {}), ...(show ? { show } : {}), units, fingerprint, contentPolicyId: projected.contentPolicyId, diagnostics: projected.diagnostics, format: admitted.format } as Omit<OpenDoc, 'media'> as OpenDoc
       opened.media = this.mediaTableFor(opened)
       if (show) show.media = opened.media
       doc = opened
@@ -441,7 +456,7 @@ export class DocumentHost {
     if (doc.paintables) return Promise.resolve(doc.paintables)
     // The font outcome the entry's key was made with: one read later (the font recovered or vanished) would serve output
     // under a fingerprint that does not describe it.
-    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => getPaintables(parsed, this.paintOptionsWith(doc.mathFont))).then((p) => {
+    doc.paintablesBuild ??= this.buildParsed(doc).then((parsed) => inDocument(doc.cjk, () => getPaintables(parsed, this.paintOptionsWith(doc.mathFont)))).then((p) => {
       this.paintablesBuilt++
       doc.paintablesBuild = undefined
       if (this.docs.get(doc.key) !== doc) { p.dispose(); throw new RenderRefusal('unknown-doc') }
@@ -1239,7 +1254,8 @@ export class DocumentHost {
     const backing = this.backend.createCanvas(w, h).getContext('2d') as unknown as CanvasRenderingContext2D
     const rec = createRecorder(backing, { scale, readImage: (s) => readImage(s, this.backend), partialAlphaSnapshots: 'allow', patternSources: 'snapshot' })
     // Font pinning sits OUTSIDE the recorder so recorded fonts carry pack names.
-    const ctx = pinFonts(rec.ctx, loadPack())
+    // Its backing canvas is pinned and measures in the right language; the recording keeps the painter's own `lang`.
+    const ctx = pinFonts(rec.ctx, loadPack(), { language: false })
     ctx.scale(scale, scale)
     const { painted, evidence } = observe(ctx, w, h, scale, observers)
     for (const o of observers) o.beforeUnit(painted, index)
