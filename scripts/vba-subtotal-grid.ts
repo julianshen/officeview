@@ -7,7 +7,7 @@ import { controlBook, readControlBook, type GridCell } from './vba-control-book'
 
 const manifest = readFileSync('scripts/vba-subtotal-cases.json')
 export const manifestSha256 = digest(manifest)
-if (manifestSha256 !== '733e47ad9e7fb2ff3442be4091afda35535b4ec76e41bd6a601a40df7abef27f') throw Error('unexpected controls')
+if (manifestSha256 !== '1f4ea8b36868cf21968db1540320ba8e373a74c4393527c15ce34c53d94d6c37') throw Error('unexpected controls')
 export const spec: typeof import('./vba-subtotal-cases.json') = JSON.parse(manifest.toString())
 const part = 'xl/worksheets/sheet1.xml'
 function grid() {

@@ -898,10 +898,11 @@ export class Excel implements Adapter {
         if (filtered && this.hidden(row + j)) return undefined
         const at = cell(i, j), type = v.type[at]
         // Excel may coerce a newly entered string to a number or formula.
-        // Only already-saved text is unambiguously safe to skip.
+        // Only saved text is eligible, even when counting nonblank cells.
         if (type === Kind.String && (this.flags[at - FIRST] === 4 || (this.formats[at - FIRST] & WRITTEN_TEXT)))
           s.fail('Unsupported', 'summary text', t)
-        if (type === Kind.Empty || type === Kind.String || type === Kind.Boolean) return undefined
+        if (type === Kind.Empty) return undefined
+        if (type === Kind.String || type === Kind.Boolean) return subtotal === 'counta' ? 1 : undefined
         return v.number(at, t)
       })
       return v.put(slot, Kind.Double, result, t)

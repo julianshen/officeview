@@ -281,7 +281,7 @@ export function planChain(
     ops: Op[],
     depth: number,
     containingSheet: number,
-    use: KeyUse | 'numericRange' | 'textRange' | 'summaryRange' = 'scalar',
+    use: KeyUse | 'numericRange' | 'textRange' | 'summaryRange' | 'countaRange' = 'scalar',
   ): void {
     const k = cellKey(cell)
     if (visiting.has(k)) unsupported('formula cycle')
@@ -296,7 +296,8 @@ export function planChain(
       pushOp(ops, { kind: 'ref', index: existing })
       return
     }
-    if (!info && use !== 'summaryRange') unsupported('missing input')
+    const summary = use === 'summaryRange' || use === 'countaRange'
+    if (!info && !summary) unsupported('missing input')
     // Formula precedents ignore stale cached errors because they are recomputed.
     if (info?.formula !== undefined) {
       const index = planFormulaCell(cell, info.formula, depth + 1)
@@ -305,14 +306,19 @@ export function planChain(
     }
     if (info?.error) unsupported('error input')
     if (info?.edited) directlyEdited.add(ops)
-    if (use === 'summaryRange' && info?.writtenText) unsupported('summary text')
+    if (summary && info?.writtenText) unsupported('summary text')
     const value = info ? info.value : null
-    const ignored = use === 'summaryRange' && (value === null || typeof value === 'string' || typeof value === 'boolean')
+    const label = typeof value === 'string' || typeof value === 'boolean'
+    const ignored = summary && (value === null || (use === 'summaryRange' && label))
     if (value === null && !ignored) unsupported('blank input')
     const key = use === 'lookupKey' || use === 'criterion'
     if (ignored) {
       // Position only. The contents never leave the planner.
       pushOp(ops, { kind: 'ignored' })
+    } else if (use === 'countaRange') {
+      // Send presence only. Formula inputs above must still be evaluated.
+      if (!label && !Number.isFinite(value)) unsupported('non-numeric input')
+      pushOp(ops, { kind: 'number', value: 1 })
     } else if (use === 'textRange' || (key && typeof value === 'string')) {
       if (info?.date) unsupported('date cell')
       if (typeof value !== 'string' || !isLookupText(value)) unsupported('lookup text')
@@ -714,7 +720,8 @@ export function planChain(
       const start = pos
       while (pos < len && isDigit(src[pos]!)) pos++
       const raw = src.slice(start, pos), code = Number(raw)
-      if (String(code) !== raw || !subtotalKind(code) || peek() !== ',') unsupported('subtotal code')
+      const fn = subtotalKind(code)
+      if (String(code) !== raw || !fn || peek() !== ',') unsupported('subtotal code')
       pos++
       const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
       if (peek() !== ')') unsupported('subtotal arguments')
@@ -730,7 +737,7 @@ export function planChain(
           continue
         }
         const cell = { sheet: targetSheet, row, col: c0 }
-        emitCellRef(cell, ops, depth, sheet, 'summaryRange')
+        emitCellRef(cell, ops, depth, sheet, fn === 'counta' ? 'countaRange' : 'summaryRange')
         const input = ops[ops.length - 1]
         if (input.kind === 'ref') {
           // A subtotal anywhere in this prerequisite would double count.

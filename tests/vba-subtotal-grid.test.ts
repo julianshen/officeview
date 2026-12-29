@@ -6,21 +6,34 @@ import { digest } from '../scripts/excel-precision-grid'
 import { subtotalKind } from '../src/worker/vba/wire'
 
 it('checks both families against the worksheet recording and the procedure run', async () => {
-  const read = (kind: string) => JSON.parse(readFileSync('validation/vba-native/2026-12-28/subtotal-' + kind + '.json', 'utf8'))
-  const excel = read('excel'), worker = read('worker')
+  const read = (kind: string) => JSON.parse(readFileSync('validation/vba-native/2026-12-29/subtotal-' + kind + '.json', 'utf8'))
+  const excel = read('excel'), worker = read('chain')
   expect(excel.inputSha256).toBe(digest(await subtotalBook()))
   expect(excel.manifestSha256).toBe(manifestSha256)
   expect(worker.manifestSha256).toBe(manifestSha256)
   expect(excel.values).toEqual(spec.expected)
   expect(excel.doubled).toEqual(spec.doubled)
   expect(worker.values).toEqual(excel.values)
-  const chain = read('chain')
-  expect(chain.manifestSha256).toBe(manifestSha256)
-  expect(chain.values).toEqual(excel.values)
-  expect(chain.formulas).toEqual([...excel.values, ...excel.doubled])
+  expect(worker.formulas).toEqual([...excel.values, ...excel.doubled])
   const kinds = ['average', 'count', 'max', 'min', 'sum']
-  expect(spec.codes.map(subtotalKind)).toEqual([...kinds, ...kinds])
-  for (const bad of [0,3,6,7,8,10,11,100,103,201,1.5,NaN]) expect(subtotalKind(bad)).toBeUndefined()
+  expect(spec.codes.map(subtotalKind)).toEqual([...kinds, ...kinds, 'counta', 'counta'])
+  for (const bad of [0,6,7,8,10,11,100,106,201,1.5,NaN]) expect(subtotalKind(bad)).toBeUndefined()
+})
+
+it('keeps the original ten codes and their archived results reproducible', () => {
+  const read = (part: string) => readFileSync('validation/vba-native/2026-12-28/subtotal-' + part + '.json')
+  const bytes = read('cases'), old = JSON.parse(bytes.toString())
+  expect(spec.rows).toEqual(old.rows)
+  expect(spec.hidden).toEqual(old.hidden)
+  expect(spec.codes.slice(0, 10)).toEqual(old.codes)
+  expect(spec.expected.slice(0, 10)).toEqual(old.expected)
+  expect(spec.doubled.slice(0, 10)).toEqual(old.doubled)
+  for (const part of ['excel', 'worker', 'chain']) {
+    const observation = JSON.parse(read(part).toString())
+    expect(observation.manifestSha256).toBe(digest(bytes))
+    expect(observation.values).toEqual(old.expected)
+    if (part === 'chain') expect(observation.formulas).toEqual([...old.expected, ...old.doubled])
+  }
 })
 
 it('requires the fixed filter, hidden rows and unseeded SUBTOTAL formulas', async () => {
@@ -28,7 +41,7 @@ it('requires the fixed filter, hidden rows and unseeded SUBTOTAL formulas', asyn
   const zip = await JSZip.loadAsync(input), path = 'xl/worksheets/sheet1.xml'
   expect(Object.keys(zip.files).some(file => /vba|external/i.test(file))).toBe(false)
   const xml = await zip.file(path)!.async('string')
-  expect(xml.match(/<f>SUBTOTAL/g)).toHaveLength(10)
+  expect(xml.match(/<f>SUBTOTAL/g)).toHaveLength(12)
   expect(await readSubtotals(input, false)).toEqual({ values: [], doubled: [] })
   await expect(readSubtotals(input, true)).rejects.toThrow('missing cache')
   for (const [from, to, fault] of [

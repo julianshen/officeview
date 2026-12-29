@@ -1260,7 +1260,7 @@ Sub TotalKept()
 End Sub
 ```
 
-Use 1 for average, 2 for numeric count, 4 for maximum, 5 for minimum or 9 for sum. The corresponding 101–109 codes follow the same visibility rules. See [supported inputs and limits](validation/vba-native/2026-12-28/V19.md).
+Use 1 for average, 2 for numeric count, 3 for nonblank count, 4 for maximum, 5 for minimum or 9 for sum. For example, [`SUBTOTAL(103,Data!B2:B20)`](validation/vba-native/2026-12-29/V25.md) counts visible codes including saved text, zero and False. Blank and filtered-out cells contribute nothing. The corresponding 101–109 codes follow the same visibility rules. See [supported inputs and limits](validation/vba-native/2026-12-28/V19.md).
 
 **Variable-sized batches.** A confirmed Excel procedure can measure an import, skip its header and loop over the populated rows. This example assumes a column of numeric receipts with a header at A1 and a blank column before the result.
 

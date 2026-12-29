@@ -11,15 +11,15 @@ function evidence(name: string, pin?: string) {
   assert.equal(data.manifestSha256, manifestSha256)
   return data
 }
-const dir = 'validation/vba-native/2026-12-28/subtotal-'
+const dir = 'validation/vba-native/2026-12-29/subtotal-'
 const args = process.argv.slice(2)
 const worker = args[0] === '--worker' && args[1] ? evidence(args.splice(0, 2)[1])
-  : evidence(dir + 'chain.json', '13c04a99c457b22e3624bc2a6a05be5b37326f607b53ea7776dd3b9b5f1d8980')
+  : evidence(dir + 'chain.json', '739f8c87339e009e6dbb0f471061365f7d27d777048e434a613509b208474bd1')
 assert.match(worker.workerSha256, /^[0-9a-f]{64}$/)
 assert.deepEqual(worker.values, spec.expected)
 const inputSha256 = digest(await subtotalBook())
 async function capture() {
-  if (!args.length) return evidence(dir + 'excel.json', '5ee11cdef9b49f0adfa3b2b2dc2c7b094877b95ebe7b25412b5a1428c3ade033')
+  if (!args.length) return evidence(dir + 'excel.json', '15b5fbfc98255b460f24392165180bbf0b6ebf46ee442bc3589470b4852b0bf9')
   if (args.length !== 2 || args[0] !== '--excel' || !args[1])
     throw Error('Usage: [--worker observation.json] [--excel new.json]')
   if (existsSync(args[1])) throw Error('Choose an unused capture path')

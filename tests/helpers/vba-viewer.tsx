@@ -176,8 +176,25 @@ const lineTotals = buildVbaCase({
     'Sub SelectLines()', 'Range("A2").Value2 = 2', 'Range("A1:C4").AutoFilter 1, "<500"', 'End Sub',
   ].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals]).then(async files => {
+const orderCounts = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'CountOrders', target: { button: 'Count orders' },
+  input: { A1: 'Region', B1: 'Code', A2: 'East', B2: 'SKU-7', A3: 'West', B3: 'Hidden',
+    A4: 'East', B4: false, A5: 'East', B5: 0, A6: 'East' },
+  formulas: {},
+  lines: {
+    name: 'Dashboard', input: { A1: -1, B1: -2, C1: -3 },
+    formulas: { B1: 'SUBTOTAL(103,Data!B2:B6)', C1: 'SUBTOTAL(102,Data!B2:B6)' },
+    outputs: ['A1', 'B1', 'C1'], expected: { A1: 3, B1: 3, C1: 1 },
+  },
+  source: [
+    'Sub CountOrders()', 'Range("A1:B6").AutoFilter 1, "East"',
+    'Worksheets("Dashboard").Range("A1").Value2 = WorksheetFunction.Subtotal(3, Range("B2:B6"))',
+    'End Sub',
+  ].join('\r\n'),
+})
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

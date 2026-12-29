@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Count nonblank visible cells with SUBTOTAL codes 3 and 103 in procedures and reviewed worksheet formulas.
+
 - Recalculate visible line formulas with filtered subtotals and publish the reviewed inputs and dashboard results together.
 
 - Compare seven OfficeView filters and their dashboard totals with rows selected by Excel for Mac in a macro-free workbook.
