@@ -3,6 +3,7 @@
 import { GlobalFonts } from '@napi-rs/canvas'
 import { napiBackend } from '../../scripts/stream-s1/napi-backend'
 import type { CanvasBackend, CanvasLike } from '../../src/core/canvas-backend'
+import { cjkScripts, type CjkScript } from './cjk-fonts'
 import { loadPack, pinFonts, registerPack, resetPinned } from './fonts'
 import type { Pack } from '../../scripts/stream-s1/fontpack-lock'
 
@@ -49,19 +50,25 @@ export function showBackend(backend: CanvasBackend, pack: Pack = loadPack()): Ca
   return { ...backend, name: `${backend.name}+pack-only`, createCanvas: (w, h) => pinCanvas(backend.createCanvas(w, h), pack, { packOnly: true }) }
 }
 
-const cjkBackends = new WeakMap<CanvasBackend, boolean>()
-/** Whether this host has glyphs for Chinese, Japanese and Korean text: without them every character is the same empty box. */
-export function drawsCjk(backend: CanvasBackend): boolean {
-  let draws = cjkBackends.get(backend)
-  if (draws === undefined) {
-    const pictures = [...'直骨あ한'].map((ch) => {
-      const ctx = backend.createCanvas(40, 40).getContext('2d')!
-      ctx.font = '24px "Carlito"'
-      ctx.fillText(ch, 6, 30)
-      return Bun.hash(ctx.getImageData(0, 0, 40, 40).data)
-    })
-    draws = new Set(pictures).size === pictures.length
-    cjkBackends.set(backend, draws)
+/** Two characters of each script: on a host without the script both are the same empty box. */
+const SCRIPT_PAIRS: Readonly<Record<CjkScript, readonly [string, string]>> = { han: ['直', '骨'], kana: ['あ', 'の'], hangul: ['한', '국'] }
+const scriptsDrawn = new WeakMap<CanvasBackend, Map<CjkScript, boolean>>()
+/** Whether this host has glyphs for the Chinese, Japanese and Korean characters of `text`, script by script. */
+export function drawsCjk(backend: CanvasBackend, text: string): boolean {
+  let known = scriptsDrawn.get(backend)
+  if (!known) scriptsDrawn.set(backend, known = new Map())
+  for (const script of cjkScripts(text)) {
+    let draws = known.get(script)
+    if (draws === undefined) {
+      const [a, b] = SCRIPT_PAIRS[script].map((ch) => {
+        const ctx = backend.createCanvas(40, 40).getContext('2d')!
+        ctx.font = '24px "Carlito"'
+        ctx.fillText(ch, 6, 30)
+        return Bun.hash(ctx.getImageData(0, 0, 40, 40).data)
+      })
+      known.set(script, draws = a !== b)
+    }
+    if (!draws) return false
   }
-  return draws
+  return true
 }

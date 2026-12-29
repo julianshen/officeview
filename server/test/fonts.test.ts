@@ -106,10 +106,12 @@ describe('pinned font pack', () => {
   })
 
   it('text no pack font can draw is not pinned', () => {
-    const use = (text: string, host = true) => facesUsed(record((ctx) => { ctx.font = '12pt Calibri'; ctx.fillText(text, 1, 20) }), pack, host)
+    const use = (text: string, host = true) => facesUsed(record((ctx) => { ctx.font = '12pt Calibri'; for (const t of text.split('|')) ctx.fillText(t, 1, 20) }), pack, (t) => host && !t.includes('한'))
     expect(use('直接')).toEqual({ faces: [], unpinned: ['12pt Calibri'] })
     // A host that cannot draw it either leaves the text to the reader's browser.
     expect(use('直接', false)).toEqual({ faces: ['carlito-regular'], unpinned: [] })
+    // One text it cannot draw keeps the whole page as text: an image would show that one as boxes.
+    expect(use('直接|한국')).toEqual({ faces: ['carlito-regular'], unpinned: [] })
     expect(use('Größe')).toEqual({ faces: ['carlito-regular'], unpinned: [] })
   })
 

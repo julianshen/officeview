@@ -67,21 +67,24 @@ export interface FaceUse { faces: string[]; unpinned: string[] }
 
 /** Face ids every GLYPH_RUN in `ops` paints with, and the font strings that
  * resolve to no pack face, or set Chinese, Japanese or Korean text, which no
- * pack face has (those make the unit not command-eligible). `hostCjk: false`:
- * this server cannot draw that text either, so the reader's browser should. */
-export function facesUsed(ops: Uint8Array, pack = loadPack(), hostCjk = true): FaceUse {
+ * pack face has (those make the unit not command-eligible). When
+ * `hostDraws` says the server lacks glyphs for any of it too, that text counts
+ * by its font alone: the reader's browser should draw it. */
+export function facesUsed(ops: Uint8Array, pack = loadPack(), hostDraws: (text: string) => boolean = () => true): FaceUse {
   const faces = new Set<string>(), unpinned = new Set<string>()
-  const stack: string[] = []
-  let font = '10px sans-serif'
+  const stack: string[] = [], asian = new Set<string>()
+  let font = '10px sans-serif', drawable = true
+  const count = (f: string) => { const face = faceFor(f, pack); if (face) faces.add(face.id); else unpinned.add(f) }
   for (const op of new OpReader(ops)) {
     if (op.code === Opcode.STATE_PUSH) stack.push(font)
     else if (op.code === Opcode.STATE_POP) font = stack.pop() ?? font
     else if (op.code === Opcode.STATE_SETUP && op.fields.font !== undefined) font = op.fields.font
     else if (op.code === Opcode.GLYPH_RUN) {
-      const face = hostCjk && needsCjkFont(op.text) ? undefined : faceFor(font, pack)
-      if (face) faces.add(face.id); else unpinned.add(font)
+      if (needsCjkFont(op.text)) { asian.add(font); drawable &&= hostDraws(op.text) }
+      else count(font)
     }
   }
+  for (const f of asian) if (drawable) unpinned.add(f); else count(f)
   return { faces: [...faces].sort(), unpinned: [...unpinned].sort() }
 }
 

@@ -92,8 +92,9 @@ another font with them. The image grows by about 115 MB.
   Installing or removing Noto also changes how such pages render, and the
   fingerprint does not show it.
 - **Relaxed sessions** get such pages as images, because the font pack that the
-  browser draws with has no glyphs for them. On a server that has none either,
-  text in a font of the pack, such as Calibri, is still sent, and the browser
+  browser draws with has no glyphs for them. On a server that lacks some of them
+  too (Chinese, Japanese kana and Korean are checked separately), text in a
+  font of the pack, such as Calibri, is still sent, and the browser
   draws it with the reader's own fonts; text in a named Asian font is an image
   either way. A viewer's mark with Asian characters makes every page an image.
 - **Limits.** Word's language per run is not read, so Japanese text set in

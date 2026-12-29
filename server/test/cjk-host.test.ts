@@ -131,7 +131,11 @@ it('a relaxed session gets an image of a page the font pack cannot draw', async 
     return canvas
   } })
   const glyphs = drawing((ch) => String.fromCharCode(65 + ch.charCodeAt(0) % 25)), boxes = drawing(() => 'O')
-  expect([drawsCjk(boxes), drawsCjk(glyphs)]).toEqual([false, true])
+  const noKorean = drawing((ch) => /\p{sc=Hangul}/u.test(ch) ? 'O' : String.fromCharCode(65 + ch.charCodeAt(0) % 25))
+  const drawn = (backend: typeof real) => ['直接', 'テスト', '한국어', '직접 直接', 'Direct'].map((text) => drawsCjk(backend, text))
+  expect(drawn(glyphs)).toEqual([true, true, true, true, true])
+  expect(drawn(boxes)).toEqual([false, false, false, false, true])
+  expect(drawn(noKorean)).toEqual([true, true, false, false, true])
   const sent = async (text: string, host = new DocumentHost(glyphs)) => {
     const { docKey } = await host.open(text, await cjkDocx({ lines: calibri(text) }), 'visible-only')
     const r = host.render(docKey, { ...unit, projection: 'commands' })
@@ -141,6 +145,8 @@ it('a relaxed session gets an image of a page the font pack cannot draw', async 
   expect(await sent('直接')).toEqual(['raster', 'face-missing'])
   expect(await sent('Direct')).toEqual(['commands'])
   expect(await sent('直接', new DocumentHost(boxes))).toEqual(['commands'])
+  expect(await sent('直接', new DocumentHost(noKorean))).toEqual(['raster', 'face-missing'])
+  expect(await sent('한국어', new DocumentHost(noKorean))).toEqual(['commands'])
 })
 
 describe('the layout fingerprint', () => {

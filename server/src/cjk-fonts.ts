@@ -78,3 +78,11 @@ export function needsCjkFont(text: string): boolean {
   for (const ch of text) if (isEastAsianScript(ch.codePointAt(0)!)) return true
   return false
 }
+
+export type CjkScript = 'han' | 'kana' | 'hangul'
+/** The scripts of the characters `needsCjkFont` finds; shared punctuation and full-width forms count as Chinese. */
+export function cjkScripts(text: string): Set<CjkScript> {
+  const scripts = new Set<CjkScript>()
+  for (const ch of text) if (isEastAsianScript(ch.codePointAt(0)!)) scripts.add(/\p{sc=Hangul}/u.test(ch) ? 'hangul' : /[\p{sc=Hiragana}\p{sc=Katakana}]/u.test(ch) ? 'kana' : 'han')
+  return scripts
+}

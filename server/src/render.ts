@@ -915,7 +915,7 @@ export class DocumentHost {
     if (job.projection === 'commands') {
       const cmd = this.recordCommands(paintable, job.unitIndex, w, h, job.scale, page, mark, observers)
       if (cmd.ok) {
-        const use = facesUsed(cmd.ops, loadPack(), drawsCjk(this.backend))
+        const use = facesUsed(cmd.ops, loadPack(), (text) => drawsCjk(this.backend, text))
         if (use.unpinned.length === 0 && !use.faces.some((f) => job.missingFaces?.includes(f))) return { kind: 'commands', w, h, ops: cmd.ops, opCount: cmd.opCount, assets: cmd.assets, faces: use.faces, evidence: cmd.evidence }
         return { ...this.raster(paintable, job.unitIndex, w, h, job.scale, page, mark, observers), fallback: 'face-missing' }
       }
