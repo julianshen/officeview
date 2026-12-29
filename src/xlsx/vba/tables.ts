@@ -1,6 +1,6 @@
 import {
   attrs, getChildren, hasQualifiedAttribute, orderedAttributeNamespaceUri, orderedChildren,
-  orderedElementNamespaceUri, parseXmlOrdered, xmlRoot, type XmlNode,
+  orderedElementNamespaceUri, parseXmlOrdered, textOf, xmlRoot, type XmlNode,
 } from '../../core/xml'
 import type { OfficePackage } from '../../core/zip'
 import { isTableColumn, isTableName } from '../../worker/vba/wire'
@@ -8,7 +8,16 @@ import type { XlsxDocument } from '../types'
 import { columnToLetters, isValidCoordinate } from '../view/coordinates'
 import type { NamedRange } from './namedRanges'
 
-export interface StaticTable extends NamedRange { columns: readonly string[] }
+interface Product {
+  col: number
+  left: number
+  right: number
+  formula: string
+}
+export interface StaticTable extends NamedRange {
+  columns: readonly string[]
+  products: readonly Readonly<Product>[]
+}
 const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const spreadsheet = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const packageRels = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -19,6 +28,44 @@ function elements(node: XmlNode, uri: string, allowed: string[]) {
   return orderedChildren(node).every(([tag, child]) => tag === '#text'
     ? !String(child['#text']).trim()
     : allowed.includes(tag) && orderedElementNamespaceUri(child) === uri)
+}
+
+// A calculated column is a product of two plain same-row fields. Resolve
+// identifiers to column offsets here. No workbook text becomes executable.
+function product(formula: string, col: number, table: string, titles: string[]) {
+  if (formula.length > 320) return
+  const parts = formula.split('*')
+  if (parts.length !== 2) return
+  const [left, right] = parts.map(part => {
+    const m = /^([a-z_][a-z0-9_]*)?\[(?:@([a-z0-9_ ]+)|\[#This Row\],\[([a-z0-9_ ]+)\])\]$/i.exec(part.trim())
+    if (!m || (m[1] && m[1].toUpperCase() !== table.toUpperCase())) return -1
+    return titles.findIndex(name => name.toUpperCase() === (m[2] ?? m[3]).toUpperCase())
+  })
+  if (left >= 0 && right >= 0) return Object.freeze({ col, left, right, formula })
+}
+
+function formulaText(node: XmlNode) {
+  if (orderedElementNamespaceUri(node) !== spreadsheet || Object.keys(attrs(node)).length ||
+      orderedChildren(node).some(([tag]) => tag !== '#text')) return
+  return textOf(node)
+}
+
+// Check the original body markup, including hidden rows and formula
+// exceptions. The ordinary reader alone would take the first of two f tags.
+function bodyFormulas(root: XmlNode) {
+  const data = getChildren(root, 'sheetData')
+  if (data.length !== 1 || orderedElementNamespaceUri(data[0]) !== spreadsheet) throw Error('table data')
+  const formulas = new Map<string, string>()
+  for (const row of getChildren(data[0], 'row')) {
+    if (orderedElementNamespaceUri(row) !== spreadsheet) throw Error('table row')
+    for (const cell of getChildren(row, 'c')) {
+      const ref = attrs(cell).r, nodes = getChildren(cell, 'f')
+      if (orderedElementNamespaceUri(cell) !== spreadsheet || hasQualifiedAttribute(cell, 'r') ||
+          !ref || formulas.has(ref) || formulas.size >= 10000) throw Error('table cell')
+      formulas.set(ref, nodes.length === 1 ? formulaText(nodes[0]) ?? '' : '')
+    }
+  }
+  return formulas
 }
 
 // The viewing model tolerates aliases, missing metadata and normalized
@@ -57,6 +104,7 @@ export async function readTables(doc: XlsxDocument, pkg: OfficePackage, types: X
           (TargetMode ?? 'Internal') !== 'Internal' || !/^(?:\.\.\/|\/xl\/)tables\/[\w.-]+\.xml$/.test(Target)) return []
       targets.set(Id, Target.replace(/^(?:\.\.|\/xl)\//, 'xl/'))
     }
+    let bodies: Map<string, string> | undefined
     const groups = getChildren(root, 'tableParts'), parts = getChildren(groups[0], 'tablePart')
     if (groups.length !== 1 || orderedElementNamespaceUri(groups[0]) !== spreadsheet ||
         !elements(groups[0], spreadsheet, ['tablePart']) || parts.length !== ws.tables.length ||
@@ -95,12 +143,27 @@ export async function readTables(doc: XlsxDocument, pkg: OfficePackage, types: X
       for (const field of fields) {
         const { name, id } = attrs(field)
         if (!positiveId(id) || fieldIds.has(id) || !name || !isTableColumn(name) || attrs(field).queryTableFieldId !== undefined ||
-            hasQualifiedAttribute(field, 'id') || hasQualifiedAttribute(field, 'name') || !elements(field, spreadsheet, [])) return []
+            hasQualifiedAttribute(field, 'id') || hasQualifiedAttribute(field, 'name') || !elements(field, spreadsheet, ['calculatedColumnFormula'])) return []
         fieldIds.add(id)
         titles.push(name)
       }
       if (new Set(titles.map(t => t.toUpperCase())).size !== cols) return []
-      tables.push(Object.freeze({ name, first: Object.freeze(first), last: Object.freeze(last), columns: Object.freeze(titles) }))
+      const products: Readonly<Product>[] = []
+      for (const [index, field] of fields.entries()) {
+        const nodes = getChildren(field, 'calculatedColumnFormula')
+        if (!nodes.length) continue
+        const source = nodes.length === 1 && formulaText(nodes[0])
+        const item = source && product(source, index, name, titles)
+        if (!item || rows > 10000) return []
+        bodies ??= bodyFormulas(root)
+        const letter = columnToLetters(col + index)
+        for (let r = row + 1; r <= last.row; r++)
+          if (bodies.get(letter + (r + 1)) !== item.formula) return []
+        products.push(item)
+      }
+      if (products.some(p => products.some(q => p.left === q.col || p.right === q.col))) return []
+      tables.push(Object.freeze({ name, first: Object.freeze(first), last: Object.freeze(last),
+        columns: Object.freeze(titles), products: Object.freeze(products) }))
     }
   }
   return tables.length === doc.tables?.length ? Object.freeze(tables) : []
