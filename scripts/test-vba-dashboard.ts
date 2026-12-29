@@ -13,8 +13,10 @@ function evidence(name: string, pin?: string) {
   return data
 }
 const args = process.argv.slice(2)
+const original = evidence(dir + 'worker.json', 'e87e1394716d3a8a8d390fcc6145581f8a574f574cf32f95ef31cdefd6a1fc44')
+assert.equal(original.cases.length, spec.cases.length)
 const worker = args[0] === '--worker' && args[1] ? evidence(args.splice(0, 2)[1])
-  : evidence(dir + 'worker.json', 'e87e1394716d3a8a8d390fcc6145581f8a574f574cf32f95ef31cdefd6a1fc44')
+  : evidence(dir + 'calculated.json', '7ca2c058700993ac093e61a4fce37ac130a12df76edf300d1323a95b867e827a')
 assert.match(worker.workerSha256, /^[0-9a-f]{64}$/)
 assert.equal(worker.cases.length, spec.cases.length)
 const input = await dashboardBook()
@@ -41,7 +43,11 @@ for (const [i, { sheet, visible }] of spec.cases.entries()) {
   assert.deepEqual(native.products, products)
   assert.equal(native.results.length, 7)
   assert.equal(native.results[6], visible.reduce((sum, r) => sum + products[r - 2], 0))
-  assert.deepEqual(worker.cases[i], { sheet, visible, results: native.results.slice(0, 6) })
+  assert.deepEqual(original.cases[i], { sheet, visible, results: native.results.slice(0, 6) })
+  assert.deepEqual(worker.cases[i], {
+    sheet, visible, results: native.results, products: visible.map(row => native.products[row - 2]),
+  })
 }
 console.log(JSON.stringify({ excel: saved.excel, browser: worker.browser, filters: saved.cases.length,
-  dashboardResults: saved.cases.length * 6, nativeVba: 'pending' }))
+  dashboardResults: saved.cases.length * 7, visibleProducts: spec.cases.reduce((n, c) => n + c.visible.length, 0),
+  nativeVba: 'pending' }))

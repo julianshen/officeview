@@ -100,8 +100,14 @@ export async function subtotalChainChecks(check) {
   await run([op(1)], 'MacroUnsupportedError (chain operands')
   for (const operands of [[num(1)], [[11,'x']], pack([[11,'x']]), [num(1),num(2),[8,1,2]]])
     await run([...operands,op(9)], 'MacroUnsupportedError (subtotal operands')
-  await check('', 'MacroUnsupportedError (subtotal input', { dependent: true,
-    chain: [[num(1),num(0),[6]], [...pack([ref(0)]), op(9)]] })
+  const subtotal = i => [...pack([ref(i), ignored, num(2)]), op(109)]
+  await check('', [6,8], { dependent: true, chain: [[num(2),num(3),[5]], subtotal(0)] })
+  await check('', 'MacroRuntimeError (division by zero', { dependent: true,
+    chain: [[num(1),num(0),[6]], subtotal(0)] })
+  // Reject both direct and transitive nesting before the first division runs.
+  const bad = [[num(1),num(0),[6]], subtotal(0)]
+  for (const tail of [[subtotal(1)], [[ref(1),num(2),[5]], subtotal(2)]])
+    await check('', 'MacroUnsupportedError (subtotal input', { dependent: true, chain: [...bad, ...tail] })
   await check('Function Id() As Double\nEnd Function', 'MacroUnsupportedError (subtotal mode', { chain: [chain[0]] })
   await run([...pack(Array(1024).fill(num(1))), op(109)], [1024])
   await run([...pack(Array(1025).fill(ignored)), op(109)], 'MacroLimitError (range elements')

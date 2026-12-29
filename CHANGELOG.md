@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Recalculate visible line formulas with filtered subtotals and publish the reviewed inputs and dashboard results together.
+
 - Compare seven OfficeView filters and their dashboard totals with rows selected by Excel for Mac in a macro-free workbook.
 
 - Review filtered subtotals on a separate Excel dashboard and recalculate related formulas on both sheets in one confirmed action.

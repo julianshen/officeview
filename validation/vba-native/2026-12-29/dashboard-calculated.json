@@ -1,0 +1,157 @@
+{
+  "browser": "159.0.8154.113",
+  "workerSha256": "41b9b8e89a2e02141bf1fa0fd50716d1144563aadc457c874436eade839990d2",
+  "manifestSha256": "6264207349cd21018269492c9f3da99d023366c9251d0a2f97447c3ca12e9d47",
+  "cases": [
+    {
+      "sheet": "Data",
+      "visible": [
+        3,
+        4,
+        5,
+        6
+      ],
+      "results": [
+        30,
+        30,
+        4,
+        16,
+        2,
+        60,
+        70
+      ],
+      "products": [
+        6,
+        8,
+        40,
+        16
+      ]
+    },
+    {
+      "sheet": "Between",
+      "visible": [
+        3,
+        4,
+        5
+      ],
+      "results": [
+        14,
+        14,
+        3,
+        8,
+        2,
+        28,
+        54
+      ],
+      "products": [
+        6,
+        8,
+        40
+      ]
+    },
+    {
+      "sheet": "Unpaid",
+      "visible": [
+        2,
+        3,
+        5,
+        8
+      ],
+      "results": [
+        75,
+        75,
+        4,
+        64,
+        1,
+        150,
+        242
+      ],
+      "products": [
+        4,
+        6,
+        40,
+        192
+      ]
+    },
+    {
+      "sheet": "Present",
+      "visible": [
+        4,
+        6,
+        7
+      ],
+      "results": [
+        52,
+        52,
+        3,
+        32,
+        4,
+        104,
+        88
+      ],
+      "products": [
+        8,
+        16,
+        64
+      ]
+    },
+    {
+      "sheet": "Combined",
+      "visible": [
+        3,
+        5
+      ],
+      "results": [
+        10,
+        10,
+        2,
+        8,
+        2,
+        20,
+        46
+      ],
+      "products": [
+        6,
+        40
+      ]
+    },
+    {
+      "sheet": "Outside",
+      "visible": [
+        6,
+        8
+      ],
+      "results": [
+        80,
+        80,
+        2,
+        64,
+        16,
+        160,
+        208
+      ],
+      "products": [
+        16,
+        192
+      ]
+    },
+    {
+      "sheet": "Missing",
+      "visible": [
+        7
+      ],
+      "results": [
+        32,
+        32,
+        1,
+        32,
+        32,
+        64,
+        64
+      ],
+      "products": [
+        64
+      ]
+    }
+  ]
+}

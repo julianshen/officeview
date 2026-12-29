@@ -45,11 +45,35 @@ it.each(['B1:B4','B2:B3','C2:C4','A2:B4','Other!B2:B4','B2:B4,A2:A4','B2:B4+1','
 it('blocks alternative reads of hidden cells and disallows nested formula caches', () => {
   for (const suffix of ['+B3','+SUM(B2:B4)','+COUNT(B2:B4)','+Other!A1'])
     expect(() => plan(total + suffix)).toThrow('filtered input')
-  for (const formula of ['1+2', total]) expect(() => plan(total, { B2: { value: 2, formula } })).toThrow('subtotal input')
+  expect(() => plan(total, { B2: { value: 2, formula: total } })).toThrow('formula cycle')
   expect(() => plan(total, { B2: { value: '2', writtenText: true } })).toThrow('summary text')
   expect(() => plan(total, { B2: { value: 8, date: true } })).toThrow('date cell')
   expect(() => plan(total, { B2: { value: null, error: true } })).toThrow('error input')
   expect(() => plan(total + '+Fee(1)')).toThrow(/MacroUnsupported/)
+})
+it('replans visible formulas once, skipping hidden errors and ignoring stale values', () => {
+  const result = plan(total + '+SUBTOTAL(9,Amount)', {
+    B2: { value: '#DIV/0!', error: true, formula: 'C2*2' }, C2: { value: 7, edited: true },
+    B3: { value: 8, formula: '1/0' }, B4: { value: -99, formula: 'B2+1' },
+  })
+  expect(result.cells.map(c => c.cell)).toEqual([addr('B2'), addr('B4'), addr('D1')])
+  expect(result.cells[0].ops).toEqual([{ kind: 'number', value: 7 }, { kind: 'number', value: 2 }, { kind: '*' }])
+  expect(result.cells[2].ops.slice(0, 3)).toEqual([{ kind: 'ref', index: 0 }, { kind: 'ignored' }, { kind: 'ref', index: 1 }])
+  expect(result.subtotalInputs).toEqual([addr('B2'), addr('B4')])
+})
+it.each([
+  ['SUBTOTAL(9,A2:A4)', 'subtotal input'], ['E1+1', 'subtotal input'], ['B3*2', 'filtered input'],
+  ['B2', 'formula cycle'], ['Other!A1', 'filtered input'], ['1+Fee(1)', 'MacroUnsupportedError'],
+])('refuses unsafe calculated inputs even with numeric caches (%s)', (formula, reason) => {
+  expect(() => plan(total, { B2: { value: 9, formula }, E1: { value: 4, formula: 'SUBTOTAL(9,A2:A4)' } })).toThrow(reason)
+})
+it('charges visible formulas to the shared cell limit', () => {
+  const run = (n: number) => planChain(addr('D1'), c => c.col === 3
+    ? { value: 0, formula: 'SUBTOTAL(9,B2:B' + (n + 1) + ')' }
+    : { value: 0, formula: '1+2' }, () => undefined, undefined, undefined, undefined, undefined,
+    true, [], { ...filter, bottom: n, hidden: [] })
+  expect(run(127).cells).toHaveLength(128)
+  expect(() => run(128)).toThrow('formula cells')
 })
 it('requires each target to depend on a filtered subtotal even with edited leaves', () => {
   const other = { E1: { formula: 'B2*2', value: 5 }, B2: { value: 7, edited: true } }

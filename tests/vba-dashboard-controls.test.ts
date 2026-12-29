@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest'
 import JSZip from 'jszip'
+import { OfficePackage } from '../src/core/zip'
+import { parseXlsx } from '../src/xlsx/parse'
+import { planChain } from '../src/xlsx/vba/chain'
+import { addr } from './helpers/vba-lookup-plan'
+import capture from '../validation/vba-native/2026-12-29/dashboard-excel.json'
 import { dashboardBook, filterCommands, readDashboard } from '../scripts/vba-dashboard-grid'
 
 it('starts with no filters, hidden rows or cached formulas', async () => {
@@ -20,4 +25,23 @@ it.each([
   expect(xml).toContain(before)
   zip.file(path, xml.replace(before, after))
   await expect(readDashboard(await zip.generateAsync({ type: 'uint8array' }), false)).rejects.toThrow(error)
+})
+
+it('plans the actual control formulas using Excel’s saved visibility without reading hidden inputs', async () => {
+  const doc = await parseXlsx(await OfficePackage.load(await dashboardBook()), { valuePolicy: 'cached' })
+  const dashboard = capture.cases.length
+  const sheets = doc.sheets.map(ws => new Map(ws.rows.flatMap(r => r.cells.map(c => [c.row + '/' + c.col, c] as const))))
+  for (const [sheet, { visible }] of capture.cases.entries()) {
+    const hidden = [2,3,4,5,6,7,8].filter(r => !visible.includes(r)).map(r => r - 1)
+    const targets = [...'ABCDEFG'].map(col => addr(col + (sheet + 1), dashboard))
+    const result = planChain(targets[0], cell => {
+      if (cell.sheet === sheet && hidden.includes(cell.row)) throw Error('hidden control input')
+      return sheets[cell.sheet].get(cell.row + '/' + cell.col)
+    }, () => undefined, undefined, undefined,
+    name => doc.sheets.findIndex(ws => ws.name === name), undefined, true, targets.slice(1),
+    { sheet, top: 0, bottom: 7, left: 0, right: 4, hidden })
+    expect(result.subtotalInputs).toEqual(visible.map(r => addr('E' + r, sheet)))
+    expect(result.cells).toHaveLength(7 + visible.length)
+    expect(result.outputs?.map(index => result.cells[index].cell)).toEqual(targets)
+  }
 })

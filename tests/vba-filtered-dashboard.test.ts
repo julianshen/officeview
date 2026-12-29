@@ -109,3 +109,38 @@ it('keeps same-sheet review on plain sheets when cross-sheet identities are unav
   expect(() => snapshot.reviewDependent(addr('D3', sheet), overlay)).toThrow('sheet reference')
   expect(snapshot.reviewDependent(addr('E1'),overlay).addresses).toEqual(['E1'])
 })
+
+it('publishes calculated inputs only with the complete dashboard and restores the pre-filter view', async () => {
+  const bytes = await buildVbaCase({
+    ...VBA_CASES.find(c => c.id === 'B8-ordinary')!,
+    input: { A1: 'Price', B1: 'Qty', C1: 'Total', A2: 1, B2: 3, C2: -1,
+      A3: 500, B3: 9, C3: -2, A4: 8, B4: 5, C4: -3 },
+    formulas: { C2: 'A2*B2', C3: '1/0', C4: 'A4*B4' },
+    lines: { name: 'Dashboard', input: { A3: -21, B3: -22 },
+      formulas: { A3: 'SUBTOTAL(109,Data!C2:C4)', B3: 'SUBTOTAL(101,Data!C2:C4)' },
+      outputs: [], expected: {} },
+  })
+  const snapshot = new WorkbookSnapshot(await parseXlsx(await OfficePackage.load(bytes)))
+  const { overlay } = snapshot.accept(wire(w => {
+    w.write(0); w.scalar(null); w.write(1)
+    w.write(0); w.write(1); w.write(0); w.scalar(2)
+    for (const n of [1,0,0,0,3,2,1,2]) w.write(n)
+  }), new Map())
+  const review = snapshot.reviewBatch(sheet, 'A3:B3', overlay)
+  expect(review.subtotalInputs).toEqual(["'Data'!C2", "'Data'!C4"])
+  expect(review.references).toEqual(["'Data'!A2:B2", "'Data'!A4:B4"])
+  expect(review.edited).toEqual(["'Data'!A2"])
+  expect(review.addresses).toEqual([...review.subtotalInputs, "'Dashboard'!A3", "'Dashboard'!B3"])
+  expect(review.outputs).toEqual(["'Dashboard'!A3", "'Dashboard'!B3"])
+  expect(review.functions).toEqual([])
+  for (const bad of [reply(6,40,46), reply(6,40,46,null), reply(6,40,46,23,0)])
+    expect(() => review.accept(bad)).toThrow()
+  expect(overlay.size).toBe(1)
+  const next = review.accept(reply(6,40,46,23)).overlay
+  expect([...next.values()].map(c => c.value)).toEqual([2,6,40,46,23])
+  expect(next.has('0/2/2')).toBe(false)
+  const again = snapshot.reviewDependent(addr('A3', sheet), next)
+  expect(again.addresses).toEqual([...review.subtotalInputs, "'Dashboard'!A3"])
+  const repeated = again.accept(reply(6,40,46)).overlay
+  expect(snapshot.clearFilter(repeated)).toEqual(overlay)
+})
