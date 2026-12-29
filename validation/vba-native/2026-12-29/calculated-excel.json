@@ -1,0 +1,22 @@
+{
+  "excel": "16.118.1",
+  "inputSha256": "174eb07ed853738ef818128e66820d42a334544d1f3a5da8165114c97b58a458",
+  "savedSha256": "7eeae285e9fa453f584cf5f48af80f2602e0c2a1434bad5a69498fac3d8bd481",
+  "formula": "Orders[[#This Row],[Price]]*Orders[[#This Row],[Quantity]]",
+  "visible": [
+    2,
+    4,
+    5
+  ],
+  "products": [
+    25,
+    8991,
+    -6,
+    0
+  ],
+  "results": [
+    19,
+    3,
+    38
+  ]
+}
