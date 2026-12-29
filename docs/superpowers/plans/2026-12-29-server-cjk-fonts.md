@@ -17,7 +17,7 @@ The design left these open, or reading the code changed them. Approving the plan
 | # | Question | Proposal | Why |
 |---|---|---|---|
 | 1 | A PowerPoint run marked `en-US` that holds Chinese text. **Changes the design** | Only a Chinese, Japanese or Korean run language decides the region. Any other falls through to the font's name, then `LANG` | The design says the run's language wins, "unchanged". English says nothing about a region, so the font's name is the better evidence |
-| 2 | Where the Noto name goes in the font list. **May change the design** | Last, so Latin letters keep today's font. If the server's own `sans-serif` already is Noto Sans CJK, before the generic family instead | On macOS, last place draws Chinese in serif and leaves Latin letters identical. Linux is not tested. A slim server with only Noto installed probably takes the second path; there, Latin letters set in a serif Asian font change from Noto Sans to Noto Serif. The design said they should not change. Task 0 settles it |
+| 2 | Where the Noto name goes in the font list | Last, always | Settled by Task 0 on Linux: Chinese is serif and Latin letters keep their font, with Noto alone and with other fonts installed. The design holds |
 | 3 | Visible marks (watermarks) | Drawn exactly as today, outside the file's language | Mark detection compares shapes |
 | 4 | Language in recorded drawing commands | Not recorded by this feature | After Task 5, commands never carry Chinese, Japanese or Korean text, so recorded streams stay byte-identical |
 
@@ -61,10 +61,10 @@ The design left these open, or reading the code changed them. Approving the plan
 
 No product code. Scripts stay in the scratch folder. *Ask the owner before downloading the container image and packages.*
 
-- [ ] **Step 1: Probe** in a Linux container with the font pack registered, in three setups: `fonts-noto-cjk` only; with `fonts-dejavu-core` too; neither. For `"Missing", sans-serif` and `"Missing", "Liberation Sans"`, with the Noto Serif name last and before the generic, record: is `骨` serif; does `Ag 0123` keep its picture and width; does `Ag` in `sans-serif` equal `Ag` in Noto Sans CJK JP.
-- [ ] **Step 2: Symbols.** In the same setups, draw and measure `English 12`, `✓`, `①`, `■`, `→`, `★` in Calibri and in `"Missing", sans-serif` under each of the five languages and `inherit`. (On macOS all are identical.) If any differs, the file and server defaults apply only while drawing or measuring text that `needsCjkFont`: `pinFonts` then also wraps `fillText`, `strokeText` and `measureText`.
-- [ ] **Step 3: `LANG`.** Under `LANG=ja_JP.UTF-8` with `LC_ALL` or `LC_CTYPE` set to `zh_CN.UTF-8`, see which one `inherit` follows. `serverLanguage` reads the variables in that same order.
-- [ ] **Step 4: Record** the results in `docs/validation/server-cjk-fonts.md`. Correct decision 2, the expected strings of Task 2 and the design to match. Commit by path. If neither place gives serif Chinese in the Noto-only setup, stop and ask the owner.
+- [x] **Step 1: Probe** in a Linux container with the font pack registered, in three setups: `fonts-noto-cjk` only; with `fonts-dejavu-core` too; neither. For `"Missing", sans-serif` and `"Missing", "Liberation Sans"`, with the Noto Serif name last and before the generic, record: is `骨` serif; does `Ag 0123` keep its picture and width; does `Ag` in `sans-serif` equal `Ag` in Noto Sans CJK JP.
+- [x] **Step 2: Symbols.** In the same setups, draw and measure `English 12`, `✓`, `①`, `■`, `→`, `★` in Calibri and in `"Missing", sans-serif` under each of the five languages and `inherit`. (On macOS all are identical.) If any differs, the file and server defaults apply only while drawing or measuring text that `needsCjkFont`: `pinFonts` then also wraps `fillText`, `strokeText` and `measureText`.
+- [x] **Step 3: `LANG`.** Under `LANG=ja_JP.UTF-8` with `LC_ALL` or `LC_CTYPE` set to `zh_CN.UTF-8`, see which one `inherit` follows. `serverLanguage` reads the variables in that same order.
+- [x] **Step 4: Record** the results in `docs/validation/server-cjk-fonts.md`. Correct decision 2, the expected strings of Task 2 and the design to match. Commit by path. If neither place gives serif Chinese in the Noto-only setup, stop and ask the owner.
 
 ### Task 1: The font table and the language order
 
@@ -80,7 +80,7 @@ export const CJK_TABLE_VERSION = 1
 export const NOTO = { serif: 'Noto Serif CJK JP', sans: 'Noto Sans CJK JP' } as const
 export function cjkFont(family: string | undefined): CjkFont | undefined
 export function cjkLanguage(tag: string | undefined): CjkLanguage | undefined   // BCP 47 or POSIX
-export function serverLanguage(env?: { LANG?: string }): CjkLanguage | undefined // default process.env, read per call
+export function serverLanguage(env?: { LC_ALL?: string; LANG?: string }): CjkLanguage | undefined // LC_ALL, else LANG; default process.env, read per call
 export function chooseLanguage(o: { requested: string; font?: CjkFont; file?: CjkDefaults; server?: CjkLanguage }): string
 export function needsCjkFont(text: string): boolean
 ```
@@ -314,7 +314,7 @@ In `cjk-host.test.ts`, with `projection: 'commands'`: a Word page with `直接` 
 
 ### Task 6: Check real glyphs with Noto, here and in CI
 
-**Files:** Create `server/test/cjk-glyphs.test.ts`. Modify `server/src/fonts.ts`, `.github/workflows/ci.yml`.
+**Files:** Create `server/test/cjk-glyphs.test.ts`. Modify `.github/workflows/ci.yml`.
 
 - [ ] **Step 1: Write the tests.** The file runs only with `OV_CJK_REQUIRED=1`, and then fails if the two Noto families are missing; otherwise it reports one skipped test. Setup splits `NotoSansCJK-Regular.ttc` and `NotoSerifCJK-Regular.ttc` into single fonts in a temporary folder and registers each under its own `REF…` name, so the references owe nothing to name matching or language (method: scratch `noto/proto/ref.ts`).
   - *Characters:* from `直骨令海角述逸化返曜次平今`, keep those whose five region pictures differ, pair by pair, across the kept set, in both styles. Assert that every pair of regions is told apart by at least one; pin the kept list in the test. If a pair is not covered, extend the candidates before going on.
@@ -322,12 +322,10 @@ In `cjk-host.test.ts`, with `projection: 'commands'`: a Word page with `直接` 
   - *Latin:* `Ag 0123` set in SimSun and in MS Mincho: widths and pictures as Task 0 recorded for the setup.
   - *English file:* Task 4's symbol page, again, with Noto installed.
   - *Bold:* bold SimSun text differs from regular, and is not blank.
-- [ ] **Step 2: Run in Task 0's container**, with Noto alone and with DejaVu added. Expected: PASS, unless Task 0 chose the second path of decision 2; then the serif cases FAIL with Noto alone.
-- [ ] **Step 3: Implement that path if Task 0 chose it.** Once per process, compare the picture of `Ag` in `sans-serif` with `Ag` in `Noto Sans CJK JP`. If equal, put the Noto family before the first generic family instead of last. Repeating `pinFontString` must still change nothing.
-- [ ] **Step 4:** Run both setups again, each under `LANG=ja_JP.UTF-8` and `LANG=ko_KR.UTF-8`. Expected: PASS four times.
-- [ ] **Step 5: Without Noto:** in a container with no CJK font, draw the 15 fixture pages with this branch and with `origin/main`. Expected: identical pictures.
-- [ ] **Step 6: Add the CI job** `server-cjk`: the `server` job's checkout, system libraries, Bun and install steps, then `sudo apt-get install -y fonts-noto-cjk`, then one step per `LANG` value running `OV_CJK_REQUIRED=1 bun test ./test/cjk-glyphs.test.ts` in `server`. Timeout 10 minutes. It needs no corpus and no ffmpeg. The three `server` shards stay without Noto, so their pictures do not move.
-- [ ] **Step 7: Commit** by path: `test(server): check regional glyphs against Noto`.
+- [ ] **Step 2: Run in Task 0's containers**, with Noto alone and with DejaVu added, each under `LANG=ja_JP.UTF-8` and `LANG=ko_KR.UTF-8`. Expected: PASS four times.
+- [ ] **Step 3: Without Noto:** in a container with no CJK font, draw the 15 fixture pages with this branch and with `origin/main`. Expected: identical pictures.
+- [ ] **Step 4: Add the CI job** `server-cjk`: the `server` job's checkout, system libraries, Bun and install steps, then `sudo apt-get install -y fonts-noto-cjk`, then one step per `LANG` value running `OV_CJK_REQUIRED=1 bun test ./test/cjk-glyphs.test.ts` in `server`. Timeout 10 minutes. It needs no corpus and no ffmpeg. The three `server` shards stay without Noto, so their pictures do not move.
+- [ ] **Step 5: Commit** by path: `test(server): check regional glyphs against Noto`.
 
 ### Task 7: Documentation, whole-server check and full suites
 

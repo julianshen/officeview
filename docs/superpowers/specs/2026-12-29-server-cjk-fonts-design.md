@@ -74,11 +74,12 @@ the cache key goes up to 2.
 
 **3. Which language wins,** first match:
 
-1. PowerPoint's own language on the run (unchanged).
+1. PowerPoint's own language on the run, when it is Chinese, Japanese or Korean. (Changed with the plan's approval: text
+   marked `en-US` says nothing about a region.)
 2. The language of the named font.
 3. The Asian font the file uses by default: in Word, the East Asian font of the document defaults or the theme; in Excel,
    the workbook's first font. Looked up in the same table.
-4. The server's `LANG`, when it is Chinese, Japanese or Korean.
+4. The server's `LANG` (or `LC_ALL`, which overrides it), when it is Chinese, Japanese or Korean.
 5. The file's own language settings: in Word, `w:themeFontLang`, then `w:lang` in the document defaults; in Excel, the
    first font's `charset` (134, 136, 128, 129).
 
