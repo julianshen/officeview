@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { OpReader, Opcode } from '../../src/stream/ops'
 import type { Pack, PackFace } from '../../scripts/stream-s1/fontpack-lock'
 import { currentDefaults } from './cjk-document'
-import { chooseLanguage, cjkFont, NOTO, serverLanguage, type CjkFont } from './cjk-fonts'
+import { chooseLanguage, cjkFont, needsCjkFont, NOTO, serverLanguage, type CjkFont } from './cjk-fonts'
 
 export const PACK_DIR = resolve(import.meta.dir, '../../fontpack')
 
@@ -66,7 +66,8 @@ export function faceFor(font: string, pack: Pack): PackFace | undefined {
 export interface FaceUse { faces: string[]; unpinned: string[] }
 
 /** Face ids every GLYPH_RUN in `ops` paints with, and the font strings that
- * resolve to no pack face (those make the unit not command-eligible). */
+ * resolve to no pack face, or set Chinese, Japanese or Korean text, which no
+ * pack face has (those make the unit not command-eligible). */
 export function facesUsed(ops: Uint8Array, pack = loadPack()): FaceUse {
   const faces = new Set<string>(), unpinned = new Set<string>()
   const stack: string[] = []
@@ -76,7 +77,7 @@ export function facesUsed(ops: Uint8Array, pack = loadPack()): FaceUse {
     else if (op.code === Opcode.STATE_POP) font = stack.pop() ?? font
     else if (op.code === Opcode.STATE_SETUP && op.fields.font !== undefined) font = op.fields.font
     else if (op.code === Opcode.GLYPH_RUN) {
-      const face = faceFor(font, pack)
+      const face = needsCjkFont(op.text) ? undefined : faceFor(font, pack)
       if (face) faces.add(face.id); else unpinned.add(font)
     }
   }

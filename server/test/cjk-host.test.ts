@@ -125,6 +125,18 @@ describe('files without Asian text do not change', () => {
   })
 })
 
+it('a relaxed session gets an image of a page the font pack cannot draw', async () => {
+  const host = new DocumentHost()
+  const sent = async (text: string) => {
+    const { docKey } = await host.open(text, await cjkDocx({ lines: calibri(text) }), 'visible-only')
+    const r = host.render(docKey, { ...unit, projection: 'commands' })
+    host.drop(docKey)
+    return r.kind === 'raster' ? [r.kind, r.fallback] : [r.kind]
+  }
+  expect(await sent('直接')).toEqual(['raster', 'face-missing'])
+  expect(await sent('Direct')).toEqual(['commands'])
+})
+
 describe('the layout fingerprint', () => {
   const at = (LANG: string) => { setLang(LANG); return layoutFingerprint('visible-only@1') }
   it('follows the server language only when it is Chinese, Japanese or Korean', () => {

@@ -105,6 +105,12 @@ describe('pinned font pack', () => {
     expect(unitNeedsRaster({ faces: ['carlito-bold'], unpinned: [] }, [])).toBe(false)
   })
 
+  it('text no pack font can draw is not pinned', () => {
+    const use = (text: string) => facesUsed(record((ctx) => { ctx.font = '12pt Calibri'; ctx.fillText(text, 1, 20) }), pack)
+    expect(use('直接')).toEqual({ faces: [], unpinned: ['12pt Calibri'] })
+    expect(use('Größe')).toEqual({ faces: ['carlito-regular'], unpinned: [] })
+  })
+
   it('requiredFaces carries identity only', () => {
     const r = requiredFacesOf(['carlito-bold'], pack)
     expect(r).toEqual([{ id: 'carlito-bold', hash: pack.faces.find((f) => f.id === 'carlito-bold')!.hash96, alias: 'Calibri,Calibri Light' }])
