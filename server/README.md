@@ -93,7 +93,9 @@ another font with them. The image grows by about 115 MB.
   fingerprint does not show it.
 - **Relaxed sessions** get such pages as images, because the font pack that the
   browser draws with has no glyphs for them. On a server that has none either,
-  the text is still sent, and the browser draws it with the reader's own fonts.
+  text in a font of the pack, such as Calibri, is still sent, and the browser
+  draws it with the reader's own fonts; text in a named Asian font is an image
+  either way. A viewer's mark with Asian characters makes every page an image.
 - **Limits.** Word's language per run is not read, so Japanese text set in
   Calibri in a file with no Asian default follows `LANG`. Speaker notes are
   drawn as plain text in one font, so their regional shapes follow `LANG`. Kaiti and similar

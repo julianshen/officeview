@@ -45,11 +45,15 @@ First three pages of 72 corpus files and three made ones, arm64, `LANG=en_US.UTF
 - A relaxed page with Asian text in Calibri is sent as an image from a server with Noto, and as text, as before, from one
   without.
 
+- On the fixed code the glyph tests were run again on arm64 only: Noto under `en_US`, Noto and DejaVu under `ja_JP`. The page
+  comparison with `main` was repeated too, with the same result. The browser pictures below are from before the fixes.
+
 ## In a browser
 
 The server in a container with Noto, arm64 and x64 (emulated), read in Chromium: Word, Excel with scrolling, PowerPoint, in
 protected and relaxed sessions; slideshow, presenter view with notes, print. No page errors, and every character drawn, with
 the style of its font. Speaker notes are plain text in one font, so their style and region do not follow the slide's fonts.
+The presenter view was checked for its notes only: that test deck's slide is empty.
 
 ## Not checked
 
