@@ -55,6 +55,7 @@ Four date analogues are reported separately.
 [V23](../../../validation/vba-native/2026-12-29/V23.md) compares seven filters and cross-sheet dashboard results with Excel.
 [V24](../../../validation/vba-native/2026-12-29/V24.md) recalculates visible formula inputs and their filtered dashboard outputs together.
 [V25](../../../validation/vba-native/2026-12-29/V25.md) counts nonblank visible cells and checks the result against Excel.
+[V26](../../../validation/vba-native/2026-12-29/V26.md) checks calculated order totals and visibility against a macro-free Excel capture.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

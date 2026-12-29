@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- Added a replayable Excel control for filtered subtotals over calculated table columns.
+
 ## [0.15.0] - 2026-12-29
 
 ### Added
