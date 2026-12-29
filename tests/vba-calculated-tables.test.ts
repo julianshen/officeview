@@ -114,3 +114,27 @@ it('accepts visible products without saved results', async () => {
   const snapshot = await open(xml => xml.replace('</f><v>-11</v>', '</f>'))
   expect(snapshot.reviewBatch(1,'A1:C1',filter(snapshot)).addresses).toHaveLength(6)
 })
+
+it('discloses repeated shipping charges and rolls back a malformed multi-output reply', async () => {
+  const snapshot = new WorkbookSnapshot(await parseXlsx(await OfficePackage.load(await calculatedOrders(true))))
+  const overlay = snapshot.accept(wire(w => {
+    w.write(0); w.scalar(null); w.write(1)
+    w.write(0); w.write(1); w.write(1); w.scalar(12.5)
+    for (const n of [1,0,0,0,4,6,1,2]) w.write(n)
+  }),new Map()).overlay
+  const review = snapshot.reviewBatch(1,'A6:F6',overlay)
+  expect(review.subtotalGroups).toEqual([
+    ["'Data'!D2:D5","'Data'!E2:E5"],
+    ["'Data'!D2:D5","'Data'!F2:F5"],
+    ["'Data'!D2:E5","'Data'!E2:E5"],
+    ["'Data'!D2:D5","'Data'!E2:E5","'Data'!G2:G5"],
+    ["'Data'!E2:E5","'Data'!E2:E5"],
+  ])
+  expect(review.subtotalInputs).toEqual(["'Data'!D2","'Data'!D4:D5"])
+  expect(() => review.accept(reply(25,-6,0,23.5,23.5,20,28,23.5,null))).toThrow()
+  expect(overlay.size).toBe(1)
+  const updated = review.accept(reply(25,-6,0,23.5,23.5,20,28,23.5,9)).overlay
+  expect(updated.size).toBe(10)
+  expect(updated.has('0/2/3')).toBe(false)
+  expect(snapshot.clearFilter(updated)).toEqual(overlay)
+})

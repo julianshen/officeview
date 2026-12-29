@@ -1,3 +1,4 @@
+import { multiChecks, recordMulti } from './vba-multi-checks.mjs'
 import { dashboardChecks, recordDashboard } from './vba-dashboard-checks.mjs'
 import { subtotalChainChecks, subtotalChecks, recordSubtotals } from './vba-subtotal-checks.mjs'
 import { rangeLocalChecks } from './vba-range-local-checks.mjs'
@@ -88,7 +89,7 @@ document.querySelector('button').onclick = async event => {
             if (kind === 11) w.string(arg)
             if (kind === 13 || kind === 15 || kind === 16 || kind === 21) w.write(arg)
             if (kind === 14) w.scalar(arg ?? null)
-            if (kind === 12 || kind === 17) { w.write(arg); w.write(count) }
+            if (kind === 12 || kind === 17 || kind === 22) { w.write(arg); w.write(count) }
             if (kind === 8) { w.write(arg); w.write(count) }
             if (kind === 2) { w.write(module); w.string(arg); w.write(count) }
           }
@@ -225,6 +226,7 @@ try {
   await rangeChecks(check)
   await tableChecks(check)
   await tableRowChecks(check, sub)
+  const multi = await multiChecks(check, sub)
   const dashboard = await dashboardChecks(check, sub)
   const subtotals = await subtotalChecks(check, sub)
   const filteredTotals = await subtotalChainChecks(check)
@@ -367,6 +369,7 @@ try {
   assert.equal(page.url(), origin + '/')
   assert.deepEqual(await storage(), before)
   assert.deepEqual(unexpected, [])
+  recordMulti(multi, worker, browser.version())
   recordDashboard(dashboard, worker, browser.version())
   recordEdges(edges, worker, browser.version())
   recordSubtotals(subtotals, worker, browser.version(), filteredTotals)

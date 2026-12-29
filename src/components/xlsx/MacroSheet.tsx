@@ -15,7 +15,7 @@ import type { XlsxDocument, XlsxDrawing } from '../../xlsx/types'
 function addressList(addresses: readonly string[]) {
   // Local A1 references contain only ASCII letters, digits and colons.
   if (!addresses.some(address => /[!\[]/.test(address))) return addresses.join(', ')
-  return addresses.map((address, index) => <span key={address}>
+  return addresses.map((address, index) => <span key={index}>
     {index > 0 && ', '}<bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{address}</bdi>
   </span>)
 }
@@ -292,6 +292,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {!!chain.calculations.length && <p>Visible rows use {addressList(chain.calculations)}.</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
+          {!!chain.subtotalGroups.length && <div>Each range counts separately, including overlaps.
+            {chain.subtotalGroups.map((group, i) => <p key={i}>SUBTOTAL ranges in order: {addressList(group)}.</p>)}
+          </div>}
           {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
             {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
             {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}

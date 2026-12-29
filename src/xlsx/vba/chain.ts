@@ -12,6 +12,7 @@ import {
   isTableName,
   MAX_PRODUCT_RANGES,
   MAX_SUMMARY_RANGES,
+  MAX_SUBTOTAL_RANGES,
   parseCriterion,
   roundingKinds,
   summaryKinds,
@@ -34,7 +35,7 @@ export type Op =
   | { kind: 'vlookup'; column: number }
   | { kind: 'index'; argc: 2 | 3 }
   | { kind: 'xlookup'; fallback?: number }
-  | { kind: 'subtotal'; code: number }
+  | { kind: 'subtotal'; code: number; argc?: number }
   | { kind: 'sumproduct'; argc: number }
   | { kind: 'summary'; fn: SummaryKind; argc: number }
   | { kind: 'aggregate'; fn: AggregateKind; argc: number }
@@ -723,31 +724,41 @@ export function planChain(
       const fn = subtotalKind(code)
       if (String(code) !== raw || !fn || peek() !== ',') unsupported('subtotal code')
       pos++
-      const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
-      if (peek() !== ')') unsupported('subtotal arguments')
-      pos++
-      if (targetSheet !== filter.sheet || c0 !== c1 || c0 < filter.left || c0 > filter.right ||
-          r0 !== filter.top + 1 || r1 !== filter.bottom) unsupported('subtotal range')
-      const height = r1 - r0 + 1
-      if (height > chainLimits.rangeCells) limit('range cells')
-      if (totalOps + height + 2 > chainLimits.ops) limit('total ops')
-      for (let row = r0; row <= r1; row++) {
-        if (hidden.has(row)) {
-          pushOp(ops, { kind: 'ignored' })
-          continue
+      let argc = 0, wide = false
+      for (;;) {
+        if (++argc > MAX_SUBTOTAL_RANGES) unsupported('subtotal arguments')
+        const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
+        if (targetSheet !== filter.sheet || c0 < filter.left || c1 > filter.right ||
+            r0 !== filter.top + 1 || r1 !== filter.bottom) unsupported('subtotal range')
+        const height = r1 - r0 + 1, width = c1 - c0 + 1
+        if (height * width > chainLimits.rangeCells) limit('range cells')
+        if (totalOps + height * width + 2 > chainLimits.ops) limit('total ops')
+        wide ||= width > 1
+        // Preserve each occurrence in source order, including overlapping
+        // columns. Formula cells are still planned only once.
+        for (let row = r0; row <= r1; row++) {
+          for (let col = c0; col <= c1; col++) {
+            if (hidden.has(row)) {
+              pushOp(ops, { kind: 'ignored' })
+              continue
+            }
+            const cell = { sheet: targetSheet, row, col }
+            emitCellRef(cell, ops, depth, sheet, fn === 'counta' ? 'countaRange' : 'summaryRange')
+            const input = ops[ops.length - 1]
+            if (input.kind === 'ref') {
+              if (affected[input.index]) unsupported('subtotal input')
+              subtotalInputs.add(input.index)
+            }
+          }
         }
-        const cell = { sheet: targetSheet, row, col: c0 }
-        emitCellRef(cell, ops, depth, sheet, fn === 'counta' ? 'countaRange' : 'summaryRange')
-        const input = ops[ops.length - 1]
-        if (input.kind === 'ref') {
-          // A subtotal anywhere in this prerequisite would double count.
-          if (affected[input.index]) unsupported('subtotal input')
-          subtotalInputs.add(input.index)
-        }
+        pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
+          last: { sheet: targetSheet, row: r1, col: c1 } })
+        if (peek() === ')') break
+        if (peek() !== ',') unsupported('subtotal arguments')
+        pos++
       }
-      pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
-        last: { sheet: targetSheet, row: r1, col: c0 } })
-      pushOp(ops, { kind: 'subtotal', code })
+      pos++
+      pushOp(ops, wide || argc > 1 ? { kind: 'subtotal', code, argc } : { kind: 'subtotal', code })
     }
 
     function parseAggregate(kind: AggregateKind, depth: number): void {

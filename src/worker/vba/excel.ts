@@ -8,7 +8,7 @@ import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -474,11 +474,14 @@ export class Excel implements Adapter {
       }
       if (fn === 'subtotal' && worksheetFunction(root)) {
         const first = s.b[id], field = s.next[first]
-        if (s.tag[first] !== Tag.Number || !field || s.next[field]) return 0
+        if (s.tag[first] !== Tag.Number || !field) return 0
         const raw = s.raw(s.token[first]), code = Number(raw)
         if (raw !== String(code) || !subtotalKind(code)) return 0
-        if (!fieldSource(field) || !rangeArgument(field, RECEIVER_FILTER)) return 0
-        this.dest[id] = code
+        let argc = 0
+        for (let a = field; a; a = s.next[a]) {
+          if (++argc > MAX_SUBTOTAL_RANGES || !fieldSource(a) || !rangeArgument(a, RECEIVER_FILTER)) return 0
+        }
+        this.dest[id] = code << ARGC_BITS | argc
         return SUBTOTAL
       }
       const summary = summaryKinds.findIndex(each => each === fn)
@@ -866,8 +869,8 @@ export class Excel implements Adapter {
   // the cells are read now, after every argument has been evaluated.
   private aggregate(id: number, slot: number, t: number, op: number) {
     const { s, v, target } = this, packed = this.dest[id]
-    const subtotal = op === SUBTOTAL ? subtotalKind(packed) : undefined
-    const kind = aggregateKinds[packed >> ARGC_BITS], argc = op === SUBTOTAL ? 1 : packed & ((1 << ARGC_BITS) - 1)
+    const subtotal = op === SUBTOTAL ? subtotalKind(packed >> ARGC_BITS) : undefined
+    const kind = aggregateKinds[packed >> ARGC_BITS], argc = packed & ((1 << ARGC_BITS) - 1)
     const filtered = op === SUBTOTAL && this.filter[0] === target[slot * 5] + 1
     // A bound range has no scalar value, so anything else here has no target.
     for (let arg = 0; arg < argc; arg++) {
@@ -890,12 +893,17 @@ export class Excel implements Adapter {
       return FIRST + hit
     }
     if (op === SUMMARY || subtotal) {
-      const start = slot * 5, row = target[start + 1], col = target[start + 2]
-      if (subtotal && (cols(0) !== 1 || (filtered && (row !== this.filter[1] + 2 ||
-          target[start + 3] !== this.filter[3] + 1 || col < this.filter[2] + 1 || col > this.filter[4] + 1))))
-        s.fail('Unsupported', 'subtotal range', t)
+      // A single visibility mask must cover every reference. Verify
+      // both ends of every rectangle before reading even the first one.
+      if (subtotal) for (let i = 0; i < argc; i++) {
+        const at = (slot + i) * 5
+        if (target[at] !== target[slot * 5] || (filtered &&
+            (target[at + 1] !== this.filter[1] + 2 || target[at + 3] !== this.filter[3] + 1 ||
+             target[at + 2] < this.filter[2] + 1 || target[at + 4] > this.filter[4] + 1)))
+          s.fail('Unsupported', 'subtotal range', t)
+      }
       const result = summarize(s, t, subtotal ?? summaryKinds[packed >> ARGC_BITS], argc, rows, cols, (i, j) => {
-        if (filtered && this.hidden(row + j)) return undefined
+        if (filtered && this.hidden(this.filter[1] + 2 + Math.floor(j / cols(i)))) return undefined
         const at = cell(i, j), type = v.type[at]
         // Excel may coerce a newly entered string to a number or formula.
         // Only saved text is eligible, even when counting nonblank cells.

@@ -59,7 +59,7 @@ it.each([3, 103])('counts saved nonblank values without disclosing their content
 it.each(['0','6','110','100','1.0','+1','01','A1','2*1','"1"','-1'])('rejects code %s', code => {
   expect(() => plan('SUBTOTAL(' + code + ',B2:B4)')).toThrow('subtotal code')
 })
-it.each(['B1:B4','B2:B3','C2:C4','A2:B4','Other!B2:B4','B2:B4,A2:A4','B2:B4+1','SUM(B2:B4)'])('rejects field %s', field => {
+it.each(['B1:B4','B2:B3','C2:C4','A2:C4','Other!B2:B4','B2:B4,A2:A3','B2:B4,Other!A2:A4','B2:B4,','B2:B4+1','SUM(B2:B4)'])('rejects field %s', field => {
   expect(() => plan('SUBTOTAL(9,' + field + ')')).toThrow(/MacroUnsupported/)
 })
 it('blocks alternative reads of hidden cells and disallows nested formula caches', () => {
@@ -170,4 +170,50 @@ it('records zero matches and rejects targets on hidden rows', async () => {
   const { snapshot, overlay } = await setup(false, [1,2,3])
   expect(snapshot.reviewDependent(addr('D1'),overlay).filtered?.visible).toBe(0)
   expect(() => snapshot.reviewDependent(addr('D3'),overlay)).toThrow('MacroProtectionError')
+})
+
+it('packs adjacent columns in row order and retains each occurrence of overlapping fields', () => {
+  const { cells } = plan('SUBTOTAL(109,A2:B4,Amount,B2:B4)', { A2: { value: 5 }, A4: { value: 6 } })
+  const one = [
+    { kind: 'number', value: 12 }, { kind: 'ignored' }, { kind: 'number', value: -4 },
+    { kind: 'range', first: addr('B2'), last: addr('B4') },
+  ]
+  expect(cells[0].ops).toEqual([
+    { kind: 'number', value: 5 }, { kind: 'number', value: 12 },
+    { kind: 'ignored' }, { kind: 'ignored' },
+    { kind: 'number', value: 6 }, { kind: 'number', value: -4 },
+    { kind: 'range', first: addr('A2'), last: addr('B4') },
+    ...one, ...one, { kind: 'subtotal', code: 109, argc: 3 },
+  ])
+})
+it('recomputes an overlapping product once but passes it to every requested field', () => {
+  const result = plan('SUBTOTAL(9,A2:B4,B2:B4)', { B4: { formula: '2*3', value: 999 } })
+  expect(result.subtotalInputs).toEqual([addr('B4')])
+  expect(result.cells[1].ops.filter(op => op.kind === 'ref')).toEqual([{kind:'ref',index:0},{kind:'ref',index:0}])
+})
+it('applies date, stale input and nested subtotal checks through the last column and field', () => {
+  for (const fields of ['A2:B4','A2:A4,B2:B4']) {
+    for (const [cell, reason] of [
+      [{ value: 123, date: true }, 'date cell'], [{ value: '9', writtenText: true }, 'summary text'],
+      [{ value: 9, formula: 'SUBTOTAL(9,A2:A4)' }, 'subtotal input'],
+    ] as const) expect(() => plan('SUBTOTAL(9,' + fields + ')', { B4: cell })).toThrow(reason)
+  }
+})
+it('bounds the number of fields, including duplicate ranges', () => {
+  const repeat = (n: number) => plan('SUBTOTAL(9,' + Array(n).fill('Amount').join(',') + ')')
+  expect(repeat(29).cells[0].ops.at(-1)).toEqual({kind:'subtotal',code:9,argc:29})
+  expect(() => repeat(30)).toThrow('subtotal arguments')
+})
+
+it('charges a wide input by area and charges overlapping ranges again', () => {
+  const build = (bottom: number, repeat = false) => {
+    const rect = 'A2:B' + (bottom + 1)
+    return planChain(addr('D1'), cell => cell.col === 3 ?
+      { value: 0, formula: 'SUBTOTAL(9,' + rect + (repeat ? ',' + rect : '') + ')' } : undefined,
+    () => undefined, undefined, undefined, undefined, undefined, true, [], { ...filter, bottom })
+  }
+  expect(build(512).cells[0].ops).toHaveLength(1026)
+  expect(() => build(513)).toThrow('range cells')
+  expect(build(511, true).cells[0].ops).toHaveLength(2047)
+  expect(() => build(512, true)).toThrow('total ops')
 })

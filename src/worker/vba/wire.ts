@@ -55,11 +55,13 @@ export function subtotalKind(code: number): SummaryKind | 'sum' | 'counta' | und
   }
 }
 export const MAX_SUMMARY_RANGES = 30
+// Reserve one of the 30 arguments for the function code.
+export const MAX_SUBTOTAL_RANGES = MAX_SUMMARY_RANGES - 1
 export const roundingKinds = ['round', 'roundup', 'rounddown'] as const
 export type RoundingKind = typeof roundingKinds[number]
 export const MAX_PRODUCT_RANGES = 30
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
-export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding, Summary, Ignored, FinalAdd, FinalSubtract, Subtotal }
+export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding, Summary, Ignored, FinalAdd, FinalSubtract, Subtotal, SubtotalRanges }
 
 // Exact identifier lookup only. Do not trim, parse numbers, or give wildcard
 // and escape characters any meaning. ASCII also bounds encoded bytes.

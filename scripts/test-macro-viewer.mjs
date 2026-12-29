@@ -13,6 +13,8 @@ import './build-macro-worker.mjs'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
 const observations = []
+const multiPath = process.env.OV_VBA_MULTI_VIEWER
+if (multiPath && existsSync(multiPath)) throw Error('Choose a new multi-range observation file')
 const calculatedPath = process.env.OV_VBA_CALCULATED_OBSERVATIONS
 if (calculatedPath && existsSync(calculatedPath)) throw Error('Choose a new calculated observation file')
 
@@ -27,7 +29,7 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    const observe = observationsPath || calculatedPath ? '<script>window.__ovVbaObserve = true</script>' : ''
+    const observe = observationsPath || calculatedPath || multiPath ? '<script>window.__ovVbaObserve = true</script>' : ''
     return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
@@ -524,6 +526,57 @@ try {
   await button('Reset to saved values').click()
   await showSheet('Data', 'B2, value 10')
 
+  await switchTo('multi-orders')
+  await button('Review macro for Unpaid orders').click()
+  await button('Run once').click()
+  await button('Clear filter').waitFor()
+  await checkCells('before combined total', staleOrders)
+  await showSheet('Dashboard', 'A1, value -21')
+  const multiRequests = requests.length
+  await targets.fill('A1:G1')
+  await button('Review batch').click()
+  const multiReview = await macroBar.innerText()
+  assert.ok(multiReview.includes("Orders[Shipping] ('Data'!E2:E5)") &&
+    multiReview.includes("SUBTOTAL ranges in order: 'Data'!E2:E5, 'Data'!E2:E5") &&
+    multiReview.includes("SUBTOTAL ranges in order: 'Data'!D2:E5, 'Data'!E2:E5") &&
+    multiReview.includes('including overlaps') && multiReview.includes('No VBA source is sent'), multiReview)
+  assert.equal(requests.length, multiRequests)
+  await button('Recalculate once').click()
+  await macroBar.getByRole('status').filter({ hasText: 'division by zero' }).waitFor()
+  await checkCells('failed combined total', { A1: -21, F1: -21, G1: -24 })
+  await showSheet('Data', 'D2, value -11')
+  await checkCells('failed combined products', staleOrders)
+  await showSheet('Dashboard', 'A1, value -21')
+  let beforeMulti
+  for (const batch of ['A1:F4', 'A5:F8', 'A9:F12']) {
+    await targets.fill(batch)
+    await button('Review batch').click()
+    if (multiPath) beforeMulti = (await observedView()).seq
+    await button('Recalculate once').click()
+    await complete.waitFor()
+  }
+  await checkCells('repeated shipping', { A6: 23.5, B6: 23.5, C6: 20, D6: 28, E6: 23.5, F6: 9 })
+  let multiEvidence
+  if (multiPath) {
+    const { sheets, changed } = await typedSheets('multi-orders', beforeMulti)
+    const { hidden } = await observedView()
+    assert.deepEqual(hidden, [3])
+    const [data, dashboard] = sheets.map(s => s.values)
+    const visible = [2,3,4,5].filter(row => !hidden.includes(row))
+    assert.equal(data.D3, -12)
+    assert.equal(changed.length, 76)
+    const results = [...'ABCDEF'].flatMap(col => Array.from({length:12}, (_, i) => dashboard[col + (i+1)]))
+    multiEvidence = { visible, products: visible.map(row => data['D' + row]), results }
+  }
+  assert.deepEqual(requests.slice(multiRequests), Array(4).fill(['HEAD','GET']).flat())
+  await button('Clear filter').click()
+  await menu.waitFor()
+  await checkCells('combined totals cleared', { A1: -21, F6: -21 })
+  await showSheet('Data', 'B2, value 12.5')
+  await checkCells('combined inputs cleared', { ...staleOrders, D3: -12 })
+  await button('Reset to saved values').click()
+  await checkCells('combined price reset', { B2: 10 })
+
   await switchTo('order-counts')
   await button('Review macro for Count orders').click()
   await button('Run once').click()
@@ -746,6 +799,9 @@ try {
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   assert.equal(observations.length, workflows.length)
+  if (multiPath) writeFileSync(multiPath, JSON.stringify({
+    browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), ...multiEvidence,
+  }, null, 2) + '\n', { flag: 'wx' })
   if (calculatedPath) writeFileSync(calculatedPath, JSON.stringify({
     browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), ...productEvidence,
   }, null, 2) + '\n', { flag: 'wx' })
