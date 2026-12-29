@@ -87,12 +87,12 @@ the cache key goes up to 2.
 The result is found once, when the file is opened. Layout, pages, sheet tiles, print and slideshows all use it, for
 measuring as well as painting.
 
-**4. Relaxed sessions (optional; not part of the original request).** The streaming design says substituted fonts are never painted (§7.4, rule 4). Today a page with
-Chinese text in Calibri is sent as drawing commands, because only the font's name is checked, and Carlito has no Chinese
-characters. The reader's browser then picks its own font. The check will also look at the text: a page that draws Chinese,
-Japanese or Korean characters in a pack font is sent as an image. Those pages get larger; pages without such text do not
-change. This covers Chinese, Japanese and Korean only: other scripts the pack cannot draw, such as Thai, keep the gap.
-It can be left out without affecting the rest.
+**4. Relaxed sessions (optional; not part of the original request).** The streaming design says substituted fonts are
+never painted (§7.4, rule 4). Today a page with Chinese text in Calibri is sent as drawing commands, because only the
+font's name is checked, and Carlito has no Chinese characters. The reader's browser then picks its own font. The check
+will also look at the text: a page that draws Chinese, Japanese or Korean characters in a pack font is sent as an image.
+Those pages get larger; pages without such text do not change. This covers Chinese, Japanese and Korean only: other
+scripts the pack cannot draw, such as Thai, keep the gap. It can be left out without affecting the rest.
 
 **5. Cache keys.** The layout fingerprint gains the table's version and the server's default language, so a changed
 setting never serves an older picture.
@@ -102,10 +102,10 @@ setting never serves an older picture.
 ## Checks
 
 - Unit tests, no fonts needed: table lookups; the font string and language set for each case; the order in step 3; the
-  Word and Excel defaults, including files with none and files whose settings
-  contradict `LANG`.
+  Word and Excel defaults, including files with none and files whose settings contradict `LANG`.
 - Glyph tests with Noto: the four languages in Word, Excel, PowerPoint and a slideshow, each under two unrelated `LANG`
-  values, compared with the reference glyphs, using characters that tell all five regions apart (Hong Kong included). They need the font in CI, so one server job installs `fonts-noto-cjk`.
+  values, compared with the reference glyphs, using characters that tell all five regions apart (Hong Kong included).
+  They need the font in CI, so one server job installs `fonts-noto-cjk`.
 - A relaxed session with Chinese text in Calibri sends an image; the same page in English still sends commands.
 - Latin text set wholly in SimSun and in MS Mincho, in Word and Excel: widths and line breaks before and after.
 - Existing server reference pictures and recorded command streams do not change for files without Asian text.
