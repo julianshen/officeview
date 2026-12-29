@@ -1,24 +1,12 @@
 /** Every layout and paint of a file runs with that file's default Asian font, whichever job draws it. */
-import { createCanvas } from '@napi-rs/canvas'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { Pool } from '../src/pool'
 import { DocumentHost, layoutFingerprint } from '../src/render'
 import { cjkDocx, cjkPptx, cjkXlsx } from './fixtures/cjk-files'
+import { recordTextCalls } from './fixtures/text-calls'
 
-type Call = { method: string; text: string; lang: string; font: string; width?: number }
-const calls: Call[] = []
-/** Every native context's text calls, with the language the canvas really has at that moment. */
-const proto = Object.getPrototypeOf(createCanvas(1, 1).getContext('2d')) as Record<string, (...a: unknown[]) => unknown>
-const METHODS = ['fillText', 'strokeText', 'measureText'] as const
-const original = Object.fromEntries(METHODS.map((m) => [m, proto[m]!]))
-beforeAll(() => {
-  for (const method of METHODS) proto[method] = function (this: { lang: string; font: string }, ...args: unknown[]) {
-    const result = original[method]!.apply(this, args)
-    calls.push({ method, text: String(args[0]), lang: this.lang, font: this.font, ...(method === 'measureText' ? { width: (result as { width: number }).width } : {}) })
-    return result
-  }
-})
-afterAll(() => { for (const m of METHODS) proto[m] = original[m]! })
+const { calls, stop } = recordTextCalls()
+afterAll(stop)
 
 const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL }
 const setLang = (LANG: string) => { process.env.LANG = LANG; delete process.env.LC_ALL }
