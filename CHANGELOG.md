@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Added 72 Excel comparisons for filtered subtotals across adjacent, separate and overlapping ranges.
+
 - Recalculate visible Price × Quantity table columns and their dashboard subtotals together after reviewing a filter.
 
 - Added a replayable Excel control for filtered subtotals over calculated table columns.

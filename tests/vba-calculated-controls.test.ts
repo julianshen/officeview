@@ -21,3 +21,12 @@ it.each([
   zip.file(path, xml.replace(from, to))
   await expect(readCalculated(await zip.generateAsync({ type: 'uint8array' }), false)).rejects.toThrow()
 })
+
+it('starts all 72 multiple-reference controls unseeded and checks the shipping inputs', async () => {
+  const input = await calculatedBook(true)
+  expect(await readCalculated(input, false, true)).toEqual({ visible: [2, 3, 4, 5], products: [], results: [] })
+  const zip = await JSZip.loadAsync(input)
+  const path = 'xl/worksheets/sheet1.xml'
+  zip.file(path, (await zip.file(path)!.async('string')).replace('<v>1.5</v>', '<v>5</v>'))
+  await expect(readCalculated(await zip.generateAsync({ type: 'uint8array' }), false, true)).rejects.toThrow('input changed E5')
+})
