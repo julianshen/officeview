@@ -1,3 +1,4 @@
+import * as invoice from '../tests/helpers/vba-invoice-layout'
 import { dashboardFormulas } from '../tests/helpers/vba-multi-layout'
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
@@ -34,11 +35,33 @@ function grids(multi: boolean) {
   return { Data, Dashboard }
 }
 
-const headers = (multi: boolean) => multi ? [...titles, 'Shipping','Credits','Code'] : titles
-const extent = (multi: boolean) => multi ? 'A1:G5' : 'A1:D5'
+function orders(multi: boolean) {
+  return {
+    sheets: grids(multi),
+    headers: multi ? [...titles, 'Shipping','Credits','Code'] : titles,
+    extent: multi ? 'A1:G5' : 'A1:D5',
+    formulas: new Map([[3, formula]]),
+    rowCount: rows.length,
+  }
+}
+function invoices() {
+  const Data: GridCell[] = invoice.headers.map((literal, i) => ({ ref: 'ABCDEFGH'[i] + '1', literal }))
+  Data.push({ ref: 'Z1', formula: '37+5' })
+  invoice.rows.forEach((line, i) => {
+    line.forEach((literal, j) => Data.push({ ref: 'ABCDE'[j] + (i + 2), literal }))
+    invoice.fields.forEach((formula, j) => Data.push({ ref: 'FGH'[j] + (i + 2), formula }))
+  })
+  const Dashboard = Object.entries(invoice.dashboard).map(([ref, formula]) => ({ ref, formula }))
+  return { sheets: { Data, Dashboard }, headers: invoice.headers, extent: 'A1:H6',
+    formulas: new Map(invoice.fields.map((formula, i) => [5 + i, formula])), rowCount: invoice.rows.length }
+}
 
-export async function calculatedBook(multi = false) {
-  const zip = await JSZip.loadAsync(await controlSheets(grids(multi)))
+export const calculatedBook = (multi = false) => build(orders(multi))
+export const invoiceBook = () => build(invoices())
+type Layout = ReturnType<typeof orders> | ReturnType<typeof invoices>
+
+async function build({ sheets, extent, headers, formulas }: Layout) {
+  const zip = await JSZip.loadAsync(await controlSheets(sheets))
   const set = (path: string, xml: string) => zip.file(path, xml, { date: new Date(Date.UTC(2026, 0, 1)), createFolders: false })
   const types = '[Content_Types].xml'
   set(types, (await zip.file(types)!.async('string')).replace('</Types>',
@@ -47,32 +70,38 @@ export async function calculatedBook(multi = false) {
     '<tableParts xmlns:r="' + rel + '" count="1"><tablePart r:id="rId1"/></tableParts></worksheet>'))
   set('xl/worksheets/_rels/sheet1.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="' + rel + '/table" Target="../tables/table1.xml"/></Relationships>')
-  set(table, '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Orders" displayName="Orders" ref="' + extent(multi) + '" totalsRowShown="0">' +
-    '<autoFilter ref="' + extent(multi) + '"/><tableColumns count="' + headers(multi).length + '">' + headers(multi).map((title, i) =>
+  set(table, '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Orders" displayName="Orders" ref="' + extent + '" totalsRowShown="0">' +
+    '<autoFilter ref="' + extent + '"/><tableColumns count="' + headers.length + '">' + headers.map((title, i) =>
       '<tableColumn id="' + (i + 1) + '" name="' + title + '">' +
-      (i === 3 ? '<calculatedColumnFormula>' + formula + '</calculatedColumnFormula>' : '') + '</tableColumn>').join('') +
+      (formulas.has(i) ? '<calculatedColumnFormula>' + formulas.get(i) + '</calculatedColumnFormula>' : '') + '</tableColumn>').join('') +
     '</tableColumns><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>')
   return zip.generateAsync({ type: 'uint8array' })
 }
 
 export async function readCalculated(bytes: Uint8Array, saved: boolean, multi = false) {
-  const [products, results] = await readControlSheets(grids(multi), bytes, saved)
+  const { visible, lines: products, results } = await readTable(orders(multi), bytes, saved)
+  return { visible, products, results }
+}
+export const readInvoice = (bytes: Uint8Array, saved: boolean) => readTable(invoices(), bytes, saved)
+
+async function readTable({ sheets, extent, headers, formulas, rowCount }: Layout, bytes: Uint8Array, saved: boolean) {
+  const [lines, results] = await readControlSheets(sheets, bytes, saved)
   const zip = await JSZip.loadAsync(bytes)
   const data = parseXml(await zip.file(sheet)!.async('string'))
   const t = parseXml(await zip.file(table)!.async('string'))
   assert.equal(attrs(t).displayName, 'Orders')
-  assert.equal(attrs(t).ref, extent(multi))
+  assert.equal(attrs(t).ref, extent)
   const columns = getChildren(getChildren(t, 'tableColumns')[0], 'tableColumn')
-  assert.deepEqual(columns.map(c => attrs(c).name), headers(multi))
-  assert.deepEqual(columns.map(c => getChildren(c, 'calculatedColumnFormula').map(textOf)), headers(multi).map((_, i) => i === 3 ? [formula] : []))
+  assert.deepEqual(columns.map(c => attrs(c).name), headers)
+  assert.deepEqual(columns.map(c => getChildren(c, 'calculatedColumnFormula').map(textOf)), headers.map((_, i) => formulas.has(i) ? [formulas.get(i)] : []))
   const hidden = getChildren(getChildren(data, 'sheetData')[0], 'row')
     .filter(row => ['true', '1'].includes(attrs(row).hidden)).map(row => Number(attrs(row).r))
   assert.deepEqual(hidden, saved ? [3] : [])
   const filters = getChildren(t, 'autoFilter')
   assert.equal(filters.length, 1)
-  assert.equal(attrs(filters[0]).ref, extent(multi))
+  assert.equal(attrs(filters[0]).ref, extent)
   const fields = getChildren(filters[0], 'filterColumn')
   assert.deepEqual(fields.map(c => attrs(c).colId), saved ? ['0'] : [])
   if (saved) assert.deepEqual(getChildren(getChildren(fields[0], 'filters')[0], 'filter').map(f => attrs(f).val), ['Unpaid'])
-  return { visible: rows.map((_, i) => i + 2).filter(r => !hidden.includes(r)), products, results }
+  return { visible: Array.from({ length: rowCount }, (_, i) => i + 2).filter(r => !hidden.includes(r)), lines, results }
 }
