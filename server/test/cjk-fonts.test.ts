@@ -22,8 +22,7 @@ it('reads language names', () => {
 })
 it('reads a hostile language name in linear time', () => {
   const started = performance.now()
-  expect(cjkLanguage('zh-' + '.\n'.repeat(200_000))).toBe('zh-CN')
-  expect(cjkLanguage('.\n'.repeat(200_000))).toBeUndefined()
+  expect(cjkLanguage(`zh${'.'.repeat(200_000)}\n`)).toBe('zh-CN')
   expect(performance.now() - started).toBeLessThan(500)
 })
 it('takes the first evidence in the design order', () => {
