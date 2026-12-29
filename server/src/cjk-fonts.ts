@@ -54,7 +54,7 @@ export function cjkFont(family: string | undefined): CjkFont | undefined {
 
 /** The region a language name stands for (BCP 47 `zh-Hant-HK`, or a POSIX locale `zh_HK.UTF-8`); undefined for any other language. */
 export function cjkLanguage(tag: string | undefined): CjkLanguage | undefined {
-  const [language, ...rest] = (tag ?? '').replace(/[.@].*$/, '').toLowerCase().split(/[-_]/)
+  const [language, ...rest] = (tag ?? '').slice(0, 64).split(/[.@]/, 1)[0]!.toLowerCase().split(/[-_]/)
   if (language === 'ja') return 'ja-JP'
   if (language === 'ko') return 'ko-KR'
   if (language !== 'zh') return undefined
@@ -63,7 +63,7 @@ export function cjkLanguage(tag: string | undefined): CjkLanguage | undefined {
 }
 
 /** The server's own language, read in the order the canvas reads it for `lang = 'inherit'`. */
-export function serverLanguage(env: { LC_ALL?: string; LANG?: string } = process.env): CjkLanguage | undefined {
+export function serverLanguage(env: Record<string, string | undefined> = process.env): CjkLanguage | undefined {
   return cjkLanguage(env.LC_ALL || env.LANG)
 }
 

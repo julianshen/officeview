@@ -11,7 +11,7 @@ it.each([
   ['ＭＳ Ｐゴシック', 'ja-JP', 'sans'], ['MS UI Gothic', 'ja-JP', 'sans'], ['游ゴシック', 'ja-JP', 'sans'], ['メイリオ', 'ja-JP', 'sans'],
   ['Batang', 'ko-KR', 'serif'], ['바탕', 'ko-KR', 'serif'], ['바탕체', 'ko-KR', 'serif'], ['궁서', 'ko-KR', 'serif'], ['맑은 고딕', 'ko-KR', 'sans'], ['굴림', 'ko-KR', 'sans'], ['돋움', 'ko-KR', 'sans'],
   ['Noto Serif CJK TC', 'zh-TW', 'serif'], ['Source Han Sans K', 'ko-KR', 'sans'], ['@simsun', 'zh-CN', 'serif'],
-])('%s', (name, language, style) => expect(cjkFont(name)).toEqual({ language, style }))
+] as const)('%s', (name, language, style) => expect(cjkFont(name)).toEqual({ language, style }))
 it('knows no other font', () => { for (const n of ['Calibri', 'Arial', 'sans-serif', '', undefined]) expect(cjkFont(n)).toBeUndefined() })
 it('reads language names', () => {
   const of = (...t: string[]) => t.map(cjkLanguage)
@@ -19,6 +19,12 @@ it('reads language names', () => {
   expect(of('zh_TW.UTF-8', 'zh-Hant', 'zh-Hant-HK', 'zh-MO')).toEqual(['zh-TW', 'zh-TW', 'zh-HK', 'zh-HK'])
   expect(of('ja', 'ja_JP.eucJP', 'ko-KR')).toEqual(['ja-JP', 'ja-JP', 'ko-KR'])
   expect(of('en-US', 'C.UTF-8', 'inherit', '')).toEqual([undefined, undefined, undefined, undefined])
+})
+it('reads a hostile language name in linear time', () => {
+  const started = performance.now()
+  expect(cjkLanguage('zh-' + '.\n'.repeat(200_000))).toBe('zh-CN')
+  expect(cjkLanguage('.\n'.repeat(200_000))).toBeUndefined()
+  expect(performance.now() - started).toBeLessThan(500)
 })
 it('takes the first evidence in the design order', () => {
   const font = { language: 'ja-JP', style: 'serif' } as const, file = { font: 'zh-TW', setting: 'zh-CN' } as const, server = 'ko-KR' as const

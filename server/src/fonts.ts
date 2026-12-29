@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { OpReader, Opcode } from '../../src/stream/ops'
 import type { Pack, PackFace } from '../../scripts/stream-s1/fontpack-lock'
+import { currentDefaults } from './cjk-document'
+import { chooseLanguage, cjkFont, NOTO, serverLanguage, type CjkFont } from './cjk-fonts'
 
 export const PACK_DIR = resolve(import.meta.dir, '../../fontpack')
 
@@ -99,14 +101,20 @@ export function unitNeedsRaster(use: FaceUse, missingFaces: readonly string[]): 
 /** Rewrites alias families in a `font` string to their pack family, quoted
  * (`bold 12pt Calibri` → `bold 12pt "Carlito"`). An installed system face of
  * the alias name (Arial, Times New Roman on macOS) would otherwise win over
- * the alias registration, so pinning happens on the name, not the registry. */
+ * the alias registration, so pinning happens on the name, not the registry.
+ * A string whose first family is a listed Chinese, Japanese or Korean font also gets the matching Noto family, last:
+ * the file's own font still wins where it is installed, and Latin letters keep the font they had. */
 export function pinFontString(font: string, pack: Pack, o: { packOnly?: boolean } = {}): string {
   const m = /^(\s*(?:[^\s"',]+\s+)*?[\d.]+(?:px|pt|em|rem|%)(?:\/[^\s]+)?\s+)(.+)$/i.exec(font)
   if (!m) return font
   let changed = false
   const families: string[] = []
+  const cjk = cjkFont(m[2]!.split(',', 1)[0]!.trim().replace(/^["']|["']$/g, ''))
+  let noto = cjk && NOTO[cjk.style]
   for (const raw of m[2]!.split(',')) {
     const name = raw.trim().replace(/^["']|["']$/g, '')
+    // A family this function added before (a string read back from a context) goes last again.
+    if (o.packOnly && (name === NOTO.serif || name === NOTO.sans)) { noto ??= name; continue }
     const target = Object.entries(pack.aliases).find(([a]) => a.toLowerCase() === name.toLowerCase())?.[1]
     if (target) { changed = true; families.push(`"${target}"`); continue }
     if (!o.packOnly) { families.push(raw.trim()); continue }
@@ -120,6 +128,7 @@ export function pinFontString(font: string, pack: Pack, o: { packOnly?: boolean 
   }
   if (o.packOnly && families.length === 0) families.push(`"${PACK_FALLBACK}"`)
   const unique = o.packOnly ? [...new Set(families)] : families
+  if (noto && !unique.includes(`"${noto}"`)) { unique.push(`"${noto}"`); changed = true }
   return changed ? `${m[1]}${unique.join(', ')}` : font
 }
 
@@ -127,20 +136,60 @@ export function pinFontString(font: string, pack: Pack, o: { packOnly?: boolean 
 export const PACK_FALLBACK = 'Liberation Sans'
 const PACK_GENERIC: Record<string, string> = { 'sans-serif': 'Liberation Sans', serif: 'Liberation Serif', monospace: 'Liberation Mono', 'system-ui': 'Liberation Sans', cursive: 'Liberation Sans', fantasy: 'Liberation Sans', 'ui-sans-serif': 'Liberation Sans', 'ui-serif': 'Liberation Serif', 'ui-monospace': 'Liberation Mono' }
 
-/** A 2-D context view whose `font` setter pins alias families. Methods are
- * bound once per name; every other property passes through. */
-export function pinFonts<T extends object>(ctx: T, pack: Pack, o: { packOnly?: boolean } = {}): T {
+const resets = new WeakMap<object, () => void>()
+/** Tells a pinned view that its canvas was resized, which clears the canvas's state and its save stack. */
+export function resetPinned(view: object): void { resets.get(view)?.() }
+
+/**
+ * A 2-D context view whose `font` setter pins alias families, and which keeps the canvas language on the region of the
+ * text to come (`chooseLanguage`): the painter's own `lang`, the font's name, the file's defaults, the server's
+ * language. Reading `lang` gives the language in force, so a context that copies `font` and `lang` draws alike.
+ * `language: false`: names only (a recorded context, whose backing canvas is pinned and measures for it).
+ * Methods are bound once per name; every other property passes through.
+ */
+export function pinFonts<T extends object>(ctx: T, pack: Pack, o: { packOnly?: boolean; language?: boolean } = {}): T {
   const bound = new Map<PropertyKey, unknown>()
-  return new Proxy(ctx, {
+  const native = ctx as { lang?: string }
+  // What the painter asked for, which the canvas itself no longer shows once a language is chosen.
+  let state: { requested: string; font?: CjkFont } = { requested: 'inherit' }, stack: Array<typeof state> = []
+  const reset = () => { state = { requested: 'inherit' }; stack = [] }
+  const language = o.language !== false && 'lang' in ctx
+  const apply = () => {
+    const chosen = chooseLanguage({ ...state, file: currentDefaults(), server: serverLanguage() })
+    if (native.lang !== chosen) native.lang = chosen
+  }
+  const before: Record<string, () => void> = {
+    save: () => { stack.push(state) },
+    restore: () => { state = stack.pop() ?? state },
+    reset,
+  }
+  const view = new Proxy(ctx, {
     get(target, key) {
       const v = Reflect.get(target, key, target)
       if (typeof v !== 'function') return v
       let b = bound.get(key)
-      if (!b) { b = (v as (...a: unknown[]) => unknown).bind(target); bound.set(key, b) }
+      if (!b) {
+        const method = (v as (...a: unknown[]) => unknown).bind(target)
+        const track = language && typeof key === 'string' && Object.hasOwn(before, key) ? before[key] : undefined
+        b = track ? (...args: unknown[]) => { track(); return method(...args) } : method
+        bound.set(key, b)
+      }
       return b
     },
     set(target, key, value) {
-      return Reflect.set(target, key, key === 'font' && typeof value === 'string' ? pinFontString(value, pack, o) : value, target)
+      if (typeof value === 'string' && key === 'font') {
+        const ok = Reflect.set(target, key, pinFontString(value, pack, o), target), parsed = language ? parseFont(value) : undefined
+        if (parsed) { state = { requested: state.requested, font: cjkFont(parsed.families[0]) }; apply() }
+        return ok
+      }
+      if (typeof value === 'string' && key === 'lang' && language) {
+        state = { ...state, requested: value }
+        apply()
+        return true
+      }
+      return Reflect.set(target, key, value, target)
     },
   })
+  resets.set(view, reset)
+  return view
 }

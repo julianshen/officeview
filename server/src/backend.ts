@@ -3,7 +3,7 @@
 import { GlobalFonts } from '@napi-rs/canvas'
 import { napiBackend } from '../../scripts/stream-s1/napi-backend'
 import type { CanvasBackend, CanvasLike } from '../../src/core/canvas-backend'
-import { loadPack, pinFonts, registerPack } from './fonts'
+import { loadPack, pinFonts, registerPack, resetPinned } from './fonts'
 import type { Pack } from '../../scripts/stream-s1/fontpack-lock'
 
 /** A canvas whose 2-D context view pins fonts: alias families always; with `packOnly`, every family (Task 14). */
@@ -18,6 +18,18 @@ export function pinCanvas<T extends CanvasLike>(canvas: T, pack: Pack, pin: { pa
     let view = cache.get(kind)
     if (!view) { view = pinFonts(ctx, pack, pin); cache.set(kind, view) }
     return view
+  }
+  // Resizing clears the context's state, so the view starts over with it.
+  for (const side of ['width', 'height'] as const) {
+    let owner: object | null = canvas
+    while (owner && !Object.getOwnPropertyDescriptor(owner, side)) owner = Object.getPrototypeOf(owner) as object | null
+    const own = owner && Object.getOwnPropertyDescriptor(owner, side)
+    if (!own?.get || !own.set) continue
+    Object.defineProperty(canvas, side, {
+      configurable: true, enumerable: true,
+      get: () => own.get!.call(canvas) as number,
+      set: (value: number) => { own.set!.call(canvas, value); for (const view of cache.values()) resetPinned(view) },
+    })
   }
   return canvas
 }
