@@ -60,6 +60,7 @@ Four date analogues are reported separately.
 [V28](../../../validation/vba-native/2026-12-29/V28.md) checks multi-column and repeated references against 72 filtered Excel results.
 [V29](../../../validation/vba-native/2026-12-29/V29.md) adds combined subtotals to procedures and filtered worksheet reviews, preserving repeated references.
 [V30](../../../validation/vba-native/2026-12-30/V30.md) captures discounted invoices and tax on rounded net amounts in a macro-free Excel workbook.
+[V31](../../../validation/vba-native/2026-12-30/V31.md) recalculates same-row column dependencies in filtered reviews and compares the resulting invoice with V30.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

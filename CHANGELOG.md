@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Recalculate discounts and tax in dependent table columns alongside visible dashboard totals.
+
 - Verify 15 invoice calculations and six filtered dashboard results against Excel.
 
 - Calculate filtered subtotals across multiple columns or ranges and review overlaps before recalculation.

@@ -4,6 +4,8 @@ import { isClockSensitive } from '../view/values'
 import { FUNCTIONS } from '../formula/functions'
 import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coordinates'
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
+import type { StaticTable } from './tables'
+import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
 import { aggregateKinds, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
@@ -82,7 +84,7 @@ export class WorkbookSnapshot {
   private readonly dates = new Set<string>()
   private readonly ranges: ReturnType<typeof admittedRanges>
   private readonly tables: ReturnType<typeof admittedTables>
-  private readonly calculated = new Map<string, { source: string; inputs: number[]; label: string }>()
+  private readonly calculated = new Map<string, { column: CalculatedColumn; table: StaticTable; label: string }>()
   private readonly headers = new Set<string>()
   readonly date1904: boolean
   constructor(readonly doc: XlsxDocument) {
@@ -118,10 +120,12 @@ export class WorkbookSnapshot {
       const cell = this.cells.get(key({ ...first, col: first.col + i }))
       return cell?.value === title && !cell.valueIsError && cell.formula === undefined
     })) ? tables : []
-    for (const { name, first, last, columns, products } of this.tables) {
-      for (const { col, left, right, formula } of products) {
-        const item = { source: formula, inputs: [first.col + left, first.col + right],
-          label: name + '[' + columns[col] + '] = [@' + columns[left] + '] * [@' + columns[right] + ']' }
+    for (const table of this.tables) {
+      const { name, first, last, columns } = table
+      for (const column of table.calculations) {
+        const { col, formula, parts } = column
+        const text = parts.map(p => typeof p === 'number' ? '[@' + columns[p] + ']' : p).join('')
+        const item = { table, column, label: name + '[' + columns[col] + '] = ' + text }
         for (let row = first.row + 1; row <= last.row; row++) {
           const id = key({ sheet: first.sheet, row, col: first.col + col })
           if (this.cells.get(id)?.formula !== formula) {
@@ -221,7 +225,6 @@ export class WorkbookSnapshot {
     // Match ASCII case without conflating different Unicode sheet names.
     const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
     const sheets = new Map(names?.map((name, i) => [fold(name), i]))
-    const calculations = new Set<string>()
     const { cells, outputs, subtotalInputs = [], externalInputs = [], tableInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
@@ -230,22 +233,24 @@ export class WorkbookSnapshot {
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
         throw new Error('MacroUnsupportedError (volatile formula)')
       let formula = source?.formula
-      const product = this.calculated.get(id)
-      if (product) {
-        // Only the reviewed filter can select rows. Resolve the two fields
-        // against this row and let the ordinary planner charge and disclose
-        // both references, including edits made before the filter.
-        if (!filter || cell.sheet !== filter.sheet || cell.col < filter.left || cell.col > filter.right ||
-            cell.row <= filter.top || cell.row > filter.bottom || formula !== product.source)
+      const calculation = this.calculated.get(id)
+      if (calculation) {
+        const { table, column } = calculation
+        if (!filter || !tables.includes(table) || cell.sheet !== filter.sheet ||
+            cell.col < filter.left || cell.col > filter.right || cell.row <= filter.top ||
+            cell.row > filter.bottom || formula !== column.formula || this.dates.has(id))
           throw new Error('MacroUnsupportedError (calculated column)')
-        formula = product.inputs.map(col => {
+        // Resolve only verified same-row columns. The planner follows
+        // calculated inputs as formula cells, never as their saved values.
+        formula = column.parts.map(part => {
+          if (typeof part === 'string') return part
+          const col = table.first.col + part
           const field = key({ ...cell, col }), origin = this.cells.get(field)
-          const current = overlay.get(field) ?? origin
-          if (origin?.formula !== undefined || origin?.valueIsError || this.dates.has(field) ||
-              typeof current?.value !== 'number') throw new Error('MacroUnsupportedError (calculated input)')
+          if (!this.calculated.has(field) && (origin?.formula !== undefined || origin?.valueIsError ||
+              this.dates.has(field) || typeof (overlay.get(field) ?? origin)?.value !== 'number'))
+            throw new Error('MacroUnsupportedError (calculated input)')
           return columnToLetters(col) + (cell.row + 1)
-        }).join('*')
-        calculations.add(product.label)
+        }).join('')
       }
       return {
         value: change ? change.value : source!.value, formula,
@@ -295,6 +300,12 @@ export class WorkbookSnapshot {
     const compact = (items: Address[]) => {
       const vertical = spans(items, 'row'), horizontal = spans(items, 'col')
       return vertical.length <= horizontal.length ? vertical : horizontal
+    }
+    // Present prerequisites before consumers, even when only Tax was requested.
+    const calculations = new Set<string>()
+    for (const { cell } of cells) {
+      const calculation = this.calculated.get(key(cell))
+      if (calculation) calculations.add(calculation.label)
     }
     const references = compact(externalInputs)
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
@@ -468,7 +479,7 @@ export class WorkbookSnapshot {
         // The cell remains read-only even though a subsequent Sub can read it.
         const formula = source?.formula !== undefined
         // Calculated columns can only be evaluated during a filtered
-        // review. Do not hand stale product caches to a procedure.
+        // review. Do not hand stale calculated values to a procedure.
         const unavailable = this.calculated.has(id) ||
           (!overlay.has(id) && (source?.valueIsError || (formula && source.value == null)))
         const state = unavailable ? 2 : formula || this.headers.has(id) ? 1 : 0

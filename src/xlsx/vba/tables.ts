@@ -7,16 +7,11 @@ import { isTableColumn, isTableName } from '../../worker/vba/wire'
 import type { XlsxDocument } from '../types'
 import { columnToLetters, isValidCoordinate } from '../view/coordinates'
 import type { NamedRange } from './namedRanges'
+import { acyclic, calculatedColumn, type CalculatedColumn } from './calculatedColumn'
 
-interface Product {
-  col: number
-  left: number
-  right: number
-  formula: string
-}
 export interface StaticTable extends NamedRange {
   columns: readonly string[]
-  products: readonly Readonly<Product>[]
+  calculations: readonly CalculatedColumn[]
 }
 const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const spreadsheet = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -28,20 +23,6 @@ function elements(node: XmlNode, uri: string, allowed: string[]) {
   return orderedChildren(node).every(([tag, child]) => tag === '#text'
     ? !String(child['#text']).trim()
     : allowed.includes(tag) && orderedElementNamespaceUri(child) === uri)
-}
-
-// A calculated column is a product of two plain same-row fields. Resolve
-// identifiers to column offsets here. No workbook text becomes executable.
-function product(formula: string, col: number, table: string, titles: string[]) {
-  if (formula.length > 320) return
-  const parts = formula.split('*')
-  if (parts.length !== 2) return
-  const [left, right] = parts.map(part => {
-    const m = /^([a-z_][a-z0-9_]*)?\[(?:@([a-z0-9_ ]+)|\[#This Row\],\[([a-z0-9_ ]+)\])\]$/i.exec(part.trim())
-    if (!m || (m[1] && m[1].toUpperCase() !== table.toUpperCase())) return -1
-    return titles.findIndex(name => name.toUpperCase() === (m[2] ?? m[3]).toUpperCase())
-  })
-  if (left >= 0 && right >= 0) return Object.freeze({ col, left, right, formula })
 }
 
 function formulaText(node: XmlNode) {
@@ -148,22 +129,22 @@ export async function readTables(doc: XlsxDocument, pkg: OfficePackage, types: X
         titles.push(name)
       }
       if (new Set(titles.map(t => t.toUpperCase())).size !== cols) return []
-      const products: Readonly<Product>[] = []
+      const calculations: CalculatedColumn[] = []
       for (const [index, field] of fields.entries()) {
         const nodes = getChildren(field, 'calculatedColumnFormula')
         if (!nodes.length) continue
         const source = nodes.length === 1 && formulaText(nodes[0])
-        const item = source && product(source, index, name, titles)
+        const item = source && calculatedColumn(source, index, name, titles)
         if (!item || rows > 10000) return []
         bodies ??= bodyFormulas(root)
         const letter = columnToLetters(col + index)
         for (let r = row + 1; r <= last.row; r++)
           if (bodies.get(letter + (r + 1)) !== item.formula) return []
-        products.push(item)
+        calculations.push(item)
       }
-      if (products.some(p => products.some(q => p.left === q.col || p.right === q.col))) return []
+      if (!acyclic(calculations)) return []
       tables.push(Object.freeze({ name, first: Object.freeze(first), last: Object.freeze(last),
-        columns: Object.freeze(titles), products: Object.freeze(products) }))
+        columns: Object.freeze(titles), calculations: Object.freeze(calculations) }))
     }
   }
   return tables.length === doc.tables?.length ? Object.freeze(tables) : []

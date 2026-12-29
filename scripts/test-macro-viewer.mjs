@@ -13,6 +13,8 @@ import './build-macro-worker.mjs'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
 const observations = []
+const invoicePath = process.env.OV_VBA_INVOICE_VIEWER
+if (invoicePath && existsSync(invoicePath)) throw Error('Choose a new invoice observation file')
 const multiPath = process.env.OV_VBA_MULTI_VIEWER
 if (multiPath && existsSync(multiPath)) throw Error('Choose a new multi-range observation file')
 const calculatedPath = process.env.OV_VBA_CALCULATED_OBSERVATIONS
@@ -29,7 +31,7 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    const observe = observationsPath || calculatedPath || multiPath ? '<script>window.__ovVbaObserve = true</script>' : ''
+    const observe = observationsPath || calculatedPath || multiPath || invoicePath ? '<script>window.__ovVbaObserve = true</script>' : ''
     return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
@@ -577,6 +579,61 @@ try {
   await button('Reset to saved values').click()
   await checkCells('combined price reset', { B2: 10 })
 
+  await switchTo('invoice-orders')
+  await button('Review macro for Invoice').click()
+  await button('Run once').click()
+  await button('Clear filter').waitFor()
+  const staleInvoice = { B2: 12.5, F2: -10, G2: -20, H2: -30, H6: -34 }
+  await checkCells('stale invoice', staleInvoice)
+  await showSheet('Dashboard', 'A1, value -41')
+  const invoiceRequests = requests.length
+  await targets.fill('A1:G1')
+  await button('Review batch').click()
+  const invoiceReview = await macroBar.innerText()
+  assert.ok(invoiceReview.includes('Orders[Gross] = [@Price] * [@Quantity]') &&
+    invoiceReview.includes('Orders[Net] = ROUND([@Gross] * (1 - [@Discount]), 2)') &&
+    invoiceReview.includes('Orders[Tax] = ROUND([@Net] * [@TaxRate], 2)') &&
+    invoiceReview.includes("Edited inputs: 'Data'!B2") && invoiceReview.includes('4 of 5 data rows on Data') &&
+    invoiceReview.includes('No VBA source is sent') && !invoiceReview.includes("'Data'!H3"), invoiceReview)
+  assert.equal(requests.length, invoiceRequests)
+  await button('Recalculate once').click()
+  await macroBar.getByRole('status').filter({ hasText: 'division by zero' }).waitFor()
+  const staleDashboard = { A1: -41, B1: -42, C1: -43, D1: -44, E1: -45, F1: -46, G1: -47 }
+  await checkCells('failed invoice dashboard', staleDashboard)
+  await showSheet('Data', 'F2, value -10')
+  await checkCells('failed invoice lines', staleInvoice)
+  await showSheet('Dashboard', 'A1, value -41')
+  await targets.fill('A1:F1')
+  await button('Review batch').click()
+  const beforeInvoice = invoicePath ? (await observedView()).seq : 0
+  await button('Recalculate once').click()
+  await complete.waitFor()
+  await checkCells('filtered invoice dashboard', { A1: 26.25, B1: 21.88, C1: 2.45, D1: 24.33, E1: 24.33, F1: 4, G1: -47 })
+  let invoiceEvidence
+  if (invoicePath) {
+    const { sheets, changed } = await typedSheets('invoice-orders', beforeInvoice)
+    const { hidden } = await observedView()
+    assert.deepEqual(hidden, [3])
+    const visible = [2,3,4,5,6].filter(row => !hidden.includes(row))
+    const lines = visible.flatMap(row => [...'FGH'].map(col => col + row))
+    const outputs = [...'ABCDEF'].map(col => col + '1')
+    const [data, dashboard] = sheets.map(sheet => sheet.values)
+    assert.deepEqual([data.F3, data.G3, data.H3], [-11,-21,-31])
+    assert.deepEqual(changed.map(c => c.sheet + '!' + c.address).sort(),
+      ['Data!B2', ...lines.map(ref => 'Data!' + ref), ...outputs.map(ref => 'Dashboard!' + ref)].sort())
+    invoiceEvidence = { visible, lines: lines.map(ref => data[ref]), results: outputs.map(ref => dashboard[ref]) }
+  }
+  await showSheet('Data', 'F2, value 37.5')
+  await checkCells('visible invoice lines', { G2: 31.88, H2: 3.19, G4: -10.63, H4: -1.06, H5: 0, G6: 0.63, H6: 0.32 })
+  await button('Clear filter').click()
+  await menu.waitFor()
+  await checkCells('invoice filter cleared', { ...staleInvoice, F3: -11, G3: -21, H3: -31 })
+  await showSheet('Dashboard', 'A1, value -41')
+  await checkCells('invoice dashboard restored', staleDashboard)
+  assert.deepEqual(requests.slice(invoiceRequests), ['HEAD', 'GET', 'HEAD', 'GET'])
+  await button('Reset to saved values').click()
+  await showSheet('Data', 'B2, value 10')
+
   await switchTo('order-counts')
   await button('Review macro for Count orders').click()
   await button('Run once').click()
@@ -799,6 +856,9 @@ try {
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   assert.equal(observations.length, workflows.length)
+  if (invoicePath) writeFileSync(invoicePath, JSON.stringify({
+    browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), ...invoiceEvidence,
+  }, null, 2) + '\n', { flag: 'wx' })
   if (multiPath) writeFileSync(multiPath, JSON.stringify({
     browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), ...multiEvidence,
   }, null, 2) + '\n', { flag: 'wx' })
