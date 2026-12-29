@@ -22,7 +22,10 @@ function make(pin: { packOnly?: boolean } = {}) {
 describe('the font string', () => {
   it('adds the Noto family last, once', () => {
     expect(pinFontString('12pt "SimSun", sans-serif', pack)).toBe('12pt "SimSun", sans-serif, "Noto Serif CJK JP"')
-    expect(pinFontString('12pt "Meiryo"', pack)).toBe('12pt "Meiryo", "Noto Sans CJK JP"')
+    expect(pinFontString('12pt "Meiryo"', pack)).toBe('12pt "Meiryo", "Liberation Serif", "Noto Sans CJK JP"')
+    // Named alone it falls to Liberation Serif, whose Latin letters must stay ahead of Noto's.
+    expect(pinFontString('12pt "SimSun"', pack)).toBe('12pt "SimSun", "Liberation Serif", "Noto Serif CJK JP"')
+    expect(pinFontString(pinFontString('12pt "SimSun"', pack), pack)).toBe('12pt "SimSun", "Liberation Serif", "Noto Serif CJK JP"')
     const once = pinFontString('12pt "SimSun", Calibri', pack)
     expect(once).toBe('12pt "SimSun", "Carlito", "Noto Serif CJK JP"')
     expect(pinFontString(once, pack)).toBe(once)

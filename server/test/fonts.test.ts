@@ -106,8 +106,10 @@ describe('pinned font pack', () => {
   })
 
   it('text no pack font can draw is not pinned', () => {
-    const use = (text: string) => facesUsed(record((ctx) => { ctx.font = '12pt Calibri'; ctx.fillText(text, 1, 20) }), pack)
+    const use = (text: string, host = true) => facesUsed(record((ctx) => { ctx.font = '12pt Calibri'; ctx.fillText(text, 1, 20) }), pack, host)
     expect(use('直接')).toEqual({ faces: [], unpinned: ['12pt Calibri'] })
+    // A host that cannot draw it either leaves the text to the reader's browser.
+    expect(use('直接', false)).toEqual({ faces: ['carlito-regular'], unpinned: [] })
     expect(use('Größe')).toEqual({ faces: ['carlito-regular'], unpinned: [] })
   })
 

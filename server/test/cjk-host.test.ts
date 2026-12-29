@@ -1,5 +1,6 @@
 /** Every layout and paint of a file runs with that file's default Asian font, whichever job draws it. */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { drawsCjk, serverBackend } from '../src/backend'
 import { Pool } from '../src/pool'
 import { DocumentHost, layoutFingerprint } from '../src/render'
 import { cjkDocx, cjkPptx, cjkXlsx } from './fixtures/cjk-files'
@@ -114,8 +115,24 @@ describe('files without Asian text do not change', () => {
 })
 
 it('a relaxed session gets an image of a page the font pack cannot draw', async () => {
-  const host = new DocumentHost()
-  const sent = async (text: string) => {
+  // Two servers, whatever this machine has: one with a glyph for each character, one with the same empty box for all.
+  const real = serverBackend()
+  const drawing = (glyph: (ch: string) => string) => ({ ...real, createCanvas: (w: number, h: number) => {
+    const canvas = real.createCanvas(w, h), ctx = canvas.getContext('2d')!, fillText = ctx.fillText.bind(ctx)
+    const view = new Proxy(ctx, {
+      get: (t, k) => {
+        if (k === 'fillText') return (text: string, x: number, y: number) => fillText(text.replace(/[^\x00-\xff]/g, glyph), x, y)
+        const v: unknown = Reflect.get(t, k)
+        return typeof v === 'function' ? v.bind(t) : v
+      },
+      set: (t, k, v) => Reflect.set(t, k, v),
+    })
+    canvas.getContext = (() => view) as never
+    return canvas
+  } })
+  const glyphs = drawing((ch) => String.fromCharCode(65 + ch.charCodeAt(0) % 25)), boxes = drawing(() => 'O')
+  expect([drawsCjk(boxes), drawsCjk(glyphs)]).toEqual([false, true])
+  const sent = async (text: string, host = new DocumentHost(glyphs)) => {
     const { docKey } = await host.open(text, await cjkDocx({ lines: calibri(text) }), 'visible-only')
     const r = host.render(docKey, { ...unit, projection: 'commands' })
     host.drop(docKey)
@@ -123,6 +140,7 @@ it('a relaxed session gets an image of a page the font pack cannot draw', async 
   }
   expect(await sent('直接')).toEqual(['raster', 'face-missing'])
   expect(await sent('Direct')).toEqual(['commands'])
+  expect(await sent('直接', new DocumentHost(boxes))).toEqual(['commands'])
 })
 
 describe('the layout fingerprint', () => {

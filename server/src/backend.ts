@@ -48,3 +48,20 @@ export function serverBackend(pack: Pack = loadPack()): CanvasBackend {
 export function showBackend(backend: CanvasBackend, pack: Pack = loadPack()): CanvasBackend {
   return { ...backend, name: `${backend.name}+pack-only`, createCanvas: (w, h) => pinCanvas(backend.createCanvas(w, h), pack, { packOnly: true }) }
 }
+
+const cjkBackends = new WeakMap<CanvasBackend, boolean>()
+/** Whether this host has glyphs for Chinese, Japanese and Korean text: without them every character is the same empty box. */
+export function drawsCjk(backend: CanvasBackend): boolean {
+  let draws = cjkBackends.get(backend)
+  if (draws === undefined) {
+    const pictures = [...'直骨あ한'].map((ch) => {
+      const ctx = backend.createCanvas(40, 40).getContext('2d')!
+      ctx.font = '24px "Carlito"'
+      ctx.fillText(ch, 6, 30)
+      return Bun.hash(ctx.getImageData(0, 0, 40, 40).data)
+    })
+    draws = new Set(pictures).size === pictures.length
+    cjkBackends.set(backend, draws)
+  }
+  return draws
+}

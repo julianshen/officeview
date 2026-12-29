@@ -38,6 +38,13 @@ First three pages of 72 corpus files and three made ones, arm64, `LANG=en_US.UTF
   count. Batang lines are 5 % wider (serif letters), so Korean serif paragraphs can break elsewhere. The others keep their width.
 - Speed, medians of three runs each, alternating: a tile 8.64 → 8.78 ms, opening a 1,500-line Word file 115.9 → 113.6 ms.
 
+## After the branch review
+
+- English text named in an Asian font alone (`"SimSun"`, as slides and text boxes do) is drawn in Liberation Serif when the
+  font is missing. Noto came straight after the name and took those letters, 16 % wider; Liberation Serif now goes first.
+- A relaxed page with Asian text in Calibri is sent as an image from a server with Noto, and as text, as before, from one
+  without.
+
 ## In a browser
 
 The server in a container with Noto, arm64 and x64 (emulated), read in Chromium: Word, Excel with scrolling, PowerPoint, in

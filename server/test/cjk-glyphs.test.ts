@@ -123,10 +123,10 @@ describe.skipIf(process.env.OV_CJK_REQUIRED !== '1')('glyphs drawn with Noto CJK
 
   it('Latin letters in an Asian font keep the font they had', () => {
     const pack = loadPack()
-    for (const stack of ['"SimSun", sans-serif', '"MS Mincho", sans-serif', '"SimSun", "Calibri", Carlito, Arial, Helvetica, "Liberation Sans", sans-serif']) {
+    for (const stack of ['"SimSun"', '"Meiryo"', '"SimSun", sans-serif', '"MS Mincho", sans-serif', '"SimSun", "Calibri", Carlito, Arial, Helvetica, "Liberation Sans", sans-serif']) {
       const before = stack.replace(/"Calibri"/, '"Carlito"').replace(/Arial|Helvetica/g, '"Liberation Sans"'), now = familiesOf(pinFontString(`12px ${stack}`, pack))
-      expect(now).toContain(NOTO.serif)
-      for (const text of ['A', 'g', '0', '7']) expect(draw(now, 'zh-CN', text)).toBe(draw(before, 'inherit', text))
+      expect(now).toContain(stack.includes('Meiryo') ? NOTO.sans : NOTO.serif)
+      for (const text of ['A', 'g', '0', '7']) for (const variant of ['', 'bold ', 'italic ']) expect(draw(now, 'zh-CN', text, variant)).toBe(draw(before, 'inherit', text, variant))
     }
   })
 

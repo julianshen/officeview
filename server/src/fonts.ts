@@ -67,8 +67,9 @@ export interface FaceUse { faces: string[]; unpinned: string[] }
 
 /** Face ids every GLYPH_RUN in `ops` paints with, and the font strings that
  * resolve to no pack face, or set Chinese, Japanese or Korean text, which no
- * pack face has (those make the unit not command-eligible). */
-export function facesUsed(ops: Uint8Array, pack = loadPack()): FaceUse {
+ * pack face has (those make the unit not command-eligible). `hostCjk: false`:
+ * this server cannot draw that text either, so the reader's browser should. */
+export function facesUsed(ops: Uint8Array, pack = loadPack(), hostCjk = true): FaceUse {
   const faces = new Set<string>(), unpinned = new Set<string>()
   const stack: string[] = []
   let font = '10px sans-serif'
@@ -77,7 +78,7 @@ export function facesUsed(ops: Uint8Array, pack = loadPack()): FaceUse {
     else if (op.code === Opcode.STATE_POP) font = stack.pop() ?? font
     else if (op.code === Opcode.STATE_SETUP && op.fields.font !== undefined) font = op.fields.font
     else if (op.code === Opcode.GLYPH_RUN) {
-      const face = needsCjkFont(op.text) ? undefined : faceFor(font, pack)
+      const face = hostCjk && needsCjkFont(op.text) ? undefined : faceFor(font, pack)
       if (face) faces.add(face.id); else unpinned.add(font)
     }
   }
@@ -129,7 +130,13 @@ export function pinFontString(font: string, pack: Pack, o: { packOnly?: boolean 
   }
   if (o.packOnly && families.length === 0) families.push(`"${PACK_FALLBACK}"`)
   const unique = o.packOnly ? [...new Set(families)] : families
-  if (noto && !unique.includes(`"${noto}"`)) { unique.push(`"${noto}"`); changed = true }
+  if (noto && !unique.includes(`"${noto}"`)) {
+    // With no other font to fall back on, Latin letters are drawn in Liberation Serif: keep it ahead of Noto's own.
+    const present = unique.map((f) => f.replace(/^["']|["']$/g, '').toLowerCase())
+    if (!present.some((f) => f in PACK_GENERIC || pack.faces.some((face) => face.family.toLowerCase() === f))) unique.push('"Liberation Serif"')
+    unique.push(`"${noto}"`)
+    changed = true
+  }
   return changed ? `${m[1]}${unique.join(', ')}` : font
 }
 

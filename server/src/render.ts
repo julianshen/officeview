@@ -42,7 +42,7 @@ import type { XlsxDocument } from '../../src/xlsx/types'
 import { createRecorder, type ImageSnapshot } from '../../src/stream/record/recorder'
 import type { Asset } from '../../src/stream/ops'
 import { UNIT_RASTER_DECODED_CAP } from '../../src/stream/raster'
-import { serverBackend } from './backend'
+import { drawsCjk, serverBackend } from './backend'
 import { facesUsed, loadPack, pinFonts } from './fonts'
 import { inDocument, readCjkDefaults } from './cjk-document'
 import { CJK_TABLE_VERSION, serverLanguage, type CjkDefaults } from './cjk-fonts'
@@ -915,7 +915,7 @@ export class DocumentHost {
     if (job.projection === 'commands') {
       const cmd = this.recordCommands(paintable, job.unitIndex, w, h, job.scale, page, mark, observers)
       if (cmd.ok) {
-        const use = facesUsed(cmd.ops)
+        const use = facesUsed(cmd.ops, loadPack(), drawsCjk(this.backend))
         if (use.unpinned.length === 0 && !use.faces.some((f) => job.missingFaces?.includes(f))) return { kind: 'commands', w, h, ops: cmd.ops, opCount: cmd.opCount, assets: cmd.assets, faces: use.faces, evidence: cmd.evidence }
         return { ...this.raster(paintable, job.unitIndex, w, h, job.scale, page, mark, observers), fallback: 'face-missing' }
       }
@@ -1254,7 +1254,7 @@ export class DocumentHost {
     const backing = this.backend.createCanvas(w, h).getContext('2d') as unknown as CanvasRenderingContext2D
     const rec = createRecorder(backing, { scale, readImage: (s) => readImage(s, this.backend), partialAlphaSnapshots: 'allow', patternSources: 'snapshot' })
     // Font pinning sits OUTSIDE the recorder so recorded fonts carry pack names.
-    // Its backing canvas is pinned and measures in the right language; the recording keeps the painter's own `lang`.
+    // Its backing canvas is pinned, so it alone chooses and measures in the right language.
     const ctx = pinFonts(rec.ctx, loadPack(), { language: false })
     ctx.scale(scale, scale)
     const { painted, evidence } = observe(ctx, w, h, scale, observers)
