@@ -1,7 +1,7 @@
 # Chinese, Japanese and Korean fonts on the streaming server: design
 
-Status: waiting for the owner's approval. Measured on 2026-12-29 in Debian containers (arm64, `@napi-rs/canvas` 1.2.1,
-`fonts-noto-cjk`). Code references are to `origin/main` at `147a85bd`. Every choice below is **proposed** by the author.
+Status: approved by the owner on 2026-12-29, with the optional section 4. Measured on 2026-12-29 in Debian containers (arm64, `@napi-rs/canvas` 1.2.1,
+`fonts-noto-cjk`). Code references are to `origin/main` at `147a85bd`. The plan is `docs/superpowers/plans/2026-12-29-server-cjk-fonts.md`.
 
 ## Intent
 
