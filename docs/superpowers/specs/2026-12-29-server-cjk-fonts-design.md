@@ -19,21 +19,29 @@ inside our package (about 90 MB).
 
 ## What was measured
 
-Each result was compared with reference glyphs cut from the Noto files themselves, not judged by eye.
+The first three results compare single characters with reference glyphs cut from the Noto files themselves. The
+characters used (直, 骨, 令) look the same in Japanese and Korean, so those two were never told apart.
 
 - The canvas language (`ctx.lang`) picks the region. It wins over the region in a font's name: with `LANG=ja_JP`, asking for
   "Noto Serif CJK TC" gives Japanese shapes. Naming a regional font is therefore not enough.
 - The font name picks serif or sans. A Noto name placed behind a missing font is used.
 - Han, kana and Hangul have the same widths in every region. Some punctuation does not, so text must be measured with the
   same language it is painted in.
-- A prototype that sets both, run with `LANG=ko_KR`, gave the right region and style for named fonts in Word, Excel,
-  PowerPoint and a slideshow's first frame. Text in Calibri still needed a default for the whole file.
+- A prototype that sets both drew Word, Excel, PowerPoint and a slideshow's first frame. Lines in named Asian fonts were
+  identical, byte for byte, with `LANG` unset and set to Korean. That they show the right region was checked by eye only.
+- Text in Calibri still followed `LANG`. Setting a default for the whole file by hand fixed it; reading that default from a
+  file was not built.
+- **Lines can move.** In Word pages the Japanese lines moved by up to 7 px and the Korean ones by up to 14 px, because the
+  Noto fonts are taller than the font used today. Chinese lines did not move. Excel rows and slides kept their positions.
+- **A Word file's language settings are weak evidence.** Of 11 sample files, 6 declare Chinese or Japanese there and none
+  holds any such text. Four of them say `zh-CN` in files written in English, Spanish or German.
+- On a server without Noto CJK, the prototype's 16 pictures were identical to today's.
 
 ## Approaches
 
 | | How | Trade-off |
 |---|---|---|
-| **A. Font name, then a file default (recommended)** | Where the server already rewrites font names (`pinFonts`), look the name up in a table that gives style and region. Text in other fonts uses the file's default language. | Small, server only. Misses a Calibri run whose language differs from the rest of its file. |
+| **A. Font name, then a file default (recommended)** | Where the server already rewrites font names (`pinFonts`), look the name up in a table that gives style and region. Text in other fonts uses the file's default Asian font, then `LANG`. | Small, server only. Misses a Calibri run whose language differs from the rest of its file. |
 | B. Language on every run | Read `w:lang` for each Word run and carry it through layout and painting. | Most exact for Word, and helps the browser viewer. Touches the shared painter and its reference pictures, and does nothing for Excel, which stores no language per cell. |
 | C. `LANG` only | No code; document the setting. | One region per server, and serif stays wrong. |
 
@@ -56,42 +64,51 @@ Noto and Source Han families are listed too. Handwriting-like fonts (KaiTi, DFKa
 of the two styles we have.
 
 **2. Setting the font sets both.** When a listed font is set, `pinFonts` adds the matching Noto Sans or Noto Serif family
-and sets the language. The file's own font stays first, so a server that has the real font still uses it. Latin letters and
-digits keep the font they get today, so their widths do not move. Slideshows, which drop fonts outside the pack, keep the
-added Noto name.
+and sets the language. The file's own font stays first, so a server that has the real font still uses it. Latin text set in
+an Asian font (digits in SimSun, for example) should keep the font it gets today; this was not measured and needs a test.
+
+Slideshows are a change of an earlier ruling. They use only fonts from our pack, so that a show never depends on what the
+host has installed (streaming stage 3, piece 4, Task 14). Chinese, Japanese and Korean text already escapes that rule,
+because the pack cannot draw it. The added Noto name makes the exception explicit, and the `show=pack-only/1` marker in
+the cache key goes up to 2.
 
 **3. Which language wins,** first match:
 
 1. PowerPoint's own language on the run (unchanged).
 2. The language of the named font.
-3. The file's default:
-   - Word: `w:themeFontLang` in the settings, then `w:lang` in the document defaults (the `w:eastAsia` value of each, used
-     only when it is Chinese, Japanese or Korean).
-   - Excel: the workbook's first font, by the table, then by its `charset` (134, 136, 128, 129).
-4. The server's `LANG`, as today.
+3. The Asian font the file uses by default: in Word, the East Asian font of the document defaults or the theme; in Excel,
+   the workbook's first font. Looked up in the same table.
+4. The server's `LANG`, when it is Chinese, Japanese or Korean.
+5. The file's own language settings: in Word, `w:themeFontLang`, then `w:lang` in the document defaults; in Excel, the
+   first font's `charset` (134, 136, 128, 129).
 
-The file's default is found once, when the file is opened. Layout, pages, sheet tiles, print and slideshows all use it, for
+`LANG` comes before the file's settings because those are so often wrong, and an operator who sets `LANG` means it.
+
+The result is found once, when the file is opened. Layout, pages, sheet tiles, print and slideshows all use it, for
 measuring as well as painting.
 
-**4. Relaxed sessions.** The streaming design says substituted fonts are never painted (§7.4, rule 4). Today a page with
+**4. Relaxed sessions (optional; not part of the original request).** The streaming design says substituted fonts are never painted (§7.4, rule 4). Today a page with
 Chinese text in Calibri is sent as drawing commands, because only the font's name is checked, and Carlito has no Chinese
 characters. The reader's browser then picks its own font. The check will also look at the text: a page that draws Chinese,
 Japanese or Korean characters in a pack font is sent as an image. Those pages get larger; pages without such text do not
-change.
+change. This covers Chinese, Japanese and Korean only: other scripts the pack cannot draw, such as Thai, keep the gap.
+It can be left out without affecting the rest.
 
 **5. Cache keys.** The layout fingerprint gains the table's version and the server's default language, so a changed
 setting never serves an older picture.
 
-**Without Noto CJK installed,** nothing gets worse: text is drawn as it is today.
+**Without Noto CJK installed,** text is drawn as it is today.
 
 ## Checks
 
 - Unit tests, no fonts needed: table lookups; the font string and language set for each case; the order in step 3; the
-  Word and Excel defaults, including files with none.
+  Word and Excel defaults, including files with none and files whose settings
+  contradict `LANG`.
 - Glyph tests with Noto: the four languages in Word, Excel, PowerPoint and a slideshow, each under two unrelated `LANG`
-  values, compared with the reference glyphs. They need the font in CI, so one server job installs `fonts-noto-cjk`.
+  values, compared with the reference glyphs, using characters that tell all five regions apart (Hong Kong included). They need the font in CI, so one server job installs `fonts-noto-cjk`.
 - A relaxed session with Chinese text in Calibri sends an image; the same page in English still sends commands.
-- Existing server reference pictures do not change.
+- Latin text set wholly in SimSun and in MS Mincho, in Word and Excel: widths and line breaks before and after.
+- Existing server reference pictures and recorded command streams do not change for files without Asian text.
 - By hand, once: the whole server with a browser connected, on x64 as well as arm64.
 
 ## Documentation
@@ -100,12 +117,14 @@ setting never serves an older picture.
 
 ## Known limits
 
-- A Word run in a Latin font follows the file's default, even if its own language differs.
-- An Excel file whose fonts are all Latin has no language to read, so it follows `LANG`.
+- Files using Asian fonts can break lines and pages in different places than today. Which is closer to Word is not
+  known.
+- Asian text in a Latin font follows the file's default font or `LANG`, even if the run's own language differs. A Japanese
+  file set wholly in Calibri gets Taiwan shapes on a server set to Taiwan.
 - Only two styles exist. KaiTi, for example, appears as a serif font.
 - Noto's letterforms are not Office's, and line breaks against real Office are not measured here.
 
 ## Left to the builder
 
-Where the added name sits in the font list (within "Latin letters do not move"), how the file's default reaches each
+Where the added name sits in the font list (within the Latin rule in step 2), how the file's default reaches each
 canvas, and how the CI job is split.
