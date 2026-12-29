@@ -2,6 +2,7 @@
  * The visible mark (§7.6): its spec, its styling and the one way the server paints it. Moved out of
  * `render.ts` (which re-exports it) so the show-plan builder can burn it into layers without a cycle.
  */
+import { inDocument } from '../cjk-document'
 import { defaultMarkColor, fontSizePx, isWatermarkMuted, normalizeWatermark, paintWatermark, setWatermarkMeasurer, watermarkStamps, type WatermarkOptions } from '../../../src/core/watermark'
 
 export const FIXED_MARK_TEXT = 'officeview · protected'
@@ -26,7 +27,8 @@ export function markOptions(mark: MarkSpec): WatermarkOptions | undefined {
  * null, cache cleared), so every mark is laid out from its own page alone. */
 export function paintMark(ctx: CanvasRenderingContext2D, page: { widthPx: number; heightPx: number }, mark: WatermarkOptions): void {
   setWatermarkMeasurer(null)
-  paintWatermark(ctx, page, mark)
+  // A mark looks the same on every file: detection compares its shapes.
+  inDocument(undefined, () => paintWatermark(ctx, page, mark))
 }
 
 /** [call] The periodic mark's font, when the mark names no size: the size a 512-CSS-px page gets (7 % of its width,
@@ -47,6 +49,9 @@ const snap = (v: number) => Math.round(v * SNAP) / SNAP
  * paint in one fixed order (row, then column), whatever the region, and each stamp's device offset is snapped (SNAP).
  */
 export function paintMarkRegion(ctx: CanvasRenderingContext2D, mark: WatermarkOptions, region: { x: number; y: number; w: number; h: number; scale: number }): void {
+  inDocument(undefined, () => paintRegion(ctx, mark, region))
+}
+function paintRegion(ctx: CanvasRenderingContext2D, mark: WatermarkOptions, region: { x: number; y: number; w: number; h: number; scale: number }): void {
   const resolved = normalizeWatermark(mark)
   if (!resolved || isWatermarkMuted()) return
   const s = region.scale
