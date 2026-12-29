@@ -295,7 +295,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
             {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
             {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}
             {!!chain.subtotalInputs.length && <> Recalculate visible input formulas in {addressList(chain.subtotalInputs)} before taking the subtotal.</>}
-            {' '}Hidden rows, blanks, saved text and Booleans are skipped. No VBA source is sent.
+            {' '}{chain.filtered.operations.includes('COUNTA')
+              ? 'Hidden rows and blanks are skipped. COUNTA also counts saved text and Booleans.'
+              : 'Hidden rows, blanks, saved text and Booleans are skipped.'} No VBA source is sent.
             Clearing the filter restores earlier formula values and keeps procedure edits.</p> :
           chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.

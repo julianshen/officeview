@@ -471,6 +471,29 @@ try {
   await button('Reset to saved values').click()
   await showSheet('Data', 'A2, value 1')
 
+  await switchTo('order-counts')
+  await button('Review macro for Count orders').click()
+  await button('Run once').click()
+  await button('Clear filter').waitFor()
+  await showSheet('Dashboard', 'A1, value 3')
+  const countRequests = requests.length
+  await targets.fill('B1:C1')
+  await button('Review batch').click()
+  const countReview = await macroBar.innerText()
+  assert.ok(countReview.includes('SUBTOTAL uses COUNTA, COUNT over 4 of 5 data rows') &&
+    countReview.includes('COUNTA also counts saved text and Booleans') &&
+    !countReview.includes('SKU-7') && !countReview.includes("'Data'!B3"), countReview)
+  await checkCells('before count confirmation', { A1: 3, B1: -2, C1: -3 })
+  assert.equal(requests.length, countRequests)
+  await button('Recalculate once').click()
+  await complete.waitFor()
+  await checkCells('visible nonblank and numeric counts', { A1: 3, B1: 3, C1: 1 })
+  await button('Clear filter').click()
+  await menu.waitFor()
+  await checkCells('count after clearing', { A1: 3, B1: -2, C1: -3 })
+  await button('Reset to saved values').click()
+  await grid.getByRole('gridcell').filter({ hasText: 'A1, value -1' }).waitFor({ state: 'attached' })
+
   await switchTo('criteria')
   await button('Review macro for Filter unpaid orders').click()
   await checkCells('unfiltered amounts', { A2: 99, A3: 100, A4: 150, A5: 499, A6: 500 })

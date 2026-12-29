@@ -36,7 +36,27 @@ it.each([1,2,4,5,9,101,102,104,105,109])('ignores blank, Boolean and saved text 
     expect(result.ops.at(-1)).toEqual({ kind: 'subtotal', code })
   }
 })
-it.each(['0','3','6','110','100','1.0','+1','01','A1','2*1','"1"','-1'])('rejects code %s', code => {
+it.each([3, 103])('counts saved nonblank values without disclosing their contents for %i', code => {
+  const formula = 'SUBTOTAL(' + code + ',B2:B4)'
+  for (const value of [null, true, false, '7', ' ', '', '訂單', 0, -123]) {
+    const result = plan(formula, { B2: { value }, B4: { value: null } })
+    expect(result.cells[0].ops.slice(0, 3)).toEqual([
+      value === null ? { kind: 'ignored' } : { kind: 'number', value: 1 },
+      { kind: 'ignored' }, { kind: 'ignored' },
+    ])
+  }
+  const mixed = plan(formula + '+SUBTOTAL(2,B2:B4)', { B2: { value: 'private label' } })
+  expect(mixed.cells[0].ops[0]).toEqual({ kind: 'number', value: 1 })
+  expect(mixed.cells[0].ops[5]).toEqual({ kind: 'ignored' })
+  expect(JSON.stringify(mixed)).not.toContain('private label')
+  expect(plan(formula, { B2: { value: null, formula: '0*2' } }).subtotalInputs).toEqual([addr('B2')])
+  expect(() => plan(formula, { B2: { value: '7', writtenText: true } })).toThrow('summary text')
+  expect(() => plan(formula, { B2: { value: 1, date: true } })).toThrow('date cell')
+  expect(() => plan(formula, { B2: { value: null, error: true } })).toThrow('error input')
+  expect(() => plan(formula, { B2: { value: NaN } })).toThrow('non-numeric input')
+  expect(() => plan(formula, { B2: { value: 9, formula: 'SUBTOTAL(9,A2:A4)' } })).toThrow('subtotal input')
+})
+it.each(['0','6','110','100','1.0','+1','01','A1','2*1','"1"','-1'])('rejects code %s', code => {
   expect(() => plan('SUBTOTAL(' + code + ',B2:B4)')).toThrow('subtotal code')
 })
 it.each(['B1:B4','B2:B3','C2:C4','A2:B4','Other!B2:B4','B2:B4,A2:A4','B2:B4+1','SUM(B2:B4)'])('rejects field %s', field => {
