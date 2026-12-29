@@ -298,6 +298,8 @@ export class WorkbookSnapshot {
     }
     const references = compact(externalInputs)
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
+    const rangeOrder: string[] = []
+    const subtotalGroups = new Map<string, string[]>()
     const summaries = new Set<string>(), subtotals = new Set<string>()
     const rounding = new Map<string, Set<string>>()
     const aggregates = new Set<string>(), products = new Set<string>()
@@ -307,14 +309,24 @@ export class WorkbookSnapshot {
     for (const { cell, ops } of cells) for (const op of ops) {
       if (op.kind === 'range') {
         const first = address(op.first)
-        inputs.add(local(op.first) === local(op.last) ? first : first + ':' + local(op.last))
+        const label = local(op.first) === local(op.last) ? first : first + ':' + local(op.last)
+        inputs.add(label)
+        rangeOrder.push(label)
       }
       if (op.kind === 'lookupText') {
         hasTextLookup = true
         if (op.cell) textKeys.add(address(op.cell))
       }
       if (op.kind === 'match' || op.kind === 'vlookup') lookups.add(op.kind.toUpperCase())
-      if (op.kind === 'subtotal') subtotals.add(subtotalKind(op.code)!.toUpperCase())
+      if (op.kind === 'subtotal') {
+        subtotals.add(subtotalKind(op.code)!.toUpperCase())
+        // Direct range arguments emit consecutive packs in this formula.
+        // Unlike the address inventory, this list must retain repetitions.
+        if (op.argc && op.argc > 1) {
+          const fields = rangeOrder.slice(-op.argc)
+          subtotalGroups.set(JSON.stringify(fields), fields)
+        }
+      }
       if (op.kind === 'summary') summaries.add(op.fn.toUpperCase())
       if (op.kind === 'rounding') {
         const fn = op.fn.toUpperCase()
@@ -329,7 +341,7 @@ export class WorkbookSnapshot {
     }
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
-      calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
+      subtotalGroups: [...subtotalGroups.values()], calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
       filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
         total: filter.bottom - filter.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
@@ -361,7 +373,11 @@ export class WorkbookSnapshot {
               case 'match': w.write(ChainOp.Match); break
               case 'vlookup': w.write(ChainOp.VLookup); w.write(op.column); break
               case 'ignored': w.write(ChainOp.Ignored); break
-              case 'subtotal': w.write(ChainOp.Subtotal); w.write(op.code); break
+              case 'subtotal':
+                w.write(op.argc ? ChainOp.SubtotalRanges : ChainOp.Subtotal)
+                w.write(op.code)
+                if (op.argc) w.write(op.argc)
+                break
               case 'summary': w.write(ChainOp.Summary); w.write(summaryKinds.indexOf(op.fn)); w.write(op.argc); break
               case 'rounding': w.write(ChainOp.Rounding); w.write(roundingKinds.indexOf(op.fn)); break
               case 'sumproduct': w.write(ChainOp.SumProduct); w.write(op.argc); break

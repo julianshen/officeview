@@ -1,3 +1,4 @@
+import { dashboardFormulas } from '../tests/helpers/vba-multi-layout'
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
 import { attrs, getChildren, parseXml, textOf } from '../src/core/xml'
@@ -12,20 +13,6 @@ const sheet = 'xl/worksheets/sheet1.xml'
 // Additional controls for multiple references. Shipping is blank on row 4.
 // Credits include zero, and Code includes a Boolean, text and a blank.
 const more = [[3,111,null,1.5],[2,900,0,-1],['x','hidden',false,null]]
-export const codes = [1,2,3,4,5,9,101,102,103,104,105,109]
-export const columns = [
-  'Orders[Total],Orders[Shipping]',
-  'Data!D2:E5',
-  'Orders[Total],Orders[Credits]',
-  'Data!D2:E5,Data!E2:E5',
-  'Orders[Total],Orders[Shipping],Orders[Code]',
-  'Orders[Shipping],Orders[Shipping]',
-]
-export function dashboardFormulas() {
-  return columns.flatMap((fields, i) => codes.map((code, j) => ({
-    ref: 'ABCDEF'[i] + (j + 1), formula: 'SUBTOTAL(' + code + ',' + fields + ')',
-  })))
-}
 function grids(multi: boolean) {
   const Data: GridCell[] = titles.map((literal, i) => ({ ref: 'ABCD'[i] + '1', literal }))
   Data.push({ ref: 'Z1', formula: '37+5' })

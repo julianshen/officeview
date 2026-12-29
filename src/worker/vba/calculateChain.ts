@@ -6,7 +6,7 @@ import { Program } from './program'
 import { worksheetRound } from './rounding'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
 // 2,048 string handles, above all call frames and below collections (52,000).
@@ -68,7 +68,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = input.uint()
-      if (op > ChainOp.Subtotal) s.fail('Unsupported', 'chain operator')
+      if (op > ChainOp.SubtotalRanges) s.fail('Unsupported', 'chain operator')
       if ((op === ChainOp.FinalAdd || op === ChainOp.FinalSubtract) && n + 1 !== ends[cell])
         s.fail('Unsupported', 'final operator')
       code[n] = op
@@ -139,24 +139,32 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         depth -= 2
         if (ranges[depth] || ranges[depth + 1]) s.fail('Unsupported', 'rounding operands')
         arg[n] = mode
-      } else if (op === ChainOp.Subtotal) {
+      } else if (op === ChainOp.Subtotal || op === ChainOp.SubtotalRanges) {
         if (kind === CHAIN) s.fail('Unsupported', 'subtotal mode')
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
         const fn = input.uint()
         if (!subtotalKind(fn)) s.fail('Unsupported', 'subtotal code')
-        if (!depth) s.fail('Unsupported', 'chain operands')
-        const tag = ranges[--depth]
-        if (tag <= 0 || cols[tag] !== 1 || arg[tag]) s.fail('Unsupported', 'subtotal operands')
-        // Earlier numeric formulas are valid inputs unless they depend
-        // on a subtotal, including through intermediate formula cells.
+        const argc = op === ChainOp.Subtotal ? 1 : input.uint()
+        if (!argc || argc > MAX_SUBTOTAL_RANGES) s.fail('Unsupported', 'subtotal arguments')
+        if (depth < argc) s.fail('Unsupported', 'chain operands')
+        depth -= argc
         usesSubtotal[cell] = 1
-        for (let i = tag - rows[tag]; i < tag; i++) {
-          s.spend(0)
-          if (code[i] === ChainOp.Ref && usesSubtotal[arg[i]]) s.fail('Unsupported', 'subtotal input')
+        for (let a = 0; a < argc; a++) {
+          const tag = ranges[depth + a]
+          if (tag <= 0 || arg[tag] || rows[tag] !== rows[ranges[depth]] ||
+              (op === ChainOp.Subtotal && cols[tag] !== 1)) s.fail('Unsupported', 'subtotal operands')
+          // Even the last column of a later range must be free of
+          // subtotal dependencies before evaluation can start.
+          for (let i = tag - rows[tag] * cols[tag]; i < tag; i++) {
+            s.spend(0)
+            if (code[i] === ChainOp.Ref && usesSubtotal[arg[i]]) s.fail('Unsupported', 'subtotal input')
+          }
+          unclaimed -= proc[tag]
         }
-        unclaimed -= proc[tag]
+        // Both encodings now have a validated count and share evaluation.
+        code[n] = ChainOp.Subtotal
         proc[n] = fn
-        arg[n] = 1
+        arg[n] = argc
       } else if (op === ChainOp.Summary) {
         if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
         const fn = input.uint(), argc = input.uint()
