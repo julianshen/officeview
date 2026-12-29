@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Recalculate visible Price × Quantity table columns and their dashboard subtotals together after reviewing a filter.
+
 - Added a replayable Excel control for filtered subtotals over calculated table columns.
 
 ## [0.15.0] - 2026-12-29

@@ -289,6 +289,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
               : 'No matches return zero.'} Criteria like "007" compare as numbers, even when quoted.</p>}
           {chain.hasTextLookup && <p>Text comparisons ignore ASCII case and preserve spaces and leading zeros.
             {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
+          {!!chain.calculations.length && <p>Visible rows use {addressList(chain.calculations)}.</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
           {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows

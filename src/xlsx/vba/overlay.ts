@@ -82,6 +82,7 @@ export class WorkbookSnapshot {
   private readonly dates = new Set<string>()
   private readonly ranges: ReturnType<typeof admittedRanges>
   private readonly tables: ReturnType<typeof admittedTables>
+  private readonly calculated = new Map<string, { source: string; inputs: number[]; label: string }>()
   private readonly headers = new Set<string>()
   readonly date1904: boolean
   constructor(readonly doc: XlsxDocument) {
@@ -117,6 +118,21 @@ export class WorkbookSnapshot {
       const cell = this.cells.get(key({ ...first, col: first.col + i }))
       return cell?.value === title && !cell.valueIsError && cell.formula === undefined
     })) ? tables : []
+    for (const { name, first, last, columns, products } of this.tables) {
+      for (const { col, left, right, formula } of products) {
+        const item = { source: formula, inputs: [first.col + left, first.col + right],
+          label: name + '[' + columns[col] + '] = [@' + columns[left] + '] * [@' + columns[right] + ']' }
+        for (let row = first.row + 1; row <= last.row; row++) {
+          const id = key({ sheet: first.sheet, row, col: first.col + col })
+          if (this.cells.get(id)?.formula !== formula) {
+            this.tables = []
+            this.calculated.clear()
+            return
+          }
+          this.calculated.set(id, item)
+        }
+      }
+    }
     for (const { first, columns } of this.tables) {
       for (let i = 0; i < columns.length; i++) this.headers.add(key({ ...first, col: first.col + i }))
     }
@@ -205,6 +221,7 @@ export class WorkbookSnapshot {
     // Match ASCII case without conflating different Unicode sheet names.
     const fold = (name: string) => name.replace(/[a-z]/g, letter => letter.toUpperCase())
     const sheets = new Map(names?.map((name, i) => [fold(name), i]))
+    const calculations = new Set<string>()
     const { cells, outputs, subtotalInputs = [], externalInputs = [], tableInputs = [] } = planChain(target, cell => {
       const id = key(cell), source = this.cells.get(id), change = overlay.get(id)
       if (!source && !change) return
@@ -212,8 +229,26 @@ export class WorkbookSnapshot {
       if (input) edited.push(cell)
       if (source?.formula !== undefined && isClockSensitive({ text: source.formula, calcAlways: !!source.ca }, false))
         throw new Error('MacroUnsupportedError (volatile formula)')
+      let formula = source?.formula
+      const product = this.calculated.get(id)
+      if (product) {
+        // Only the reviewed filter can select rows. Resolve the two fields
+        // against this row and let the ordinary planner charge and disclose
+        // both references, including edits made before the filter.
+        if (!filter || cell.sheet !== filter.sheet || cell.col < filter.left || cell.col > filter.right ||
+            cell.row <= filter.top || cell.row > filter.bottom || formula !== product.source)
+          throw new Error('MacroUnsupportedError (calculated column)')
+        formula = product.inputs.map(col => {
+          const field = key({ ...cell, col }), origin = this.cells.get(field)
+          const current = overlay.get(field) ?? origin
+          if (origin?.formula !== undefined || origin?.valueIsError || this.dates.has(field) ||
+              typeof current?.value !== 'number') throw new Error('MacroUnsupportedError (calculated input)')
+          return columnToLetters(col) + (cell.row + 1)
+        }).join('*')
+        calculations.add(product.label)
+      }
       return {
-        value: change ? change.value : source!.value, formula: source?.formula,
+        value: change ? change.value : source!.value, formula,
         edited: input, error: source?.valueIsError, date: this.dates.has(id),
         writtenText: source?.formula === undefined && typeof change?.value === 'string',
       }
@@ -294,7 +329,7 @@ export class WorkbookSnapshot {
     }
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
-      dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
+      calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
       filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
         total: filter.bottom - filter.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
@@ -416,7 +451,10 @@ export class WorkbookSnapshot {
         // A confirmed formula result supersedes a missing or erroneous cache.
         // The cell remains read-only even though a subsequent Sub can read it.
         const formula = source?.formula !== undefined
-        const unavailable = !overlay.has(id) && (source?.valueIsError || (formula && source.value == null))
+        // Calculated columns can only be evaluated during a filtered
+        // review. Do not hand stale product caches to a procedure.
+        const unavailable = this.calculated.has(id) ||
+          (!overlay.has(id) && (source?.valueIsError || (formula && source.value == null)))
         const state = unavailable ? 2 : formula || this.headers.has(id) ? 1 : 0
         w.write(change.row + 1)
         w.write(change.col + 1)

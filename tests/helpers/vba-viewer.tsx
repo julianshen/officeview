@@ -4,6 +4,7 @@ import { OfficeFile } from '../../src/components/OfficeFile'
 import { businessWorkbook } from './vba-workbook'
 
 import { buildVbaCase, caseAction, VBA_CASES } from './vba-cases'
+import { calculatedOrders } from './vba-calculated'
 import hashes from './vba-case-hashes.json'
 import { WorkbookSnapshot } from '../../src/xlsx/vba/overlay'
 import { columnToLetters } from '../../src/xlsx/view/coordinates'
@@ -16,6 +17,7 @@ interface ObservedView {
   seq: number
   snapshot: number
   shown: string
+  hidden: number[]
   changed: { sheet: string; address: string }[]
   sheets: { name: string; values: Record<string, Typed> }[]
 }
@@ -33,6 +35,7 @@ if (observing.__ovVbaObserve) {
       seq: ++seq,
       snapshot: snapshots.get(this)!,
       shown,
+      hidden: doc.sheets[0].rows.filter(row => row.hidden).map(row => row.index + 1),
       changed: [...overlay.values()].map(c => ({ sheet: doc.sheets[c.sheet].name, address: columnToLetters(c.col) + String(c.row + 1) })),
       sheets: doc.sheets.map((ws, sheet) => {
         const values: Record<string, Typed> = {}
@@ -193,8 +196,8 @@ const orderCounts = buildVbaCase({
     'End Sub',
   ].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts]).then(async files => {
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders()]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

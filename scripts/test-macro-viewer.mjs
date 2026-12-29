@@ -13,6 +13,8 @@ import './build-macro-worker.mjs'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
 const observations = []
+const calculatedPath = process.env.OV_VBA_CALCULATED_OBSERVATIONS
+if (calculatedPath && existsSync(calculatedPath)) throw Error('Choose a new calculated observation file')
 
 const worker = readFileSync('dist/officeview-vba.js')
 const [bundle] = await build({
@@ -25,7 +27,7 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    const observe = observationsPath ? '<script>window.__ovVbaObserve = true</script>' : ''
+    const observe = observationsPath || calculatedPath ? '<script>window.__ovVbaObserve = true</script>' : ''
     return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
@@ -471,6 +473,57 @@ try {
   await button('Reset to saved values').click()
   await showSheet('Data', 'A2, value 1')
 
+  await switchTo('calculated-orders')
+  await button('Review macro for Unpaid orders').click()
+  await button('Run once').click()
+  await button('Clear filter').waitFor()
+  const staleOrders = { B2: 12.5, D2: -11, D4: -13, D5: -14 }
+  const savedRevenue = { A1: -21, B1: -22, C1: -23, D1: -24 }
+  await checkCells('edited price, stale products', staleOrders)
+  await showSheet('Dashboard', 'A1, value -21')
+  const productRequests = requests.length
+  await targets.fill('A1:D1')
+  await button('Review batch').click()
+  const productReview = await macroBar.innerText()
+  assert.ok(productReview.includes('Orders[Total] = [@Price] * [@Quantity]') &&
+    productReview.includes("Edited inputs: 'Data'!B2") && productReview.includes('3 of 4 data rows on Data') &&
+    productReview.includes('No VBA source is sent') && !productReview.includes("'Data'!D3"), productReview)
+  assert.equal(requests.length, productRequests)
+  await button('Recalculate once').click()
+  await macroBar.getByRole('status').filter({ hasText: 'division by zero' }).waitFor()
+  await checkCells('failed revenue batch', savedRevenue)
+  await showSheet('Data', 'D2, value -11')
+  await checkCells('unpublished products', staleOrders)
+  await showSheet('Dashboard', 'A1, value -21')
+  await targets.fill('A1:C1')
+  await button('Review batch').click()
+  const beforeProducts = calculatedPath ? (await observedView()).seq : 0
+  await button('Recalculate once').click()
+  await complete.waitFor()
+  await checkCells('unpaid revenue', { A1: 19, B1: 3, C1: 38, D1: -24 })
+  let productEvidence
+  if (calculatedPath) {
+    const { sheets, changed } = await typedSheets('calculated-orders', beforeProducts)
+    const { hidden } = await observedView()
+    assert.deepEqual(hidden, [3])
+    const visible = [2,3,4,5].filter(row => !hidden.includes(row))
+    const [data, dashboard] = sheets.map(s => s.values)
+    assert.deepEqual(changed.map(c => c.sheet + '!' + c.address).sort(),
+      ['Dashboard!A1','Dashboard!B1','Dashboard!C1','Data!B2','Data!D2','Data!D4','Data!D5'])
+    assert.equal(data.D3, -12)
+    productEvidence = { visible, products: visible.map(row => data['D' + row]), results: [dashboard.A1, dashboard.B1, dashboard.C1] }
+  }
+  await showSheet('Data', 'D2, value 25')
+  await checkCells('visible products', { B2: 12.5, D2: 25, D4: -6, D5: 0 })
+  await button('Clear filter').click()
+  await menu.waitFor()
+  await checkCells('restored order totals', { ...staleOrders, D3: -12 })
+  await showSheet('Dashboard', 'A1, value -21')
+  await checkCells('restored revenue', savedRevenue)
+  assert.deepEqual(requests.slice(productRequests), ['HEAD', 'GET', 'HEAD', 'GET'])
+  await button('Reset to saved values').click()
+  await showSheet('Data', 'B2, value 10')
+
   await switchTo('order-counts')
   await button('Review macro for Count orders').click()
   await button('Run once').click()
@@ -693,6 +746,9 @@ try {
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   assert.equal(observations.length, workflows.length)
+  if (calculatedPath) writeFileSync(calculatedPath, JSON.stringify({
+    browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), ...productEvidence,
+  }, null, 2) + '\n', { flag: 'wx' })
   if (observationsPath) writeFileSync(observationsPath, JSON.stringify({
     schema: 1, browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), cases: observations,
   }) + '\n', { flag: 'wx' })
