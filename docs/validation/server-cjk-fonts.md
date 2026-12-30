@@ -57,7 +57,9 @@ The presenter view was checked for its notes only: that test deck's slide is emp
 
 ## Follow-ups (2026-12-30)
 
-Checked by tests on macOS, without Noto; the glyph tests need the CI job.
+Checked by tests on macOS without Noto, and since with real glyphs (`cjk-glyphs.test.ts`, x64, CI's Noto package, `LANG` =
+`en_US` and `ja_JP`): 49 of 49 pass, and 16 of the 21 new ones fail on the code before these changes. The other 5, a viewer's
+name on a page and a tile, guard what already worked. Each test's server has another region than its file.
 
 - The canvas always gets a named language, so settings such as `LANGUAGE` do not reach it. That `LANGUAGE` changed shapes
   before could not be reproduced on macOS.
