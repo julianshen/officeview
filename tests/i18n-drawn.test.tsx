@@ -3,6 +3,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { detectAndParse } from '../src/components/loadOfficeSource'
 import { OfficeDoc } from '../src/components/OfficeDoc'
+import InteractiveSheetDoc from '../src/components/xlsx/InteractiveSheetDoc'
 import { preparePrintUnits } from '../src/components/xlsx/sheetAssets'
 import { SheetTileRenderer, type SheetFrame } from '../src/components/xlsx/sheetTiles'
 import { paintWords } from '../src/components/xlsx/sheetWords'
@@ -14,6 +15,7 @@ import { pivot } from '../src/i18n/en/pivot'
 import { sheet as sheetText } from '../src/i18n/en/sheet'
 import { load } from '../src/i18n/load'
 import zhTW from '../src/i18n/locales/zh-TW'
+import { TextContext, textLoader } from '../src/i18n/react'
 import { EN, say } from '../src/i18n/say'
 import type { TextSource } from '../src/i18n/types'
 import type { PptxSlide } from '../src/pptx/types'
@@ -28,7 +30,7 @@ import { workbookOf } from './helpers/xlsx-find'
 
 const LOCALES = ['zh-CN', 'zh-TW', 'zh-HK', 'ja', 'ko', 'de', 'es'] as const
 const source = async (tag: string, over?: TextSource['over']): Promise<TextSource> => { const s = await load(tag); if (!s) throw new Error(tag); return over ? { ...s, over } : s }
-const words = async (tag: string, over?: TextSource['over']): Promise<DrawnWords> => { const s = await source(tag, over); return s.drawn!(s.over) }
+const words = async (tag: string, over?: TextSource['over']): Promise<DrawnWords> => { const s = await source(tag, over); return s.drawn!(s.over)! }
 
 /** Everything written on any canvas, with its place and its font. */
 const written: { text: string; at: unknown[] }[] = []
@@ -100,6 +102,29 @@ describe('a page with such a card', () => {
   })
 })
 
+describe('texts of a host that sets no language', () => {
+  const doc = async () => detectAndParse(await OfficePackage.load(buildChartDocx([{ chartXml: SURFACE }]).bytes))
+  it('are painted, and leave the rest in English', async () => {
+    const over = { 'controls.chartWhyType': () => 'Not this one', 'pivot.allPeriods': 'Always' }, w = EN.drawn!(over)!
+    expect(card(w).map(({ text }) => text)).toEqual(['Chart', 'Not this one'])
+    expect(card(w, cardChart('invalid binning')).at(-1)!.text).toBe('invalid binning')
+    expect(EN.drawn!()).toBeUndefined()
+  })
+  it('are painted on a page, which follows them without loading a language', async () => {
+    const load = vi.spyOn(textLoader, 'load'), document = await doc()
+    const ui = render(<OfficeDoc document={document} messages={{ 'controls.chartOther': 'Mine' }} />)
+    await waitFor(() => expect(texts()).toContain('Mine'))
+    ui.rerender(<OfficeDoc document={document} messages={{ 'controls.chartOther': 'Another' }} />)
+    await waitFor(() => expect(texts()).toContain('Another'))
+    expect(load).not.toHaveBeenCalled()
+  })
+  it('explain the card also when it was painted before the rules arrived', async () => {
+    const document = await doc()
+    render(<OfficeDoc document={document} messages={{ 'controls.chartWhyType': () => 'Not this', 'controls.chartWhyEmpty': () => 'Nothing in it' }} />)
+    await waitFor(() => expect(texts().some((text) => text === 'Not this' || text === 'Nothing in it')).toBe(true))
+  })
+})
+
 const drawing = { xEmu: 0, yEmu: 0, widthEmu: 1_905_000, heightEmu: 952_500, content: { kind: 'xlsxChart', chart: cardChart(UNSUPPORTED) } } as unknown as XlsxDrawing
 describe('a sheet with such a card', () => {
   const book = () => { const doc = workbookOf([{ sheetId: 's', cells: [{ row: 0, col: 0, value: 'Cell' }] }]); doc.sheets[0]!.drawings = [drawing]; return doc }
@@ -126,6 +151,14 @@ describe('a sheet with such a card', () => {
     expect(await show()).toEqual(['Chart', UNSUPPORTED])
     renderer.dispose()
   })
+  it.each([undefined, 'de'])('is painted again when only the host\'s texts change (%s)', async (tag) => {
+    const doc = book(), base = tag ? await source(tag) : EN
+    const view = (title: string) => <TextContext.Provider value={{ ...base, over: { 'controls.chartOther': title } }}><InteractiveSheetDoc doc={doc} /></TextContext.Provider>
+    const ui = render(view('One'))
+    await waitFor(() => expect(texts()).toContain('One'), { timeout: 15_000 })
+    ui.rerender(view('Two'))
+    await waitFor(() => expect(texts()).toContain('Two'), { timeout: 5_000 })
+  }, 30_000)
   it('prints it in the language', async () => {
     const doc = book(), de = await source('de')
     const print = async (text?: () => TextSource) => { const units = await preparePrintUnits(doc, text ? { text } : {}); written.length = 0; units[0]!.paint(context()); units.dispose(); return texts() }

@@ -1,4 +1,4 @@
-import type { DrawnWords } from '../drawing/drawnText'
+import { drawnWords, warnOnce } from '../drawing/drawnText'
 import { documentNotices, type AnyDoc } from '../components/loadOfficeSource'
 import { codeText } from './codes'
 import { errors } from './en/errors'
@@ -6,7 +6,7 @@ import { fmt } from './fmt'
 import { mainErrorText } from './mainErrors'
 import { resolveLocale, type Locale } from './resolve'
 import { EN, say } from './say'
-import type { Fmt, TextRef, TextSource, ViewerMessages } from './types'
+import type { TextRef, TextSource, ViewerMessages } from './types'
 
 type Table = Partial<ViewerMessages>
 
@@ -32,13 +32,6 @@ const TABLES: Record<Locale, () => Promise<Table>> = {
   es: async () => (await import('./locales/es')).default,
 }
 
-const warned = new Set<string>()
-/** A file and its viewer each load the language, so what is wrong with it is said once. */
-function warnOnce(message: string, ...details: unknown[]): void {
-  if (warned.has(message)) return
-  warned.add(message)
-  console.warn(message, ...details)
-}
 function supported(tag: string): Locale {
   const found = resolveLocale(tag)
   if (!found) warnOnce(`[officeview] no translation for locale "${tag}"; the interface uses American English`)
@@ -65,22 +58,7 @@ function ownText(e: unknown): TextRef | undefined {
 }
 
 /** The rules that recognise why a chart is a card. They sit with the viewer's controls, which every viewer loads anyway. */
-let chartReasonId: ((reason: string) => string | undefined) | undefined
-const chartRules = () => import('../components/viewerControls').then((m) => { chartReasonId = m.chartReasonId }, (e: unknown) => warnOnce('[officeview] the reasons for undrawn charts could not be loaded', e))
-
-/** Text painted into pages. The painters hold the English, so a message without a translation is left to them. */
-function drawnWords({ tag, table, f }: TextSource, over?: Table): DrawnWords {
-  const text: DrawnWords['text'] = (id, args) => {
-    const m = (over as Record<string, unknown> | undefined)?.[id] ?? (table as Record<string, unknown>)[id]
-    try {
-      return typeof m === 'function' ? String((m as (args: unknown, f: Fmt) => unknown)(args, f)) : m as string | undefined
-    } catch (e) {
-      warnOnce(`[officeview] message "${id}" failed`, e)
-      return undefined
-    }
-  }
-  return { ...(tag ? { tag } : {}), text, reason: (raw) => text(chartReasonId?.(raw) ?? 'controls.chartWhyOther', { raw, detail: raw }) ?? raw }
-}
+const chartRules = () => import('../components/viewerControls').catch((e: unknown) => warnOnce('[officeview] the reasons for undrawn charts could not be loaded', e))
 
 const loaded = (source: TextSource): Loaded => ({
   ...source,

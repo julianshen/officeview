@@ -47,6 +47,6 @@ export interface TextSource {
   table: Partial<ViewerMessages>
   over?: Partial<ViewerMessages>
   f: Fmt
-  /** The text painted into pages. It comes with a loaded language, so a viewer without one carries none of it. */
-  drawn?(over?: Partial<ViewerMessages>): DrawnWords
+  /** The text painted into pages. Nothing where the painters' own English applies: no language, no texts of the host. */
+  drawn?(over?: Partial<ViewerMessages>): DrawnWords | undefined
 }
