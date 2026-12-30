@@ -6,9 +6,9 @@ import { LIMIT, Syntax, Tag } from './syntax'
 import { LOCALS, STACK, type Adapter } from './program'
 import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
-import { applyOrder, BLANK_KEY, compareKey, FILTER_MAX_CELLS, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
+import { applyOrder, BLANK_KEY, compareKey, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -90,7 +90,7 @@ export class Excel implements Adapter {
   private readonly filter: Int32Array
   // One exclusion per field per data row. Replacing a field updates each
   // row's exclusion count without reevaluating any other field.
-  private readonly excluded: Int32Array
+  private readonly excluded: Uint8Array
   private readonly exclusions: Int32Array
   private filterRevision = 0
   constructor(private readonly s: Syntax, private readonly v: Scalars, input: Wire) {
@@ -111,9 +111,12 @@ export class Excel implements Adapter {
     this.order = s.words(SORT_MAX_CELLS)
     this.merged = s.words(SORT_MAX_CELLS)
     this.sortKeys = s.words(SORT_MAX_CELLS)
-    this.filter = s.words(6 + FILTER_MAX_CELLS)
-    this.excluded = s.words(FILTER_MAX_CELLS)
-    this.exclusions = s.words(FILTER_MAX_CELLS)
+    // Per-row state still fits the plain single-column limit. Only the
+    // per-field exclusion flags scale with area, one byte per cell.
+    this.filter = s.words(6 + filterLimits.cells)
+    const flags = s.words(filterLimits.tableCells / 4)
+    this.excluded = new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength)
+    this.exclusions = s.words(filterLimits.cells)
     this.spans = s.words(8)
     const storage = s.words(HASH * 2 + 1)
     this.keys = new Float64Array(s.memory, storage.byteOffset + storage.byteOffset % 8, HASH)
@@ -1020,9 +1023,10 @@ export class Excel implements Adapter {
     if (v.type[slot] !== Kind.Missing) s.fail('Protection', 'range argument', t)
     const sheet = target[at], r = target[at + 1], c = target[at + 2], lastRow = target[at + 3], lastCol = target[at + 4]
     if (mode !== 'filter') this.unfiltered(sheet, t)
-    const scope = this.rowScope[sheet], limit = mode === 'filter' ? FILTER_MAX_CELLS : SORT_MAX_CELLS
+    const scope = this.rowScope[sheet], width = lastCol - c + 1
     if (scope < 0) s.fail('Unsupported', 'sheet layout', t)
-    if ((lastRow - r + 1) * (lastCol - c + 1) > limit) s.fail('Limit', 'range elements', t)
+    if (mode === 'filter' ? !filterFits(lastRow - r, width, scope > 0) : (lastRow - r + 1) * width > SORT_MAX_CELLS)
+      s.fail('Limit', 'range elements', t)
     if (scope > 0) {
       const { fields } = this.tables, table = scope - 1
       this.checkEdges(table, t)

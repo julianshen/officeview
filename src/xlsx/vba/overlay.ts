@@ -8,7 +8,7 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { aggregateKinds, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -578,7 +578,7 @@ export class WorkbookSnapshot {
       const sheet = w.uint(), top = w.uint(), left = w.uint(), bottom = w.uint(), right = w.uint(), count = w.uint()
       requireValid(this.doc.sheets[sheet] &&
         isValidCoordinate(top, left) && isValidCoordinate(bottom, right) && top < bottom && left <= right &&
-        (bottom - top + 1) * (right - left + 1) <= 4096 && count <= bottom - top)
+        filterFits(bottom - top, right - left + 1, true) && count <= bottom - top)
       const hidden: number[] = []
       for (let i = 0; i < count; i++) {
         const row = w.uint()
@@ -596,7 +596,7 @@ export class WorkbookSnapshot {
       // filter using stale dimensions from before the procedure ran.
       const { sheet, top, left, bottom, right } = filter
       const policy = this.rowPolicy(sheet, tables)
-      requireValid(policy === 0 || (policy === TABLE_ROWS_ONLY && tables.some(({ first, last }) =>
+      requireValid(policy === 0 ? filterFits(bottom - top, right - left + 1, false) : (policy === TABLE_ROWS_ONLY && tables.some(({ first, last }) =>
         first.sheet === sheet && first.row === top && first.col === left && last.row === bottom && last.col === right)))
       this.filters.set(next, { ...filter, before: next })
     }

@@ -24,14 +24,16 @@ async function filtered(scale: InvoiceScale, badRow?: number) {
 for (const scale of browserInvoices) {
   const [size, visible] = scale
   it('reviews the six outputs for ' + visible + ' visible orders out of ' + size, async () => {
-    if (size === 1000) {
-      // The filter alone exceeds the 4,096-cell rectangle budget.
+    if (size > 1000) {
       await expect(filtered(scale)).rejects.toThrow('MacroProtectionError')
       return
     }
     const { snapshot, overlay } = await filtered(scale)
     const review = () => snapshot.reviewBatch(1,'A1:F1',overlay)
-    if (visible > 250) {
+    expect(snapshot.filter(overlay)?.hidden).toHaveLength(size - visible)
+    if (size === 1000) {
+      expect(review).toThrow('MacroLimitError (range cells)')
+    } else if (visible > 250) {
       expect(review).toThrow('MacroLimitError (table cells)')
     } else {
       const plan = review()
