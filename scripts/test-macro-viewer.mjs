@@ -637,6 +637,8 @@ try {
   await showSheet('Data', 'B2, value 10')
 
   const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
+  const large = JSON.parse(readFileSync('validation/vba-native/2026-12-30/large-excel.json', 'utf8'))
+  scales.push(...large.filter(record => record.filtered), { scale: [251,251] })
   const scaleEvidence = []
   for (const { scale, results, visible, lines } of scales) {
     const [size, count] = scale
@@ -644,10 +646,19 @@ try {
     await switchTo(id)
     await button('Review macro for Invoice').click()
     await button('Run once').click()
+    if (size === 1000) {
+      // The over-limit filter must discard the earlier price edit too.
+      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (range elements, module 1,' }).waitFor()
+      assert.equal(await button('Clear filter').count(), 0)
+      assert.equal(await button('Reset to saved values').count(), 0)
+      await checkCells(id, { ...staleInvoice, B2: 10 })
+      console.log('Verified filter limit', id)
+      continue
+    }
     await button('Clear filter').waitFor()
     await showSheet('Dashboard', 'A1, value -41')
     const first = requests.length
-    if (size === 100) {
+    if (size === 100 || size === 500) {
       // No earlier cell can publish, even when the final output fails.
       await targets.fill('A1:G1')
       await button('Review batch').click()
@@ -676,11 +687,13 @@ try {
     await targets.fill('A1:F1')
     await button('Review batch').click()
     assert.equal(requests.length, prior)
-    if (count > 100) {
+    if (count > 250) {
       await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
       assert.equal(await button('Recalculate once').count(), 0)
       await checkCells(id, staleDashboard)
       assert.equal(requests.length, prior)
+      assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
+      console.log('Verified table limit', id)
       continue
     }
     const review = await macroBar.innerText()

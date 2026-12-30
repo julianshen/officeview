@@ -403,7 +403,7 @@ export class WorkbookSnapshot {
               case 'ref': w.write(ChainOp.Ref); w.write(op.index); break
               case 'range':
                 w.write(ChainOp.Range)
-                w.write(op.last.row - op.first.row + 1)
+                w.write(op.visibleRows ?? (op.last.row - op.first.row + 1))
                 w.write(op.last.col - op.first.col + 1)
                 break
               case 'match': w.write(ChainOp.Match); break

@@ -12,10 +12,10 @@ in git history.
 
 ### Added
 
-- Review filtered dashboard batches with up to 300 calculated table cells, including 100 orders with Gross, Net and Tax.
+- Review filtered dashboard batches with up to 750 calculated table cells, including 250 orders with Gross, Net and Tax.
 - Recalculate discounts and tax in dependent table columns alongside visible dashboard totals.
 
-- Verify 15 invoice calculations and six filtered dashboard results against Excel.
+- Compare invoice calculations and dashboard totals with Excel, including filtered and unfiltered controls up to 1,000 orders.
 
 - Calculate filtered subtotals across multiple columns or ranges and review overlaps before recalculation.
 
