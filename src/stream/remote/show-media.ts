@@ -24,6 +24,7 @@
  *   slide change, `end()` the `media-end` and releases every lease. After a resume `media-show` and the cursor are
  *   sent again for the slide on screen (the session does not).
  */
+import type { ShowWords } from '../../slideshow/words'
 import { createMediaPlayer, type MediaPlayer } from '../../slideshow/media/player'
 import { createTransitionSound, type TransitionSoundController } from '../../slideshow/media/sounds'
 import type { MediaLeaseResult } from '../../slideshow/media/lease'
@@ -43,6 +44,8 @@ export interface ShowMediaOptions {
   win: Window
   workspace: SlideShowWorkspace
   sink: DiagnosticSink
+  /** The show's text; English without it. */
+  words?: ShowWords
   /** Streamed index → server unit. */
   unitOf: readonly number[]
   /** The plan audio records of streamed slide `i`, when its bundle is in (undefined: none yet, or no plan). */
@@ -229,6 +232,7 @@ export function createShowMedia(o: ShowMediaOptions): ShowMedia {
   const player = createMediaPlayer({
     root: o.root,
     sink: o.sink,
+    words: o.words,
     clocked: true,
     // F1: the plan's duration, so a late join folds onto the clip and an elapsed one never plays.
     durationOf: (rec) => remoteRecordOf(rec)?.record.durationMs,

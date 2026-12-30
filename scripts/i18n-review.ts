@@ -37,6 +37,7 @@ const WHERE: Record<AreaOf<Key>, string> = {
   errors: 'A file that does not open, and notices about one that does',
   sheet: 'The spreadsheet viewer: headers, tabs, sort, filter, status line and notices',
   pivot: 'Pivot tables, slicers and timelines in a spreadsheet: buttons, menus, dialogs and notices',
+  show: 'A slide show: Presenter View, the menu and notices over the slides, and what a screen reader hears',
 }
 /** Values that read better in a sentence than the ones the tests use. */
 const VALUES = {
@@ -56,6 +57,10 @@ type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : 
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
+  'show.windowFailed': 'The presenter window could not be set up; presenting single-screen.',
+  'show.mediaRefused': 'The browser did not play this audio or video. The show continues.',
+  'show.mediaCodec': 'The browser cannot play audio or video in this format.',
+  'show.mediaError': 'An error occurred while playing audio or video. The show continues.',
   'errors.notOffice': 'This file could not be opened. It may not be an Office file, may have a password, or may be damaged.',
   'errors.damaged': 'This file could not be opened because it is damaged or incomplete.',
   'errors.tooLarge': 'This file is too large or too complex to open.',

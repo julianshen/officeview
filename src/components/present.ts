@@ -152,6 +152,8 @@ export interface ShowStart {
   watermark?: WatermarkOptions
   /** The viewer's copy policy (PR #18 review 8): false keeps slide text out of the selectable offscreen list. */
   allowCopy?: boolean
+  /** The interface text at the start, which the show keeps to its end. */
+  text?: TextSource
   /** Draw equations as math (OfficeDoc's `officeMath`); otherwise each keeps the picture Office saved. */
   officeMath?: boolean
   /** @internal Where the math font's bytes come from (tests); default the bundled font. */

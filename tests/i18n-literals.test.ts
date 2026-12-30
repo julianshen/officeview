@@ -65,18 +65,26 @@ describe('reading a source file for interface text', () => {
 
 /** These refuse a pivot, slicer or timeline change with an English sentence, which `pivotNotice` words for a reader. */
 const REFUSES = ['src/components/xlsx/InteractiveSheetDoc.tsx', 'src/components/xlsx/pivot/PivotButtonLayer.tsx', 'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx', 'src/components/xlsx/pivot/pivotClient.ts']
-/** Not for a reader as they stand: parts of a refusal, names a document keeps, and format codes beside the formats `FORMAT_NAMES` names. */
+/** Not for a reader as they stand: parts of a refusal, names a document keeps, format codes beside the formats `FORMAT_NAMES` names, and a show's diagnostics and their parts. */
 const KEPT: Readonly<Record<string, readonly string[]>> = {
   'src/components/xlsx/pivot/PivotButtonLayer.tsx': ['it could not be opened'],
   'src/components/xlsx/pivot/pivotClient.ts': ["Pivot table ${String(def?.name ?? '').slice(0, 128)}"],
   'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx': ['${PIVOT_FUNCTION_NAMES[fn] ?? fn} of ${fieldName}', 'General', 'yyyy-mm-dd', '#,##0;[Red](#,##0)', '#,##0.00;[Red](#,##0.00)', 'Accounting', 'Text (@)'],
+  'src/slideshow/media/player.ts': ['the effect runs silent', 'the poster stays', 'The ${st.node.kind} on shape ${st.spid} has no media part', 'behaviour ${n.ctn.id}', 'the show continues', '"Click to play" is offered and the show continues',
+    "Full-screen video plays at its shape's position", 'The browser refused to play this ${st.node.kind} again (${String((e as { name?: unknown })?.name ?? e)})', 'cmd "${text}" targets no media node', 'cmd "${text}" is not supported'],
+  'src/slideshow/player/links.ts': ["scheme ${protocol || 'invalid'}"],
+  'src/slideshow/player/stage.ts': ['the first slide enters from black', 'the slide before it is not resident', 'the slide is at the ${level} rung', 'the compositor is lost'],
+  'src/slideshow/presenter/preview.ts': ['Presenter View runs at device pixel ratio ${String(granted.dpr)} instead of ${String(first.dpr)}: the workspace could not hold the larger backing store',
+    'The Presenter View surface is a placeholder: the workspace could not hold the mirror at any device pixel ratio', 'The Presenter View surface is a placeholder: the workspace could not hold the preview at any device pixel ratio',
+    'Presenter View work lease refused: the surfaces are disposed', 'Presenter View is disposed: no all-slides thumbnail is leased', 'Presenter View could not lease the all-slides thumbnail for slide ${String(i)}'],
+  'src/stream/remote/show.ts': ['${Math.max(12, Math.round(canvas.height / 24))}px sans-serif'],
 }
 /** Whether a sentence, with a sample for each of its values, has a message of its own. */
 const worded = (sentence: string) => !pivotNotice(sentence.replace(/\$\{[^}]*\}/g, '1')).id.startsWith('pivot.failed:')
 
 describe('the interface', () => {
   // The controller has no interface: it answers a host or an assistant, and its errors stay in English as Error.message does.
-  const files = globSync(['src/components/**/*.{ts,tsx}', 'src/slideshow/{player,presenter}/**/*.{ts,tsx}', 'packages/assistant/src/ui/**/*.{ts,tsx}'])
+  const files = globSync(['src/components/**/*.{ts,tsx}', 'src/slideshow/{player,presenter,media}/**/*.{ts,tsx}', 'src/stream/remote/show.ts', 'packages/assistant/src/ui/**/*.{ts,tsx}'])
     .map((f) => f.replace(/\\/g, '/')).filter((f) => !f.startsWith('src/components/controller/')).sort()
   const hits = new Map(files.map((file) => [file, interfaceLiterals(file, readFileSync(file, 'utf8'))]))
 

@@ -180,6 +180,18 @@ column has one.
 | from beginning | 从头开始 | 從首張投影片 | | 最初から | 처음부터 | Von Beginn an | desde el principio |
 | from current slide | 从当前幻灯片开始 | 從目前投影片 | | 現在のスライドから | 현재 슬라이드부터 | Ab aktueller Folie | desde la diapositiva actual |
 | end show | 结束放映 | 結束放映 | | スライド ショーの終了 | 쇼 마침 | Präsentation beenden | finalizar presentación |
+| audience view | 观众视图 | 觀眾檢視 | | 聞き手用の画面 | 청중 보기 | Publikumsansicht | vista de la audiencia |
+| presenter window | 演示者窗口 | 簡報者視窗 | | 発表者ツールのウィンドウ | 발표자 창 | Referentenfenster | ventana del moderador |
+| timer | 计时器 | 計時器 | | タイマー | 타이머 | Timer | temporizador |
+| elapsed time | 已用时间 | 經過時間 | | 経過時間 | 경과 시간 | verstrichene Zeit | tiempo transcurrido |
+| build (the next step of an animated slide) | 动画 | 動畫 | | アニメーション | 애니메이션 | Animation | animación |
+| effect | 效果 | 效果 | | 効果 | 효과 | Effekt | efecto |
+| trigger | 触发器 | 觸發程序 | | トリガー | 트리거 | Trigger | desencadenador |
+| shape | 形状 | 圖案 | | 図形 | 도형 | Form | forma |
+| screen | 屏幕 | 螢幕 | | 画面 | 화면 | Bildschirm | pantalla |
+| display (a second one) | 显示器 | 顯示器 | | ディスプレイ | 디스플레이 | Bildschirm | pantalla |
+| full screen | 全屏 | 全螢幕 | | 全画面表示 | 전체 화면 | Vollbild | pantalla completa |
+| assistant | 助手 | 助理 | | アシスタント | 어시스턴트 | Assistent | asistente |
 
 ## Accents
 

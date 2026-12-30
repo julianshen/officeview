@@ -9,11 +9,12 @@ import { macros } from '../i18n/en/macros'
 import { paged } from '../i18n/en/paged'
 import { pivot } from '../i18n/en/pivot'
 import { sheet } from '../i18n/en/sheet'
+import { show } from '../i18n/en/show'
 import { stream } from '../i18n/en/stream'
 import type { Fmt, ViewerMessages } from '../i18n/types'
 
 /** Every message in American English. */
-export const english: ViewerMessages = { ...core, ...controls, ...paged, ...stream, ...macros, ...errors, ...sheet, ...pivot }
+export const english: ViewerMessages = { ...core, ...controls, ...paged, ...stream, ...macros, ...errors, ...sheet, ...pivot, ...show }
 
 const FILLER = 'lorem ipsum dolor sit amet consetetur sadipscing elitr sed diam '
 function mark(text: string): string {

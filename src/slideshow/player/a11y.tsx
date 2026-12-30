@@ -16,6 +16,7 @@ import type { PptxShape, PptxSlide } from '../../pptx/types'
 import { shapeKey } from '../render/plan'
 import { underlayOf } from '../render/scene'
 import { targetKey } from '../target'
+import { setLang, showWords, type ShowWords } from '../words'
 import type { BuildOwnership, LinkSpec, RenderState, TargetKey } from '../types'
 
 /** `run`: the linked text run a link target is on (PR #18 review 3: each linked run is its own target). */
@@ -37,18 +38,22 @@ const HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;ove
 /** A target's stable id (its button's `data-target`): kind and spid, plus the run for a run link. */
 const idOf = (t: ShowTarget) => `${t.kind}:${t.spid}${t.run ? `:${t.run.p}:${t.run.r}` : ''}`
 
-export function createShowA11y(root: HTMLElement, options: { selectable: boolean; activate(target: ShowTarget): void }): ShowA11y {
+export function createShowA11y(root: HTMLElement, options: { selectable: boolean; activate(target: ShowTarget): void; words?: ShowWords }): ShowA11y {
   const doc = root.ownerDocument
+  const { t: say, tag } = options.words ?? showWords()
   const live = doc.createElement('div')
   live.setAttribute('data-officeview-show-live', '')
   live.setAttribute('aria-live', 'polite')
+  setLang(live, tag)
   const list = doc.createElement('ul')
   list.setAttribute('data-officeview-show-text', '')
-  list.setAttribute('aria-label', 'Slide text')
+  list.setAttribute('aria-label', say('show.slideText'))
+  setLang(list, tag)
   list.style.cssText = HIDDEN + (options.selectable ? '' : ';user-select:none;-webkit-user-select:none')
   const targets = doc.createElement('div')
   targets.setAttribute('data-officeview-show-targets', '')
   targets.style.cssText = HIDDEN
+  setLang(targets, tag)
   root.append(live, list, targets)
   let announced = ''
   let text: readonly string[] = []
@@ -66,6 +71,7 @@ export function createShowA11y(root: HTMLElement, options: { selectable: boolean
       text = [...items]
       list.replaceChildren(...items.map((t) => {
         const li = doc.createElement('li')
+        if (tag) li.lang = ''
         if (options.selectable) li.textContent = t
         else li.setAttribute('aria-label', t)
         return li
@@ -79,7 +85,7 @@ export function createShowA11y(root: HTMLElement, options: { selectable: boolean
       targets.replaceChildren(...next.map((t) => {
         const b = doc.createElement('button')
         b.type = 'button'
-        b.textContent = `${t.kind === 'trigger' ? 'Trigger' : 'Link'}: ${t.label}`
+        b.textContent = say(t.kind === 'trigger' ? 'show.trigger' : 'show.link', { label: t.label })
         b.dataset.target = idOf(t)
         b.addEventListener('click', (e) => { e.stopPropagation(); options.activate(t) })
         b.addEventListener('keydown', (e) => {
@@ -166,7 +172,7 @@ export function visibleText(slide: PptxSlide, state: RenderState, builds: readon
 }
 
 /** Trigger and link targets in authored z-order (paint order), visible ones only; a trigger wins over a link on the same shape. */
-export function showTargets(slide: PptxSlide, state: RenderState, triggers: readonly string[], links: readonly LinkSpec[], builds: readonly BuildOwnership[] = []): ShowTarget[] {
+export function showTargets(slide: PptxSlide, state: RenderState, triggers: readonly string[], links: readonly LinkSpec[], builds: readonly BuildOwnership[] = [], { t } = showWords()): ShowTarget[] {
   const trig = new Set(triggers)
   // A run link in a paragraph its build has not revealed (or has removed) is not offered (PR #18 review 6).
   const byShape = new Map(builds.filter((b) => b.mode === 'paragraph').map((b) => [b.spid, b]))
@@ -189,8 +195,8 @@ export function showTargets(slide: PptxSlide, state: RenderState, triggers: read
       if (spid !== undefined && (trig.has(spid) || linked.has(spid))) {
         const name = n.source?.name?.trim()
         const text = shapeText(n).replace(/\s+/g, ' ').trim()
-        if (trig.has(spid)) out.push({ spid, kind: 'trigger', label: name || text || `shape ${spid}` })
-        else for (const l of linked.get(spid)!.filter(revealed)) out.push({ spid, kind: 'link', label: linkText(n, l) || text || name || `shape ${spid}`, ...(l.run ? { run: l.run } : {}) })
+        if (trig.has(spid)) out.push({ spid, kind: 'trigger', label: name || text || t('show.shape', { name: spid }) })
+        else for (const l of linked.get(spid)!.filter(revealed)) out.push({ spid, kind: 'link', label: linkText(n, l) || text || name || t('show.shape', { name: spid }), ...(l.run ? { run: l.run } : {}) })
       }
       if (n.group) walk(n.children ?? [])
     }

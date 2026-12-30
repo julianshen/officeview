@@ -38,6 +38,7 @@
  * (`link-withheld`, §5.1); the show never renders locally.
  */
 import { preparedPlacement, SlideShowError, type ShowStart, type SlideShowSession } from '../../components/present'
+import { show as english } from '../../i18n/en/show'
 import { createDiagnosticSink } from '../../slideshow/diagnostics'
 import { createShowSummon, type ShowSummon } from '../../slideshow/player/corner-menu'
 import { createCursorHider, type CursorHider, type CursorTimer } from '../../slideshow/player/cursor'
@@ -47,12 +48,13 @@ import { runLink } from '../../slideshow/player/links'
 import type { SlideCursor } from '../../slideshow/engine/steps'
 import { nextVisible, previousVisible } from '../../slideshow/player/order'
 import type { SessionClock, SessionController, SessionState, ShowInput } from '../../slideshow/player/session'
-import { createAudienceSurface, END_OF_SHOW, type AudienceSurface } from '../../slideshow/player/surface'
+import { createAudienceSurface, type AudienceSurface } from '../../slideshow/player/surface'
 import type { ImageNotes } from '../../slideshow/presenter/notes'
 import { mountPresenterView, type PresenterSource } from '../../slideshow/presenter/PresenterView'
 import { createPresenterPlacement, type PresenterPlacement } from '../../slideshow/presenter/placement'
 import { createElapsedTimer, type ElapsedTimer } from '../../slideshow/presenter/timer'
 import { adoptAppearance, adoptPresenterWindow, type PresenterWindow } from '../../slideshow/presenter/window'
+import { setLang, showWords } from '../../slideshow/words'
 import type { DiagnosticSink, Lease, ShowSlide, SlideShowWorkspace, TerminalReserve } from '../../slideshow/types'
 import { admitShow, backingFor, createSlideShowWorkspace, surfaceBytes, type Backing, type SlideShowProfile } from '../../slideshow/workspace'
 import { localTransition, SHOW_PLAN_LIMITS, type ShowPlanRecord } from '../show-plan'
@@ -172,6 +174,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
   const owner = host.ownerDocument
   const win = owner.defaultView
   const list = doc.manifest.units.list
+  const words = showWords(start.text)
   /** Streamed index → unit index: the shown slides, hidden units left out. */
   const unitOf: number[] = []
   list.forEach((u, i) => { if (!u.hidden) unitOf.push(i) })
@@ -762,14 +765,14 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       // Round 6 ruling: a build whose playing frame the show budget refused shows the typed error frame; round 7: so
       // does a composited step whose track is not to be had (not requestable yet, or refused). Never a held picture.
       const stuck = planStage && !code ? (budgetStuck === `${slide}:${build}` ? 'show-budget' : trackGap()) : undefined
-      if (stuck) { kind = 'error'; text = `Slide ${slide + 1} could not be shown (${stuck})` }
+      if (stuck) { kind = 'error'; text = words.t('show.slideFailed', { n: slide + 1, code: stuck }) }
       // The still stage draws the bitmap here (piece 3); PlanStage draws on its tick.
       // Round 8: under pressure an autoplayed slide waits for its still: a loading frame, never the arrival frame.
-      else if (planStage?.awaitingStill(slide)) { kind = code ? 'error' : 'loading'; text = code ? `Slide ${slide + 1} could not be shown (${code})` : `Loading slide ${slide + 1}` }
+      else if (planStage?.awaitingStill(slide)) { kind = code ? 'error' : 'loading'; text = code ? words.t('show.slideFailed', { n: slide + 1, code }) : words.t('show.loadingSlide', { n: slide + 1 }) }
       else if (planStage ? !!held.get(slide) || !!fetcher.cached(unit) : !!bmp && fitInto(canvas, bmp)) kind = 'image'
       else {
         kind = code ? 'error' : 'loading'
-        text = code ? `Slide ${slide + 1} could not be shown (${code})` : `Loading slide ${slide + 1}`
+        text = code ? words.t('show.slideFailed', { n: slide + 1, code }) : words.t('show.loadingSlide', { n: slide + 1 })
       }
     }
     if (planStage) {
@@ -986,7 +989,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
 
   const announce = () => {
     if (!live) return
-    live.textContent = slide === 'end' ? END_OF_SHOW : `Slide ${slide + 1} of ${count}`
+    live.textContent = slide === 'end' ? words.t('show.endClick') : words.t('show.slideOf', { n: slide + 1, total: count })
   }
 
   /** A slide change (the driver's, before the slide's model is in): what piece 3's enter did, but navigation. */
@@ -1105,7 +1108,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       box.setAttribute('data-officeview-presenter-swap', '')
       if (!policy.print) box.setAttribute('data-ov-print', 'false')
       host.append(box)
-      const mounted = mountPresenterView(box, { session, host: 'swap', doc: owner })
+      const mounted = mountPresenterView(box, { session, host: 'swap', doc: owner, text: start.text })
       swapped = { dispose: () => { mounted.dispose(); box.remove() } }
       surface.root.hidden = true
       summon?.covered(true)
@@ -1291,16 +1294,18 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
   })
   let closeRefusedNotice: (() => void) | undefined
   try {
-    surface = createAudienceSurface(host, backing, (e) => dispatch({ kind: 'click', x: e.clientX, y: e.clientY }))
+    surface = createAudienceSurface(host, backing, (e) => dispatch({ kind: 'click', x: e.clientX, y: e.clientY }), words)
     if (!policy.print) surface.root.setAttribute('data-ov-print', 'false')
     live = owner.createElement('div')
     live.setAttribute('data-officeview-show-live', '')
     live.setAttribute('aria-live', 'polite')
     live.style.cssText = HIDDEN
+    setLang(live, words.tag)
     frameText = owner.createElement('p')
     frameText.setAttribute('data-officeview-show-frame-text', '')
     frameText.setAttribute('role', 'status')
     frameText.style.cssText = HIDDEN
+    setLang(frameText, words.tag)
     surface.root.append(live, frameText)
     // The driver over the plan-backed source, on PlanStage (an animated deck) or piece 3's still stage.
     const planSource = createPlanSource({ manifest: doc.manifest, unitOf, bundles: bundleFor, stills: stillPlanOf, loop, kiosk, media: mediaOn })
@@ -1308,7 +1313,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
       const s = show!
       media = createShowMedia({
         transport: { mediaShow: (u) => s.mediaShow!(u), mediaCursor: (u) => s.mediaCursor!(u), mediaRequest: (id, sig, room, u) => s.mediaRequest!(id, sig, room, u), mediaEnd: () => s.mediaEnd!() },
-        root: surface.root, win: win ?? (globalThis as unknown as Window), workspace, sink, unitOf,
+        root: surface.root, words, win: win ?? (globalThis as unknown as Window), workspace, sink, unitOf,
         records: (i) => bundleFor(i)?.plan.media ?? stillPlanOf(i)?.media,
         slide: (i) => {
           const v = driver?.visit?.index === i ? driver.visit.slide : undefined
@@ -1444,7 +1449,7 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     }
     driver = createShowDriver({ source: slides, stage: planStage ?? stillStage, clock: showClock, sink, reducedMotion: motion === 'reduced', kiosk, hooks })
     cursorHider = createCursorHider(surface.root, remoteShowDeps.timer(win))
-    const sum = summon = createShowSummon(host, remoteShowDeps.timer(win))
+    const sum = summon = createShowSummon(host, remoteShowDeps.timer(win), undefined, words)
     const on = { signal: listeners.signal }
     const gestures = createGestureState(() => clock.now())
     const keyInput = (e: KeyboardEvent, presenterInput = false) => {
@@ -1537,19 +1542,19 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     timer = createElapsedTimer(clock.now())
     const popup = start.popup
     if (popup === null || popup?.closed) {
-      sink.add({ code: 'popup-blocked', message: 'The presenter window was blocked; presenting single-screen.' })
+      sink.add({ code: 'popup-blocked', message: english['show.popupBlocked'] })
     } else if (popup) {
       try {
         const opener = win ?? popup.opener
-        const pw = presenterWindow = adoptPresenterWindow(popup, opener, sink)
+        const pw = presenterWindow = adoptPresenterWindow(popup, opener, sink, words)
         adoptAppearance(pw.root, host.parentElement)
         if (!policy.print) pw.root.setAttribute('data-ov-print', 'false')
         placement = createPresenterPlacement({
           popup, opener, host, retryFullscreen, fullscreen: start.fullscreen,
-          prepared: preparedPlacement.get(owner), sink, changed: () => syncPresenter(true),
+          prepared: preparedPlacement.get(owner), sink, words, changed: () => syncPresenter(true),
         })
         presenter = 'window'
-        view = mountPresenterView(pw.root, { session, host: 'window', doc: pw.doc })
+        view = mountPresenterView(pw.root, { session, host: 'window', doc: pw.doc, text: start.text })
         pw.onClosed(() => {
           view?.dispose()
           view = undefined
@@ -1584,20 +1589,21 @@ export async function runRemoteShow(req: RemoteShowStart): Promise<SessionContro
     if (exited || !start.isCurrent()) return
     if (outcome === 'entered') { surfaceKind = 'fullscreen'; return }
     surfaceKind = 'in-window'
-    sink.add({ code: 'fullscreen-refused', message: 'Full screen was refused; the show runs in the window.' })
+    sink.add({ code: 'fullscreen-refused', message: english['show.fullscreenRefused'] })
     const notice = owner.createElement('div')
     const close = () => { closeRefusedNotice = undefined; notice.remove(); if (!exited) host.focus() }
     closeRefusedNotice = close
     notice.setAttribute('role', 'status')
     notice.setAttribute('data-officeview-show-notice', '')
-    notice.textContent = 'Full screen is not available here; presenting in the window. '
+    setLang(notice, words.tag)
+    notice.textContent = `${words.t('show.noFullscreen')} `
     const retry = owner.createElement('button')
     retry.type = 'button'
-    retry.textContent = 'Click for full screen'
+    retry.textContent = words.t('show.clickFullscreen')
     retry.onclick = () => { void retryFullscreen() }
     const dismiss = owner.createElement('button')
     dismiss.type = 'button'
-    dismiss.textContent = 'Dismiss'
+    dismiss.textContent = words.t('show.dismiss')
     dismiss.onclick = close
     notice.append(retry, dismiss)
     host.append(notice)

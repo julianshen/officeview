@@ -30,6 +30,7 @@ import { REMOTE_ALERT_CLS, WORDS } from './notices'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
 import { core } from '../../i18n/en/core'
 import { TextContext, useText } from '../../i18n/react'
+import type { TextSource } from '../../i18n/types'
 
 export interface RemoteDocViewProps {
   document: RemoteOfficeDoc
@@ -108,7 +109,7 @@ function RemoteUnitsView({
   presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
 }: RemoteDocViewProps): ReactElement {
   const { theme, accent, customAccent } = useAppearance(hostTheme, hostAccent, hostCustomAccent)
-  const coreText = useText(core), t = useText(WORDS), tag = useContext(TextContext)?.tag
+  const coreText = useText(core), t = useText(WORDS), source = useContext(TextContext), tag = source?.tag
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -137,7 +138,7 @@ function RemoteUnitsView({
   const showing = useRef<{ doc: RemoteOfficeDoc; session: RemoteShow } | null>(null)
   const [, setShowRev] = useState(0)
   const present = useRemotePresent(doc, scroller, { currentUnit, scrollToUnit }, {
-    allowPresent, slideShowMotion, platform: __presentPlatform,
+    allowPresent, slideShowMotion, platform: __presentPlatform, text: source,
     callbacks: {
       onStart: (session) => { showing.current = { doc, session }; setShowRev((n) => n + 1); onSlideShowStart?.() },
       onEnd: () => {
@@ -437,7 +438,7 @@ function useRemoteBridge(controllerRef: RefObject<RemoteBridge | SheetBridge | n
  * callbacks speak unit (page) indices.
  */
 function useRemotePresent(doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLDivElement | null>, nav: { currentUnit(): number; scrollToUnit(i: number): void }, o: {
-  allowPresent: boolean; slideShowMotion: SlideShowMotion; platform: PresentPlatform
+  allowPresent: boolean; slideShowMotion: SlideShowMotion; platform: PresentPlatform; text: TextSource | undefined
   callbacks: Parameters<typeof presentRemote>[0]['callbacks']
 }) {
   const host = useRef<HTMLDivElement | null>(null)
@@ -465,7 +466,7 @@ function useRemotePresent(doc: RemoteOfficeDoc, scroller: MutableRefObject<HTMLD
     const r = scroller.current
     const back = r?.ownerDocument.activeElement ?? null
     const run = presentRemote({
-      doc, host: host.current!, opts, platform: o.platform, generation: gen.current, allow, motion: o.slideShowMotion, signal: epoch.current!.signal,
+      doc, host: host.current!, opts, platform: o.platform, text: o.text, generation: gen.current, allow, motion: o.slideShowMotion, signal: epoch.current!.signal,
       callbacks: {
         ...o.callbacks,
         currentSlide: nav.currentUnit,
