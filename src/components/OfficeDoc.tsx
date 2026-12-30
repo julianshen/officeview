@@ -68,17 +68,17 @@ export interface OfficeDocProps {
   className?: string
   style?: CSSProperties
   /**
-   * Experimental. The language of the viewer's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN',
+   * The language of the viewer's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN',
    * 'zh-TW', 'zh-HK', 'ja', 'ko', 'de' or 'es'. A nearby tag uses the closest of these; any other uses American
-   * English, with one console warning. The document's content and the numbers and dates in cells do not change. Not
-   * translated yet: pivot tables, slicers and timelines, the slideshow, the panel that runs macros, and the card painted
-   * where a chart cannot be drawn. The language loads on demand: until it is ready the toolbar's place stays empty, for
+   * English, with one console warning. The document's content and the numbers and dates in cells do not change. In
+   * English in every language: the panel that runs macros, and the card painted where a chart cannot be drawn. A running
+   * slideshow keeps the language it started in. The language loads on demand: until it is ready the toolbar's place stays empty, for
    * at most 3 seconds.
    */
   locale?: string
   /**
-   * Experimental. The host's own text for some messages, by id, used before the language's. Ids and arguments may
-   * change in any release.
+   * The host's own text for some messages, by id, used before the language's. Keep the object the same between renders
+   * (`useMemo`). While the package is below 1.0, ids and arguments may change in a minor version.
    */
   messages?: Partial<ViewerMessages>
   /** Show the zoom control cluster (default true). */
