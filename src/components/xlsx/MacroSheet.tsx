@@ -117,14 +117,16 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const chosen = typeof selection === 'number' ? source?.choices[selection] : undefined
   const chain = typeof selection === 'object' ? selection : undefined
   const hasEdits = useMemo(() => source && [...overlay.values()].some(cell => !source.snapshot.hasFormula(cell)), [source, overlay])
+  const canReviewAll = useMemo(() => source?.snapshot.canReviewAllRows(overlay), [source, overlay])
   const canCalculate = !!filter || hasEdits
   const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
-  function reviewChain(mode: 'chain' | 'dependent' | 'batch') {
+  function reviewChain(mode: 'chain' | 'dependent' | 'batch' | 'allRows') {
     if (!source || busy || state.current.current) return
     select(undefined)
     setStatus('')
     try {
-      if (mode === 'batch') select(source.snapshot.reviewBatch(cursor.sheet, batch, overlay))
+      if (mode === 'allRows') select(source.snapshot.reviewAllRows(cursor.sheet, batch, overlay))
+      else if (mode === 'batch') select(source.snapshot.reviewBatch(cursor.sheet, batch, overlay))
       else if (cursor.cell) select(mode === 'dependent'
         ? source.snapshot.reviewDependent(cursor.cell, overlay)
         : source.snapshot.reviewChain(cursor.cell, overlay, source.choices))
@@ -265,6 +267,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <label>Dependent formulas on this sheet <input value={batch} maxLength={2048} placeholder="D2:F2, H2"
             onChange={e => setBatch(e.target.value)} /></label>
           <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('batch')}>Review batch</button>
+          {canReviewAll && <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('allRows')}>Review all rows</button>}
         </div>}
         {chain && <div>
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {chain.outputs
@@ -298,7 +301,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {!!chain.subtotalGroups.length && <div>Each range counts separately, including overlaps.
             {chain.subtotalGroups.map((group, i) => <p key={i}>SUBTOTAL ranges in order: {addressList(group)}.</p>)}
           </div>}
-          {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
+          {chain.allRows ? <p>SUBTOTAL uses {chain.allRows.operations.join(', ')} over all {chain.allRows.total} data rows
+            {' '}of {chain.allRows.name} on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.allRows.sheet].name}</bdi>.
+            No filter is applied. Edited inputs: {addressList(chain.edited)}. No VBA source is sent.</p> :
+          chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
             {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
             {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}
             {!!chain.subtotalInputs.length && <> Recalculate visible input formulas in {addressList(chain.subtotalInputs)} before taking the subtotal.</>}
