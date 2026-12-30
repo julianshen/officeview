@@ -6,10 +6,10 @@ import { Program } from './program'
 import { worksheetRound } from './rounding'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, TABLE_BATCH, rowLimits, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
-// 2,048 string handles, above all call frames and below collections (52,000).
+// 6,144 string handles, above all call frames and below collections (52,000).
 const TEXT_BASE = 35000
 
 // Calculate only a host-approved formula closure. No addresses, workbook
@@ -17,12 +17,14 @@ const TEXT_BASE = 35000
 export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: Wire,
   kind: typeof CHAIN | typeof DEPENDENT | typeof BATCH) {
   const scratch = new DataView(s.memory, s.words(2).byteOffset, 8)
-  const count = input.uint()
-  if (!count || count > chainLimits.cells) s.fail('Limit', 'chain cells')
+  const header = input.uint()
+  const table = header === TABLE_BATCH && kind === BATCH
+  const count = table ? input.uint() : header
+  if (!count || count > chainLimits.cells + (table ? rowLimits.cells : 0)) s.fail('Limit', 'chain cells')
   const ends = s.words(count), used = s.words(count), usesSubtotal = s.words(count)
   if (kind === BATCH) {
     const outputs = input.uint()
-    if (outputs < 2 || outputs > count) s.fail('Unsupported', 'batch outputs')
+    if (outputs < 2 || outputs > count || outputs > chainLimits.cells) s.fail('Unsupported', 'batch outputs')
     let previous = -1
     for (let i = 0; i < outputs; i++) {
       s.spend(0)
@@ -32,16 +34,20 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       previous = index
     }
   } else used[count - 1] = 1
-  const code = s.words(chainLimits.ops), arg = s.words(chainLimits.ops), proc = s.words(chainLimits.ops)
+  const capacity = chainLimits.ops + (table ? rowLimits.ops : 0)
+  const code = s.words(capacity), arg = s.words(capacity), proc = s.words(capacity)
+  // 0 for ordinary formulas, 1 for column definitions, 2 for repetitions.
+  const columns = s.words(count)
+  let rowCells = 0, rowOps = 0, rowRounds = 0
   function numbers(length: number) {
     const words = s.words(length * 2 + 1)
     return new Float64Array(s.memory, words.byteOffset + words.byteOffset % 8, length)
   }
-  const literals = numbers(chainLimits.ops), stack = numbers(chainLimits.ops), results = numbers(count)
+  const literals = numbers(capacity), stack = numbers(capacity), results = numbers(count)
   // Operand tags: zero for a number, a positive Range opcode index for a
   // packed rectangle, or -(index + 1) for lookup or comparison text.
   // Range inputs are contiguous in row-major order immediately before Range.
-  const ranges = s.words(chainLimits.ops), rows = s.words(chainLimits.ops), cols = s.words(chainLimits.ops)
+  const ranges = s.words(capacity), rows = s.words(capacity), cols = s.words(capacity)
   let base = 0, actual = 0
   function rangeAt(index: number) {
     if (!Number.isInteger(index) || index < 0 || index >= actual || ranges[base + index] <= 0)
@@ -61,13 +67,38 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
   // Bind every call and check the complete postfix stream before evaluating.
   for (let cell = 0; cell < count; cell++) {
     s.spend(0)
-    const length = input.uint()
-    if (!length || length > chainLimits.ops - n) s.fail('Limit', 'chain operations')
+    let length = input.uint(), replay = -1
+    const row = table && length === 0
+    if (row) {
+      // A first instance carries a postfix definition. Later instances
+      // only supply scalar values and backward references in its operand slots.
+      if (used[cell]) s.fail('Unsupported', 'table output')
+      if (++rowCells > rowLimits.cells) s.fail('Limit', 'table cells')
+      const origin = input.uint()
+      if (origin === cell) {
+        columns[cell] = 1
+        length = input.uint()
+      } else {
+        if (origin >= cell || columns[origin] !== 1) s.fail('Unsupported', 'table template')
+        columns[cell] = 2
+        replay = origin ? ends[origin - 1] : 0
+        length = ends[origin] - replay
+      }
+      if (!length || length > rowLimits.ops - rowOps) s.fail('Limit', 'table operations')
+      rowOps += length
+    } else {
+      if (cell - rowCells >= chainLimits.cells) s.fail('Limit', 'chain cells')
+      if (!length || length > chainLimits.ops - (n - rowOps)) s.fail('Limit', 'chain operations')
+    }
     ends[cell] = n + length
     let depth = 0
     for (; n < ends[cell]; n++) {
       s.spend(0)
-      const op = input.uint()
+      const op = replay < 0 ? input.uint() : code[replay++]
+      if (row && op !== ChainOp.Number && op !== ChainOp.Ref && op !== ChainOp.Rounding &&
+          op !== ChainOp.Negate && op !== ChainOp.FinalAdd && op !== ChainOp.FinalSubtract &&
+          op !== ChainOp.Add && op !== ChainOp.Subtract && op !== ChainOp.Multiply && op !== ChainOp.Divide)
+        s.fail('Unsupported', 'table operator')
       if (op > ChainOp.SubtotalRanges) s.fail('Unsupported', 'chain operator')
       if ((op === ChainOp.FinalAdd || op === ChainOp.FinalSubtract) && n + 1 !== ends[cell])
         s.fail('Unsupported', 'final operator')
@@ -85,6 +116,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       } else if (op === ChainOp.Ref) {
         const ref = input.uint()
         if (ref >= cell) s.fail('Unsupported', 'chain reference')
+        if (row && !columns[ref]) s.fail('Unsupported', 'table reference')
         used[ref] = 1
         if (usesSubtotal[ref]) usesSubtotal[cell] = 1
         arg[n] = ref
@@ -132,8 +164,11 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
           }
         }
       } else if (op === ChainOp.Rounding) {
-        if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
-        const mode = input.uint()
+        if (row) {
+          if (++rowRounds > rowLimits.rounds) s.fail('Limit', 'table rounds')
+        } else if (++calls > chainLimits.calls) s.fail('Limit', 'chain calls')
+        const mode = replay < 0 ? input.uint() : arg[replay - 1]
+        if (row && roundingKinds[mode] !== 'round') s.fail('Unsupported', 'table rounding')
         if (mode >= roundingKinds.length) s.fail('Unsupported', 'rounding mode')
         if (depth < 2) s.fail('Unsupported', 'chain operands')
         depth -= 2
@@ -285,7 +320,11 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     // Ref addresses numeric formula results only, never the input stream.
     if (unclaimed) s.fail('Unsupported', 'summary input')
     if (depth !== 1 || ranges[0]) s.fail('Unsupported', 'chain result')
+    // At this point no later cell has marked this cell as a prerequisite.
+    // Only requested outputs are already marked.
+    if (table && used[cell] && !usesSubtotal[cell]) s.fail('Unsupported', 'table subtotal')
   }
+  if (table && !rowCells) s.fail('Unsupported', 'table template')
   input.done()
   if (kind === CHAIN && !udfCalls) s.fail('Unsupported', 'chain function')
   // Every non-output must be referenced by a later formula. With only

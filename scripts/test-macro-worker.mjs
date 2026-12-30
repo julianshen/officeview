@@ -1,3 +1,4 @@
+import { tableBatchChecks } from './vba-table-batch-checks.mjs'
 import { multiChecks, recordMulti } from './vba-multi-checks.mjs'
 import { dashboardChecks, recordDashboard } from './vba-dashboard-checks.mjs'
 import { subtotalChainChecks, subtotalChecks, recordSubtotals } from './vba-subtotal-checks.mjs'
@@ -64,7 +65,7 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, tableRows = [], chain, dependent, batch, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, tableRows = [], chain, dependent, batch, templates, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   document.getElementById('cancel').onclick = () => controller.abort()
   try {
@@ -74,12 +75,23 @@ document.querySelector('button').onclick = async event => {
       if ((dependent || batch) && !source) w.write(0)
       else { w.write(1); w.string(source, 1048576) }
       if (chain) {
+        if (templates) w.write(0x524f5731)
         w.write(chain.length)
         if (batch) {
           w.write(batch.length)
           for (const index of batch) w.write(index)
         }
-        for (const ops of chain) {
+        for (const [i, ops] of chain.entries()) {
+          if (templates?.[i] != null) {
+            w.write(0); w.write(templates[i])
+            if (templates[i] !== i) {
+              for (const [op, v] of ops) {
+                if (op === 0) w.scalar(v)
+                if (op === 1) w.write(v)
+              }
+              continue
+            }
+          }
           w.write(ops.length)
           for (const [kind, arg, count, module = 0] of ops) {
             w.write(kind)
@@ -199,6 +211,7 @@ try {
   }
   const sub = body => 'Sub Main()\n' + body + '\nEnd Sub'
   await sandboxChecks(page, check, sub('MsgBox "ok"'), worker, fixture => { transportFixture = fixture })
+  await tableBatchChecks(check)
   const edges = await edgeChecks(check, sub)
   await integerChecks(check, sub)
   await currencyCellChecks(check, sub)

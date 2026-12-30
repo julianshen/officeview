@@ -6,7 +6,7 @@ import type { ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
-import { BATCH, CHAIN, DEPENDENT, chainLimits } from '../../worker/vba/wire'
+import { BATCH, CHAIN, DEPENDENT, chainLimits, rowLimits } from '../../worker/vba/wire'
 import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type ProcedureChoice } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
@@ -270,7 +270,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {chain.outputs
             ? <>Outputs {addressList(chain.outputs)}</>
             : <>Output {addressList(chain.addresses.slice(-1))}</>}</p>
-          <p>Updates these formula cells together in this view: {addressList(chain.addresses)}.</p>
+          <p>Updates these formula cells together in this view: {addressList(chain.updateSpans ?? chain.addresses)}.</p>
           {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
           {!!chain.lookups.length && <p>{chain.lookups.join(' and ')} use{chain.lookups.length === 1 ? 's' : ''} the first exact match. A missing key cancels the calculation.</p>}
           {chain.hasIndex && <p>INDEX selects one numeric cell by position. An invalid position cancels the calculation.</p>}
@@ -306,7 +306,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>}
-          <p>One run, up to {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations, 100,000 steps, 16 MiB and 2 seconds.</p>
+          {!!chain.tableCells && <p>This batch includes {chain.tableCells} visible calculated cells.
+            Table formulas have a separate limit of {rowLimits.cells} cells, {rowLimits.rounds} ROUND calls and {rowLimits.ops} operations.</p>}
+          <p>{chain.tableCells ? 'Other formulas allow' : 'One run, up to'} {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations. One run shares 100,000 steps, 16 MiB and 2 seconds.</p>
           {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>Edit batch</button>}
           <button type="button" disabled={busy} onClick={run}>{chain.dependent ? 'Recalculate once' : 'Calculate chain once'}</button>
         </div>}

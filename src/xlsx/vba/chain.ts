@@ -1,4 +1,5 @@
 import { worksheetLiteral } from '../../core/worksheetMath'
+import type { CalculatedColumn } from './calculatedColumn'
 import type { Address } from './overlay'
 import {
   aggregateKinds,
@@ -6,6 +7,7 @@ import {
   aggregateRange,
   aggregateValueRange,
   chainLimits,
+  rowLimits,
   isLookupText,
   isRangeName,
   isTableColumn,
@@ -53,16 +55,23 @@ export interface TableInput {
   last: Address
 }
 
+interface PlannedCell {
+  cell: Address
+  ops: Op[]
+  // Index of the first instance of this verified column, including itself.
+  template?: number
+}
+
 // A batch identifies the requested outputs separately from prerequisites.
 export interface Chain {
   outputs?: number[]
-  cells: { cell: Address; ops: Op[] }[]
+  cells: PlannedCell[]
   subtotalInputs?: Address[]
   externalInputs?: Address[]
   tableInputs?: TableInput[]
 }
 
-export type CellInfo = { formula?: string; value: Value; error?: boolean; date?: boolean; writtenText?: boolean; edited?: boolean }
+export type CellInfo = { column?: CalculatedColumn; formula?: string; value: Value; error?: boolean; date?: boolean; writtenText?: boolean; edited?: boolean }
 export type NamedRange = { first: Address; last: Address }
 
 const MAX_DEPTH = 32
@@ -165,7 +174,7 @@ export function planChain(
 
   if (filter && !dependent) unsupported('filtered sheet')
   const hidden = new Set(filter?.hidden)
-  const cells: { cell: Address; ops: Op[] }[] = []
+  const cells: PlannedCell[] = []
   const externalInputs: Address[] = []
   const externalInputKeys = new Set<string>()
   const tableInputs: TableInput[] = []
@@ -186,6 +195,12 @@ export function planChain(
   const subtotalInputs = new Set<number>()
   const visiting = new Set<string>()
   const readCache = new Map<string, CellInfo | undefined>()
+  // The snapshot supplies a stable identity only for validated same-row
+  // definitions. Capture field positions separately from numeric constants.
+  type Slot = { col: number; depth: number }
+  const templates = new Map<CalculatedColumn, { index: number; fields: Map<number, Slot> }>()
+  const compiling = new Map<Op[], { base: number; fields: Map<number, Slot> }>()
+  let rowCells = 0, rowOps = 0, rowRounds = 0
   let discoveredFormulas = 0
   let totalOps = 0
   let totalCalls = 0
@@ -207,7 +222,10 @@ export function planChain(
   }
 
   function pushOp(ops: Op[], op: Op): void {
-    if (++totalOps > chainLimits.ops) limit('total ops')
+    if (compiling.has(ops)) {
+      if (++rowOps > rowLimits.ops) limit('table operations')
+      if (op.kind === 'rounding' && ++rowRounds > rowLimits.rounds) limit('table rounds')
+    } else if (++totalOps > chainLimits.ops) limit('total ops')
     ops.push(op)
   }
 
@@ -344,7 +362,11 @@ export function planChain(
     const existing = plannedIndex.get(k)
     if (existing !== undefined) return existing
     if (visiting.has(k)) unsupported('formula cycle')
-    if (++discoveredFormulas > chainLimits.cells) limit('formula cells')
+    const column = filter && additional.length ? readCell(cell)?.column : undefined
+    const template = column && templates.get(column)
+    if (column) {
+      if (++rowCells > rowLimits.cells) limit('table cells')
+    } else if (++discoveredFormulas > chainLimits.cells) limit('formula cells')
 
     if (rawFormula.length > MAX_FORMULA_CHARS) limit('formula length')
     scannedChars += rawFormula.length
@@ -355,16 +377,37 @@ export function planChain(
     const parentPeak = peak
     peak = depth
     visiting.add(k)
+    const fields = column && (template?.fields ?? new Map<number, Slot>())
+    if (fields) compiling.set(ops, { base: depth, fields })
     try {
-      parseExpressionSource(src, cell.sheet, ops, depth)
+      if (template) {
+        checkDepth(depth + nestedDepth[template.index])
+        const original = cells[template.index].ops
+        for (let i = 0; i < original.length; i++) {
+          const field = template.fields.get(i)
+          if (!field) pushOp(ops, original[i])
+          else {
+            // Re-read the current row, including edits and dependencies.
+            // A field must keep its literal-input or formula-reference role.
+            emitCellRef({ ...cell, col: field.col }, ops, depth + field.depth, cell.sheet)
+            if (ops[i].kind !== original[i].kind) unsupported('table operand')
+          }
+        }
+      } else parseExpressionSource(src, cell.sheet, ops, depth)
     } finally {
+      compiling.delete(ops)
       visiting.delete(k)
     }
 
     nestedDepth.push(peak - depth)
     peak = Math.max(peak, parentPeak)
     const index = cells.length
-    cells.push({ cell: { sheet: cell.sheet, row: cell.row, col: cell.col }, ops })
+    const planned: PlannedCell = { cell: { sheet: cell.sheet, row: cell.row, col: cell.col }, ops }
+    if (column && fields) {
+      if (!template) templates.set(column, { index, fields })
+      planned.template = template?.index ?? index
+    }
+    cells.push(planned)
     plannedIndex.set(k, index)
     if (filter || additional.length) {
       const direct = filter ? ops.some(op => op.kind === 'subtotal') : directlyEdited.has(ops)
@@ -972,7 +1015,7 @@ export function planChain(
     function parseRounding(fn: RoundingKind, depth: number): void {
       // '(' already consumed.
       checkDepth(depth)
-      if (++totalCalls > chainLimits.calls) limit('UDF calls')
+      if (!compiling.has(ops) && ++totalCalls > chainLimits.calls) limit('UDF calls')
       for (const end of [',', ')']) {
         const ch = peek()
         if (ch === '' || ch === ',' || ch === ')') unsupported('missing argument')
@@ -1164,7 +1207,11 @@ export function planChain(
 
         if (after === ':') unsupported('range outside SUM')
         const addr = parseA1OnSheet(token, sheet)
-        if (addr) return emitCellRef(addr, ops, depth, sheet, after === ',' || after === ')' ? use : 'scalar')
+        if (addr) {
+          const capture = compiling.get(ops)
+          if (capture) capture.fields.set(ops.length, { col: addr.col, depth: depth - capture.base })
+          return emitCellRef(addr, ops, depth, sheet, after === ',' || after === ')' ? use : 'scalar')
+        }
         const named = resolveNamedRange(token, sheet)
         if (!named) unsupported('identifier')
         if (named.first.row !== named.last.row || named.first.col !== named.last.col) {
