@@ -7,11 +7,12 @@ import { recalculate } from './vba-native-excel'
 
 const dir = 'validation/vba-native/2026-12-30/'
 const args = process.argv.slice(2)
-const large = args[0] === '--large'
+const allRows = args[0] === '--all-rows'
+const large = allRows || args[0] === '--large'
 if (large) args.shift()
-const capture = args.length === 2 && args[0] === '--excel' && args[1]
+const capture = !allRows && args.length === 2 && args[0] === '--excel' && args[1]
 const viewerPath = large && args.length === 2 && args[0] === '--viewer' && args[1]
-if (args.length && !capture && !viewerPath) throw Error('Usage: [--large] [--excel unused.json] or --large --viewer observed.json')
+if (args.length && !capture && !viewerPath) throw Error('Usage: [--large] [--excel unused.json] or (--large | --all-rows) [--viewer observed.json]')
 if (capture && existsSync(capture)) throw Error('Choose an unused capture path')
 
 // Independent integer cents and integer percentages for these fixed inputs.
@@ -46,7 +47,7 @@ function replay(extended: boolean) {
 // A large replay includes all eight earlier controls, while a capture
 // opens only the workbook sizes explicitly selected on the command line.
 const comparisons: (ReturnType<typeof expected> & { scale: InvoiceScale })[] = []
-for (const extended of large && !capture ? [false, true] : [large]) {
+for (const extended of large && !capture && !allRows ? [false, true] : [large]) {
   const records = capture ? [] : replay(extended)
   let i = 0
   for (const scale of extended ? largeInvoices : invoiceScales) {
@@ -68,7 +69,7 @@ for (const extended of large && !capture ? [false, true] : [large]) {
       assert.match(savedSha256, /^[0-9a-f]{64}$/)
       assert.deepEqual(observed, { ...identity, ...expected(scale, filtered) })
       console.log({ ...identity, excel, ...(extended ? { elapsedMs } : {}), results: observed.results })
-      if (filtered && (large || scale[1] <= 100)) comparisons.push(observed)
+      if (allRows ? !filtered : filtered && (large || scale[1] <= 100)) comparisons.push(observed)
     }
   }
   assert.equal(records.length, i)
@@ -85,6 +86,7 @@ function compareViewer(file: string, hash?: string, maxRows = Infinity) {
   let lineValues = 0
   for (const [index, record] of controls.entries()) {
     const { scale, visible, lines, results, elapsedMs } = viewer.cases[index]
+    if (allRows) assert.equal(viewer.cases[index].filtered, false)
     assert.deepEqual(scale, record.scale)
     assert.deepEqual(visible, record.visible)
     assert.deepEqual(lines, record.visible.flatMap((row: number) =>
@@ -96,7 +98,10 @@ function compareViewer(file: string, hash?: string, maxRows = Infinity) {
   console.log({ file, browser: viewer.browser, lineValues, dashboardValues: 6 * controls.length, nativeVba: 'pending' })
 }
 
-if (viewerPath) compareViewer(viewerPath)
+if (allRows) {
+  const file = 'validation/vba-native/2026-12-31/all-rows-38.json'
+  compareViewer(viewerPath || file, viewerPath ? undefined : '263723b6f0c144e8728a5cc04df51285f629b4eec7dbc9d63ec896c375e0436f', 250)
+} else if (viewerPath) compareViewer(viewerPath)
 else if (!capture && large) {
   // The V35 recording ends at 500 orders. Require all eleven filtered
   // controls for current recordings, including the 1,000-order table.

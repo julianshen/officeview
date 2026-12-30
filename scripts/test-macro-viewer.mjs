@@ -13,6 +13,8 @@ import './build-macro-worker.mjs'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
 const observations = []
+const allRowsPath = process.env.OV_VBA_ALL_ROWS_VIEWER
+if (allRowsPath && existsSync(allRowsPath)) throw Error('Choose a new all-row observation file')
 const scalePath = process.env.OV_VBA_SCALE_VIEWER
 if (scalePath && existsSync(scalePath)) throw Error('Choose a new scale observation file')
 const invoicePath = process.env.OV_VBA_INVOICE_VIEWER
@@ -639,10 +641,12 @@ try {
   const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
   const large = JSON.parse(readFileSync('validation/vba-native/2026-12-30/large-excel.json', 'utf8'))
   scales.push(...large.filter(record => record.filtered), { scale: [251,251] }, { scale: [1001,250] })
-  const scaleEvidence = []
-  for (const { scale, results, visible, lines } of scales) {
-    const [size, count] = scale
-    const id = 'invoice-' + scale.join('-')
+  scales.push(...large.filter(record => !record.filtered))
+  const scaleEvidence = [], allRowsEvidence = []
+  for (const { scale, results, visible, lines, filtered = true } of scales) {
+    const [size] = scale, count = filtered ? scale[1] : size
+    const id = filtered ? 'invoice-' + scale.join('-') : 'invoice-all-' + size
+    const action = button(filtered ? 'Review batch' : 'Review all rows')
     await switchTo(id)
     await button('Review macro for Invoice').click()
     await button('Run once').click()
@@ -655,13 +659,18 @@ try {
       console.log('Verified filter limit', id)
       continue
     }
-    await button('Clear filter').waitFor()
+    if (filtered) await button('Clear filter').waitFor()
+    else {
+      await complete.waitFor()
+      assert.equal(await button('Clear filter').count(), 0)
+      await checkCells(id, staleInvoice)
+    }
     await showSheet('Dashboard', 'A1, value -41')
     const first = requests.length
-    if (size === 100 || size === 500 || size === 1000) {
+    if (filtered ? size === 100 || size === 500 || size === 1000 : size <= 250) {
       // No earlier cell can publish, even when the final output fails.
       await targets.fill('A1:G1')
-      await button('Review batch').click()
+      await action.click()
       assert.equal(requests.length, first)
       await button('Recalculate once').click()
       await macroBar.getByRole('status').filter({ hasText: 'division by zero' }).waitFor()
@@ -670,7 +679,7 @@ try {
       await checkCells(id, staleInvoice)
       await showSheet('Dashboard', 'A1, value -41')
       await targets.fill('A1:F1')
-      await button('Review batch').click()
+      await action.click()
       holdPreflight = true
       const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
       await button('Recalculate once').click()
@@ -685,7 +694,7 @@ try {
     }
     const prior = requests.length
     await targets.fill('A1:F1')
-    await button('Review batch').click()
+    await action.click()
     assert.equal(requests.length, prior)
     if (count > 250) {
       await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
@@ -697,7 +706,9 @@ try {
       continue
     }
     const review = await macroBar.innerText()
-    assert.ok(review.includes(count + ' of ' + size + ' data rows on Data') &&
+    const scope = filtered ? count + ' of ' + size + ' data rows on Data'
+      : 'all ' + size + ' data rows of Orders on Data. No filter is applied.'
+    assert.ok(review.includes(scope) && review.includes("Edited inputs: 'Data'!B2") &&
       review.includes(3 * count + ' visible calculated cells') && review.includes('No VBA source is sent'), review)
     if (size === 1000) assert.ok(review.includes("500 visible cells out of 2,000 in 'Data'!G2:H1001"), review)
     const before = (await observedView()).seq
@@ -731,7 +742,20 @@ try {
       ['Data!B2', ...cells.map(ref => 'Data!' + ref), ...outputs.map(ref => 'Dashboard!' + ref)].sort())
     const actual = outputs.map(ref => report[ref])
     assert.deepEqual(actual, results)
-    scaleEvidence.push({scale, visible: observed, lines: values, results: actual, elapsedMs})
+    const evidence = {scale, visible: observed, lines: values, results: actual, elapsedMs}
+    if (!filtered) {
+      assert.deepEqual(hidden, [])
+      allRowsEvidence.push({ ...evidence, filtered: false })
+      assert.equal(await button('Clear filter').count(), 0)
+      await button('Reset to saved values').click()
+      await checkCells(id, staleDashboard)
+      await showSheet('Data', 'B2, value 10')
+      await checkCells(id, { ...staleInvoice, B2: 10 })
+      assert.deepEqual((await observedView()).changed, [])
+      console.log('Verified', id, elapsedMs, 'ms')
+      continue
+    }
+    scaleEvidence.push(evidence)
     await button('Clear filter').click()
     await menu.waitFor()
     await checkCells(id, staleDashboard)
@@ -965,6 +989,9 @@ try {
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   assert.equal(observations.length, workflows.length)
+  if (allRowsPath) writeFileSync(allRowsPath, JSON.stringify({
+    browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), cases: allRowsEvidence,
+  }) + '\n', { flag: 'wx' })
   if (scalePath) writeFileSync(scalePath, JSON.stringify({
     browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), cases: scaleEvidence,
   }) + '\n', { flag: 'wx' })

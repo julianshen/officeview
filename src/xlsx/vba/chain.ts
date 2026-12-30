@@ -166,7 +166,7 @@ export function planChain(
   table?: (name: string, column: string) => NamedRange | undefined,
   dependent = false,
   additional: readonly Address[] = [],
-  filter?: { sheet: number; top: number; bottom: number; left: number; right: number; hidden: readonly number[] },
+  filter?: { sheet: number; top: number; bottom: number; left: number; right: number; hidden: readonly number[]; allRows?: boolean },
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -174,6 +174,7 @@ export function planChain(
   }
 
   if (filter && !dependent) unsupported('filtered sheet')
+  if (filter?.allRows && (!additional.length || filter.hidden.length)) unsupported('table batch')
   const hidden = new Set(filter?.hidden)
   const cells: PlannedCell[] = []
   const externalInputs: Address[] = []
@@ -193,6 +194,9 @@ export function planChain(
   // cached read by another output must still count for both formulas.
   const directlyEdited = new Set<Op[]>()
   const affected: boolean[] = []
+  // Without a filter every output must depend on a changed numeric field
+  // through a calculated column, in addition to depending on a subtotal.
+  const usesTableEdit: boolean[] = []
   const subtotalInputs = new Set<number>()
   // One filter per plan. A calculated field always spans its whole body.
   // Reuse only numeric result references, never a subtotal or cached value.
@@ -415,6 +419,8 @@ export function planChain(
     cells.push(planned)
     plannedIndex.set(k, index)
     if (filter || additional.length) {
+      if (filter?.allRows) usesTableEdit.push((!!column && directlyEdited.has(ops)) ||
+        ops.some(op => op.kind === 'ref' && usesTableEdit[op.index]))
       const direct = filter ? ops.some(op => op.kind === 'subtotal') : directlyEdited.has(ops)
       affected.push(direct || ops.some(op => op.kind === 'ref' && affected[op.index]))
     }
@@ -806,6 +812,7 @@ export function planChain(
         }
         return true
       })
+      if (filter.allRows && !compact) unsupported('calculated subtotal')
       const packed = compact ? visible.length : height
       if (packed * widest > chainLimits.rangeCells) limit('range cells')
       for (const { targetSheet, r0, r1, c0, c1 } of rects) {
@@ -1284,6 +1291,7 @@ export function planChain(
     if (info?.formula === undefined) unsupported('target formula')
     const index = planFormulaCell(output, info.formula, 1)
     if (outputs.has(index)) unsupported('duplicate output')
+    if (filter?.allRows && !usesTableEdit[index]) unsupported('no edited input')
     if (filter && !affected[index]) unsupported('no filtered subtotal')
     if (additional.length && !affected[index]) unsupported('no edited input')
     outputs.add(index)
