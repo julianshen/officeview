@@ -26,8 +26,10 @@ export const invoiceScales = [
 ] as const
 // Each large control uses the same source file with and without an active filter.
 export const largeInvoices = [[250,125], [500,250], [1000,250]] as const
-export const browserInvoices = [...invoiceScales, ...largeInvoices, [251,251], [1001,250]] as const
-export type InvoiceScale = typeof browserInvoices[number]
+export const browserInvoices = [...invoiceScales, ...largeInvoices, [501,501], [1001,250]] as const
+// Additional planner boundary without a native Excel recording.
+export const halfVisible = [1000,500] as const
+export type InvoiceScale = typeof browserInvoices[number] | typeof halfVisible
 
 export function invoiceLayout(scale?: InvoiceScale) {
   if (!scale) return { rows, dashboard }

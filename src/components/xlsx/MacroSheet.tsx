@@ -316,7 +316,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>}
           {!!chain.tableCells && <p>This batch includes {chain.tableCells} visible calculated cells.
-            Table formulas have a separate limit of {rowLimits.cells} cells, {rowLimits.rounds} ROUND calls and {rowLimits.ops} operations.</p>}
+            Table formulas have a separate limit of {rowLimits.cells} cells, {rowLimits.rounds} ROUND calls and {rowLimits.ops} operations.
+            SUBTOTAL can use up to {rowLimits.subtotalRefs} additional references to calculated table cells.</p>}
           <p>{chain.tableCells ? 'Other formulas allow' : 'One run, up to'} {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations. One run shares 100,000 steps, 16 MiB and 2 seconds.</p>
           {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>Edit batch</button>}
           <button type="button" disabled={busy} onClick={run}>{chain.dependent ? 'Recalculate once' : 'Calculate chain once'}</button>

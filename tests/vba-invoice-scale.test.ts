@@ -4,7 +4,7 @@ import { ChainOp, TABLE_BATCH, Wire } from '../src/worker/vba/wire'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
 import { invoiceOrders } from './helpers/vba-invoice'
-import { invoiceLayout, browserInvoices, type InvoiceScale } from './helpers/vba-invoice-layout'
+import { invoiceLayout, browserInvoices, halfVisible, type InvoiceScale } from './helpers/vba-invoice-layout'
 
 async function filtered(scale: InvoiceScale, badRow?: number) {
   const snapshot = new WorkbookSnapshot(await parseXlsx(await OfficePackage.load(await invoiceOrders(scale))))
@@ -31,7 +31,7 @@ for (const scale of browserInvoices) {
     const { snapshot, overlay } = await filtered(scale)
     const review = () => snapshot.reviewBatch(1,'A1:F1',overlay)
     expect(snapshot.filter(overlay)?.hidden).toHaveLength(size - visible)
-    if (visible > 250) {
+    if (visible > 500) {
       expect(review).toThrow('MacroLimitError (table cells)')
     } else {
       const plan = review()
@@ -47,6 +47,18 @@ for (const scale of browserInvoices) {
     expect(overlay.size).toBe(1)
   })
 }
+
+it('reviews 500 visible orders while excluding the other 500 from all three columns', async () => {
+  const { snapshot, overlay } = await filtered(halfVisible)
+  const plan = snapshot.reviewBatch(1,'A1:F1',overlay)
+  expect(plan.filtered).toMatchObject({visible:500, total:1000})
+  expect(plan.largeSubtotals).toEqual([{ range: "'Data'!G2:H1001", included: 1000, total: 2000 }])
+  const visible = Array.from({length:500}, (_, i) => 2 * i + 2)
+  expect(new Set(plan.addresses)).toEqual(new Set([
+    ...visible.flatMap(row => [...'FGH'].map(col => "'Data'!" + col + row)),
+    ...[...'ABCDEF'].map(col => "'Dashboard'!" + col + '1'),
+  ]))
+})
 
 it('binds row values again while sending only one copy of each expression', async () => {
   const { snapshot, overlay } = await filtered([100,100])

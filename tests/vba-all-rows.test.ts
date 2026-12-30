@@ -66,19 +66,20 @@ it('includes paid rows, accepts every amount together and leaves no filter', asy
 })
 
 it('bounds complete invoices and rejects a malformed final result atomically', async () => {
-  const s = await open(largeInvoices[0]), overlay = price(s)
+  const s = await open(largeInvoices[1]), overlay = price(s)
   const plan = s.reviewAllRows(1,'A1:F1',overlay)
-  expect(plan.tableCells).toBe(750)
-  expect(plan.addresses).toHaveLength(756)
+  expect(plan.tableCells).toBe(1500)
+  expect(plan.addresses).toHaveLength(1506)
   for (const bad of ['last','short','trailing']) {
     expect(() => plan.accept(reply(w => {
-      w.write(756)
-      for (let i = 0; i < 755; i++) w.scalar(i)
+      w.write(1506)
+      for (let i = 0; i < 1505; i++) w.scalar(i)
       if (bad !== 'short') w.scalar(bad === 'last' ? false : 0)
       if (bad === 'trailing') w.scalar(1)
     }))).toThrow()
     expect([...overlay.keys()]).toEqual(['0/1/1'])
   }
-  const more = await open([251,251])
+  expect(() => s.reviewAllRows(1,'A1:F1',price(s,500,4,'bad',overlay))).toThrow('calculated input')
+  const more = await open([501,501])
   expect(() => more.reviewAllRows(1,'A1:F1',price(more))).toThrow('table cells')
 })

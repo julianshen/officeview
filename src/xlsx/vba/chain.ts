@@ -211,7 +211,7 @@ export function planChain(
   const compiling = new Map<Op[], { base: number; fields: Map<number, Slot> }>()
   let rowCells = 0, rowOps = 0, rowRounds = 0
   let discoveredFormulas = 0
-  let totalOps = 0
+  let totalOps = 0, subtotalRefs = 0
   let totalCalls = 0
   let udfCalls = 0
   let scannedChars = 0
@@ -234,7 +234,7 @@ export function planChain(
     if (compiling.has(ops)) {
       if (++rowOps > rowLimits.ops) limit('table operations')
       if (op.kind === 'rounding' && ++rowRounds > rowLimits.rounds) limit('table rounds')
-    } else if (++totalOps > chainLimits.ops) limit('total ops')
+    } else if (++totalOps > chainLimits.ops + subtotalRefs) limit('total ops')
     ops.push(op)
   }
 
@@ -739,7 +739,7 @@ export function planChain(
       }
       const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
-      if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
+      if (totalOps + area + 1 > chainLimits.ops + subtotalRefs) limit('total ops')
 
       let resolvedMode = mode
       if (mode === 'auto') {
@@ -816,7 +816,11 @@ export function planChain(
       const packed = compact ? visible.length : height
       if (packed * widest > chainLimits.rangeCells) limit('range cells')
       for (const { targetSheet, r0, r1, c0, c1 } of rects) {
-        if (totalOps + packed * (c1 - c0 + 1) + 2 > chainLimits.ops) limit('total ops')
+        const size = packed * (c1 - c0 + 1)
+        // Only compact SUBTOTAL inputs are guaranteed to be references
+        // to verified table formulas. Check each one below before reuse.
+        if (compact) subtotalRefs = Math.min(rowLimits.subtotalRefs, subtotalRefs + size)
+        if (totalOps + size + 2 > chainLimits.ops + subtotalRefs) limit('total ops')
         // Preserve row-major order and repetitions, even across overlaps.
         for (let i = 0; i < packed; i++) {
           const row = compact ? visible[i] : r0 + i
@@ -1084,7 +1088,7 @@ export function planChain(
 
         const area = (r1 - r0 + 1) * (c1 - c0 + 1)
         const neededOps = termCount === 0 ? 2 * area - 1 : 2 * area
-        if (totalOps + neededOps > chainLimits.ops) limit('total ops')
+        if (totalOps + neededOps > chainLimits.ops + subtotalRefs) limit('total ops')
 
         for (let r = r0; r <= r1; r++) {
           for (let c = c0; c <= c1; c++) {
