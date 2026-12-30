@@ -640,7 +640,7 @@ try {
 
   const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
   const large = JSON.parse(readFileSync('validation/vba-native/2026-12-30/large-excel.json', 'utf8'))
-  scales.push(...large.filter(record => record.filtered), { scale: [251,251] }, { scale: [1001,250] })
+  scales.push(...large.filter(record => record.filtered), { scale: [501,501] }, { scale: [1001,250] })
   scales.push(...large.filter(record => !record.filtered))
   const scaleEvidence = [], allRowsEvidence = []
   for (const { scale, results, visible, lines, filtered = true } of scales) {
@@ -667,7 +667,7 @@ try {
     }
     await showSheet('Dashboard', 'A1, value -41')
     const first = requests.length
-    if (filtered ? size === 100 || size === 500 || size === 1000 : size <= 250) {
+    if (filtered ? size === 100 || size === 500 || size === 1000 : size <= 500) {
       // No earlier cell can publish, even when the final output fails.
       await targets.fill('A1:G1')
       await action.click()
@@ -696,7 +696,7 @@ try {
     await targets.fill('A1:F1')
     await action.click()
     assert.equal(requests.length, prior)
-    if (count > 250) {
+    if (count > 500) {
       await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
       assert.equal(await button('Recalculate once').count(), 0)
       await checkCells(id, staleDashboard)
@@ -710,6 +710,7 @@ try {
       : 'all ' + size + ' data rows of Orders on Data. No filter is applied.'
     assert.ok(review.includes(scope) && review.includes("Edited inputs: 'Data'!B2") &&
       review.includes(3 * count + ' visible calculated cells') && review.includes('No VBA source is sent'), review)
+    assert.ok(review.includes('2048 additional references'), review)
     if (size === 1000) assert.ok(review.includes("500 visible cells out of 2,000 in 'Data'!G2:H1001"), review)
     const before = (await observedView()).seq
     const start = performance.now()

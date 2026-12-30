@@ -9,7 +9,7 @@ import type { Syntax } from './syntax'
 import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, TABLE_BATCH, rowLimits, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
 // Chain runs have no Excel adapter. Reuse part of its cell band for up to
-// 6,144 string handles, above all call frames and below collections (52,000).
+// 12,288 string handles, above all call frames and below collections (52,000).
 const TEXT_BASE = 35000
 
 // Calculate only a host-approved formula closure. No addresses, workbook
@@ -34,11 +34,12 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       previous = index
     }
   } else used[count - 1] = 1
-  const capacity = chainLimits.ops + (table ? rowLimits.ops : 0)
+  const dashboardCapacity = chainLimits.ops + (table ? rowLimits.subtotalRefs : 0)
+  const capacity = dashboardCapacity + (table ? rowLimits.ops : 0)
   const code = s.words(capacity), arg = s.words(capacity), proc = s.words(capacity)
   // 0 for ordinary formulas, 1 for column definitions, 2 for repetitions.
   const columns = s.words(count)
-  let rowCells = 0, rowOps = 0, rowRounds = 0
+  let rowCells = 0, rowOps = 0, rowRounds = 0, subtotalRefs = 0
   function numbers(length: number) {
     const words = s.words(length * 2 + 1)
     return new Float64Array(s.memory, words.byteOffset + words.byteOffset % 8, length)
@@ -88,7 +89,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       rowOps += length
     } else {
       if (cell - rowCells >= chainLimits.cells) s.fail('Limit', 'chain cells')
-      if (!length || length > chainLimits.ops - (n - rowOps)) s.fail('Limit', 'chain operations')
+      if (!length || length > dashboardCapacity - (n - rowOps)) s.fail('Limit', 'chain operations')
     }
     ends[cell] = n + length
     let depth = 0
@@ -192,7 +193,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
           // subtotal dependencies before evaluation can start.
           for (let i = tag - rows[tag] * cols[tag]; i < tag; i++) {
             s.spend(0)
-            if (code[i] === ChainOp.Ref && usesSubtotal[arg[i]]) s.fail('Unsupported', 'subtotal input')
+            if (code[i] !== ChainOp.Ref) continue
+            if (usesSubtotal[arg[i]]) s.fail('Unsupported', 'subtotal input')
+            if (columns[arg[i]] && subtotalRefs < rowLimits.subtotalRefs) subtotalRefs++
           }
           unclaimed -= proc[tag]
         }
@@ -318,6 +321,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
     // Only Summary and Subtotal can consume ignored cells. Each contiguous input
     // belongs to at most one pack and each pack is popped exactly once.
     // Ref addresses numeric formula results only, never the input stream.
+    // The capacity check made space for candidate references. Only packed
+    // table results actually consumed by SUBTOTAL receive the extra budget.
+    if (n - rowOps - subtotalRefs > chainLimits.ops) s.fail('Limit', 'chain operations')
     if (unclaimed) s.fail('Unsupported', 'summary input')
     if (depth !== 1 || ranges[0]) s.fail('Unsupported', 'chain result')
     // At this point no later cell has marked this cell as a prerequisite.

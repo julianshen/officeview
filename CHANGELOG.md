@@ -18,7 +18,7 @@ in git history.
 - Review and recalculate an entire invoice table after a procedure edits its inputs, without applying a filter.
 - Recalculate a filtered invoice dashboard for 250 visible orders out of 1,000. Review shows the visible and full cell counts for large calculated subtotal ranges.
 - Filter verified tables with up to 1,000 data rows and 8,192 cells including headers. Sorting and ordinary range filtering keep the 4,096-cell limit.
-- Review filtered dashboard batches with up to 750 calculated table cells, including 250 orders with Gross, Net and Tax.
+- Review up to 1,500 calculated table cells in one batch, enough for Gross, Net and Tax on 500 orders with or without a filter.
 - Recalculate discounts and tax in dependent table columns alongside visible dashboard totals.
 
 - Compare invoice calculations and dashboard totals with Excel, including filtered and unfiltered controls up to 1,000 orders.
