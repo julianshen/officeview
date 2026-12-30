@@ -5,18 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { Parser } from '../src/worker/vba/parser'
 import { MacroError } from '../src/worker/vba/syntax'
-
-// Every name in the lexer forbidden set (src/worker/vba/lexer.ts).
-const forbidden = [
-  'shell', 'createobject', 'getobject', 'declare', 'sendkeys', 'environ', 'environb',
-  'open', 'close', 'kill', 'filecopy', 'getattr', 'setattr', 'filelen', 'filedatetime',
-  'chdir', 'chdrive', 'curdir', 'mkdir', 'rmdir', 'dir', 'freefile', 'input', 'print',
-  'write', 'put', 'get', 'reset', 'save', 'saveas', 'savecopyas', 'printout', 'workbooks',
-  'getsetting', 'getallsettings', 'savesetting', 'deletesetting', 'ddeinitiate', 'ddeexecute',
-  'ddepoke', 'dderequest', 'ddeterminate', 'ddeappreturncode', 'refresh', 'refreshall',
-  'followhyperlink', 'callbyname', 'execute', 'executeexcel4macro', 'evaluate', 'run',
-  'clipboard', 'sendmail', 'vbproject', 'vbe', 'activexobject', 'addressof',
-] as const
+import forbidden from './helpers/vba-forbidden.json'
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 // Deterministic mixed case, distinct from both lower and upper forms.
@@ -35,6 +24,11 @@ function fault(source: string, parser = new Parser()) {
 }
 
 describe('forbidden VBA names (static lexer policy)', () => {
+  it('checks every name in the 57-name policy fixture exactly once per scenario', () => {
+    expect(new Set(forbidden).size).toBe(57)
+    expect(forbidden).toHaveLength(57)
+  })
+
   it.each(forbidden)('rejects mixed-case %s in a dead helper, before interpretation', name => {
     const error = fault(deadHelper(name))
     expect(error.fault).toBe('Forbidden')
