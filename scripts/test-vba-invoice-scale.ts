@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { invoiceLayout, invoiceScales, type InvoiceScale } from '../tests/helpers/vba-invoice-layout'
+import { invoiceLayout, invoiceScales, largeInvoices, type InvoiceScale } from '../tests/helpers/vba-invoice-layout'
 import { invoiceBook, readInvoice } from './vba-calculated-grid'
 import { digest } from './excel-precision-grid'
 import { recalculate } from './vba-native-excel'
 
 const dir = 'validation/vba-native/2026-12-30/'
 const args = process.argv.slice(2)
+const large = args[0] === '--large'
+if (large) args.shift()
 const capture = args.length === 2 && args[0] === '--excel' && args[1]
-if (args.length && !capture) throw Error('Usage: [--excel unused.json]')
+if (args.length && !capture) throw Error('Usage: [--large] [--excel unused.json]')
 if (capture && existsSync(capture)) throw Error('Choose an unused capture path')
 
 // Independent integer cents and integer percentages for these fixed inputs.
-function expected(scale: InvoiceScale) {
+function expected(scale: InvoiceScale, filtered: boolean) {
   const lines: number[] = [], visible: number[] = []
   const totals = [0, 0, 0]
   const percent = (cents: number, rate: number) =>
@@ -22,7 +24,7 @@ function expected(scale: InvoiceScale) {
     const net = percent(gross, 1 - Number(discount))
     const amounts = [gross, net, percent(net, Number(rate))]
     lines.push(...amounts.map(n => n / 100))
-    if (status === 'Paid') return
+    if (filtered && status === 'Paid') return
     visible.push(i + 2)
     amounts.forEach((n, j) => { totals[j] += n })
   })
@@ -31,30 +33,42 @@ function expected(scale: InvoiceScale) {
 }
 
 function replay() {
+  if (large) {
+    const bytes = readFileSync(dir + 'large-excel.json')
+    assert.equal(digest(bytes), '507d21542a44a07fb5924839a84d859fb508370bfb454f230d2a3d7712aa1e00')
+    return JSON.parse(bytes.toString())
+  }
   const bytes = readFileSync(dir + 'scale-excel.json')
   assert.equal(digest(bytes), '053423932d7e8240d247d5470822b28b3fbf55289809dd71f8b498905ef4a16b')
   return JSON.parse(bytes.toString())
 }
 const records = capture ? [] : replay()
-for (const [i, scale] of invoiceScales.entries()) {
+let i = 0
+for (const scale of large ? largeInvoices : invoiceScales) {
   const input = await invoiceBook(scale)
   await readInvoice(input, false, scale)
   const inputSha256 = digest(input)
-  if (capture) {
-    const { bytes, version } = await recalculate('invoice', scale)
-    records.push({ scale, excel: version, inputSha256, savedSha256: digest(bytes), ...await readInvoice(bytes, true, scale) })
+  for (const filtered of large ? [false, true] : [true]) {
+    const identity = large ? { scale, filtered } : { scale }
+    if (capture) {
+      const start = performance.now()
+      const { bytes, version } = await recalculate(filtered ? 'invoice' : 'invoice-unfiltered', scale)
+      const elapsedMs = Math.round(performance.now() - start)
+      records.push({ ...identity, ...(large ? { elapsedMs } : {}), excel: version, inputSha256, savedSha256: digest(bytes),
+        ...await readInvoice(bytes, true, scale, filtered) })
+    }
+    const { excel, elapsedMs, inputSha256: hash, savedSha256, ...observed } = records[i++]
+    if (large) assert.ok(Number.isSafeInteger(elapsedMs) && elapsedMs > 0)
+    assert.equal(hash, inputSha256)
+    assert.match(savedSha256, /^[0-9a-f]{64}$/)
+    assert.deepEqual(observed, { ...identity, ...expected(scale, filtered) })
+    console.log({ ...identity, excel, ...(large ? { elapsedMs } : {}), results: observed.results })
   }
-  const { scale: size, excel, inputSha256: hash, savedSha256, ...observed } = records[i]
-  assert.deepEqual(size, scale)
-  assert.equal(hash, inputSha256)
-  assert.match(savedSha256, /^[0-9a-f]{64}$/)
-  assert.deepEqual(observed, expected(scale))
-  console.log({ scale, excel, results: observed.results })
 }
-assert.equal(records.length, invoiceScales.length)
+assert.equal(records.length, i)
 if (capture) writeFileSync(capture, JSON.stringify(records) + '\n', {flag:'wx',mode:0o600})
 
-if (!capture) {
+if (!capture && !large) {
   const bytes = readFileSync(dir + 'scale-viewer.json')
   assert.equal(digest(bytes), '76635d4b4d6ad49e0d9f67e211cf8c34e781ac5a18ebce4f0e3e21fde5f47984')
   const viewer = JSON.parse(bytes.toString())
