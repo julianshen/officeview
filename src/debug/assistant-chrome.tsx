@@ -8,6 +8,9 @@
  *   placement=docked   the assistant as a column beside the viewer
  *   placement=inside   the floating assistant mounted inside the viewer's own root
  *   interactive=1      interactiveSheets
+ *   locale=<tag>       the viewer's language; the assistant follows it
+ *
+ * The message "steps" makes the agent use its tools, then ask for the slideshow; any other is echoed.
  *
  * window.__assistantChrome.set({ src, toolbar, banner }) changes the document, the toolbar or the height in px of a host
  * banner above the viewer in place.
@@ -35,7 +38,16 @@ const params = new URLSearchParams(window.location.search)
 const docked = params.get('placement') === 'docked'
 const inside = params.get('placement') === 'inside'
 const theme = params.get('theme') === 'dark' ? 'dark' : 'light'
-const agent: Agent = async ({ message }) => `You said: ${message}`
+const agent: Agent = async ({ message, tools }) => {
+  if (message !== 'steps') return `You said: ${message}`
+  await tools.run('get_outline', {})
+  await tools.run('get_text', { slide: 2 })
+  await tools.run('get_cells', { sheet: 'A sheet with a rather long name', range: 'A1:D20' })
+  await tools.run('search', { query: 'a query with quite a few words in it' })
+  await tools.run('go_to', { slide: 99 })
+  await tools.run('slideshow', { action: 'start', slide: 2 })
+  return 'Done.'
+}
 
 function Page(): JSX.Element {
   const viewer = useRef<OfficeViewerHandle>(null)
@@ -54,7 +66,7 @@ function Page(): JSX.Element {
     void fetch(shown.src).then((r) => r.blob()).then((blob) => { if (live) setFile(new File([blob], shown.src.split('/').pop()!)) })
     return () => { live = false }
   }, [shown.src])
-  const shownFile = <OfficeFile ref={viewer} data={file} theme={theme} interactiveSheets={params.get('interactive') === '1'} showToolbar={shown.toolbar} style={{ flex: 1, minHeight: 0 }} />
+  const shownFile = <OfficeFile ref={viewer} data={file} theme={theme} locale={params.get('locale') ?? undefined} interactiveSheets={params.get('interactive') === '1'} showToolbar={shown.toolbar} style={{ flex: 1, minHeight: 0 }} />
   return (
     <div style={{ position: 'relative', height: '100vh', display: 'flex', flexDirection: docked ? 'row' : 'column' }}>
       {docked

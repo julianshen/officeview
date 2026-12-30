@@ -65,7 +65,7 @@ describe('reading a source file for interface text', () => {
 
 /** These refuse a pivot, slicer or timeline change with an English sentence, which `pivotNotice` words for a reader. */
 const REFUSES = ['src/components/xlsx/InteractiveSheetDoc.tsx', 'src/components/xlsx/pivot/PivotButtonLayer.tsx', 'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx', 'src/components/xlsx/pivot/pivotClient.ts']
-/** Not for a reader as they stand: parts of a refusal, names a document keeps, format codes beside the formats `FORMAT_NAMES` names, and a show's diagnostics and their parts. */
+/** Not for a reader as they stand: parts of a refusal, names a document keeps, format codes beside the formats `FORMAT_NAMES` names, a show's diagnostics and their parts, what the assistant's tools tell a model, and parts of message ids. */
 const KEPT: Readonly<Record<string, readonly string[]>> = {
   'src/components/xlsx/pivot/PivotButtonLayer.tsx': ['it could not be opened'],
   'src/components/xlsx/pivot/pivotClient.ts': ["Pivot table ${String(def?.name ?? '').slice(0, 128)}"],
@@ -77,6 +77,8 @@ const KEPT: Readonly<Record<string, readonly string[]>> = {
   'src/slideshow/presenter/preview.ts': ['Presenter View runs at device pixel ratio ${String(granted.dpr)} instead of ${String(first.dpr)}: the workspace could not hold the larger backing store',
     'The Presenter View surface is a placeholder: the workspace could not hold the mirror at any device pixel ratio', 'The Presenter View surface is a placeholder: the workspace could not hold the preview at any device pixel ratio',
     'Presenter View work lease refused: the surfaces are disposed', 'Presenter View is disposed: no all-slides thumbnail is leased', 'Presenter View could not lease the all-slides thumbnail for slide ${String(i)}'],
+  'packages/assistant/src/ui/session.ts': ['This turn has ended (it finished or the person pressed Stop), so the call did nothing.'],
+  'packages/assistant/src/ui/steps.ts': ['Page', 'Slide', 'Named', 'Any', 'Sheet', 'Range'],
   'src/stream/remote/show.ts': ['${Math.max(12, Math.round(canvas.height / 24))}px sans-serif'],
 }
 /** Whether a sentence, with a sample for each of its values, has a message of its own. */
@@ -85,7 +87,7 @@ const worded = (sentence: string) => !pivotNotice(sentence.replace(/\$\{[^}]*\}/
 describe('the interface', () => {
   // The controller has no interface: it answers a host or an assistant, and its errors stay in English as Error.message does.
   const files = globSync(['src/components/**/*.{ts,tsx}', 'src/slideshow/{player,presenter,media}/**/*.{ts,tsx}', 'src/stream/remote/show.ts', 'packages/assistant/src/ui/**/*.{ts,tsx}'])
-    .map((f) => f.replace(/\\/g, '/')).filter((f) => !f.startsWith('src/components/controller/')).sort()
+    .map((f) => f.replace(/\\/g, '/')).filter((f) => !f.startsWith('src/components/controller/') && !f.startsWith('packages/assistant/src/ui/i18n/')).sort()
   const hits = new Map(files.map((file) => [file, interfaceLiterals(file, readFileSync(file, 'utf8'))]))
 
   it('is read in full', () => {

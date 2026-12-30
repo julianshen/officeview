@@ -93,13 +93,7 @@ export function interfaceLiterals(file: string, source: string): { line: number;
   return found
 }
 
-/** The files not yet translated. Each stage takes its own off; the list is empty after stage 5. */
+/** The files not yet translated. The macro run panel waits for a fluent reader to check its sentences: they are what a person agrees to. */
 export const WAITING: readonly string[] = [
-  'packages/assistant/src/ui/OfficeAssistant.tsx',
-  'packages/assistant/src/ui/Pencil.tsx',
-  'packages/assistant/src/ui/ShowCallout.tsx',
-  'packages/assistant/src/ui/StepLine.tsx',
-  'packages/assistant/src/ui/session.ts',
-  'packages/assistant/src/ui/steps.ts',
   'src/components/xlsx/MacroSheet.tsx',
 ]

@@ -1,5 +1,6 @@
 /**
- * Sheets for people who check a translation of the viewer's interface: one CSV file for each language.
+ * Sheets for people who check a translation of the interface: one CSV file for each language of the viewer, and one
+ * for each language of the assistant (`assistant-<tag>.csv`), which is a package of its own.
  *
  *   bun scripts/i18n-review.ts <folder>
  *
@@ -7,6 +8,15 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { english as assistantEnglish } from '../packages/assistant/src/ui/i18n/english'
+import { fmt as assistantFmt } from '../packages/assistant/src/ui/i18n/load'
+import assistantDe from '../packages/assistant/src/ui/i18n/locales/de'
+import assistantEs from '../packages/assistant/src/ui/i18n/locales/es'
+import assistantJa from '../packages/assistant/src/ui/i18n/locales/ja'
+import assistantKo from '../packages/assistant/src/ui/i18n/locales/ko'
+import assistantZhCN from '../packages/assistant/src/ui/i18n/locales/zh-CN'
+import assistantZhTW from '../packages/assistant/src/ui/i18n/locales/zh-TW'
+import type { AssistantMessages } from '../packages/assistant/src/ui/i18n/types'
 import { english } from '../src/debug/marked'
 import { fmt } from '../src/i18n/fmt'
 import de from '../src/i18n/locales/de'
@@ -152,6 +162,27 @@ export function rows(tag: ReviewLocale): string[][] {
     [key, MEANING[key as Technical] ?? say(english, 'en-US', key), say(table, tag, key), WHERE[key.split('.')[0] as AreaOf<Key>]])]
 }
 
+export const ASSISTANT = { 'zh-CN': assistantZhCN, 'zh-TW': assistantZhTW, ja: assistantJa, ko: assistantKo, de: assistantDe, es: assistantEs } satisfies Record<string, AssistantMessages>
+const ASSISTANT_WHERE: Record<AreaOf<keyof AssistantMessages>, string> = {
+  ui: "The assistant's button, panel and callout",
+  pencil: 'What a screen reader says for the pencil',
+  hide: 'What a screen reader says for the button that hides the assistant in a slide show',
+  step: 'A line in the conversation: what the assistant is doing or did',
+  why: 'Why a step failed, after the colon of its line',
+}
+
+/** One text of the assistant, with values that read well in a sentence. */
+function assistantSay(table: AssistantMessages, tag: string, key: keyof AssistantMessages): string {
+  const message = table[key] as string | ((args: unknown, f: ReturnType<typeof assistantFmt>) => string)
+  return typeof message === 'string' ? message : message({ n: 4, m: 3, c: 12, name: 'Budget', range: 'A1:D20', query: 'Q3', title: table['ui.title'], why: table['why.copy'] }, assistantFmt(tag))
+}
+
+/** The rows of the assistant's sheet in one language, its heading first. */
+export function assistantRows(tag: keyof typeof ASSISTANT): string[][] {
+  return [['Key', 'English', 'Translation', 'Where'], ...(Object.keys(assistantEnglish) as (keyof AssistantMessages)[]).map((key) =>
+    [key, assistantSay(assistantEnglish, 'en-US', key), assistantSay(ASSISTANT[tag], tag, key), ASSISTANT_WHERE[key.split('.')[0] as AreaOf<keyof AssistantMessages>]])]
+}
+
 /** CSV text that Excel opens as UTF-8. */
 export function csv(table: readonly (readonly string[])[]): string {
   const cell = (text: string) => /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
@@ -166,5 +197,7 @@ if (import.meta.main) {
   }
   mkdirSync(folder, { recursive: true })
   for (const tag of LOCALES) writeFileSync(join(folder, `${tag}.csv`), csv(rows(tag)))
-  console.log(`${LOCALES.length} sheets in ${resolve(folder)}`)
+  const assistant = Object.keys(ASSISTANT) as (keyof typeof ASSISTANT)[]
+  for (const tag of assistant) writeFileSync(join(folder, `assistant-${tag}.csv`), csv(assistantRows(tag)))
+  console.log(`${LOCALES.length + assistant.length} sheets in ${resolve(folder)}`)
 }

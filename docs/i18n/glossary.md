@@ -193,6 +193,19 @@ column has one.
 | full screen | 全屏 | 全螢幕 | | 全画面表示 | 전체 화면 | Vollbild | pantalla completa |
 | assistant | 助手 | 助理 | | アシスタント | 어시스턴트 | Assistent | asistente |
 
+## Assistant
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| message | 消息 | 訊息 | | メッセージ | 메시지 | Nachricht | mensaje |
+| conversation | 对话 | 對話 | | 会話 | 대화 | Unterhaltung | conversación |
+| send | 发送 | 傳送 | | 送信 | 보내기 | Senden | enviar |
+| stop | 停止 | 停止 | | 停止 | 중지 | Beenden | detener |
+| outline (of a document) | 大纲 | 大綱 | | アウトライン | 개요 | Gliederung | esquema |
+| presentation (the file) | 演示文稿 | 簡報 | | プレゼンテーション | 프레젠테이션 | Präsentation | presentación |
+| tool | 工具 | 工具 | | ツール | 도구 | Werkzeug | herramienta |
+| step | 步骤 | 步驟 | | 手順 | 단계 | Schritt | paso |
+
 ## Accents
 
 The seven accents are names, so they are translated as names: by meaning in Chinese, German and Spanish, by sound in

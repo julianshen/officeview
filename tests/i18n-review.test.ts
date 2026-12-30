@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { csv, LOCALES, rows } from '../scripts/i18n-review'
+import { ASSISTANT, assistantRows, csv, LOCALES, rows } from '../scripts/i18n-review'
 import { english } from '../src/debug/marked'
 import enGB from '../src/i18n/locales/en-GB'
 import zhHK from '../src/i18n/locales/zh-HK'
@@ -26,4 +26,8 @@ it('no cell is empty or holds a stand-in', () => {
     expect(row, tag).toHaveLength(4)
     for (const cell of row) { expect(cell, row[0]).toMatch(/\S/); expect(cell, row[0]).not.toMatch(/RAW|DETAIL|NOTE/) }
   }
+})
+it('the assistant has a sheet for each of its languages', () => {
+  expect(assistantRows('de').find(([key]) => key === 'step.readSlide')).toEqual(['step.readSlide', 'Reading slide 4', 'Folie 4 wird gelesen', 'A line in the conversation: what the assistant is doing or did'])
+  for (const tag of Object.keys(ASSISTANT) as (keyof typeof ASSISTANT)[]) for (const row of assistantRows(tag)) for (const cell of row) expect(cell, `${tag} ${row[0]}`).toMatch(/\S/)
 })
