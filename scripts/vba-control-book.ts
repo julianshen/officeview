@@ -26,6 +26,13 @@ export async function controlSheets(grids: Record<string, GridCell[]>) {
       .map(([r, cells]) => ({ r, cells: cells.sort((a, b) => a.ref.charCodeAt(0) - b.ref.charCodeAt(0)) })) }
   })
   const zip = await JSZip.loadAsync(await buildXlsx(sheets, strings))
+  // Excel trims unmarked whitespace on load. Preserve it in controls
+  // that exercise trimming, leaving earlier pinned grids byte-identical.
+  if (strings.some(value => value.trim() !== value)) {
+    const path = 'xl/sharedStrings.xml'
+    const xml = await zip.file(path)!.async('string')
+    zip.file(path, xml.replace(/<si><t>/g, '<si><t xml:space="preserve">'))
+  }
   zip.forEach((_, file) => { file.date = new Date(Date.UTC(2026, 0, 1)) })
   return zip.generateAsync({ type: 'uint8array' })
 }
