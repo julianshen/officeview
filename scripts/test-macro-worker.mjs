@@ -32,6 +32,7 @@ import { rangeChecks } from './vba-range-checks.mjs'
 import { tableRowChecks } from './vba-table-row-checks.mjs'
 import { tableChecks } from './vba-table-checks.mjs'
 import { navigationChecks } from './vba-navigation-checks.mjs'
+import { thisWorkbookChecks } from './vba-thisworkbook-checks.mjs'
 import { namedChecks } from './vba-named-checks.mjs'
 import { chainChecks } from './vba-chain-checks.mjs'
 import { bulkChecks } from './vba-bulk-checks.mjs'
@@ -243,6 +244,7 @@ try {
   const dashboard = await dashboardChecks(check, sub)
   const subtotals = await subtotalChecks(check, sub)
   const filteredTotals = await subtotalChainChecks(check)
+  await thisWorkbookChecks(check, sub)
   await namedChecks(check)
   await navigationChecks(check)
   await chainChecks(check)

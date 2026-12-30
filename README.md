@@ -1654,6 +1654,14 @@ Sub DepositTotal()
 End Sub
 ```
 
+To qualify a sheet in the workbook you opened, use `ThisWorkbook.Worksheets("Orders")` or a one-based literal index such as `ThisWorkbook.Worksheets(1)`. The qualifier uses the same local snapshot, permissions and write limits as `Worksheets`. It cannot select another workbook or expose file paths. Dynamic sheet selectors and `ActiveWorkbook` are unsupported. Procedure projects reserve the name `ThisWorkbook`.
+
+```vb
+Sub ReportTotal()
+    ThisWorkbook.Worksheets("Report").Range("B1").Value2 = WorksheetFunction.Sum(ThisWorkbook.Worksheets("Orders").Range("A2:A11"))
+End Sub
+```
+
 Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Range`, `Cells` and the current range iterator. Use explicit members such as `.Value2`, `.ClearContents` and `.Rows.Count`. Unqualified `Range` and `Cells` still use the active sheet. Worksheet functions and their helpers cannot access worksheet objects.
 
 OfficeView reads VBA source only. Desktop Office can behave differently. No OS or other application automation, external files or network, ActiveX, event handlers, Excel 4.0 macros or server execution. Word and PowerPoint support source inspection only. The Chrome checks in `bun run test:macros` use synthetic workbooks. Native Office parity has not been established.
