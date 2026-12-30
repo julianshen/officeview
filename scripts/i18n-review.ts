@@ -36,6 +36,7 @@ const WHERE: Record<AreaOf<Key>, string> = {
   macros: 'The panel that shows the macros of a file',
   errors: 'A file that does not open, and notices about one that does',
   sheet: 'The spreadsheet viewer: headers, tabs, sort, filter, status line and notices',
+  pivot: 'Pivot tables, slicers and timelines in a spreadsheet: buttons, menus, dialogs and notices',
 }
 /** Values that read better in a sentence than the ones the tests use. */
 const VALUES = {
@@ -48,9 +49,10 @@ const VALUES = {
   'sheet.notice': { detail: 'technical message' },
   'sheet.loadFailed': { detail: 'technical message' },
   'sheet.loadFailedStorage': { detail: 'technical message' },
+  'pivot.failed': { detail: 'technical message' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'controls.chartWhyOther'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'pivot.failed' | 'controls.chartWhyOther'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
@@ -118,6 +120,19 @@ const MEANING: Record<Technical, string> = {
   'sheet.manySorted': 'Too many sheets are sorted or filtered. Clear the sort and filter of another sheet first.',
   'sheet.manyHits': 'There are too many matches. Narrow the search.',
   'sheet.copyLarge': 'There is too much to copy. Choose a smaller range.',
+  'pivot.failed': 'This pivot table cannot be changed. (technical message)',
+  'pivot.asSaved': 'This pivot table is shown as it was saved and cannot be changed.',
+  'pivot.overlap': 'With this change the pivot table would cover other cells.',
+  'pivot.memory': 'There is not enough memory for this change.',
+  'pivot.manyItems': 'This grouping makes too many items. Use a larger interval.',
+  'pivot.allHidden': 'Keep at least one item.',
+  'pivot.twoFilters': 'A label or date filter cannot be used together with a value or top 10 filter on one field.',
+  'pivot.changed': 'The pivot table changed meanwhile. Try again.',
+  'pivot.noFieldList': 'The field list of this pivot table is turned off.',
+  'pivot.onlyNumbers': 'Only number fields can be grouped by number.',
+  'pivot.hasFilter': 'This field already has another filter. Clear it first, then try again.',
+  'pivot.controlUnsupported': 'This slicer or timeline cannot be used to filter here.',
+  'pivot.controlFailed': 'The filter could not be applied. Try again.',
 }
 
 function say(table: Partial<ViewerMessages>, tag: string, key: Key): string {

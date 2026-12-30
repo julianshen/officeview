@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { interfaceLiterals, WAITING, WAITING_TEXT } from './helpers/interface-literals'
+import { pivotNotice } from '../src/components/xlsx/pivot/pivotWords'
+import { interfaceLiterals, WAITING } from './helpers/interface-literals'
 
 const found = (source: string) => interfaceLiterals('src/components/x.tsx', source).map((hit) => hit.text)
 
@@ -62,6 +63,17 @@ describe('reading a source file for interface text', () => {
   it('gives the line', () => { expect(interfaceLiterals('src/components/x.tsx', '\n\nsay("Copied")')).toEqual([{ line: 3, text: 'Copied' }]) })
 })
 
+/** These refuse a pivot, slicer or timeline change with an English sentence, which `pivotNotice` words for a reader. */
+const REFUSES = ['src/components/xlsx/InteractiveSheetDoc.tsx', 'src/components/xlsx/pivot/PivotButtonLayer.tsx', 'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx', 'src/components/xlsx/pivot/pivotClient.ts']
+/** Not for a reader as they stand: parts of a refusal, names a document keeps, and format codes beside the formats `FORMAT_NAMES` names. */
+const KEPT: Readonly<Record<string, readonly string[]>> = {
+  'src/components/xlsx/pivot/PivotButtonLayer.tsx': ['it could not be opened'],
+  'src/components/xlsx/pivot/pivotClient.ts': ["Pivot table ${String(def?.name ?? '').slice(0, 128)}"],
+  'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx': ['${PIVOT_FUNCTION_NAMES[fn] ?? fn} of ${fieldName}', 'General', 'yyyy-mm-dd', '#,##0;[Red](#,##0)', '#,##0.00;[Red](#,##0.00)', 'Accounting', 'Text (@)'],
+}
+/** Whether a sentence, with a sample for each of its values, has a message of its own. */
+const worded = (sentence: string) => !pivotNotice(sentence.replace(/\$\{[^}]*\}/g, '1')).id.startsWith('pivot.failed:')
+
 describe('the interface', () => {
   // The controller has no interface: it answers a host or an assistant, and its errors stay in English as Error.message does.
   const files = globSync(['src/components/**/*.{ts,tsx}', 'src/slideshow/{player,presenter}/**/*.{ts,tsx}', 'packages/assistant/src/ui/**/*.{ts,tsx}'])
@@ -71,16 +83,13 @@ describe('the interface', () => {
   it('is read in full', () => {
     for (const dir of ['src/components/', 'src/slideshow/player/', 'src/slideshow/presenter/', 'packages/assistant/src/ui/']) expect(files.some((f) => f.startsWith(dir)), dir).toBe(true)
   })
-  it('has no untranslated text outside the files and sentences still waiting', () => {
-    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.filter((hit) => !WAITING_TEXT[f]?.includes(hit.text)).map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
+  it('has no untranslated text outside the files still waiting', () => {
+    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.filter((hit) => !(REFUSES.includes(f) && worded(hit.text)) && !KEPT[f]?.includes(hit.text)).map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
   })
-  it('has every sentence still waiting, in a file that is otherwise done', () => {
-    expect(Object.keys(WAITING_TEXT).filter((f) => WAITING.includes(f))).toEqual([])
-    expect(Object.entries(WAITING_TEXT).flatMap(([f, texts]) => texts.filter((text) => !hits.get(f)?.some((hit) => hit.text === text)).map((text) => `${f}  ${text}`))).toEqual([])
-  })
-  it('waits only for pivot text in the sheet viewer', () => {
-    const texts = WAITING_TEXT['src/components/xlsx/InteractiveSheetDoc.tsx']!
-    expect(texts.filter((text) => !/pivot|slicer|timeline|date field|saved values|Value field|Its columns|Already (?:expanded|collapsed)/i.test(text))).toEqual([])
+  it('knows every sentence of the slicer and timeline controllers', () => {
+    const file = 'src/xlsx/pivots/slicers/controller.ts', sentences = interfaceLiterals(file, readFileSync(file, 'utf8')).map((hit) => hit.text)
+    expect(sentences.length).toBeGreaterThan(12)
+    expect(sentences.filter((text) => !worded(text))).toEqual([])
   })
   it('has some in every file still waiting', () => {
     expect(WAITING.filter((f) => !hits.get(f)?.length)).toEqual([])

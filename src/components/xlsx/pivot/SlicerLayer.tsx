@@ -4,6 +4,7 @@ import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../x
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
 import { focusRing } from '../../ui/kit'
 import { bottomLimit, paperHit } from './paperHit'
+import { usePivotText } from './usePivotText'
 import { PX_PER_PT } from '../../../xlsx/pivots/index'
 import { slicerLayout } from '../../../xlsx/pivots/slicers/paint'
 import type { Box, SlicerModel } from '../../../xlsx/pivots/slicers/model'
@@ -32,6 +33,7 @@ const buttonStyle: CSSProperties = { position: 'absolute', boxSizing: 'border-bo
 /** Accessible controls over the canvas-painted slicer. The visible item set is bounded by the drawing's viewport box. */
 export function SlicerLayer({ model: savedModel, box, window, viewport, controller, invoker }: SlicerLayerProps): ReactElement | null {
   const [, tick] = useState(0)
+  const { t, tag } = usePivotText()
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => controller.subscribe(() => tick(value => value + 1)), [controller])
   const model = controller.model(savedModel.name) ?? savedModel
@@ -89,12 +91,12 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
     const next = Math.max(0, Math.min(buttons.length - 1, buttons.indexOf(from) + offset))
     buttons[next]?.focus()
   }
-  return <div ref={root} role="group" aria-label={`${model.caption ?? model.name} slicer`} data-officeview-ui="slicer-layer" data-slicer-name={model.name}
+  return <div ref={root} role="group" lang={tag} aria-label={t('pivot.slicer', { name: model.caption ?? model.name })} data-officeview-ui="slicer-layer" data-slicer-name={model.name}
     style={{ position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none', ...paperRing }}>
     {visible.map(({ item: placed, box: target }) => {
       const item = model.items[placed.index]!
       const paint = model.appearance?.items[placed.state]
-      const name = `${item.label || '(blank)'}, ${item.selected ? 'selected' : 'not selected'}${item.noData ? ', no data' : ''}`
+      const name = t(item.selected ? item.noData ? 'pivot.itemOnEmpty' : 'pivot.itemOn' : item.noData ? 'pivot.itemOffEmpty' : 'pivot.itemOff', { name: item.label || t('pivot.blank') })
       return <button key={item.id} type="button" className={itemFocusRing} data-slicer-item="" tabIndex={-1} aria-label={name} aria-pressed={item.selected} disabled={item.noData}
         onClick={event => invoke(item.id, event)}
         onKeyDown={event => {
@@ -116,16 +118,16 @@ export function SlicerLayer({ model: savedModel, box, window, viewport, controll
       const item = model.items[placed.index]!
       const label = place(placed.text.x, placed.rect.y, Math.max(0, placed.rect.width - 12 * PX_PER_PT), placed.rect.height)
       if (!label) return null
-      return <span key={`label:${item.id}`} aria-hidden="true" style={{ position: 'absolute', left: label.x,
+      return <span key={`label:${item.id}`} aria-hidden="true" lang={item.label ? tag && '' : undefined} style={{ position: 'absolute', left: label.x,
         top: label.y, width: label.width, height: label.height,
-        lineHeight: `${placed.rect.height * zoom}px`, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', color: model.appearance?.items[placed.state].text ?? '#242424' }}>{item.label || '(blank)'}</span>
+        lineHeight: `${placed.rect.height * zoom}px`, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', color: model.appearance?.items[placed.state].text ?? '#242424' }}>{item.label || t('pivot.blank')}</span>
     })}
-    {captionBox && <span aria-hidden="true" style={{ position: 'absolute', left: captionBox.x, top: captionBox.y, height: captionBox.height,
+    {captionBox && <span aria-hidden="true" lang={tag && ''} style={{ position: 'absolute', left: captionBox.x, top: captionBox.y, height: captionBox.height,
       lineHeight: `${19 * PX_PER_PT * zoom}px`, maxWidth: captionBox.width, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none', fontWeight: 700, color: captionColour }}>{model.caption ?? model.name}</span>}
-    {multiBox && <button type="button" className={focusRing} disabled aria-label="Multi-Select unavailable" aria-pressed={controller.multiSelect(model.name)} title="Not available: this interaction has not been measured in Excel."
-      style={{ ...buttonStyle, left: multiBox.x, top: multiBox.y, width: multiBox.width, height: multiBox.height, pointerEvents: 'auto', ...headerButtonStyle }}><span style={headerLabelStyle}>Multi-Select</span></button>}
-    {clearBox && <button type="button" className={focusRing} data-ov-paper-hit="" aria-label="Clear Filter" disabled={!restricted}
+    {multiBox && <button type="button" className={focusRing} disabled aria-label={t('pivot.multiOff')} aria-pressed={controller.multiSelect(model.name)} title={t('pivot.multiHint')}
+      style={{ ...buttonStyle, left: multiBox.x, top: multiBox.y, width: multiBox.width, height: multiBox.height, pointerEvents: 'auto', ...headerButtonStyle }}><span style={headerLabelStyle}>{t('pivot.multi')}</span></button>}
+    {clearBox && <button type="button" className={focusRing} data-ov-paper-hit="" aria-label={t('pivot.clearFilter')} disabled={!restricted}
       onClick={() => void controller.clearSlicer(model.name, new AbortController().signal)}
-      style={{ ...buttonStyle, left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, pointerEvents: 'auto', ...headerButtonStyle, ...clearHit }}><span style={headerLabelStyle}>Clear Filter</span></button>}
+      style={{ ...buttonStyle, left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, pointerEvents: 'auto', ...headerButtonStyle, ...clearHit }}><span style={headerLabelStyle}>{t('pivot.clearFilter')}</span></button>}
   </div>
 }

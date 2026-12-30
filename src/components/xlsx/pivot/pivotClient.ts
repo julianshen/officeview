@@ -86,7 +86,7 @@ export type PivotApplyOutcome =
   | { ok: true; revision: number; def: PivotTableDefinition; model: PivotMenuModel; commit: PivotCommit; notice?: string }
   | { ok: false; diagnostic: PivotDiagnostic }
 /** Field and item names for button labels before any session opens (no records are read). */
-export interface PivotLabels { field(field: number): string; item(field: number, item: number): string | undefined }
+export interface PivotLabels { /** Undefined for a field without a name. */ field(field: number): string | undefined; item(field: number, item: number): string | undefined }
 
 export interface PivotClient {
   open(sheetId: number, pivot: number, signal: AbortSignal): Promise<PivotOpenResult>
@@ -256,7 +256,7 @@ export function remotePivotPort(sessions: RemotePivotSessionsLike, sheets: { id(
       const model = models.get(key(sheetId, pivot))
       if (!model) return undefined
       return {
-        field: field => model.fields.find(entry => entry.index === field)?.name ?? `Field ${field + 1}`,
+        field: field => model.fields.find(entry => entry.index === field)?.name,
         item: (field, item) => model.fields.find(entry => entry.index === field)?.items.find(entry => entry.index === item)?.label,
       }
     },

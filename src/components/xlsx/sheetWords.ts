@@ -10,20 +10,20 @@ import type { OperationRefusal, TypedCondition } from '../../xlsx/view/contracts
 import { boundedSelectionText, type CellPlace, type SelectionNews } from '../../xlsx/view/selection'
 import type { ControlProgress, ControlResult, ControlSnapshot } from './controlsClient'
 
-/** Words a notice as it renders, so a language change rewords what is on screen. */
-export type SheetLine = (t: T<typeof sheet>) => string
+/** Words a notice as it renders, so a language change rewords what is on screen. A pivot notice, whose messages `t`
+ * does not hold, takes them from `source`. */
+export type SheetLine = (t: T<typeof sheet>, source?: TextSource) => string
 /** A notice as it is stored. `id` says which notice it is, whatever the language. */
 export interface SheetNotice { id: string; line: SheetLine; /** A refusal or a failure: the status line shows it whole. */ failed?: true }
-/** A bare string is English that waits for its own stage: pivots, slicers and timelines. */
-export type Announce = (notice: SheetNotice | string | null) => void
+export type Announce = (notice: SheetNotice | null) => void
 
 /** The messages without arguments. */
 export type PlainKey = { [K in keyof typeof sheet]: (typeof sheet)[K] extends string ? K : never }[keyof typeof sheet]
-/** Whether the status line shows it whole, on more rows when it needs them. Pivot notices wait for their stage. */
-export const mayWrap = (notice: SheetNotice | string | null | undefined): boolean => typeof notice === 'object' && !!notice?.failed
+/** Whether the status line shows it whole, on more rows when it needs them. */
+export const mayWrap = (notice: SheetNotice | null | undefined): boolean => !!notice?.failed
 /** What went as asked, or is still going. Any other message without arguments is a failure. */
 const ROUTINE: ReadonlySet<PlainKey> = new Set<PlainKey>(['sheet.allSelected', 'sheet.cleared', 'sheet.noRecords', 'sheet.sorted', 'sheet.filterApplied', 'sheet.filterReplaced', 'sheet.filterSame', 'sheet.filterSameReplaced', 'sheet.filterCleared', 'sheet.filterClearedSaved', 'sheet.sizesReset', 'sheet.canceled',
-  'sheet.copied', 'sheet.copyWaiting', 'sheet.copyCanceled', 'sheet.resolving', 'sheet.classPending', 'sheet.valuesLoading'])
+  'sheet.copied', 'sheet.copyWaiting', 'sheet.copyCanceled', 'sheet.resolving', 'sheet.classPending', 'sheet.valuesLoading', 'sheet.pivotExpanded', 'sheet.pivotCollapsed'])
 export const plain = (key: PlainKey): SheetNotice => ({ id: key, line: (t) => t(key), ...(ROUTINE.has(key) ? {} : { failed: true }) })
 
 const english = say(EN, sheet)
@@ -51,8 +51,7 @@ export function failureNotice(result: Exclude<ControlResult, { snapshot: Control
 }
 
 /** A stored notice in the reader's language; no text for none. */
-export const noticeText = (notice: SheetNotice | string | null | undefined, t: T<typeof sheet>): string =>
-  typeof notice === 'string' ? notice : notice?.line(t) ?? ''
+export const noticeText = (notice: SheetNotice | null | undefined, t: T<typeof sheet>, source?: TextSource): string => notice?.line(t, source) ?? ''
 
 /** A notice the loader left on the document. It carries its own English, so a sheet does not load the file of error texts. */
 export const loaderNotice = (source: TextSource | undefined, { id, args }: TextRef, english: string): string =>

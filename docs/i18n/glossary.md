@@ -152,6 +152,17 @@ column has one.
 | refresh | 刷新 | 重新整理 | | 更新 | 새로 고침 | Aktualisieren | actualizar |
 | slicer | 切片器 | 交叉分析篩選器 | | スライサー | 슬라이서 | Datenschnitt | segmentación de datos |
 | timeline | 日程表 | 時間表 | | タイムライン | 시간 표시 막대 | Zeitachse | escala de tiempo |
+| column area | 列区域 | 欄區域 | | 列エリア | 열 영역 | Spaltenbereich | área de columnas |
+| report filter | 报表筛选 | 報表篩選 | | レポート フィルター | 보고서 필터 | Berichtsfilter | filtro de informe |
+| label filter | 标签筛选 | 標籤篩選 | | ラベル フィルター | 레이블 필터 | Beschriftungsfilter | filtro de etiqueta |
+| value filter | 值筛选 | 值篩選 | | 値フィルター | 값 필터 | Wertefilter | filtro de valor |
+| top 10 | 前 10 项 | 前 10 項 | | トップテン | 상위 10 | Top-10 | diez mejores |
+| item | 项 | 項目 | | アイテム | 항목 | Element | elemento |
+| value field settings | 值字段设置 | 值欄位設定 | | 値フィールドの設定 | 값 필드 설정 | Wertfeldeinstellungen | configuración de campo de valor |
+| expand | 展开 | 展開 | | 展開 | 확장 | erweitern | expandir |
+| collapse | 折叠 | 摺疊 | | 折りたたむ | 축소 | reduzieren | contraer |
+| time level (years, months…) | 时间级别 | 時間層級 | | 時間レベル | 시간 수준 | Zeitebene | nivel de tiempo |
+| multi-select | 多选 | 多重選取 | | 複数選択 | 다중 선택 | Mehrfachauswahl | selección múltiple |
 
 ## Slideshow
 

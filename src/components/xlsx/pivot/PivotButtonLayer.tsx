@@ -24,10 +24,15 @@ import type { PivotDiagnostic, PivotTableDefinition } from '../../../xlsx/pivots
 import { drillBox, dropdownBox, pivotButtons, PX_PER_PT, savedPivotLayout, type ButtonPlacement } from '../../../xlsx/pivots/index'
 import type { LinkedPivotApplyOutcome, PivotClient, PivotDelta, PivotDeltaKind, PivotMenuModel } from './pivotClient'
 import type { LinkedControlSelection } from '../../../xlsx/view/contracts'
+import { pivot as words } from '../../../i18n/en/pivot'
+import type { SheetNotice } from '../sheetWords'
+import type { PivotText } from './pivotWords'
+import { usePivotText } from './usePivotText'
 import { PivotFieldMenu } from './PivotFieldMenu'
 import { PivotPageMenu } from './PivotPageMenu'
 import { PivotValueSettingsDialog } from './PivotValueSettingsDialog'
 export { PivotFieldList } from './PivotFieldList'
+export { joinNotices, pivotLoadNotice, pivotNotice, pivotWordsIn } from './pivotWords'
 export { PivotValueSettingsDialog, PIVOT_VALUE_NUMFMT_PRESETS } from './PivotValueSettingsDialog'
 export type { PivotValueSettingsDialogProps } from './PivotValueSettingsDialog'
 
@@ -52,6 +57,7 @@ export type PivotUiState =
 export interface PivotMenuRequest { sheet: number; pivot: number; field: number; kind: 'field' | 'page' | 'valueSettings'; invoker: HTMLElement; anchor?: HTMLElement; dataIndex?: number }
 export interface PivotControllerHost {
   client: PivotClient
+  /** One English sentence; `pivotNotice` words it for the reader. */
   announce(message: string): void
   openMenu(request: PivotMenuRequest): void
   closeMenu(): void
@@ -59,8 +65,8 @@ export interface PivotControllerHost {
 }
 
 const IDLE: PivotUiState = { status: 'idle' }
-export const PIVOT_APPLIED = 'Pivot table changed (view only; the file is unchanged).'
-export const PIVOT_RESET = 'Pivot table back to its saved view.'
+export const PIVOT_APPLIED = words['pivot.applied']
+export const PIVOT_RESET = words['pivot.resetDone']
 
 /**
  * Per-viewer pivot interaction state: one session per pivot, opened on its first use (spec §6.4), and the menus'
@@ -111,7 +117,7 @@ export class PivotController {
   async showFieldList(sheet: number, pivot: number, invoker?: HTMLElement): Promise<void> {
     const state = await this.open(sheet, pivot)
     if (state.status !== 'open') {
-      if (state.status === 'refused') this.host.announce(`Not available: ${state.diagnostic.message}`)
+      if (state.status === 'refused') this.host.announce(words['pivot.notAvailable']({ why: state.diagnostic.message }))
       return
     }
     if (state.model.disableFieldList) return
@@ -120,7 +126,7 @@ export class PivotController {
   async showValueSettings(sheet: number, pivot: number, dataIndex: number, invoker: HTMLElement): Promise<void> {
     const state = await this.open(sheet, pivot)
     if (state.status !== 'open') {
-      if (state.status === 'refused') this.host.announce(`Not available: ${state.diagnostic.message}`)
+      if (state.status === 'refused') this.host.announce(words['pivot.notAvailable']({ why: state.diagnostic.message }))
       return
     }
     this.host.openMenu({ sheet, pivot, field: -2, kind: 'valueSettings', invoker, dataIndex })
@@ -131,10 +137,10 @@ export class PivotController {
     const state = await this.open(sheet, pivot)
     // A pivot that is not interactive says why when its control is used (click, Alt+↓, Alt+→/←), not nothing. The use
     // that finds out shows the reason as the sheet's notice (§7.6); a later use announces it.
-    if (state.status === 'refused') { if (known) this.host.announce(`Not available: ${state.diagnostic.message}`); return }
+    if (state.status === 'refused') { if (known) this.host.announce(words['pivot.notAvailable']({ why: state.diagnostic.message })); return }
     if (state.status !== 'open') return
     if (button.kind === 'expand' || button.kind === 'collapse') {
-      if (!state.verified.has('collapse') || button.item === undefined) { this.host.announce('Expanding and collapsing this pivot table is not available.'); return }
+      if (!state.verified.has('collapse') || button.item === undefined) { this.host.announce(words['pivot.noDrill']); return }
       await this.apply(sheet, pivot, { kind: 'collapse', field: button.field, item: button.item, collapsed: button.kind === 'collapse' })
       return
     }
@@ -152,7 +158,7 @@ export class PivotController {
       // A refreshOnLoad pivot's first change says it was refreshed from the workbook's data (§7.7), once.
       if (announce) this.host.announce(outcome.notice ? `${outcome.notice} ${done}` : done)
       return true
-    }).catch(error => { this.host.announce(error instanceof Error ? error.message.slice(0, 256) : 'Pivot change failed.'); return false })
+    }).catch(error => { this.host.announce(error instanceof Error ? error.message.slice(0, 256) : words['pivot.changeFailed']); return false })
     this.queue = run
     return run
   }
@@ -223,17 +229,16 @@ export function controlsAt(defs: readonly PivotTableDefinition[] | undefined, ro
   return out
 }
 /** What a gridcell with a pivot control announces in its accessible description (Ruling S3-J). */
-export function cellControlDescription(controller: PivotController, sheet: number, defs: readonly PivotTableDefinition[] | undefined, row: number, col: number, cellText?: (row: number, col: number) => string): string | undefined {
+export function cellControlDescription({ t, said }: Pick<PivotText, 't' | 'said'>, controller: PivotController, sheet: number, defs: readonly PivotTableDefinition[] | undefined, row: number, col: number, cellText?: (row: number, col: number) => string): string | undefined {
   const found = controlsAt(defs, row, col)
   if (!found.length) return undefined
   const parts = found.map(({ pivot, button }) => {
     const labels = controller.client.labels?.(sheet, pivot)
-    const field = labels?.field(button.field) ?? cellText?.(row, col) ?? `Field ${button.field + 1}`
-    return button.kind === 'filter' ? `Filter: ${field}, Alt+Down to open` : button.kind === 'page' ? `Report filter: ${field}, Alt+Down to open`
-      : button.kind === 'collapse' ? 'Expanded, Alt+Left to collapse' : 'Collapsed, Alt+Right to expand'
+    const field = labels?.field(button.field) ?? cellText?.(row, col) ?? t('pivot.fieldN', { n: button.field + 1 })
+    return button.kind === 'filter' ? t('pivot.cellFilter', { field }) : button.kind === 'page' ? t('pivot.cellPage', { field }) : t(button.kind === 'collapse' ? 'pivot.cellExpanded' : 'pivot.cellCollapsed')
   })
   const state = controller.state(sheet, found[0]!.pivot)
-  return state.status === 'refused' ? `${parts.join('; ')}; not available: ${state.diagnostic.message}` : parts.join('; ')
+  return state.status === 'refused' ? t('pivot.cellUnavailable', { control: parts.join('; '), why: said(state.diagnostic.message) }) : parts.join('; ')
 }
 /** aria-expanded for a pivot cell carrying a ± button (§8: expanded/collapsed state on row headers). */
 export function expandedAt(defs: readonly PivotTableDefinition[] | undefined, row: number, col: number): boolean | undefined {
@@ -257,19 +262,20 @@ export interface PivotButtonLayerProps {
 interface Target { key: string; pivot: number; button: ButtonPlacement; box: { x: number; y: number; width: number; height: number }; action: string; filtered?: boolean; refused?: string }
 
 const TOUCH = 44
-function actionName(controller: PivotController, sheet: number, pivot: number, button: ButtonPlacement, cellText: PivotButtonLayerProps['cellText']): string {
+function actionName(t: PivotText['t'], controller: PivotController, sheet: number, pivot: number, button: ButtonPlacement, cellText: PivotButtonLayerProps['cellText'], filtered: boolean): string {
   const labels = controller.client.labels?.(sheet, pivot)
-  const field = labels?.field(button.field) ?? cellText?.(button.row, button.col) ?? `Field ${button.field + 1}`
-  if (button.kind === 'filter') return `Filter and sort ${field}`
-  if (button.kind === 'page') return `Report filter ${field}`
-  const item = (button.item !== undefined ? labels?.item(button.field, button.item) : undefined) || cellText?.(button.row, button.col) || `item ${(button.item ?? 0) + 1}`
+  const field = labels?.field(button.field) ?? cellText?.(button.row, button.col) ?? t('pivot.fieldN', { n: button.field + 1 })
+  if (button.kind === 'filter') return t(filtered ? 'pivot.filterSortOn' : 'pivot.filterSort', { field })
+  if (button.kind === 'page') return t('pivot.pageFilter', { field })
+  const item = (button.item !== undefined ? labels?.item(button.field, button.item) : undefined) || cellText?.(button.row, button.col) || t('pivot.itemN', { n: (button.item ?? 0) + 1 })
   // Without labels (a worker session not opened yet) the field's name is unknown here: the item's text alone.
-  return `${button.kind === 'collapse' ? 'Collapse' : 'Expand'} ${item}${labels ? ` (${field})` : ''}`
+  return labels ? t(button.kind === 'collapse' ? 'pivot.collapseOf' : 'pivot.expandOf', { item, field }) : t(button.kind === 'collapse' ? 'pivot.collapse' : 'pivot.expand', { item })
 }
 
 export function PivotButtonLayer(props: PivotButtonLayerProps): ReactElement | null {
   const { controller, sheet, defs, projection, window: scroll, viewport, touch } = props
   const [, setTick] = useState(0)
+  const { t, said, tag } = usePivotText()
   useEffect(() => controller.subscribe(() => setTick(tick => tick + 1)), [controller])
   const zoom = scroll.zoom, ppt = PX_PER_PT * zoom
   // PR #57 (P2): each target is clipped to its cell's pane region, as the canvas clips the body under the pinned
@@ -309,13 +315,13 @@ export function PivotButtonLayer(props: PivotButtonLayerProps): ReactElement | n
       if (x1 <= x0 || y1 <= y0) continue
       box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
       const filtered = button.kind === 'filter' && props.isFiltered?.(def.cacheId, button.field) === true
-      targets.push({ key: `${pivot}:${button.row}:${button.col}`, pivot, button, box, action: `${actionName(controller, sheet, pivot, button, props.cellText)}${filtered ? ', filtered' : ''}`, ...(filtered ? { filtered: true } : {}),
-        ...(state.status === 'refused' ? { refused: state.diagnostic.message } : {}) })
+      targets.push({ key: `${pivot}:${button.row}:${button.col}`, pivot, button, box, action: actionName(t, controller, sheet, pivot, button, props.cellText, filtered), ...(filtered ? { filtered: true } : {}),
+        ...(state.status === 'refused' ? { refused: said(state.diagnostic.message) } : {}) })
     }
   })
   if (!targets.length) return null
   const style: CSSProperties = { position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none' }
-  return <div data-officeview-ui="pivot-layer" style={style}>
+  return <div data-officeview-ui="pivot-layer" lang={tag} style={style}>
     {targets.map(target => {
       const { button } = target
       const drill = button.kind === 'expand' || button.kind === 'collapse'
@@ -332,7 +338,7 @@ export function PivotButtonLayer(props: PivotButtonLayerProps): ReactElement | n
 }
 
 /** The menu a request opens, over the pivot's current model. */
-export function PivotMenu({ controller, request, owner, onClose, onNotice }: { controller: PivotController; request: PivotMenuRequest; owner: CacheIdentity; onClose(): void; onNotice(message: string): void }): ReactElement | null {
+export function PivotMenu({ controller, request, owner, onClose, onNotice }: { controller: PivotController; request: PivotMenuRequest; owner: CacheIdentity; onClose(): void; onNotice(notice: SheetNotice): void }): ReactElement | null {
   const [, setTick] = useState(0)
   useEffect(() => controller.subscribe(() => setTick(tick => tick + 1)), [controller])
   const state = controller.state(request.sheet, request.pivot)
