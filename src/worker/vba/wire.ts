@@ -51,7 +51,7 @@ export const BATCH = 4
 // Before the batch cell count. Older workers reject this as oversized.
 // Only verified table arithmetic gets a separate, bounded row budget.
 export const TABLE_BATCH = 0x524f5731
-export const rowLimits = { cells: 1500, ops: 8192, rounds: 1000, subtotalRefs: 2048 } as const
+export const rowLimits = { cells: 3000, ops: 16384, rounds: 2000, subtotalRefs: 6144 } as const
 export const summaryKinds = ['average', 'min', 'max', 'count'] as const
 export type SummaryKind = typeof summaryKinds[number]
 // Manually hidden rows are refused at workbook admission. Both code
@@ -73,6 +73,12 @@ export const roundingKinds = ['round', 'roundup', 'rounddown'] as const
 export type RoundingKind = typeof roundingKinds[number]
 export const MAX_PRODUCT_RANGES = 30
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
+// Only SUBTOTAL over verified table columns can include a pair of
+// complete 1,000-row fields. Bound dimensions before multiplying.
+export function fitsSummaryRange(height: number, width: number, tableSubtotal: boolean) {
+  return (height <= chainLimits.rangeCells && width <= Math.floor(chainLimits.rangeCells / height)) ||
+    (tableSubtotal && height <= filterLimits.tableRows && width === 2)
+}
 export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding, Summary, Ignored, FinalAdd, FinalSubtract, Subtotal, SubtotalRanges }
 
 // Exact identifier lookup only. Do not trim, parse numbers, or give wildcard

@@ -302,8 +302,8 @@ it('only extends the operation budget for verified table inputs to batch subtota
     }, () => undefined, undefined, undefined, undefined, undefined, true, [addr('E1')],
     { ...filter, bottom: 500, hidden: [] })
 
-  // Two outputs read 4,000 values, calculated from just 500 rows.
-  expect(build(4, true).cells).toHaveLength(502)
-  expect(() => build(5, true)).toThrow('total ops')
+  // Two outputs read 8,000 values, calculated from just 500 rows.
+  expect(build(8, true).cells).toHaveLength(502)
+  expect(() => build(9, true)).toThrow('total ops')
   expect(() => build(4, false)).toThrow('total ops')
 })

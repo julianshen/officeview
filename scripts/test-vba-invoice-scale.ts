@@ -101,7 +101,8 @@ function compareViewer(file: string, hash?: string, maxRows = Infinity) {
 if (allRows) {
   const file = 'validation/vba-native/2026-12-31/all-rows-38.json'
   if (!viewerPath) compareViewer(file, '263723b6f0c144e8728a5cc04df51285f629b4eec7dbc9d63ec896c375e0436f', 250)
-  compareViewer(viewerPath || 'validation/vba-native/2026-12-31/all-rows-39.json', viewerPath ? undefined : 'a0323a38119581ce1f25d9f34c4187a137b9b90e17af1c89d9a4d1bdc86839d5', 500)
+  if (!viewerPath) compareViewer('validation/vba-native/2026-12-31/all-rows-39.json', 'a0323a38119581ce1f25d9f34c4187a137b9b90e17af1c89d9a4d1bdc86839d5', 500)
+  compareViewer(viewerPath || 'validation/vba-native/2026-12-31/all-rows-40.json', viewerPath ? undefined : 'f0ce01028e8076d421d07f79cd41da83ea6fac286909065d6eb780276fb9da15')
 } else if (viewerPath) compareViewer(viewerPath)
 else if (!capture && large) {
   // The V35 recording ends at 500 orders. Require all eleven filtered

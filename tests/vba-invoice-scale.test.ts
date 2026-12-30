@@ -31,18 +31,14 @@ for (const scale of browserInvoices) {
     const { snapshot, overlay } = await filtered(scale)
     const review = () => snapshot.reviewBatch(1,'A1:F1',overlay)
     expect(snapshot.filter(overlay)?.hidden).toHaveLength(size - visible)
-    if (visible > 500) {
-      expect(review).toThrow('MacroLimitError (table cells)')
-    } else {
-      const plan = review()
-      expect(plan.tableCells).toBe(visible * 3)
-      expect(plan.filtered).toMatchObject({visible, total:size})
-      expect(plan.addresses).toHaveLength(visible * 3 + 6)
-      if (size === 1000) {
-        expect(plan.largeSubtotals).toEqual([{ range: "'Data'!G2:H1001", included: 500, total: 2000 }])
-        expect(plan.addresses).toContain("'Data'!H998")
-        expect(plan.addresses).not.toContain("'Data'!H1001")
-      }
+    const plan = review()
+    expect(plan.tableCells).toBe(visible * 3)
+    expect(plan.filtered).toMatchObject({visible, total:size})
+    expect(plan.addresses).toHaveLength(visible * 3 + 6)
+    if (size === 1000) {
+      expect(plan.largeSubtotals).toEqual([{ range: "'Data'!G2:H1001", included: visible * 2, total: 2000 }])
+      expect(plan.addresses).toContain("'Data'!H998")
+      expect(plan.addresses.includes("'Data'!H1001")).toBe(visible === size)
     }
     expect(overlay.size).toBe(1)
   })
