@@ -4,6 +4,7 @@
  * Data!Z1 must hold =37+5 without a saved value. The caller validates the package before and the saved values after.
  * Refuses to run while any workbook is open. Changes no Excel setting and never brings Excel to the front.
  */
+import type { InvoiceScale } from '../tests/helpers/vba-invoice-layout'
 import { businessBook, readBusinessBook } from './vba-business-grid'
 import { precisionBook } from './excel-precision-grid'
 import { probeBook } from './vba-native-probes'
@@ -44,14 +45,15 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' = 'baseline', scale?: InvoiceScale): Promise<{ bytes: Uint8Array; version: string }> {
   let bytes: Uint8Array
   let filters: string[] = []
   if (kind === 'invoice') {
     const grid = await import('./vba-calculated-grid')
-    bytes = await grid.invoiceBook()
-    await grid.readInvoice(bytes, false)
-    filters = ['autofilter range (range "A1:H6" of worksheet "Data" of wb) field 1 criteria1 "Unpaid"']
+    bytes = await grid.invoiceBook(scale)
+    await grid.readInvoice(bytes, false, scale)
+    const last = scale ? scale[0] + 1 : 6
+    filters = ['autofilter range (range "A1:H' + last + '" of worksheet "Data" of wb) field 1 criteria1 "Unpaid"']
   } else if (kind === 'calculated' || kind === 'multi') {
     const multi = kind === 'multi'
     const grid = await import('./vba-calculated-grid')
