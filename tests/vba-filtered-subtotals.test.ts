@@ -267,3 +267,27 @@ it('keeps empty-filter subtotals full height without reading or packing a hidden
     {kind:'range', ...rect('B2','B4')}, {kind:'subtotal', code:109},
   ])
 })
+
+it('bounds large subtotal inputs before reading data and requires a fully calculated batch', () => {
+  const run = (bottom: number, hidden: number[], inputs: string, batch: boolean, read?: (c: Address) => CellInfo) =>
+    planChain(addr('D1'), cell => {
+      if (cell.row === 0) return { formula: 'SUBTOTAL(109,' + inputs + ')', value: -1 }
+      if (!read || hidden.includes(cell.row)) throw Error('unexpected data read')
+      return read(cell)
+    }, () => undefined, undefined, undefined, undefined, undefined, true, batch ? [addr('E1')] : [],
+    { ...filter, bottom, right: 15, hidden })
+  const sparse = Array.from({length:999}, (_, i) => i + 1)
+  expect(() => run(1000, sparse, 'A2:B1001', false)).toThrow('range cells')
+  expect(() => run(1000, [...sparse,1000], 'A2:B1001', true)).toThrow('range cells')
+  expect(() => run(1000, sparse, 'A2:I1001', true)).toThrow('range cells')
+  expect(() => run(1001, sparse, 'A2:B1002', true)).toThrow('range cells')
+  expect(() => run(1000, sparse.slice(0, 795), 'A2:E1001', true)).toThrow('range cells') // 1,025 visible
+  expect(() => run(1000, sparse, 'A2:B1001', true, () => ({value: 1}))).toThrow('range cells')
+  const column = (col: number) => ({col, formula:'[@Units]*2', parts:[2,'*','2']})
+  const read = (c: Address) => c.col === 2 ? {value: 1}
+    : {value: -1, formula:'C1001*2', column:column(c.col)}
+  expect(() => run(1000, sparse, 'A2:B1001,C2:C1001', true, read)).toThrow('range cells')
+  const { cells } = run(1000, sparse, 'A2:B1001', true, read)
+  expect(cells[2].ops).toEqual([{kind:'ref',index:0}, {kind:'ref',index:1},
+    {kind:'range', ...rect('A2','B1001'), visibleRows:1}, {kind:'subtotal', code:109, argc:1}])
+})

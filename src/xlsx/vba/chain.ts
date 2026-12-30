@@ -7,6 +7,7 @@ import {
   aggregateRange,
   aggregateValueRange,
   chainLimits,
+  filterLimits,
   rowLimits,
   isLookupText,
   isRangeName,
@@ -772,7 +773,7 @@ export function planChain(
       if (String(code) !== raw || !fn || peek() !== ',') unsupported('subtotal code')
       pos++
       const rects: ReturnType<typeof parseRectRef>[] = []
-      let wide = false
+      let widest = 0
       for (;;) {
         if (rects.length >= MAX_SUBTOTAL_RANGES) unsupported('subtotal arguments')
         const rect = parseRectRef('range')
@@ -780,8 +781,11 @@ export function planChain(
         if (targetSheet !== filter.sheet || c0 < filter.left || c1 > filter.right ||
             r0 !== filter.top + 1 || r1 !== filter.bottom) unsupported('subtotal range')
         const height = r1 - r0 + 1, width = c1 - c0 + 1
-        if (height * width > chainLimits.rangeCells) limit('range cells')
-        wide ||= width > 1
+        // Bound the original extent before allocating rows or examining any
+        // values. Only a filtered batch can compact a larger rectangle.
+        if (height * width > chainLimits.rangeCells && (!additional.length ||
+            height > filterLimits.tableRows || (height + 1) * width > filterLimits.tableCells)) limit('range cells')
+        widest = Math.max(widest, width)
         rects.push(rect)
         if (peek() === ')') break
         if (peek() !== ',') unsupported('subtotal arguments')
@@ -791,18 +795,20 @@ export function planChain(
       const argc = rects.length
       // All arguments must retain the same height. Only compact batches
       // made entirely of verified calculated fields. Full coordinates stay
-      // in the review and the original area limit applies before compaction.
+      // in review. Even the widest packed field must fit the worker limit.
       const height = filter.bottom - filter.top
       visibleRows ??= Array.from({ length: height }, (_, i) => filter.top + 1 + i).filter(r => !hidden.has(r))
       const visible = visibleRows
+      if (visible.length * widest > chainLimits.rangeCells) limit('range cells')
       const compact = additional.length && visible.length && rects.every(({ targetSheet, c0, c1 }) => {
         for (let col = c0; col <= c1; col++) {
           if (!visibleColumns.has(col) && !readCell({sheet: targetSheet, row: visible[0], col})?.column) return false
         }
         return true
       })
+      const packed = compact ? visible.length : height
+      if (packed * widest > chainLimits.rangeCells) limit('range cells')
       for (const { targetSheet, r0, r1, c0, c1 } of rects) {
-        const packed = compact ? visible.length : height
         if (totalOps + packed * (c1 - c0 + 1) + 2 > chainLimits.ops) limit('total ops')
         // Preserve row-major order and repetitions, even across overlaps.
         for (let i = 0; i < packed; i++) {
@@ -834,7 +840,7 @@ export function planChain(
         pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
           last: { sheet: targetSheet, row: r1, col: c1 }, ...(packed < height ? { visibleRows: packed } : {}) })
       }
-      pushOp(ops, wide || argc > 1 ? { kind: 'subtotal', code, argc } : { kind: 'subtotal', code })
+      pushOp(ops, widest > 1 || argc > 1 ? { kind: 'subtotal', code, argc } : { kind: 'subtotal', code })
     }
 
     function parseAggregate(kind: AggregateKind, depth: number): void {
