@@ -112,7 +112,7 @@ document.querySelector('button').onclick = async event => {
       }
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
-        w.write(workbook.length); w.write(active | (pick ? 1 << 18 : 0))
+        w.write(workbook.length); w.write(pick ? (active | (1 << 18)) >>> 0 : active)
         if (pick) for (const coordinate of pick) w.write(coordinate)
         for (const [sheet, [name, cells, unsafe]] of workbook.entries()) {
           w.string(name); w.write(cells.length + (unsafe ? 0x80000000 : 0) + (tableRows.includes(sheet) ? 0x40000000 : 0))
