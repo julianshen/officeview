@@ -47,6 +47,13 @@ export const CORE_IMPORT = './index.js'
 /** Everything dist/ui.js may import at run time. */
 export const UI_BUNDLE_IMPORTS: readonly string[] = [CORE_IMPORT, 'react', 'react/jsx-runtime', 'react-dom']
 
+/** The languages with a file of their own, dist/locales/<tag>.js, which dist/ui.js loads on demand. */
+export const LANGUAGES: readonly string[] = ['zh-CN', 'zh-TW', 'ja', 'ko', 'de', 'es']
+const LANGUAGE_DIR = 'packages/assistant/src/ui/i18n/locales/'
+
+/** The only dynamic imports dist/ui.js may have, and must have. */
+export const LANGUAGE_IMPORTS: readonly string[] = LANGUAGES.map(tag => `./locales/${tag}.js`)
+
 /** The core modules dist/ui.js may carry: the helpers src/ui imports directly. Any other core module is the engine. */
 export const UI_CORE_MODULES: readonly string[] = ['watch.ts', 'errors.ts', 'run.ts', 'tools/cut.ts', 'tools/slideshow.ts'].map(m => `packages/assistant/src/${m}`)
 
@@ -292,6 +299,25 @@ const coreEntryExternal: BunPlugin = {
   },
 }
 
+/** What a relative import of `path` from `importer` is published as when it names a language file, else undefined. */
+export function languageTarget(path: string, importer: string): string | undefined {
+  if (!path.startsWith('./') && !path.startsWith('../')) return undefined
+  const target = resolve(dirname(importer), path).replace(/\.ts$/, '')
+  const tag = LANGUAGES.find(name => target === join(repoRoot, LANGUAGE_DIR, name))
+  return tag === undefined ? undefined : `./locales/${tag}.js`
+}
+
+/** Leaves the language files out of the UI bundle; each is bundled on its own. */
+const languagesExternal: BunPlugin = {
+  name: 'assistant-languages',
+  setup(build) {
+    build.onResolve({ filter: /^\.{1,2}\/(.*\/)?locales\/[\w-]+(\.ts)?$/ }, ({ path, importer }) => {
+      const target = languageTarget(path, importer)
+      return target === undefined ? undefined : { path: target, external: true }
+    })
+  },
+}
+
 const REGEX_FOLLOWS = new Set([...'(,=:[!&|?{};+-*%<>~^'])
 const REGEX_KEYWORDS = /\b(return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/
 
@@ -409,6 +435,14 @@ function loadingProblems(code: string): string[] {
   return problems
 }
 
+const DYNAMIC_IMPORT = /\bimport\s*\(\s*"S(\d+)"\s*\)/g
+
+/** The language files a bundle loads on demand, as it names them. */
+export function bundleLanguages(js: string): string[] {
+  const { code, strings } = codeOf(js)
+  return [...code.matchAll(DYNAMIC_IMPORT)].map(([, n]) => strings[Number(n)]).filter(spec => LANGUAGE_IMPORTS.includes(spec))
+}
+
 /** The module markers (`// <path>` lines) of a bundle. */
 export function bundleModules(js: string): string[] {
   return [...js.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map(([, path]) => path)
@@ -425,12 +459,15 @@ export function coreBundleProblems(js: string): string[] {
 /**
  * What is wrong with a UI bundle (module markers already relative to the repo), or nothing. It may import only
  * UI_BUNDLE_IMPORTS, each by a top-level static `import … from`, and must import the core entry. It must not load
- * anything dynamically or for its side effects, re-export, use the development JSX runtime, carry a core module other
+ * anything dynamically but the language files (LANGUAGE_IMPORTS, every one of them) or for its side effects, re-export, use the development JSX runtime, carry a core module other
  * than UI_CORE_MODULES, or define an engine name.
  */
 export function uiBundleProblems(js: string): string[] {
-  const { code, strings } = codeOf(js)
+  const { code: whole, strings } = codeOf(js)
+  const code = whole.replace(DYNAMIC_IMPORT, (found, n: string) => (LANGUAGE_IMPORTS.includes(strings[Number(n)]) ? 'language()' : found))
   const problems = loadingProblems(code)
+  const missing = LANGUAGE_IMPORTS.filter(spec => !bundleLanguages(js).includes(spec))
+  if (missing.length > 0) problems.push(`it does not load ${missing.join(', ')}`)
   const imports = [...code.matchAll(IMPORT_FROM)].map(([, n]) => strings[Number(n)])
   const stray = imports.filter(spec => !UI_BUNDLE_IMPORTS.includes(spec))
   if (stray.length > 0) problems.push(`it imports ${stray.join(', ')}; it may import only ${UI_BUNDLE_IMPORTS.join(', ')}`)
@@ -439,6 +476,8 @@ export function uiBundleProblems(js: string): string[] {
   const engine = ENGINE_NAMES.filter(name => new RegExp(`\\b(function\\*?|var|let|const|class)\\s+${name}\\b`).test(code))
   if (engine.length > 0) problems.push(`it defines ${engine.join(', ')}, which the core entry provides`)
   const engineModules = [...new Set(bundleModules(js))].filter(m => !m.startsWith('packages/assistant/src/ui/') && !UI_CORE_MODULES.includes(m))
+  const eager = bundleModules(js).filter(m => m.startsWith(LANGUAGE_DIR))
+  if (eager.length > 0) problems.push(`it carries ${eager.join(', ')}, which are loaded on demand`)
   if (engineModules.length > 0) problems.push(`it carries ${engineModules.join(', ')}, which the core entry provides`)
   return problems
 }
@@ -447,13 +486,13 @@ export function uiBundleProblems(js: string): string[] {
  * Bundles one entry into one ES module with Bun.build. The core (src/index.ts) may import nothing at run time. The UI
  * (src/ui/index.ts) imports the core entry as ./index.js and React (see uiBundleProblems); the few core helpers it uses
  * directly are bundled. Every module the bundle carries must be one of the package's sources, so no copy of React or
- * officeview gets in.
+ * officeview gets in. A language file (src/ui/i18n/locales/<tag>.ts) is a bundle of its own that imports nothing.
  */
-async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports: string[]; modules: string[] }> {
+async function bundle(entry: 'index' | 'ui' | 'language', outFile: string, language = ''): Promise<{ imports: string[]; modules: string[] }> {
   const bun = (globalThis as { Bun?: BunBuild }).Bun
   if (!bun) throw new Error('build-package.ts bundles with Bun.build: run it with bun')
-  const entryPath = entry === 'index' ? join(srcDir, 'index.ts') : join(srcDir, 'ui', 'index.ts')
-  const external = entry === 'index' ? [PEER] : [PEER, ...UI_PEERS]
+  const entryPath = entry === 'index' ? join(srcDir, 'index.ts') : entry === 'ui' ? join(srcDir, 'ui', 'index.ts') : join(repoRoot, LANGUAGE_DIR, `${language}.ts`)
+  const external = entry === 'ui' ? [PEER, ...UI_PEERS] : [PEER]
   const result = await bun.build({
     entrypoints: [entryPath],
     root: repoRoot,
@@ -462,7 +501,7 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
     external,
     minify: false,
     jsx: { runtime: 'automatic', importSource: 'react', development: false },
-    plugins: entry === 'ui' ? [coreEntryExternal] : [],
+    plugins: entry === 'ui' ? [coreEntryExternal, languagesExternal] : [],
   })
   if (!result.success) throw new Error(`Bun.build failed:\n${result.logs.map(log => log.message).join('\n')}`)
   const chunks = result.outputs.filter(output => output.kind === 'entry-point')
@@ -478,8 +517,9 @@ async function bundle(entry: 'index' | 'ui', outFile: string): Promise<{ imports
   if (entry === 'ui' && !modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the UI bundle has no module markers under packages/assistant/src/ui')
   if (entry === 'ui' && modules.includes('packages/assistant/src/index.ts')) throw new Error('the UI bundle contains the core entry instead of importing it')
   if (entry === 'index' && modules.some(m => m.startsWith('packages/assistant/src/ui/'))) throw new Error('the core bundle contains UI modules')
+  if (entry === 'language' && modules.join() !== `${LANGUAGE_DIR}${language}.ts`) throw new Error(`the bundle of the language ${language} contains ${modules.join(', ')}`)
   if (modules.length === 0) throw new Error(`the ${entry} bundle has no module markers`)
-  const problems = entry === 'index' ? coreBundleProblems(js) : uiBundleProblems(js)
+  const problems = entry === 'ui' ? uiBundleProblems(js) : coreBundleProblems(js)
   if (problems.length > 0) throw new Error(`the ${entry} bundle is wrong: ${problems.join('; ')}`)
   writeFileSync(outFile, js)
   return { imports: bundleImports(js), modules }
@@ -512,6 +552,8 @@ export async function buildPackage(outDir: string, opts: { officeviewTypes?: str
     if (!existsSync(join(dist, 'ui', 'index.d.ts'))) throw new Error('tsc wrote no dist/ui/index.d.ts')
     await bundle('index', join(dist, 'index.js'))
     await bundle('ui', join(dist, 'ui.js'))
+    mkdirSync(join(dist, 'locales'), { recursive: true })
+    for (const language of LANGUAGES) await bundle('language', join(dist, 'locales', `${language}.js`), language)
 
     copyFileSync(join(packageDir, 'README.md'), join(out, 'README.md'))
     copyFileSync(join(repoRoot, 'LICENSE'), join(out, 'LICENSE'))

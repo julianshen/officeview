@@ -5,17 +5,19 @@
  * effect, so each entry appears once; the panel only groups them.
  */
 import type { ReactElement } from 'react'
+import { show } from '../../i18n/en/show'
 import { DIAGNOSTIC_CODES, type DiagnosticClass } from '../diagnostics'
 import type { SlideShowDiagnostic } from '../types'
+import { showWords, type ShowWords } from '../words'
 
 export type DiagnosticKind = 'refused' | 'approximate' | 'pending' | 'other'
 
-const KINDS: ReadonlyArray<[DiagnosticKind, RegExp, string]> = [
-  ['refused', /refused|unknown|unsupported|blocked|limit|invalid|unreadable|failed|missing|denied/, 'Refused'],
-  ['approximate', /approx|stand-in|whole|fallback|inherited|scale|ladder|stepdown|placeholder/, 'Approximate'],
-  ['pending', /pending|autoplay|requires|kiosk|prime/, 'Pending'],
-  ['other', /(?:)/, 'Other notes'],
-]
+const KINDS = [
+  ['refused', /refused|unknown|unsupported|blocked|limit|invalid|unreadable|failed|missing|denied/, 'show.refused'],
+  ['approximate', /approx|stand-in|whole|fallback|inherited|scale|ladder|stepdown|placeholder/, 'show.approximate'],
+  ['pending', /pending|autoplay|requires|kiosk|prime/, 'show.pending'],
+  ['other', /(?:)/, 'show.otherNotes'],
+] as const satisfies ReadonlyArray<readonly [DiagnosticKind, RegExp, string]>
 
 /**
  * The panel group says what the presenter sees; the catalogue class (`DIAGNOSTIC_CODES`) says why. A catalogued
@@ -60,19 +62,32 @@ export function diagnosticKind(d: SlideShowDiagnostic): DiagnosticKind {
   return KINDS.find(([, re]) => re.test(s))![0]
 }
 
-export function DiagnosticsPanel({ list }: { list: readonly SlideShowDiagnostic[] }): ReactElement {
+/** What a presenter can cause or put right, by its English sentence. */
+const PLAIN = new Map((['show.popupBlocked', 'show.fullscreenRefused', 'show.permissionDenied', 'show.noPlacement', 'show.oneScreen', 'show.noScreenDetails', 'show.displayNeedsClick'] as const).map((key) => [show[key] as string, key]))
+/** The same, for the codes whose sentences carry details. */
+const WITH_DETAIL = new Map([['presenter-window-failed', 'show.windowFailed'], ['media-autoplay', 'show.mediaRefused'], ['media-codec', 'show.mediaCodec'], ['media-error', 'show.mediaError']] as const)
+
+/** What the panel says of a diagnostic. One about how an effect is drawn keeps its English sentence, under a translated heading. */
+function described({ code, message, slideIndex }: SlideShowDiagnostic, { t }: ShowWords): { text: string; english: boolean } {
+  const plain = PLAIN.get(message), detailed = WITH_DETAIL.get(code as 'media-error')
+  const text = plain ? t(plain) : detailed ? t(detailed, { raw: message }) : message
+  return slideIndex === undefined ? { text, english: !plain && !detailed } : { text: t('show.slideNote', { n: slideIndex + 1, text }), english: false }
+}
+
+export function DiagnosticsPanel({ list, words = showWords() }: { list: readonly SlideShowDiagnostic[]; words?: ShowWords }): ReactElement {
+  const { t, tag } = words
   return (
-    <details data-officeview-presenter-diagnostics="">
-      <summary>{`Effect notes (${list.length})`}</summary>
-      {list.length === 0 && <p>Every effect on the slides so far plays as authored.</p>}
+    <details data-officeview-presenter-diagnostics="" lang={tag}>
+      <summary>{t('show.effectNotes', { n: list.length })}</summary>
+      {list.length === 0 && <p>{t('show.allAsAuthored')}</p>}
       {KINDS.map(([kind, , title]) => {
         const items = list.filter((d) => diagnosticKind(d) === kind)
         if (!items.length) return null
         return (
-          <section key={kind} data-kind={kind} aria-label={title}>
-            <h3>{title}</h3>
+          <section key={kind} data-kind={kind} aria-label={t(title)}>
+            <h3>{t(title)}</h3>
             <ul>
-              {items.map((d, i) => <li key={i}>{d.slideIndex === undefined ? d.message : `Slide ${d.slideIndex + 1}: ${d.message}`}</li>)}
+              {items.map((d, i) => { const { text, english } = described(d, words); return <li key={i} lang={english ? tag && 'en' : undefined}>{text}</li> })}
             </ul>
           </section>
         )

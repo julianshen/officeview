@@ -10,6 +10,7 @@ import type { PivotDeltaKind } from './pivotClient'
 import { PivotGroupDialog } from './PivotGroupDialog'
 import { PivotValueSettingsDialog } from './PivotValueSettingsDialog'
 import { buildPivotFieldListIndex } from './fieldListIndex'
+import { usePivotText } from './usePivotText'
 
 export interface PivotFieldListProps {
   model: PivotMenuModel
@@ -24,9 +25,9 @@ export interface PivotFieldListProps {
 
 type Area = 'page' | 'col' | 'row' | 'data'
 type DragSource = { kind: 'field'; field: number } | { kind: 'chip'; field: number; area: Area; index: number }
-const areas: Array<{ id: Area; label: string }> = [
-  { id: 'page', label: 'Filters' }, { id: 'col', label: 'Columns' }, { id: 'row', label: 'Rows' }, { id: 'data', label: 'Values' },
-]
+const areas = [
+  { id: 'page', text: 'pivot.filters' }, { id: 'col', text: 'pivot.columns' }, { id: 'row', text: 'pivot.rows' }, { id: 'data', text: 'pivot.values' },
+] as const satisfies readonly { id: Area; text: string }[]
 const FIELD_LIST_RENDER_LIMIT = 200
 
 /** A fieldset with no native frame: margin, padding and border reset, and free to shrink in a grid cell. */
@@ -47,7 +48,8 @@ const CHIP_SELECT_CLS = `${ROW_SELECT_CLS} ov:flex-[1_1_88px]`
 
 export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply, onClose, invoker, verified }: PivotFieldListProps): ReactElement {
   const mobile = useControlMedia('(pointer: coarse), (max-width: 640px)')
-  const root = useRef<HTMLElement>(null)
+  const root = useRef<HTMLElement>(null), searchBox = useRef<HTMLInputElement>(null)
+  const { t, s, tag } = usePivotText()
   const [search, setSearch] = useState('')
   const [dragging, setDragging] = useState<DragSource | null>(null)
   const [groupField, setGroupField] = useState<number | null>(null)
@@ -102,7 +104,7 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
     setDragging(null)
   }
   const close = () => { onClose(); requestAnimationFrame(() => invoker?.focus()) }
-  useEffect(() => { root.current?.querySelector<HTMLElement>('input[aria-label="Search fields"]')?.focus() }, [])
+  useEffect(() => { searchBox.current?.focus() }, [])
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     event.stopPropagation()
     if (event.key === 'Escape') { event.preventDefault(); close(); return }
@@ -117,8 +119,8 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
   return <>
     {/* A sibling of the sheet, not its parent: the backdrop is aria-hidden. It and the sheet stay under the z-20 dialogs the list opens. */}
     {mobile && <div aria-hidden="true" data-officeview-ui="pivot-field-list-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) close() }} className="ov:fixed ov:inset-0 ov:z-9 ov:bg-scrim" />}
-    <section ref={root} role={mobile ? 'dialog' : 'region'} aria-label="PivotTable Fields" aria-modal={mobile || undefined}
-    data-pivot-field-list={mobile ? 'bottom-sheet' : 'docked'} data-officeview-ui="pivot-field-list"
+    <section ref={root} role={mobile ? 'dialog' : 'region'} aria-label={t('pivot.fields')} aria-modal={mobile || undefined}
+    data-pivot-field-list={mobile ? 'bottom-sheet' : 'docked'} data-officeview-ui="pivot-field-list" lang={tag}
     onKeyDown={keyDown}
     className={mobile
       ? `${panelCls('sheet')} ov:fixed ov:inset-x-0 ov:bottom-0 ov:z-10 ov:max-h-[85dvh] ov:overflow-y-auto`
@@ -133,61 +135,61 @@ export function PivotFieldList({ model, pivot, pivotCount = 1, onPivot, onApply,
         negative margins, so it meets the scroller's top and side edges (a control scrolled under it, focus ring
         included, never shows beside it) and draws as before at rest. */}
     <header className="ov:sticky ov:top-[calc(-1*var(--ov-footer-bleed,0px))] ov:z-1 ov:-mx-3 ov:-mt-3 ov:px-3 ov:pt-3 ov:bg-surface ov:border-b ov:border-border ov:flex ov:items-center ov:justify-between ov:gap-2">
-      <h2 className={dialogTitleCls}>PivotTable Fields</h2>
-      <button type="button" className={buttonCls('ghost', 'icon')} aria-label="Close field list" onClick={close}><Icon icon={X} name="x" /></button>
+      <h2 className={dialogTitleCls}>{t('pivot.fields')}</h2>
+      <button type="button" className={buttonCls('ghost', 'icon')} aria-label={t('pivot.closeFields')} onClick={close}><Icon icon={X} name="x" /></button>
     </header>
-    {pivotCount > 1 && <label className={fieldLabelCls}>Pivot <select aria-label="Choose pivot" className={selectCls} value={pivot} onChange={event => onPivot?.(Number(event.target.value))}>{Array.from({ length: pivotCount }, (_, i) => <option key={i} value={i}>{i + 1}</option>)}</select></label>}
+    {pivotCount > 1 && <label className={fieldLabelCls}>{t('pivot.pivot')} <select aria-label={t('pivot.choosePivot')} className={selectCls} value={pivot} onChange={event => onPivot?.(Number(event.target.value))}>{Array.from({ length: pivotCount }, (_, i) => <option key={i} value={i}>{i + 1}</option>)}</select></label>}
     <div className="ov:relative">
       <span className="ov:absolute ov:inset-y-0 ov:left-2 ov:flex ov:items-center ov:pointer-events-none ov:text-muted"><Icon icon={Search} name="search" size={14} /></span>
-      <input aria-label="Search fields" placeholder="Search fields" className={`${inputCls} ov:pl-7`} value={search} onChange={event => setSearch(event.target.value)} />
+      <input ref={searchBox} aria-label={t('pivot.searchFields')} placeholder={t('pivot.searchFields')} className={`${inputCls} ov:pl-7`} value={search} onChange={event => setSearch(event.target.value)} />
     </div>
-    <fieldset className={GROUP_CLS}><legend className={sectionLabelCls}>Choose fields to add to report</legend>
+    <fieldset className={GROUP_CLS}><legend className={sectionLabelCls}>{t('pivot.chooseFields')}</legend>
       {shownFields.map(field => <div key={field.index} draggable={field.permissions.dragOff || field.permissions.dragToData || field.permissions.dragToRow || field.permissions.dragToCol || field.permissions.dragToPage}
         onDragStart={event => { setDragging({ kind: 'field', field: field.index }); event.dataTransfer.setData('text/plain', String(field.index)) }} onDragEnd={() => setDragging(null)}
         className="ov:flex ov:items-center ov:gap-1">
         <label className={`${menuItemCls} ov:min-w-0 ov:flex-1`}><input type="checkbox" className={checkboxCls} aria-label={field.name} checked={isPlaced(field.index)} disabled={isPlaced(field.index) ? !field.permissions.dragOff : !field.permissions.dragToData && !field.permissions.dragToRow}
-          onChange={event => { if (event.target.checked) field.defaultDataFn === 'sum' && field.permissions.dragToData ? move(field.index, 'data') : move(field.index, 'row'); else removeEverywhere(field.index) }} /><span className="ov:min-w-0 ov:truncate" title={field.name}>{field.name}</span></label>
-        <select aria-label={`Move ${field.name}`} className={`${ROW_SELECT_CLS} ov:shrink-0`} value="" onChange={event => { const value = event.target.value as Area | ''; if (value) move(field.index, value); event.currentTarget.value = '' }}>
-          <option value="">Move to…</option>
-          {field.permissions.dragToPage && !field.calculated && <option value="page">Move to Filters</option>}{field.permissions.dragToCol && !field.calculated && <option value="col">Move to Columns</option>}{field.permissions.dragToRow && !field.calculated && <option value="row">Move to Rows</option>}{field.permissions.dragToData && <option value="data">Move to Values</option>}
+          onChange={event => { if (event.target.checked) field.defaultDataFn === 'sum' && field.permissions.dragToData ? move(field.index, 'data') : move(field.index, 'row'); else removeEverywhere(field.index) }} /><span className="ov:min-w-0 ov:truncate" lang={tag && ''} title={field.name}>{field.name}</span></label>
+        <select aria-label={t('pivot.moveField', { name: field.name })} className={`${ROW_SELECT_CLS} ov:shrink-0`} value="" onChange={event => { const value = event.target.value as Area | ''; if (value) move(field.index, value); event.currentTarget.value = '' }}>
+          <option value="">{t('pivot.moveTo')}</option>
+          {field.permissions.dragToPage && !field.calculated && <option value="page">{t('pivot.toFilters')}</option>}{field.permissions.dragToCol && !field.calculated && <option value="col">{t('pivot.toColumns')}</option>}{field.permissions.dragToRow && !field.calculated && <option value="row">{t('pivot.toRows')}</option>}{field.permissions.dragToData && <option value="data">{t('pivot.toValues')}</option>}
         </select>
       </div>)}
-      {fields.length > shownFields.length && <p role="status" className={`${footnoteCls} ov:m-0 ov:px-2`}>Showing {shownFields.length} of {fields.length} fields. Search to narrow the list.</p>}
+      {fields.length > shownFields.length && <p role="status" className={`${footnoteCls} ov:m-0 ov:px-2`}>{t('pivot.shownFields', { n: shownFields.length, total: fields.length })}</p>}
     </fieldset>
     <div className="ov:grid ov:grid-cols-2 ov:gap-2">
-      {areas.map(area => <fieldset key={area.id} aria-label={area.label} onDragOver={event => event.preventDefault()} onDrop={event => drop(event, area.id, chips(area.id).length)} className={GROUP_CLS}>
-        <legend className={sectionLabelCls}>{area.label}</legend>
+      {areas.map(area => <fieldset key={area.id} aria-label={t(area.text)} onDragOver={event => event.preventDefault()} onDrop={event => drop(event, area.id, chips(area.id).length)} className={GROUP_CLS}>
+        <legend className={sectionLabelCls}>{t(area.text)}</legend>
         <div className="ov:flex ov:flex-col ov:gap-1 ov:min-h-[60px] ov:rounded-control ov:border ov:border-dashed ov:border-border ov:p-1">
         {chips(area.id).map((chip, index) => {
           const field = fieldOf(area.id, chip), meta = field === undefined ? undefined : fieldIndex.fieldsByIndex.get(field), label = area.id === 'data' ? model.data[chip]?.name : meta?.name
           if (field === undefined) return null
           if (field === -2) {
             const axis = area.id === 'row' ? 'row' : 'col'
-            return <div key={`${field}:${index}`} draggable onDragStart={event => { setDragging({ kind: 'chip', field, area: area.id, index }); event.dataTransfer.setData('text/plain', String(field)) }} onDragEnd={() => setDragging(null)} onDragOver={event => event.preventDefault()} onDrop={event => drop(event, area.id, index)} className={CHIP_CLS}><span className={CHIP_NAME_CLS} title={model.valuesCaption}>{model.valuesCaption}</span><select aria-label={`Actions for ${model.valuesCaption}`} className={CHIP_SELECT_CLS} value="" onChange={event => { const action = event.target.value; if (action === 'up' || action === 'down' || action === 'begin' || action === 'end') {
+            return <div key={`${field}:${index}`} draggable onDragStart={event => { setDragging({ kind: 'chip', field, area: area.id, index }); event.dataTransfer.setData('text/plain', String(field)) }} onDragEnd={() => setDragging(null)} onDragOver={event => event.preventDefault()} onDrop={event => drop(event, area.id, index)} className={CHIP_CLS}><span className={CHIP_NAME_CLS} lang={tag && ''} title={model.valuesCaption}>{model.valuesCaption}</span><select aria-label={t('pivot.actionsFor', { name: model.valuesCaption })} className={CHIP_SELECT_CLS} value="" onChange={event => { const action = event.target.value; if (action === 'up' || action === 'down' || action === 'begin' || action === 'end') {
               const list = chips(area.id), target = action === 'up' ? Math.max(0, index - 1) : action === 'down' ? Math.min(list.length - 1, index + 1) : action === 'begin' ? 0 : list.length - 1; move(-2, area.id, target)
             } else if (action === 'other') move(-2, area.id === 'row' ? 'col' : 'row'); event.currentTarget.value = '' }}>
-              <option value="">Actions</option><option value="up">Move Up</option><option value="down">Move Down</option><option value="begin">Move to Beginning</option><option value="end">Move to End</option><option value="other">Move to {axis === 'row' ? 'Columns' : 'Rows'}</option>
+              <option value="">{t('pivot.actions')}</option><option value="up">{t('pivot.up')}</option><option value="down">{t('pivot.down')}</option><option value="begin">{t('pivot.toStart')}</option><option value="end">{t('pivot.toEnd')}</option><option value="other">{t(axis === 'row' ? 'pivot.toColumns' : 'pivot.toRows')}</option>
             </select></div>
           }
           if (!meta) return null
           return <div key={`${field}:${index}`} draggable onDragStart={event => { setDragging({ kind: 'chip', field, area: area.id, index }); event.dataTransfer.setData('text/plain', String(field)) }} onDragEnd={() => setDragging(null)} onDragOver={event => event.preventDefault()} onDrop={event => drop(event, area.id, index)} className={CHIP_CLS}>
-            <span className={CHIP_NAME_CLS} title={label}>{label}</span>
-            <select aria-label={`Actions for ${label}`} className={CHIP_SELECT_CLS} value="" onChange={event => { const action = event.target.value; if (action === 'up' || action === 'down' || action === 'begin' || action === 'end') {
+            <span className={CHIP_NAME_CLS} lang={tag && ''} title={label}>{label}</span>
+            <select aria-label={t('pivot.actionsFor', { name: label ?? '' })} className={CHIP_SELECT_CLS} value="" onChange={event => { const action = event.target.value; if (action === 'up' || action === 'down' || action === 'begin' || action === 'end') {
               if (area.id === 'data') { const toIndex = action === 'up' ? Math.max(0, index - 1) : action === 'down' ? Math.min(model.data.length - 1, index + 1) : action === 'begin' ? 0 : model.data.length - 1; onApply({ kind: 'moveDataField', dataIndex: index, toIndex }) }
               else { const list = chips(area.id), nextIndex = action === 'up' ? Math.max(0, index - 1) : action === 'down' ? Math.min(list.length - 1, index + 1) : action === 'begin' ? 0 : list.length - 1; move(field, area.id, nextIndex) }
             } else if (action === 'remove') area.id === 'data' ? onApply({ kind: 'removeDataField', dataIndex: index }) : onApply({ kind: 'moveField', field, axis: 'none' }); else if (action === 'valueSettings') setValueSettingsDataIndex(index); else if (action === 'group') setGroupField(field); else if (action === 'ungroup') onApply({ kind: 'ungroup', field }); else if (action) move(field, action as Area) ; event.currentTarget.value = '' }}>
-              <option value="">Actions</option>
-              {area.id === 'data' && (!verified || verified.has('valueSettings')) && <option value="valueSettings">Value field settings…</option>}
-              {(area.id === 'row' || area.id === 'col') && meta.group?.kind === 'date' && verified?.has('groupDate') && <option value="group">Group…</option>}{(area.id === 'row' || area.id === 'col') && meta.group?.kind === 'number' && verified?.has('groupNumber') && <option value="group">Group…</option>}{(area.id === 'row' || area.id === 'col') && meta.group?.grouped && verified?.has('ungroup') && <option value="ungroup">Ungroup</option>}
-              {meta.permissions.dragToPage && !meta.calculated && <option value="page">Move to Filters</option>}{meta.permissions.dragToCol && !meta.calculated && <option value="col">Move to Columns</option>}{meta.permissions.dragToRow && !meta.calculated && <option value="row">Move to Rows</option>}{meta.permissions.dragToData && <option value="data">Move to Values</option>}
-              <option value="up">Move Up</option><option value="down">Move Down</option><option value="begin">Move to Beginning</option><option value="end">Move to End</option>{meta.permissions.dragOff && <option value="remove">Remove Field</option>}
+              <option value="">{t('pivot.actions')}</option>
+              {area.id === 'data' && (!verified || verified.has('valueSettings')) && <option value="valueSettings">{t('pivot.valueSettings')}</option>}
+              {(area.id === 'row' || area.id === 'col') && meta.group?.kind === 'date' && verified?.has('groupDate') && <option value="group">{t('pivot.group')}</option>}{(area.id === 'row' || area.id === 'col') && meta.group?.kind === 'number' && verified?.has('groupNumber') && <option value="group">{t('pivot.group')}</option>}{(area.id === 'row' || area.id === 'col') && meta.group?.grouped && verified?.has('ungroup') && <option value="ungroup">{t('pivot.ungroup')}</option>}
+              {meta.permissions.dragToPage && !meta.calculated && <option value="page">{t('pivot.toFilters')}</option>}{meta.permissions.dragToCol && !meta.calculated && <option value="col">{t('pivot.toColumns')}</option>}{meta.permissions.dragToRow && !meta.calculated && <option value="row">{t('pivot.toRows')}</option>}{meta.permissions.dragToData && <option value="data">{t('pivot.toValues')}</option>}
+              <option value="up">{t('pivot.up')}</option><option value="down">{t('pivot.down')}</option><option value="begin">{t('pivot.toStart')}</option><option value="end">{t('pivot.toEnd')}</option>{meta.permissions.dragOff && <option value="remove">{t('pivot.remove')}</option>}
             </select>
           </div>
         })}
         </div>
       </fieldset>)}
     </div>
-    <footer className={mobile ? dialogFooterCls : 'ov:mt-auto ov:flex ov:justify-end ov:gap-2'}><button type="button" className={buttonCls('ghost')} onClick={() => onApply('reset')}>Reset to saved view</button><button type="button" className={buttonCls('outline')} onClick={close}>Close</button></footer>
+    <footer className={mobile ? dialogFooterCls : 'ov:mt-auto ov:flex ov:justify-end ov:gap-2'}><button type="button" className={buttonCls('ghost')} onClick={() => onApply('reset')}>{t('pivot.reset')}</button><button type="button" className={buttonCls('outline')} onClick={close}>{s('sheet.close')}</button></footer>
     </div>
     </section>
     {groupField !== null && fieldIndex.fieldsByIndex.get(groupField)?.group?.kind && <PivotGroupDialog field={fieldIndex.fieldsByIndex.get(groupField)!} date1904={model.date1904 ?? false}

@@ -1,5 +1,7 @@
 import { readMember } from '../errors'
 import { cutText } from '../tools/cut'
+import { sayEnglish } from './i18n/load'
+import type { AssistantMessages, T } from './i18n/types'
 import type { AssistantStep } from './types'
 
 /**
@@ -10,39 +12,40 @@ import type { AssistantStep } from './types'
 
 export const QUOTE_CHARS = 60
 
-const REASONS: Readonly<Record<string, string>> = {
-  'text-unavailable': "copying isn't allowed for this document",
-  'no-such-page': "it isn't in this document",
-  'no-such-match': "there's no such match",
-  'no-such-sheet': "there's no such sheet",
-  'bad-range': "that range isn't valid",
-  'too-large': "that's too much at once",
-  'not-a-spreadsheet': "this isn't a spreadsheet",
-  'not-a-presentation': "this isn't a presentation",
-  'not-presenting': 'no slideshow is running',
-  'already-presenting': 'a slideshow is already running',
-  'needs-user': 'it needs you to start it',
-  'document-changed': 'a different document is open now',
-  disposed: 'it was stopped',
-  stopped: 'it was stopped',
-  'no-viewer': 'no document is open',
-  busy: 'too many steps are waiting',
-  'not-ready': "the document isn't ready yet",
-  'rate-limited': 'the document server is busy',
-  'quota-exhausted': "the document server's limit was reached",
-  'search-changed': 'you changed the search',
-  'empty-query': "the request wasn't valid",
-  'bad-query': "the request wasn't valid",
-  'bad-input': "the request wasn't valid",
-  'unknown-tool': "the request wasn't valid",
-  'not-supported': "this document doesn't support it",
-  'sorted-view': 'the sheet is sorted',
-  'not-moved': "the view didn't move",
-  'not-presentable': 'presenting is turned off for this document',
-  'load-failed': "the slideshow didn't load",
+type Key = keyof AssistantMessages
+type Why = Extract<Key, `why.${string}`>
+
+const REASONS: Readonly<Record<string, Why>> = {
+  'text-unavailable': 'why.copy',
+  'no-such-page': 'why.noPage',
+  'no-such-match': 'why.noMatch',
+  'no-such-sheet': 'why.noSheet',
+  'bad-range': 'why.badRange',
+  'too-large': 'why.tooLarge',
+  'not-a-spreadsheet': 'why.notSheets',
+  'not-a-presentation': 'why.notSlides',
+  'not-presenting': 'why.noShow',
+  'already-presenting': 'why.showRunning',
+  'needs-user': 'why.needsYou',
+  'document-changed': 'why.documentChanged',
+  disposed: 'why.stopped',
+  stopped: 'why.stopped',
+  'no-viewer': 'why.noDocument',
+  busy: 'why.busy',
+  'not-ready': 'why.notReady',
+  'rate-limited': 'why.serverBusy',
+  'quota-exhausted': 'why.serverLimit',
+  'search-changed': 'why.searchChanged',
+  'empty-query': 'why.badRequest',
+  'bad-query': 'why.badRequest',
+  'bad-input': 'why.badRequest',
+  'unknown-tool': 'why.badRequest',
+  'not-supported': 'why.unsupported',
+  'sorted-view': 'why.sorted',
+  'not-moved': 'why.notMoved',
+  'not-presentable': 'why.presentOff',
+  'load-failed': 'why.showFailed',
 }
-const UNKNOWN_REASON = 'something went wrong'
-const SEARCH_NOT_ALLOWED = "searching isn't allowed for this document"
 
 type Fields = Record<string, unknown>
 
@@ -58,17 +61,13 @@ function whole(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) ? value : undefined
 }
 
-function quote(value: unknown): string | undefined {
+/** The model's own words as a line shows them: on one line, cut to QUOTE_CHARS. Each language adds its quotation marks. */
+function quoted(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const flat = value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
-  return flat.length > 0 ? `'${cutText(flat, QUOTE_CHARS)}'` : undefined
+  return flat.length > 0 ? cutText(flat, QUOTE_CHARS) : undefined
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : noun.endsWith('ch') ? 'es' : 's'}`
-}
-
-const DECLINED_LINE = 'You chose not to start the slideshow'
 const declinedResults = new WeakSet<object>()
 
 /** Records that `result` is a `slideshow start` the person turned down with "Not now": a choice, not a failure. */
@@ -86,185 +85,201 @@ export function errorCode(result: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
-function reason(tool: string, code: string): string {
-  if (tool === 'search' && code === 'text-unavailable') return SEARCH_NOT_ALLOWED
-  return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : UNKNOWN_REASON
+function reason(tool: string, code: string): Why {
+  if (tool === 'search' && code === 'text-unavailable') return 'why.search'
+  return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : 'why.unknown'
 }
 
-/** "page 2", "slide 4", "sheet 'Budget'", "sheet 2", or undefined when the input names none of them. */
-function place(input: Fields): string | undefined {
-  const page = whole(member(input, 'page'))
-  if (page !== undefined) return `page ${page}`
-  const slide = whole(member(input, 'slide'))
-  if (slide !== undefined) return `slide ${slide}`
-  const sheet = quote(member(input, 'sheet'))
-  if (sheet !== undefined) return `sheet ${sheet}`
-  const sheetNumber = whole(member(input, 'sheet_number'))
-  if (sheetNumber !== undefined) return `sheet ${sheetNumber}`
-  return undefined
+/** What a step's input, or its result, points at. */
+interface Place {
+  readonly kind: 'Page' | 'Slide' | 'Sheet' | 'Named' | 'Any'
+  /** The page, slide or sheet number; 0 for the other kinds. */
+  readonly n: number
+  /** The sheet's name as the model gave it, for `Named`. */
+  readonly name: string
 }
 
-/** Where a result says it is, by number only: sheet names in results come from the document. */
-function resultPlace(result: Fields): string | undefined {
-  const page = whole(member(result, 'page'))
-  if (page !== undefined) return `page ${page}`
-  const slide = whole(member(result, 'slide'))
-  if (slide !== undefined) return `slide ${slide}`
-  const sheetNumber = whole(member(result, 'sheet_number'))
-  if (sheetNumber !== undefined) return `sheet ${sheetNumber}`
-  return undefined
+/** A result's place is read by number only (`byName` false): sheet names in results come from the document. */
+function placeOf(source: Fields, byName: boolean): Place {
+  const page = whole(member(source, 'page'))
+  if (page !== undefined) return { kind: 'Page', n: page, name: '' }
+  const slide = whole(member(source, 'slide'))
+  if (slide !== undefined) return { kind: 'Slide', n: slide, name: '' }
+  return sheetOf(source, byName)
+}
+
+function sheetOf(source: Fields, byName: boolean): Place {
+  const name = byName ? quoted(member(source, 'sheet')) : undefined
+  if (name !== undefined) return { kind: 'Named', n: 0, name }
+  const n = whole(member(source, 'sheet_number'))
+  return n === undefined ? { kind: 'Any', n: 0, name: '' } : { kind: 'Sheet', n, name: '' }
 }
 
 const A1_RANGE = /^(\$?[A-Za-z]{1,3}\$?\d{1,7}(:\$?[A-Za-z]{1,3}\$?\d{1,7})?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d{1,7}:\$?\d{1,7})$/
 
-/** The range when it reads as an A1 reference (anything else is not echoed), and " on sheet …". */
-function cellsTarget(input: Fields): { range?: string; on: string } {
-  const given = member(input, 'range')
-  const range = typeof given === 'string' && A1_RANGE.test(given) ? given.toUpperCase() : undefined
-  const sheet = quote(member(input, 'sheet'))
-  const sheetNumber = whole(member(input, 'sheet_number'))
-  const on = sheet !== undefined ? ` on sheet ${sheet}` : sheetNumber !== undefined ? ` on sheet ${sheetNumber}` : ''
-  return { range, on }
-}
-
-const KIND_UNIT: Readonly<Record<string, string>> = { slides: 'slide', document: 'page', sheets: 'sheet' }
-
 interface Lines {
-  running: string
-  done: (result: Fields) => string
-  /** What the step tried to do, for "Couldn't …: reason". */
-  attempt: string
+  running(): string
+  done(result: Fields): string
+  /** `why` is the reason, a message of its own that follows a colon. */
+  failed(why: string): string
 }
 
-function outlineLines(): Lines {
+function outlineLines(t: T): Lines {
   return {
-    running: "Looking at the document's outline",
+    running: () => t('step.outline'),
     done: (result) => {
-      const count = whole(member(result, 'count'))
+      const c = whole(member(result, 'count'))
       const kind = member(result, 'kind')
-      const unit = typeof kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_UNIT, kind) ? KIND_UNIT[kind] : undefined
-      return count !== undefined && unit !== undefined ? `Read the outline: ${plural(count, unit)}` : 'Read the outline'
+      if (c === undefined) return t('step.outlineDone')
+      if (kind === 'slides') return t('step.outlineSlides', { c })
+      if (kind === 'document') return t('step.outlinePages', { c })
+      if (kind === 'sheets') return t('step.outlineSheets', { c })
+      return t('step.outlineDone')
     },
-    attempt: 'read the outline',
+    failed: (why) => t('step.outlineFailed', { why }),
   }
 }
 
-function textLines(input: Fields): Lines {
-  const where = place(input) ?? 'a page'
+/** The messages that name a place, one for each kind of place. */
+type Placed = 'read' | 'readMore' | 'readDone' | 'readPart' | 'readFailed' | 'go' | 'goDone' | 'goFailed'
+
+/** `t` for a message chosen by its id: an id built from parts gives the compiler no single set of arguments. */
+function pick(t: T, key: Key, args: { m?: number; n?: number; name?: string; c?: number; range?: string; why?: string }): string {
+  return (t as unknown as (key: Key, args: object) => string)(key, args)
+}
+
+function placed(t: T, id: Placed, { kind, n, name }: Place, why = ''): string {
+  return pick(t, `step.${id}${kind}`, { n, name, why })
+}
+
+function textLines(t: T, input: Fields): Lines {
+  const where = placeOf(input, true)
   const offset = whole(member(input, 'offset'))
   return {
-    running: offset !== undefined && offset > 0 ? `Reading more of ${where}` : `Reading ${where}`,
-    done: (result) => (member(result, 'truncated') === true ? `Read part of ${where}` : `Read ${where}`),
-    attempt: `read ${where}`,
+    running: () => placed(t, offset !== undefined && offset > 0 ? 'readMore' : 'read', where),
+    done: (result) => placed(t, member(result, 'truncated') === true ? 'readPart' : 'readDone', where),
+    failed: (why) => placed(t, 'readFailed', where, why),
   }
 }
 
-function cellsLines(input: Fields): Lines {
-  const { range, on } = cellsTarget(input)
-  const target = `${range === undefined ? 'cells' : `cells ${range}`}${on}`
+/** The range is named when it reads as an A1 reference; anything else is not echoed. */
+function cellsLines(t: T, input: Fields): Lines {
+  const given = member(input, 'range')
+  const range = typeof given === 'string' && A1_RANGE.test(given) ? given.toUpperCase() : undefined
+  const { kind, n, name } = sheetOf(input, true)
+  const sheet = kind === 'Sheet' || kind === 'Named' ? kind : ''
+  const line = (id: 'cells' | 'cellsDone' | 'cellsRead' | 'cellsFailed', more: { c?: number; why?: string } = {}) =>
+    pick(t, `step.${id}${range === undefined ? '' : 'Range'}${sheet}`, { n, name, range, ...more })
   return {
-    running: `Reading ${target}`,
+    running: () => line('cells'),
     done: (result) => {
       const cells = member(result, 'cells')
-      if (!Array.isArray(cells)) return `Read ${target}`
-      return `Read ${plural(cells.length, 'cell')}${range === undefined ? '' : ` from ${range}`}${on}`
+      return Array.isArray(cells) ? line('cellsDone', { c: cells.length }) : line('cellsRead')
     },
-    attempt: `read ${target}`,
+    failed: (why) => line('cellsFailed', { why }),
   }
 }
 
-function searchLines(input: Fields): Lines {
-  const query = quote(member(input, 'query'))
-  const forQuery = query === undefined ? '' : ` for ${query}`
+function searchLines(t: T, input: Fields): Lines {
+  const query = quoted(member(input, 'query'))
   return {
-    running: `Searching${forQuery}…`,
+    running: () => (query === undefined ? t('step.searchAny') : t('step.search', { query })),
     done: (result) => {
-      const total = whole(member(result, 'total'))
-      if (total === undefined) return `Searched${forQuery}`
-      return total === 0 ? `No matches${forQuery}` : `${plural(total, 'match')}${forQuery}`
+      const c = whole(member(result, 'total'))
+      if (c === undefined) return query === undefined ? t('step.searchDoneAny') : t('step.searchDone', { query })
+      if (c === 0) return query === undefined ? t('step.searchNoneAny') : t('step.searchNone', { query })
+      return query === undefined ? t('step.searchFoundAny', { c }) : t('step.searchFound', { c, query })
     },
-    attempt: query === undefined ? 'search' : `search${forQuery}`,
+    failed: (why) => (query === undefined ? t('step.searchFailedAny', { why }) : t('step.searchFailed', { query, why })),
   }
 }
 
-function matchLines(input: Fields): Lines {
-  const match = whole(member(input, 'match'))
-  const which = match === undefined ? 'a match' : `match ${match}`
+function matchLines(t: T, input: Fields): Lines {
+  const m = whole(member(input, 'match'))
+  const any = m === undefined ? 'Any' : ''
   return {
-    running: `Showing ${which}`,
+    running: () => pick(t, `step.match${any}`, { m }),
     done: (result) => {
-      const where = resultPlace(result)
-      return where === undefined ? `Showed ${which}` : `Showed ${which}, on ${where}`
+      const { kind, n } = placeOf(result, false)
+      return kind === 'Any' || kind === 'Named' ? pick(t, `step.matchDone${any}`, { m }) : pick(t, `step.matchOn${kind}${any}`, { m, n })
     },
-    attempt: `show ${which}`,
+    failed: (why) => pick(t, `step.matchFailed${any}`, { m, why }),
   }
 }
 
-function goToLines(input: Fields): Lines {
-  const where = place(input) ?? 'a place in the document'
-  return { running: `Going to ${where}`, done: () => `Went to ${where}`, attempt: `go to ${where}` }
+function goToLines(t: T, input: Fields): Lines {
+  const where = placeOf(input, true)
+  return {
+    running: () => placed(t, 'go', where),
+    done: () => placed(t, 'goDone', where),
+    failed: (why) => placed(t, 'goFailed', where, why),
+  }
 }
 
-function showOn(result: Fields): string {
-  if (member(result, 'presenting') === false) return 'The slideshow ended'
-  const slide = whole(member(result, 'slide'))
-  return slide === undefined ? 'Slideshow moved' : `Slideshow on slide ${slide}`
-}
-
-function slideshowLines(input: Fields): Lines {
+function slideshowLines(t: T, input: Fields): Lines {
   const slide = whole(member(input, 'slide'))
-  switch (member(input, 'action')) {
-    case 'start':
-      return {
-        running: slide === undefined ? 'Asking you to start the slideshow' : `Asking you to start the slideshow at slide ${slide}`,
-        done: (result) => {
-          const at = whole(member(result, 'slide'))
-          if (member(result, 'already') === true) return at === undefined ? 'The slideshow is already running' : `The slideshow is already running, on slide ${at}`
-          return at === undefined ? 'Started the slideshow' : `Started the slideshow at slide ${at}`
-        },
-        attempt: 'start the slideshow',
-      }
-    case 'next':
-      return { running: 'Next slide', done: showOn, attempt: 'move the slideshow' }
-    case 'previous':
-      return { running: 'Previous slide', done: showOn, attempt: 'move the slideshow' }
-    case 'go_to':
-      return { running: slide === undefined ? 'Moving the slideshow' : `Going to slide ${slide} in the slideshow`, done: showOn, attempt: 'move the slideshow' }
-    case 'exit':
-      return { running: 'Ending the slideshow', done: () => 'The slideshow ended', attempt: 'end the slideshow' }
-    default:
-      return { running: 'Using the slideshow', done: () => 'Used the slideshow', attempt: 'use the slideshow' }
+  const action = member(input, 'action')
+  if (action === 'start') {
+    return {
+      running: () => (slide === undefined ? t('step.showStart') : t('step.showStartAt', { n: slide })),
+      done: (result) => {
+        const n = whole(member(result, 'slide'))
+        if (member(result, 'already') === true) return n === undefined ? t('step.showAlready') : t('step.showAlreadyAt', { n })
+        return n === undefined ? t('step.showStarted') : t('step.showStartedAt', { n })
+      },
+      failed: (why) => t('step.showStartFailed', { why }),
+    }
+  }
+  if (action === 'exit') return { running: () => t('step.showEnd'), done: () => t('step.showEnded'), failed: (why) => t('step.showEndFailed', { why }) }
+  if (action !== 'next' && action !== 'previous' && action !== 'go_to') return { running: () => t('step.showUse'), done: () => t('step.showUsed'), failed: (why) => t('step.showUseFailed', { why }) }
+  return {
+    running: () => {
+      if (action === 'next') return t('step.showNext')
+      if (action === 'previous') return t('step.showPrevious')
+      return slide === undefined ? t('step.showMove') : t('step.showMoveTo', { n: slide })
+    },
+    done: (result) => {
+      if (member(result, 'presenting') === false) return t('step.showEnded')
+      const n = whole(member(result, 'slide'))
+      return n === undefined ? t('step.showMoved') : t('step.showOn', { n })
+    },
+    failed: (why) => t('step.showMoveFailed', { why }),
   }
 }
 
-function linesFor(tool: string, input: Fields): Lines {
+function linesFor(t: T, tool: string, input: Fields): Lines {
   switch (tool) {
     case 'get_outline':
-      return outlineLines()
+      return outlineLines(t)
     case 'get_text':
-      return textLines(input)
+      return textLines(t, input)
     case 'get_cells':
-      return cellsLines(input)
+      return cellsLines(t, input)
     case 'search':
-      return searchLines(input)
+      return searchLines(t, input)
     case 'show_match':
-      return matchLines(input)
+      return matchLines(t, input)
     case 'go_to':
-      return goToLines(input)
+      return goToLines(t, input)
     case 'slideshow':
-      return slideshowLines(input)
+      return slideshowLines(t, input)
     default:
-      return { running: 'Using a tool', done: () => 'Used a tool', attempt: 'use a tool' }
+      return { running: () => t('step.tool'), done: () => t('step.toolDone'), failed: (why) => t('step.toolFailed', { why }) }
   }
 }
 
-/** The step line: what is happening while the call runs, what it found or why it failed once it is done. */
-export function describeStep(step: AssistantStep, phase: 'running' | 'done'): string {
+/** The step line in the assistant's language: what is happening while the call runs, what it found or why it failed once it is done. */
+export function stepText(t: T, step: AssistantStep, phase: 'running' | 'done'): string {
   const tool = typeof step.tool === 'string' ? step.tool : ''
-  const lines = linesFor(tool, fields(step.input))
-  if (phase === 'running') return lines.running
-  if (isDeclined(step.result)) return DECLINED_LINE
+  const lines = linesFor(t, tool, fields(step.input))
+  if (phase === 'running') return lines.running()
+  if (isDeclined(step.result)) return t('step.showDeclined')
   const code = errorCode(step.result)
-  if (code !== undefined) return `Couldn't ${lines.attempt}: ${reason(tool, code)}`
+  if (code !== undefined) return lines.failed(t(reason(tool, code)))
   return lines.done(fields(step.result))
+}
+
+/** The step line in English. */
+export function describeStep(step: AssistantStep, phase: 'running' | 'done'): string {
+  return stepText(sayEnglish, step, phase)
 }

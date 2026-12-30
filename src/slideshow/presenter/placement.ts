@@ -16,6 +16,7 @@
  */
 import type { PresentFullscreenOptions, PreparedPlacement, ScreenLike } from '../../components/present'
 import type { DiagnosticSink } from '../types'
+import { setLang, showWords, type ShowWords } from '../words'
 import { applyPlacement, showDragHint, swapDisplays, useBothScreens, type PlacementTarget } from './screens'
 
 export interface PresenterPlacement {
@@ -43,6 +44,8 @@ export interface PlacementDeps {
   fullscreen: Promise<'entered' | 'refused'>
   prepared: PreparedPlacement | undefined
   sink: DiagnosticSink
+  /** The show's text; English without it. */
+  words?: ShowWords
   /** Called whenever the offer or the busy state changes. */
   changed(): void
 }
@@ -53,6 +56,7 @@ const hasApi = (w: Window) => {
 
 export function createPresenterPlacement(d: PlacementDeps): PresenterPlacement {
   const target: PlacementTarget = { popup: d.popup, retryFullscreen: d.retryFullscreen }
+  const words = d.words ?? showWords()
   let busy = false
   let live = true
   let notice: HTMLElement | undefined
@@ -76,10 +80,11 @@ export function createPresenterPlacement(d: PlacementDeps): PresenterPlacement {
     n.setAttribute('role', 'status')
     n.setAttribute('data-officeview-show-notice', '')
     n.setAttribute('data-placement', '')
-    n.textContent = 'The browser needs a click in this window to move the slide show. '
+    setLang(n, words.tag)
+    n.textContent = `${words.t('show.moveNeedsClick')} `
     const go = doc.createElement('button')
     go.type = 'button'
-    go.textContent = 'Move the slide show'
+    go.textContent = words.t('show.move')
     go.onclick = () => {
       void run(applyPlacement(target, presenter, audience).then((r) => {
         if (r === 'placed' && notice === n) dropNotice()
@@ -88,7 +93,7 @@ export function createPresenterPlacement(d: PlacementDeps): PresenterPlacement {
     }
     const dismiss = doc.createElement('button')
     dismiss.type = 'button'
-    dismiss.textContent = 'Dismiss'
+    dismiss.textContent = words.t('show.dismiss')
     dismiss.onclick = () => { if (notice === n) dropNotice() }
     n.append(go, dismiss)
     d.host.append(n)
@@ -126,7 +131,7 @@ export function createPresenterPlacement(d: PlacementDeps): PresenterPlacement {
       }))
     },
     hint(at) {
-      if (!(presenterScreen && audienceScreen) && !target.state && !hasApi(d.opener)) showDragHint(at)
+      if (!(presenterScreen && audienceScreen) && !target.state && !hasApi(d.opener)) showDragHint(at, { words })
     },
     dispose() {
       live = false

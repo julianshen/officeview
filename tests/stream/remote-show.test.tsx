@@ -13,6 +13,9 @@ import { StreamSessionError, type StreamErrorCode } from '../../src/stream/remot
 import type { Manifest } from '../../src/stream/manifest'
 import type { RemoteOfficeDoc } from '../../src/stream/remote/remote-doc'
 import { createSlideShowWorkspace } from '../../src/slideshow/workspace'
+import { marked } from '../../src/debug/marked'
+import { fmt } from '../../src/i18n/fmt'
+import { unmarked } from '../helpers/unmarked'
 
 const UNIT = { w: 960, h: 540 }
 
@@ -852,6 +855,36 @@ describe('remote show: the in-show layer and summon (LLM assistant Stage 5)', ()
     box.dispatchEvent(new WheelEvent('wheel', { deltaY: 500, bubbles: true, cancelable: true }))
     await clock.advance(400)
     expect(s.slideIndex).toBe(0)
+    s.exit()
+  })
+})
+
+describe('remote show: language', () => {
+  const text = { tag: 'qps', table: marked, f: fmt('en-US') }
+  it('keeps the text it started with, in every state', async () => {
+    const fd = fakeDoc({ count: 2, notes: true })
+    const { s, host, root } = await show(fd, { popup: null, text, fullscreen: Promise.resolve('refused') })
+    s.presenterSource.onFrame(() => {})
+    const off = s.onSummon(() => {})
+    const clean = (state: string) => expect(unmarked(host, '[data-officeview-presenter-clock]'), state).toEqual([])
+    const said = () => root.querySelector('[data-officeview-show-frame-text]')!.textContent
+    clean('loading')
+    expect(said()).toBe(marked['show.loadingSlide']({ n: 1 }, text.f))
+    await fd.paints[0]!.fail('unit-failed' as StreamErrorCode)
+    expect(frame(root)).toBe('error')
+    expect(said()).toMatch(/^⟦Slide 1 could not be shown/)
+    clean('a slide that failed')
+    s.next()
+    await clock.advance(400)
+    expect(root.querySelector('[data-officeview-show-live]')!.textContent).toMatch(/^⟦Slide 2 of 2/)
+    s.next()
+    await clock.advance(400)
+    expect(root.querySelector('[data-officeview-show-live]')!.textContent).toBe(marked['show.endClick'])
+    clean('the end')
+    // `lang` is on what the show says, and never above a canvas.
+    expect(host.querySelectorAll('[lang=qps]').length).toBeGreaterThan(5)
+    for (const canvas of host.querySelectorAll('canvas')) expect(canvas.closest('[lang]')).toBeNull()
+    off()
     s.exit()
   })
 })

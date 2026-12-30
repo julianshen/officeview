@@ -18,6 +18,8 @@ const NAV: DocNav = [
 // ---------------------------------------------------------------------------
 
 const VIEW_PROPS: PropRow[] = [
+  ['locale', 'string', "'en-US'", <>The language of the viewer's own text: {c('en-US')}, {c('en-GB')}, {c('zh-CN')}, {c('zh-TW')}, {c('zh-HK')}, {c('ja')}, {c('ko')}, {c('de')} or {c('es')}, or a tag near one of them. The document itself is not translated. The translations are drafts that no native speaker has reviewed.</>],
+  ['messages', 'Partial<ViewerMessages>', '', <>Your own text for some messages, by id. Keep the object the same between renders with {c('useMemo')}.</>],
   ['theme', "'light' | 'dark' | 'system'", "'system'", <>Colour theme of the viewer chrome. {c("'system'")} follows {c('prefers-color-scheme')}. The document itself is never themed. See <a href="#theming">Theming</a>.</>],
   ['accent', "'red' | 'blue' | 'silver' | 'forest' | 'amber' | 'violet' | 'teal' | 'custom'", "'red'", <>Accent colour set for primary actions, selection, Find and focus rings. See <a href="#theming">Theming</a>.</>],
   ['customAccent', 'string', '', <>The accent for {c('accent="custom"')}, as {c('#RRGGBB')}. Its hover, signal and pale tiers are derived.</>],
@@ -161,6 +163,8 @@ const ASSISTANT_PROPS: PropRow[] = [
   ['agent', 'Agent', '', 'Your model call. Required.'],
   ['placement', "'floating' | 'docked'", "'floating'", 'A pencil button and popover, or a docked panel.'],
   ['theme', "'light' | 'dark' | 'system'", '', <>The assistant's theme. Default: the nearest {c('data-ov-theme')}, else {c("'system'")}.</>],
+  ['locale', 'string', '', <>The language of the assistant's own text, such as {c("'de'")}. Default: the language of the viewer it is in or beside.</>],
+  ['messages', 'Partial<AssistantMessages>', '', <>Your own text for some messages, by id. Keep the object the same between renders with {c('useMemo')}.</>],
   ['title', 'string', "'Assistant'", <>The heading of the popover or panel. The input is labelled “Message to {'{title}'}”.</>],
   ['placeholder', 'string', "'Ask about this document'", "The input's placeholder."],
   ['limits', 'Partial<DocumentToolsLimits>', '', <>Passed to the tools (see <a href="#document-tools">Document tools</a>). Compared by value. A changed value starts a new conversation.</>],

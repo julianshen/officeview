@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { interfaceLiterals, WAITING, WAITING_TEXT } from './helpers/interface-literals'
+import { pivotNotice } from '../src/components/xlsx/pivot/pivotWords'
+import { interfaceLiterals, WAITING } from './helpers/interface-literals'
 
 const found = (source: string) => interfaceLiterals('src/components/x.tsx', source).map((hit) => hit.text)
 
@@ -62,25 +63,43 @@ describe('reading a source file for interface text', () => {
   it('gives the line', () => { expect(interfaceLiterals('src/components/x.tsx', '\n\nsay("Copied")')).toEqual([{ line: 3, text: 'Copied' }]) })
 })
 
+/** These refuse a pivot, slicer or timeline change with an English sentence, which `pivotNotice` words for a reader. */
+const REFUSES = ['src/components/xlsx/InteractiveSheetDoc.tsx', 'src/components/xlsx/pivot/PivotButtonLayer.tsx', 'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx', 'src/components/xlsx/pivot/pivotClient.ts']
+/** Not for a reader as they stand: parts of a refusal, names a document keeps, format codes beside the formats `FORMAT_NAMES` names, a show's diagnostics and their parts, what the assistant's tools tell a model, and parts of message ids. */
+const KEPT: Readonly<Record<string, readonly string[]>> = {
+  'src/components/xlsx/pivot/PivotButtonLayer.tsx': ['it could not be opened'],
+  'src/components/xlsx/pivot/pivotClient.ts': ["Pivot table ${String(def?.name ?? '').slice(0, 128)}"],
+  'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx': ['${PIVOT_FUNCTION_NAMES[fn] ?? fn} of ${fieldName}', 'General', 'yyyy-mm-dd', '#,##0;[Red](#,##0)', '#,##0.00;[Red](#,##0.00)', 'Accounting', 'Text (@)'],
+  'src/slideshow/media/player.ts': ['the effect runs silent', 'the poster stays', 'The ${st.node.kind} on shape ${st.spid} has no media part', 'behaviour ${n.ctn.id}', 'the show continues', '"Click to play" is offered and the show continues',
+    "Full-screen video plays at its shape's position", 'The browser refused to play this ${st.node.kind} again (${String((e as { name?: unknown })?.name ?? e)})', 'cmd "${text}" targets no media node', 'cmd "${text}" is not supported'],
+  'src/slideshow/player/links.ts': ["scheme ${protocol || 'invalid'}"],
+  'src/slideshow/player/stage.ts': ['the first slide enters from black', 'the slide before it is not resident', 'the slide is at the ${level} rung', 'the compositor is lost'],
+  'src/slideshow/presenter/preview.ts': ['Presenter View runs at device pixel ratio ${String(granted.dpr)} instead of ${String(first.dpr)}: the workspace could not hold the larger backing store',
+    'The Presenter View surface is a placeholder: the workspace could not hold the mirror at any device pixel ratio', 'The Presenter View surface is a placeholder: the workspace could not hold the preview at any device pixel ratio',
+    'Presenter View work lease refused: the surfaces are disposed', 'Presenter View is disposed: no all-slides thumbnail is leased', 'Presenter View could not lease the all-slides thumbnail for slide ${String(i)}'],
+  'packages/assistant/src/ui/session.ts': ['This turn has ended (it finished or the person pressed Stop), so the call did nothing.'],
+  'packages/assistant/src/ui/steps.ts': ['Page', 'Slide', 'Named', 'Any', 'Sheet', 'Range'],
+  'src/stream/remote/show.ts': ['${Math.max(12, Math.round(canvas.height / 24))}px sans-serif'],
+}
+/** Whether a sentence, with a sample for each of its values, has a message of its own. */
+const worded = (sentence: string) => !pivotNotice(sentence.replace(/\$\{[^}]*\}/g, '1')).id.startsWith('pivot.failed:')
+
 describe('the interface', () => {
   // The controller has no interface: it answers a host or an assistant, and its errors stay in English as Error.message does.
-  const files = globSync(['src/components/**/*.{ts,tsx}', 'src/slideshow/{player,presenter}/**/*.{ts,tsx}', 'packages/assistant/src/ui/**/*.{ts,tsx}'])
-    .map((f) => f.replace(/\\/g, '/')).filter((f) => !f.startsWith('src/components/controller/')).sort()
+  const files = globSync(['src/components/**/*.{ts,tsx}', 'src/slideshow/{player,presenter,media}/**/*.{ts,tsx}', 'src/stream/remote/show.ts', 'packages/assistant/src/ui/**/*.{ts,tsx}'])
+    .map((f) => f.replace(/\\/g, '/')).filter((f) => !f.startsWith('src/components/controller/') && !f.startsWith('packages/assistant/src/ui/i18n/')).sort()
   const hits = new Map(files.map((file) => [file, interfaceLiterals(file, readFileSync(file, 'utf8'))]))
 
   it('is read in full', () => {
     for (const dir of ['src/components/', 'src/slideshow/player/', 'src/slideshow/presenter/', 'packages/assistant/src/ui/']) expect(files.some((f) => f.startsWith(dir)), dir).toBe(true)
   })
-  it('has no untranslated text outside the files and sentences still waiting', () => {
-    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.filter((hit) => !WAITING_TEXT[f]?.includes(hit.text)).map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
+  it('has no untranslated text outside the files still waiting', () => {
+    expect(files.filter((f) => !WAITING.includes(f)).flatMap((f) => hits.get(f)!.filter((hit) => !(REFUSES.includes(f) && worded(hit.text)) && !KEPT[f]?.includes(hit.text)).map((hit) => `${f}:${hit.line}  ${hit.text}`))).toEqual([])
   })
-  it('has every sentence still waiting, in a file that is otherwise done', () => {
-    expect(Object.keys(WAITING_TEXT).filter((f) => WAITING.includes(f))).toEqual([])
-    expect(Object.entries(WAITING_TEXT).flatMap(([f, texts]) => texts.filter((text) => !hits.get(f)?.some((hit) => hit.text === text)).map((text) => `${f}  ${text}`))).toEqual([])
-  })
-  it('waits only for pivot text in the sheet viewer', () => {
-    const texts = WAITING_TEXT['src/components/xlsx/InteractiveSheetDoc.tsx']!
-    expect(texts.filter((text) => !/pivot|slicer|timeline|date field|saved values|Value field|Its columns|Already (?:expanded|collapsed)/i.test(text))).toEqual([])
+  it('knows every sentence of the slicer and timeline controllers', () => {
+    const file = 'src/xlsx/pivots/slicers/controller.ts', sentences = interfaceLiterals(file, readFileSync(file, 'utf8')).map((hit) => hit.text)
+    expect(sentences.length).toBeGreaterThan(12)
+    expect(sentences.filter((text) => !worded(text))).toEqual([])
   })
   it('has some in every file still waiting', () => {
     expect(WAITING.filter((f) => !hits.get(f)?.length)).toEqual([])

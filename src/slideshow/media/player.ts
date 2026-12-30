@@ -56,6 +56,7 @@
 import type { MediaActivation, SchedulerEntry, SchedulerSnapshot } from '../engine/scheduler'
 import type { AudioBehaviour, CmdBehaviour, DiagnosticSink, MediaRecord, ShowSlide, TimeNode, VideoBehaviour } from '../types'
 import type { MediaLease, MediaLeaseResult } from './lease'
+import { setLang, showWords, type ShowWords } from '../words'
 import { parseMediaCommand } from './commands'
 import { mediaPlayheadAt, type MediaEvent } from '../engine/media-ends'
 
@@ -68,6 +69,8 @@ export interface MediaPlayerDeps {
   /** The audience surface root: elements and buttons are created in its document. */
   root: HTMLElement
   sink: DiagnosticSink
+  /** The show's text; English without it. */
+  words?: ShowWords
   /** Opens one media part's lease (S2-6 `openMediaLease` bound to the show's handle, workspace and window). */
   open(rec: MediaRecord, signal: AbortSignal): Promise<MediaLeaseResult>
   /** The shape's box on the shown slide (`Stage.mediaBox`); `undefined` hides the overlay. */
@@ -220,6 +223,7 @@ function missing(st: NodeState): string {
 
 export function createMediaPlayer(deps: MediaPlayerDeps): MediaPlayer {
   const doc = deps.root.ownerDocument
+  const words = deps.words ?? showWords()
   const create = deps.create ?? ((kind) => doc.createElement(kind))
   /** Media carried across slide exits (`numSld`), oldest first. */
   const carried = new Set<Live>()
@@ -353,7 +357,8 @@ export function createMediaPlayer(deps: MediaPlayerDeps): MediaPlayer {
       if (st.button || left) return
       const b = doc.createElement('button')
       b.type = 'button'
-      b.textContent = 'Click to play'
+      b.textContent = words.t('show.clickToPlay')
+      setLang(b, words.tag)
       b.setAttribute('data-officeview-show-play', '')
       const box = deps.box?.(st.spid)
       if (box) {

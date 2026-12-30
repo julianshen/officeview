@@ -15,6 +15,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { buttonCls, focusRing } from '../../components/ui/kit'
+import { showWords, type ShowWords } from '../words'
 
 /** One grid cell in CSS px: a 160 × 90 thumbnail with its label and gaps. */
 export const GRID_CELL = { w: 176, h: 128 }
@@ -56,12 +57,13 @@ export interface SlideGridProps {
   version?: number
   /** The grid covers the controls, so it carries its own close button. */
   onClose?(): void
+  /** The show's text; English without it. */
+  words?: ShowWords
 }
 
 /** A thumbnail button: its geometry, current-slide border and hidden fade stay in officeview.css. */
 const THUMB = `ov:border ov:border-border ov:bg-surface ov:text-text ov:p-1 ov:rounded-control ov:cursor-pointer ov:hover:bg-hover ${focusRing}`
 const CLOSE = buttonCls('outline', 'sm')
-const label = (i: number, hidden: boolean) => `Slide ${i + 1}${hidden ? ' (hidden)' : ''}`
 
 /** The deck indices the grid lists, in order: every slide, or the shown ones with `omitHidden`. */
 const listed = (p: SlideGridProps): number[] => {
@@ -71,6 +73,7 @@ const listed = (p: SlideGridProps): number[] => {
 }
 
 export function SlideGrid(p: SlideGridProps): ReactElement {
+  const { t, tag } = p.words ?? showWords()
   const scroller = useRef<HTMLDivElement>(null)
   const list = listed(p)
   // The window is over cell positions; `list` maps a position to its deck index.
@@ -148,7 +151,7 @@ export function SlideGrid(p: SlideGridProps): ReactElement {
   const items: ReactElement[] = []
   for (let n = 0; n < list.length; n++) {
     const i = list[n]!
-    const hidden = p.hidden(i)
+    const hidden = p.hidden(i), label = t(hidden ? 'show.slideHidden' : 'show.slide', { n: i + 1 })
     items.push(
       <li key={i}>
         <button
@@ -156,7 +159,7 @@ export function SlideGrid(p: SlideGridProps): ReactElement {
           className={THUMB}
           data-slide={i}
           data-hidden={hidden ? '' : undefined}
-          aria-label={label(i, hidden)}
+          aria-label={label}
           aria-current={i === p.current ? 'true' : undefined}
           onClick={() => p.onJump(i)}
         >
@@ -172,14 +175,14 @@ export function SlideGrid(p: SlideGridProps): ReactElement {
               } else slots.current.delete(i)
             }}
           />
-          <span aria-hidden="true">{label(i, hidden)}</span>
+          <span aria-hidden="true" lang={tag}>{label}</span>
         </button>
       </li>,
     )
   }
   return (
-    <div data-officeview-presenter-grid="" ref={scroller} role="region" aria-label="All slides">
-      {p.onClose && <button type="button" className={CLOSE} data-officeview-presenter-grid-close="" aria-label="Close all slides" onClick={p.onClose}>Close</button>}
+    <div data-officeview-presenter-grid="" ref={scroller} role="region" aria-label={t('show.allSlides')}>
+      {p.onClose && <button type="button" className={CLOSE} data-officeview-presenter-grid-close="" lang={tag} aria-label={t('show.closeAll')} onClick={p.onClose}>{t('show.close')}</button>}
       <ul>{items}</ul>
     </div>
   )

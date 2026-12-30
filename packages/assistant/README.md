@@ -329,12 +329,31 @@ the show then covers the assistant until it ends.
 | `theme` | `'light' \| 'dark' \| 'system'` | the nearest ancestor's `data-ov-theme`, else the theme of the viewer beside it, else `'system'` | The assistant's theme. |
 | `accent` | `string` | the nearest ancestor's `data-ov-accent`, else the accent of the viewer beside it | The assistant's accent: one of the viewer's accent names, or `'custom'` with `customAccent`. |
 | `customAccent` | `string` | – | The colour for `accent="custom"`, as `#RRGGBB`. |
-| `title` | `string` | `'Assistant'` | The popover's or panel's heading; the input is labelled "Message to {title}". |
-| `placeholder` | `string` | `'Ask about this document'` | The input's placeholder. |
+| `locale` | `string` | the language of the viewer the assistant is in, else of the viewer beside it, else English | The language of the assistant's own text (see Languages). |
+| `messages` | `Partial<AssistantMessages>` | | Your own text for some messages, by id. Keep the object the same between renders (`useMemo`). |
+| `title` | `string` | `'Assistant'`, translated | The popover's or panel's heading; the input is labelled "Message to {title}". |
+| `placeholder` | `string` | `'Ask about this document'`, translated | The input's placeholder. |
 | `limits` | `Partial<DocumentToolsLimits>` | | Passed to the tools (see Caps). Compared by value. |
 | `onError` | `(error: unknown) => void` | | Gets what the agent threw. It is never shown. |
 | `open`, `onOpenChange` | `boolean`, `(open: boolean) => void` | uncontrolled | The popover's open state, when the host controls it. Ignored when docked (the panel is always shown). |
 | `className` | `string` | | Added to the assistant's root. |
+
+### Languages
+
+The assistant's buttons, labels, step lines and notices come in American and British English, Simplified and
+Traditional Chinese (Taiwan and Hong Kong), Japanese, Korean, German and Spanish. They were drafted by Claude, and no
+native speaker has reviewed them yet.
+
+- **Beside a viewer you need to do nothing.** The assistant uses the language of the viewer (its `locale` prop) and
+  follows a change. A viewer without one, or an `officeview` before 0.15, which has no languages, means English.
+- `locale` sets the language yourself: `en-US`, `en-GB`, `zh-CN`, `zh-TW`, `zh-HK`, `ja`, `ko`, `de`, `es`, or a tag near
+  one of them (`de-AT`). Any other tag gives English and a console warning.
+- `messages` replaces single messages: `messages={{ 'ui.send': 'Ask' }}`. `AssistantMessages` types the ids and their
+  arguments. While the package is below 1.0 an id may change in a minor version. `title` and `placeholder` win over both.
+- Each language is a file of 11 to 14 KB, loaded when it is first used. Until then the text is blank for up to 3 seconds, then
+  English. A file that fails to load leaves English.
+- The agent's replies, the tools' names, descriptions, results and errors, and `describeStep` are not translated. To
+  have the model answer in the reader's language, say so in your prompt.
 
 ### The `Agent` contract
 
@@ -416,11 +435,12 @@ Each step is shown as one line written by the UI from the tool's name, input and
 'Q3 revenue'…", "3 matches for 'Q3 revenue'", "Reading page 2", "Went to slide 4", "Couldn't read page 2: copying
 isn't allowed for this document". A line never includes document text: no snippets, headings, titles or cell text, only
 numbers and what the model typed (a query, a range or a sheet name, cut to 60 characters). `describeStep(step, phase)`
-is exported, so a host can reuse the same lines.
+is exported, so a host can reuse the same lines; it writes them in English.
 
 ### Pencil states
 
-The pencil shows what the assistant is doing. Its accessible name (and the pencil button's name) follows the state.
+The pencil shows what the assistant is doing. Its accessible name (and the pencil button's name) follows the state, in the
+assistant's language.
 
 | State | When | Name |
 | --- | --- | --- |
@@ -432,7 +452,8 @@ The pencil shows what the assistant is doing. Its accessible name (and the penci
 | `done` | a turn ended `done` and its last step did not fail (2 s, then idle); a stopped turn goes straight to idle, and a failed one shows `unsure` | Assistant is done |
 | `unsure` | a step returned an error, or a turn failed or ended after a failed step (3 s, then idle); "Not now" on the slideshow prompt does not count as a failure | Assistant is unsure |
 
-`<Pencil state size? point? />` is exported for hosts that build their own UI; `point` (`'left' | 'up' | 'down'`, default
+`<Pencil state size? point? label? />` is exported for hosts that build their own UI; `label` replaces its English
+accessible name; `point` (`'left' | 'up' | 'down'`, default
 `'down'`) says which side the rays turn to while the pencil is `pointing`, and the face stays upright. The drawing reads
 down to 48 px; the docked header shows it at 32 px as a header icon, where the state is carried by its accessible name
 rather than by the drawn cue. A standalone `<Pencil>` outside an assistant root uses the light defaults, so on a dark
