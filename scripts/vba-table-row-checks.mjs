@@ -124,6 +124,28 @@ export async function tableRowChecks(check, sub) {
   })
   await test(sort(body, amount, 'xlNo'), done(), tall(4096))
   for (const op of [byAmount, full + '.AutoFilter 1, 2']) await test(op, 'MacroLimitError (range elements', tall(4096))
+  // Cross the old exclusion buffer on the last field. Replacing the
+  // criterion must remove its prior mask while retaining field one's.
+  const wide = (height, width) => {
+    const labels = Array.from({length: width}, (_, i) => 'Field' + i)
+    const data = labels.map((name, i) => [1, i + 1, 1, name])
+    data.push([2, 1, 0, 1], [height + 1, width, 0, 1])
+    return { workbook: [['Data', data]], tableRows: [0],
+      tables: [[0, 'Orders', 1, 1, height + 1, width, labels]] }
+  }
+  const large = wide(1000, 8), empty = field => full + '.AutoFilter ' + field + ', "="'
+  await test(empty(1) + '\n' + empty(8), done({filter:[0,0,0,1000,7,1,1000]}), large)
+  await test(empty(8) + '\n' + full + '.AutoFilter 8, "<>"', done({filter:[0,0,0,1000,7,
+    ...Array.from({length:999}, (_, i) => i + 1)]}), large)
+  await test(empty(16), done({filter:[0,0,0,511,15,511]}), wide(511,16))
+  const limit = 'MacroLimitError (range elements'
+  await test(empty(1), limit, wide(512,16))
+  await test(empty(1), limit, wide(1001,8))
+  await test('Range("A1:H1001").AutoFilter 1, "="', limit, {workbook: large.workbook})
+  await test('Range("A1:G1001").AutoFilter 1, "="', unsupported('table rows'), large)
+  await test(sort(full, 'Range("A2")', 'xlYes'), limit, large)
+  await test('Range("I2").Value2 = 5\n' + empty(1), unsupported('table size'), large)
+
   const reversed = tall(1002)
   for (let r = 2; r <= 1003; r++) reversed.workbook[0][1].push([r, 1, 0, 1004 - r])
   await test(discard + byAmount, 'MacroLimitError (writes', reversed)

@@ -82,7 +82,7 @@ describe('filter overlays', () => {
   })
   it('rejects malformed or oversized filters without committing a preceding edit', async () => {
     const snap = await snapshot(), empty = new Map()
-    for (const bad of [[0], [2], [1, 5, 0, 0, 2, 0, 0], [1, 0, 0, 0, 4096, 0, 0],
+    for (const bad of [[0], [2], [1, 5, 0, 0, 2, 0, 0], [1, 0, 0, 0, 4096, 0, 0], [1, 0, 0, 0, 1000, 7, 0],
       [1, 0, 0, 2, 3, 1, 0], [1, 0, 3, 0, 3, 0, 0], [1, 0, 0, 16384, 2, 16384, 0],
       [...rect, 1, 0], [...rect, 1, 4], [...rect, 2, 1, 1], [...rect, 2, 2, 1], [...rect, 0, 1], [...rect, 1]])
       expect(() => snap.accept(patch(bad, true), empty)).toThrow()

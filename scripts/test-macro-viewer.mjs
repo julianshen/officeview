@@ -638,7 +638,7 @@ try {
 
   const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
   const large = JSON.parse(readFileSync('validation/vba-native/2026-12-30/large-excel.json', 'utf8'))
-  scales.push(...large.filter(record => record.filtered), { scale: [251,251] })
+  scales.push(...large.filter(record => record.filtered), { scale: [251,251] }, { scale: [1001,250] })
   const scaleEvidence = []
   for (const { scale, results, visible, lines } of scales) {
     const [size, count] = scale
@@ -646,7 +646,7 @@ try {
     await switchTo(id)
     await button('Review macro for Invoice').click()
     await button('Run once').click()
-    if (size === 1000) {
+    if (size > 1000) {
       // The over-limit filter must discard the earlier price edit too.
       await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (range elements, module 1,' }).waitFor()
       assert.equal(await button('Clear filter').count(), 0)
@@ -687,13 +687,16 @@ try {
     await targets.fill('A1:F1')
     await button('Review batch').click()
     assert.equal(requests.length, prior)
-    if (count > 250) {
-      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
+    if (count > 250 || size === 1000) {
+      const reason = size === 1000 ? 'range cells' : 'table cells'
+      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (' + reason + ')' }).waitFor()
       assert.equal(await button('Recalculate once').count(), 0)
       await checkCells(id, staleDashboard)
       assert.equal(requests.length, prior)
       assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
-      console.log('Verified table limit', id)
+      if (size === 1000) assert.deepEqual((await observedView()).hidden,
+        Array.from({length:size}, (_, i) => i + 2).filter(row => !visible.includes(row)))
+      console.log('Verified review limit', id)
       continue
     }
     const review = await macroBar.innerText()

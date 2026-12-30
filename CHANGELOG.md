@@ -12,6 +12,7 @@ in git history.
 
 ### Added
 
+- Filter verified tables with up to 1,000 data rows and 8,192 cells including headers. Sorting and ordinary range filtering keep the 4,096-cell limit.
 - Review filtered dashboard batches with up to 750 calculated table cells, including 250 orders with Gross, Net and Tax.
 - Recalculate discounts and tax in dependent table columns alongside visible dashboard totals.
 

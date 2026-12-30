@@ -3,7 +3,7 @@ import { parseCriterion } from './wire'
 // Ordering rules for Range.Sort and matching rules for Range.AutoFilter,
 // without any cell storage. The order of key classes is a convention that
 // has not been measured against Excel.
-export const SORT_MAX_CELLS = 4096, FILTER_MAX_CELLS = 4096
+export const SORT_MAX_CELLS = 4096
 export const NUMBER_KEY = 0, TEXT_KEY = 1, BLANK_KEY = 2
 
 // Excel collates punctuation by its own rules, a hyphen and an apostrophe
