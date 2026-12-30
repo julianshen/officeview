@@ -44,10 +44,15 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' = 'baseline'): Promise<{ bytes: Uint8Array; version: string }> {
   let bytes: Uint8Array
   let filters: string[] = []
-  if (kind === 'calculated' || kind === 'multi') {
+  if (kind === 'invoice') {
+    const grid = await import('./vba-calculated-grid')
+    bytes = await grid.invoiceBook()
+    await grid.readInvoice(bytes, false)
+    filters = ['autofilter range (range "A1:H6" of worksheet "Data" of wb) field 1 criteria1 "Unpaid"']
+  } else if (kind === 'calculated' || kind === 'multi') {
     const multi = kind === 'multi'
     const grid = await import('./vba-calculated-grid')
     bytes = await grid.calculatedBook(multi)

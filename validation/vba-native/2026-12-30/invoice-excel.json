@@ -1,0 +1,49 @@
+{
+  "excel": "16.118.1",
+  "inputSha256": "3e83fbe5deb8d73b104d0c38f5b321f8b1a31acfb7a2567c578f5e3372a79d71",
+  "savedSha256": "300eb2ec04a30a61a8defacd9ff17374533472dbef2f88f230f12599bc69170c",
+  "fields": [
+    "Orders[[#This Row],[Price]]*Orders[[#This Row],[Quantity]]",
+    "ROUND(Orders[[#This Row],[Gross]]*(1-Orders[[#This Row],[Discount]]),2)",
+    "ROUND(Orders[[#This Row],[Net]]*Orders[[#This Row],[TaxRate]],2)"
+  ],
+  "dashboard": {
+    "A1": "SUBTOTAL(109,Orders[Gross])",
+    "B1": "ROUND(SUBTOTAL(109,Orders[Net]),2)",
+    "C1": "ROUND(SUBTOTAL(109,Orders[Tax]),2)",
+    "D1": "ROUND(SUBTOTAL(109,Orders[Net],Orders[Tax]),2)",
+    "E1": "ROUND(SUBTOTAL(109,Data!G2:H6),2)",
+    "F1": "SUBTOTAL(102,Orders[Tax])"
+  },
+  "visible": [
+    2,
+    4,
+    5,
+    6
+  ],
+  "lines": [
+    37.5,
+    31.88,
+    3.19,
+    8991,
+    4495.5,
+    449.55,
+    -12.5,
+    -10.63,
+    -1.06,
+    0,
+    0,
+    0,
+    1.25,
+    0.63,
+    0.32
+  ],
+  "results": [
+    26.25,
+    21.88,
+    2.45,
+    24.33,
+    24.33,
+    4
+  ]
+}

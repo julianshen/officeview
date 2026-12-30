@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Verify 15 invoice calculations and six filtered dashboard results against Excel.
+
 - Calculate filtered subtotals across multiple columns or ranges and review overlaps before recalculation.
 
 - Added 72 Excel comparisons for filtered subtotals across adjacent, separate and overlapping ranges.
