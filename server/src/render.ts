@@ -293,7 +293,7 @@ function boundedBudget(max: number): FormatBudget {
 }
 
 /** The jobs that lay out, measure or paint a document; each takes its key first. */
-const DRAWING_JOBS = ['render', 'text', 'renderTile', 'sheetSnapshot', 'sheetText', 'sheetView', 'sheetViewPrep', 'sheetLayout', 'showPlan', 'showTrack', 'showMorph', 'showMorphReference', 'notes'] as const
+export const DRAWING_JOBS = ['render', 'text', 'renderTile', 'sheetSnapshot', 'sheetText', 'sheetView', 'sheetViewPrep', 'sheetLayout', 'showPlan', 'showTrack', 'showMorph', 'showMorphReference', 'notes'] as const
 
 export class DocumentHost {
   readonly backend: CanvasBackend
@@ -915,7 +915,7 @@ export class DocumentHost {
     if (job.projection === 'commands') {
       const cmd = this.recordCommands(paintable, job.unitIndex, w, h, job.scale, page, mark, observers)
       if (cmd.ok) {
-        const use = facesUsed(cmd.ops, loadPack(), (text) => drawsCjk(this.backend, text))
+        const use = facesUsed(cmd.ops, loadPack(), (text) => drawsCjk(this.backend, text), cmd.pageOps)
         if (use.unpinned.length === 0 && !use.faces.some((f) => job.missingFaces?.includes(f))) return { kind: 'commands', w, h, ops: cmd.ops, opCount: cmd.opCount, assets: cmd.assets, faces: use.faces, evidence: cmd.evidence }
         return { ...this.raster(paintable, job.unitIndex, w, h, job.scale, page, mark, observers), fallback: 'face-missing' }
       }
@@ -1111,7 +1111,7 @@ export class DocumentHost {
     let notes
     try { notes = await readSlideNotes(doc.notes.pkg, doc.notes.slideParts[job.unitIndex]!, job.unitIndex) } finally { doc.notes.pkg.dropCache() }
     if (!job.draw) return { kind: 'notes-plan', ...planNotes(notes, scale, this.backend) }
-    const d = drawNotes(notes.paragraphs, scale, this.backend, notes.truncated)
+    const d = drawNotes(notes, scale, this.backend)
     if (!unitSurfaceAllowed(d.w, d.h)) throw new RenderRefusal('oversize')
     const mark = markOptions(job.mark)
     if (mark) paintMark(d.ctx, { widthPx: NOTES_WIDTH_CSS, heightPx: d.h / scale }, mark)
@@ -1261,10 +1261,11 @@ export class DocumentHost {
     for (const o of observers) o.beforeUnit(painted, index)
     paintable.paint(painted)
     for (const o of observers) o.afterUnit(painted, index)
+    const pageOps = rec.opCount()
     if (mark) paintMark(ctx, page, mark)
     const out = rec.finish()
     if (out.discriminator === 3) return { ok: false as const, reason: out.reason }
-    return { ok: true as const, ops: out.ops, opCount: out.opCount, assets: out.assets, evidence: evidence() }
+    return { ok: true as const, ops: out.ops, opCount: out.opCount, pageOps, assets: out.assets, evidence: evidence() }
   }
 }
 

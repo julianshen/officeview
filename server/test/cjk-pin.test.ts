@@ -5,7 +5,7 @@ import { pinCanvas } from '../src/backend'
 import { inDocument } from '../src/cjk-document'
 import { loadPack, pinFonts, pinFontString } from '../src/fonts'
 
-type Ctx = { font: string; lang: string; save(): void; restore(): void; reset(): void }
+type Ctx = { font: string; lang: string; save(): void; restore(): void; reset(): void; measureText(text: string): unknown }
 const pack = loadPack()
 const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL }
 function setLang(LANG: string) { process.env.LANG = LANG; delete process.env.LC_ALL }
@@ -45,7 +45,7 @@ describe('the language', () => {
   it('follows the named font, and goes with the next font', () => {
     const { x, native } = make()
     x.font = '12pt "MS Mincho"'; expect(native.lang).toBe('ja-JP')
-    x.font = '12pt Calibri'; expect(native.lang).toBe('inherit')
+    x.font = '12pt Calibri'; expect(native.lang).toBe('en-US')
   })
   it('a run language wins only when it is Chinese, Japanese or Korean', () => {
     const { x, native } = make()
@@ -58,20 +58,31 @@ describe('the language', () => {
     const { x, native } = make()
     x.font = '12pt Calibri'; expect(native.lang).toBe('ko-KR')
   })
+  it('other languages keep their letter forms: only Asian text takes the region', () => {
+    setLang('ja_JP.UTF-8')
+    const { x, native } = make(), used: string[] = [], measure = native.measureText.bind(native)
+    native.measureText = (text) => { used.push(native.lang); return measure(text) }
+    x.font = 'italic 12pt Calibri'; x.lang = 'sr-RS'
+    x.measureText('бгдпт'); x.measureText('直'); x.measureText('бгдпт')
+    expect(used).toEqual(['sr-RS', 'ja-JP', 'sr-RS'])
+    expect(x.lang).toBe('sr-RS')
+    x.lang = 'en-US'; x.measureText('Text'); x.font = '12pt Calibri'; x.lang = 'inherit'; x.measureText('Text')
+    expect(used.slice(3)).toEqual(['ja-JP', 'ja-JP'])
+  })
   it('stays in step through save, restore, reset and resizing', () => {
     const { x, native, canvas } = make()
     x.font = '12pt Calibri'; x.lang = 'ko-KR'; x.save(); x.lang = 'zh-CN'; x.restore()
     x.font = '13pt Calibri'; expect(native.lang).toBe('ko-KR')
-    x.reset(); x.font = '12pt Calibri'; expect(native.lang).toBe('inherit')
+    x.reset(); x.font = '12pt Calibri'; expect(native.lang).toBe('en-US')
     x.lang = 'ko-KR'; x.save(); canvas.width = 60
     expect(canvas.width).toBe(60)
-    x.font = '12pt Calibri'; expect(native.lang).toBe('inherit')
-    x.restore(); x.font = '12pt Calibri'; expect(native.lang).toBe('inherit')
+    x.font = '12pt Calibri'; expect(native.lang).toBe('en-US')
+    x.restore(); x.font = '12pt Calibri'; expect(native.lang).toBe('en-US')
   })
   it('uses the file default inside its scope only', () => {
     const { x, native } = make()
     inDocument({ font: 'zh-TW' }, () => { x.font = '12pt Calibri'; expect(native.lang).toBe('zh-TW') })
-    x.font = '12pt Calibri'; expect(native.lang).toBe('inherit')
+    x.font = '12pt Calibri'; expect(native.lang).toBe('en-US')
   })
   it('is left alone with language: false', () => {
     const native = createCanvas(50, 50).getContext('2d') as unknown as Ctx, v = pinFonts(native, pack, { language: false })
@@ -86,7 +97,7 @@ describe('two contexts agree', () => {
     nested.font = '12pt "Batang"'
     expect(native.font.match(/Noto Serif CJK JP/g)).toHaveLength(1)
     expect(native.lang).toBe('ko-KR')
-    nested.font = '12pt Calibri'; expect(native.lang).toBe('inherit')
+    nested.font = '12pt Calibri'; expect(native.lang).toBe('en-US')
   })
   it('a measuring context given the font and language of a painting one resolves alike', () => {
     const a = make(), b = make()

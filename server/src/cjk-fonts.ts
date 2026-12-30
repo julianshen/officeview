@@ -10,7 +10,7 @@ export interface CjkFont { language: CjkLanguage; style: 'serif' | 'sans' }
 export interface CjkDefaults { font?: CjkLanguage; setting?: CjkLanguage }
 
 /** Part of the layout fingerprint: raise it when the table, the families or the order changes what is drawn. */
-export const CJK_TABLE_VERSION = 1
+export const CJK_TABLE_VERSION = 2
 
 /** The installed families. Skia lists each once, under its Japanese name, for all five regions. */
 export const NOTO = { serif: 'Noto Serif CJK JP', sans: 'Noto Sans CJK JP' } as const
@@ -67,10 +67,15 @@ export function serverLanguage(env: Record<string, string | undefined> = process
   return cjkLanguage(env.LC_ALL || env.LANG)
 }
 
-/** The canvas language for the next text. `requested` is what the painter set: a run's own language, or `inherit`. */
+/** Whether a run's language can have letter forms of its own (Serbian italics): its text keeps it, and only Asian text
+ * takes a region. English has none, and files name it on any text. */
+export const hasOwnForms = (tag: string): boolean => tag !== '' && tag !== 'inherit' && !/^en\b/i.test(tag) && !cjkLanguage(tag)
+
+/** The canvas language for the next text. `requested` is what the painter set: a run's own language, or `inherit`, which
+ * is never passed on: the canvas would read it from more settings (`LANGUAGE`) than the layout fingerprint covers. */
 export function chooseLanguage(o: { requested: string; font?: CjkFont; file?: CjkDefaults; server?: CjkLanguage }): string {
   if (cjkLanguage(o.requested)) return o.requested
-  return o.font?.language ?? o.file?.font ?? o.server ?? o.file?.setting ?? o.requested
+  return o.font?.language ?? o.file?.font ?? o.server ?? o.file?.setting ?? (o.requested === '' || o.requested === 'inherit' ? 'en-US' : o.requested)
 }
 
 /** Whether `text` holds a character no font of the pack has: Chinese, Japanese or Korean letters, marks and full-width forms. */

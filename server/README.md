@@ -96,13 +96,14 @@ another font with them. The image grows by about 115 MB.
   too (Chinese, Japanese kana and Korean are checked separately), text in a
   font of the pack, such as Calibri, is still sent, and the browser
   draws it with the reader's own fonts; text in a named Asian font is an image
-  either way. A viewer's mark with Asian characters makes every page an image.
+  either way. A viewer's mark does not decide: on a page sent as drawing
+  commands, the browser draws Asian characters in it with the reader's own fonts.
 - **Limits.** Word's language per run is not read, so Japanese text set in
-  Calibri in a file with no Asian default follows `LANG`. Speaker notes are
-  drawn as plain text in one font, so their regional shapes follow `LANG`. Kaiti and similar
-  brush styles are drawn as serif. When the server's language is Chinese,
-  Japanese or Korean, it also replaces the language of other runs in
-  PowerPoint, so special letter forms, such as Serbian italics, are not used.
+  Calibri in a file with no Asian default follows `LANG`. Many
+  ordinary Office files name no Asian font at all, so they follow `LANG` too.
+  Speaker notes are plain text in one font, drawn in the language that most of
+  their Asian text is marked with. Kaiti and similar brush styles are drawn as
+  serif.
 
 Tests: `test/cjk-*.test.ts`. The one with real glyphs, `cjk-glyphs.test.ts`,
 runs only with `OV_CJK_REQUIRED=1` (CI job `server-cjk`). Results:
