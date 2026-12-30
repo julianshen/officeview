@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { OpReader, Opcode } from '../../src/stream/ops'
 import type { Pack, PackFace } from '../../scripts/stream-s1/fontpack-lock'
 import { currentDefaults } from './cjk-document'
-import { chooseLanguage, cjkFont, hasOwnForms, needsCjkFont, NOTO, serverLanguage, type CjkFont } from './cjk-fonts'
+import { chooseLanguage, cjkFont, cjkLanguage, hasOwnForms, needsCjkFont, NOTO, serverLanguage, serverTag, type CjkFont } from './cjk-fonts'
 
 export const PACK_DIR = resolve(import.meta.dir, '../../fontpack')
 
@@ -150,6 +150,8 @@ export function pinFontString(font: string, pack: Pack, o: { packOnly?: boolean 
 export const PACK_FALLBACK = 'Liberation Sans'
 const PACK_GENERIC: Record<string, string> = { 'sans-serif': 'Liberation Sans', serif: 'Liberation Serif', monospace: 'Liberation Mono', 'system-ui': 'Liberation Sans', cursive: 'Liberation Sans', fantasy: 'Liberation Sans', 'ui-sans-serif': 'Liberation Sans', 'ui-serif': 'Liberation Serif', 'ui-monospace': 'Liberation Mono' }
 
+/** Joins a run's language and its font's region in a `lang` read back (a private-use part, so still a valid language name). */
+const REGION_MARK = '-x-ov-'
 const TEXT_METHODS: ReadonlySet<PropertyKey> = new Set(['fillText', 'strokeText', 'measureText'])
 
 const resets = new WeakMap<object, () => void>()
@@ -159,7 +161,8 @@ export function resetPinned(view: object): void { resets.get(view)?.() }
 /**
  * A 2-D context view whose `font` setter pins alias families, and which keeps the canvas language on the region of the
  * text to come (`chooseLanguage`): the painter's own `lang`, the font's name, the file's defaults, the server's
- * language. Text in another language with letter forms of its own keeps that one (`hasOwnForms`). Reading `lang` gives the language in force, so a context that copies `font` and `lang` draws alike.
+ * language. The canvas itself always gets a named one: `inherit` would let it read more settings (`LANGUAGE`) than
+ * the layout fingerprint covers. Text in another language with letter forms of its own keeps that one (`hasOwnForms`). Reading `lang` back gives what a context that copies `font` and `lang` draws alike.
  * `language: false`: names only (a recorded context, whose backing canvas is pinned and measures for it).
  * Methods are bound once per name; every other property passes through.
  */
@@ -167,12 +170,20 @@ export function pinFonts<T extends object>(ctx: T, pack: Pack, o: { packOnly?: b
   const bound = new Map<PropertyKey, unknown>()
   const native = ctx as { lang?: string }
   // What the painter asked for, which the canvas itself no longer shows once a language is chosen.
-  let state: { requested: string; font?: CjkFont } = { requested: 'inherit' }, stack: Array<typeof state> = []
+  let state: { requested: string; font?: Pick<CjkFont, 'language'> } = { requested: 'inherit' }, stack: Array<typeof state> = []
   const reset = () => { state = { requested: 'inherit' }; stack = [] }
   const language = o.language !== false && 'lang' in ctx
   const setNative = (lang: string) => { if (native.lang !== lang) native.lang = lang }
-  const region = () => chooseLanguage({ ...state, file: currentDefaults(), server: serverLanguage() })
+  const region = () => chooseLanguage({ ...state, file: currentDefaults(), server: serverLanguage(), fallback: serverTag() })
   const apply = () => setNative(hasOwnForms(state.requested) ? state.requested : region())
+  /** `lang` as read back: enough for a context that copies it with `font` to draw alike. */
+  const readBack = () => {
+    const { requested, font } = state
+    // A pack-only font string has lost the file's font, so its region goes along.
+    if (hasOwnForms(requested)) return o.packOnly && font ? `${requested}${REGION_MARK}${font.language}` : requested
+    const named = cjkLanguage(requested) ?? font?.language ?? currentDefaults()?.font ?? serverLanguage() ?? currentDefaults()?.setting
+    return !named && (requested === '' || requested === 'inherit') ? 'inherit' : native.lang
+  }
   const before: Record<string, () => void> = {
     save: () => { stack.push(state) },
     restore: () => { state = stack.pop() ?? state },
@@ -180,6 +191,7 @@ export function pinFonts<T extends object>(ctx: T, pack: Pack, o: { packOnly?: b
   }
   const view = new Proxy(ctx, {
     get(target, key) {
+      if (key === 'lang' && language) return readBack()
       const v = Reflect.get(target, key, target)
       if (typeof v !== 'function') return v
       let b = bound.get(key)
@@ -203,7 +215,8 @@ export function pinFonts<T extends object>(ctx: T, pack: Pack, o: { packOnly?: b
         return ok
       }
       if (typeof value === 'string' && key === 'lang' && language) {
-        state = { ...state, requested: value }
+        const [requested, mark] = value.split(REGION_MARK, 2) as [string, string?], region = cjkLanguage(mark)
+        state = { ...state, requested, ...(region ? { font: { language: region } } : {}) }
         apply()
         return true
       }

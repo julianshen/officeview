@@ -100,6 +100,12 @@ setting never serves an older picture.
 
 **Without Noto CJK installed,** text is drawn as it is today.
 
+**Changed by the follow-ups (2026-12-30).** Text in a run marked with another language (not English) keeps that language,
+and only its Asian text goes through the order above. Speaker notes use the language of most of their Asian characters.
+In a relaxed session the viewer's mark does not decide: on a page sent as commands, the reader's browser draws Asian
+characters in it with its own fonts, a substitution §7.4 rule 4 would not allow for page text. The fingerprint holds the
+server's language whatever it is; English and none count as one.
+
 ## Checks
 
 - Unit tests, no fonts needed: table lookups; the font string and language set for each case; the order in step 3; the

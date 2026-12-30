@@ -87,6 +87,17 @@ it('PowerPoint: the run’s own Asian language, then the font; the same in a sho
   host.drop(docKey)
 })
 
+it('PowerPoint: Asian text in a run of another language is measured and painted alike, the rest in its own', async () => {
+  setLang('ko_KR.UTF-8')
+  const host = new DocumentHost(), { docKey } = await host.open('de', await cjkPptx({ lines: [{ font: 'SimSun', text: '骨', lang: 'de-DE' }, { font: 'SimSun', text: 'Wort', lang: 'de-DE' }] }), 'visible-only')
+  host.render(docKey, { ...unit, projection: 'final-raster' })
+  expect([langs('骨'), langs('Wort')]).toEqual([both('zh-CN'), both('de-DE')])
+  calls.length = 0
+  expect('refused' in await host.showPlan(docKey, showJob)).toBe(false)
+  expect([langs('骨'), langs('Wort')]).toEqual([both('zh-CN'), both('de-DE')])
+  host.drop(docKey)
+})
+
 it('marks are drawn outside the file’s language', async () => {
   const host = new DocumentHost(), named = { kind: 'viewer', text: '山田 mark' } as const
   const word = await host.open('m', await cjkDocx({ lines: calibri('直接'), defaultFont: '新細明體' }), 'visible-only')
@@ -158,8 +169,8 @@ it('a relaxed session gets an image of a page the font pack cannot draw', async 
 
 describe('the layout fingerprint', () => {
   const at = (LANG: string) => { setLang(LANG); return layoutFingerprint('visible-only@1') }
-  it('follows the server language only when it is Chinese, Japanese or Korean', () => {
-    expect(at('ja_JP.UTF-8')).not.toBe(at('ko_KR.UTF-8'))
+  it('follows the server language; English and none are the same', () => {
+    expect(new Set(['ja_JP.UTF-8', 'ko_KR.UTF-8', 'sr_RS.UTF-8', 'en_GB.UTF-8'].map(at)).size).toBe(4)
     expect(at('en_US.UTF-8')).toBe(at('C'))
   })
   it('is the same on a render worker', async () => {
@@ -192,6 +203,9 @@ describe('speaker notes', () => {
   it.each([
     ['their own language', run('直接', 'zh-TW'), 'zh-TW'],
     ['the language of most of their Asian text', run('A long English opening', 'ko-KR') + run('直', 'zh-CN') + run('直接直接', 'ja-JP'), 'ja-JP'],
+    ['the language of most Asian characters, not of the longest run', run('A long sentence in English (直)', 'zh-CN') + run('直接', 'ja-JP'), 'ja-JP'],
+    ['the language of a field too', run('直', 'zh-CN') + run('直接', 'ja-JP').replaceAll('a:r>', 'a:fld>'), 'ja-JP'],
+    ['the language of the part that is shown', run('直'.repeat(300), 'ja-JP') + run('a'.repeat(65_300), 'en-US') + run('直'.repeat(900), 'zh-CN'), 'ja-JP'],
     ['the server’s, when they name none', run('直接', 'en-US'), 'ko-KR'],
   ])('are measured and drawn in %s, and the mark is not', async (_n, runs, lang) => {
     setLang('ko_KR.UTF-8')

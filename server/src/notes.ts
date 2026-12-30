@@ -7,7 +7,7 @@
  * Notes travel only as this image (NOTES_RASTER, kind 7); never as text.
  */
 import { posix } from 'node:path'
-import { attrs, getChild, getChildren, parseXmlOrdered, textOf, type XmlNode } from '../../src/core/xml'
+import { attrs, elementChildren, getChild, getChildren, parseXmlOrdered, textOf, type XmlNode } from '../../src/core/xml'
 import type { CanvasBackend } from '../../src/core/canvas-backend'
 import type { OfficePackage } from '../../src/core/zip'
 import { READER_LIMITS } from '../../src/slideshow/read/limits'
@@ -41,17 +41,24 @@ export function encodeNotesBody(unitIndex: number, w: number, h: number, png: Ui
 /** Slide notes as read: `truncated` when the reader's 65,536-character cap cut them; `language` that of most of their Asian text. */
 export interface SlideNotes { paragraphs: NoteParagraph[]; truncated: boolean; language?: CjkLanguage }
 
-/** The region the notes' runs name for most of their Chinese, Japanese and Korean text (by length); undefined when none does. */
+/** The region the notes' text names for most of its Chinese, Japanese and Korean characters, over what `readNotes` shows
+ * (runs and fields of the body, up to its character cap); undefined when none does. */
 function notesLanguage(xml: XmlNode | undefined): CjkLanguage | undefined {
-  const length = new Map<CjkLanguage, number>()
+  const count = new Map<CjkLanguage, number>()
+  let left = READER_LIMITS.notesChars
   for (const sp of getChildren(getChild(getChild(xml, 'cSld'), 'spTree'), 'sp')) {
     if (attrs(getChild(getChild(getChild(sp, 'nvSpPr'), 'nvPr'), 'ph')).type !== 'body') continue
-    for (const p of getChildren(getChild(sp, 'txBody'), 'p')) for (const r of getChildren(p, 'r')) {
-      const language = cjkLanguage(attrs(getChild(r, 'rPr')).lang), text = language ? textOf(getChild(r, 't')) : ''
-      if (language && needsCjkFont(text)) length.set(language, (length.get(language) ?? 0) + text.length)
+    for (const p of getChildren(getChild(sp, 'txBody'), 'p')) for (const [kind, r] of elementChildren(p)) {
+      if (kind !== 'r' && kind !== 'fld') continue
+      const text = textOf(getChild(r, 't')).slice(0, left), language = cjkLanguage(attrs(getChild(r, 'rPr')).lang)
+      left -= text.length
+      if (!language) continue
+      let asian = 0
+      for (const ch of text) if (needsCjkFont(ch)) asian++
+      if (asian) count.set(language, (count.get(language) ?? 0) + asian)
     }
   }
-  return [...length].sort((a, b) => b[1] - a[1])[0]?.[0]
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0]
 }
 
 /** The notes of the slide at `slidePart` in `pkg` (the original package): its

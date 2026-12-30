@@ -67,15 +67,23 @@ export function serverLanguage(env: Record<string, string | undefined> = process
   return cjkLanguage(env.LC_ALL || env.LANG)
 }
 
+/** The server's language as the canvas gets it: `sr-RS` for `sr_RS.UTF-8`; `en-US` for any English and where none is set. */
+export function serverTag(env: Record<string, string | undefined> = process.env): string {
+  const own = cjkLanguage(env.LC_ALL || env.LANG)
+  const [, language, country] = /^([a-z]{2,3})(?:[-_]([a-z]{2}))?(?![a-z])/i.exec(env.LC_ALL || env.LANG || '') ?? []
+  if (own || !language || language.toLowerCase() === 'en') return own ?? 'en-US'
+  return language.toLowerCase() + (country ? `-${country.toUpperCase()}` : '')
+}
+
 /** Whether a run's language can have letter forms of its own (Serbian italics): its text keeps it, and only Asian text
  * takes a region. English has none, and files name it on any text. */
 export const hasOwnForms = (tag: string): boolean => tag !== '' && tag !== 'inherit' && !/^en\b/i.test(tag) && !cjkLanguage(tag)
 
 /** The canvas language for the next text. `requested` is what the painter set: a run's own language, or `inherit`, which
  * is never passed on: the canvas would read it from more settings (`LANGUAGE`) than the layout fingerprint covers. */
-export function chooseLanguage(o: { requested: string; font?: CjkFont; file?: CjkDefaults; server?: CjkLanguage }): string {
+export function chooseLanguage(o: { requested: string; font?: Pick<CjkFont, 'language'>; file?: CjkDefaults; server?: CjkLanguage; fallback?: string }): string {
   if (cjkLanguage(o.requested)) return o.requested
-  return o.font?.language ?? o.file?.font ?? o.server ?? o.file?.setting ?? (o.requested === '' || o.requested === 'inherit' ? 'en-US' : o.requested)
+  return o.font?.language ?? o.file?.font ?? o.server ?? o.file?.setting ?? (o.requested === '' || o.requested === 'inherit' ? o.fallback ?? 'en-US' : o.requested)
 }
 
 /** Whether `text` holds a character no font of the pack has: Chinese, Japanese or Korean letters, marks and full-width forms. */

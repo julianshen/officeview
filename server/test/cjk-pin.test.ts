@@ -69,6 +69,12 @@ describe('the language', () => {
     x.lang = 'en-US'; x.measureText('Text'); x.font = '12pt Calibri'; x.lang = 'inherit'; x.measureText('Text')
     expect(used.slice(3)).toEqual(['ja-JP', 'ja-JP'])
   })
+  it('without a region, is the server’s own language, and still reads as inherited', () => {
+    setLang('sr_RS.UTF-8@latin')
+    const { x, native } = make()
+    x.font = '12pt Calibri'; expect([native.lang, x.lang]).toEqual(['sr-RS', 'inherit'])
+    setLang('C'); x.font = '13pt Calibri'; expect([native.lang, x.lang]).toEqual(['en-US', 'inherit'])
+  })
   it('stays in step through save, restore, reset and resizing', () => {
     const { x, native, canvas } = make()
     x.font = '12pt Calibri'; x.lang = 'ko-KR'; x.save(); x.lang = 'zh-CN'; x.restore()
@@ -110,5 +116,13 @@ describe('two contexts agree', () => {
     a.x.font = '12pt "Batang"'
     b.x.font = a.x.font; b.x.lang = a.x.lang
     expect([b.native.font, b.native.lang]).toEqual([a.native.font, 'ko-KR'])
+  })
+  it('also there for a run in another language, whose Asian text takes the font’s region', () => {
+    setLang('ko_KR.UTF-8')
+    const a = make({ packOnly: true }), b = make({ packOnly: true }), used: string[] = []
+    for (const { native } of [a, b]) { const measure = native.measureText.bind(native); native.measureText = (text) => { used.push(native.lang); return measure(text) } }
+    a.x.font = '12pt "SimSun"'; a.x.lang = 'de-DE'
+    for (const text of ['骨', 'Text']) { a.x.measureText(text); b.x.font = a.x.font; b.x.lang = a.x.lang; b.x.measureText(text) }
+    expect(used).toEqual(['zh-CN', 'zh-CN', 'de-DE', 'de-DE'])
   })
 })

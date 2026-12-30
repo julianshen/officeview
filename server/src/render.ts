@@ -45,7 +45,7 @@ import { UNIT_RASTER_DECODED_CAP } from '../../src/stream/raster'
 import { drawsCjk, serverBackend } from './backend'
 import { facesUsed, loadPack, pinFonts } from './fonts'
 import { inDocument, readCjkDefaults } from './cjk-document'
-import { CJK_TABLE_VERSION, serverLanguage, type CjkDefaults } from './cjk-fonts'
+import { CJK_TABLE_VERSION, serverTag, type CjkDefaults } from './cjk-fonts'
 import { admit, projectPackage, type PolicyDiagnostic } from './policy'
 import { hiddenSlideUnits } from './policy/pptx'
 import { pptxPackageHandle } from '../../src/pptx/parse'
@@ -175,7 +175,7 @@ export function layoutFingerprint(contentPolicyId: string, options: HostOptions 
   h.update(`pack@${pack.version}:${pack.faces.map((f) => `${f.id}=${f.hash96}`).join(',')}\n`)
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
   h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/2\n`)
-  h.update(`cjk=${CJK_TABLE_VERSION};lang=${serverLanguage() ?? 'none'}\n`)
+  h.update(`cjk=${CJK_TABLE_VERSION};lang=${serverTag()}\n`)
   h.update(`locale=en-US\npolicy=${contentPolicyId}\n`)
   if (options.officeMath) h.update(`omml:${(math ?? mathFontAt(options.mathFontPath ?? bundledMathFontPath())).id}\n`)
   return h.digest('hex')
