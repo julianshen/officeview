@@ -640,8 +640,12 @@ try {
 
   const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
   const large = JSON.parse(readFileSync('validation/vba-native/2026-12-30/large-excel.json', 'utf8'))
-  scales.push(...large.filter(record => record.filtered), { scale: [501,501] }, { scale: [1001,250] })
-  scales.push(...large.filter(record => !record.filtered))
+  // Also filter an all-Unpaid copy. Prices, quantities and rates are the
+  // same as in the all-rows control. Keep this out of native evidence.
+  const allVisible = large.find(record => !record.filtered && record.scale[0] === 1000)
+  scales.push(...large.filter(record => record.filtered),
+    { ...allVisible, scale: [1000,1000], filtered: true }, { scale: [1001,250] })
+  scales.push(...large.filter(record => !record.filtered), {scale:[1001,250], filtered:false})
   const scaleEvidence = [], allRowsEvidence = []
   for (const { scale, results, visible, lines, filtered = true } of scales) {
     const [size] = scale, count = filtered ? scale[1] : size
@@ -650,7 +654,7 @@ try {
     await switchTo(id)
     await button('Review macro for Invoice').click()
     await button('Run once').click()
-    if (size > 1000) {
+    if (filtered && size > 1000) {
       // The over-limit filter must discard the earlier price edit too.
       await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (range elements, module 1,' }).waitFor()
       assert.equal(await button('Clear filter').count(), 0)
@@ -667,7 +671,18 @@ try {
     }
     await showSheet('Dashboard', 'A1, value -41')
     const first = requests.length
-    if (filtered ? size === 100 || size === 500 || size === 1000 : size <= 500) {
+    if (count > 1000) {
+      await targets.fill('A1:F1')
+      await action.click()
+      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
+      assert.equal(await button('Recalculate once').count(), 0)
+      await checkCells(id, staleDashboard)
+      assert.equal(requests.length, first)
+      assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
+      console.log('Verified review limit', id)
+      continue
+    }
+    if (!filtered || size === 100 || size === 500 || size === 1000) {
       // No earlier cell can publish, even when the final output fails.
       await targets.fill('A1:G1')
       await action.click()
@@ -696,22 +711,13 @@ try {
     await targets.fill('A1:F1')
     await action.click()
     assert.equal(requests.length, prior)
-    if (count > 500) {
-      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
-      assert.equal(await button('Recalculate once').count(), 0)
-      await checkCells(id, staleDashboard)
-      assert.equal(requests.length, prior)
-      assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
-      console.log('Verified review limit', id)
-      continue
-    }
     const review = await macroBar.innerText()
     const scope = filtered ? count + ' of ' + size + ' data rows on Data'
       : 'all ' + size + ' data rows of Orders on Data. No filter is applied.'
     assert.ok(review.includes(scope) && review.includes("Edited inputs: 'Data'!B2") &&
       review.includes(3 * count + ' visible calculated cells') && review.includes('No VBA source is sent'), review)
-    assert.ok(review.includes('2048 additional references'), review)
-    if (size === 1000) assert.ok(review.includes("500 visible cells out of 2,000 in 'Data'!G2:H1001"), review)
+    assert.ok(review.includes('6144 additional references'), review)
+    if (size === 1000) assert.ok(review.includes((2 * count).toLocaleString('en-US') + " visible cells out of 2,000 in 'Data'!G2:H1001"), review)
     const before = (await observedView()).seq
     const start = performance.now()
     await button('Recalculate once').click()
@@ -756,7 +762,7 @@ try {
       console.log('Verified', id, elapsedMs, 'ms')
       continue
     }
-    scaleEvidence.push(evidence)
+    if (size !== 1000 || count !== 1000) scaleEvidence.push(evidence)
     await button('Clear filter').click()
     await menu.waitFor()
     await checkCells(id, staleDashboard)

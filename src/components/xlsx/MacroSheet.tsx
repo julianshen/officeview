@@ -295,7 +295,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {!!chain.calculations.length && <p>Visible rows use {addressList(chain.calculations)}.</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}.
-            {' '}Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range{chain.largeSubtotals.length ? ' after excluding hidden rows from calculated table fields' : ''}.</p>}
+            {' '}Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.
+            {chain.largeSubtotals.length > 0 && ' A SUBTOTAL of two verified calculated columns can include up to 2,000 visible cells.'}</p>}
           {chain.largeSubtotals.map(({ range, included, total }) => <p key={range}>SUBTOTAL uses {included.toLocaleString('en-US')} visible cells
             {' '}out of {total.toLocaleString('en-US')} in {addressList([range])}.</p>)}
           {!!chain.subtotalGroups.length && <div>Each range counts separately, including overlaps.

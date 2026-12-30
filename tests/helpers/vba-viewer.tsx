@@ -198,11 +198,12 @@ const orderCounts = buildVbaCase({
     'End Sub',
   ].join('\r\n'),
 })
+const allRowInvoices = [...largeInvoices, [1001,250]] as const
 const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders', 'invoice-orders',
   ...browserInvoices.map(scale => 'invoice-' + scale.join('-')),
-  ...largeInvoices.map(([size]) => 'invoice-all-' + size)]
+  ...allRowInvoices.map(([size]) => 'invoice-all-' + size)]
 void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true), invoiceOrders(),
-  ...browserInvoices.map(scale => invoiceOrders(scale)), ...largeInvoices.map(scale => invoiceOrders(scale, false))]).then(async files => {
+  ...browserInvoices.map(scale => invoiceOrders(scale)), ...allRowInvoices.map(scale => invoiceOrders(scale, false))]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

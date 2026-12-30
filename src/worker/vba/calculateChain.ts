@@ -6,10 +6,10 @@ import { Program } from './program'
 import { worksheetRound } from './rounding'
 import { Kind, type Scalars } from './scalars'
 import type { Syntax } from './syntax'
-import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, TABLE_BATCH, rowLimits, CHAIN, chainLimits, ChainOp, DEPENDENT, isLookupText, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
+import { aggregateKinds, aggregateRange, aggregateValueRange, BATCH, TABLE_BATCH, rowLimits, CHAIN, chainLimits, ChainOp, DEPENDENT, fitsSummaryRange, isLookupText, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, summaryKinds, subtotalKind, parseCriterion, roundingKinds, validAggregateArity, type Wire } from './wire'
 
-// Chain runs have no Excel adapter. Reuse part of its cell band for up to
-// 12,288 string handles, above all call frames and below collections (52,000).
+// Only dashboard operations can carry text. Allocate handles densely so
+// even a key after 16,384 table operations stays below collections (52,000).
 const TEXT_BASE = 35000
 
 // Calculate only a host-approved formula closure. No addresses, workbook
@@ -64,6 +64,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       return literals[end - size + offset]
     },
   })
+  let textCount = 0
   let n = 0, calls = 0, udfCalls = 0, unclaimed = 0
   // Bind every call and check the complete postfix stream before evaluating.
   for (let cell = 0; cell < count; cell++) {
@@ -92,7 +93,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       if (!length || length > dashboardCapacity - (n - rowOps)) s.fail('Limit', 'chain operations')
     }
     ends[cell] = n + length
-    let depth = 0
+    let depth = 0, largeRanges = 0
     for (; n < ends[cell]; n++) {
       s.spend(0)
       const op = replay < 0 ? input.uint() : code[replay++]
@@ -109,7 +110,8 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       } else if (op === ChainOp.LookupText) {
         const text = input.text(255)
         if (!isLookupText(text)) s.fail('Unsupported', 'lookup text')
-        values.string(TEXT_BASE + n, text, 0)
+        arg[n] = TEXT_BASE + textCount++
+        values.string(arg[n], text, 0)
       } else if (op === ChainOp.Number) {
         const value = input.value()
         if (typeof value !== 'number') return s.fail('Unsupported', 'chain input')
@@ -124,14 +126,17 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       } else if (op === ChainOp.Range) {
         const height = input.uint(), width = input.uint()
         if (!height || !width) s.fail('Unsupported', 'range dimensions')
-        if (height > chainLimits.rangeCells || width > Math.floor(chainLimits.rangeCells / height))
+        if (!fitsSummaryRange(height, width, table))
           s.fail('Limit', 'range elements')
         const area = height * width
+        const large = area > chainLimits.rangeCells
+        if (large) largeRanges++
         if (area > depth) s.fail('Unsupported', 'chain operands')
         // Only exact cell inputs may be packed, never arbitrary expressions
         // or other ranges. Do not permit packing across cell boundaries.
         for (let i = n - area; i < n; i++) {
           s.spend(0)
+          if (large && (code[i] !== ChainOp.Ref || !columns[arg[i]])) s.fail('Limit', 'range elements')
           if (code[i] === ChainOp.LookupText) arg[n]++ // count text cells, never a numeric UDF range
           else if (code[i] === ChainOp.Ignored) proc[n]++
           else if (code[i] !== ChainOp.Number && code[i] !== ChainOp.Ref) s.fail('Unsupported', 'range input')
@@ -189,6 +194,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
           const tag = ranges[depth + a]
           if (tag <= 0 || arg[tag] || rows[tag] !== rows[ranges[depth]] ||
               (op === ChainOp.Subtotal && cols[tag] !== 1)) s.fail('Unsupported', 'subtotal operands')
+          if (rows[tag] * cols[tag] > chainLimits.rangeCells) largeRanges--
           // Even the last column of a later range must be free of
           // subtotal dependencies before evaluation can start.
           for (let i = tag - rows[tag] * cols[tag]; i < tag; i++) {
@@ -285,7 +291,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
           } else {
             if (tag > 0) s.fail('Unsupported', 'aggregate operands')
             const end = ranges[depth + i - 1]
-            const test = tag < 0 ? parseCriterion(values.text(TEXT_BASE - tag - 1, 0)) : { value: 0 }
+            const test = tag < 0 ? parseCriterion(values.text(arg[-tag - 1], 0)) : { value: 0 }
             if (!test) return s.fail('Unsupported', 'aggregate criterion')
             if (arg[end] !== (typeof test.value === 'string' ? rows[end] * cols[end] : 0))
               s.fail('Unsupported', 'aggregate type')
@@ -318,6 +324,9 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
       }
       ranges[depth++] = op === ChainOp.Range ? n : op === ChainOp.LookupText ? -n - 1 : 0
     }
+    // A pack is consumed once. Larger pairs must all have reached
+    // SUBTOTAL, even when a later operation produces a scalar result.
+    if (largeRanges) s.fail('Limit', 'range elements')
     // Only Summary and Subtotal can consume ignored cells. Each contiguous input
     // belongs to at most one pack and each pack is popped exactly once.
     // Ref addresses numeric formula results only, never the input stream.
@@ -342,11 +351,11 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
   }
   function element(end: number, offset: number) {
     const index = end - rows[end] * cols[end] + offset
-    return code[index] === ChainOp.LookupText ? values.text(TEXT_BASE + index, 0) : literals[index]
+    return code[index] === ChainOp.LookupText ? values.text(arg[index], 0) : literals[index]
   }
   function scalar(index: number) {
     const tag = ranges[index]
-    return tag < 0 ? values.text(TEXT_BASE - tag - 1, 0) : stack[index]
+    return tag < 0 ? values.text(arg[-tag - 1], 0) : stack[index]
   }
   let pc = 0
   for (let cell = 0; cell < count; cell++) {
@@ -377,7 +386,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
           i => rows[ranges[first + i]], i => cols[ranges[first + i]], (i, j) => {
             const end = ranges[first + i], index = end - rows[end] * cols[end] + j
             return code[index] === ChainOp.Ignored ? undefined : literals[index]
-          })
+          }, table && op === ChainOp.Subtotal)
         top = first + 1
       } else if (op === ChainOp.SumProduct) {
         const argc = arg[pc], first = top - argc

@@ -8,6 +8,7 @@ import {
   aggregateValueRange,
   chainLimits,
   filterLimits,
+  fitsSummaryRange,
   rowLimits,
   isLookupText,
   isRangeName,
@@ -805,7 +806,7 @@ export function planChain(
       const height = filter.bottom - filter.top
       visibleRows ??= Array.from({ length: height }, (_, i) => filter.top + 1 + i).filter(r => !hidden.has(r))
       const visible = visibleRows
-      if (visible.length * widest > chainLimits.rangeCells) limit('range cells')
+      if (!fitsSummaryRange(visible.length, widest, !!additional.length)) limit('range cells')
       const compact = additional.length && visible.length && rects.every(({ targetSheet, c0, c1 }) => {
         for (let col = c0; col <= c1; col++) {
           if (!visibleColumns.has(col) && !readCell({sheet: targetSheet, row: visible[0], col})?.column) return false
@@ -814,7 +815,7 @@ export function planChain(
       })
       if (filter.allRows && !compact) unsupported('calculated subtotal')
       const packed = compact ? visible.length : height
-      if (packed * widest > chainLimits.rangeCells) limit('range cells')
+      if (!fitsSummaryRange(packed, widest, !!compact)) limit('range cells')
       for (const { targetSheet, r0, r1, c0, c1 } of rects) {
         const size = packed * (c1 - c0 + 1)
         // Only compact SUBTOTAL inputs are guaranteed to be references
@@ -849,7 +850,7 @@ export function planChain(
           }
         }
         pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
-          last: { sheet: targetSheet, row: r1, col: c1 }, ...(packed < height ? { visibleRows: packed } : {}) })
+          last: { sheet: targetSheet, row: r1, col: c1 }, ...(packed < height || size > chainLimits.rangeCells ? { visibleRows: packed } : {}) })
       }
       pushOp(ops, widest > 1 || argc > 1 ? { kind: 'subtotal', code, argc } : { kind: 'subtotal', code })
     }
