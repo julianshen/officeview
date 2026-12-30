@@ -1,7 +1,8 @@
+import { readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { bundleImports, codeOf, coreBundleProblems, coreEntryTarget, uiBundleProblems } from '../scripts/build-package'
+import { bundleImports, bundleLanguages, codeOf, coreBundleProblems, coreEntryTarget, LANGUAGE_IMPORTS, LANGUAGES, languageTarget, uiBundleProblems } from '../scripts/build-package'
 
 const src = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'src')
 
@@ -18,6 +19,7 @@ const GOOD = [
   marker('ui/OfficeAssistant.tsx'),
   'import { useRef } from "react";',
   'import { jsx, jsxs } from "react/jsx-runtime";',
+  ...LANGUAGE_IMPORTS.map((path) => `var load${LANGUAGE_IMPORTS.indexOf(path)} = async () => (await import("${path}")).default;`),
   'function OfficeAssistant() { return jsx("div", {}); }',
   'export { OfficeAssistant, createDocumentTools };',
 ].join('\n')
@@ -33,6 +35,9 @@ describe('uiBundleProblems', () => {
   it.each([
     ['a side-effect import', 'import "x";', /for its side effects/],
     ['a dynamic import', 'const later = () => import("x");', /dynamically/],
+    ['a language that is not published', 'const later = () => import("./locales/fr.js");', /dynamically/],
+    ['a language loaded by a built path', 'const later = (tag) => import(`./locales/${tag}.js`);', /dynamically/],
+    ['a bundled language', marker('ui/i18n/locales/de.ts'), /loaded on demand/],
     ['a re-export', 'export * from "react";', /re-exports/],
     ['the development JSX runtime', 'jsxDEV("div", {});', /development JSX runtime/],
     ['a defined engine function', 'function createRun() {}', /defines createRun/],
@@ -78,6 +83,23 @@ describe('uiBundleProblems', () => {
       'var e = 4 / 2 / 1;',
     ]
     expect(uiBundleProblems(withLine(lines.join('\n')))).toEqual([])
+  })
+})
+
+describe('language files', () => {
+  it('are the published languages', () => {
+    expect(readdirSync(join(src, 'ui/i18n/locales')).sort()).toEqual(LANGUAGES.map((tag) => `${tag}.ts`).sort())
+    expect(bundleLanguages(GOOD)).toEqual(LANGUAGE_IMPORTS)
+  })
+
+  it('each have to be loaded', () => {
+    expect(uiBundleProblems(GOOD.replace('./locales/ko.js', './locales/de.js')).join()).toMatch(/does not load \.\/locales\/ko\.js/)
+  })
+
+  it('are resolved only from the language folder', () => {
+    expect(languageTarget('./locales/de', join(src, 'ui/i18n/load.ts'))).toBe('./locales/de.js')
+    expect(languageTarget('./locales/fr', join(src, 'ui/i18n/load.ts'))).toBeUndefined()
+    expect(languageTarget('./locales/de', join(src, 'ui/session.ts'))).toBeUndefined()
   })
 })
 

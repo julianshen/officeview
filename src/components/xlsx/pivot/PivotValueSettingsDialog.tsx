@@ -7,15 +7,19 @@ import { PIVOT_FUNCTION_NAMES } from '../../../xlsx/pivots/session/functionNames
 import { fieldLabelCls } from '../ConditionEditor'
 import { buttonCls, dialogBackdropCls, dialogFooterCls, dialogPanelCls, dialogTitleCls, errorAlertCls, inputCls, menuItemCls, radioCls, sectionLabelCls, selectCls, tabCls } from '../../ui/kit'
 import { useRovingFocus } from '../../ui/menu'
+import type { SheetNotice } from '../sheetWords'
+import { pivotError, pivotNotice, pivotPlain } from './pivotWords'
+import { usePivotText } from './usePivotText'
 
 type SettingsTab = 'summary' | 'showAs'
-const TABS: ReadonlyArray<readonly [SettingsTab, string]> = [['summary', 'Summarize Values By'], ['showAs', 'Show Values As']]
+const TABS = [['summary', 'pivot.summarize'], ['showAs', 'pivot.showAs']] as const satisfies readonly (readonly [SettingsTab, string])[]
 const FIELD_CLS = fieldLabelCls
 const ERROR_CLS = `${errorAlertCls} ov:m-0`
 /** The read-only Source Name: the kit input on the hover fill in place of the field fill (ruling S3-R1). */
 const SOURCE_NAME_CLS = inputCls.replace('ov:bg-field', 'ov:bg-hover')
 
 // Built-in number-format presets offered in Value Field Settings (Ruling S4-I):
+/** A format code names itself; the formats with a name of their own take it from the messages (`FORMAT_NAMES`). */
 export const PIVOT_VALUE_NUMFMT_PRESETS: ReadonlyArray<{ readonly numFmtId: number; readonly label: string; readonly sample: string }> = [
   { numFmtId: 0, label: 'General', sample: '1234.5' },
   { numFmtId: 1, label: '0', sample: '1235' },
@@ -33,6 +37,7 @@ export const PIVOT_VALUE_NUMFMT_PRESETS: ReadonlyArray<{ readonly numFmtId: numb
   { numFmtId: 44, label: 'Accounting', sample: '$ 1,234.50' },
   { numFmtId: 49, label: 'Text (@)', sample: '1234.5' },
 ]
+const FORMAT_NAMES = new Map([[0, 'pivot.formatGeneral'], [44, 'pivot.formatAccounting'], [49, 'pivot.formatText']] as const)
 
 export interface PivotValueSettingsDialogProps {
   model: PivotMenuModel
@@ -41,37 +46,37 @@ export interface PivotValueSettingsDialogProps {
   onClose: () => void
 }
 
-const FUNCTIONS: Array<{ fn: PivotDataFunction; label: string }> = [
-  { fn: 'sum', label: 'Sum' },
-  { fn: 'count', label: 'Count' },
-  { fn: 'average', label: 'Average' },
-  { fn: 'max', label: 'Max' },
-  { fn: 'min', label: 'Min' },
-  { fn: 'product', label: 'Product' },
-  { fn: 'countNums', label: 'Count Numbers' },
-  { fn: 'stdDev', label: 'StdDev' },
-  { fn: 'stdDevp', label: 'StdDevp' },
-  { fn: 'var', label: 'Var' },
-  { fn: 'varp', label: 'Varp' },
-]
+const FUNCTIONS = [
+  { fn: 'sum', text: 'pivot.fnSum' },
+  { fn: 'count', text: 'pivot.fnCount' },
+  { fn: 'average', text: 'pivot.fnAverage' },
+  { fn: 'max', text: 'pivot.fnMax' },
+  { fn: 'min', text: 'pivot.fnMin' },
+  { fn: 'product', text: 'pivot.fnProduct' },
+  { fn: 'countNums', text: 'pivot.fnCountNums' },
+  { fn: 'stdDev', text: 'pivot.fnStdDev' },
+  { fn: 'stdDevp', text: 'pivot.fnStdDevp' },
+  { fn: 'var', text: 'pivot.fnVar' },
+  { fn: 'varp', text: 'pivot.fnVarp' },
+] as const satisfies readonly { fn: PivotDataFunction; text: string }[]
 
-const SHOW_AS_MODES: Array<{ mode: PivotValueShowAs; label: string }> = [
-  { mode: 'normal', label: 'No Calculation' },
-  { mode: 'difference', label: 'Difference From' },
-  { mode: 'percent', label: '% Of' },
-  { mode: 'percentDiff', label: '% Difference From' },
-  { mode: 'runTotal', label: 'Running Total In' },
-  { mode: 'percentOfRow', label: '% of Row Total' },
-  { mode: 'percentOfCol', label: '% of Column Total' },
-  { mode: 'percentOfTotal', label: '% of Grand Total' },
-  { mode: 'index', label: 'Index' },
-  { mode: 'percentOfParent', label: '% of Parent Total' },
-  { mode: 'percentOfParentRow', label: '% of Parent Row Total' },
-  { mode: 'percentOfParentCol', label: '% of Parent Column Total' },
-  { mode: 'percentOfRunningTotal', label: '% Running Total In' },
-  { mode: 'rankAscending', label: 'Rank Smallest to Largest' },
-  { mode: 'rankDescending', label: 'Rank Largest to Smallest' },
-]
+const SHOW_AS_MODES = [
+  { mode: 'normal', text: 'pivot.asNormal' },
+  { mode: 'difference', text: 'pivot.asDifference' },
+  { mode: 'percent', text: 'pivot.asPercent' },
+  { mode: 'percentDiff', text: 'pivot.asPercentDiff' },
+  { mode: 'runTotal', text: 'pivot.asRunTotal' },
+  { mode: 'percentOfRow', text: 'pivot.asOfRow' },
+  { mode: 'percentOfCol', text: 'pivot.asOfCol' },
+  { mode: 'percentOfTotal', text: 'pivot.asOfTotal' },
+  { mode: 'index', text: 'pivot.asIndex' },
+  { mode: 'percentOfParent', text: 'pivot.asOfParent' },
+  { mode: 'percentOfParentRow', text: 'pivot.asOfParentRow' },
+  { mode: 'percentOfParentCol', text: 'pivot.asOfParentCol' },
+  { mode: 'percentOfRunningTotal', text: 'pivot.asRunPercent' },
+  { mode: 'rankAscending', text: 'pivot.asRankAsc' },
+  { mode: 'rankDescending', text: 'pivot.asRankDesc' },
+] as const satisfies readonly { mode: PivotValueShowAs; text: string }[]
 
 export const requiresBaseField = (mode: PivotValueShowAs): boolean =>
   ['percentOfParent', 'difference', 'percent', 'percentDiff', 'runTotal', 'percentOfRunningTotal', 'rankAscending', 'rankDescending'].includes(mode)
@@ -124,6 +129,7 @@ export function defaultCaptionFor(model: PivotMenuModel, _currentName: string, f
 }
 
 export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }: PivotValueSettingsDialogProps): ReactElement {
+  const { t, s, tag, said } = usePivotText()
   const root = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
 
@@ -185,7 +191,7 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
   const [numFmtId, setNumFmtId] = useState<string>(
     currentData?.numFmtId !== undefined ? String(currentData.numFmtId) : ''
   )
-  const [error, setError] = useState('')
+  const [error, setError] = useState<SheetNotice | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -225,17 +231,17 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
 
   const apply = async () => {
     try {
-      setError('')
+      setError(null)
       const trimmed = customName.trim()
       const canOmitName = isZhTw && !nameTouched
       if (!canOmitName && !trimmed) {
-        setError('The custom name cannot be blank.')
+        setError(pivotPlain('pivot.noName'))
         return
       }
       if (!canOmitName) {
         const otherNames = model.data.filter((_, i) => i !== dataIndex).map(d => d.name).filter(Boolean)
         if (otherNames.some(n => n.toLowerCase() === trimmed.toLowerCase())) {
-          setError(`A data field named "${trimmed}" already exists.`)
+          setError(pivotNotice(`A data field named "${trimmed}" already exists.`))
           return
         }
       }
@@ -258,10 +264,10 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
       if (success) {
         onClose()
       } else {
-        setError('The value field settings could not be applied.')
+        setError(pivotPlain('pivot.settingsFailed'))
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Check the value field settings.')
+      setError(pivotError(cause, 'pivot.badSettings'))
     } finally {
       setBusy(false)
     }
@@ -277,6 +283,7 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
       aria-modal="true"
       aria-labelledby="pivot-value-settings-title"
       data-officeview-ui="pivot-value-settings-dialog"
+      lang={tag}
       onKeyDown={onKeyDown}
       onPointerDown={event => event.stopPropagation()}
       className={dialogBackdropCls}
@@ -284,17 +291,17 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
       <section className={dialogPanelCls}>
         {/* The panel scrolls; the column is an inner box, so the sticky footer meets the panel's bottom edge. */}
         <div className="ov:flex ov:flex-col ov:gap-3">
-          <h2 id="pivot-value-settings-title" className={dialogTitleCls}>Value Field Settings</h2>
+          <h2 id="pivot-value-settings-title" className={dialogTitleCls}>{t('pivot.valueTitle')}</h2>
 
           <label className={FIELD_CLS}>
-            Source Name
+            {t('pivot.sourceName')}
             <input type="text" readOnly disabled value={sourceFieldMeta?.name ?? ''} className={SOURCE_NAME_CLS} />
           </label>
 
           <label className={FIELD_CLS}>
-            Custom Name
+            {t('pivot.customName')}
             <input
-              aria-label="Custom Name"
+              aria-label={t('pivot.customName')}
               type="text"
               value={customName}
               onChange={event => {
@@ -305,7 +312,7 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
             />
           </label>
 
-          <div ref={tablist} role="tablist" aria-label="Settings tabs" onKeyDown={onTabsKeyDown} className="ov:flex ov:gap-1 ov:border-b ov:border-border">
+          <div ref={tablist} role="tablist" aria-label={t('pivot.settingsTabs')} onKeyDown={onTabsKeyDown} className="ov:flex ov:gap-1 ov:border-b ov:border-border">
             {TABS.map(([id, title]) => (
               <button
                 key={id}
@@ -317,15 +324,15 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
                 onClick={() => setActiveTab(id)}
                 className={tabCls(activeTab === id)}
               >
-                {title}
+                {t(title)}
               </button>
             ))}
           </div>
 
           {activeTab === 'summary' && (
-            <div role="tabpanel" aria-label="Summarize Values By">
+            <div role="tabpanel" aria-label={t('pivot.summarize')}>
               <fieldset className="ov:m-0 ov:p-0 ov:border-0 ov:min-w-0 ov:flex ov:flex-col">
-                <legend className={sectionLabelCls}>Summarize value field by</legend>
+                <legend className={sectionLabelCls}>{t('pivot.summarizeBy')}</legend>
                 <div className="ov:max-h-(--ov-menu-list-height) ov:overflow-y-auto ov:rounded-control ov:border ov:border-border ov:p-1">
                   {allowedFunctions.map(item => (
                     <label key={item.fn} className={menuItemCls}>
@@ -337,7 +344,7 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
                         onChange={() => onSelectFunction(item.fn)}
                         className={radioCls}
                       />
-                      {item.label}
+                      {t(item.text)}
                     </label>
                   ))}
                 </div>
@@ -346,32 +353,32 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
           )}
 
           {activeTab === 'showAs' && (
-            <div role="tabpanel" aria-label="Show Values As" className="ov:flex ov:flex-col ov:gap-3">
+            <div role="tabpanel" aria-label={t('pivot.showAs')} className="ov:flex ov:flex-col ov:gap-3">
               <label className={FIELD_CLS}>
-                Show values as
+                {t('pivot.showValuesAs')}
                 <select
-                  aria-label="Show values as"
+                  aria-label={t('pivot.showValuesAs')}
                   value={showAs}
                   onChange={event => setShowAs(event.target.value as PivotValueShowAs)}
                   className={selectCls}
                 >
                   {allowedShowAs.map(item => (
-                    <option key={item.mode} value={item.mode}>{item.label}</option>
+                    <option key={item.mode} value={item.mode}>{t(item.text)}</option>
                   ))}
                 </select>
               </label>
 
               {requiresBaseField(showAs) && (
                 <label className={FIELD_CLS}>
-                  Base field
+                  {t('pivot.baseField')}
                   <select
-                    aria-label="Base field"
+                    aria-label={t('pivot.baseField')}
                     value={baseField}
                     onChange={event => setBaseField(Number(event.target.value))}
                     className={selectCls}
                   >
                     {availableBaseFields.map(field => (
-                      <option key={field.index} value={field.index}>{field.name}</option>
+                      <option key={field.index} lang={tag && ''} value={field.index}>{field.name}</option>
                     ))}
                   </select>
                 </label>
@@ -379,17 +386,17 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
 
               {requiresBaseItem(showAs) && (
                 <div className={FIELD_CLS}>
-                  <label htmlFor="ov-pivot-base-item-search">Search base items</label>
+                  <label htmlFor="ov-pivot-base-item-search">{t('pivot.searchBase')}</label>
                   <input
                     id="ov-pivot-base-item-search"
-                    aria-label="Search base items"
+                    aria-label={t('pivot.searchBase')}
                     type="search"
                     value={baseItemSearch}
                     onChange={event => setBaseItemSearch(event.target.value)}
                     className={inputCls}
                   />
                   <select
-                    aria-label="Base item"
+                    aria-label={t('pivot.baseItem')}
                     value={baseItem}
                     onChange={event => setBaseItem(Number(event.target.value))}
                     onKeyDown={event => {
@@ -403,10 +410,10 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
                     }}
                     className={selectCls}
                   >
-                    <option value={1048828}>(previous)</option>
-                    <option value={1048829}>(next)</option>
+                    <option value={1048828}>{t('pivot.previous')}</option>
+                    <option value={1048829}>{t('pivot.next')}</option>
                     {baseItemChoices.map(item => (
-                      <option key={item.index} value={item.index}>{item.label || '(blank)'}</option>
+                      <option key={item.index} lang={item.label ? tag && '' : undefined} value={item.index}>{item.label || t('pivot.blank')}</option>
                     ))}
                   </select>
                 </div>
@@ -415,35 +422,36 @@ export function PivotValueSettingsDialog({ model, dataIndex, onApply, onClose }:
           )}
 
           <label className={FIELD_CLS}>
-            Number Format
+            {t('pivot.numberFormat')}
             <select
-              aria-label="Number Format"
+              aria-label={t('pivot.numberFormat')}
               value={numFmtId}
               onChange={event => setNumFmtId(event.target.value)}
               className={selectCls}
             >
-              <option value="">Default (none)</option>
-              {PIVOT_VALUE_NUMFMT_PRESETS.map(preset => (
-                <option key={preset.numFmtId} value={preset.numFmtId}>
-                  {preset.label} ({preset.sample})
+              <option value="">{t('pivot.noFormat')}</option>
+              {PIVOT_VALUE_NUMFMT_PRESETS.map(preset => {
+                const named = FORMAT_NAMES.get(preset.numFmtId as 0)
+                return <option key={preset.numFmtId} value={preset.numFmtId}>
+                  {named ? t(named) : preset.label} ({preset.sample})
                 </option>
-              ))}
+              })}
               {currentData?.numFmtId !== undefined && currentData.numFmtId >= 164 && (
                 <option value={currentData.numFmtId}>
-                  Saved custom format (#{currentData.numFmtId})
+                  {t('pivot.savedFormat', { id: currentData.numFmtId })}
                 </option>
               )}
             </select>
           </label>
 
-          {error && <p role="alert" className={ERROR_CLS}>{error}</p>}
+          {error && <p role="alert" className={ERROR_CLS}>{said(error)}</p>}
 
           <div className={dialogFooterCls}>
             <button type="button" className={buttonCls('outline')} onClick={onClose}>
-              Cancel
+              {s('sheet.cancel')}
             </button>
             <button type="button" className={buttonCls('default')} disabled={busy} onClick={() => void apply()}>
-              OK
+              {s('sheet.ok')}
             </button>
           </div>
         </div>

@@ -3,11 +3,13 @@ import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 
 import type { OfficeViewerHandle } from 'officeview'
 import type { DocumentToolsLimits } from '../types'
 import { keepClear } from './clearance'
+import { useAssistantWords, useWords, WordsContext, type Follow } from './i18n/react'
+import type { AssistantMessages } from './i18n/types'
 import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
 import { createAssistantSession, type AssistantSession, type InShow, type SlideshowPrompt } from './session'
 import { ShowCallout } from './ShowCallout'
-import { DOCUMENT_CHANGED_TEXT, STOPPED_TEXT, StepLine } from './StepLine'
+import { DOCUMENT_CHANGED_TEXT, noticeText, STOPPED_TEXT, StepLine } from './StepLine'
 import { useAssistantStyles, useClientLayoutEffect } from './styles'
 import type { Agent, SessionMessage } from './types'
 
@@ -29,7 +31,17 @@ export interface OfficeAssistantProps {
   accent?: string
   /** The colour for `accent="custom"`, as `#RRGGBB`. */
   customAccent?: string
+  /**
+   * The language of the assistant's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN', 'zh-TW', 'zh-HK',
+   * 'ja', 'ko', 'de' or 'es', or a tag near one of them. Without it, the language of the viewer the assistant is in,
+   * else of the viewer beside it. The agent's replies and what the tools give the model are not translated.
+   */
+  locale?: string
+  /** The host's own text for some messages, by id, used before the language's. Keep the object the same between renders (`useMemo`). */
+  messages?: Partial<AssistantMessages>
+  /** The heading. Default: "Assistant", in the assistant's language. */
   title?: string
+  /** The input's placeholder. Default: "Ask about this document", in the assistant's language. */
   placeholder?: string
   /** Passed to the tools; compared by value. */
   limits?: Partial<DocumentToolsLimits>
@@ -148,12 +160,23 @@ function useInheritedAccent(node: { readonly current: Element | null }, own: str
   return useMemo(() => (own === undefined ? accent : { key: own, ...(own === 'custom' && ownCustom ? { style: { '--ov-accent': ownCustom } } : {}) }), [own, ownCustom, accent])
 }
 
+/** Follows the language of the viewer: an element with `data-ov-instance`, so a themed container around both is passed over. */
+function useViewerLanguage(node: { readonly current: Element | null }): Follow {
+  return useCallback((read) => {
+    const el = node.current
+    return el ? follow(el, 'data-ov-instance', ['data-ov-locale'], (host) => read(host ? (host.getAttribute('data-ov-locale') ?? undefined) : null)) : undefined
+  }, [node])
+}
+
 function Message({ message }: { message: SessionMessage }) {
-  if (message.role === 'user') return <div className="ov-assistant-user">{message.text}</div>
+  const { t, tag } = useWords()
+  // What the reader and the agent wrote can be in any language.
+  const unknown = tag && ''
+  if (message.role === 'user') return <div className="ov-assistant-user" lang={unknown}>{message.text}</div>
   if (message.role === 'event') {
     return (
       <div className="ov-assistant-divider">
-        <span>{DOCUMENT_CHANGED_TEXT}</span>
+        <span>{t('ui.documentChanged')}</span>
       </div>
     )
   }
@@ -161,15 +184,15 @@ function Message({ message }: { message: SessionMessage }) {
     <div className="ov-assistant-reply" data-status={message.status}>
       {message.parts.map((part, index) =>
         part.type === 'text' ? (
-          <p key={index} className="ov-assistant-text">
+          <p key={index} className="ov-assistant-text" lang={unknown}>
             {part.text}
           </p>
         ) : (
           <StepLine key={index} part={part} />
         ),
       )}
-      {message.notice !== undefined ? <p className="ov-assistant-notice">{message.notice}</p> : null}
-      {message.status === 'stopped' ? <p className="ov-assistant-notice">{STOPPED_TEXT}</p> : null}
+      {message.notice !== undefined ? <p className="ov-assistant-notice">{noticeText(t, message.notice)}</p> : null}
+      {message.status === 'stopped' ? <p className="ov-assistant-notice">{t('ui.stopped')}</p> : null}
     </div>
   )
 }
@@ -184,6 +207,7 @@ interface PromptProps {
 }
 
 function Prompt({ prompt, onStart, onStartFailed, onFocusChange }: PromptProps) {
+  const { t } = useWords()
   const start = () => {
     onStart()
     void prompt.start().then((opened) => {
@@ -195,12 +219,12 @@ function Prompt({ prompt, onStart, onStartFailed, onFocusChange }: PromptProps) 
   }
   return (
     <div className="ov-assistant-prompt" onFocus={() => onFocusChange(true)} onBlur={blur}>
-      <p className="ov-assistant-prompt-text">{prompt.slide > 1 ? `Start the slideshow at slide ${prompt.slide}?` : 'Start the slideshow?'}</p>
+      <p className="ov-assistant-prompt-text">{prompt.slide > 1 ? t('ui.askStartAt', { n: prompt.slide }) : t('ui.askStart')}</p>
       <button type="button" className="ov-assistant-button" data-variant="primary" onClick={start}>
-        Start slideshow
+        {t('ui.start')}
       </button>
       <button type="button" className="ov-assistant-button" onClick={() => prompt.dismiss()}>
-        Not now
+        {t('ui.notNow')}
       </button>
     </div>
   )
@@ -208,7 +232,7 @@ function Prompt({ prompt, onStart, onStartFailed, onFocusChange }: PromptProps) 
 
 /** The assistant beside the viewer: a pencil that opens a chat popover, or a docked panel. */
 export function OfficeAssistant(props: OfficeAssistantProps) {
-  const { viewer, agent, placement = 'floating', theme, title = 'Assistant', placeholder = 'Ask about this document', limits, onError, open, onOpenChange, className } = props
+  const { viewer, agent, placement = 'floating', theme, locale, limits, onError, open, onOpenChange, className } = props
 
   const agentRef = useRef(agent)
   const onErrorRef = useRef(onError)
@@ -247,6 +271,10 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   useAssistantStyles(rootRef)
   const themeValue = useInheritedTheme(rootRef, theme) ?? 'system'
   const accent = useInheritedAccent(rootRef, props.accent, props.customAccent)
+  const words = useAssistantWords(locale, props.messages, useViewerLanguage(rootRef))
+  const { t, tag } = words
+  const title = props.title ?? t('ui.title')
+  const placeholder = props.placeholder ?? t('ui.placeholder')
 
   const floating = placement === 'floating'
   const [ownOpen, setOwnOpen] = useState(false)
@@ -349,17 +377,17 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const body: ReactNode = (
     <>
       <div className="ov-assistant-header">
-        {floating ? null : <Pencil state={pencil} size={32} />}
-        <h2 id={titleId} className="ov-assistant-title">
+        {floating ? null : <Pencil state={pencil} size={32} label={t(`pencil.${pencil}`)} />}
+        <h2 id={titleId} className="ov-assistant-title" lang={tag && props.title !== undefined ? '' : undefined}>
           {title}
         </h2>
         {floating ? (
-          <button type="button" className="ov-assistant-button" data-variant="ghost" aria-label="Close" onClick={close}>
+          <button type="button" className="ov-assistant-button" data-variant="ghost" aria-label={t('ui.close')} onClick={close}>
             ×
           </button>
         ) : null}
       </div>
-      <div ref={logRef} className="ov-assistant-log" role="log" aria-live="polite" aria-label="Conversation" onScroll={onLogScroll}>
+      <div ref={logRef} className="ov-assistant-log" role="log" aria-live="polite" aria-label={t('ui.conversation')} onScroll={onLogScroll}>
         {messages.map((message, index) => (
           <Message key={index} message={message} />
         ))}
@@ -387,7 +415,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
           rows={2}
           value={draft}
           placeholder={placeholder}
-          aria-label={`Message to ${title}`}
+          aria-label={t('ui.messageTo', { title })}
           onChange={(event) => {
             setDraft(event.target.value)
             session?.setTyping(event.target.value.length > 0)
@@ -402,7 +430,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
           data-variant={running ? undefined : 'primary'}
           onClick={running ? () => session?.stop() : submit}
         >
-          {running ? 'Stop' : 'Send'}
+          {running ? t('ui.stop') : t('ui.send')}
         </button>
       </div>
     </>
@@ -417,6 +445,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
         pencil={pencil}
         running={running}
         title={title}
+        titleLang={tag && props.title !== undefined ? '' : undefined}
         placeholder={placeholder}
         theme={themeValue}
         accent={accent}
@@ -426,7 +455,8 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
   const rootClass = ['ov-assistant', 'ov-assistant-root', floating ? 'ov-assistant-floating' : 'ov-assistant-docked', className].filter(Boolean).join(' ')
 
   return (
-    <div ref={rootRef} className={rootClass} data-ov-theme-root="" data-ov-theme={themeValue} data-ov-accent={accent.key} style={accent.style} onKeyDown={onRootKeyDown}>
+    <WordsContext.Provider value={words}>
+    <div ref={rootRef} className={rootClass} lang={tag} data-ov-locale={tag} data-ov-theme-root="" data-ov-theme={themeValue} data-ov-accent={accent.key} style={accent.style} onKeyDown={onRootKeyDown}>
       {callout}
       {floating ? (
         showLayer ? null : (
@@ -439,7 +469,7 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
             aria-controls={shown ? panelId : undefined}
             onClick={() => setOpen(!shown)}
           >
-            <Pencil state={pencil} />
+            <Pencil state={pencil} label={t(`pencil.${pencil}`)} />
           </button>
           {shown ? (
             <div ref={keepPopover} id={panelId} role="dialog" aria-labelledby={titleId} className="ov-assistant-popover">
@@ -455,5 +485,6 @@ export function OfficeAssistant(props: OfficeAssistantProps) {
         </section>
       )}
     </div>
+    </WordsContext.Provider>
   )
 }

@@ -60,8 +60,8 @@ const SAME: Record<string, string[]> = {
   'zh-CN': ['sheet.ruleOne'],
   'zh-TW': ['sheet.ruleOne'],
   ja: ['sheet.ok'],
-  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.kindText'],
-  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne'],
+  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'show.trigger', 'show.link', 'show.timer'],
+  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne', 'pivot.formatGeneral'],
   ko: ['controls.chartValues'],
 }
 it('a complete table translates every message', () => {

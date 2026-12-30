@@ -7,6 +7,7 @@ import { GridSemantics, gridNavigationTransition } from '../src/components/xlsx/
 import { SheetNavigator } from '../src/components/xlsx/SheetNavigator'
 import { SheetTabs } from '../src/components/xlsx/SheetTabs'
 import InteractiveSheetDoc, { statusQueryNotice } from '../src/components/xlsx/InteractiveSheetDoc'
+import { PIVOT_APPLIED, pivotNotice } from '../src/components/xlsx/pivot/PivotButtonLayer'
 import { cfText, errorNotice, failureNotice, impossibleSizeNotice, keptSizeNotice, mayWrap, messageNotice, noticeText, plain, refusalNotice, selectionNotice, sizedNotice, type SheetNotice } from '../src/components/xlsx/sheetWords'
 import { StreamWorkbook, streamShellDoc } from '../src/components/xlsx/streamWorkbook'
 import { ViewerStatus } from '../src/components/xlsx/ViewerStatus'
@@ -208,7 +209,7 @@ describe('the status line', () => {
 
   it('lets a refusal or a failure wrap, and keeps everything else on one line', () => {
     const style = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', height: 24 } as const
-    const shape = (notice: SheetNotice | string) => {
+    const shape = (notice: SheetNotice) => {
       const ui = render(within(DE, <ViewerStatus records={records} style={style} announcement={noticeText(notice, say(DE, sheet))} wrap={mayWrap(notice)} />))
       const { whiteSpace, height, minHeight } = ui.getByRole('status').style
       cleanup()
@@ -219,7 +220,7 @@ describe('the status line', () => {
       plain('sheet.copyFailed'), refusalNotice({ reason: 'merge', range: { r0: 0, r1: 1, c0: 0, c1: 1 } }), failureNotice({ kind: 'incomplete' } as never)]) expect(shape(notice), notice.id).toEqual(['normal', 'auto', '24px'])
     for (const notice of [selectionNotice({ kind: 'active', at: { cell: 'B2' } }, 'x'.repeat(200)), sizedNotice(at, 80, { min: 8, max: 400 }, false), plain('sheet.copied'), plain('sheet.sorted'), plain('sheet.sizesReset'), plain('sheet.filterApplied'), plain('sheet.filterReplaced'), plain('sheet.filterSame'), plain('sheet.filterSameReplaced'), plain('sheet.filterCleared'), plain('sheet.filterClearedSaved'),
       failureNotice({ kind: 'cancelled' } as never)]) expect(shape(notice), notice.id).toEqual(['nowrap', '24px', ''])
-    expect(shape('A pivot notice, English until its own stage')).toEqual(['nowrap', '24px', ''])
+    expect(shape(pivotNotice(PIVOT_APPLIED))).toEqual(['nowrap', '24px', ''])
   })
 
   it('says a timeout once when a sort is refused for it', () => {

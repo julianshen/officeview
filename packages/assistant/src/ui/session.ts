@@ -3,11 +3,12 @@ import { createDocumentTools } from '../index'
 import { movesView } from '../run'
 import type { DocumentTools, DocumentToolsLimits, ToolError } from '../types'
 import { createWatch } from '../watch'
+import { english } from './i18n/english'
 import { INITIAL_PENCIL, nextPencil, type PencilEvent, type PencilState } from './pencilState'
 import { errorCode, isDeclined, markDeclined } from './steps'
 import type { Agent, AssistantMessage, AssistantPart, AssistantStep, SessionMessage, TurnStatus } from './types'
 
-export const FAILED_NOTICE = 'The assistant ran into a problem.'
+export const FAILED_NOTICE = english['ui.failed']
 
 export const STOPPED: ToolError = {
   error: 'stopped',

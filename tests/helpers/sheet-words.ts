@@ -11,4 +11,4 @@ const t = say(EN, sheet)
 export const inEnglish = (what: SheetNotice | SelectionNews | null | undefined): string =>
   !what ? '' : noticeText('line' in what ? what : selectionNotice(what), t)
 export const cellInEnglish = (projection: ProjectedSheetMetrics, at: SourceCell, value?: string): string => cellText(t, cellPlace(projection, at), value)
-export const spoken = (source: TextSource, notice: SheetNotice | string | null | undefined): string => noticeText(notice, say(source, sheet))
+export const spoken = (source: TextSource, notice: SheetNotice | null | undefined): string => noticeText(notice, say(source, sheet), source)

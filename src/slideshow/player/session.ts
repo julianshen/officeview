@@ -28,6 +28,7 @@ import type { MathContextLike } from '../../core/math-types'
 import { preparedPlacement, SlideShowError, type ShowStart, type SlideShowSession } from '../../components/present'
 import { emuToPx } from '../../core/geometry'
 import { throwIfAborted } from '../../core/package-error'
+import { show } from '../../i18n/en/show'
 import { validateSlideSize } from '../../pptx/appearance/size'
 import type { PptxDocument, PptxPackageHandle } from '../../pptx/types'
 import { ManualClock, RafClock } from '../clock'
@@ -39,6 +40,7 @@ import { createSlideMetadataStore } from '../read/store'
 import { createUnderlayReader } from '../read/underlay'
 import { readSlideTiming } from '../read/timing'
 import type { DiagnosticSink, LinkSpec, MetadataHandle, RenderState, ShowClock, ShowIndex, ShowSlide, SlideShowWorkspace, TerminalReserve } from '../types'
+import { setLang, showWords } from '../words'
 import { admitShow, createSlideShowWorkspace, type SlideShowProfile } from '../workspace'
 import { createShowA11y, showTargets, slideTitle, visibleText, type ShowA11y, type ShowTarget } from './a11y'
 import { createShowSummon, type ShowSummon } from './corner-menu'
@@ -48,7 +50,7 @@ import { createGestureState, gestureToInput, keyToInput, MODIFIER_KEYS } from '.
 import { runLink } from './links'
 import { visibleOrder } from './order'
 import { createStage, type Stage, type StageDeps } from './stage'
-import { createAudienceSurface, END_OF_SHOW, type AudienceSurface } from './surface'
+import { createAudienceSurface, type AudienceSurface } from './surface'
 import { adoptAppearance, adoptPresenterWindow, type PresenterWindow } from '../presenter/window'
 import { mountPresenterView, type PresenterSource } from '../presenter/PresenterView'
 import { createPresenterPlacement, type PresenterPlacement } from '../presenter/placement'
@@ -229,6 +231,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
   const owner = host.ownerDocument
   const win = owner.defaultView
   const count = start.doc.slides.length
+  const words = showWords(start.text)
 
   // Diagnostics: deduplicated, then forwarded to the host once each.
   const seen = createDiagnosticSink()
@@ -404,9 +407,10 @@ export async function createSession(start: ShowStart): Promise<SessionController
   const announce = () => {
     if (!a11y) return
     const slide = current()
-    if (slide === 'end') { a11y.announce(END_OF_SHOW); return }
+    if (slide === 'end') { a11y.announce(words.t('show.endClick')); return }
     const title = slideTitle(doc.slides[slide])
-    a11y.announce(`Slide ${slide + 1} of ${count}${title ? `: ${title}` : ''}`)
+    const at = { n: slide + 1, total: count }
+    a11y.announce(title ? words.t('show.slideTitle', { ...at, title }) : words.t('show.slideOf', at))
   }
 
   /** The visible text list and the trigger/link buttons for what is on screen now. */
@@ -427,7 +431,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
     a11yKey = key
     const pptx = doc.slides[v.index]
     a11y.setText(visibleText(pptx, state, v.slide?.builds ?? []))
-    a11y.setTargets(kiosk ? [] : showTargets(pptx, state, v.timeline?.triggers() ?? [], v.slide?.links ?? [], v.slide?.builds ?? []))
+    a11y.setTargets(kiosk ? [] : showTargets(pptx, state, v.timeline?.triggers() ?? [], v.slide?.links ?? [], v.slide?.builds ?? [], words))
   }
 
   /**
@@ -557,7 +561,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       // allowPrint=false: the swapped-in view and its notes stay out of print too (spec 6.3).
       if (!policy.print) box.setAttribute('data-ov-print', 'false')
       host.append(box)
-      const mounted = mountPresenterView(box, { session, host: 'swap', doc: owner })
+      const mounted = mountPresenterView(box, { session, host: 'swap', doc: owner, text: start.text })
       swapped = { dispose: () => { mounted.dispose(); box.remove() } }
       surface.root.hidden = true
       summon?.covered(true)
@@ -707,10 +711,10 @@ export async function createSession(start: ShowStart): Promise<SessionController
   try {
     clock = sessionDeps.clock(win)
     policy = protection(start)
-    surface = createAudienceSurface(host, admitted.backing, (e) => dispatch({ kind: 'click', x: e.clientX, y: e.clientY }))
+    surface = createAudienceSurface(host, admitted.backing, (e) => dispatch({ kind: 'click', x: e.clientX, y: e.clientY }), words)
     // allowPrint=false keeps every slideshow surface out of print (spec 6.3 protection policy).
     if (!policy.print) surface.root.setAttribute('data-ov-print', 'false')
-    a11y = createShowA11y(surface.root, { selectable: policy.copy, activate: (t: ShowTarget) => activate(t) })
+    a11y = createShowA11y(surface.root, { selectable: policy.copy, activate: (t: ShowTarget) => activate(t), words })
     const watermark = start.watermark
     stage = sessionDeps.stage({
       doc, ...(doc !== start.doc ? { fontSource: start.doc } : {}), root: surface.root, output: surface.canvas, workspace, terminal, backing: admitted.backing, store, sink,
@@ -725,6 +729,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
     player = createMediaPlayer({
       root: surface.root,
       sink,
+      words,
       open: (rec, s) => (handle && win ? openMediaLease(handle, rec, ws, win, s) : Promise.resolve({ refused: 'no-package' })),
       box: (spid) => stage?.mediaBox?.(spid),
       frameBox: (spid) => stage?.mediaFrameBox?.(spid),
@@ -759,7 +764,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       hooks: { ...hooks, media: (slide, now) => mp.enter(slide, now) },
     })
     cursorHider = createCursorHider(surface.root, sessionDeps.timer(win))
-    const sum = summon = createShowSummon(host, sessionDeps.timer(win))
+    const sum = summon = createShowSummon(host, sessionDeps.timer(win), undefined, words)
     const on = { signal: listeners.signal }
     const gestures = createGestureState(() => clock!.now())
     const keyInput = (e: KeyboardEvent, presenterInput = false) => {
@@ -839,21 +844,21 @@ export async function createSession(start: ShowStart): Promise<SessionController
     // Spec 5.1: adopt the popup the gesture opened; blocked (null) or already closed is single-screen.
     const popup = start.popup
     if (popup === null || popup?.closed) {
-      sink.add({ code: 'popup-blocked', message: 'The presenter window was blocked; presenting single-screen.' })
+      sink.add({ code: 'popup-blocked', message: show['show.popupBlocked'] })
     } else if (popup) {
       // Best effort (owner ruling): a popup that cannot be adopted is closed and the show runs single-screen.
       try {
         const opener = win ?? popup.opener
-        const pw = presenterWindow = adoptPresenterWindow(popup, opener, sink)
+        const pw = presenterWindow = adoptPresenterWindow(popup, opener, sink, words)
         adoptAppearance(pw.root, host.parentElement)
         // allowPrint=false keeps the presenter window out of print too (spec 6.3).
         if (!policy.print) pw.root.setAttribute('data-ov-print', 'false')
         placement = createPresenterPlacement({
           popup, opener, host, retryFullscreen, fullscreen: start.fullscreen,
-          prepared: preparedPlacement.get(owner), sink, changed: () => syncPresenter(true),
+          prepared: preparedPlacement.get(owner), sink, words, changed: () => syncPresenter(true),
         })
         presenter = 'window'
-        view = mountPresenterView(pw.root, { session, host: 'window', doc: pw.doc })
+        view = mountPresenterView(pw.root, { session, host: 'window', doc: pw.doc, text: start.text })
         // Closing the presenter window never ends the show: single-screen from here.
         pw.onClosed(() => {
           view?.dispose()
@@ -890,23 +895,24 @@ export async function createSession(start: ShowStart): Promise<SessionController
     if (exited || !start.isCurrent()) return
     if (outcome === 'entered') { surfaceKind = 'fullscreen'; return }
     surfaceKind = 'in-window'
-    sink.add({ code: 'fullscreen-refused', message: 'Full screen was refused; the show runs in the window.' })
+    sink.add({ code: 'fullscreen-refused', message: show['show.fullscreenRefused'] })
     const notice = owner.createElement('div')
     // Removing the notice takes its focused button away: focus returns to the host, so its keys (Esc) keep working (PR #18 review 8).
     const close = () => { closeRefusedNotice = undefined; notice.remove(); if (!exited) host.focus() }
     closeRefusedNotice = close
     notice.setAttribute('role', 'status')
     notice.setAttribute('data-officeview-show-notice', '')
-    notice.textContent = 'Full screen is not available here; presenting in the window. '
+    setLang(notice, words.tag)
+    notice.textContent = `${words.t('show.noFullscreen')} `
     const retry = owner.createElement('button')
     retry.type = 'button'
-    retry.textContent = 'Click for full screen'
+    retry.textContent = words.t('show.clickFullscreen')
     retry.onclick = () => {
       void retryFullscreen()
     }
     const dismiss = owner.createElement('button')
     dismiss.type = 'button'
-    dismiss.textContent = 'Dismiss'
+    dismiss.textContent = words.t('show.dismiss')
     dismiss.onclick = close
     notice.append(retry, dismiss)
     host.append(notice)

@@ -15,6 +15,7 @@
  * - Focus the menu hands back to the host makes the host focusable only while it holds focus: a `tabindex` it adds
  *   goes when focus moves on, or on dispose.
  */
+import { setLang, showWords, type ShowWords } from '../words'
 import type { CursorTimer } from './cursor'
 
 export const MENU_HIDE_MS = 3000
@@ -41,7 +42,7 @@ const TEXT_CONTROL = 'input, textarea, select, [contenteditable]:not([contentedi
 const noop = () => {}
 let menus = 0
 
-export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MENU_HIDE_MS): ShowSummon {
+export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MENU_HIDE_MS, words = showWords()): ShowSummon {
   const doc = host.ownerDocument
   const listeners = new Set<() => void>()
   let layer: HTMLElement | undefined
@@ -80,7 +81,7 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   const sync = () => {
     if (disposed) return
     if (listeners.size && !menu) {
-      menu = buildMenu(doc, timer, ms, summon, focusHost)
+      menu = buildMenu(doc, timer, ms, words, summon, focusHost)
       menu.root.hidden = hidden
       host.append(menu.root)
     } else if (!listeners.size) drop()
@@ -182,25 +183,26 @@ export function createShowSummon(host: HTMLElement, timer: CursorTimer, ms = MEN
   }
 }
 
-function buildMenu(doc: Document, timer: CursorTimer, ms: number, summon: () => void, focusHost: () => void) {
+function buildMenu(doc: Document, timer: CursorTimer, ms: number, { t, tag }: ShowWords, summon: () => void, focusHost: () => void) {
   const root = doc.createElement('div')
   root.setAttribute('data-officeview-show-menu', '')
+  setLang(root, tag)
   const button = doc.createElement('button')
   button.type = 'button'
   button.setAttribute('aria-haspopup', 'menu')
   button.setAttribute('aria-expanded', 'false')
-  button.setAttribute('aria-label', 'Slide show menu')
+  button.setAttribute('aria-label', t('show.menu'))
   button.textContent = '⋯'
   const list = doc.createElement('div')
   list.id = `ov-show-menu-${++menus}`
   list.setAttribute('role', 'menu')
-  list.setAttribute('aria-label', 'Slide show')
+  list.setAttribute('aria-label', t('show.menuList'))
   list.hidden = true
   button.setAttribute('aria-controls', list.id)
   const item = doc.createElement('button')
   item.type = 'button'
   item.setAttribute('role', 'menuitem')
-  item.textContent = 'Assistant'
+  item.textContent = t('show.assistant')
   list.append(item)
   root.append(list, button)
 

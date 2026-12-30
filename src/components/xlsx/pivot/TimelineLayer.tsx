@@ -1,9 +1,11 @@
+import { pivot } from '../../../i18n/en/pivot'
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 import { logicalToViewport, type ViewportSize } from '../../../xlsx/view/scrollWindow'
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
 import { focusRing } from '../../ui/kit'
 import { bottomLimit, paperHit } from './paperHit'
+import { usePivotText } from './usePivotText'
 import { PX_PER_PT } from '../../../xlsx/pivots/index'
 import { timelineLayout } from '../../../xlsx/pivots/slicers/paint'
 import type { Box, TimelineLevel, TimelineModel } from '../../../xlsx/pivots/slicers/model'
@@ -27,11 +29,14 @@ const periodName = (period: { label: string; group?: string }): string => [perio
 /** Accessible, bounded hit targets over the canvas-painted timeline. Unmeasured drag and scroll stay disabled by S5-C. */
 export function TimelineLayer({ model: savedModel, box, window, viewport, controller, invoker }: TimelineLayerProps): ReactElement | null {
   const [, tick] = useState(0)
+  const { t, tag } = usePivotText()
   const root = useRef<HTMLDivElement>(null)
   const levelPicker = useRef<HTMLSelectElement>(null), clearButton = useRef<HTMLButtonElement>(null)
   const active = useRef(0), anchor = useRef<number | null>(null), draftEnd = useRef<number | null>(null)
   const pointerStart = useRef<number | null>(null), pointerDragged = useRef(false), ignoreClick = useRef(false)
-  const [draftLabel, setDraftLabel] = useState('')
+  // What the range being chosen is, worded as it renders.
+  const [draft, setDraft] = useState<{ from: string; to?: string } | 'canceled' | null>(null)
+  const draftLabel = !draft ? '' : draft === 'canceled' ? t('pivot.rangeCanceled') : draft.to === undefined ? t('pivot.rangeStart', { name: draft.from }) : t('pivot.draftRange', { from: draft.from, to: draft.to })
   useEffect(() => controller.subscribe(() => tick(value => value + 1)), [controller])
   const model = controller.model(savedModel.name) ?? savedModel
   const zoom = window.zoom
@@ -74,11 +79,15 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
   })
   const trackBox = layout.track ? place(layout.track.x, layout.track.y, layout.track.width, layout.track.height, false) : undefined
   const visibleIndex = (index: number) => Math.max(0, Math.min(periods.length - 1, index))
-  const announce = (message: string) => { root.current?.setAttribute('aria-label', `${model.caption ?? model.name} timeline. ${message}`); controller.report(message) }
+  const caption = model.caption ?? model.name
+  const noDrag = () => {
+    root.current?.setAttribute('aria-label', t('pivot.timelineSays', { name: caption, text: t('pivot.timelineNoDrag') }))
+    controller.report(pivot['pivot.timelineNoDrag'])
+  }
   const commitRange = (a: number, b: number) => {
     const first = periods[visibleIndex(Math.min(a, b))]!, last = periods[visibleIndex(Math.max(a, b))]!
     void controller.selectTimeline(model.name, first.start, last.start, new AbortController().signal)
-    anchor.current = null; draftEnd.current = null; setDraftLabel('')
+    anchor.current = null; draftEnd.current = null; setDraft(null)
   }
   const selectLevel = (level: TimelineLevel) => { void controller.setTimelineLevel(model.name, level, new AbortController().signal) }
   const pointIndex = (event: { target: EventTarget | null }) => {
@@ -98,19 +107,19 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
   }
   const styleAt = (rect: { x: number; y: number; width: number; height: number }): CSSProperties => ({ ...hiddenButton, left: rect.x, top: rect.y, width: Math.max(0, rect.width), height: Math.max(0, rect.height) })
   const periodStart = (period: typeof periods[number]) => period.start
-  return <div ref={root} role="group" aria-label={`${model.caption ?? model.name} timeline`} data-officeview-ui="timeline-layer" data-timeline-name={model.name}
+  return <div ref={root} role="group" lang={tag} aria-label={t('pivot.timeline', { name: caption })} data-officeview-ui="timeline-layer" data-timeline-name={model.name}
     style={{ position: 'absolute', left: 0, top: 0, width: viewport.width, height: viewport.height, overflow: 'hidden', pointerEvents: 'none', ...paperRing }}
     onPointerDown={event => { pointerStart.current = pointIndex(event) ?? null; pointerDragged.current = false }}
     onPointerMove={event => { const index = pointIndex(event); if (pointerStart.current !== null && index !== undefined && index !== pointerStart.current) pointerDragged.current = true }}
     onPointerUp={() => {
-      if (pointerDragged.current) { ignoreClick.current = true; announce('Timeline drag has not been measured and is unavailable.') }
+      if (pointerDragged.current) { ignoreClick.current = true; noDrag() }
       pointerStart.current = null; pointerDragged.current = false
     }}
-    onPointerCancel={() => { pointerStart.current = null; pointerDragged.current = false; ignoreClick.current = true; announce('Timeline drag has not been measured and is unavailable.') }}>
+    onPointerCancel={() => { pointerStart.current = null; pointerDragged.current = false; ignoreClick.current = true; noDrag() }}>
     {periods.map((period, visibleAt) => {
       const committed = period.selected
       const drafted = anchor.current !== null && draftEnd.current !== null && visibleAt >= Math.min(anchor.current, draftEnd.current) && visibleAt <= Math.max(anchor.current, draftEnd.current)
-      return <button key={`${period.start}:${period.index}`} type="button" data-timeline-index={visibleAt} tabIndex={-1} aria-label={`Select ${period.name}`}
+      return <button key={`${period.start}:${period.index}`} type="button" data-timeline-index={visibleAt} tabIndex={-1} aria-label={t('pivot.selectPeriod', { name: period.name })}
         aria-pressed={committed} data-range-draft={drafted || undefined} style={styleAt(period.rect)}
         onFocus={() => { active.current = visibleAt }}
         onClick={() => {
@@ -128,40 +137,40 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
             if (event.shiftKey) {
               if (anchor.current === null) anchor.current = visibleAt
               draftEnd.current = active.current
-              setDraftLabel(`Draft range ${periods[Math.min(anchor.current, active.current)]!.name} through ${periods[Math.max(anchor.current, active.current)]!.name}. Press Enter to apply or Escape to cancel.`)
+              setDraft({ from: periods[Math.min(anchor.current, active.current)]!.name, to: periods[Math.max(anchor.current, active.current)]!.name })
               root.current?.querySelector<HTMLButtonElement>(`[data-timeline-index="${active.current}"]`)?.focus()
             } else {
               root.current?.querySelector<HTMLButtonElement>(`[data-timeline-index="${active.current}"]`)?.focus()
             }
           } else if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            if (anchor.current === null) { anchor.current = visibleAt; draftEnd.current = visibleAt; setDraftLabel(`Range starts at ${period.name}. Extend with Shift+Arrow keys, then press Enter to apply.`) }
+            if (anchor.current === null) { anchor.current = visibleAt; draftEnd.current = visibleAt; setDraft({ from: period.name }) }
             else if (draftEnd.current !== null) commitRange(anchor.current, draftEnd.current)
-            else { anchor.current = visibleAt; draftEnd.current = visibleAt; setDraftLabel(`Range starts at ${period.name}. Extend with Shift+Arrow keys, then press Enter to apply.`) }
+            else { anchor.current = visibleAt; draftEnd.current = visibleAt; setDraft({ from: period.name }) }
           } else if (event.key === 'Escape') {
-            if (anchor.current !== null) { event.preventDefault(); anchor.current = null; draftEnd.current = null; setDraftLabel('Range cancelled; the committed timeline selection is unchanged.') }
+            if (anchor.current !== null) { event.preventDefault(); anchor.current = null; draftEnd.current = null; setDraft('canceled') }
             else focusGrid()
           }
         }} />
     })}
     {model.show?.timeLevel !== false && levelBox && <>
     <span aria-hidden="true" data-ov-paper-box="" className="ov:coarse:select-chevron" style={{ position: 'absolute', left: levelBox.x, top: levelBox.y, width: levelBox.width, height: levelBox.height, pointerEvents: 'none' }} />
-    <select ref={levelPicker} className={`ov:select-chevron ${focusRing}`} tabIndex={-1} data-ov-paper-select="" aria-label="Timeline level" value={model.level} onChange={event => selectLevel(event.currentTarget.value as TimelineLevel)}
+    <select ref={levelPicker} className={`ov:select-chevron ${focusRing}`} tabIndex={-1} data-ov-paper-select="" aria-label={t('pivot.timelineLevel')} value={model.level} onChange={event => selectLevel(event.currentTarget.value as TimelineLevel)}
       onKeyDown={event => {
         if (event.key === 'Tab') { event.preventDefault(); if (event.shiftKey) lastPeriod(); else if (clearButton.current) clearButton.current.focus(); else focusGrid() }
         else if (event.key === 'Escape') { event.preventDefault(); focusGrid() }
       }}
       style={{ position: 'absolute', left: levelBox.x, top: levelBox.y, width: levelBox.width, height: levelBox.height, '--ov-w': `${levelBox.width}px`, '--ov-h': `${levelBox.height}px`, pointerEvents: 'auto', ...levelHit } as CSSProperties}>
-      {levels.map(level => <option key={level} value={level}>{level[0]!.toUpperCase() + level.slice(1)}</option>)}
+      {levels.map(level => <option key={level} value={level}>{t(`pivot.${level}`)}</option>)}
     </select>
     </>}
-    {model.show?.selectionLabel !== false && clearBox && <button ref={clearButton} type="button" className={focusRing} data-ov-paper-hit="" tabIndex={-1} aria-label="Clear timeline selection" disabled={!model.selection} onClick={() => void controller.clearTimeline(model.name, new AbortController().signal)}
+    {model.show?.selectionLabel !== false && clearBox && <button ref={clearButton} type="button" className={focusRing} data-ov-paper-hit="" tabIndex={-1} aria-label={t('pivot.clearTimeline')} disabled={!model.selection} onClick={() => void controller.clearTimeline(model.name, new AbortController().signal)}
       onKeyDown={event => {
         if (event.key === 'Tab') { event.preventDefault(); if (event.shiftKey) { if (levelPicker.current) levelPicker.current.focus(); else lastPeriod() } else focusGrid() }
         else if (event.key === 'Escape') { event.preventDefault(); focusGrid() }
       }}
-      style={{ position: 'absolute', left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, boxSizing: 'border-box', border: '1px solid #888', borderRadius: 'var(--ov-radius-item)', background: '#fff', color: '#242424', font: 'inherit', cursor: 'pointer', pointerEvents: 'auto', ...clearHit }}>Clear</button>}
-    {trackBox && <button type="button" disabled tabIndex={-1} aria-label="Timeline scrolling unavailable; not measured" title="Timeline scrolling is unavailable until measured in Excel."
+      style={{ position: 'absolute', left: clearBox.x, top: clearBox.y, width: clearBox.width, height: clearBox.height, boxSizing: 'border-box', border: '1px solid #888', borderRadius: 'var(--ov-radius-item)', background: '#fff', color: '#242424', font: 'inherit', cursor: 'pointer', pointerEvents: 'auto', ...clearHit }}>{t('pivot.clear')}</button>}
+    {trackBox && <button type="button" disabled tabIndex={-1} aria-label={t('pivot.noScroll')} title={t('pivot.noScrollHint')}
       style={styleAt(trackBox)} />}
     {draftLabel && <span role="status" style={{ position: 'absolute', left: 1, top: 1, width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{draftLabel}</span>}
   </div>
