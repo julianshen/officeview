@@ -14,7 +14,7 @@ export enum Transfer { None, Load, Store, Copy, Split }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
-  ['lbound', 1], ['ubound', 1],
+  ['lbound', 1], ['ubound', 1], ['cdbl', 1], ['cbool', 1], ['cstr', 1],
   ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['cint', 1], ['clng', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
   ['ucase', 1], ['lcase', 1], ['instr', 2], ['replace', 3], ['split', 1], ['join', 1],

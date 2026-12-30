@@ -6,6 +6,7 @@ import { rangeLocalChecks } from './vba-range-local-checks.mjs'
 import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
+import { explicitConversionChecks } from './vba-explicit-conversion-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
 import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
 import { edgeChecks, recordEdges } from './vba-edge-checks.mjs'
@@ -220,6 +221,7 @@ try {
   await stringChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)
+  await explicitConversionChecks(check, sub)
   await summaryChainChecks(check)
   await summarySubChecks(check)
   await roundingChainChecks(check)

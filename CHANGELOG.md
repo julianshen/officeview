@@ -16,6 +16,7 @@ in git history.
 - **The assistant in the reader's language (`@officeview/assistant/ui`).** `<OfficeAssistant>` follows the `locale` of the viewer it is in or beside, or takes its own `locale` and `messages`; `title` and `placeholder` still win. Each language is a file of its own in the package, loaded on demand. `<Pencil>` takes a `label`. The agent's replies, the tools and `describeStep` stay as they are.
 
 - Review and recalculate an entire invoice table after a procedure edits its inputs, without applying a filter.
+- Add explicit `CDbl`, `CBool` and `CStr` conversions in confirmed procedures and pure functions. The worker reserves these three names.
 - Recalculate a filtered invoice dashboard for 250 visible orders out of 1,000. Review shows the visible and full cell counts for large calculated subtotal ranges.
 - Filter verified tables with up to 1,000 data rows and 8,192 cells including headers. Sorting and ordinary range filtering keep the 4,096-cell limit.
 - Review up to 3,000 calculated table cells in one batch, enough for Gross, Net and Tax on 1,000 orders with or without a filter. A two-column SUBTOTAL can include all 2,000 Net and Tax amounts.
