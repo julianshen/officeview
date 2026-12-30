@@ -4,6 +4,7 @@ import { OfficeFile } from '../../src/components/OfficeFile'
 import { businessWorkbook } from './vba-workbook'
 
 import { buildVbaCase, caseAction, VBA_CASES } from './vba-cases'
+import { invoiceOrders } from './vba-invoice'
 import { calculatedOrders } from './vba-calculated'
 import hashes from './vba-case-hashes.json'
 import { WorkbookSnapshot } from '../../src/xlsx/vba/overlay'
@@ -196,8 +197,8 @@ const orderCounts = buildVbaCase({
     'End Sub',
   ].join('\r\n'),
 })
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders']
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true)]).then(async files => {
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders', 'invoice-orders']
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true), invoiceOrders()]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
     const digest = await crypto.subtle.digest('SHA-256', files[ordinary.length + i].slice())

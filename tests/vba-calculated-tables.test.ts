@@ -72,13 +72,13 @@ it.each(['bad', null, true])('rejects a visible nonnumeric price %s', async valu
   const snapshot = await open()
   expect(() => snapshot.reviewBatch(1,'A1:C1',filter(snapshot, value))).toThrow('MacroUnsupportedError')
 })
-it.each(['[@Price]*[@Quantity]', 'Orders[@Price] * Orders[@Quantity]'])('recognizes %s only within its table', async expr => {
+it.each(['[@Price]*[@Quantity]', 'Orders[@Price] * Orders[@Quantity]', '[@Price]\t*\t[@Quantity]'])('recognizes %s only within its table', async expr => {
   const snapshot = await open(xml => xml.split(product).join(expr))
   expect(snapshot.reviewBatch(1,'A1:C1',filter(snapshot)).addresses).toHaveLength(6)
 })
 it.each([
   'Other[@Price]*[@Quantity]', '[@Price]*[@Missing]', '[@Price]*[@Total]', 'B2*C2',
-  '[@Price]*[@Quantity]+1', '[@Price]*RAND()', 'SUM(Orders[Price])', 'Orders[Price]*Orders[Quantity]',
+  '[@Price]*[@Quantity]+A1', '[@Price]*RAND()', 'SUM(Orders[Price])', 'Orders[Price]*Orders[Quantity]',
 ])('withholds invalid definition %s', async expr => {
   const snapshot = await open(xml => xml.split(product).join(expr))
   expect(() => filter(snapshot)).toThrow('MacroProtectionError')

@@ -1429,7 +1429,15 @@ Use one header row and at least one data row. The workbook limit is 64 tables an
 
 **Calculated table columns.** Suppose the Orders table has a Total column defined by `=[@Price]*[@Quantity]`. Run a procedure that filters Status to Unpaid. On the dashboard, select `=SUBTOTAL(109,Orders[Total])`, choose **Review filtered formula**, check the calculation and visible rows, then choose **Recalculate once**. The current prices and quantities determine the revenue. The visible products and dashboard results update together. **Clear filter** restores the earlier formula values and keeps the procedure's edits. **Reset to saved values** drops the edits too.
 
-The [calculated column check](validation/vba-native/2026-12-29/V27.md) accepts a product of two same-row numeric fields. Every body formula must match the declaration. A procedure cannot read the cached products or write to the formula cells. Filter by a plain column such as Status.
+For invoices, calculated columns can depend on each other within the same row. Review these definitions in order.
+
+| Orders field | Formula |
+| --- | --- |
+| Gross | `=[@Price]*[@Quantity]` |
+| Net | `=ROUND([@Gross]*(1-[@Discount]),2)` |
+| Tax | `=ROUND([@Net]*[@TaxRate],2)` |
+
+Reviewing `=SUBTOTAL(109,Orders[Tax])` recalculates Gross and Net before Tax, even if their saved amounts are stale. Each visible formula runs once per batch. Every body formula must match its column declaration, including hidden rows. Cycles and references outside the table are refused. A procedure cannot read the cached amounts or write to the formula cells. Filter by a plain column such as Status. See [invoice formulas and limits](validation/vba-native/2026-12-30/V31.md) and the [single-product example](validation/vba-native/2026-12-29/V27.md).
 
 **Fixed named ranges.** A confirmed procedure can use `Range("Deposits")` to read or update a named rectangle. A reviewed chain can total it with `SUM(Deposits)` and use a named single cell in `Fee(B2,FeeRate)`. The VBA function receives the numeric value. The name must refer to an absolute address such as `Data!$A$2:$A$4` on the selected worksheet or the worksheet specified by the procedure.
 
