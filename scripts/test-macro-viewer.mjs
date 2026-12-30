@@ -658,7 +658,7 @@ try {
     await button('Clear filter').waitFor()
     await showSheet('Dashboard', 'A1, value -41')
     const first = requests.length
-    if (size === 100 || size === 500) {
+    if (size === 100 || size === 500 || size === 1000) {
       // No earlier cell can publish, even when the final output fails.
       await targets.fill('A1:G1')
       await button('Review batch').click()
@@ -687,21 +687,19 @@ try {
     await targets.fill('A1:F1')
     await button('Review batch').click()
     assert.equal(requests.length, prior)
-    if (count > 250 || size === 1000) {
-      const reason = size === 1000 ? 'range cells' : 'table cells'
-      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (' + reason + ')' }).waitFor()
+    if (count > 250) {
+      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
       assert.equal(await button('Recalculate once').count(), 0)
       await checkCells(id, staleDashboard)
       assert.equal(requests.length, prior)
       assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
-      if (size === 1000) assert.deepEqual((await observedView()).hidden,
-        Array.from({length:size}, (_, i) => i + 2).filter(row => !visible.includes(row)))
       console.log('Verified review limit', id)
       continue
     }
     const review = await macroBar.innerText()
     assert.ok(review.includes(count + ' of ' + size + ' data rows on Data') &&
       review.includes(3 * count + ' visible calculated cells') && review.includes('No VBA source is sent'), review)
+    if (size === 1000) assert.ok(review.includes("500 visible cells out of 2,000 in 'Data'!G2:H1001"), review)
     const before = (await observedView()).seq
     const start = performance.now()
     await button('Recalculate once').click()
