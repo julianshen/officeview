@@ -13,10 +13,10 @@ import type { TextSource } from '../src/i18n/types'
 import { parsePptx, pptxPackageHandle } from '../src/pptx/parse'
 import { runShow } from '../src/slideshow'
 import { ManualClock } from '../src/slideshow/clock'
-import { createDiagnosticSink } from '../src/slideshow/diagnostics'
+import { createDiagnosticSink, DIAGNOSTIC_CODES } from '../src/slideshow/diagnostics'
 import { sessionDeps } from '../src/slideshow/player/session'
 import type { Stage } from '../src/slideshow/player/stage'
-import { DiagnosticsPanel } from '../src/slideshow/presenter/diagnostics'
+import { described, DiagnosticsPanel } from '../src/slideshow/presenter/diagnostics'
 import { NotesPane } from '../src/slideshow/presenter/notes'
 import { diagnosePlacement } from '../src/slideshow/presenter/screens'
 import { formatWallClock } from '../src/slideshow/presenter/timer'
@@ -132,20 +132,23 @@ describe('Presenter View', () => {
     expect(formatWallClock(WALL, showWords(DE).f)).toBe('14:05')
     expect(formatWallClock(WALL, showWords(EN).f)).toBe(new Date(WALL).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))
   })
+  const text = (key: 'show.noteMemory' | 'show.noteTransition') => (de[key] as () => string)()
   const items = (list: SlideShowDiagnostic[], source: TextSource) => {
     const ui = render(<DiagnosticsPanel list={list} words={showWords(source)} />)
     const found = [...ui.container.querySelectorAll('li')].map((li) => [li.textContent, li.closest('[lang]')?.getAttribute('lang') ?? null])
     cleanup()
     return found
   }
-  it('tells in the language what a presenter can cause, and leaves the notes on effects in English', () => {
+  it('tells every note in the language, and in English as the show wrote it', () => {
     const effect = { code: 'text-build-whole', slideIndex: 1, message: 'Text by letter plays whole' }
     const media = { code: 'media-codec', message: 'The browser cannot decode this audio (audio/x-foo); the poster stays' }
     const refused = { code: 'fullscreen-refused', message: words['show.fullscreenRefused'] }
     expect(items([refused], DE)).toEqual([[de['show.fullscreenRefused'], 'de']])
     expect(items([media], DE)[0]![0]).toMatch(/^Der Browser kann .* nicht abspielen\.$/)
-    expect(items([{ code: 'text-build-whole', message: effect.message }], DE)).toEqual([[effect.message, 'en']])
-    expect(items([effect], DE)).toEqual([[`Folie 2: ${effect.message}`, 'de']])
+    expect(items([effect], DE)).toEqual([[`Folie 2: ${text('show.noteMemory')}`, 'de']])
+    expect(items([{ code: 'transition-unknown', message: 'x' }, { code: 'transition-inherited', message: 'y' }], DE)).toEqual([[text('show.noteTransition'), 'de'], [text('show.noteTransition'), 'de']])
+    expect(items([{ code: 'transition-unknown', message: 'x' }, { code: 'transition-extension', message: 'y' }], DE)).toHaveLength(1)
+    expect(items([{ code: 'transition-unknown', message: 'x' }, { code: 'transition-extension', message: 'y' }], EN)).toHaveLength(2)
     expect(items([refused, media, effect], EN)).toEqual([[refused.message, null], [media.message, null], [`Slide 2: ${effect.message}`, null]])
   })
   it('knows every outcome of placing the windows', () => {
@@ -163,4 +166,12 @@ describe('Presenter View', () => {
     const ui = render(<NotesPane notes={[{ level: 0, text: '2026' }] as never} selectable words={showWords(DE)} />)
     expect(ui.getByText('2026').closest('[lang]')).toBeNull()
   })
+})
+
+it('has a sentence for every note the show can make', () => {
+  const words = showWords(DE)
+  for (const code of Object.keys(DIAGNOSTIC_CODES)) expect(described({ code, message: 'RAW' }, words), code).not.toContain('RAW')
+  // The windows' own sentences are known by their text; a wrong slide number comes from the host.
+  expect(Object.keys(DIAGNOSTIC_CODES).filter((code) => described({ code, message: 'RAW' }, words) === (de['show.noteOther'] as () => string)()).sort())
+    .toEqual(['fullscreen-refused', 'invalid-slide', 'placement-api-missing', 'placement-failed', 'placement-fullscreen-refused', 'placement-permission-denied', 'placement-single-screen', 'popup-blocked'])
 })

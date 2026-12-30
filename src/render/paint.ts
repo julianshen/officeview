@@ -31,6 +31,7 @@ import type { DrawingCoverageEntry } from '../drawing/coverage'
 import type { ImageSelection } from '../core/svg'
 import { installedCanvasBackend } from '../core/canvas-backend'
 import { core } from '../i18n/en/core'
+import { drawnIn, drawnKey } from '../drawing/drawnText'
 import { EN, say } from '../i18n/say'
 import type { TextSource } from '../i18n/types'
 
@@ -88,6 +89,13 @@ export interface Paintable {
   charts?: readonly PaintableChart[]
   /** The unit's true chart count (may exceed the described entries). */
   chartTotal?: number
+}
+/** A unit whose interface text (a chart's card, a timeline's labels) follows the viewer's language. */
+function worded(page: Paintable, text: PaintOptions['text']): Paintable {
+  if (!text) return page
+  const words = () => { const s = text(); return s?.drawn?.(s.over) }
+  let said: ReturnType<typeof drawnIn> = []
+  return { ...page, paint: ctx => { said = drawnIn(words(), () => page.paint(ctx)) }, words: () => { const w = words(); return w && said.length ? [drawnKey(said, w)] : [] } }
 }
 export type PaintableChart = import('../charts/paintables').PaintableChart
 type ChartPaintables = import('../charts/paintables').ChartPaintables
@@ -170,10 +178,10 @@ const sceneSource = (units: ReadonlyArray<readonly ChartShape[]>, scale: (unit: 
 export function sheetPaintable(sheet: XlsxSheet, assets: RenderSheetAssets, watermark?: ResolvedWatermark, text?: PaintOptions['text']): Paintable {
   const m = computeMetrics(sheet)
   if (m.exportLimits?.length) return refusalPaintable(sheet, m.exportLimits, watermark, text)
-  return {
+  return worded({
     spec: staticSpecOf(m),
     paint: (ctx) => renderSheet(sheet, ctx, m, watermark, assets),
-  }
+  }, text)
 }
 
 const REFUSAL_SPEC: PageSpec = { widthPx: 480, heightPx: 96 }
@@ -491,7 +499,7 @@ export function getPaintables(
           bound: index => pageChartBound(pages[index]),
           collect: index => pageChartBoxes(pages[index], measure, index + 1, total).map(box => ({ chart: (box.drawing as { chart: import('../charts/model').ChartModel }).chart, x: box.xPx, y: box.yPx, width: box.widthPx, height: box.heightPx })),
         }, options)
-        return withLease(pages.map((page, index) => ({
+        return withLease(pages.map((page, index) => worded({
           spec: { widthPx: Math.ceil(page.widthPx), heightPx: Math.ceil(page.heightPx) },
           ...chartFields(metadata, index),
           paint: (ctx) => {
@@ -512,7 +520,7 @@ export function getPaintables(
               },
             })
           },
-        })), () => { metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathDiagnostics, shaping?.diagnostics)
+        }, options?.text)), () => { metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathDiagnostics, shaping?.diagnostics)
       } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose(); throw error }
     })
   }
@@ -578,11 +586,11 @@ export function getPaintables(
       const decodedByObject = new Map(cached.map((image, index) => [image, decoded[doc.images.length + index]]))
       recordChartFallbacks([doc.drawingCoverage], failedSceneFallbacks(scenes, decoded))
       metadata = await chartMetadata(charts, sceneSource(doc.slides.map(slide => slide.shapes), unit => sm.widthPx / (doc.slides[unit].widthEmu || 1)), options)
-      return withLease(doc.slides.map((slide, index) => ({
+      return withLease(doc.slides.map((slide, index) => worded({
         spec: { widthPx: sm.widthPx, heightPx: sm.heightPx },
         ...chartFields(metadata, index),
         paint: ctx => renderSlide(slide, ctx, sm, decoded, watermark, resolveFont, { imageFor: image => decodedByObject.get(image), ...(charts ? { chartContext: charts.context } : {}), ...(math ? { math } : {}) }),
-      })), () => { metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathPictures.list, shaping?.diagnostics)
+      }, options?.text)), () => { metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose() }, lease.diagnostics, decoded, metadata, mathPictures.list, shaping?.diagnostics)
     } catch (error) { releaseDecoded(decoded); metadata?.release(); charts?.release(); shaping?.dispose(); lease.dispose(); throw error }
   })
 }

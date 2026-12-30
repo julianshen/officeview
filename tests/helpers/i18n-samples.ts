@@ -318,4 +318,22 @@ export const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
   'show.mediaRefused': { raw: 'RAW' },
   'show.mediaCodec': { raw: 'RAW' },
   'show.mediaError': { raw: 'RAW' },
+
+  'pivot.quarterLabel': { q: 2 },
+  'pivot.dayInMonth': { month: 'MONTH', d: 5 },
+  'pivot.monthInYear': { month: 'MONTH', y: '2024' },
+  'pivot.periodInYear': { y: '2024', period: 'PERIOD' },
+  'pivot.periodRange': { from: 'FROM', to: 'TO' },
+  'show.noteTransition': { raw: 'RAW' },
+  'show.noteEffect': { raw: 'RAW' },
+  'show.noteStatic': { raw: 'RAW' },
+  'show.noteMemory': { raw: 'RAW' },
+  'show.noteEquation': { raw: 'RAW' },
+  'show.noteLink': { raw: 'RAW' },
+  'show.noteMedia': { raw: 'RAW' },
+  'show.noteSettings': { raw: 'RAW' },
+  'show.noteNotes': { raw: 'RAW' },
+  'show.notePaint': { raw: 'RAW' },
+  'show.noteOther': { raw: 'RAW' },
+
 }

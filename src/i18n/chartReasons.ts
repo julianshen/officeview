@@ -2,7 +2,7 @@ import type { controls } from './en/controls'
 
 type ReasonId = Extract<keyof typeof controls, `controls.chartWhy${string}`>
 
-/** Why a chart is a placeholder card, by the engine's English wording. The card itself stays in English. */
+/** Why a chart is a placeholder card, by the engine's English wording. */
 const RULES: readonly (readonly [RegExp, ReasonId])[] = [
   [/^This chart (type|format) is not supported|^ChartEx charts are not|uses XML the viewer/, 'controls.chartWhyType'],
   [/^3-D surface/, 'controls.chartWhySurface'],

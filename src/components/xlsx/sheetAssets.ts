@@ -354,6 +354,8 @@ export function installPivotCharts(doc: Pick<XlsxDocument, 'sheets'>, name: stri
 export interface PrintUnitsOptions extends SheetAssetsOptions {
   /** Check before acquiring assets, including programmatic callers. */
   allowed?: () => boolean
+  /** The viewer's language, for the interface text the pages draw. */
+  text?: PaintOptions['text']
   /** Lease factory; the viewer passes its own so print shares its image budget. */
   assetLoader?: typeof prepareSheetAssets
 }
@@ -369,7 +371,7 @@ export async function preparePrintUnits(doc: XlsxDocument, options: PrintUnitsOp
   const permitted = () => options.allowed?.() ?? true
   const denied = () => Object.assign(new Error('Printing is not permitted.'), { code: 'permission-denied' })
   if (!permitted()) throw denied()
-  const { assetLoader = prepareSheetAssets, ...lease } = options
+  const { assetLoader = prepareSheetAssets, text, ...lease } = options
   const watermark = normalizeWatermark(options.watermark as WatermarkOptions | undefined)
   const leases: SheetAssetsLease[] = []
   const release = () => { for (const held of leases.splice(0)) held.dispose() }
@@ -380,7 +382,7 @@ export async function preparePrintUnits(doc: XlsxDocument, options: PrintUnitsOp
       const held = await assetLoader(doc, { ...lease, sheetIndex, cfPaintRects: undefined, cfViewport: undefined })
       leases.push(held)
       if (!permitted()) throw denied()
-      units.push(sheetPaintable(doc.sheets[sheetIndex], held.assets, watermark))
+      units.push(sheetPaintable(doc.sheets[sheetIndex], held.assets, watermark, text))
     }
     let released = false
     return Object.assign(units, {

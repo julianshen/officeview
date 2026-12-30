@@ -539,6 +539,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const look = useAppearance(props.theme, props.accent, props.customAccent)
   const coreText = useText(core), controlText = useText(controlWords), t = useText(sheetText), textSource = useContext(TextContext), interfaceLocale = textSource?.tag
   const latestCoreText = useRef(coreText); latestCoreText.current = coreText
+  const latestSource = useRef(textSource); latestSource.current = textSource
   const { doc, docId, views, watermark, fallbackFonts, shaping, officeMath = true, allowCopy = true, allowPrint = true, showSearch = true, showZoomControls = true } = props
   const sheetIds = useMemo(() => doc.sheets.map(sheetIdOf), [doc])
   const sheetTabs = useMemo(() => doc.sheets.map((sheet, index) => ({ id: sheetIds[index], name: sheet.name })), [doc, sheetIds])
@@ -1852,8 +1853,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const overflowNoticeRef = useRef('')
   const [findOverflowNotice, setFindOverflowNotice] = useState('')
   // Without a language or texts from the host, the painted notices stay as the engine writes them.
-  const words = textSource === EN ? undefined : paintWords(t)
-  const wordsKey = words && [words.loading, words.coarse, words.noLayout, words.failed].join('\n')
+  const words = textSource === EN ? undefined : paintWords(t, textSource)
+  const wordsKey = words && [words.drawn?.tag, words.loading, words.coarse, words.noLayout, words.failed].join('\n')
   const frameOf = (): SheetFrame | null => {
     // Not redundant with entryFor(): a sibling viewer unmounting or a workbook
     // reset may have closed the shared cache between this render and its layout
@@ -3360,7 +3361,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       return { ...sheet, ...(drawings !== sheet.drawings ? { drawings } : {}), ...(rows !== sheet.rows ? { rows } : {}), ...(sheet.pivotTables !== savedPivotDefs[index] ? { pivotTables: savedPivotDefs[index], pivotRegions: savedPivotRegions[index], regionStyles: undefined, regionStylesResolved: false } : {}) }
     }) } : doc
     try { pages = await loader(printed, {
-      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(printShaper ? { shaper: printShaper } : {}), ...(officeMath ? { officeMath } : {}), profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
+      ...(markKey ? { watermark } : {}), ...(fontKey ? { fallbackFonts } : {}), ...(printShaper ? { shaper: printShaper } : {}), ...(officeMath ? { officeMath } : {}), text: () => latestSource.current, profile, imageCache: imageCacheFor(), chartOwner: doc, chartParent, assetLoader: loadAssets, allowed: () => allowPrintRef.current,
     })     } catch (error) {
       if (token === printToken.current && allowPrintRef.current) announce(errorNotice(error, 'sheet.printFailed'))
       unhold()

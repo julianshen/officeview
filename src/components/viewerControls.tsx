@@ -154,6 +154,8 @@ const CHART_TYPES = {
 const CHART_TEXT_LIMIT = 1024
 const clip = (text: string) => text.length > CHART_TEXT_LIMIT ? `${text.slice(0, CHART_TEXT_LIMIT - 1)}…` : text
 
+/** For `i18n/load`, which words the painted card: it takes the rules from here so that they are no file of their own. */
+export { chartReasonId }
 /** Why a chart is a placeholder, from the engine's English reason. */
 export function chartReason(source: TextSource | undefined, reason: string): string {
   const t = say(source, controls), id = chartReasonId(reason)

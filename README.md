@@ -200,9 +200,11 @@ message in English, its translation and where it is read. The words follow Micro
 - `useOfficeFile` takes both in its options, for the `message` and `notices` it returns.
 - [`@officeview/assistant`](packages/assistant) has the same languages and follows the viewer beside it.
 - **Not translated:** the document itself, and the numbers and dates in its cells; the panel that runs macros, until a
-  fluent speaker has checked its sentences; the card painted where a chart cannot be drawn (on a sheet, the status line
-  gives the reason in the chosen language); timeline labels; the details of an unusual error or slideshow
-  diagnostic, which follow a translated sentence; and `Error.message` and the console.
+  fluent speaker has checked its sentences; the technical details of an unusual error, which follow a translated
+  sentence; and `Error.message`, the diagnostics a host receives and the console.
+- On **streamed** pages and sheets, two texts are part of the picture the server paints once for all readers, so they
+  do not follow `locale`: the card painted where a chart cannot be drawn is in English, and timeline labels are in the
+  workbook's language.
 
 ### Theming
 
@@ -1892,7 +1894,8 @@ Still unverified, or known to differ:
 - A workbook without a theme part: Excel draws its current default theme, and the viewer its fallback colours.
 - Slicer and timeline header icons (multi-select, clear filter) are not drawn.
 - Timeline period spacing and bar shading are approximate: Excel spaces periods by calendar length and shades the bar
-  with a gradient. Timeline labels are in English, where Excel uses its UI language.
+  with a gradient. Timeline labels follow `locale`, as Excel's follow its UI language; without one they
+  follow the workbook, in Traditional Chinese or else English.
 - Double borders, such as some styles' grand-total line, blur at zooms below 100 %.
 - PivotChart field buttons, as drawn by Excel for Windows, are not drawn.
 - Gridlines under a plain cell fill outside tables and pivots still show; Excel hides them.

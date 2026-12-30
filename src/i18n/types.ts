@@ -1,3 +1,4 @@
+import type { DrawnWords } from '../drawing/drawnText'
 import type { controls } from './en/controls'
 import type { core } from './en/core'
 import type { errors } from './en/errors'
@@ -46,4 +47,6 @@ export interface TextSource {
   table: Partial<ViewerMessages>
   over?: Partial<ViewerMessages>
   f: Fmt
+  /** The text painted into pages. It comes with a loaded language, so a viewer without one carries none of it. */
+  drawn?(over?: Partial<ViewerMessages>): DrawnWords
 }
