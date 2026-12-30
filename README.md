@@ -2047,7 +2047,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run build` | Type-check + lib build to `dist/` (ESM) |
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
-| `bun run test:macros:verify` | [Run the isolated worker and viewer checks together](validation/vba-native/2026-12-31/V41.md) and replay recorded Excel worksheet controls. Add [`--expanded`](validation/vba-native/2026-12-31/V47.md) for 300 synthetic workbooks across 50 button and 50 function workflows. Supply `--native owner-results.json` to check independent VBA results offline. |
+| `bun run test:macros:verify` | [Run the isolated worker and viewer checks together](validation/vba-native/2026-12-31/V41.md) and replay recorded Excel worksheet controls. Add [`--expanded`](validation/vba-native/2026-12-31/V47.md) for 300 synthetic workbooks across 50 button and 50 function workflows and [616 worksheet checks](validation/vba-native/2026-12-31/V48.md). Supply `--native owner-results.json` to check independent VBA results offline. |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
 | `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
 | `bun run test:macros:dashboard` | [Compare selected rows and dashboard results](validation/vba-native/2026-12-29/V23.md) with macro-free Excel AutoFilter controls. |
