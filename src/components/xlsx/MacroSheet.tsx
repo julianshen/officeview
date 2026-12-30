@@ -2,11 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProper
 import { controlBox, controlsFor, type Binding } from '../../xlsx/vba/bindings'
 import type { ViewportSize } from '../../xlsx/view/scrollWindow'
 import { paneRegions, type PaneRect, type PaneRegion } from '../../xlsx/view/frozenPanes'
-import type { ScrollWindow } from '../../xlsx/view/contracts'
+import type { GridSelectionPart, ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
-import { BATCH, CHAIN, DEPENDENT, chainLimits, rowLimits } from '../../worker/vba/wire'
+import { BATCH, CHAIN, DEPENDENT, chainLimits, rowLimits, type GridPick, validPick } from '../../worker/vba/wire'
 import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type ProcedureChoice } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
@@ -21,13 +21,29 @@ function addressList(addresses: readonly string[]) {
 }
 
 interface Source { modules: VbaModule[]; choices: ProcedureChoice[]; snapshot: WorkbookSnapshot }
-interface Cursor { sheet: number; cell?: Address }
+interface Cursor { sheet: number; cell?: Address; pick?: GridPick }
+
+// Copy the source coordinates. No selection or UI object crosses into a worker.
+export function gridPick(row?: number, col?: number, part?: GridSelectionPart): GridPick | undefined {
+  if (row === undefined || col === undefined || !part || part.rows.kind !== 'intervals' ||
+    part.rows.intervals.length !== 1 || part.cols.length !== 1) return
+  const { r0, r1 } = part.rows.intervals[0], { c0, c1 } = part.cols[0]
+  const pick: GridPick = [row + 1, col + 1, r0 + 1, c0 + 1, r1 + 1, c1 + 1]
+  return validPick(pick) ? pick : undefined
+}
+
+function selectionSummary([r, c, top, left, bottom, right]: GridPick) {
+  const cell = (row: number, col: number) => columnToLetters(col - 1) + row
+  const first = cell(top, left), last = cell(bottom, right)
+  return 'Active cell ' + cell(r, c) + ' · Selection ' + first + (first === last ? '' : ':' + last)
+}
+
 export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize, sized?: readonly XlsxDrawing[]) => ReactElement | null
 interface Props {
   doc: XlsxDocument
   title?: string
   read: ProjectReader
-  children: (model: XlsxDocument, cursor: (sheet: number, row?: number, col?: number) => void, layer: MacroLayer) => ReactElement
+  children: (model: XlsxDocument, cursor: (sheet: number, row?: number, col?: number, part?: GridSelectionPart) => void, layer: MacroLayer) => ReactElement
 }
 
 // Textual discovery is just a menu hint. Each click starts a fresh worker
@@ -102,13 +118,13 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     live.current = undefined
   }, [])
   useLayoutEffect(() => stop, [stop])
-  const move = useCallback((sheet: number, row?: number, col?: number) => {
+  const move = useCallback((sheet: number, row?: number, col?: number, part?: GridSelectionPart) => {
     if (state.current.current) setStatus('Cancelled after navigation.')
     stop()
     setBusy(false)
     select(undefined)
     setBatch('')
-    setCursor({ sheet, cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
+    setCursor({ sheet, pick: gridPick(row, col, part), cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
   }, [stop])
   const filter = source?.snapshot.filter(overlay)
   const direct = source && cursor.cell && source.snapshot.formula(cursor.cell, overlay)
@@ -216,7 +232,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         if (action.chain) return action.chain.encode(w)
         w.write(action.invocation.args.length)
         for (const value of action.invocation.args) w.scalar(value)
-        if (!action.chosen.fn) source.snapshot.encode(w, overlay, cursor.sheet)
+        if (!action.chosen.fn) source.snapshot.encode(w, overlay, cursor.sheet, cursor.pick)
       })
       if (version !== live.generation || controller.signal.aborted) return
       const accepted = action.chain ? action.chain.accept(result) : source.snapshot.accept(result, overlay, action.invocation.cell)
@@ -328,6 +344,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Runs source only. It may differ from compiled Office code. {invocation.cell
             ? 'Updates only ' + columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) + ' in this view.'
             : 'May change cell values, sort or filter rows including table rows across this workbook and display messages.'}</p>
+          {!chosen.fn && <p>{cursor.pick ? selectionSummary(cursor.pick) :
+            'ActiveCell and Selection unavailable. Select a single rectangle of up to 4,096 cells on an unsorted, unfiltered sheet.'}</p>}
           {invocation.cell && <p>Saved value: {String(saved && saved.value != null ? saved.value : 'Unavailable')}</p>}
           {invocation.cell && <p>Call: {invocation.name}({invocation.args.map(v => JSON.stringify(v)).join(', ')})</p>}
           <button type="button" disabled={busy} onClick={run}>{chosen.fn ? 'Calculate this cell once' : 'Run once'}</button>
