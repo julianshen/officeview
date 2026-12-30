@@ -12,6 +12,8 @@ in git history.
 
 ### Added
 
+- Find text across readable VBA modules in local workbooks, documents and presentations. The source panel adds the message IDs `macros.find`, `macros.next`, `macros.previous`, `macros.noMatches` and `macros.location` (name, line).
+
 - **The interface is translated (`locale`, `messages`).** `<OfficeDoc>`, `<OfficeFile>` and `useOfficeFile` now also translate pivot tables, slicers and timelines (menus, field list, dialogs and refusals), the slideshow, local and streamed, and Presenter View. The two props are no longer experimental: while the package is below 1.0 a message id may change in a minor version, and this file will say so. A running show keeps the language it started in, and the presenter clock follows `locale` when it is set. Every translation is still a draft that no native speaker has reviewed; the README lists each language's status. Still in English: the panel that runs macros, the card painted where a chart cannot be drawn, and timeline labels. Without these props nothing changes.
 - **The assistant in the reader's language (`@officeview/assistant/ui`).** `<OfficeAssistant>` follows the `locale` of the viewer it is in or beside, or takes its own `locale` and `messages`; `title` and `placeholder` still win. Each language is a file of its own in the package, loaded on demand. `<Pencil>` takes a `label`. The agent's replies, the tools and `describeStep` stay as they are.
 
