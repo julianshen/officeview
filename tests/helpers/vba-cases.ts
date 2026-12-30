@@ -18,6 +18,7 @@ export interface VbaCase {
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
   target: { button: string } | { cell: string }
+  formulaAction?: 'direct' | 'chain'
   source: string
   /** Every populated cell of sheet `Data`. A formula cell holds its saved value. */
   input: Cells
@@ -35,7 +36,7 @@ export interface VbaCase {
 /** Conditions shared by every case. Numbers compare exactly. */
 export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', defaultDateSystem: '1900', tolerance: 0 })
 
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'date1904' | 'dateCells' | 'definedNames'> &
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'formulaAction' | 'date1904' | 'dateCells' | 'definedNames'> &
   { formulas?: VbaCase['formulas'] }
 const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
 export function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
@@ -1334,7 +1335,7 @@ function rowsOf(item: Pick<VbaCase, 'input' | 'formulas' | 'dateCells'>, strings
 }
 
 export function caseAction(c: VbaCase) {
-  return 'button' in c.target ? 'button' : Number(c.workflow.slice(1)) >= 13 ? 'chain' : 'direct'
+  return 'button' in c.target ? 'button' : c.formulaAction ?? (Number(c.workflow.slice(1)) >= 13 ? 'chain' : 'direct')
 }
 
 export function caseTable(c: VbaCase) {

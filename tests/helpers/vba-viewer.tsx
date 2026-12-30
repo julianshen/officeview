@@ -3,13 +3,19 @@ import { useState } from 'react'
 import { OfficeFile } from '../../src/components/OfficeFile'
 import { businessWorkbook } from './vba-workbook'
 
-import { buildVbaCase, caseAction, VBA_CASES } from './vba-cases'
+import { buildVbaCase, caseAction, VBA_CASES as baseline } from './vba-cases'
 import { browserInvoices, largeInvoices } from './vba-invoice-layout'
 import { invoiceOrders } from './vba-invoice'
 import { calculatedOrders } from './vba-calculated'
-import hashes from './vba-case-hashes.json'
+import baselineHashes from './vba-case-hashes.json'
+import { BUSINESS_CASES } from './vba-business-cases'
+import businessHashes from './vba-business-hashes.json'
 import { WorkbookSnapshot } from '../../src/xlsx/vba/overlay'
 import { columnToLetters } from '../../src/xlsx/view/coordinates'
+
+const expanded = (window as unknown as { __ovVbaExpanded?: boolean }).__ovVbaExpanded
+const VBA_CASES = expanded ? [...baseline, ...BUSINESS_CASES] : baseline
+const hashes = { ...baselineHashes, ...businessHashes }
 
 // Evidence for the browser script, on request only: every document the macro
 // viewer builds from an overlay is described here, from the overlay and the

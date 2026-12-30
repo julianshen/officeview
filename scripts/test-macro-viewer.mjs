@@ -10,6 +10,7 @@ import './build-macro-worker.mjs'
 
 // Optional record of what the viewer displayed after each confirmed run. The
 // file must not exist yet and is written only when every check has passed.
+const expanded = process.env.OV_VBA_EXPANDED === '1'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
 const observations = []
@@ -35,7 +36,7 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    const observe = '<script>window.__ovVbaObserve = true</script>'
+    const observe = `<script>window.__ovVbaObserve = true; window.__ovVbaExpanded = ${expanded}</script>`
     return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
@@ -252,7 +253,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, 198)
+  assert.equal(workflows.length, expanded ? 300 : 198)
   // What the fixture page saw WorkbookSnapshot.view build, never the expectations.
   const observedView = () => page.evaluate(() => window.__ovVbaView)
   const seenSnapshots = new Set()
@@ -907,6 +908,9 @@ try {
           assert.match(review, /Read-only inputs: A2:A4/)
           assert.match(review, /1,024 cells per range/)
           assert.match(review, /Updates these formula cells together in this view: C2\./)
+        } else if (expanded && /^F(?:2[6-9]|[34][0-9]|50)-/.test(id)) {
+          assert.ok(review.includes('Updates these formula cells together in this view: D2.'))
+          if (/^F(?:4[6-9]|50)-/.test(id)) assert.match(review, /Read-only inputs: A2:[BC]2/)
         } else assert.match(review, id.startsWith('F13-') ? /C2, D2, E2/ : /B2, C2, D2/)
         assert.match(review, /100,000 steps/)
       } else await menu.selectOption({ label: 'Book.' + entry })

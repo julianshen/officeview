@@ -5,7 +5,7 @@ import { define, type CellValue, type VbaCase } from './vba-cases'
 
 type Sample = readonly [a: CellValue, b: CellValue, c: CellValue, result: CellValue]
 type Pair = readonly [standard: Sample, challenge: Sample]
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'formulas'>
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'formulas' | 'formulaAction'>
 
 function pair(work: Workflow, examples: Pair): VbaCase[] {
   return examples.map(([A2, B2, C2, D2], i) => define(work, i ? 'challenge' : 'standard',
@@ -23,7 +23,8 @@ function udf(workflow: `F${number}`, entry: string, parameters: string, result: 
   examples: Pair, args = 'A2,B2,C2') {
   const signature = parameters.split(', ').map(p => 'ByVal ' + p).join(', ')
   return pair({
-    workflow, entry, target: { cell: 'D2' }, formulas: { D2: entry + '(' + args + ')' },
+    workflow, entry, target: { cell: 'D2' }, formulaAction: args.includes(':') ? 'chain' : 'direct',
+    formulas: { D2: entry + '(' + args + ')' },
     source: [`Function ${entry}(${signature}) As ${result}`, ...body.split('\n'), 'End Function', ''].join('\r\n'),
   }, examples)
 }

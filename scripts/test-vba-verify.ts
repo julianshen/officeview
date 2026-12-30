@@ -1,14 +1,17 @@
 // Explicit local verification of synthetic inputs only. Run serially to
 // keep the worker startup deadline meaningful. Never launch native Office.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { manifest } from './vba-reference'
 import { verifyRecordings } from './vba-verification'
 
 const args = process.argv.slice(2)
+const expanded = args[0] === '--expanded'
+if (expanded) args.shift()
 if (args.length && (args.length !== 2 || args[0] !== '--native' || !args[1]))
-  throw Error('Usage: bun run test:macros:verify [--native owner-results.json]')
+  throw Error('Usage: bun run test:macros:verify [--expanded] [--native owner-results.json]')
 
 function json(path: string): unknown {
   const stat = statSync(path)
@@ -40,15 +43,23 @@ try {
   for (const suite of ['worker','viewer']) {
     console.error('Running isolated ' + suite + ' checks')
     execFileSync('node', ['scripts/test-macro-' + suite + '.mjs'], {
-      env: { ...process.env, ...paths }, stdio: ['ignore', 2, 2],
+      env: { ...process.env, ...paths, OV_VBA_EXPANDED: expanded ? '1' : '0' }, stdio: ['ignore', 2, 2],
     })
   }
   const probes = JSON.parse(replay('vba-native'))
   const recordings = Object.values(paths).filter(path => path !== file('viewer')).map(json)
-  const report = verifyRecordings(readFileSync('dist/officeview-vba.js'), json(file('viewer')),
-    [...recordings, { workerSha256: probes.workerSha256, browser: probes.chromium }], native)
+  const viewer = json(file('viewer'))
+  const report = verifyRecordings(readFileSync('dist/officeview-vba.js'), viewer,
+    [...recordings, { workerSha256: probes.workerSha256, browser: probes.chromium }], native, expanded)
 
-  const business = JSON.parse(replay('test-vba-business', '--viewer', file('viewer')))
+  // The original worksheet capture covers V6 only. Never extrapolate it
+  // to supplemental workflows, even when they use the same functions.
+  const original = file(expanded ? 'original' : 'viewer')
+  if (expanded) {
+    const bundle = viewer as { cases: unknown[] }
+    writeFileSync(original, JSON.stringify({ ...bundle, cases: bundle.cases.slice(0, manifest.length) }), { flag: 'wx' })
+  }
+  const business = JSON.parse(replay('test-vba-business', '--viewer', original))
   for (const name of ['edges','subtotals','dashboard']) replay('test-vba-' + name, '--worker', file(name))
   replay('test-vba-multi', '--worker', file('multi-worker'), '--viewer', file('multi-viewer'))
   for (const name of ['calculated','invoice']) replay('test-vba-' + name, '--viewer', file(name))
@@ -59,7 +70,7 @@ try {
   const pending = report.results.filter(r => r.outcome === 'missing')
   console.log(JSON.stringify({
     browser: report.browser, workerSha256: report.workerSha256, manifestSha256: report.manifestSha256,
-    viewerCases: report.results.length, worksheetControls: business.totals,
+    viewerCases: report.results.length, worksheetInputs: manifest.length, worksheetControls: business.totals,
     nativeVba: { office: report.office, tracks: report.tracks, differences, pending: pending.map(r => r.id) },
   }, null, 2))
   if (differences.length) process.exitCode = 1
